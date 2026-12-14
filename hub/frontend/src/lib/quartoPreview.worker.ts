@@ -15,20 +15,7 @@ import init, {
   vfs_remove_file,
 } from "../vendor/quarto/wasm_quarto_hub_client.js"
 import { setVfsCallbacks } from "../wasm-js-bridge/sass.js"
-
-export type PreviewRequest =
-  | {
-      type: "files"
-      // Text or bytes by project path, added or replaced
-      files: Record<string, string | Uint8Array>
-      remove?: string[]
-    }
-  | { type: "render"; id: number; path: string }
-
-export type PreviewResponse =
-  | { type: "ready" }
-  | { type: "rendered"; id: number; html: string }
-  | { type: "failed"; id: number; error: string }
+import type { PreviewRequest } from "./documentPreview"
 
 const MIME: Record<string, string> = {
   png: "image/png",

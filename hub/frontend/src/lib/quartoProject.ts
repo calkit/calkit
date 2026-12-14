@@ -1,18 +1,21 @@
 /**
- * Loads what a Quarto document needs to preview in the browser: the project
- * files beside it and in its stage's deps, and what Calkit's extension reads
- * for its values and components, which the hub works out.
+ * The hub's document editor for Quarto: a preview by Quarto 2's WebAssembly
+ * build, Calkit's extension and where its components came from, which the
+ * hub works out, and comment threads as Quarto 2's editorial marks.
  */
 import { ProjectsService, type Publication } from "../client"
+import { type DocumentEngine, collectComponents } from "./documentEngine"
+import { DocumentPreview } from "./documentPreview"
+import { type FileKinds, ext } from "./latexProject"
 import {
-  type FileKinds,
-  type ProjectFile,
-  ext,
-  fetchOne,
-  loadLatexProject,
-} from "./latexProject"
+  type QmdThread,
+  addComment,
+  editComment,
+  newCommentId,
+  parseComments,
+} from "./quartoComments"
 
-export const QUARTO_KINDS: FileKinds = {
+const QUARTO_KINDS: FileKinds = {
   text: new Set([
     "qmd",
     "md",
@@ -35,19 +38,6 @@ export const QUARTO_KINDS: FileKinds = {
   binary: new Set(["png", "jpg", "jpeg", "gif", "svg", "webp", "pdf"]),
 }
 
-// What coauthors edit here; the rest, e.g., results files, is only read
-export const EDITABLE_EXT = new Set([
-  "qmd",
-  "md",
-  "markdown",
-  "yml",
-  "yaml",
-  "bib",
-  "csl",
-  "css",
-  "scss",
-])
-
 /**
  * The Quarto document a publication is rendered from, if it is one: a
  * `quarto` stage's target, relative to its wdir, when that's a `.qmd`.
@@ -65,113 +55,122 @@ export function getQuartoSourcePath(publication: Publication): string | null {
     : stage.target_path
 }
 
-export function loadQuartoProject(
-  ownerName: string,
-  projectName: string,
-  docPath: string,
-  deps?: string[] | null,
-  opts?: { fresh?: boolean },
-): Promise<ProjectFile[]> {
-  return loadLatexProject(ownerName, projectName, docPath, deps, {
-    ...opts,
-    kinds: QUARTO_KINDS,
-  })
+const threadKey = (t: QmdThread) => t.id ?? `line:${t.line}:${t.start}`
+
+function changeThread(
+  text: string,
+  key: string,
+  change: (t: QmdThread) => QmdThread,
+): string {
+  const thread = parseComments(text).find((t) => threadKey(t) === key)
+  return thread ? editComment(text, thread, change) : text
 }
 
-// A figure, table, or value whose provenance says something's wrong
-export interface FlaggedComponent {
-  // A file as written, or a results file and key, e.g., results/m.json:x
-  key: string
-  state: string
-  summary: string
-}
-
-type ProvenanceNode = { value?: string; children?: ProvenanceNode[] }
-
-function getText(nodes: ProvenanceNode[] | undefined): string {
-  return (nodes ?? [])
-    .map((n) => (n.value ?? "") + getText(n.children))
-    .join("")
-}
-
-// What the hub found out of date, missing, or of unknown origin
-export function getFlagged(provenance: unknown): FlaggedComponent[] {
-  const out: FlaggedComponent[] = []
-  const records = (provenance ?? {}) as Record<
-    string,
-    Record<
-      string,
-      { provenance?: { state?: string; summary?: ProvenanceNode[] } }
-    >
-  >
-  for (const group of ["components", "values"]) {
-    for (const [key, record] of Object.entries(records[group] ?? {})) {
-      const state = record?.provenance?.state
-      if (state && state !== "ok") {
-        out.push({ key, state, summary: getText(record.provenance?.summary) })
+export const quartoEngine: DocumentEngine = {
+  name: "Quarto",
+  credit: {
+    label: "Preview by Quarto 2",
+    href: "https://github.com/quarto-dev/q2",
+  },
+  kinds: QUARTO_KINDS,
+  editable: new Set([
+    "qmd",
+    "md",
+    "markdown",
+    "yml",
+    "yaml",
+    "bib",
+    "csl",
+    "css",
+    "scss",
+  ]),
+  isProse: (path) => /\.(qmd|md|markdown)$/.test(path),
+  // A document includes the rest, so it's always what's shown
+  getPreviewPath: (_activePath, docPath) => docPath,
+  createPreview: () =>
+    new DocumentPreview(
+      () =>
+        new Worker(new URL("./quartoPreview.worker.ts", import.meta.url), {
+          type: "module",
+        }),
+    ),
+  async loadComponents(ownerName, projectName, docPath, sources, fetched) {
+    const body = await ProjectsService.postProjectQuartoComponents({
+      owner_name: ownerName,
+      project_name: projectName,
+      quartoComponentsRequest: { path: docPath, sources },
+    }).then((response) => response.data)
+    return collectComponents(
+      ownerName,
+      projectName,
+      QUARTO_KINDS,
+      { ...body, written: body.extension ?? {} },
+      fetched,
+    )
+  },
+  comments: {
+    list(text) {
+      const threads = parseComments(text)
+      const lineStarts = [0]
+      for (let i = 0; i < text.length; i++) {
+        if (text[i] === "\n") lineStarts.push(i + 1)
       }
-    }
-  }
-  return out
-}
-
-/**
- * What Calkit's extension needs to render the document at `docPath`: the
- * extension itself, where its components and values came from, and the
- * files they read, fetched like any other project file. `sources` is the
- * editor's text, which may not be committed. Files already fetched are
- * reused from `fetched`, by project path.
- */
-export async function loadQuartoComponents(
-  ownerName: string,
-  projectName: string,
-  docPath: string,
-  sources: Record<string, string>,
-  fetched: Map<string, ProjectFile | null>,
-): Promise<{
-  files: ProjectFile[]
-  problems: string[]
-  flagged: FlaggedComponent[]
-}> {
-  const body = await ProjectsService.postProjectQuartoComponents({
-    owner_name: ownerName,
-    project_name: projectName,
-    quartoComponentsRequest: { path: docPath, sources },
-  }).then((response) => response.data)
-  await Promise.all(
-    (body.files ?? [])
-      .filter((path) => !fetched.has(path))
-      .map(async (path) => {
-        fetched.set(
-          path,
-          await fetchOne(
-            ownerName,
-            projectName,
-            path,
-            path,
-            QUARTO_KINDS,
-          ).catch(() => null),
-        )
-      }),
-  )
-  const files: ProjectFile[] = Object.entries(body.extension ?? {}).map(
-    ([path, text]) => ({ path, kind: "text", text, generated: true }),
-  )
-  if (body.provenance_path && body.provenance) {
-    files.push({
-      path: body.provenance_path,
-      kind: "text",
-      text: JSON.stringify(body.provenance),
-      generated: true,
-    })
-  }
-  for (const path of body.files ?? []) {
-    const file = fetched.get(path)
-    if (file) files.push({ ...file, generated: true })
-  }
-  return {
-    files,
-    problems: body.problems ?? [],
-    flagged: getFlagged(body.provenance),
-  }
+      return {
+        comments: threads.flatMap((t) =>
+          t.entries.map((e, i) => ({
+            id: i ? `${threadKey(t)}#${i}` : threadKey(t),
+            parentId: i ? threadKey(t) : null,
+            authorName: e.author,
+            comment: e.text,
+            created: e.date,
+            resolved: t.resolved ? "resolved" : null,
+            externalUrl: null,
+            hasHighlight: !i,
+            highlightText: i ? null : t.highlight,
+          })),
+        ),
+        open: threads.filter((t) => !t.resolved).length,
+        positions: new Map(
+          threads.map((t) => [threadKey(t), lineStarts[t.line - 1] + t.start]),
+        ),
+      }
+    },
+    // On what's selected if it's plain text on one line, else at the end of
+    // the paragraph the cursor is in
+    add(text, from, to, entry) {
+      const lineStart = text.lastIndexOf("\n", from - 1) + 1
+      const lineEnd = text.indexOf("\n", from)
+      const line = text.slice(0, from).split("\n").length
+      const selected = text.slice(from, to).trim()
+      const highlight =
+        selected &&
+        !/[\n[\]]/.test(selected) &&
+        (lineEnd === -1 || to <= lineEnd)
+          ? selected
+          : null
+      // Which time the highlight appears on its line before the selection
+      const occ = highlight
+        ? text.slice(lineStart, from).split(highlight).length - 1
+        : 0
+      return addComment(
+        text,
+        line,
+        {
+          entries: [{ ...entry, attrs: [] }],
+          highlight,
+          resolved: false,
+          id: newCommentId(),
+          attrs: [],
+        },
+        occ,
+      ).text
+    },
+    reply: (text, key, entry) =>
+      changeThread(text, key, (t) => ({
+        ...t,
+        entries: [...t.entries, { ...entry, attrs: [] }],
+      })),
+    resolve: (text, key, resolved) =>
+      changeThread(text, key, (t) => ({ ...t, resolved })),
+  },
 }

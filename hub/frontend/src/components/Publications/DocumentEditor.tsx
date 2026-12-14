@@ -1,8 +1,9 @@
 /**
- * The hub's Quarto editor, for coauthors who work on the writing: the
- * document's source beside a draft preview rendered in the browser, which
- * runs no code, with figures, tables, and values from the pipeline flagged
- * when they're out of date. Saving commits to the project.
+ * The hub's editor for documents like Quarto and MyST, for coauthors who
+ * work on the writing: the source beside a draft preview rendered in the
+ * browser, which runs no code, with figures, tables, and values from the
+ * pipeline flagged when they're out of date, and comment threads kept in
+ * the source. Saving commits to the project.
  */
 import {
   Badge,
@@ -36,30 +37,19 @@ import type { Publication } from "../../client"
 import useAuth from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import useGitBuffers from "../../hooks/useGitBuffers"
+import type { DocumentEngine, FlaggedComponent } from "../../lib/documentEngine"
+import type { DocumentPreview } from "../../lib/documentPreview"
 import { handleError } from "../../lib/errors"
-import type { ProjectFile } from "../../lib/latexProject"
-import { ext } from "../../lib/latexProject"
-import {
-  type QmdThread,
-  addComment,
-  commentDate,
-  editComment,
-  newCommentId,
-  parseComments,
-} from "../../lib/quartoComments"
-import { QuartoPreview } from "../../lib/quartoPreview"
-import {
-  EDITABLE_EXT,
-  type FlaggedComponent,
-  loadQuartoComponents,
-  loadQuartoProject,
-} from "../../lib/quartoProject"
+import { commentDate } from "../../lib/latexComments"
+import { type ProjectFile, ext, loadLatexProject } from "../../lib/latexProject"
 import CodeEditorPane from "../Common/CodeEditorPane"
-import CommentsPanel, { type PanelComment } from "../Common/CommentsPanel"
+import CommentsPanel from "../Common/CommentsPanel"
 import DiscardChangesDialog from "../Common/DiscardChangesDialog"
 import PublicationView from "./PublicationView"
 
-interface QuartoEditorProps {
+interface DocumentEditorProps {
+  // The kind of document, e.g., Quarto
+  engine: DocumentEngine
   isOpen: boolean
   onClose: () => void
   ownerName: string
@@ -74,10 +64,6 @@ interface QuartoEditorProps {
 }
 
 const RENDER_DELAY_MS = 800
-
-const threadKey = (t: QmdThread) => t.id ?? `line:${t.line}:${t.start}`
-
-const isProse = (path: string) => /\.(qmd|md|markdown)$/.test(path)
 
 // Comments go in the panel rather than the text, and suggested changes look
 // like tracked changes
@@ -97,7 +83,35 @@ function decoratePreview(html: string, y: number): string {
     : html + extra
 }
 
-const QuartoEditor = ({
+// Mermaid diagrams drawn as SVG, by their source, since the page's sandbox
+// can't load Mermaid itself
+const diagrams = new Map<string, string>()
+
+async function drawDiagrams(html: string): Promise<string> {
+  const re = /<pre class="mermaid">([\s\S]*?)<\/pre>/g
+  const sources = [...html.matchAll(re)].map(
+    (m) =>
+      new DOMParser().parseFromString(m[1], "text/html").body.textContent ?? "",
+  )
+  const missing = sources.filter((src) => !diagrams.has(src))
+  if (missing.length) {
+    const { default: mermaid } = await import("mermaid")
+    mermaid.initialize({ startOnLoad: false, securityLevel: "strict" })
+    for (const src of missing) {
+      try {
+        const { svg } = await mermaid.render(`ck-diagram-${diagrams.size}`, src)
+        diagrams.set(src, svg)
+      } catch {
+        diagrams.set(src, "")
+      }
+    }
+  }
+  let i = 0
+  return html.replace(re, (tag) => diagrams.get(sources[i++]) || tag)
+}
+
+const DocumentEditor = ({
+  engine,
   isOpen,
   onClose,
   ownerName,
@@ -107,12 +121,12 @@ const QuartoEditor = ({
   commentsOpen = false,
   onCommentsOpenChange,
   publication,
-}: QuartoEditorProps) => {
+}: DocumentEditorProps) => {
   const showToast = useCustomToast()
   const { user } = useAuth()
   const viewRef = useRef<EditorView | null>(null)
   const frameRef = useRef<HTMLIFrameElement | null>(null)
-  const previewRef = useRef<QuartoPreview | null>(null)
+  const previewRef = useRef<DocumentPreview | null>(null)
   const componentsRef = useRef<ProjectFile[]>([])
   const fetchedRef = useRef<Map<string, ProjectFile | null>>(new Map())
   const scrollRef = useRef(0)
@@ -136,18 +150,31 @@ const QuartoEditor = ({
   const [view, setView] = useState<"draft" | "pipeline">("draft")
   // Saved here, so the pipeline's output is behind until it runs again
   const [savedHere, setSavedHere] = useState(false)
+  const previewPath = engine.getPreviewPath(activePath, docPath)
   const defaultMessage = `Update ${docPath}`
   const [commitMessage, setCommitMessage] = useState(defaultMessage)
   const git = useGitBuffers({
     ownerName,
     projectName,
     enabled: ready && isOpen,
-    isEditable: (path) => EDITABLE_EXT.has(ext(path)),
-    editorName: "Quarto",
+    isEditable: (path) => engine.editable.has(ext(path)),
+    editorName: engine.name,
   })
+  const loadFiles = (fresh?: boolean) =>
+    loadLatexProject(ownerName, projectName, docPath, deps, {
+      fresh,
+      kinds: engine.kinds,
+    })
   const { data: projectFiles } = useQuery({
-    queryKey: ["projects", ownerName, projectName, "quarto-project", docPath],
-    queryFn: () => loadQuartoProject(ownerName, projectName, docPath, deps),
+    queryKey: [
+      "projects",
+      ownerName,
+      projectName,
+      "document-project",
+      engine.name,
+      docPath,
+    ],
+    queryFn: () => loadFiles(),
     enabled: isOpen,
     staleTime: 0,
   })
@@ -162,17 +189,17 @@ const QuartoEditor = ({
   }, [projectFiles, docPath])
   useEffect(() => {
     if (!isOpen) return
-    mixpanel.track("Opened Quarto editor", {
+    mixpanel.track(`Opened ${engine.name} editor`, {
       project: `${ownerName}/${projectName}`,
       doc_path: docPath,
     })
-    const preview = new QuartoPreview()
+    const preview = engine.createPreview()
     previewRef.current = preview
     preview.ready.then(
       () => setLoadingEngine(false),
       (e) => {
         setLoadingEngine(false)
-        setRenderError(`Couldn't load Quarto: ${e}`)
+        setRenderError(`Couldn't load ${engine.name}: ${e}`)
       },
     )
     const onMessage = (event: MessageEvent) => {
@@ -190,7 +217,7 @@ const QuartoEditor = ({
       preview.terminate()
       previewRef.current = null
     }
-  }, [isOpen, ownerName, projectName, docPath])
+  }, [engine, isOpen, ownerName, projectName, docPath])
   // Renders what's in the editor, one at a time, with one more queued if
   // edits arrive meanwhile
   const render = async () => {
@@ -208,10 +235,10 @@ const QuartoEditor = ({
         sources[path] = git.buffersRef.current.get(path) ?? ""
       }
       try {
-        const found = await loadQuartoComponents(
+        const found = await engine.loadComponents(
           ownerName,
           projectName,
-          docPath,
+          previewPath,
           sources,
           fetchedRef.current,
         )
@@ -232,7 +259,7 @@ const QuartoEditor = ({
         files.set(path, text)
       }
       preview.setFiles(files)
-      const page = await preview.render(docPath)
+      const page = await drawDiagrams(await preview.render(previewPath))
       setHtml(decoratePreview(page, scrollRef.current))
       setRenderError(null)
     } catch (e) {
@@ -255,32 +282,19 @@ const QuartoEditor = ({
   }
   // biome-ignore lint/correctness/useExhaustiveDependencies: renders once, when ready
   useEffect(() => {
+    scrollRef.current = 0
     if (ready) void render()
-  }, [ready])
+  }, [ready, previewPath])
   // The comment threads in the file being edited, read from it again on
   // every edit
   // biome-ignore lint/correctness/useExhaustiveDependencies: ready, docVersion, and mergeNonce say the buffer was loaded or changed
   const threads = useMemo(
     () =>
-      isProse(activePath)
-        ? parseComments(git.buffersRef.current.get(activePath) ?? "")
-        : [],
-    [activePath, ready, docVersion, git.mergeNonce],
+      engine.isProse(activePath)
+        ? engine.comments.list(git.buffersRef.current.get(activePath) ?? "")
+        : { comments: [], open: 0, positions: new Map<string, number>() },
+    [engine, activePath, ready, docVersion, git.mergeNonce],
   )
-  const panelComments: PanelComment[] = threads.flatMap((t) =>
-    t.entries.map((e, i) => ({
-      id: i ? `${threadKey(t)}#${i}` : threadKey(t),
-      parentId: i ? threadKey(t) : null,
-      authorName: e.author,
-      comment: e.text,
-      created: e.date,
-      resolved: t.resolved ? "resolved" : null,
-      externalUrl: null,
-      hasHighlight: !i,
-      highlightText: i ? null : t.highlight,
-    })),
-  )
-  const openComments = threads.filter((t) => !t.resolved).length
   // A comment is an edit to the source like any other: it can be undone,
   // and it's committed when the source is saved. Only what changed is
   // replaced, so the undo history stays tidy.
@@ -313,39 +327,20 @@ const QuartoEditor = ({
     email: user?.email ?? null,
     date: commentDate(),
     text,
-    attrs: [] as [string, string][],
   })
-  // A thread in the paragraph the cursor is in, on what's selected if it's
-  // plain text on one line
+  // Applies a change to the text being edited
+  const editText = (change: (text: string) => string) => {
+    const view = viewRef.current
+    if (view) applyText(change(view.state.doc.toString()))
+  }
   const postComment = (body: string) => {
     const view = viewRef.current
     if (!view) return
-    const doc = view.state.doc
     const sel = view.state.selection.main
-    const line = doc.lineAt(sel.from)
-    const selected = view.state.sliceDoc(sel.from, sel.to).trim()
-    const highlight =
-      selected && !/[\n[\]]/.test(selected) && sel.to <= line.to
-        ? selected
-        : null
-    // Which time the highlight appears on its line before the selection
-    const occ = highlight
-      ? view.state.sliceDoc(line.from, sel.from).split(highlight).length - 1
-      : 0
     try {
-      const { text } = addComment(
-        doc.toString(),
-        line.number,
-        {
-          entries: [newEntry(body)],
-          highlight,
-          resolved: false,
-          id: newCommentId(),
-          attrs: [],
-        },
-        occ,
+      editText((text) =>
+        engine.comments.add(text, sel.from, sel.to, newEntry(body)),
       )
-      applyText(text)
     } catch {
       showToast(
         "Nowhere to comment",
@@ -354,23 +349,15 @@ const QuartoEditor = ({
       )
     }
   }
-  const changeThread = (
-    key: string,
-    change: ((t: QmdThread) => QmdThread) | null,
-  ) => {
-    const view = viewRef.current
-    if (!view) return
-    const text = view.state.doc.toString()
-    const thread = parseComments(text).find((t) => threadKey(t) === key)
-    if (thread) applyText(editComment(text, thread, change))
-  }
   // Show where a thread is in the source
-  const goToThread = (key: string) => {
+  const goToThread = (id: string) => {
     const view = viewRef.current
-    const thread = threads.find((t) => threadKey(t) === key)
-    if (!view || !thread) return
-    const from = view.state.doc.line(thread.line).from + thread.start
-    view.dispatch({ selection: { anchor: from }, scrollIntoView: true })
+    const from = threads.positions.get(id)
+    if (!view || from === undefined) return
+    view.dispatch({
+      selection: { anchor: Math.min(from, view.state.doc.length) },
+      scrollIntoView: true,
+    })
     view.focus()
   }
   const outputStale =
@@ -403,11 +390,7 @@ const QuartoEditor = ({
   }
   const pull = async () => {
     fetchedRef.current.clear()
-    const clean = await git.pullUpdates(() =>
-      loadQuartoProject(ownerName, projectName, docPath, deps, {
-        fresh: true,
-      }),
-    )
+    const clean = await git.pullUpdates(() => loadFiles(true))
     if (clean) scheduleRender()
   }
   // biome-ignore lint/correctness/useExhaustiveDependencies: requestSave reads refs
@@ -494,22 +477,22 @@ const QuartoEditor = ({
               size="sm"
               variant={commentsOpen ? "solid" : "ghost"}
               onClick={() => onCommentsOpenChange?.(!commentsOpen)}
-              isDisabled={!isProse(activePath)}
+              isDisabled={!engine.isProse(activePath)}
             >
-              Comments{openComments ? ` (${openComments})` : ""}
+              Comments{threads.open ? ` (${threads.open})` : ""}
             </Button>
             <Box flex="1" />
             <Text fontSize="xs" color="ui.dim">
               Draft preview; code doesn't run (run pipeline for official output)
             </Text>
             <Link
-              href="https://github.com/quarto-dev/q2"
+              href={engine.credit.href}
               isExternal
               fontSize="xs"
               color="ui.dim"
               mx={3}
             >
-              Preview by Quarto 2
+              {engine.credit.label}
             </Link>
             <ModalCloseButton position="static" />
           </Flex>
@@ -648,7 +631,9 @@ const QuartoEditor = ({
                       >
                         <Spinner />
                         <Text fontSize="sm">
-                          {loadingEngine ? "Loading Quarto" : "Rendering"}
+                          {loadingEngine
+                            ? `Loading ${engine.name}`
+                            : "Rendering"}
                         </Text>
                       </Flex>
                     )}
@@ -686,7 +671,7 @@ const QuartoEditor = ({
                     </Box>
                   )}
                 </Flex>
-                {commentsOpen && isProse(activePath) && (
+                {commentsOpen && engine.isProse(activePath) && (
                   <Box
                     w="280px"
                     flexShrink={0}
@@ -695,7 +680,7 @@ const QuartoEditor = ({
                     p={2}
                   >
                     <CommentsPanel
-                      comments={panelComments}
+                      comments={threads.comments}
                       canComment
                       canResolve
                       showResolved={showResolvedComments}
@@ -704,13 +689,14 @@ const QuartoEditor = ({
                       onHighlightClick={(c) => goToThread(c.id)}
                       onPostComment={(body) => postComment(body)}
                       onPostReply={(parentId, body) =>
-                        changeThread(parentId, (t) => ({
-                          ...t,
-                          entries: [...t.entries, newEntry(body)],
-                        }))
+                        editText((text) =>
+                          engine.comments.reply(text, parentId, newEntry(body)),
+                        )
                       }
                       onResolve={(id, resolved) =>
-                        changeThread(id, (t) => ({ ...t, resolved }))
+                        editText((text) =>
+                          engine.comments.resolve(text, id, resolved),
+                        )
                       }
                     />
                   </Box>
@@ -767,4 +753,4 @@ const QuartoEditor = ({
   )
 }
 
-export default QuartoEditor
+export default DocumentEditor

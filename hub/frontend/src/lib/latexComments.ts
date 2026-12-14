@@ -383,6 +383,14 @@ export function addComment(
   line: number,
   thread: Omit<TexThread, "lineno" | "nlines">,
 ): string[] {
+  // Front matter is YAML, which a thread would break, and has to start the
+  // file, so one can't go above it either
+  if (thread.markdown && lines[0]?.trimEnd() === "---") {
+    const end = lines.findIndex((l, i) => i > 0 && l.trimEnd() === "---")
+    if (end > 0 && line <= end + 1) {
+      throw new Error("Front matter can't hold a comment")
+    }
+  }
   const start = thread.markdown
     ? markdownBlockStart(lines, line)
     : paragraphStart(lines, line)

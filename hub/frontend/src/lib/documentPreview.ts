@@ -1,10 +1,23 @@
 /**
- * Draft previews of Quarto documents, rendered in a worker by Quarto 2's
- * WebAssembly build, given the project files they read.
+ * Draft previews of documents, rendered in a worker given the project files
+ * they read, which every document editor's preview worker serves.
  */
-import type { PreviewRequest, PreviewResponse } from "./quartoPreview.worker"
 
-export class QuartoPreview {
+export type PreviewRequest =
+  | {
+      type: "files"
+      // Text or bytes by project path, added or replaced
+      files: Record<string, string | Uint8Array>
+      remove?: string[]
+    }
+  | { type: "render"; id: number; path: string }
+
+export type PreviewResponse =
+  | { type: "ready" }
+  | { type: "rendered"; id: number; html: string }
+  | { type: "failed"; id: number; error: string }
+
+export class DocumentPreview {
   private worker: Worker
   private sent = new Map<string, string | Uint8Array>()
   private nextId = 0
@@ -12,15 +25,13 @@ export class QuartoPreview {
     number,
     { resolve: (html: string) => void; reject: (e: Error) => void }
   >()
-  // Resolves once the WebAssembly build has loaded, which takes a while the
-  // first time, since it's ~12 MB compressed
+  // Resolves once the worker's renderer has loaded, which can take a while
+  // the first time, e.g., Quarto's ~12 MB compressed
   readonly ready: Promise<void>
 
-  constructor() {
-    this.worker = new Worker(
-      new URL("./quartoPreview.worker.ts", import.meta.url),
-      { type: "module" },
-    )
+  // Given as a factory, so the bundler sees each worker's URL
+  constructor(createWorker: () => Worker) {
+    this.worker = createWorker()
     let onReady: () => void = () => {}
     let onFail: (e: Error) => void = () => {}
     this.ready = new Promise((resolve, reject) => {

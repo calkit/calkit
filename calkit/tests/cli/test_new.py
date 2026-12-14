@@ -3124,7 +3124,14 @@ def test_new_comment(tmp_dir):
         assert f.read().startswith(
             f'# Note\n\n<!-- COMMENT id={added["id"]} highlight={{text: "Some"}}\n'
         )
+    # Front matter is left whole, with threads only below it
+    with open("fm.md", "w") as f:
+        f.write("---\ntitle: T\n---\n\nText.\n")
+    ck("new", "comment", "fm.md", "-l", "5", "-m", "Hm.", "--author", "B")
+    with open("fm.md") as f:
+        assert f.read().startswith("---\ntitle: T\n---\n\n<!-- COMMENT ")
     for args in [
+        ["new", "comment", "fm.md", "-l", "2", "-m", "x", "--author", "A"],
         ["new", "comment", "main.tex", "-l", "99", "-m", "x", "--author", "A"],
         [
             "new",

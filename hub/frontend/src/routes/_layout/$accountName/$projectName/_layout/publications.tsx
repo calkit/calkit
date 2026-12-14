@@ -47,6 +47,7 @@ import InputsRow, {
 import LoadingSpinner from "../../../../../components/Common/LoadingSpinner"
 import NoArtifactFound from "../../../../../components/Common/NoArtifactFound"
 import PageMenu from "../../../../../components/Common/PageMenu"
+import DocumentEditor from "../../../../../components/Publications/DocumentEditor"
 import ImportOverleaf from "../../../../../components/Publications/ImportOverleaf"
 import LatexEditor from "../../../../../components/Publications/LatexEditor"
 import NewPublication from "../../../../../components/Publications/NewPublication"
@@ -59,20 +60,24 @@ import PdfAnnotator, {
 } from "../../../../../components/Publications/PdfAnnotator"
 import PublicationComponents from "../../../../../components/Publications/PublicationComponents"
 import PublicationView from "../../../../../components/Publications/PublicationView"
-import QuartoEditor from "../../../../../components/Publications/QuartoEditor"
 import ArtifactReleasesPanel from "../../../../../components/Releases/ArtifactReleasesPanel"
 import useAuth from "../../../../../hooks/useAuth"
 import useCustomToast from "../../../../../hooks/useCustomToast"
 import useProject, {
   useProjectPublications,
 } from "../../../../../hooks/useProject"
+import type { DocumentEngine } from "../../../../../lib/documentEngine"
 import { handleError } from "../../../../../lib/errors"
 import { getLatexSourcePath } from "../../../../../lib/latexProject"
+import { getMystSourcePath, mystEngine } from "../../../../../lib/mystProject"
 import {
   classifyPublicationDeps,
   declaredInputs,
 } from "../../../../../lib/provenance"
-import { getQuartoSourcePath } from "../../../../../lib/quartoProject"
+import {
+  getQuartoSourcePath,
+  quartoEngine,
+} from "../../../../../lib/quartoProject"
 
 const pubSearchSchema = z.object({
   path: z.string().optional(),
@@ -112,6 +117,17 @@ interface PubInfoProps {
   onOpenCompare: () => void
 }
 
+// The document a publication is built from that the document editor can
+// edit, e.g., a Quarto or MyST one, and which kind it is
+function getEditableDocument(
+  publication: Publication,
+): { engine: DocumentEngine; path: string } | null {
+  const quartoPath = getQuartoSourcePath(publication)
+  if (quartoPath) return { engine: quartoEngine, path: quartoPath }
+  const mystPath = getMystSourcePath(publication)
+  return mystPath ? { engine: mystEngine, path: mystPath } : null
+}
+
 function PubInfo({
   publication,
   ownerName,
@@ -140,7 +156,7 @@ function PubInfo({
       }),
     })
   const texPath = getLatexSourcePath(publication)
-  const qmdPath = getQuartoSourcePath(publication)
+  const editableDoc = getEditableDocument(publication)
   // What went into the publication: its stage's concrete inputs in dvc.yaml,
   // sorted against the declared figures, plus any stage that copies files
   // into the publication's folder (e.g., a map-paths stage).
@@ -277,13 +293,14 @@ function PubInfo({
           }
         />
       )}
-      {userHasWriteAccess && qmdPath && editorOpen && (
-        <QuartoEditor
+      {userHasWriteAccess && editableDoc && editorOpen && (
+        <DocumentEditor
+          engine={editableDoc.engine}
           isOpen={Boolean(editorOpen)}
           onClose={closeEditor}
           ownerName={ownerName}
           projectName={projectName}
-          docPath={qmdPath}
+          docPath={editableDoc.path}
           deps={publication.stage_info?.deps ?? undefined}
           publication={publication}
           commentsOpen={Boolean(editorComments)}
@@ -515,12 +532,12 @@ function Publications() {
   )
   const isPdf = selectedPub?.path?.endsWith(".pdf") ?? false
   const texPath = selectedPub ? getLatexSourcePath(selectedPub) : null
-  const qmdPath = selectedPub ? getQuartoSourcePath(selectedPub) : null
+  const editableDoc = selectedPub ? getEditableDocument(selectedPub) : null
   const canEditLatex = userHasWriteAccess && !!texPath
-  const canEditQuarto = userHasWriteAccess && !!qmdPath
+  const canEditDoc = userHasWriteAccess && !!editableDoc
   const isStale = selectedPub?.stage_status?.status === "stale"
   const toolbarAction =
-    isStale || canEditLatex || canEditQuarto ? (
+    isStale || canEditLatex || canEditDoc ? (
       <HStack spacing={2}>
         {isStale && (
           <Tooltip label="This publication is out of date. Re-run the pipeline to rebuild it.">
@@ -539,7 +556,7 @@ function Publications() {
             Edit LaTeX
           </Button>
         )}
-        {canEditQuarto && (
+        {canEditDoc && (
           <Button
             size="xs"
             variant="ghost"
@@ -548,7 +565,7 @@ function Publications() {
             }
           >
             <Icon as={MdEdit} mr={1} />
-            Edit Quarto
+            Edit {editableDoc?.engine.name}
           </Button>
         )}
       </HStack>

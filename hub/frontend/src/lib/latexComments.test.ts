@@ -269,6 +269,26 @@ describe("latex comments", () => {
       '<!-- COMMENT id=22222222 resolved=true highlight={text: "decay"}',
     )
     expect(editComment(added, threads[1], null)).toEqual(doc)
+    // Front matter is left whole, with threads only below it
+    const fm = ["---", "title: T", "---", "", "Text."]
+    const thread = {
+      entries: [{ author: "A", email: null, date: null, text: "Hm." }],
+      highlight: null,
+      occ: 0,
+      resolved: false,
+      id: "33333333",
+      issue: null,
+      attrs: [],
+      markdown: true,
+    }
+    expect(() => addComment(fm, 2, thread)).toThrow("Front matter")
+    expect(addComment(fm, 5, thread).slice(0, 5)).toEqual([
+      "---",
+      "title: T",
+      "---",
+      "",
+      "<!-- COMMENT id=33333333",
+    ])
   })
 
   it("makes IDs and dates as the schema writes them", () => {

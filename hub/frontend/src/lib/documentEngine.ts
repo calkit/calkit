@@ -1,0 +1,149 @@
+/**
+ * What the hub's document editor needs from each kind of document it edits,
+ * e.g., Quarto or MyST: how to preview it, what Calkit shows in it and where
+ * that came from, and its comment threads.
+ */
+import type { PanelComment } from "../components/Common/CommentsPanel"
+import type { DocumentPreview } from "./documentPreview"
+import { type FileKinds, type ProjectFile, fetchOne } from "./latexProject"
+
+// A figure, table, or value whose provenance says something's wrong
+export interface FlaggedComponent {
+  // A file as written, or a results file and key, e.g., results/m.json:x
+  key: string
+  state: string
+  summary: string
+}
+
+export interface CommentEntry {
+  author: string
+  email: string | null
+  date: string
+  text: string
+}
+
+export interface DocumentComments {
+  // A file's threads as the comments panel shows them, the number still
+  // open, and where each thread's text is, by its panel ID
+  list(text: string): {
+    comments: PanelComment[]
+    open: number
+    positions: Map<string, number>
+  }
+  // A new thread on what's selected, or the paragraph the cursor is in,
+  // throwing if there's nowhere to put it
+  add(text: string, from: number, to: number, entry: CommentEntry): string
+  reply(text: string, id: string, entry: CommentEntry): string
+  resolve(text: string, id: string, resolved: boolean): string
+}
+
+export interface DocumentComponents {
+  files: ProjectFile[]
+  problems: string[]
+  flagged: FlaggedComponent[]
+}
+
+export interface DocumentEngine {
+  // As people know it, e.g., "Quarto"
+  name: string
+  credit: { label: string; href: string }
+  kinds: FileKinds
+  // Extensions of what's edited here; the rest is only read
+  editable: Set<string>
+  // Whether a file is prose that comments can be on
+  isProse(path: string): boolean
+  // The file the preview shows while one is being edited
+  getPreviewPath(activePath: string, docPath: string): string
+  createPreview(): DocumentPreview
+  // What Calkit's extension or plugin needs to render a document, with
+  // `sources` the editor's unsaved text and `fetched` files already read
+  loadComponents(
+    ownerName: string,
+    projectName: string,
+    docPath: string,
+    sources: Record<string, string>,
+    fetched: Map<string, ProjectFile | null>,
+  ): Promise<DocumentComponents>
+  comments: DocumentComments
+}
+
+type ProvenanceNode = { value?: string; children?: ProvenanceNode[] }
+
+function getText(nodes: ProvenanceNode[] | undefined): string {
+  return (nodes ?? [])
+    .map((n) => (n.value ?? "") + getText(n.children))
+    .join("")
+}
+
+// What the hub found out of date, missing, or of unknown origin
+export function getFlagged(provenance: unknown): FlaggedComponent[] {
+  const out: FlaggedComponent[] = []
+  const records = (provenance ?? {}) as Record<
+    string,
+    Record<
+      string,
+      { provenance?: { state?: string; summary?: ProvenanceNode[] } }
+    >
+  >
+  for (const group of ["components", "values"]) {
+    for (const [key, record] of Object.entries(records[group] ?? {})) {
+      const state = record?.provenance?.state
+      if (state && state !== "ok") {
+        out.push({ key, state, summary: getText(record.provenance?.summary) })
+      }
+    }
+  }
+  return out
+}
+
+/**
+ * The files rendering needs, from what the hub said: what Calkit writes for
+ * it, by project path, its record of where things came from, and the
+ * project files to fetch, reusing those in `fetched`.
+ */
+export async function collectComponents(
+  ownerName: string,
+  projectName: string,
+  kinds: FileKinds,
+  body: {
+    written: Record<string, string>
+    files?: string[]
+    provenance_path?: string | null
+    provenance?: Record<string, unknown> | null
+    problems?: string[]
+  },
+  fetched: Map<string, ProjectFile | null>,
+): Promise<DocumentComponents> {
+  await Promise.all(
+    (body.files ?? [])
+      .filter((path) => !fetched.has(path))
+      .map(async (path) => {
+        fetched.set(
+          path,
+          await fetchOne(ownerName, projectName, path, path, kinds).catch(
+            () => null,
+          ),
+        )
+      }),
+  )
+  const files: ProjectFile[] = Object.entries(body.written).map(
+    ([path, text]) => ({ path, kind: "text", text, generated: true }),
+  )
+  if (body.provenance_path && body.provenance) {
+    files.push({
+      path: body.provenance_path,
+      kind: "text",
+      text: JSON.stringify(body.provenance),
+      generated: true,
+    })
+  }
+  for (const path of body.files ?? []) {
+    const file = fetched.get(path)
+    if (file) files.push({ ...file, generated: true })
+  }
+  return {
+    files,
+    problems: body.problems ?? [],
+    flagged: getFlagged(body.provenance),
+  }
+}

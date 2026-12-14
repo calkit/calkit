@@ -4150,6 +4150,15 @@ def locate_block(
 def add_comment(lines: list[str], lineno: int, tc: TexComment) -> None:
     """Put a thread above the block at or after a line, below any threads
     already there, editing the lines in place."""
+    # Front matter is YAML, which a thread would break, and has to start
+    # the file, so one can't go above it either
+    if tc.markdown and lines and lines[0].rstrip() == "---":
+        end = next(
+            (i for i in range(1, len(lines)) if lines[i].rstrip() == "---"),
+            None,
+        )
+        if end is not None and lineno <= end + 1:
+            raise ValueError("Front matter can't hold a comment")
     blks = file_blocks(".md" if tc.markdown else "", lines)
     blk = next((b for b in blks if b.lines[-1].lineno >= lineno), None)
     if blk is None:

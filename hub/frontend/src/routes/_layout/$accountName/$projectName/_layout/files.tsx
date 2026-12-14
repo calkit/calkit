@@ -53,11 +53,12 @@ import SelectedItemInfo, {
 import UploadFile from "../../../../../components/Files/UploadFile"
 import NotebookRunLauncher from "../../../../../components/Notebooks/NotebookRunLauncher"
 import NotebookView from "../../../../../components/Notebooks/NotebookView"
+import DocumentEditor from "../../../../../components/Publications/DocumentEditor"
 import LatexEditor from "../../../../../components/Publications/LatexEditor"
-import QuartoEditor from "../../../../../components/Publications/QuartoEditor"
 import { isLoggedIn } from "../../../../../hooks/useAuth"
 import useProject from "../../../../../hooks/useProject"
 import useRefreshProject from "../../../../../hooks/useRefreshProject"
+import { quartoEngine } from "../../../../../lib/quartoProject"
 import { decodeBase64Utf8 } from "../../../../../lib/strings"
 
 const fileSearchSchema = z.object({
@@ -765,7 +766,8 @@ function Files() {
         />
       )}
       {editor_open && quartoDocPath && canEdit && (
-        <QuartoEditor
+        <DocumentEditor
+          engine={quartoEngine}
           isOpen={Boolean(editor_open)}
           onClose={closeEditor}
           ownerName={accountName}

@@ -1165,6 +1165,9 @@ def hold_shell(shell_id: str) -> None:
         if op == "read":
             since = msg.get("since")
             since = since if isinstance(since, int) else last_read_end
+            # Never past the end, e.g., a count left from another shell,
+            # which would miss what's printed up to it
+            since = min(since, n_dropped + len(kept))
             if exited or since < n_dropped + len(kept):
                 answer_read(conn, since)
             else:

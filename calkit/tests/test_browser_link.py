@@ -2297,6 +2297,9 @@ def test_shells(tmp_path, monkeypatch):
     assert "typed-42" in base64.b64decode(replayed["data"]).decode()
     assert replayed["offset"] > 0
     assert not ask("shell.read", shell=shell, since=replayed["offset"])["data"]
+    # Asked from past its end, it carries on from the end
+    ahead = ask("shell.read", shell=shell, since=replayed["offset"] + 1000)
+    assert ahead["offset"] == replayed["offset"]
     with pytest.raises(ValueError):
         ask("shell.read", shell=shell, since=-1)
     # Only what has its token is answered

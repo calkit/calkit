@@ -306,28 +306,6 @@ export function openTerminal(
   }
 }
 
-/**
- * Show a project's shells still running on this machine again, each
- * minimized, e.g., after the page reloaded, which ended their terminals but
- * not them.
- */
-async function restoreTerminals(link: OverleafLinkPublic): Promise<void> {
-  const project = `${link.project_owner_name}/${link.project_name}`;
-  if (restored.has(project)) {
-    return;
-  }
-  restored.add(project);
-  const asked = Date.now();
-  const shells = await send({ type: "local.shells", project }).catch(() => []);
-  for (const { id, name, created } of shells) {
-    // Not one opened here since, whose terminal hasn't said which it is yet
-    const openedSince = created !== null && Date.parse(created) >= asked;
-    if (!openedSince && !sessions.some((s) => s.shell === id)) {
-      openTerminal(link, undefined, { id, name });
-    }
-  }
-}
-
 /** Show a terminal, minimize it to a tab, or close it, keeping it running. */
 function setView(
   session: TerminalSession,
@@ -463,8 +441,29 @@ function getTabBar(): HTMLElement {
  * terminal updated in place.
  */
 export function renderTerminalList(link: OverleafLinkPublic): HTMLElement {
+  // Show the project's shells still running on this machine again, each
+  // minimized, e.g., after the page reloaded, which ended their terminals
+  // but not them
+  const restoreTerminals = async (): Promise<void> => {
+    const project = `${link.project_owner_name}/${link.project_name}`;
+    if (restored.has(project)) {
+      return;
+    }
+    restored.add(project);
+    const asked = Date.now();
+    const shells = await send({ type: "local.shells", project }).catch(
+      () => [],
+    );
+    for (const { id, name, created } of shells) {
+      // Not one opened here since, whose terminal hasn't said which it is
+      const openedSince = created !== null && Date.parse(created) >= asked;
+      if (!openedSince && !sessions.some((s) => s.shell === id)) {
+        openTerminal(link, undefined, { id, name });
+      }
+    }
+  };
   listLink = link;
-  void restoreTerminals(link);
+  void restoreTerminals();
   if (!list) {
     const rows = el("div");
     for (const session of sessions) {

@@ -232,7 +232,10 @@ export function citationProblems(
   const path = provenance.path;
   const problems: CitationProblem[] = [];
   const missing = !provenance.exists && !provenance.stage;
-  if (citation.kind === "value" && provenance.value_error) {
+  // A results file nothing makes yet is missing, as a figure would be,
+  // unless it's a notebook's values, which the notebook's stage saves
+  const readable = !missing || /\.ipynb$/i.test(citation.path);
+  if (citation.kind === "value" && provenance.value_error && readable) {
     problems.push({
       severity: "error",
       kind: "value",

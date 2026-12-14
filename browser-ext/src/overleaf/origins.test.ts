@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 
 import { type OverleafLinkPublic, type Provenance } from "../core/types";
-import { getEditKind } from "./origins";
+import { getEditKind, getNewValueScript } from "./origins";
 
 // Modules it imports listen for changed settings as they load
 vi.hoisted(() =>
@@ -50,4 +50,15 @@ test("getEditKind", () => {
       getEditKind({ ...link, current_user_access: "read" }, kind),
     ).toBeNull();
   }
+});
+
+test("getNewValueScript", () => {
+  const script = getNewValueScript("results/values.json", "k", 0.0123);
+  expect(script).toContain('results = {"k": 0.0123}');
+  expect(script).toContain('path = Path("results/values.json")');
+  expect(script).toContain('json.dumps(results, indent=2) + "\\n"');
+  // A dotted key is nested, and a value never typed starts at zero
+  expect(getNewValueScript("r.json", "fit.slope")).toContain(
+    'results = {"fit": {"slope": 0}}',
+  );
 });

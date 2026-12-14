@@ -871,6 +871,11 @@ async function handle(
       });
     case "local.projectStatus":
       return askLocal({ type: "project.status", project: message.project });
+    case "local.shells":
+      // None from a Calkit that ends a page's shells with it
+      return askLocal({ type: "shells.list", project: message.project }).catch(
+        () => [],
+      );
     case "local.publicationSource":
       return askLocal({
         type: "publication.source",

@@ -54,6 +54,7 @@ import UploadFile from "../../../../../components/Files/UploadFile"
 import NotebookRunLauncher from "../../../../../components/Notebooks/NotebookRunLauncher"
 import NotebookView from "../../../../../components/Notebooks/NotebookView"
 import LatexEditor from "../../../../../components/Publications/LatexEditor"
+import QuartoEditor from "../../../../../components/Publications/QuartoEditor"
 import { isLoggedIn } from "../../../../../hooks/useAuth"
 import useProject from "../../../../../hooks/useProject"
 import useRefreshProject from "../../../../../hooks/useRefreshProject"
@@ -406,6 +407,13 @@ function Files() {
           ? selectedItem.path.replace(/\.pdf$/, ".tex")
           : undefined
       : undefined
+  // A Quarto document gets the Quarto editor and its preview
+  const quartoDocPath: string | undefined =
+    selectedItem?.type === "file" &&
+    selectedItem.in_repo &&
+    selectedItem.path.endsWith(".qmd")
+      ? selectedItem.path
+      : undefined
   // No pipeline deps here (that lives on the Publication object, not a file
   // listing) — the editor falls back to loading the .tex's own directory.
   const openEditor = () =>
@@ -425,7 +433,9 @@ function Files() {
   // LaTeX publication, whose source we derive) gets the LaTeX editor with its
   // preview, everything else textual gets the plain one.
   const canEdit = Boolean(
-    (latexTexPath || editableFilePath) && userHasWriteAccess && !ref,
+    (latexTexPath || quartoDocPath || editableFilePath) &&
+      userHasWriteAccess &&
+      !ref,
   )
   const openFileEditor = () =>
     navigate({ search: (prev) => ({ ...prev, file_editor_open: true }) })
@@ -673,7 +683,7 @@ function Files() {
                       gitRef={ref}
                       onEditFile={
                         canEdit
-                          ? latexTexPath
+                          ? latexTexPath || quartoDocPath
                             ? openEditor
                             : openFileEditor
                           : undefined
@@ -752,6 +762,15 @@ function Files() {
           ownerName={accountName}
           projectName={projectName}
           texPath={latexTexPath}
+        />
+      )}
+      {editor_open && quartoDocPath && canEdit && (
+        <QuartoEditor
+          isOpen={Boolean(editor_open)}
+          onClose={closeEditor}
+          ownerName={accountName}
+          projectName={projectName}
+          docPath={quartoDocPath}
         />
       )}
     </>

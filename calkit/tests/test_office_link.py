@@ -37,18 +37,43 @@ def test_get_allowed_origins(monkeypatch):
         "calkit.hub.get_hub_url", lambda: "https://Hub.Example.edu/"
     )
     monkeypatch.setenv(
-        "CALKIT_OFFICE_ORIGINS", "https://a.example.com, ,https://b.org:8443/"
+        "CALKIT_OFFICE_ORIGINS",
+        "https://a.example.com, ,https://b.org:8443/,http://c.org",
     )
     origins = get_allowed_origins()
-    assert {
+    assert origins == {
         "https://localhost:3000",
         "https://calkit.io",
-        "https://staging.calkit.io",
         "https://hub.example.edu",
         "https://a.example.com",
         "https://b.org:8443",
-    } <= origins
-    assert "" not in origins and "://" not in origins
+    }
+    # Hubs not in use, and pages not over HTTPS, which Office won't load
+    # add-ins from, aren't answered
+    monkeypatch.setattr("calkit.hub.get_hub_url", lambda: "http://localhost")
+    monkeypatch.delenv("CALKIT_OFFICE_ORIGINS")
+    assert get_allowed_origins() == {
+        "https://localhost:3000",
+        "https://calkit.io",
+    }
+
+
+def test_refused_requests(monkeypatch):
+    monkeypatch.setattr(
+        "calkit.browser_link.get_reply",
+        lambda msg: {"id": msg.get("id"), "ok": True, "result": None},
+    )
+    assert get_reply({"id": 1, "type": "job.start", "kind": "run"})["ok"]
+    assert get_reply({"id": 2, "type": "project.status"})["ok"]
+    # Only the browser link's requests and jobs the add-in uses are answered
+    for msg in [
+        {"id": 3, "type": "job.start", "kind": "clone"},
+        {"id": 4, "type": "job.start"},
+        {"id": 5, "type": "overleaf.saveSession"},
+        {"id": 6, "type": "folder.choose"},
+    ]:
+        reply = get_reply(msg)
+        assert reply["id"] == msg["id"] and not reply["ok"], msg
 
 
 def test_certs(tmp_path, monkeypatch):
@@ -221,7 +246,7 @@ def test_server(tmp_path, monkeypatch):
             )
             assert resp.status == 403 and body is None
             assert resp.getheader("Access-Control-Allow-Origin") is None
-        # A request of the browser link's is answered by it
+        # An unknown request is refused, as the browser link refuses one
         resp, body = post(port, {"id": 7, "type": "nope"}, ca_path=ca_path)
         assert resp.status == 200
         assert resp.getheader("Access-Control-Allow-Origin") == (

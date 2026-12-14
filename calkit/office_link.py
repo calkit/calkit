@@ -7,11 +7,13 @@ Office add-ins can't use native messaging, and a page served over HTTPS
 can't reach plain HTTP, so it listens on https://localhost, on the loopback
 interface only, with a certificate this machine trusts.
 
-It answers only pages from the origins Calkit knows, i.e., its hubs, the
-add-in's dev server, and any in ``CALKIT_OFFICE_ORIGINS``, by the
+It answers only pages from the origins that can serve the add-in, i.e.,
+calkit.io, the hub in use, the add-in's dev server, and any in
+``CALKIT_OFFICE_ORIGINS``, over HTTPS, as Office requires, by the
 ``Origin`` header, which a web page can't forge. Anything else gets a 403
 without CORS headers, so the browser keeps even that from the page, and
-other sites can't drive this machine through it.
+other sites can't drive this machine through it. Of the browser link's
+requests, it answers only those the add-in sends.
 
 Run as ``python -m calkit.office_link``, as it's started at login, which
 skips the CLI, or with ``calkit office link``.
@@ -35,8 +37,8 @@ MAX_FILE_BYTES = 50 * 1024 * 1024
 MAX_REQUEST_BYTES = MAX_FILE_BYTES * 4 // 3 + 1024 * 1024
 # The most of a refused request's body read before refusing it
 DISCARD_BYTES = 64 * 1024
-# The requests here, before falling back to the browser link's, and those
-# answered alongside others, as in ``calkit.browser_link``
+# The requests answered here, and those answered alongside others, as in
+# ``calkit.browser_link``
 REQUEST_TYPES = (
     "office.deck",
     "office.readFile",
@@ -44,6 +46,21 @@ REQUEST_TYPES = (
     "office.addPresentation",
     "office.findComponents",
 )
+# The browser link's requests the add-in sends, and the jobs it starts
+BROWSER_LINK_REQUEST_TYPES = (
+    "ping",
+    "checkouts.get",
+    "project.status",
+    "project.pipeline",
+    "project.provenance",
+    "project.figures",
+    "project.contentPaths",
+    "project.open",
+    "project.openInApp",
+    "job.start",
+    "job.get",
+)
+JOB_KINDS = ("run", "save")
 CONCURRENT_REQUEST_TYPES = (
     "office.deck",
     "office.readFile",
@@ -89,19 +106,21 @@ def get_origin(url: str) -> str:
 
 
 def get_allowed_origins() -> set[str]:
-    """The origins of pages the link answers: the add-in's dev server, the
-    hubs Calkit knows, and any in ``CALKIT_OFFICE_ORIGINS``,
-    comma-separated.
+    """The origins of pages the link answers: the add-in's dev server,
+    calkit.io, the hub in use, and any in ``CALKIT_OFFICE_ORIGINS``,
+    comma-separated, keeping only HTTPS ones, since Office loads add-ins
+    only over HTTPS.
     """
     import calkit.hub
 
-    urls = [DEV_ORIGIN, *calkit.hub.HUB_URLS.values()]
+    urls = [DEV_ORIGIN, calkit.hub.DEFAULT_HUB_URL]
     try:
         urls.append(calkit.hub.get_hub_url())
     except Exception:
         pass
     urls += os.environ.get(ORIGINS_ENV_VAR, "").split(",")
-    return {get_origin(url) for url in urls if url.strip()}
+    origins = {get_origin(url) for url in urls if url.strip()}
+    return {origin for origin in origins if origin.startswith("https://")}
 
 
 def get_checkout_path(project: Any) -> str:
@@ -390,7 +409,8 @@ def find_deck_links(wdir: str, content: Any) -> dict:
 
 def get_reply(msg: dict) -> dict:
     """Answer a request from the add-in, shaped as the browser link's
-    replies are, with its requests answered by it:
+    replies are, with those of its requests the add-in sends answered by
+    it, and these here:
 
     - ``office.deck``: what's known about a deck from its ``url``, as
       ``get_deck`` says.
@@ -406,9 +426,21 @@ def get_reply(msg: dict) -> dict:
     from calkit.browser_link import get_reply as get_browser_link_reply
 
     kind = msg.get("type")
-    if kind not in REQUEST_TYPES:
-        return get_browser_link_reply(msg)
     req_id = msg.get("id")
+    if kind in BROWSER_LINK_REQUEST_TYPES:
+        if kind == "job.start" and msg.get("kind") not in JOB_KINDS:
+            return {
+                "id": req_id,
+                "ok": False,
+                "error": f"Unsupported job: {msg.get('kind')}",
+            }
+        return get_browser_link_reply(msg)
+    if kind not in REQUEST_TYPES:
+        return {
+            "id": req_id,
+            "ok": False,
+            "error": f"Unknown request type {kind!r}",
+        }
     try:
         if kind == "office.deck":
             result = get_deck(msg.get("url"))

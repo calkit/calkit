@@ -216,9 +216,10 @@ Restart PowerPoint afterwards.
 To run the link yourself instead, run `calkit office link`.
 
 The link listens on https://localhost:43117 and only answers the add-in,
-i.e., pages from the hub or the add-in's dev server,
-plus any origins listed, comma-separated,
-in the `CALKIT_OFFICE_ORIGINS` environment variable.
+i.e., HTTPS pages from calkit.io, the hub you use, or the add-in's
+dev server, plus any origins listed, comma-separated,
+in the `CALKIT_OFFICE_ORIGINS` environment variable,
+and only the requests the add-in sends.
 For a deck open in PowerPoint that's in a project here, it lets the add-in
 see which project and stages it belongs to, read the project's files,
 add a stage exporting the deck to PDF, list it as a presentation,

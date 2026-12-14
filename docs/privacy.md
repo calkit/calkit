@@ -341,7 +341,10 @@ for every add-in, and Microsoft's own policies cover PowerPoint.
 If you install Calkit's link for the add-in, with `calkit office install`,
 or start it with `calkit office link`, Calkit on your computer answers the
 add-in over an encrypted connection to `localhost`,
-only from the add-in's own pages, without going through a hub:
+without going through a hub.
+It answers only pages from the hosts that can serve the add-in,
+i.e., calkit.io, the hub you use, and those you list,
+and only what the add-in asks for:
 
 - where the deck is saved, to find which project it's in, and that
   project's files and whether its pipeline is up to date;

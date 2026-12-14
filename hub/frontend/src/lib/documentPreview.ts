@@ -57,6 +57,13 @@ export class DocumentPreview {
         waiting.reject(new Error(msg.error))
       }
     }
+    // E.g., its script gone after a deploy
+    this.worker.onerror = (event) => {
+      const error = new Error(event.message || "Preview failed to load")
+      onFail(error)
+      for (const waiting of this.pending.values()) waiting.reject(error)
+      this.pending.clear()
+    }
   }
 
   // Make the worker's files these, sending only what changed

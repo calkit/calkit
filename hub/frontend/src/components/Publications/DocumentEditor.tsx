@@ -78,14 +78,16 @@ const MARKS_CSS =
 // editor and starting from the last one
 function decoratePreview(html: string, y: number): string {
   const extra = `<style>${MARKS_CSS}</style><script>addEventListener('load',()=>scrollTo(0,${Math.round(y)}));addEventListener('scroll',()=>parent.postMessage({ckPreviewScroll:scrollY},'*'),{passive:true})</script>`
-  return html.includes("</body>")
-    ? html.replace("</body>", `${extra}</body>`)
-    : html + extra
+  // The last one, since an inlined script can hold the text too
+  const end = html.lastIndexOf("</body>")
+  return end < 0 ? html + extra : html.slice(0, end) + extra + html.slice(end)
 }
 
 // Mermaid diagrams drawn as SVG, by their source, since the page's sandbox
 // can't load Mermaid itself
 const diagrams = new Map<string, string>()
+const MAX_DIAGRAMS = 100
+let nDiagrams = 0
 
 async function drawDiagrams(html: string): Promise<string> {
   const re = /<pre class="mermaid">([\s\S]*?)<\/pre>/g
@@ -98,11 +100,17 @@ async function drawDiagrams(html: string): Promise<string> {
     const { default: mermaid } = await import("mermaid")
     mermaid.initialize({ startOnLoad: false, securityLevel: "strict" })
     for (const src of missing) {
+      const id = `ck-diagram-${nDiagrams++}`
       try {
-        const { svg } = await mermaid.render(`ck-diagram-${diagrams.size}`, src)
+        const { svg } = await mermaid.render(id, src)
         diagrams.set(src, svg)
       } catch {
+        // Mermaid leaves its error drawing in the page when it fails
+        document.getElementById(`d${id}`)?.remove()
         diagrams.set(src, "")
+      }
+      if (diagrams.size > MAX_DIAGRAMS) {
+        diagrams.delete(diagrams.keys().next().value as string)
       }
     }
   }
@@ -127,7 +135,10 @@ const DocumentEditor = ({
   const viewRef = useRef<EditorView | null>(null)
   const frameRef = useRef<HTMLIFrameElement | null>(null)
   const previewRef = useRef<DocumentPreview | null>(null)
-  const componentsRef = useRef<ProjectFile[]>([])
+  const componentsRef = useRef<{
+    files: ProjectFile[]
+    written: ProjectFile[]
+  }>({ files: [], written: [] })
   const fetchedRef = useRef<Map<string, ProjectFile | null>>(new Map())
   const scrollRef = useRef(0)
   const renderTimerRef = useRef<number | null>(null)
@@ -174,7 +185,12 @@ const DocumentEditor = ({
       engine.name,
       docPath,
     ],
-    queryFn: () => loadFiles(),
+    // Fresh, at least as new as the commit read first, which is what saving
+    // checks against
+    queryFn: async () => {
+      const commitSha = await git.fetchRemoteHead()
+      return { commitSha, files: await loadFiles(true) }
+    },
     enabled: isOpen,
     staleTime: 0,
   })
@@ -183,7 +199,7 @@ const DocumentEditor = ({
   useEffect(() => {
     if (!projectFiles || initializedRef.current) return
     initializedRef.current = true
-    git.addFiles(projectFiles)
+    git.addFiles(projectFiles.files, projectFiles.commitSha)
     setActivePath(docPath)
     setReady(true)
   }, [projectFiles, docPath])
@@ -242,22 +258,27 @@ const DocumentEditor = ({
           sources,
           fetchedRef.current,
         )
-        componentsRef.current = found.files
+        componentsRef.current = found
         setProblems(found.problems)
         setFlagged(found.flagged)
       } catch (e) {
-        handleError(e as AxiosError, showToast)
+        componentsRef.current = { files: [], written: [] }
+        setFlagged([])
+        setProblems([`Components not loaded: ${String(e)}`])
       }
+      // What Calkit writes goes last, so a copy committed to the project
+      // doesn't replace it
       const files = new Map<string, string | Uint8Array>()
-      for (const f of componentsRef.current) {
+      const add = (f: ProjectFile) =>
         files.set(f.path, f.kind === "text" ? f.text ?? "" : f.bytes!)
-      }
+      componentsRef.current.files.forEach(add)
       for (const [path, bytes] of git.binariesRef.current) {
         files.set(path, bytes)
       }
       for (const [path, text] of git.buffersRef.current) {
         files.set(path, text)
       }
+      componentsRef.current.written.forEach(add)
       preview.setFiles(files)
       const page = await drawDiagrams(await preview.render(previewPath))
       setHtml(decoratePreview(page, scrollRef.current))
@@ -269,10 +290,14 @@ const DocumentEditor = ({
       setRendering(false)
       if (pendingRenderRef.current) {
         pendingRenderRef.current = false
-        void render()
+        void renderRef.current()
       }
     }
   }
+  // The latest render, which a queued one calls, so it previews the file
+  // open now
+  const renderRef = useRef(render)
+  renderRef.current = render
   const scheduleRender = () => {
     if (renderTimerRef.current) window.clearTimeout(renderTimerRef.current)
     renderTimerRef.current = window.setTimeout(() => {
@@ -333,6 +358,7 @@ const DocumentEditor = ({
     const view = viewRef.current
     if (view) applyText(change(view.state.doc.toString()))
   }
+  // Throws, keeping the draft, when it can't go where the cursor is
   const postComment = (body: string) => {
     const view = viewRef.current
     if (!view) return
@@ -341,12 +367,13 @@ const DocumentEditor = ({
       editText((text) =>
         engine.comments.add(text, sel.from, sel.to, newEntry(body)),
       )
-    } catch {
+    } catch (e) {
       showToast(
-        "Nowhere to comment",
-        "Put the cursor in a paragraph to comment on it.",
+        "Comment not added",
+        e instanceof Error ? e.message : String(e),
         "error",
       )
+      throw e
     }
   }
   // Show where a thread is in the source
@@ -377,21 +404,27 @@ const DocumentEditor = ({
     }
     if (git.dirtyRef.current.size > 0) commitModal.onOpen()
   }
-  const save = async () => {
-    try {
-      await git.save(commitMessage)
-      setSavedHere(true)
-      setCommitMessage(defaultMessage)
-      commitModal.onClose()
-      showToast("Saved", "Your changes were committed.", "success")
-    } catch (e) {
-      handleError(e as AxiosError, showToast)
-    }
-  }
   const pull = async () => {
     fetchedRef.current.clear()
     const clean = await git.pullUpdates(() => loadFiles(true))
     if (clean) scheduleRender()
+    return clean
+  }
+  // Others' pushes are merged in first, so saving never replaces them
+  const save = async () => {
+    try {
+      if ((await git.behind()) && !(await pull())) {
+        commitModal.onClose()
+        return
+      }
+      if (!(await git.save(commitMessage))) return
+      setSavedHere(true)
+      setCommitMessage(defaultMessage)
+      commitModal.onClose()
+      showToast("Saved", "Changes committed", "success")
+    } catch (e) {
+      handleError(e as AxiosError, showToast)
+    }
   }
   // biome-ignore lint/correctness/useExhaustiveDependencies: requestSave reads refs
   useEffect(() => {
@@ -405,6 +438,13 @@ const DocumentEditor = ({
     document.addEventListener("keydown", handler, true)
     return () => document.removeEventListener("keydown", handler, true)
   }, [isOpen])
+  // Leaving the page, or reloading it, asks first too
+  useEffect(() => {
+    if (!isOpen || git.dirty.size === 0) return
+    const handler = (e: BeforeUnloadEvent) => e.preventDefault()
+    window.addEventListener("beforeunload", handler)
+    return () => window.removeEventListener("beforeunload", handler)
+  }, [isOpen, git.dirty.size])
   const handleClose = () => {
     if (git.dirty.size > 0) {
       discardDialog.onOpen()
@@ -457,7 +497,7 @@ const DocumentEditor = ({
                 colorScheme="blue"
                 onClick={pull}
                 isLoading={git.pulling}
-                title="Someone else pushed changes. Pull and merge them in."
+                title="Newer commits pushed. Pull to merge."
               >
                 ↻ Pull updates
               </Button>
@@ -685,7 +725,7 @@ const DocumentEditor = ({
                       canResolve
                       showResolved={showResolvedComments}
                       onShowResolvedChange={setShowResolvedComments}
-                      emptyText="Select text in the source, then add a comment on it."
+                      emptyText="Select text in source to comment"
                       onHighlightClick={(c) => goToThread(c.id)}
                       onPostComment={(body) => postComment(body)}
                       onPostReply={(parentId, body) =>

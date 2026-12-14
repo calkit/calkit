@@ -61,7 +61,10 @@ const useGitBuffers = ({
   const [conflicts, setConflicts] = useState<Set<string>>(new Set())
   // Bumped when buffers change under the editor, so its pane remounts
   const [mergeNonce, setMergeNonce] = useState(0)
-  const addFiles = (files: ProjectFile[]) => {
+  // Files loaded at `commitSha`, or newer, which is read before them so
+  // nothing pushed meanwhile is missed
+  const addFiles = (files: ProjectFile[], commitSha?: string | null) => {
+    if (commitSha) baseShaRef.current = commitSha
     const texts: string[] = []
     for (const f of files) {
       if (f.kind === "text") {
@@ -105,14 +108,11 @@ const useGitBuffers = ({
       return null
     }
   }
-  // Record the loaded commit, then poll origin for others' pushes
+  // Poll origin for others' pushes
   // biome-ignore lint/correctness/useExhaustiveDependencies: polls for this project while enabled
   useEffect(() => {
     if (!enabled) return
     let cancelled = false
-    fetchRemoteHead().then((sha) => {
-      if (!cancelled && sha) baseShaRef.current = sha
-    })
     const timer = window.setInterval(async () => {
       const sha = await fetchRemoteHead()
       if (
@@ -138,6 +138,7 @@ const useGitBuffers = ({
     if (pulling) return false
     setPulling(true)
     try {
+      const sha = await fetchRemoteHead()
       const files = await load()
       const nextConflicts = new Set<string>()
       const added: string[] = []
@@ -199,7 +200,6 @@ const useGitBuffers = ({
       if (added.length) {
         setTextPaths((prev) => [...new Set([...prev, ...added])].sort())
       }
-      const sha = await fetchRemoteHead()
       if (sha) baseShaRef.current = sha
       setConflicts(nextConflicts)
       setUpdatesAvailable(false)
@@ -207,7 +207,7 @@ const useGitBuffers = ({
       if (nextConflicts.size > 0) {
         showToast(
           "Pulled with conflicts",
-          `${nextConflicts.size} file(s) need conflict resolution (see <<<<<<< markers).`,
+          `Conflicts in ${nextConflicts.size} file(s), marked <<<<<<<`,
           "error",
         )
         return false
@@ -215,8 +215,8 @@ const useGitBuffers = ({
       showToast(
         "Up to date",
         merged > 0
-          ? `Merged others' changes into ${merged} file(s).`
-          : "Loaded the latest changes.",
+          ? `Others' changes merged into ${merged} file(s)`
+          : "Latest changes loaded",
         "success",
       )
       return true
@@ -244,7 +244,16 @@ const useGitBuffers = ({
         "content-length": file.size,
         bodyProjectsPutProjectContents: { file, message: message || null },
       })
+      baseBuffersRef.current.set(path, text)
     }
+  }
+  // Whether others pushed since the buffers' base, so saving would replace
+  // their changes
+  const behind = async (): Promise<boolean> => {
+    const sha = await fetchRemoteHead()
+    const isBehind = !!sha && sha !== baseShaRef.current
+    if (isBehind) setUpdatesAvailable(true)
+    return isBehind
   }
   // Commit what's unsaved, tidied as the repo's hooks would, returning
   // whether it saved
@@ -264,7 +273,20 @@ const useGitBuffers = ({
           files.push({ path, text })
         }
       }
-      await (saveFiles ?? commitFiles)(files, message)
+      try {
+        await (saveFiles ?? commitFiles)(files, message)
+      } catch (e) {
+        // What was committed before it failed isn't unsaved anymore
+        setDirty(
+          new Set(
+            [...dirtyRef.current].filter(
+              (p) =>
+                buffersRef.current.get(p) !== baseBuffersRef.current.get(p),
+            ),
+          ),
+        )
+        throw e
+      }
       for (const path of dirtyRef.current) {
         baseBuffersRef.current.set(path, buffersRef.current.get(path) ?? "")
       }
@@ -276,6 +298,7 @@ const useGitBuffers = ({
         file_count: dirtyRef.current.size,
       })
       setDirty(new Set())
+      setConflicts(new Set())
       if (trimmed) setMergeNonce((n) => n + 1)
       void refreshProjectContents(ownerName, projectName, queryClient)
       return true
@@ -298,6 +321,8 @@ const useGitBuffers = ({
     mergeNonce,
     addFiles,
     edit,
+    fetchRemoteHead,
+    behind,
     pullUpdates,
     unresolved,
     save,

@@ -38,7 +38,11 @@ export interface DocumentComments {
 }
 
 export interface DocumentComponents {
+  // Project files the document reads
   files: ProjectFile[]
+  // What Calkit writes for it, e.g., its extension, which replace any
+  // copies committed to the project
+  written: ProjectFile[]
   problems: string[]
   flagged: FlaggedComponent[]
 }
@@ -126,23 +130,25 @@ export async function collectComponents(
         )
       }),
   )
-  const files: ProjectFile[] = Object.entries(body.written).map(
+  const written: ProjectFile[] = Object.entries(body.written).map(
     ([path, text]) => ({ path, kind: "text", text, generated: true }),
   )
   if (body.provenance_path && body.provenance) {
-    files.push({
+    written.push({
       path: body.provenance_path,
       kind: "text",
       text: JSON.stringify(body.provenance),
       generated: true,
     })
   }
+  const files: ProjectFile[] = []
   for (const path of body.files ?? []) {
     const file = fetched.get(path)
     if (file) files.push({ ...file, generated: true })
   }
   return {
     files,
+    written,
     problems: body.problems ?? [],
     flagged: getFlagged(body.provenance),
   }

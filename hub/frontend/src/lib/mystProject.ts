@@ -17,6 +17,8 @@ import {
 } from "./latexComments"
 import type { FileKinds } from "./latexProject"
 
+// Not a project's own plugins, which would run as the person viewing:
+// Calkit's comes from the hub
 const MYST_KINDS: FileKinds = {
   text: new Set([
     "md",
@@ -28,7 +30,6 @@ const MYST_KINDS: FileKinds = {
     "tsv",
     "toml",
     "css",
-    "mjs",
     "txt",
     "tex",
   ]),

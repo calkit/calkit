@@ -115,7 +115,14 @@ function inline(html: string, docPath: string): string {
 
 self.onmessage = async (event: MessageEvent<PreviewRequest>) => {
   const msg = event.data
-  await start()
+  try {
+    await start()
+  } catch (e) {
+    if (msg.type === "render") {
+      self.postMessage({ type: "failed", id: msg.id, error: String(e) })
+    }
+    return
+  }
   if (msg.type === "files") {
     for (const path of msg.remove ?? []) {
       vfs_remove_file(path)

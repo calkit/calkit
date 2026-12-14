@@ -279,17 +279,17 @@ async function render(docPath: string): Promise<string> {
     .use(keysPlugin)
     .runSync(tree as any, vfile)
   // The title, authors, and abstract MyST's themes show above the text
-  const authors = (
-    (frontmatter.authors as { name?: string }[] | undefined) ?? []
-  )
-    .map((a) => a.name)
-    .filter(Boolean)
+  const listed = frontmatter.authors ?? frontmatter.author ?? []
+  const authors = (Array.isArray(listed) ? listed : [listed])
+    .map((a) => (typeof a === "string" ? a : (a as { name?: unknown })?.name))
+    .filter((name): name is string => typeof name === "string" && !!name)
   const abstract =
     typeof frontmatter.abstract === "string"
       ? toHtml(parse(frontmatter.abstract))
       : ""
   const head = [
-    frontmatter.title
+    // A title taken from a heading the text still shows isn't repeated
+    frontmatter.title && !frontmatter.content_includes_title
       ? `<h1>${escapeHtml(String(frontmatter.title))}</h1>`
       : "",
     authors.length

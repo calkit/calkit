@@ -1,7 +1,7 @@
 import { beforeEach, expect, test, vi } from "vitest";
 
 import { type OverleafLinkPublic } from "../core/types";
-import { openTerminal, renderTerminalList } from "./terminals";
+import { askAgent, openTerminal, renderTerminalList } from "./terminals";
 
 const link = {
   project_owner_name: "me",
@@ -96,4 +96,15 @@ test("terminals open as windows listed in the sidebar", () => {
   expect(hosts[0].isConnected).toBe(true);
   sendFromFrame(frames[0], { calkit: "terminal", state: "closed" });
   expect(hosts[0].isConnected).toBe(false);
+});
+
+test("askAgent", () => {
+  askAgent(link, "Find what makes Ana's $k$, shown with \\ckvalue");
+  const host = [
+    ...document.querySelectorAll<HTMLElement>(".calkit-terminal"),
+  ].at(-1);
+  const frame = host?.shadowRoot?.querySelector("iframe") as HTMLIFrameElement;
+  expect(new URL(frame.src).searchParams.get("command")).toBe(
+    "claude 'Find what makes Ana'\\''s $k$, shown with \\ckvalue'",
+  );
 });

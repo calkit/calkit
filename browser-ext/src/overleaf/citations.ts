@@ -54,6 +54,7 @@ import {
   recheckAfterEdit,
 } from "./index";
 import { valueText, renderProvenance, setStarterValue } from "./origins";
+import { askAgent } from "./terminals";
 import { drawPdfBoxes, scheduleReviewThreads } from "./pdf-viewer";
 import { markRailTab, drawRail } from "./sidebar";
 import { fillShown, showCard } from "./visual";
@@ -543,9 +544,25 @@ function renderTyped(
           }
         },
       });
+      // An agent on this machine can find what computes it, or write that
+      const ask = link.local_path
+        ? el("button", {
+            class: "action secondary",
+            text: "Ask Claude",
+            title: "Open terminal with prompt typed in",
+            onClick: () =>
+              askAgent(
+                link,
+                `The paper has the number ${number.text} typed in. Find ` +
+                  "what computes it, or write a script that does, and have " +
+                  "the pipeline save it to a results file, so the paper " +
+                  "can show it from there.",
+              ),
+          })
+        : null;
       container.append(
         el("div", { class: "row", style: { marginTop: "6px" } }, [name, file]),
-        el("div", { class: "actions" }, [define]),
+        el("div", { class: "actions" }, [define, ask]),
       );
     }
   }
@@ -659,6 +676,31 @@ function renderTypedTable(
           define,
         ]),
       );
+      // An agent on this machine can find what computes it, or write that
+      if (link.local_path) {
+        const named = table.label ? `, ${table.label},` : "";
+        const first = numbers
+          .slice(0, 3)
+          .map((n) => n.text)
+          .join(", ");
+        container.append(
+          el("div", { class: "actions" }, [
+            el("button", {
+              class: "action secondary",
+              text: "Ask Claude",
+              title: "Open terminal with prompt typed in",
+              onClick: () =>
+                askAgent(
+                  link,
+                  `The paper has a table${named} typed in, with numbers ` +
+                    `like ${first}. Find what computes it, or write a ` +
+                    "script that does, and have the pipeline save it as a " +
+                    "CSV file, so the paper can show it from there.",
+                ),
+            }),
+          ]),
+        );
+      }
     }
   }
   if (canWrite) {

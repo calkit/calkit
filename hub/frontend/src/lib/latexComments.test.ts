@@ -4,6 +4,7 @@ import {
   addComment,
   commentDate,
   editComment,
+  markdownBlockStart,
   newCommentId,
   paragraphStart,
   parseComments,
@@ -140,6 +141,134 @@ describe("latex comments", () => {
         attrs: [],
       }),
     ).toThrow()
+  })
+
+  it("parses, renders, and adds Markdown threads as calkit does", () => {
+    // Rendered by `TexComment.render(markdown=True)` in calkit/latex.py
+    const rendered = [
+      "<!-- COMMENT id=0a1b2c3d resolved=true issue=https://github.com/o/p/issues/7",
+      '  highlight={text: "a \\"b\\", c", occ: 2} origin={tool: "x", v: 2}',
+      "  A. Reviewer <a.reviewer@uni.edu> (2026-09-06 08:44):",
+      "    This well-known result -- > is quite reasonable, but the comparison with",
+      "    the state-of-the-art methods needs work.",
+      "  Person, Other:",
+      "    Reply: yes.",
+      "-->",
+    ]
+    const [t] = parseComments(["Text before.", ...rendered, "A paragraph."])
+    expect([t.lineno, t.nlines, t.markdown]).toEqual([2, rendered.length, true])
+    expect([t.id, t.issue, t.resolved, t.highlight, t.occ]).toEqual([
+      "0a1b2c3d",
+      "https://github.com/o/p/issues/7",
+      true,
+      'a "b", c',
+      2,
+    ])
+    expect(t.attrs).toEqual([["origin", '{tool: "x", v: 2}']])
+    expect(t.entries.map((e) => [e.author, e.email, e.date])).toEqual([
+      ["A. Reviewer", "a.reviewer@uni.edu", "2026-09-06 08:44"],
+      ["Person, Other", null, null],
+    ])
+    expect(renderComment(t)).toEqual(rendered)
+    // What would close the HTML comment early is broken up
+    expect(
+      renderComment({
+        ...t,
+        attrs: [],
+        entries: [
+          {
+            author: "A. Reviewer",
+            email: "a.reviewer@uni.edu",
+            date: "2026-09-06 08:44",
+            text: "This well-known result --> is quite reasonable, but the comparison with the state-of-the-art methods needs work.",
+          },
+          {
+            author: "Person, Other",
+            email: null,
+            date: null,
+            text: "Reply: yes.",
+          },
+        ],
+      }).slice(2, 5),
+    ).toEqual(rendered.slice(2, 5))
+    // Ones in fenced code are only shown, and an unclosed one isn't a thread
+    const doc = [
+      "---",
+      "title: T",
+      "---",
+      "",
+      "# Exponential decay",
+      "",
+      "<!-- COMMENT id=11111111",
+      "  A:",
+      "    First.",
+      "-->",
+      "The measurements decay",
+      "at a rate.",
+      "",
+      "```python",
+      "<!-- COMMENT id=99999999",
+      "  A:",
+      "    Example.",
+      "-->",
+      "x = 1",
+      "```",
+      "",
+      ":::{ckfigure} figures/fit.svg",
+      ":label: fig-fit",
+      "",
+      "The caption.",
+      ":::",
+      "",
+    ]
+    expect(
+      parseComments(doc).map((c) => [c.id, c.lineno, c.nlines, c.markdown]),
+    ).toEqual([["11111111", 7, 4, true]])
+    expect(parseComments(["<!-- COMMENT", "  A:", "    Hi."])).toEqual([])
+    // Where calkit puts a new thread: above the block at or after a line,
+    // a heading being its own, below threads already there; and a MyST
+    // directive is one block
+    expect(
+      [1, 5, 6, 12, 13, 23, 25].map((n) => markdownBlockStart(doc, n)),
+    ).toEqual([1, 5, 11, 11, 14, 22, 22])
+    expect(markdownBlockStart(doc, 27)).toBeNull()
+    const added = addComment(doc, 6, {
+      entries: [
+        {
+          author: "B",
+          email: "b@x.org",
+          date: "2026-10-09 12:00",
+          text: "Second.",
+        },
+      ],
+      highlight: "decay",
+      occ: 0,
+      resolved: false,
+      id: "22222222",
+      issue: null,
+      attrs: [],
+      markdown: true,
+    })
+    expect(added.slice(9, 16)).toEqual([
+      "-->",
+      '<!-- COMMENT id=22222222 highlight={text: "decay"}',
+      "  B <b@x.org> (2026-10-09 12:00):",
+      "    Second.",
+      "-->",
+      "The measurements decay",
+      "at a rate.",
+    ])
+    const threads = parseComments(added)
+    expect(threads.map((c) => c.id)).toEqual(["11111111", "22222222"])
+    // Edits keep it Markdown, and removing takes out only it
+    const replied = editComment(added, threads[1], (c) => ({
+      ...c,
+      resolved: true,
+    }))
+    expect(replied[10]).toBe(
+      '<!-- COMMENT id=22222222 resolved=true highlight={text: "decay"}',
+    )
+    expect(editComment(added, threads[1], null)).toEqual(doc)
   })
 
   it("makes IDs and dates as the schema writes them", () => {

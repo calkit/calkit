@@ -1,5 +1,6 @@
 // The Calkit LaTeX comment schema, as in calkit/latex.py: a thread is a
-// `% COMMENT` block above the paragraph it's about, so comments made in the
+// `% COMMENT` block, or in Markdown, a `<!-- COMMENT` one, above the
+// paragraph it's about, so comments made in the
 // editor are edits to the source like any other, saved with it. It has no
 // dependencies, so the browser extension can use it too.
 
@@ -22,6 +23,8 @@ export interface TexThread {
   // Where the block is: its `% COMMENT` line, from 1, and its length
   lineno: number
   nlines: number
+  // Whether it's in Markdown, as an HTML comment, rather than LaTeX
+  markdown?: boolean
 }
 
 const AUTHOR_RE =
@@ -94,24 +97,146 @@ function parseMapping(raw: string): Record<string, string | number> {
   return out
 }
 
+// Markdown's fenced code, where a thread is only shown, e.g., as an example
+const MD_FENCE = /^[ ]{0,3}(`{3,}|~{3,})/
+// What a new thread goes above: also MyST's directives, fenced with colons
+const MD_BLOCK_FENCE = /^[ ]{0,3}(`{3,}|~{3,}|:{3,})/
+const MD_HEADING = /^[ ]{0,3}#{1,6}(\s|$)/
+
+function isFenceEnd(line: string, fence: string): boolean {
+  return new RegExp(`^[ ]{0,3}${fence[0]}{${fence.length},}\\s*$`).test(line)
+}
+
+// Roughly what Pandoc would print for a bit of Markdown, as `demarkdown` in
+// calkit/latex.py
+function demarkdown(text: string): string {
+  return text
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/^[ ]{0,3}(`{3,}|~{3,}).*$/gm, " ")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\$[^$]*\$/g, " ")
+    .replace(/^\s*(#{1,6}|[-*+]|\d+[.)]|>)\s+/gm, "")
+    .replace(/[*`]|\b_|_\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
+// Markdown's paragraph-sized blocks, by their first and last lines, from 1,
+// as `markdown_blocks` in calkit/latex.py splits them
+function markdownBlocks(lines: string[]): { first: number; last: number }[] {
+  const out: { first: number; last: number }[] = []
+  let cur: number[] = []
+  // The fence that closes the code or directive being read, if any
+  let fence: string | null = null
+  // Whether the HTML comment being read, if any, is part of a block
+  let keep: boolean | null = null
+  const end = () => {
+    if (cur.length && demarkdown(cur.map((n) => lines[n - 1]).join("\n"))) {
+      out.push({ first: cur[0], last: cur[cur.length - 1] })
+    }
+    cur = []
+  }
+  lines.forEach((text, i) => {
+    const n = i + 1
+    if (fence !== null) {
+      cur.push(n)
+      if (isFenceEnd(text, fence)) {
+        end()
+        fence = null
+      }
+      return
+    }
+    if (keep !== null) {
+      if (keep) cur.push(n)
+      if (text.includes("-->")) keep = null
+      return
+    }
+    if (!text.trim()) {
+      end()
+      return
+    }
+    // A comment taking whole lines, unless it's a Calkit directive, is
+    // inside a paragraph without ending it
+    if (/^[ ]{0,3}<!--/.test(text) && !/^\s*<!--.*?-->\s*\S/.test(text)) {
+      const directive = /^\s*<!--\s*calkit\s/.test(text)
+      if (cur.length || directive) cur.push(n)
+      if (!text.includes("-->")) keep = cur.length > 0 || directive
+      return
+    }
+    const m = MD_BLOCK_FENCE.exec(text)
+    if (m) {
+      fence = m[1]
+      cur.push(n)
+      return
+    }
+    if (MD_HEADING.test(text)) {
+      end()
+      cur.push(n)
+      end()
+      return
+    }
+    cur.push(n)
+  })
+  end()
+  return out
+}
+
+// Where the Markdown block at or after a line starts, below any threads
+// above it
+export function markdownBlockStart(
+  lines: string[],
+  line: number,
+): number | null {
+  return markdownBlocks(lines).find((b) => b.last >= line)?.first ?? null
+}
+
+// Threads in LaTeX, as `% COMMENT` blocks, or in Markdown, as
+// `<!-- COMMENT` ones with the lines LaTeX has after its `%`
 export function parseComments(lines: string[]): TexThread[] {
   const out: TexThread[] = []
+  // LaTeX's are found regardless of fences, so a stray line of backticks
+  // can't hide them
+  let fence: string | null = null
   let i = 0
   while (i < lines.length) {
-    if (!/^% COMMENT( |$)/.test(lines[i])) {
+    const opened: RegExpExecArray | null =
+      fence === null ? MD_FENCE.exec(lines[i]) : null
+    if (opened) {
+      fence = opened[1]
+    } else if (fence !== null && isFenceEnd(lines[i], fence)) {
+      fence = null
+    }
+    const markdown = fence === null && /^<!-- COMMENT( |$)/.test(lines[i])
+    if (!markdown && !/^% COMMENT( |$)/.test(lines[i])) {
       i++
       continue
     }
     const start = i
-    let header = lines[i].slice("% COMMENT".length)
-    const entries: TexEntry[] = []
+    let header = lines[i].slice(lines[i].indexOf("COMMENT") + 7)
+    const body: string[] = []
     i++
-    while (i < lines.length && /^%( {3}|$)/.test(lines[i])) {
-      const body = lines[i].slice(1)
-      const indent = body.length - body.trimStart().length
-      const author = indent === 3 ? AUTHOR_RE.exec(body.trim()) : null
-      if (!entries.length && indent === 3 && /^\s*\w+=/.test(body)) {
-        header += ` ${body.trim()}`
+    if (markdown) {
+      let last = i
+      while (last < lines.length && !lines[last].includes("-->")) last++
+      if (header.includes("-->") || last >= lines.length) continue
+      body.push(
+        ...lines.slice(i, last).map((ln) => ` ${ln}`),
+        ` ${lines[last].split("-->")[0]}`,
+      )
+      i = last + 1
+    } else {
+      while (i < lines.length && /^%( {3}|$)/.test(lines[i])) {
+        body.push(lines[i].slice(1))
+        i++
+      }
+    }
+    const entries: TexEntry[] = []
+    for (const b of body) {
+      const indent = b.length - b.trimStart().length
+      const author = indent === 3 ? AUTHOR_RE.exec(b.trim()) : null
+      if (!entries.length && indent === 3 && /^\s*\w+=/.test(b)) {
+        header += ` ${b.trim()}`
       } else if (author?.groups) {
         entries.push({
           author: author.groups.name.trim(),
@@ -121,9 +246,8 @@ export function parseComments(lines: string[]): TexThread[] {
         })
       } else if (indent > 3 && entries.length) {
         const e = entries[entries.length - 1]
-        e.text = `${e.text} ${body.trim()}`.trim()
+        e.text = `${e.text} ${b.trim()}`.trim()
       }
-      i++
     }
     if (!entries.length) continue
     const thread: TexThread = {
@@ -136,6 +260,7 @@ export function parseComments(lines: string[]): TexThread[] {
       attrs: [],
       lineno: start + 1,
       nlines: i - start,
+      markdown,
     }
     for (const [key, raw] of parseHeader(header)) {
       if (key === "highlight") {
@@ -185,6 +310,8 @@ function wrap(text: string, width: number, indent: string): string[] {
 }
 
 export function renderComment(t: TexThread): string[] {
+  // Text that would end a Markdown thread's HTML comment early
+  const safe = (v: string) => (t.markdown ? v.split("-->").join("-- >") : v)
   const fmt = (v: string) => (/^[^\s"{}]+$/.test(v) ? v : JSON.stringify(v))
   const attrs: string[] = []
   if (t.id) attrs.push(`id=${fmt(t.id)}`)
@@ -195,22 +322,26 @@ export function renderComment(t: TexThread): string[] {
     attrs.push(`highlight={text: ${JSON.stringify(t.highlight)}${occ}}`)
   }
   attrs.push(...t.attrs.map(([k, v]) => `${k}=${v}`))
-  const out = ["% COMMENT"]
+  const [first, indent] = t.markdown
+    ? ["<!-- COMMENT", "  "]
+    : ["% COMMENT", "%   "]
+  const out = [first]
   // Attributes continue onto their own lines when they don't fit
-  for (const attr of attrs) {
+  for (const attr of attrs.map(safe)) {
     const last = out[out.length - 1]
-    if (last === "% COMMENT" || last.length + 1 + attr.length <= 79) {
+    if (last === first || last.length + 1 + attr.length <= 79) {
       out[out.length - 1] = `${last} ${attr}`
     } else {
-      out.push(`%   ${attr}`)
+      out.push(indent + attr)
     }
   }
   for (const e of t.entries) {
     const email = e.email ? ` <${e.email}>` : ""
     const date = e.date ? ` (${e.date})` : ""
-    out.push(`%   ${e.author}${email}${date}:`)
-    out.push(...wrap(e.text, 79, "%     "))
+    out.push(indent + safe(`${e.author}${email}${date}:`))
+    out.push(...wrap(safe(e.text), 79, `${indent}  `))
   }
+  if (t.markdown) out.push("-->")
   return out
 }
 
@@ -252,7 +383,9 @@ export function addComment(
   line: number,
   thread: Omit<TexThread, "lineno" | "nlines">,
 ): string[] {
-  const start = paragraphStart(lines, line)
+  const start = thread.markdown
+    ? markdownBlockStart(lines, line)
+    : paragraphStart(lines, line)
   if (start === null) {
     throw new Error(`No paragraph at or after line ${line}`)
   }

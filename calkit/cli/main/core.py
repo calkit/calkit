@@ -5854,6 +5854,32 @@ def run(
     # Close logger file handler to prevent permissions issues if deleting
     dvc.log.logger.removeHandler(file_handler)
     file_handler.close()
+    # DVC writes lock files with this platform's line endings and stages them
+    # without Git's attributes, so on Windows each would be committed with
+    # every line changed
+    if os.linesep != "\n":
+        staged = set(calkit.git.get_staged_files(repo=repo))
+        lock_paths = [
+            p
+            for p in staged.union(
+                calkit.git.get_changed_files(repo=repo),
+                calkit.git.get_untracked_files(repo=repo),
+            )
+            if posixpath.basename(p) == "dvc.lock"
+        ]
+        for lock_path in lock_paths:
+            fpath = os.path.join(repo.working_dir, lock_path)
+            try:
+                with open(fpath, "rb") as lock_file:
+                    lock_bytes = lock_file.read()
+                if b"\r\n" in lock_bytes:
+                    with open(fpath, "wb") as lock_out:
+                        lock_out.write(lock_bytes.replace(b"\r\n", b"\n"))
+            except OSError:
+                continue
+        relock_paths = [p for p in lock_paths if p in staged]
+        if relock_paths:
+            repo.git.add("--", *relock_paths)
     # Get Git status after running
     git_changed_files_after = calkit.git.get_changed_files(repo=repo)
     git_staged_files_after = calkit.git.get_staged_files(repo=repo)
@@ -6126,7 +6152,7 @@ def run(
                 continue
             os.makedirs(os.path.dirname(fpath), exist_ok=True)
             # Sorted so runs on different machines merge cleanly
-            with open(fpath, "w") as f:
+            with open(fpath, "w", encoding="utf-8", newline="\n") as f:
                 json.dump(dict(sorted(runs.items())), f, indent=2)
                 f.write("\n")
             written.append(fpath)

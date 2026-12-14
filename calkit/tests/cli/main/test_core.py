@@ -2771,6 +2771,18 @@ def test_run(tmp_dir):
     # Check we can run for inputs and outputs
     subprocess.check_call(["calkit", "run", "--input", "script.py"])
     subprocess.check_call(["calkit", "run", "--output", "test.txt"])
+    # The lock DVC writes and stages has LF line endings, as Git's attributes
+    # say, rather than this platform's
+    with open("script.py", "a") as f:
+        f.write("\n# Changed\n")
+    subprocess.check_call(["calkit", "run"])
+    with open("dvc.lock", "rb") as f:
+        assert b"\r\n" not in f.read()
+    staged = subprocess.check_output(["git", "show", ":dvc.lock"])
+    assert b"\r\n" not in staged
+    subprocess.check_call(
+        ["calkit", "save", "-am", "Run pipeline", "--no-push"]
+    )
     # A DVC repo that can't be opened is reported as such, not mistaken for
     # a missing one that 'dvc init' would then refuse to create
     with open("not-a-dir", "w") as f:

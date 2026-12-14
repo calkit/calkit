@@ -1414,7 +1414,8 @@ def new_comment(
     ] = False,
 ) -> None:
     """Start a review comment thread above a paragraph of a LaTeX or
-    Markdown document, printing its ID.
+    Markdown document, or after the text it's about in a Quarto document,
+    printing its ID.
 
     A comment on a PDF is added to the publication's review file instead,
     as a numbered item saying where it's about, e.g., Page 3, line 120
@@ -1461,6 +1462,38 @@ def new_comment(
         return
     if line is None:
         raise_error("--line is required, except for a PDF")
+    # Quarto's are editorial marks after the text they're about
+    if path.lower().endswith(".qmd"):
+        import calkit.quarto
+
+        entry = comment_entry(text, author, email)
+        thread = calkit.quarto.QuartoComment(
+            [
+                calkit.quarto.CommentEntry(
+                    entry.author, entry.text, entry.email, entry.date
+                )
+            ],
+            highlight=highlight or None,
+            id=calkit.quarto.new_comment_id(),
+        )
+        content = pathlib.Path(path).read_text(encoding="utf-8")
+        try:
+            content, thread = calkit.quarto.add_comment(
+                content, line, thread, occ=occ
+            )
+        except ValueError as e:
+            raise_error(str(e))
+        calkit.write_text(path, content)
+        if as_json:
+            typer.echo(
+                json.dumps(
+                    calkit.quarto.comment_to_dict(path, thread, content),
+                    indent=2,
+                )
+            )
+        else:
+            typer.echo(thread.id)
+        return
     lines = pathlib.Path(path).read_text(encoding="utf-8").split("\n")
     tc = calkit.latex.TexComment(
         [comment_entry(text, author, email)],

@@ -15,6 +15,8 @@ from typing_extensions import Annotated
 from calkit.cli.core import raise_error, warn
 
 if TYPE_CHECKING:
+    import calkit.latex
+    import calkit.quarto
     from calkit.models.pipeline import QuartoStage
 
 # Runs a command in a directory, finding it on PATH as a shell would, e.g.,
@@ -272,3 +274,161 @@ def render(
             )
         finally:
             os.chdir(wdir)
+
+
+comments_app = typer.Typer(no_args_is_help=True)
+# As for 'calkit latex comments', the project's commands, e.g., 'calkit new
+# comment', work with these too
+quarto_app.add_typer(
+    comments_app,
+    name="comments",
+    help="Work with review comments in Quarto documents.",
+    hidden=True,
+)
+
+_ID_OPTION = typer.Option("--id", help="ID of the thread.")
+_LINE_OPTION = typer.Option(
+    "--line", "-l", help="Number of the line the thread is in."
+)
+
+
+def find_comment_file(path: str | None, id: str | None) -> str | None:
+    """The Quarto document a comment command is for, or None if it's for
+    another kind of document."""
+    import calkit
+    import calkit.quarto
+
+    if path is not None:
+        return path if path.lower().endswith(".qmd") else None
+    if id is None:
+        return None
+    return calkit.quarto.find_comment_path(calkit.load_calkit_info(), id)
+
+
+def edit_comment(
+    path: str,
+    id: str | None,
+    line: int | None,
+    reply: calkit.latex.Entry | None = None,
+    resolved: bool | None = None,
+    delete: bool = False,
+) -> calkit.quarto.QuartoComment:
+    """Reply to, resolve or reopen, or delete one thread in a Quarto
+    document and write it back, giving the thread an ID if it had none."""
+    import calkit
+    import calkit.quarto
+
+    if (id is None) == (line is None):
+        raise_error("Specify one of --id or --line")
+    if not os.path.isfile(path):
+        raise_error(f"{path} does not exist")
+    text = Path(path).read_text(encoding="utf-8")
+    comment = calkit.quarto.find_comment(text, id=id, line=line)
+    if comment is None:
+        raise_error(f"No comment thread in {path} at {id or line}")
+    if delete:
+        text = calkit.quarto.delete_comment(text, comment)
+    else:
+        if reply is not None:
+            comment.entries.append(
+                calkit.quarto.CommentEntry(
+                    reply.author, reply.text, reply.email, reply.date
+                )
+            )
+        if resolved is not None:
+            comment.resolved = resolved
+        comment.id = comment.id or calkit.quarto.new_comment_id()
+        text = calkit.quarto.write_comment(text, comment)
+    calkit.write_text(path, text)
+    return comment
+
+
+@comments_app.command(name="list")
+def list_comments(
+    path: Annotated[str, typer.Argument()],
+    unresolved: Annotated[bool, typer.Option("--unresolved", "-u")] = False,
+    as_json: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Same as 'calkit list comments'."""
+    from calkit.cli.list import list_comments
+
+    list_comments(path, unresolved=unresolved, as_json=as_json)
+
+
+@comments_app.command(name="add")
+def add_comment(
+    path: Annotated[str, typer.Argument()],
+    line: Annotated[int, typer.Option("--line", "-l")],
+    text: Annotated[str, typer.Option("--text", "-m")],
+    highlight: Annotated[str | None, typer.Option("--highlight")] = None,
+    occ: Annotated[int, typer.Option("--occ")] = 0,
+    author: Annotated[str | None, typer.Option("--author")] = None,
+    email: Annotated[str | None, typer.Option("--email")] = None,
+    as_json: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Same as 'calkit new comment'."""
+    from calkit.cli.new import new_comment
+
+    new_comment(
+        path,
+        text=text,
+        line=line,
+        highlight=highlight,
+        occ=occ,
+        author=author,
+        email=email,
+        as_json=as_json,
+    )
+
+
+@comments_app.command(name="reply")
+def reply_to_comment(
+    path: Annotated[str, typer.Argument()],
+    text: Annotated[str, typer.Option("--text", "-m")],
+    id: Annotated[str | None, _ID_OPTION] = None,
+    line: Annotated[int | None, _LINE_OPTION] = None,
+    author: Annotated[str | None, typer.Option("--author")] = None,
+    email: Annotated[str | None, typer.Option("--email")] = None,
+) -> None:
+    """Same as 'calkit update comment --reply'."""
+    from calkit.cli.update import update_comment
+
+    update_comment(
+        path, id=id, line=line, reply=text, author=author, email=email
+    )
+
+
+@comments_app.command(name="resolve")
+def resolve_comment(
+    path: Annotated[str, typer.Argument()],
+    id: Annotated[str | None, _ID_OPTION] = None,
+    line: Annotated[int | None, _LINE_OPTION] = None,
+) -> None:
+    """Same as 'calkit update comment --resolve'."""
+    from calkit.cli.update import update_comment
+
+    update_comment(path, id=id, line=line, resolve=True)
+
+
+@comments_app.command(name="reopen")
+def reopen_comment(
+    path: Annotated[str, typer.Argument()],
+    id: Annotated[str | None, _ID_OPTION] = None,
+    line: Annotated[int | None, _LINE_OPTION] = None,
+) -> None:
+    """Same as 'calkit update comment --reopen'."""
+    from calkit.cli.update import update_comment
+
+    update_comment(path, id=id, line=line, reopen=True)
+
+
+@comments_app.command(name="delete")
+def delete_comment(
+    path: Annotated[str, typer.Argument()],
+    id: Annotated[str | None, _ID_OPTION] = None,
+    line: Annotated[int | None, _LINE_OPTION] = None,
+) -> None:
+    """Same as 'calkit delete comment'."""
+    from calkit.cli.delete import delete_comment
+
+    delete_comment(path, id=id, line=line)

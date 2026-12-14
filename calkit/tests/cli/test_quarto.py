@@ -210,3 +210,122 @@ def test_render_from_stage(
         result = CliRunner().invoke(app, ["quarto", "render", *args])
         assert result.exit_code != 0, args
         assert expected in result.output, (args, result.output)
+
+
+def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    def ck(*args: str) -> str:
+        return subprocess.run(
+            [sys.executable, "-m", "calkit", *args],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "name": "test",
+                "pipeline": {
+                    "stages": {
+                        "doc": {
+                            "kind": "quarto",
+                            "target_path": "doc.qmd",
+                            "environment": "_system",
+                        }
+                    }
+                },
+            },
+            f,
+        )
+    Path("doc.qmd").write_text(
+        "---\ntitle: T\n---\n\nThe wake recovers quickly,\nwithin 3D.\n\n"
+        "{{< include part.qmd >}}\n"
+    )
+    Path("part.qmd").write_text("Included [>> old note] text.\n")
+    # Started after its highlight, by the project's commands and by
+    # 'calkit quarto comments', which say the same thing
+    added = json.loads(
+        ck(
+            "new",
+            "comment",
+            "doc.qmd",
+            "-l",
+            "5",
+            "-m",
+            "How quickly?",
+            "--highlight",
+            "recovers quickly",
+            "--author",
+            "A B",
+            "--email",
+            "a@b.org",
+            "--json",
+        )
+    )
+    id = added["id"]
+    assert id.startswith("c-") and added["highlight"]["text"] == (
+        "recovers quickly"
+    )
+    assert (
+        Path("doc.qmd")
+        .read_text()
+        .split("\n")[4]
+        .startswith(
+            f'The wake [!! recovers quickly][>> How quickly?]{{#{id} author="A B"'
+        )
+    )
+    # Found by ID alone among the project's documents
+    assert (
+        ck("update", "comment", "--id", id, "-r", "Fast.", "--author", "C")
+        == id
+    )
+    assert ck("quarto", "comments", "resolve", "doc.qmd", "--id", id) == id
+    listed = json.loads(ck("list", "comments", "--json"))
+    assert [
+        (c["path"], c["resolved"], len(c["messages"])) for c in listed
+    ] == [
+        ("doc.qmd", True, 2),
+        ("part.qmd", False, 1),
+    ]
+    assert json.loads(ck("list", "comments", "--unresolved", "--json"))[0][
+        "path"
+    ] == ("part.qmd")
+    assert json.loads(ck("quarto", "comments", "list", "doc.qmd", "--json"))[
+        0
+    ]["messages"][1] == {
+        "author": "C",
+        "email": None,
+        "date": listed[0]["messages"][1]["date"],
+        "text": "Fast.",
+    }
+    # A thread without an ID gets one when edited by its line, and deleting
+    # keeps the text it highlighted
+    new_id = ck("quarto", "comments", "reopen", "part.qmd", "-l", "1")
+    assert new_id.startswith("c-") and new_id in Path("part.qmd").read_text()
+    ck("delete", "comment", "--id", id)
+    ck("quarto", "comments", "delete", "part.qmd", "--id", new_id)
+    assert Path("doc.qmd").read_text().split("\n")[4] == (
+        "The wake recovers quickly,"
+    )
+    assert Path("part.qmd").read_text() == "Included text.\n"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "calkit",
+            "update",
+            "comment",
+            "doc.qmd",
+            "-l",
+            "1",
+            "--resolve",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert (
+        result.returncode != 0
+        and "No comment thread" in result.stderr + result.stdout
+    )

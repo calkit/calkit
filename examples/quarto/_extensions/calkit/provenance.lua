@@ -620,6 +620,101 @@ local function component_div(el, kind)
   return out
 end
 
+-- Comment marks, e.g., [>> Why?], removed, keeping text a [!! ...] mark
+-- highlights, since only Quarto 2 reads them. Pandoc reads one with
+-- attributes as a span starting with >>, and one without as text.
+local QUARTO_2 = quarto.version ~= nil and quarto.version[1] >= 2
+
+local function strip_marks(inlines)
+  local out = pandoc.Inlines({})
+  local mode, depth, skip_space = nil, 0, false
+  local mark_i, mark_len = 0, 0
+  local function add(el)
+    if el.t == "Space" and (#out == 0 or out[#out].t == "Space") then
+      return
+    end
+    out:insert(el)
+  end
+  for i, el in ipairs(inlines) do
+    local start_len = #out
+    local first = el.t == "Span" and el.content[1] or nil
+    local marker = first and first.t == "Str" and first.text or nil
+    if skip_space and el.t == "Space" then
+      skip_space = false
+    elseif mode == nil and el.t == "Span"
+      and el.classes:includes("quarto-edit-comment") then
+      skip_space = false
+    elseif mode == nil and el.t == "Span"
+      and el.classes:includes("quarto-highlight") then
+      out:extend(el.content)
+    elseif mode == nil and (marker == ">>" or marker == "!!")
+      and (el.content[2] == nil or el.content[2].t == "Space") then
+      if marker == "!!" then
+        out:extend({table.unpack(el.content, 3)})
+      end
+    elseif el.t == "Str" then
+      local s, p, kept = el.text, 1, {}
+      while p <= #s do
+        if mode == nil then
+          local a = s:find("[", p, true)
+          local next_el = inlines[i + 1]
+          local m = a and s:sub(a + 1, a + 2)
+          if a == nil then
+            table.insert(kept, s:sub(p))
+            break
+          elseif (m == ">>" or m == "!!") and a + 2 == #s
+            and next_el and next_el.t == "Space" then
+            table.insert(kept, s:sub(p, a - 1))
+            mode = m == ">>" and "comment" or "highlight"
+            depth, skip_space = 1, true
+            mark_i, mark_len = i, start_len
+            p = a + 3
+          else
+            table.insert(kept, s:sub(p, a))
+            p = a + 1
+          end
+        else
+          local a = s:find("[%[%]]", p)
+          if a == nil then
+            if mode == "highlight" then
+              table.insert(kept, s:sub(p))
+            end
+            break
+          end
+          depth = depth + (s:sub(a, a) == "[" and 1 or -1)
+          if mode == "highlight" then
+            table.insert(kept, s:sub(p, depth == 0 and a - 1 or a))
+          end
+          if depth == 0 then
+            mode = nil
+          end
+          p = a + 1
+        end
+      end
+      local text = table.concat(kept)
+      if text ~= "" then
+        add(pandoc.Str(text))
+      end
+    elseif mode ~= "comment" then
+      add(el)
+    end
+  end
+  -- A bracket that never closed wasn't a mark
+  if mode ~= nil then
+    local reverted = pandoc.Inlines({table.unpack(out, 1, mark_len)})
+    reverted:extend({table.unpack(inlines, mark_i)})
+    return reverted
+  end
+  return out
+end
+
+local function handle_inlines(inlines)
+  if QUARTO_2 then
+    return nil
+  end
+  return strip_marks(inlines)
+end
+
 local function handle(el)
   for name, kind in pairs(KINDS) do
     if el.classes:includes(name) then
@@ -643,4 +738,4 @@ local function handle(el)
   return nil
 end
 
-return {{Div = handle}}
+return {{Inlines = handle_inlines}, {Div = handle}}

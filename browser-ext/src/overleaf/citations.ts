@@ -53,7 +53,7 @@ import {
   showInPanel,
   recheckAfterEdit,
 } from "./index";
-import { valueText, renderProvenance } from "./origins";
+import { valueText, renderProvenance, setStarterValue } from "./origins";
 import { drawPdfBoxes, scheduleReviewThreads } from "./pdf-viewer";
 import { markRailTab, drawRail } from "./sidebar";
 import { fillShown, showCard } from "./visual";
@@ -253,7 +253,7 @@ export async function fillCard(
     if (item.table) {
       const tables = await projectTables(link);
       clear(body);
-      renderTypedTable(body, link, item.table.numbers, tables, at);
+      renderTypedTable(body, link, item.table, tables, at);
       return;
     }
     const provenance = await citationProvenance(link, item.citation);
@@ -506,6 +506,48 @@ function renderTyped(
         }),
       );
     }
+    // Shown from a results file nothing makes yet, it's a gap like any
+    // other component's, whose card then defines what makes it
+    if (canWrite) {
+      const name = textInput({ placeholder: "Name, e.g., rate_constant" });
+      const file = textInput({ placeholder: "File, e.g., results.json" });
+      file.value = "results/values.json";
+      const define = el("button", {
+        class: "action",
+        text: "Define origin",
+        title: "Show it from this file, then define what makes it",
+        onClick: async () => {
+          const key = name.value.trim();
+          const path = file.value.trim();
+          if (!/^[A-Za-z_][\w.-]*$/.test(key)) {
+            clear(message).append(errorMessage("Enter a name"));
+            name.focus();
+            return;
+          }
+          if (!/\.(json|ya?ml|toml)$/i.test(path)) {
+            clear(message).append(
+              errorMessage("Use a .json, .yaml, or .toml file"),
+            );
+            return;
+          }
+          setStarterValue(path, key, number.value);
+          const error = await replaceInEditor(
+            link,
+            at,
+            citationText(
+              typedNumberCitation(number, { path, key, value: number.value }),
+            ),
+          );
+          if (error) {
+            clear(message).append(errorMessage(error));
+          }
+        },
+      });
+      container.append(
+        el("div", { class: "row", style: { marginTop: "6px" } }, [name, file]),
+        el("div", { class: "actions" }, [define]),
+      );
+    }
   }
   if (canWrite) {
     container.append(ignoreRow(link, at, message, "a result"));
@@ -520,10 +562,11 @@ function renderTyped(
 function renderTypedTable(
   container: HTMLElement,
   link: OverleafLinkPublic,
-  numbers: TypedNumber[],
+  table: { numbers: TypedNumber[]; label?: string },
   tables: TableFile[],
   at: { version: number; index: number },
 ): void {
+  const { numbers } = table;
   const matches = typedTableMatches({ numbers }, tables);
   const canWrite = link.current_user_access !== "read";
   const message = el("div", { class: "small", style: { marginTop: "6px" } });
@@ -581,6 +624,42 @@ function renderTypedTable(
           "e.g., with pandas' to_csv, so the paper can show it from there.",
       }),
     );
+    // Shown from a file nothing makes yet, it's a gap like any other
+    // component's, whose card then defines what makes it
+    if (canWrite) {
+      const file = textInput({ placeholder: "File, e.g., tables/rates.csv" });
+      file.value = `tables/${
+        (table.label ?? "table").replace(/[^A-Za-z0-9_.-]/g, "-") || "table"
+      }.csv`;
+      const define = el("button", {
+        class: "action",
+        text: "Define origin",
+        title: "Show it from this file, then define what makes it",
+        onClick: async () => {
+          const path = file.value.trim();
+          if (!/\.(csv|tsv|tex)$/i.test(path)) {
+            clear(message).append(
+              errorMessage("Use a .csv, .tsv, or .tex file"),
+            );
+            return;
+          }
+          const error = await replaceInEditor(
+            link,
+            at,
+            citationText({ kind: "table", path, options: "" }),
+          );
+          if (error) {
+            clear(message).append(errorMessage(error));
+          }
+        },
+      });
+      container.append(
+        el("div", { class: "row", style: { marginTop: "6px" } }, [
+          file,
+          define,
+        ]),
+      );
+    }
   }
   if (canWrite) {
     container.append(ignoreRow(link, at, message, "results"));

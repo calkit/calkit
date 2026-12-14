@@ -55,6 +55,8 @@ def delete_comment(
     """Delete a review comment thread and its replies, or for a PDF, the
     numbered comment in its review file with this --id."""
     from calkit.cli.latex import edit_comment
+    from calkit.cli.quarto import edit_comment as edit_quarto_comment
+    from calkit.cli.quarto import find_comment_file
 
     if path is not None and path.lower().endswith(".pdf"):
         import os
@@ -73,5 +75,9 @@ def delete_comment(
         except ValueError as e:
             raise_error(str(e))
         calkit.write_text(review, "\n".join(lines))
+        return
+    qmd_path = find_comment_file(path, id)
+    if qmd_path is not None:
+        edit_quarto_comment(qmd_path, id, line, delete=True)
         return
     edit_comment(path, id, line, None)

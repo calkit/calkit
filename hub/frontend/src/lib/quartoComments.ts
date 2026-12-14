@@ -1,0 +1,418 @@
+/**
+ * The Calkit Quarto comment schema, as in calkit/quarto.py: Quarto 2's
+ * editorial marks, with a `[>> ...]` comment after the text it's about,
+ * that text optionally highlighted by a `[!! ...]` mark just before it,
+ * and its replies after it, all on one line. Comments made in the editor
+ * are edits to the source, saved with it. It has no dependencies.
+ */
+
+export interface QmdEntry {
+  author: string
+  email: string | null
+  date: string | null
+  text: string
+  // Attributes this doesn't know, as written, so they survive a rewrite
+  attrs: [string, string][]
+}
+
+export interface QmdThread {
+  entries: QmdEntry[]
+  highlight: string | null
+  resolved: boolean
+  // Its Pandoc identifier, e.g., c-3f9a2c1b
+  id: string | null
+  attrs: [string, string][]
+  // Its line, from 1, and where its marks start and end in it
+  line: number
+  start: number
+  end: number
+}
+
+export const COMMENT_CLASS = "quarto-edit-comment"
+export const HIGHLIGHT_CLASS = "quarto-highlight"
+const CODE_FENCE = /^\s*(`{3,}|~{3,})/
+// Lines that aren't paragraphs a comment can be put in
+const NOT_PROSE = /^\s*(:::|\$\$|\{\{<|<|(-{3,}|\*{3,}|_{3,})\s*$)/
+
+interface Mark {
+  kind: "comment" | "highlight"
+  text: string
+  ident: string
+  attrs: [string, string][]
+  start: number
+  end: number
+}
+
+// Lines of front matter and code blocks, from 1
+function codeLines(lines: string[]): Set<number> {
+  const out = new Set<number>()
+  if (lines.length && lines[0].trimEnd() === "---") {
+    const end = lines.findIndex(
+      (l, i) => i > 0 && (l.trimEnd() === "---" || l.trimEnd() === "..."),
+    )
+    if (end > 0) for (let i = 1; i <= end + 1; i++) out.add(i)
+  }
+  let fence: string | null = null
+  lines.forEach((line, k) => {
+    const i = k + 1
+    if (out.has(i)) return
+    const m = CODE_FENCE.exec(line)
+    if (m) {
+      const s = line.trim()
+      if (fence === null) fence = m[1]
+      else if (s === fence[0].repeat(s.length) && s.length >= fence.length) {
+        fence = null
+        out.add(i)
+      }
+    }
+    if (fence !== null) out.add(i)
+  })
+  return out
+}
+
+// Past a run of backticks at i and the code it opens, if it closes
+function skipCode(line: string, i: number): number {
+  let n = 0
+  while (line[i + n] === "`") n++
+  const k = line.indexOf("`".repeat(n), i + n)
+  return k < 0 ? i + n : k + n
+}
+
+function findClose(line: string, i: number): number | null {
+  let depth = 0
+  let j = i
+  while (j < line.length) {
+    const c = line[j]
+    if (c === "\\") {
+      j += 2
+      continue
+    }
+    if (c === "`") {
+      j = skipCode(line, j)
+      continue
+    }
+    if (c === "[") depth++
+    else if (c === "]" && --depth === 0) return j
+    j++
+  }
+  return null
+}
+
+// The identifier, classes, and attributes in braces at i, and where they
+// end
+function readAttrs(
+  line: string,
+  i: number,
+): [string, string[], [string, string][], number] | null {
+  let ident = ""
+  const classes: string[] = []
+  const attrs: [string, string][] = []
+  let j = i + 1
+  for (;;) {
+    while (line[j] === " ") j++
+    if (j >= line.length) return null
+    if (line[j] === "}") return [ident, classes, attrs, j + 1]
+    const name = /[#.]([^\s{}#.]+)/y
+    name.lastIndex = j
+    const n = name.exec(line)
+    if (n) {
+      if (line[j] === "#") ident = n[1]
+      else classes.push(n[1])
+      j = name.lastIndex
+      continue
+    }
+    const key = /([A-Za-z_][\w.:-]*)=/y
+    key.lastIndex = j
+    const k = key.exec(line)
+    if (!k) return null
+    j = key.lastIndex
+    if (line[j] === '"' || line[j] === "'") {
+      const quote = line[j]
+      let value = ""
+      j++
+      while (j < line.length && line[j] !== quote) {
+        if (line[j] === "\\" && j + 1 < line.length) j++
+        value += line[j]
+        j++
+      }
+      if (j >= line.length) return null
+      attrs.push([k[1], value])
+      j++
+    } else {
+      const bare = /[^\s}]*/y
+      bare.lastIndex = j
+      attrs.push([k[1], bare.exec(line)?.[0] ?? ""])
+      j = bare.lastIndex
+    }
+  }
+}
+
+// The editorial marks in a line, outside inline code
+function findMarks(line: string): Mark[] {
+  const marks: Mark[] = []
+  let i = 0
+  while (i < line.length) {
+    const c = line[i]
+    if (c === "\\") {
+      i += 2
+      continue
+    }
+    if (c === "`") {
+      i = skipCode(line, i)
+      continue
+    }
+    const close = c === "[" ? findClose(line, i) : null
+    if (close === null) {
+      i++
+      continue
+    }
+    const marker = line.slice(i + 1, i + 4)
+    const read = line[close + 1] === "{" ? readAttrs(line, close + 1) : null
+    const [ident, classes, attrs, end] = read ?? ["", [], [], close + 1]
+    let kind: Mark["kind"]
+    let text: string
+    if (marker === ">> " || marker === "!! ") {
+      kind = marker === ">> " ? "comment" : "highlight"
+      text = line.slice(i + 4, close)
+    } else if (read && classes.includes(COMMENT_CLASS)) {
+      kind = "comment"
+      text = line.slice(i + 1, close)
+    } else if (read && classes.includes(HIGHLIGHT_CLASS)) {
+      kind = "highlight"
+      text = line.slice(i + 1, close)
+    } else {
+      i++
+      continue
+    }
+    if (kind === "comment") text = text.replace(/\\(.)/g, "$1")
+    marks.push({ kind, text: text.trim(), ident, attrs, start: i, end })
+    i = end
+  }
+  return marks
+}
+
+function get(attrs: [string, string][], key: string): string | null {
+  return attrs.find(([k]) => k === key)?.[1] ?? null
+}
+
+function toEntry(mark: Mark, known: string[]): QmdEntry {
+  return {
+    author: get(mark.attrs, "author") ?? "",
+    email: get(mark.attrs, "email") || null,
+    date: get(mark.attrs, "date") || null,
+    text: mark.text,
+    attrs: mark.attrs.filter(([k]) => !known.includes(k)),
+  }
+}
+
+export function parseComments(text: string): QmdThread[] {
+  const lines = text.split("\n")
+  const code = codeLines(lines)
+  const out: QmdThread[] = []
+  lines.forEach((line, k) => {
+    if (code.has(k + 1) || !line.includes("[")) return
+    const marks = findMarks(line)
+    let i = 0
+    while (i < marks.length) {
+      let mark = marks[i]
+      let highlight: Mark | null = null
+      const next = marks[i + 1]
+      if (
+        mark.kind === "highlight" &&
+        next?.kind === "comment" &&
+        next.start === mark.end &&
+        get(next.attrs, "reply-to") === null
+      ) {
+        highlight = mark
+        mark = marks[++i]
+      }
+      if (mark.kind !== "comment") {
+        i++
+        continue
+      }
+      const root = toEntry(mark, ["author", "email", "date", "resolved"])
+      const thread: QmdThread = {
+        entries: [{ ...root, attrs: [] }],
+        highlight: highlight?.text ?? null,
+        resolved: get(mark.attrs, "resolved")?.toLowerCase() === "true",
+        id: mark.ident || null,
+        attrs: root.attrs,
+        line: k + 1,
+        start: (highlight ?? mark).start,
+        end: mark.end,
+      }
+      i++
+      while (
+        thread.id &&
+        marks[i]?.kind === "comment" &&
+        marks[i].start === thread.end &&
+        get(marks[i].attrs, "reply-to") === thread.id
+      ) {
+        thread.entries.push(
+          toEntry(marks[i], ["author", "email", "date", "reply-to"]),
+        )
+        thread.end = marks[i].end
+        i++
+      }
+      out.push(thread)
+    }
+  })
+  return out
+}
+
+export function renderComment(t: QmdThread): string {
+  const escape = (s: string) =>
+    s
+      .split(/\s+/)
+      .filter(Boolean)
+      .join(" ")
+      .replace(/([\\[\]])/g, "\\$1")
+  const renderAttrs = (ident: string | null, attrs: [string, string][]) => {
+    const parts = ident ? [`#${ident}`] : []
+    for (const [k, v] of attrs) {
+      parts.push(`${k}="${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`)
+    }
+    return parts.length ? `{${parts.join(" ")}}` : ""
+  }
+  let out = t.highlight ? `[!! ${t.highlight}]` : ""
+  t.entries.forEach((e, i) => {
+    const attrs: [string, string][] = i && t.id ? [["reply-to", t.id]] : []
+    for (const [k, v] of [
+      ["author", e.author],
+      ["email", e.email],
+      ["date", e.date],
+    ] as const) {
+      if (v) attrs.push([k, v])
+    }
+    if (!i) {
+      if (t.resolved) attrs.push(["resolved", "true"])
+      attrs.push(...t.attrs)
+    }
+    attrs.push(...e.attrs)
+    out += `[>> ${escape(e.text)}]${renderAttrs(i ? null : t.id, attrs)}`
+  })
+  return out
+}
+
+export function newCommentId(): string {
+  const bytes = new Uint8Array(4)
+  crypto.getRandomValues(bytes)
+  return `c-${[...bytes].map((b) => b.toString(16).padStart(2, "0")).join("")}`
+}
+
+// Now as the schema writes it, in UTC
+export function commentDate(now = new Date()): string {
+  return now.toISOString().slice(0, 16).replace("T", " ")
+}
+
+// A thread by its ID, with or without its c-, or the first on a line
+export function findComment(
+  text: string,
+  where: { id?: string; line?: number },
+): QmdThread | null {
+  return (
+    parseComments(text).find(
+      (t) =>
+        (where.id !== undefined &&
+          (t.id === where.id || t.id === `c-${where.id}`)) ||
+        (where.line !== undefined && t.line === where.line),
+    ) ?? null
+  )
+}
+
+// A thread put in the paragraph at or after a line: after its highlight's
+// occ-th occurrence there, which it highlights, or else at the paragraph's
+// end, before a heading's attributes or a hard break
+export function addComment(
+  text: string,
+  line: number,
+  thread: Omit<QmdThread, "line" | "start" | "end">,
+  occ = 0,
+): { text: string; thread: QmdThread } {
+  const lines = text.split("\n")
+  const code = codeLines(lines)
+  const isProse = (i: number) =>
+    i >= 1 &&
+    i <= lines.length &&
+    !code.has(i) &&
+    lines[i - 1].trim() !== "" &&
+    !NOT_PROSE.test(lines[i - 1])
+  let first = Math.max(line, 1)
+  while (first <= lines.length && !isProse(first)) first++
+  if (first > lines.length) {
+    throw new Error(`No paragraph at or after line ${line}`)
+  }
+  let last = first
+  while (isProse(last + 1)) last++
+  const rendered = renderComment({ ...thread, line: 0, start: 0, end: 0 })
+  const place = (i: number, pos: number, cut: number) => {
+    const src = lines[i - 1]
+    lines[i - 1] = src.slice(0, pos) + rendered + src.slice(cut)
+    return {
+      text: lines.join("\n"),
+      thread: { ...thread, line: i, start: pos, end: pos + rendered.length },
+    }
+  }
+  const hl = thread.highlight
+  if (hl) {
+    if (/[\n[\]]/.test(hl)) {
+      throw new Error("A highlight must be one line, without brackets")
+    }
+    let seen = 0
+    for (let i = first; i <= last; i++) {
+      const src = lines[i - 1]
+      const taken = findMarks(src)
+      for (
+        let pos = src.indexOf(hl);
+        pos >= 0;
+        pos = src.indexOf(hl, pos + 1)
+      ) {
+        const end = pos + hl.length
+        if (taken.some((m) => m.start < end && pos < m.end)) continue
+        if (seen === occ) return place(i, pos, end)
+        seen++
+      }
+    }
+    throw new Error(`'${hl}' isn't in the paragraph at line ${first}`)
+  }
+  const stripped = lines[last - 1].trimEnd()
+  const m = /\s*(\{[^{}]*\}|\\)$/.exec(stripped)
+  const pos =
+    m && (stripped.trimStart().startsWith("#") || m[1] === "\\")
+      ? m.index
+      : stripped.length
+  return place(last, pos, pos)
+}
+
+// A thread changed, giving it an ID if it had none, or removed with no
+// change, keeping the text it highlighted
+export function editComment(
+  text: string,
+  thread: QmdThread,
+  change: ((t: QmdThread) => QmdThread) | null,
+): string {
+  const lines = text.split("\n")
+  const src = lines[thread.line - 1]
+  let { start } = thread
+  let replacement: string
+  if (change === null) {
+    replacement = thread.highlight ?? ""
+    if (
+      !replacement &&
+      start > 0 &&
+      src[start - 1] === " " &&
+      (thread.end === src.length || " .,;:!?)".includes(src[thread.end]))
+    ) {
+      start--
+    }
+  } else {
+    const changed = change(thread)
+    replacement = renderComment({
+      ...changed,
+      id: changed.id ?? newCommentId(),
+    })
+  }
+  lines[thread.line - 1] =
+    src.slice(0, start) + replacement + src.slice(thread.end)
+  return lines.join("\n")
+}

@@ -2,7 +2,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 
 import { send } from "../core/messages";
 import { type OverleafLinkPublic } from "../core/types";
-import { openTerminal, renderTerminalList } from "./terminals";
+import { askAgent, openTerminal, renderTerminalList } from "./terminals";
 
 vi.mock("../core/messages", () => ({ send: vi.fn(async () => []) }));
 
@@ -137,4 +137,15 @@ test("terminals open as windows listed in the sidebar", async () => {
   // Only once for a project on a page
   renderTerminalList(other);
   expect(vi.mocked(send).mock.calls.length).toBe(2);
+});
+
+test("askAgent", () => {
+  askAgent(link, "Find what makes Ana's $k$, shown with \\ckvalue");
+  const host = [
+    ...document.querySelectorAll<HTMLElement>(".calkit-terminal"),
+  ].at(-1);
+  const frame = host?.shadowRoot?.querySelector("iframe") as HTMLIFrameElement;
+  expect(new URL(frame.src).searchParams.get("command")).toBe(
+    "claude 'Find what makes Ana'\\''s $k$, shown with \\ckvalue'",
+  );
 });

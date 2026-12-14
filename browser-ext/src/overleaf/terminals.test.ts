@@ -1,7 +1,10 @@
 import { beforeEach, expect, test, vi } from "vitest";
 
+import { send } from "../core/messages";
 import { type OverleafLinkPublic } from "../core/types";
 import { askAgent, openTerminal, renderTerminalList } from "./terminals";
+
+vi.mock("../core/messages", () => ({ send: vi.fn(async () => []) }));
 
 const link = {
   project_owner_name: "me",
@@ -22,7 +25,7 @@ function sendFromFrame(frame: HTMLIFrameElement, data: unknown): void {
   );
 }
 
-test("terminals open as windows listed in the sidebar", () => {
+test("terminals open as windows listed in the sidebar", async () => {
   const list = renderTerminalList(link);
   const rows = () => [...list.querySelectorAll<HTMLElement>(".terminal")];
   const rowText = (i: number) =>
@@ -52,6 +55,12 @@ test("terminals open as windows listed in the sidebar", () => {
   const input = hosts[1].shadowRoot?.querySelector("input") as HTMLInputElement;
   input.value = "Agent";
   input.dispatchEvent(new Event("input"));
+  // Its name is kept with its shell, once it's done being typed
+  input.dispatchEvent(new Event("change"));
+  expect(frames[1].contentWindow?.postMessage).toHaveBeenCalledWith(
+    { calkit: "terminal", do: "rename", name: "Agent" },
+    "chrome-extension://ext",
+  );
   sendFromFrame(frames[1], {
     calkit: "terminal",
     state: "program",
@@ -96,6 +105,38 @@ test("terminals open as windows listed in the sidebar", () => {
   expect(hosts[0].isConnected).toBe(true);
   sendFromFrame(frames[0], { calkit: "terminal", state: "closed" });
   expect(hosts[0].isConnected).toBe(false);
+  // Shells still running from before the page reloaded are shown again,
+  // minimized, under their names, but not one in a terminal here already
+  sendFromFrame(frames[1], {
+    calkit: "terminal",
+    state: "opened",
+    shell: "aaa",
+  });
+  const created = "2026-01-01T00:00:00+00:00";
+  vi.mocked(send).mockResolvedValueOnce([
+    { id: "aaa", name: "Agent", created },
+    { id: "bbb", name: "Fit", created },
+  ]);
+  const other = { ...link, project_name: "other" };
+  renderTerminalList(other);
+  const shown = () => [
+    ...document.querySelectorAll<HTMLElement>(".calkit-terminal"),
+  ];
+  await vi.waitFor(() => expect(shown()).toHaveLength(2));
+  expect(send).toHaveBeenLastCalledWith({
+    type: "local.shells",
+    project: "me/other",
+  });
+  const restored = shown()[1];
+  expect(restored.style.display).toBe("none");
+  expect(restored.shadowRoot?.querySelector("iframe")?.src).toContain(
+    "shell=bbb",
+  );
+  expect(tabs().map((t) => t.textContent)).toEqual(["Fit"]);
+  expect(rows().map((_, i) => rowText(i))).toEqual(["Agent", "Fit"]);
+  // Only once for a project on a page
+  renderTerminalList(other);
+  expect(vi.mocked(send).mock.calls.length).toBe(2);
 });
 
 test("askAgent", () => {

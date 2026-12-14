@@ -297,6 +297,12 @@ export type Request =
       project: string;
     }
   | {
+      /** A project's shells still running here, to show in terminals again. */
+      type: "local.shells";
+      /** As "owner/name". */
+      project: string;
+    }
+  | {
       /** A LaTeX file in a synced folder, as it is on this machine. */
       type: "local.publicationSource";
       /** As "owner/name". */
@@ -465,6 +471,7 @@ export interface ResponseMap {
   /** The app it opened in, if known, e.g., PowerPoint. */
   "local.openInApp": { app: string | null };
   "local.projectStatus": { checkouts: CheckoutStatus[] };
+  "local.shells": { id: string; name: string; created: string | null }[];
   "local.publicationSource": { path: string; text: string };
   "local.publicationSynctex": string | null;
   "local.chooseFolder": { path: string | null; empty: boolean };

@@ -161,15 +161,18 @@ def test_install_and_uninstall(
     manifest.write_text(MANIFEST)
     calls: list[list[str]] = []
     returncode = 0
+    trusted = False
 
     def run(cmd: list[str], **kwargs: object) -> object:
+        if cmd[:2] == ["security", "verify-cert"]:
+            return subprocess.CompletedProcess(cmd, 0 if trusted else 1)
         calls.append(cmd)
         return subprocess.CompletedProcess(cmd, returncode, "", "")
 
     monkeypatch.setattr("subprocess.run", run)
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(os, "getuid", lambda: 501, raising=False)
-    monkeypatch.setattr(calkit.office_link, "stop", lambda: 0)
+    monkeypatch.setattr(calkit.office_link, "stop", lambda: [])
     # Makes a certificate and trusts it, sideloads the add-in, and starts
     # the link at login
     result = CliRunner().invoke(
@@ -188,8 +191,10 @@ def test_install_and_uninstall(
     assert (plist_path / "io.calkit.office-link.plist").is_file()
     assert calls[-1][:2] == ["launchctl", "bootstrap"]
     assert "Restart PowerPoint" in result.output
-    # Again, it keeps the certificate, but trusts it again in case it
-    # wasn't, and the hub's manifest not being there isn't fatal
+    # Again, e.g., to restart the link, it keeps the certificate, and
+    # doesn't ask to trust it again once it is, and the hub's manifest not
+    # being there isn't fatal
+    trusted = True
     with open(ca_path, "rb") as f:
         ca_bytes = f.read()
     read_manifest = calkit.office_link.read_manifest
@@ -202,8 +207,10 @@ def test_install_and_uninstall(
     assert "Add-in not installed: 404" in result.output
     with open(ca_path, "rb") as f:
         assert f.read() == ca_bytes
-    assert sum(c[:2] == ["security", "add-trusted-cert"] for c in calls) == 2
+    assert "already trusted" in result.output
+    assert sum(c[:2] == ["security", "add-trusted-cert"] for c in calls) == 1
     # Refusing to trust it stops there
+    trusted = False
     returncode = 1
     result = CliRunner().invoke(app, ["office", "install"])
     assert result.exit_code == 1 and "not trusted" in result.output
@@ -237,6 +244,31 @@ def test_install_and_uninstall(
     assert result.exit_code == 0, result.output
     assert "Using certificate" in result.output
     assert not any(c[0] == "security" for c in calls[n_calls:])
+
+
+def test_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import calkit
+    from calkit.cli.main.core import app
+
+    status = {
+        "cert_path": "/c/localhost.crt",
+        "addin_path": "/a/manifest.xml",
+        "login_path": None,
+        "version": calkit.__version__,
+        "error": None,
+    }
+    monkeypatch.setattr("calkit.office_link.get_status", lambda: status)
+    result = CliRunner().invoke(app, ["office", "status"])
+    assert result.exit_code == 0, result.output
+    assert "Starts at login: no" in result.output
+    assert f"Link running Calkit {calkit.__version__}" in result.output
+    # One left running an older Calkit, or not running at all
+    status["version"] = "0.1.0"
+    result = CliRunner().invoke(app, ["office", "status"])
+    assert result.exit_code == 1 and "to restart it" in result.output
+    status |= {"version": None, "error": "Link not running: refused"}
+    result = CliRunner().invoke(app, ["office", "status"])
+    assert result.exit_code == 1 and "to set it up" in result.output
 
 
 def test_link(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

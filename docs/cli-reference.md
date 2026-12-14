@@ -3512,6 +3512,7 @@ Work with Microsoft Office.
 | [`link-pptx`](#subcommand-office-link-pptx)                       | Link the pictures, tables, and numbers a deck already shows to the project's figures, tables, and results with the same content.                                     |
 | [`link`](#subcommand-office-link)                                 | Let the PowerPoint add-in work with projects on this machine until stopped.                                                                                          |
 | [`install`](#subcommand-office-install)                           | Set up the PowerPoint add-in to work with projects on this machine, starting its link now and at login.                                                              |
+| [`status`](#subcommand-office-status)                             | Check whether the PowerPoint add-in can work with projects on this machine.                                                                                          |
 | [`uninstall`](#subcommand-office-uninstall)                       | Undo 'calkit office install'.                                                                                                                                        |
 
 <a id="subcommand-office-excel-chart-to-image"></a>
@@ -3680,6 +3681,18 @@ Options:
 | Option       | Type | Required | Default | Description                                       |
 | ------------ | ---- | -------- | ------- | ------------------------------------------------- |
 | `--manifest` | str  | no       |         | Add-in manifest path or URL (default: the hub's). |
+
+<a id="subcommand-office-status"></a>
+
+#### `calkit office status`
+
+Check whether the PowerPoint add-in can work with projects on this machine.
+
+Usage:
+
+```text
+calkit office status
+```
 
 <a id="subcommand-office-uninstall"></a>
 

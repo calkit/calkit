@@ -35,6 +35,12 @@ describe("local", () => {
       reply({ id: 1, ok: false, error: "No such stage" }),
     );
     await expect(failing.request("x")).rejects.toThrow("No such stage");
+    // One older than the add-in says to update it
+    const old = new LocalLink(
+      "https://localhost:1/",
+      reply({ id: 1, ok: false, error: "Unknown request type 'office.new'" }),
+    );
+    await expect(old.request("office.new")).rejects.toThrow("Update Calkit");
     const refused = new LocalLink("https://localhost:1/", reply({}, 403));
     await expect(refused.request("x")).rejects.toBeInstanceOf(LocalLinkError);
     const down = new LocalLink("https://localhost:1/", (async () => {

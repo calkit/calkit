@@ -120,6 +120,10 @@ export class LocalLink {
       error?: string;
     };
     if (!reply.ok) {
+      // A request or job added since the Calkit here was released
+      if (/^(Unknown request type|Unsupported job)/.test(reply.error ?? "")) {
+        throw new LocalLinkError("Update Calkit: run 'calkit upgrade'");
+      }
       throw new Error(reply.error || "It failed");
     }
     return reply.result as T;

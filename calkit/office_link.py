@@ -29,6 +29,8 @@ from typing import Any
 import calkit
 
 DEFAULT_PORT = 43117
+# How often it checks whether Calkit was upgraded under it
+UPGRADE_CHECK_SECONDS = 60
 # The add-in's dev server, as office-addin/scripts/manifest.mjs serves it
 DEV_ORIGIN = "https://localhost:3000"
 ORIGINS_ENV_VAR = "CALKIT_OFFICE_ORIGINS"
@@ -626,9 +628,12 @@ def make_server(
     return Server(("127.0.0.1", port), Handler)
 
 
-def serve(port: int = DEFAULT_PORT) -> None:
-    """Answer the add-in until stopped."""
+def serve(port: int = DEFAULT_PORT) -> bool:
+    """Answer the add-in until stopped, or until Calkit is upgraded under
+    it, returning whether it was, so the new version can take over.
+    """
     import errno
+    import threading
 
     try:
         server = make_server(port)
@@ -638,9 +643,22 @@ def serve(port: int = DEFAULT_PORT) -> None:
                 f"Port {port} is in use, e.g., by a link already running"
             )
         raise
+    upgraded = threading.Event()
+
+    def watch_version() -> None:
+        from calkit.hub.link import get_installed_version
+
+        while not upgraded.wait(UPGRADE_CHECK_SECONDS):
+            installed = get_installed_version()
+            if installed is not None and installed != calkit.__version__:
+                upgraded.set()
+                server.shutdown()
+
+    threading.Thread(target=watch_version, daemon=True).start()
     print(f"Link running at https://localhost:{port}", flush=True)
     with server:
         server.serve_forever()
+    return upgraded.is_set()
 
 
 def read_cert_expiry(path: str) -> Any:
@@ -828,6 +846,27 @@ def get_trust_cmds(ca_path: str) -> list[list[str]]:
     if sys.platform == "win32":
         return [["certutil", "-user", "-addstore", "Root", ca_path]]
     return []
+
+
+def ca_trusted(ca_path: str) -> bool | None:
+    """Whether this user trusts the link's CA, so it needn't be trusted
+    again, which asks for a password, or None where Calkit can't tell,
+    e.g., on Linux.
+    """
+    import subprocess
+
+    from cryptography import x509
+
+    if sys.platform == "darwin":
+        cmd = ["security", "verify-cert", "-c", ca_path]
+    elif sys.platform == "win32":
+        with open(ca_path, "rb") as f:
+            cert = x509.load_pem_x509_certificate(f.read())
+        serial = format(cert.serial_number, "x")
+        cmd = ["certutil", "-user", "-verifystore", "Root", serial]
+    else:
+        return None
+    return subprocess.run(cmd, capture_output=True).returncode == 0
 
 
 def get_untrust_cmds(ca_path: str) -> list[list[str]]:
@@ -1023,6 +1062,71 @@ def get_startup_script_text() -> str:
     return f'CreateObject("WScript.Shell").Run "{line}", 0, False\r\n'
 
 
+def get_login_path() -> str | None:
+    """What starts the link at login, if anything does."""
+    if sys.platform == "darwin":
+        path = get_launch_agent_path()
+    elif sys.platform == "win32":
+        path = get_startup_script_path()
+    else:
+        return None
+    return path if os.path.isfile(path) else None
+
+
+def get_status(port: int = DEFAULT_PORT) -> dict[str, Any]:
+    """What's set up for the add-in here, and the version of Calkit the
+    link runs, or why it didn't answer.
+    """
+    import http.client
+    import ssl
+
+    cert_paths = get_cert_paths()
+    manifest_path = get_manifest_path()
+    addin_path = None
+    if os.path.isfile(manifest_path):
+        addin_path = manifest_path
+        if sys.platform == "darwin":
+            addin_path = get_sideload_path(read_manifest(manifest_path)[0])
+    status: dict[str, Any] = {
+        "cert_path": cert_paths[0] if cert_paths else None,
+        "addin_path": addin_path,
+        "login_path": get_login_path(),
+        "version": None,
+        "error": None,
+    }
+    # Checked against the CA beside the certificate, as Calkit's own and
+    # the add-in's dev setup's are, rather than the system's, which Python
+    # doesn't read
+    ca_path = (
+        os.path.join(os.path.dirname(cert_paths[0]), "ca.crt")
+        if cert_paths
+        else None
+    )
+    context = ssl.create_default_context(
+        cafile=ca_path if ca_path and os.path.isfile(ca_path) else None
+    )
+    conn = http.client.HTTPSConnection(
+        "localhost", port, context=context, timeout=5
+    )
+    try:
+        conn.request(
+            "POST",
+            "/",
+            body=json.dumps({"id": 1, "type": "ping"}),
+            headers={"Content-Type": "application/json", "Origin": DEV_ORIGIN},
+        )
+        resp = conn.getresponse()
+        reply = json.loads(resp.read() or b"{}")
+        status["version"] = (reply.get("result") or {}).get("version")
+        if status["version"] is None:
+            status["error"] = f"Link answered {resp.status}"
+    except (OSError, ValueError) as e:
+        status["error"] = f"Link not running: {e}"
+    finally:
+        conn.close()
+    return status
+
+
 def start_at_login() -> str | None:
     """Start the link now and at each login, returning what starts it, or
     None where Calkit can't, e.g., on Linux.
@@ -1064,11 +1168,11 @@ def start_at_login() -> str | None:
     return None
 
 
-def stop() -> int:
-    """Stop any link running here, returning how many were."""
+def stop() -> list[int]:
+    """Stop any link running here, returning their process IDs."""
     import psutil
 
-    n_stopped = 0
+    stopped = []
     for proc in psutil.process_iter(["pid", "cmdline"]):
         cmdline = proc.info.get("cmdline") or []
         # As get_calkit_cmd runs it, with -m or, on older Pythons, -c
@@ -1080,10 +1184,10 @@ def stop() -> int:
             continue
         try:
             proc.terminate()
-            n_stopped += 1
+            stopped.append(proc.info["pid"])
         except psutil.Error:
             continue
-    return n_stopped
+    return stopped
 
 
 def stop_at_login() -> None:
@@ -1117,7 +1221,7 @@ def main() -> None:
         log = open(get_log_path(), "a", buffering=1)
         sys.stdout = sys.stderr = log
     try:
-        serve()
+        upgraded = serve()
     except ValueError as e:
         print(f"Error: {e}", file=sys.stderr)
         # One already running needs no other, so it isn't started again
@@ -1125,6 +1229,25 @@ def main() -> None:
             e.__context__.errno == errno.EADDRINUSE
         )
         sys.exit(0 if in_use else 1)
+    if upgraded:
+        restart()
+
+
+def restart() -> None:
+    """Replace this process with a link running the Calkit installed now,
+    keeping its process ID, so launchd still tracks it; Windows has no
+    exec, so a new process is started instead.
+    """
+    from calkit.core import get_calkit_cmd
+
+    cmd = get_calkit_cmd("calkit.office_link")
+    print("Calkit upgraded; restarting", flush=True)
+    if sys.platform == "win32":
+        from calkit.upgrade import _popen_detached
+
+        _popen_detached(cmd, log_fpath=get_log_path())
+        return
+    os.execv(cmd[0], cmd)
 
 
 if __name__ == "__main__":

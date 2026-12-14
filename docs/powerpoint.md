@@ -200,6 +200,9 @@ Set it up once with:
 calkit office install
 ```
 
+or by passing `--office` to the
+[installation scripts](installation.md).
+
 This:
 
 - Makes a certificate for `localhost` and asks your machine to trust it,
@@ -209,9 +212,14 @@ This:
   On Linux, it prints how to trust it.
 - Installs the add-in in PowerPoint from the hub, or from the manifest
   given with `--manifest`, which can be a path or URL.
-- Starts the link, and starts it again at each login.
+- Starts the link, and starts it again at each login,
+  and whenever Calkit is upgraded.
 
 Restart PowerPoint afterwards.
+`calkit office status` says whether it's all set up
+and the link is running the Calkit installed.
+Running `calkit office install` again restarts the link,
+without asking to trust the certificate again.
 `calkit office uninstall` undoes all of it.
 To run the link yourself instead, run `calkit office link`.
 

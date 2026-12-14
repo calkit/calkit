@@ -281,11 +281,13 @@ def link(
     from calkit.office_link import serve
 
     try:
-        serve(port)
+        upgraded = serve(port)
     except ValueError as e:
         raise_error(str(e))
     except KeyboardInterrupt:
-        pass
+        return
+    if upgraded:
+        typer.echo("Calkit upgraded; run 'calkit office link' again")
 
 
 @office_app.command(name="install")
@@ -306,6 +308,7 @@ def install(
     import calkit.hub
     from calkit.cli import warn
     from calkit.office_link import (
+        ca_trusted,
         get_cert_paths,
         get_linux_trust_text,
         get_own_cert_paths,
@@ -316,14 +319,18 @@ def install(
     )
 
     # A certificate of Calkit's own, trusted here, unless the add-in's dev
-    # setup made one
+    # setup made one, so installing again, e.g., to restart the link,
+    # doesn't ask again
     own = get_own_cert_paths()
     cert_paths = get_cert_paths()
     if cert_paths is None or cert_paths[0] == own["localhost_crt"]:
         if cert_paths is None:
             make_certs()
         cmds = get_trust_cmds(own["ca_crt"])
-        if not cmds:
+        if cmds and ca_trusted(own["ca_crt"]):
+            typer.echo("Calkit's localhost certificate already trusted")
+            cmds = []
+        elif not cmds:
             typer.echo(get_linux_trust_text(own["ca_crt"]))
         else:
             typer.echo("Trusting Calkit's localhost certificate")
@@ -356,6 +363,29 @@ def install(
     else:
         typer.echo(f"Link started, and starts at login: {started}")
     typer.echo("Restart PowerPoint to use add-in")
+
+
+@office_app.command(name="status")
+def status() -> None:
+    """Check whether the PowerPoint add-in can work with projects on this
+    machine.
+    """
+    from calkit.office_link import get_status
+
+    status = get_status()
+    calkit.echo(f"Certificate: {status['cert_path'] or 'none'}")
+    calkit.echo(f"Add-in: {status['addin_path'] or 'not installed here'}")
+    calkit.echo(f"Starts at login: {status['login_path'] or 'no'}")
+    if status["error"] is not None:
+        raise_error(
+            f"{status['error']}; run 'calkit office install' to set it up"
+        )
+    if status["version"] != calkit.__version__:
+        raise_error(
+            f"Link runs Calkit {status['version']}, not "
+            f"{calkit.__version__}; run 'calkit office install' to restart it"
+        )
+    calkit.echo(f"Link running Calkit {status['version']}")
 
 
 @office_app.command(name="uninstall")

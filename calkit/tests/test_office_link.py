@@ -76,6 +76,72 @@ def test_refused_requests(monkeypatch):
         assert reply["id"] == msg["id"] and not reply["ok"], msg
 
 
+def test_status_and_upgrade(tmp_path, monkeypatch):
+    import socket
+
+    from calkit.office_link import (
+        ca_trusted,
+        get_own_cert_paths,
+        get_status,
+        make_certs,
+        serve,
+    )
+
+    make_home(tmp_path, monkeypatch)
+    make_certs()
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    installed = calkit.__version__
+    monkeypatch.setattr(calkit.office_link, "UPGRADE_CHECK_SECONDS", 0.05)
+    monkeypatch.setattr(
+        "calkit.hub.link.get_installed_version", lambda: installed
+    )
+    result = {}
+    thread = threading.Thread(
+        target=lambda: result.update(upgraded=serve(port)), daemon=True
+    )
+    thread.start()
+    for _ in range(100):
+        status = get_status(port)
+        if status["version"] is not None:
+            break
+        time.sleep(0.05)
+    assert status == {
+        "cert_path": get_own_cert_paths()["localhost_crt"],
+        "addin_path": None,
+        "login_path": None,
+        "version": calkit.__version__,
+        "error": None,
+    }
+    # Calkit upgraded under it stops it, so the new version can start
+    installed = "999.0.0"
+    thread.join(timeout=10)
+    assert result == {"upgraded": True}
+    status = get_status(port)
+    assert status["version"] is None
+    assert status["error"].startswith("Link not running")
+    # Whether the CA is trusted already, where Calkit can tell
+    calls = []
+    returncode = 0
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, returncode)
+
+    monkeypatch.setattr("subprocess.run", run)
+    ca_path = get_own_cert_paths()["ca_crt"]
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert ca_trusted(ca_path) is True
+    assert calls[-1] == ["security", "verify-cert", "-c", ca_path]
+    monkeypatch.setattr(sys, "platform", "win32")
+    returncode = 1
+    assert ca_trusted(ca_path) is False
+    assert calls[-1][:4] == ["certutil", "-user", "-verifystore", "Root"]
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert ca_trusted(ca_path) is None
+
+
 def test_certs(tmp_path, monkeypatch):
     from cryptography import x509
 
@@ -698,7 +764,7 @@ def test_start_at_login(tmp_path, monkeypatch):
         Proc(4, ["python", "-c", "runpy.run_module('calkit.office_link')"]),
     ]
     monkeypatch.setattr("psutil.process_iter", lambda attrs: procs)
-    assert stop() == 2 and terminated == [1, 4]
+    assert stop() == [1, 4] and terminated == [1, 4]
     # A LaunchAgent on macOS, replacing one loaded before
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setenv("CALKIT_OFFICE_ORIGINS", "https://hub.example.edu")

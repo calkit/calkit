@@ -47,8 +47,8 @@ Before finishing a change, type-check it. The CLI gate is mypy
 (`uv run mypy <changed files>`, or `make check` for the full suite), and the
 VS Code editor uses Pylance (Pyright); keep new code clean under both.
 
-Wrap prose at natural breakpoints in phrases or punctuation to keep max
-line length below 80 characters.
+Wrap prose in files at natural breakpoints in phrases or punctuation to keep
+max line length below 80 characters.
 
 In the docs, MkDocs Material admonitions (`!!! note`, `!!! tip`, etc.) must be
 preceded by a `<!-- prettier-ignore -->` comment, or Prettier strips the
@@ -84,6 +84,10 @@ possessives and prepositions, and leave out what the change replaces, e.g.,
 "Open Overleaf figure card links in editor on local machine", not
 "Open files linked from figure's card on Overleaf in editor on this machine
 rather than hub".
+
+Start a PR description and any GitHub comment with "From <agent name>:",
+e.g., "From Claude:", and don't hard wrap their lines, since GitHub wraps
+them.
 
 Tests belong in the test module named after the module the exercised code
 lives in, e.g., tests for `calkit/cli/new.py` go in

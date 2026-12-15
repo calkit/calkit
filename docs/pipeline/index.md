@@ -980,10 +980,11 @@ marimo defines each global variable in one cell only, so a cell output
 is named by its variable alone, and saved after the whole notebook
 runs.
 
-| Kind-specific parameter | Type                     | Required | Default | Description                                                                                                                                   |
-| ----------------------- | ------------------------ | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `notebook_path`         | str                      | yes      |         | Path to the marimo notebook to run.                                                                                                           |
-| `cell_outputs`          | list[NotebookCellOutput] | no       |         | Values, figures, and tables the notebook defines, by variable name, saved by Calkit when the notebook runs, so it doesn't have to write them. |
+| Kind-specific parameter | Type                     | Required | Default    | Description                                                                                                                                                                                                           |
+| ----------------------- | ------------------------ | -------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `environment`           | str                      | no       | '\_inline' | Name of the environment in which to run this stage. Omit it to run the notebook with uv in the environment its '# /// script' block declares (PEP 723), as marimo's sandbox does, locked in a '.lock' file beside it. |
+| `notebook_path`         | str                      | yes      |            | Path to the marimo notebook to run.                                                                                                                                                                                   |
+| `cell_outputs`          | list[NotebookCellOutput] | no       |            | Values, figures, and tables the notebook defines, by variable name, saved by Calkit when the notebook runs, so it doesn't have to write them.                                                                         |
 
 ### `markdown`
 

@@ -2397,7 +2397,7 @@ Options:
 
 | Option                | Type      | Required | Default | Description                                                                                                                                                               |
 | --------------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--environment`, `-e` | str       | yes      |         | Environment to run the notebook in; must include marimo.                                                                                                                  |
+| `--environment`, `-e` | str       | no       |         | Environment to run the notebook in, which must include marimo; if not given, the one its '# /// script' block declares, locked beside it.                                 |
 | `--no-check`          | boolean   | no       | False   | Do not check environment before running.                                                                                                                                  |
 | `--output`, `-o`      | list[str] | no       |         | Value, figure, or table the notebook defines to save, e.g., 'kind=value,variable_name=k' or 'kind=figure,variable_name=fig,output_path=figures/fit.pdf'. Can be repeated. |
 | `--verbose`, `-v`     | boolean   | no       | False   | Print verbose output.                                                                                                                                                     |

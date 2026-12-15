@@ -7,6 +7,7 @@
 - [LaTeX collaboration with GitHub Codespaces](latex-codespaces.md)
 - [Collaborating on a LaTeX document using Microsoft Word for feedback](latex-word.md)
 - [Jupyter notebook as a DVC pipeline](notebook-pipeline.md)
+- [From a marimo notebook to a paper on Overleaf](marimo-overleaf.md)
 - [Keeping track of conda environments](conda-envs.md)
 - [Defining and executing manual procedures](procedures.md)
 - [Adding a new LaTeX-based publication with its own Docker build environment](adding-latex-pub-docker.md)

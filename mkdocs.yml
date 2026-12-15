@@ -84,6 +84,7 @@ nav:
       - tutorials/adding-latex-pub-docker.md
       - tutorials/latex-codespaces.md
       - tutorials/notebook-pipeline.md
+      - tutorials/marimo-overleaf.md
       - tutorials/procedures.md
       - tutorials/conda-envs.md
       - tutorials/matlab.md

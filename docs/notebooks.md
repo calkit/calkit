@@ -471,7 +471,6 @@ pipeline:
     analysis:
       kind: marimo-notebook
       notebook_path: analysis.py
-      environment: py
       cell_outputs:
         - kind: value
           variable_name: k_25
@@ -487,14 +486,26 @@ then saves what it names after every cell has run.
 A LaTeX document cites a value with the notebook's path,
 e.g., `\ckvalue[.3f]{analysis.py}{k_25}`,
 and a figure or table with `\ckfigure` or `\cktable`.
-The notebook's environment needs marimo, but not Calkit.
+
+Without an `environment`,
+the stage runs the notebook in the one its `# /// script` block declares,
+which is what `marimo edit --sandbox` writes,
+locked beside it, e.g., in `analysis.py.lock`,
+as for a [script that declares its own](environments.md#scripts-that-declare-their-own).
+`calkit xr` uses it when the block says `requires-python`.
+Otherwise, give the stage an environment that includes marimo.
+Either way, the notebook's environment needs marimo, but not Calkit.
 
 To run the pipeline from the notebook,
 e.g., after changing a calculation,
-add a button with `calkit-python` in the notebook's environment:
+add `calkit-marimo` to the notebook's environment,
+e.g., with `uv add --script analysis.py calkit-marimo`.
+It depends only on marimo,
+and runs the `calkit` installed on your machine.
+Then add a button:
 
 ```python
-import calkit.marimo as ckm
+import calkit_marimo as ckm
 
 run = ckm.run_button(overleaf=True)
 run
@@ -513,3 +524,4 @@ then lists what the notebook saves and how to cite each.
 The pipeline runs the notebook again in a process of its own,
 so what a document shows always comes from a pipeline run,
 not the open session.
+See [the tutorial](tutorials/marimo-overleaf.md) for the whole workflow.

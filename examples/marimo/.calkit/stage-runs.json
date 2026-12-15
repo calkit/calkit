@@ -1,4 +1,23 @@
 {
+  "build-paper": {
+    "start_time": "2026-12-15T18:10:07.928000",
+    "end_time": "2026-12-15T18:10:12.782000",
+    "environment": "tex",
+    "git_rev": "2bc68a6a69478ace95d80930d84bbe0467c19554",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:994fe845669e75c1d561bcea420ba9b0e7cc267ee8287743f6577ce1988d754c",
+    "calkit_version": "0.55.4.dev21+g2bc68a6a6",
+    "calkit_git_rev": "2bc68a6a69478ace95d80930d84bbe0467c19554",
+    "system": {
+      "machine_id": "88bf76acbc8c4b1db5b59f7a17812259",
+      "os": "Linux",
+      "os_version": "7.0.0-1020-azure",
+      "machine": "x86_64",
+      "processor": "",
+      "cpu_count": 4,
+      "memory_gb": 15.6
+    }
+  },
   "figures": {
     "start_time": "2026-12-15T18:01:23.127000",
     "end_time": "2026-12-15T18:01:29.740000",

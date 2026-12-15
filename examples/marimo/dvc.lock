@@ -65,3 +65,44 @@ stages:
       hash: md5
       md5: d8d40b0807f990e7a023b209986e3a86
       size: 404
+  build-paper:
+    cmd: calkit latex build -e tex --no-check paper/main.tex
+    deps:
+    - path: .calkit/env-locks/tex
+      hash: md5
+      md5: 480ab7be04380e346fb4f6dcdc7aa83d.dir
+      size: 2918
+      nfiles: 2
+    - path: .calkit/notebooks/outputs/notebooks/process.py/values.json
+      hash: md5
+      md5: cdc6583976492d6158a11c40ccf080c6
+      size: 238
+    - path: figures/cooling.pdf
+      hash: md5
+      md5: d6b39a9f55c83518b9d080d73ed840d4
+      size: 13829
+    - path: figures/residuals.pdf
+      hash: md5
+      md5: d8e24b475500d81e339ca903c31afdef
+      size: 11524
+    - path: paper/_calkit/values.tex
+      hash: md5
+      md5: f576c425d054b662e8c1e40837b9a6fd
+      size: 579
+    - path: paper/calkit.sty
+      hash: md5
+      md5: 0afb5ab4ec230571c7b8596e570a019a
+      size: 18965
+    - path: paper/main.tex
+      hash: md5
+      md5: 9ac699db7f6a068057fcb9cf8bd3b364
+      size: 1975
+    - path: tables/checkpoints.tex
+      hash: md5
+      md5: d8d40b0807f990e7a023b209986e3a86
+      size: 404
+    outs:
+    - path: paper/main.pdf
+      hash: md5
+      md5: a5dd8db4ac25bdd64db2652621002874
+      size: 118445

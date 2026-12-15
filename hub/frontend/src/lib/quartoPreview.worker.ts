@@ -16,6 +16,7 @@ import init, {
 } from "../vendor/quarto/wasm_quarto_hub_client.js"
 import { setVfsCallbacks } from "../wasm-js-bridge/sass.js"
 import type { PreviewRequest } from "./documentPreview"
+import { orderAttributes } from "./quartoComments"
 
 const MIME: Record<string, string> = {
   png: "image/png",
@@ -129,7 +130,13 @@ self.onmessage = async (event: MessageEvent<PreviewRequest>) => {
     }
     for (const [path, content] of Object.entries(msg.files)) {
       if (typeof content === "string") {
-        vfs_add_file(path, content)
+        // Quarto 1 takes attributes in any order, so documents have them so
+        vfs_add_file(
+          path,
+          /\.(qmd|md|markdown)$/.test(path)
+            ? orderAttributes(content)
+            : content,
+        )
       } else {
         vfs_add_binary_file(path, content)
       }

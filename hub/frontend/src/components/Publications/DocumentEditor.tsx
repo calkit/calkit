@@ -660,7 +660,7 @@ const DocumentEditor = ({
                         sandbox="allow-scripts allow-popups"
                         style={{ width: "100%", height: "100%", border: 0 }}
                       />
-                    ) : (
+                    ) : renderError && !rendering ? null : (
                       <Flex
                         height="100%"
                         align="center"
@@ -683,7 +683,9 @@ const DocumentEditor = ({
                         left={0}
                         right={0}
                         bottom={0}
-                        maxH="40vh"
+                        // With nothing rendered yet, the error is the pane
+                        top={html ? undefined : 0}
+                        maxH={html ? "40vh" : undefined}
                         overflowY="auto"
                         bg="gray.900"
                         color="gray.100"

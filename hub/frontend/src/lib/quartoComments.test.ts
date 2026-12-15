@@ -6,6 +6,7 @@ import {
   editComment,
   findComment,
   newCommentId,
+  orderAttributes,
   parseComments,
   renderComment,
 } from "./quartoComments"
@@ -205,5 +206,36 @@ describe("quarto comments", () => {
     expect(commentDate(new Date("2026-09-06T08:44:30Z"))).toBe(
       "2026-09-06 08:44",
     )
+  })
+  it("orders attributes as Quarto 2 requires", () => {
+    const cases: [string, string][] = [
+      [
+        '::: {.ckfigure src="figures/peaks.svg" #fig-peaks width="70%"}',
+        '::: {#fig-peaks .ckfigure src="figures/peaks.svg" width="70%"}',
+      ],
+      ["## Methods {.unnumbered #sec-m}", "## Methods {#sec-m .unnumbered}"],
+      ["[span]{x=1 .a}", "[span]{.a x=1}"],
+      // Already in order, or not attributes, it's left as written
+      [
+        '::: {#fig-a .ckfigure src="a.svg"}',
+        '::: {#fig-a .ckfigure src="a.svg"}',
+      ],
+      [
+        "$\\frac{a}{b}$ and {{< ckvalue r x >}}",
+        "$\\frac{a}{b}$ and {{< ckvalue r x >}}",
+      ],
+      ["See `{.a #b}` here.", "See `{.a #b}` here."],
+      [
+        "```{.python #lst-a}\n{x=1 .a}\n```",
+        "```{.python #lst-a}\n{x=1 .a}\n```",
+      ],
+      [
+        '---\ntitle: "{x=1 .a}"\n---\n{x=1 .a}',
+        '---\ntitle: "{x=1 .a}"\n---\n{.a x=1}',
+      ],
+    ]
+    for (const [src, expected] of cases) {
+      expect(orderAttributes(src)).toBe(expected)
+    }
   })
 })

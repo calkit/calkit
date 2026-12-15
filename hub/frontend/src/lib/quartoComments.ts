@@ -3,7 +3,8 @@
  * editorial marks, with a `[>> ...]` comment after the text it's about,
  * that text optionally highlighted by a `[!! ...]` mark just before it,
  * and its replies after it, all on one line. Comments made in the editor
- * are edits to the source, saved with it. It has no dependencies.
+ * are edits to the source, saved with it. Also puts attributes in the order
+ * Quarto 2 requires, for the preview. It has no dependencies.
  */
 
 export interface QmdEntry {
@@ -450,4 +451,34 @@ export function editComment(
   lines[thread.line - 1] =
     src.slice(0, start) + replacement + src.slice(thread.end)
   return lines.join("\n")
+}
+
+// An attribute block whose every part is an identifier, class, or
+// key-value pair, or a code span, which is left as it is
+const ATTR_BLOCK =
+  /(`+)[^`]*?\1|\{((?:\s*(?:#[\w:.-]+|\.[\w-]+|[\w:.-]+=(?:"[^"]*"|'[^']*'|[^\s"'{}]*)))+)\s*\}/g
+const ATTR_PART = /#[\w:.-]+|\.[\w-]+|[\w:.-]+=(?:"[^"]*"|'[^']*'|[^\s"'{}]*)/g
+
+// The source with each attribute block's identifier, then classes, then
+// key-value pairs, which Quarto 2 requires but Pandoc doesn't, e.g.,
+// {.ckfigure src="a.svg" #fig-a} becomes {#fig-a .ckfigure src="a.svg"}
+export function orderAttributes(text: string): string {
+  const lines = text.split("\n")
+  const code = codeLines(lines)
+  return lines
+    .map((line, k) =>
+      code.has(k + 1)
+        ? line
+        : line.replace(ATTR_BLOCK, (block, tick, inner) => {
+            if (tick !== undefined) return block
+            const parts: string[] = inner.match(ATTR_PART) ?? []
+            const rank = (p: string) =>
+              p[0] === "#" ? 0 : p[0] === "." ? 1 : 2
+            const sorted = [...parts].sort((a, b) => rank(a) - rank(b))
+            return sorted.every((p, i) => p === parts[i])
+              ? block
+              : `{${sorted.join(" ")}}`
+          }),
+    )
+    .join("\n")
 }

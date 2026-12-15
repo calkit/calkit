@@ -83,3 +83,4 @@ figures:
     title: Cooling model residuals
     description: Measured minus modeled temperature.
     stage: figures
+git_repo_url: https://github.com/calkit/calkit

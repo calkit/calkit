@@ -550,7 +550,8 @@ def remove_draft(name: str) -> list[str]:
     release_dir = get_release_dir(name)
     if os.path.isdir(release_dir):
         shutil.rmtree(release_dir)
-        paths.append(release_dir)
+        # Paths in a project are written with forward slashes everywhere
+        paths.append(release_dir.replace(os.sep, "/"))
     return paths
 
 

@@ -2285,10 +2285,20 @@ def get_status(
             # already chdir'd into wdir above, so read the lock from the cwd
             # rather than re-joining the (possibly relative) wdir.
             holder = calkit.dvc.get_dvc_lock_holder()
+            # While a stage's command runs, DVC holds only the stage's paths
+            runs = (
+                [] if holder else calkit.dvc.get_running_pipeline_processes()
+            )
             if holder is not None and holder.get("cmd"):
                 result["errors"].append(
                     f"A DVC process is in progress (PID {holder['pid']}: "
                     f"{holder['cmd']}). Status will be available once it "
+                    "finishes."
+                )
+            elif runs:
+                result["errors"].append(
+                    f"A pipeline run is in progress (PID {runs[0]['pid']}: "
+                    f"{runs[0]['cmd']}). Status will be available once it "
                     "finishes."
                 )
             else:

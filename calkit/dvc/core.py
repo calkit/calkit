@@ -1095,6 +1095,10 @@ def get_dvc_lock_holder(wdir: str | None = None) -> dict | None:
         pid = int(content.split()[0])
     except (ValueError, IndexError):
         return None
+    # DVC releases the repo lock while a stage's command runs, so the caller
+    # may have taken it and failed on the stage's rwlock instead
+    if pid == os.getpid():
+        return None
     try:
         proc = psutil.Process(pid)
         cmdline = proc.cmdline()

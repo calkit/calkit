@@ -377,6 +377,12 @@ def test_to_dvc_calkit_commands_exist(
             "notebook_path": "app.py",
             "output_dir": "site",
         },
+        "marimo-nb": {
+            "kind": "marimo-notebook",
+            "environment": "py",
+            "notebook_path": "app.py",
+            "cell_outputs": [{"kind": "value", "variable_name": "k"}],
+        },
         "proc": {"kind": "procedure", "procedure_name": "prep"},
         "google-slides": {
             "kind": "google-slides-export",

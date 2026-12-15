@@ -118,10 +118,17 @@ interface PubInfoProps {
 }
 
 // The document a publication is built from that the document editor can
-// edit, e.g., a Quarto or MyST one, and which kind it is
+// edit, e.g., a Quarto or MyST one, and which kind it is. Without a stage,
+// e.g., a labeled document, it's the publication's own file.
 function getEditableDocument(
   publication: Publication,
 ): { engine: DocumentEngine; path: string } | null {
+  if (!publication.calkit_stage) {
+    const path = publication.path ?? ""
+    if (/\.qmd$/i.test(path)) return { engine: quartoEngine, path }
+    if (/\.(md|markdown)$/i.test(path)) return { engine: mystEngine, path }
+    return null
+  }
   const quartoPath = getQuartoSourcePath(publication)
   if (quartoPath) return { engine: quartoEngine, path: quartoPath }
   const mystPath = getMystSourcePath(publication)

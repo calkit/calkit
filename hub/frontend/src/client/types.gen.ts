@@ -1306,6 +1306,71 @@ export type DiscountCodePublic = {
 }
 
 /**
+ * Document
+ *
+ * A document declared in calkit.yaml, not yet labeled a publication or
+ * presentation. Its format comes from its extension.
+ */
+export type Document = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Title
+   */
+  title: string
+  /**
+   * Description
+   */
+  description?: string | null
+  /**
+   * Stage
+   */
+  stage?: string | null
+}
+
+/**
+ * DocumentLabelPost
+ */
+export type DocumentLabelPost = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Category
+   */
+  category: "publication" | "presentation"
+  /**
+   * Kind
+   */
+  kind: string
+}
+
+/**
+ * DocumentPost
+ */
+export type DocumentPost = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Title
+   */
+  title: string
+  /**
+   * Description
+   */
+  description?: string | null
+  /**
+   * Myst
+   */
+  myst?: boolean
+}
+
+/**
  * DvcForeachStage
  */
 export type DvcForeachStage = {
@@ -14236,6 +14301,121 @@ export type PostProjectImportUpdateResponses = {
 
 export type PostProjectImportUpdateResponse =
   PostProjectImportUpdateResponses[keyof PostProjectImportUpdateResponses]
+
+export type GetProjectDocumentsData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: {
+    /**
+     * Ref
+     */
+    ref?: string | null
+  }
+  url: "/projects/{owner_name}/{project_name}/documents"
+}
+
+export type GetProjectDocumentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectDocumentsError =
+  GetProjectDocumentsErrors[keyof GetProjectDocumentsErrors]
+
+export type GetProjectDocumentsResponses = {
+  /**
+   * Response Projects-Get Project Documents
+   *
+   * Successful Response
+   */
+  200: Array<Document>
+}
+
+export type GetProjectDocumentsResponse =
+  GetProjectDocumentsResponses[keyof GetProjectDocumentsResponses]
+
+export type PostProjectDocumentData = {
+  body: DocumentPost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/documents"
+}
+
+export type PostProjectDocumentErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectDocumentError =
+  PostProjectDocumentErrors[keyof PostProjectDocumentErrors]
+
+export type PostProjectDocumentResponses = {
+  /**
+   * Successful Response
+   */
+  200: Document
+}
+
+export type PostProjectDocumentResponse =
+  PostProjectDocumentResponses[keyof PostProjectDocumentResponses]
+
+export type PostProjectDocumentLabelData = {
+  body: DocumentLabelPost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/documents/label"
+}
+
+export type PostProjectDocumentLabelErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectDocumentLabelError =
+  PostProjectDocumentLabelErrors[keyof PostProjectDocumentLabelErrors]
+
+export type PostProjectDocumentLabelResponses = {
+  /**
+   * Successful Response
+   */
+  200: Message
+}
+
+export type PostProjectDocumentLabelResponse =
+  PostProjectDocumentLabelResponses[keyof PostProjectDocumentLabelResponses]
 
 export type GetProjectPresentationsData = {
   body?: never

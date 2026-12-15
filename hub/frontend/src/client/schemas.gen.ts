@@ -2269,6 +2269,99 @@ export const DiscountCodePublicSchema = {
   title: "DiscountCodePublic",
 } as const
 
+export const DocumentSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    stage: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Stage",
+    },
+  },
+  type: "object",
+  required: ["path", "title"],
+  title: "Document",
+  description:
+    "A document declared in calkit.yaml, not yet labeled a publication or\npresentation. Its format comes from its extension.",
+} as const
+
+export const DocumentLabelPostSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    category: {
+      type: "string",
+      enum: ["publication", "presentation"],
+      title: "Category",
+    },
+    kind: {
+      type: "string",
+      title: "Kind",
+    },
+  },
+  type: "object",
+  required: ["path", "category", "kind"],
+  title: "DocumentLabelPost",
+} as const
+
+export const DocumentPostSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    myst: {
+      type: "boolean",
+      title: "Myst",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["path", "title"],
+  title: "DocumentPost",
+} as const
+
 export const DvcForeachStageSchema = {
   properties: {
     foreach: {

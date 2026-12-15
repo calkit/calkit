@@ -92,6 +92,8 @@ import type {
   DeviceAuthRequest,
   DeviceTokenRequest,
   DiscountCodePost,
+  DocumentLabelPost,
+  DocumentPost,
   EmailChangeCode,
   EmailVerificationConfirm,
   EmailVerificationToken,
@@ -162,6 +164,8 @@ import type {
   GetProjectDatasetResponses,
   GetProjectDatasetsErrors,
   GetProjectDatasetsResponses,
+  GetProjectDocumentsErrors,
+  GetProjectDocumentsResponses,
   GetProjectDvcFileErrors,
   GetProjectDvcFileResponses,
   GetProjectDvcOutputsErrors,
@@ -427,6 +431,10 @@ import type {
   PostProjectDatasetResponses,
   PostProjectDatasetUploadErrors,
   PostProjectDatasetUploadResponses,
+  PostProjectDocumentErrors,
+  PostProjectDocumentLabelErrors,
+  PostProjectDocumentLabelResponses,
+  PostProjectDocumentResponses,
   PostProjectDvcFileErrors,
   PostProjectDvcFileResponses,
   PostProjectEnvironmentErrors,
@@ -6083,6 +6091,142 @@ export class ProjectsService {
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
       url: "/projects/{owner_name}/{project_name}/imports/update",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get Project Documents
+   */
+  public static getProjectDocuments<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      ref?: string | null
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectDocumentsResponses,
+    GetProjectDocumentsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "query", key: "ref" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectDocumentsResponses,
+      GetProjectDocumentsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/documents",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Document
+   *
+   * Create a document from a starter for its format, read from the
+   * path's extension.
+   */
+  public static postProjectDocument<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      documentPost: DocumentPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectDocumentResponses,
+    PostProjectDocumentErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { key: "documentPost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectDocumentResponses,
+      PostProjectDocumentErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/documents",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Project Document Label
+   *
+   * Label a document a publication or presentation, moving its entry in
+   * calkit.yaml out of ``documents``.
+   */
+  public static postProjectDocumentLabel<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      documentLabelPost: DocumentLabelPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectDocumentLabelResponses,
+    PostProjectDocumentLabelErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { key: "documentLabelPost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectDocumentLabelResponses,
+      PostProjectDocumentLabelErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/documents/label",
       ...options,
       ...params,
       headers: {

@@ -17,7 +17,7 @@ import { decodeBase64Utf8 } from "./strings"
 // to the stage's wdir (which defaults to the project root). A publication
 // built by a non-latex stage has no LaTeX source to edit. Publications
 // without a stage definition fall back to the output-path heuristic,
-// e.g., paper.pdf -> paper.tex.
+// e.g., paper.pdf -> paper.tex, unless they're another format, e.g., .qmd.
 export function getLatexSourcePath(publication: Publication): string | null {
   const stage = publication.calkit_stage as
     | { kind?: string; target_path?: string; wdir?: string }
@@ -32,7 +32,8 @@ export function getLatexSourcePath(publication: Publication): string | null {
       ? `${wdir}/${stage.target_path}`
       : stage.target_path
   }
-  return publication.path ? publication.path.replace(/\.[^/.]+$/, ".tex") : null
+  if (!/\.(tex|pdf)$/i.test(publication.path ?? "")) return null
+  return publication.path.replace(/\.[^/.]+$/, ".tex")
 }
 
 export const TEXT_EXT = new Set([

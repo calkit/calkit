@@ -90,7 +90,8 @@ const MAX_DIAGRAMS = 100
 let nDiagrams = 0
 
 async function drawDiagrams(html: string): Promise<string> {
-  const re = /<pre class="mermaid">([\s\S]*?)<\/pre>/g
+  // Calkit's provenance writes its own class, so Quarto doesn't draw them
+  const re = /<pre class="(?:ck-)?mermaid">([\s\S]*?)<\/pre>/g
   const sources = [...html.matchAll(re)].map(
     (m) =>
       new DOMParser().parseFromString(m[1], "text/html").body.textContent ?? "",

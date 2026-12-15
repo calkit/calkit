@@ -94,7 +94,11 @@ function inline(html: string, docPath: string): string {
       /<link rel="stylesheet" href="(\/\.quarto\/[^"]+)"[^>]*>/g,
       (tag, href) => {
         const css = readText(href)
-        return css === null ? tag : `<style>${css}</style>`
+        // A byte order mark in a style element is read as part of its first
+        // selector, which drops Bootstrap's :root variables
+        return css === null
+          ? tag
+          : `<style>${css.replace(/^\uFEFF/, "")}</style>`
       },
     )
     .replace(
@@ -114,6 +118,16 @@ function inline(html: string, docPath: string): string {
     })
 }
 
+// A document as Quarto 2 can render it: attributes in its order, which
+// Quarto 1 doesn't require, and an embedded notebook output, which it
+// can't show, named instead
+function prepare(text: string): string {
+  return orderAttributes(text).replace(
+    /^([ \t]*)\{\{<\s*embed\s+(\S+?)\s*>\}\}[ \t]*$/gm,
+    (_, indent, src) => `${indent}*Not in draft: output from ${src}*`,
+  )
+}
+
 self.onmessage = async (event: MessageEvent<PreviewRequest>) => {
   const msg = event.data
   try {
@@ -130,12 +144,9 @@ self.onmessage = async (event: MessageEvent<PreviewRequest>) => {
     }
     for (const [path, content] of Object.entries(msg.files)) {
       if (typeof content === "string") {
-        // Quarto 1 takes attributes in any order, so documents have them so
         vfs_add_file(
           path,
-          /\.(qmd|md|markdown)$/.test(path)
-            ? orderAttributes(content)
-            : content,
+          /\.(qmd|md|markdown)$/.test(path) ? prepare(content) : content,
         )
       } else {
         vfs_add_binary_file(path, content)

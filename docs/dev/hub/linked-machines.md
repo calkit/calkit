@@ -1359,6 +1359,8 @@ Grants gain three claims:
 A grant to anyone but the owner opens a channel that takes only
 `build.start` and `build.cancel`, for that project, and only if the
 share list allows that user and project.
+It takes no second factor: owners share with collaborators they trust,
+not the public, and the sandbox protects the machine either way.
 Owner-only builds come first, but with these claims, so sharing adds
 policy and sandboxing rather than changing the protocol.
 
@@ -1447,9 +1449,6 @@ outputs.
 
 Open questions:
 
-- Whether a sandboxed build for someone else needs their second factor.
-  It protects the requester's account, while the sandbox protects the
-  machine either way.
 - Whether sandboxes get the network, which installing environments
   needs, and which could otherwise be turned off once they're built.
 - Whether to allow `collaborators` in share lists at all, since it

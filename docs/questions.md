@@ -136,8 +136,8 @@ A `result` takes either `values` or the older `key`, not both.
 ## Putting numbers in the text
 
 The value behind a `value` entry is never copied into `calkit.yaml`.
-To use it in the `answer`, `hypothesis`, `notes`, or an evidence
-`explanation`, write its name in braces, optionally with a Python format
+To use it in the `answer`, `hypothesis`, `approach`, `rationale`, `notes`,
+or an evidence `explanation`, write its name in braces, optionally with a Python format
 spec, `r` for
 [significant figures in full](latex.md#formatting-values), e.g.,
 `{rate:.2r}`, or `m` for
@@ -207,6 +207,47 @@ With the approach declared up front, a reviewer can check the code against
 it, rather than against the agent's account of what it did.
 Conditional answers work the same way:
 writing the branches first makes the threshold part of the claim.
+
+## Recording why an approach was chosen
+
+<!-- TODO: needs human review -->
+
+An approach is usually one choice among several,
+e.g., one statistical model, one way of removing a trend,
+or one dataset among those that could have been used.
+A reader who sees only the approach can't tell whether the answer depends
+on that choice.
+The `rationale` says why the approach was chosen over the alternatives:
+
+```yaml
+questions:
+  - name: detrending
+    question: Do the sensitivities come from the trends themselves?
+    approach: Fit a linear time term alongside the predictors.
+    rationale: Detrending the predictors first gives the same coefficient
+      ({beta_detrended:.2f} vs. {beta:.2f}), and first differencing gives
+      {beta_differenced:.2f}, so the result doesn't depend on how the
+      trend is removed.
+    answer: No; they come from year-to-year covariability.
+    evidence:
+      - kind: result
+        path: results/detrending.json
+        values:
+          beta: time_term.beta
+          beta_detrended: detrended.beta
+          beta_differenced: differenced.beta
+```
+
+The alternatives are run by the pipeline, like the approach,
+e.g., as a stage that iterates over each method,
+so their results are evidence the rationale can cite and template in,
+rather than claims about runs nobody can see.
+This keeps decisions with the question they bear on,
+instead of in a separate log,
+and a validation covers the rationale along with the answer.
+An alternative that was simply wrong, e.g., a bug,
+needn't stay in the pipeline;
+the project's history records it.
 
 ## Checking questions
 
@@ -312,8 +353,8 @@ and goes stale when what it vouches for changes:
   or any of the question's stages does,
   i.e., its definition in `calkit.yaml`,
   or a dependency `dvc.lock` lists for it, such as its script.
-- A validation goes stale when the question, hypothesis, approach, or answer
-  changes, or any of its evidence does,
+- A validation goes stale when the question, hypothesis, approach,
+  rationale, or answer changes, or any of its evidence does,
   including evidence pinned to a branch or tag that has moved since.
 
 Editing a question's `notes` doesn't make either stale.
@@ -329,8 +370,9 @@ goes, rather than all at once at the end.
 
 ## Quoting questions and answers in a LaTeX document
 
-A `questions-to-latex` stage renders every question, hypothesis, answer,
-and note, with conditionals resolved and values filled from their evidence,
+A `questions-to-latex` stage renders every question, hypothesis, approach,
+rationale, answer, and note,
+with conditionals resolved and values filled from their evidence,
 into a LaTeX command the document can quote from:
 
 ```yaml
@@ -361,7 +403,7 @@ pipeline:
 
 Each field is keyed `<question>.<field>`, where the question is its `name`
 or its 1-based position, and the field is `question`, `hypothesis`,
-`answer`, or `notes`.
+`approach`, `rationale`, `answer`, or `notes`.
 Give a question a `name` if a document quotes it, since positions change
 when questions are added or reordered.
 A key that doesn't exist renders as `??`.

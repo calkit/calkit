@@ -5989,6 +5989,10 @@ export type QuestionPublic = {
    */
   approach?: string | null
   /**
+   * Rationale
+   */
+  rationale?: string | null
+  /**
    * Answer
    */
   answer?: string | null
@@ -6022,6 +6026,10 @@ export type QuestionPut = {
    * Approach
    */
   approach?: string | null
+  /**
+   * Rationale
+   */
+  rationale?: string | null
   /**
    * Answer
    */

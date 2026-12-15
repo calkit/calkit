@@ -1114,6 +1114,16 @@ function QuestionModal({
                     </Box>
                   </Box>
                 ) : null}
+                {question?.rationale ? (
+                  <Box mb={4}>
+                    <Text fontSize="xs" fontWeight="bold" color={subtleColor}>
+                      Rationale
+                    </Text>
+                    <Box mt={1}>
+                      <Markdown foldedProse>{question.rationale}</Markdown>
+                    </Box>
+                  </Box>
+                ) : null}
                 {question?.answer ? (
                   <Box mb={4}>
                     <Text fontSize="xs" fontWeight="bold" color={subtleColor}>
@@ -1269,6 +1279,22 @@ export function QuestionsModal({
                           </Text>
                           <Box mt={1}>
                             <Markdown foldedProse>{question.approach}</Markdown>
+                          </Box>
+                        </Box>
+                      ) : null}
+                      {question.rationale ? (
+                        <Box mb={3}>
+                          <Text
+                            fontSize="xs"
+                            fontWeight="bold"
+                            color={subtleColor}
+                          >
+                            Rationale
+                          </Text>
+                          <Box mt={1}>
+                            <Markdown foldedProse>
+                              {question.rationale}
+                            </Markdown>
                           </Box>
                         </Box>
                       ) : null}

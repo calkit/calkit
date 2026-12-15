@@ -3525,6 +3525,7 @@ def _build_questions_public(
     for number, q_ck in enumerate(questions_ck, start=1):
         hypothesis = q_ck.get("hypothesis") if isinstance(q_ck, dict) else None
         approach = q_ck.get("approach") if isinstance(q_ck, dict) else None
+        rationale = q_ck.get("rationale") if isinstance(q_ck, dict) else None
         answer = q_ck.get("answer") if isinstance(q_ck, dict) else None
         # Templates are filled from the question's own value evidence, so a
         # number in an answer is read out of the results file rather than
@@ -3539,6 +3540,7 @@ def _build_questions_public(
         )
         hypothesis = _render_template(hypothesis, values)
         approach = _render_template(approach, values)
+        rationale = _render_template(rationale, values)
         answer = _render_template(answer, values)
         evidence = _build_question_evidence(
             project=project,
@@ -3563,6 +3565,7 @@ def _build_questions_public(
                 question=app.index.extract_question_text(q_ck),
                 hypothesis=hypothesis,
                 approach=approach,
+                rationale=rationale,
                 answer=answer,
                 evidence=evidence,
                 verifications=[
@@ -3714,11 +3717,12 @@ def _apply_question_update(
         question["hypothesis"] = req.hypothesis
     else:
         question.pop("hypothesis", None)
-    if "approach" in req.model_fields_set:
-        if req.approach:
-            question["approach"] = req.approach
-        else:
-            question.pop("approach", None)
+    for field in ("approach", "rationale"):
+        if field in req.model_fields_set:
+            if getattr(req, field):
+                question[field] = getattr(req, field)
+            else:
+                question.pop(field, None)
     unchanged = calkit.questions.is_conditional(question.get("answer")) and (
         req.answer == rendered_answer
     )

@@ -1760,6 +1760,17 @@ def update_question(
             help="One sentence on how the question is answered.",
         ),
     ] = None,
+    rationale: Annotated[
+        str | None,
+        typer.Option(
+            "--rationale",
+            help=(
+                "Why the approach was chosen over the alternatives, e.g., "
+                "'Detrending first gives the same coefficients "
+                "({beta_detrended:.2f}).'"
+            ),
+        ),
+    ] = None,
     answer: Annotated[
         str | None,
         typer.Option(
@@ -1838,6 +1849,7 @@ def update_question(
         for k, v in [
             ("hypothesis", hypothesis),
             ("approach", approach),
+            ("rationale", rationale),
             ("answer", answer),
             ("notes", notes),
         ]
@@ -1856,7 +1868,15 @@ def update_question(
         entry = CommentedMap(question=entry)
         questions[index] = entry
     # New fields go where they'd be written by hand, not at the end
-    order = ["question", "name", "hypothesis", "approach", "answer", "notes"]
+    order = [
+        "question",
+        "name",
+        "hypothesis",
+        "approach",
+        "rationale",
+        "answer",
+        "notes",
+    ]
     for key, value in updates.items():
         if key not in entry:
             later = [

@@ -2209,6 +2209,7 @@ def test_get_project_questions_checks_sign_offs(
     question = {
         "question": "Does it work?",
         "approach": "Run it.",
+        "rationale": "Nothing else runs.",
         "answer": "Yes.",
         "verifications": [
             {"by": ada, "date": "2026-10-04", "notes": "Read run.py."}
@@ -2240,6 +2241,7 @@ def test_get_project_questions_checks_sign_offs(
     # Editing the answer makes the validation stale, but not the
     # verification, since the approach and stages didn't change
     assert now["approach"] == "Run it."
+    assert now["rationale"] == "Nothing else runs."
     assert [s["status"] for s in now["verifications"]] == ["current"]
     assert now["verifications"][0]["by"] == "Ada"
     assert now["verifications"][0]["notes"] == "Read run.py."
@@ -2566,6 +2568,15 @@ def test_apply_question_update_builds_object() -> None:
     assert isinstance(out, dict) and out["approach"] == "Fit it."
     out = _apply_question_update(signed, QuestionPut(approach=""))
     assert isinstance(out, dict) and "approach" not in out
+    # The rationale too
+    reasoned = {**signed, "rationale": "Detrending gives the same."}
+    out = _apply_question_update(reasoned, QuestionPut())
+    assert isinstance(out, dict)
+    assert out["rationale"] == "Detrending gives the same."
+    out = _apply_question_update(reasoned, QuestionPut(rationale="Faster."))
+    assert isinstance(out, dict) and out["rationale"] == "Faster."
+    out = _apply_question_update(reasoned, QuestionPut(rationale=""))
+    assert isinstance(out, dict) and "rationale" not in out
 
 
 def test_apply_question_update_figure_evidence_drops_key() -> None:

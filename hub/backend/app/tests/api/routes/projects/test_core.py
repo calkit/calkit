@@ -6187,9 +6187,12 @@ def test_post_project_in_repo_subfolder(
     resp = post("root", None)
     assert resp.status_code == 200, resp.text
     assert resp.json()["path"] is None
-    resp = post("demo", "./examples/demo")
+    # Named by its calkit.yaml, which the CLI addresses it by, over the
+    # form's guess from the repo
+    resp = post("repo", "./examples/demo")
     assert resp.status_code == 200, resp.text
     assert resp.json()["path"] == "examples/demo"
+    assert resp.json()["name"] == "demo"
     assert resp.json()["title"] == "Project demo"
     assert resp.json()["description"] == "A repo of projects"
     # But only one per folder

@@ -1065,6 +1065,28 @@ def post_project(
     repo_html_url = f"https://github.com/{owner_name}/{repo_name}"
     repo_api_url = f"https://api.github.com/repos/{owner_name}/{repo_name}"
     resp = requests.get(repo_api_url, headers=headers)
+    # A project in a folder goes by the name in its own calkit.yaml, which is
+    # how the CLI addresses it, over the form's guess; one not pushed yet
+    # keeps the name it's sent, e.g., from the CLI, which read it locally
+    if project_in.path is not None and resp.status_code == 200:
+        try:
+            ck_resp = requests.get(
+                f"{repo_api_url}/contents/{project_in.path}/calkit.yaml",
+                headers=headers | {"Accept": "application/vnd.github.raw"},
+                timeout=15,
+            )
+            folder_ck_info = (
+                load_yaml_fast(ck_resp.text)
+                if ck_resp.status_code == 200
+                else None
+            )
+        except Exception as e:
+            logger.info(f"Can't read {project_in.path}/calkit.yaml: {e}")
+            folder_ck_info = None
+        if isinstance(folder_ck_info, dict):
+            folder_name = folder_ck_info.get("name")
+            if isinstance(folder_name, str) and len(folder_name.strip()) >= 3:
+                project_in.name = folder_name.strip().lower()
     # A repo can hold several projects, e.g., examples in subfolders, but
     # each folder only one
     occupied = any(

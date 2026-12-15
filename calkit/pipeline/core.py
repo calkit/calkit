@@ -4090,6 +4090,7 @@ def to_dvc(
     guest_names = {name: get_guest_names(name) for name in sorted(used_envs)}
     for names in guest_names.values():
         used_envs.update(names)
+    env_dvcignores: list[str] = []
     for env_name, env in environments.items():
         if env_name not in used_envs:
             continue
@@ -4145,6 +4146,11 @@ def to_dvc(
             ):
                 if source_path not in env_lock_fpaths[env_name]:
                     env_lock_fpaths[env_name].append(source_path)
+                # Running a stage writes bytecode here, which would make
+                # every stage in the environment stale as soon as it ran
+                pattern = f"/{source_path}/**/__pycache__/"
+                if language == "python" and pattern not in env_dvcignores:
+                    env_dvcignores.append(pattern)
     for host_name, names in guest_names.items():
         for name in names:
             for lock_path in env_lock_fpaths.get(name, []):
@@ -4601,16 +4607,19 @@ def to_dvc(
             if manage_gitignore:
                 _ensure_latex_aux_gitignore(stage, wdir=wdir)
     # Written whenever compiling writes, even for a status check, since what
-    # .dvcignore excludes changes the outputs' hashes
+    # .dvcignore excludes changes the hashes of outputs and package source
     if write:
-        for fname, lines in [
-            (".dvcignore", output_dvcignores),
-            (".gitignore", output_gitignores),
+        for fname, marker, lines in [
+            (".dvcignore", "calkit output ignores", output_dvcignores),
+            (".gitignore", "calkit output ignores", output_gitignores),
+            (
+                ".dvcignore",
+                "calkit environment source ignores",
+                env_dvcignores,
+            ),
         ]:
             _write_managed_gitignore_block(
-                os.path.join(wdir or ".", fname),
-                marker="calkit output ignores",
-                lines=lines,
+                os.path.join(wdir or ".", fname), marker=marker, lines=lines
             )
     # Now process any inputs from stage outputs
     for stage_name, stage in pipeline.stages.items():

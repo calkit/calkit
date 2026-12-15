@@ -1,12 +1,11 @@
 # Making an Overleaf project single-button reproducible and ready for coding agents
 
-Research projects involve a huge amount of information,
-which often gets disconnected and fragmented into different systems
-related to different stages of research.
-For example, figures, tables, and results are manually copied from
-the place where analysis is done (a laptop) to where the writing is done
-(Overleaf), and the connection only lives in the researcher's head.
-This can cause multiple problems:
+Overleaf is a useful tool for collaborating on LaTeX documents,
+but these documents often contain components created elsewhere, e.g.,
+figures, tables, and values calculated in scripts or notebooks on a
+local laptop.
+One way to get those components into Overleaf is to manually upload them.
+However, this can cause multiple problems:
 
 - After time has passed, e.g., waiting for a journal article review,
   the way in which a figure was created may be forgotten, or the script
@@ -20,7 +19,7 @@ This can cause multiple problems:
 In this tutorial you'll learn how to solve and prevent
 these problems by directly connecting all of your paper's components
 back to the code and data that produced them, so they can be
-reproduced with a single button.
+reproduced and/or synced with a single button.
 You'll also be able to clearly see if any are out of date,
 regenerating if so.
 Lastly, you'll learn how to work on the entire project--literature review,
@@ -44,24 +43,23 @@ img/overleaf-paper/.
 <!-- TODO: needs human review: the whole page, rewritten for the
 laptop-first flow -->
 
-## What you need
+## Setup
+
+To follow this tutorial you'll need:
 
 - An [Overleaf](https://overleaf.com) account.
   A free one works, without Overleaf's Git integration.
-- A [GitHub](https://github.com) account, where the project's files are
-  kept.
-- An account on [calkit.io](https://calkit.io), which you can make with
-  your GitHub account. It shows the project, its figures, and where they
-  came from, so you can share it, and it's where you connect your GitHub
-  and Overleaf accounts. Your analysis runs on your laptop.
-  <!-- TODO: needs human review -->
-  Signing up asks you to install the Calkit app on GitHub, which lets
-  Calkit create and update the project's repo.
+- A [GitHub](https://github.com) account, where the project's code
+  and text files are stored.
+- An account on [calkit.io](https://calkit.io), which serves as a bridge
+  between GitHub and Overleaf and provides storage for our figures
+  and compiled documents.
 - [VS Code](https://code.visualstudio.com) with the
-  [Calkit extension](https://marketplace.visualstudio.com/items?itemName=calkit.calkit-vscode).
+  [Calkit extension](https://marketplace.visualstudio.com/items?itemName=calkit.calkit-vscode). Other VS Code-derived editors that use the same extension
+  ecosystem are also compatible.
 - The [Calkit browser extension](../browser-ext/index.md), signed in.
-- PowerPoint, or [LibreOffice](https://www.libreoffice.org), which is
-  free, for the diagram drawn in PowerPoint.
+- PowerPoint, or [LibreOffice](https://www.libreoffice.org), which we'll
+  use to edit a diagram in the paper.
 - Calkit, installed as below.
 - For the last part, an AI agent with Calkit's skills, e.g.,
   [Claude Code](https://claude.com/claude-code) with the
@@ -83,19 +81,18 @@ This also lets the browser extension ask Calkit on your laptop to do
 things, e.g., run a notebook, while you're on Overleaf. It talks to your
 laptop directly, not through calkit.io.
 
-<!-- TODO: needs human review -->
-
 On macOS, if Git isn't installed yet, a dialog opens to install Apple's
 Command Line Tools, which include it: click **Install**.
 Open a new terminal afterwards, so it finds `calkit`.
 Then, in the browser extension's options, click **Connect** under
 **This machine**, and allow it in the browser's prompt.
 
+TODO: Enable the browser link in Chrome?
+
 ## Get the starter files
 
-The tutorial starts from a small paper and the analysis behind it, put
-together the usual way, so you can try everything on something that isn't
-your own work first. Download the two starter files:
+The tutorial starts from a small paper and its analysis in two
+separate ZIP files:
 
 - [`starter-paper.zip`](https://github.com/calkit/calkit/releases/download/workshop/caltech-2026/starter-paper.zip),
   the Overleaf project: a short paper about how fast a
@@ -113,8 +110,7 @@ which makes a new project from it, so click it once.
 Or, on Overleaf, click **New Project**, then **Upload Project**, and select
 `starter-paper.zip`.
 Unzip `starter-analysis.zip` in a folder that isn't synced, e.g., by iCloud
-or OneDrive, such as `~/calkit`, and open
-`dye-fading-starter/dye-fading` in VS Code.
+or OneDrive, such as `~/calkit`.
 
 The analysis folder has:
 
@@ -144,9 +140,27 @@ numbers. -->
 
 <!-- TODO: needs human review -->
 
+<!-- TODO: When we connect to an analysis project, it should probably
+be stored in Overleaf in _calkit.
+However, some users might have multiple analysis projects,
+and some Overleaf projects could be imported into multiple Calkit projects.
+We should make sure the information lives in the "fragment" project,
+i.e., if one only had the Overleaf repo, they should be able to run
+`calkit overleaf sync` in there, maybe even `calkit run`, which would run
+all attached Calkit projects.
+I have a feeling some users will find it weird to import an Overleaf
+project into their analysis, and might prefer a more remote feeling
+approach, where it's not integrated, but linked.
+This means relationship info needs to live in both places.
+For this tutorial, however, having the Overleaf paper inside the
+analysis is helpful since it enables offline editing,
+though two separate repos on the same machine could also be synced,
+run, etc.
+-->
+
 On Overleaf, open the starter paper and click the Calkit button in the
-corner, then **Make this paper reproducible**.
-Click **Select analysis folder** and select the `dye-fading` folder,
+corner, then **Connect to Calkit**.
+Click **Select project folder** and select the `dye-fading` folder,
 check the title, and click **Create project**.
 If Calkit doesn't have access to Overleaf yet, it asks you to connect it
 first: without Overleaf Premium, click **Connect with Overleaf login**.
@@ -154,107 +168,32 @@ first: without Overleaf Premium, click **Connect with Overleaf login**.
 Calkit on your laptop makes the folder a Calkit project, with a copy of it
 on GitHub and a page on calkit.io, without moving or changing your files.
 It brings the paper into a `paper` folder in the project, which stays
-connected to Overleaf: you keep writing there, and syncing brings changes
-both ways.
+connected to Overleaf: you keep writing there, and syncing works in
+both directions.
 
-Calkit sees that the paper's `figures/decay.png` and `figures/spectra.png`
-are the same as the ones in your `figures` folder, and offers to keep them
-in sync from there, so the paper always shows what the analysis last made.
-Say yes.
+## Connect the components
 
-You can do the same from a terminal in the `dye-fading` folder, with the
-paper's URL from your browser's address bar on Overleaf:
+After the project is connected,
+you'll see lots of warnings on Overleaf for components
+with no defined origin.
+Hover over the first figure and you'll see a popup offering to
+define its origin.
+Calkit scans through the files and sees that the
+TODO
+script
+saves that file, so it offers to define that as its pipeline stage.
+After confirmation, a virtual Python environment is detected and created,
+the script is run, and the two halves of the project are synced.
+From that point forward, if the script, its environment, or any of
+its input data change,
+it will show up as stale and needing a rebuild, both on Overleaf and
+with the Calkit CLI.
 
-```sh
-calkit new project . --hub
-calkit overleaf import https://www.overleaf.com/project/... paper
-```
-
-If you already use Overleaf's Git integration, your clone of the Overleaf
-project holds only the paper. Bring it in the same way, and work in the
-project's `paper` folder from then on, so there's one copy.
-
-## Record the first notebook
-
-Run the first notebook through Calkit:
-
-```sh
-calkit xr fit_rates.ipynb
-```
-
-`xr` runs it and, since it worked, records it in the project's pipeline:
-what it reads, what it saves, and an environment with the packages it
-imports, so it runs the same way on any computer. Look in `calkit.yaml` to
-see what it recorded.
-
-<!-- TODO: needs human review -->
-
-The notebook printed the rate constants, and the paper has one typed in. A
-printed number has nothing to point back to, so tell Calkit to save the
-variable holding them whenever the notebook runs, without changing its
-code. In VS Code, open `fit_rates.ipynb`, click **Save as Calkit Output**
-in the toolbar of the cell that fits the rates, choose **Value**, then
-`rates`, which maps each temperature to its rate constant. The cell gets a
-label saying `rates` is saved after it. Then run everything that's
-out of date, save the project, and sync the paper, all at once:
-
-```sh
-calkit run --save --overleaf
-```
-
-or click **Run, Save, and Sync with Overleaf** at the top of the Calkit
-sidebar in VS Code. The label now shows what was saved.
-
-On Overleaf, the typed rate constant is now marked, since it matches a
-rate in `rates`. Hover over it and click **Link** to use it instead:
-
-```latex
-% Before
-At 25~$^\circ$C, the rate constant was 0.031~min$^{-1}$.
-% After
-At 25~$^\circ$C, the rate constant was
-\ckvalue[.3f]{fit_rates.ipynb}{rates.25}~min$^{-1}$.
-```
-
-You can start from Overleaf too: before anything's saved, the card says
-`fit_rates.ipynb` printed the number, and **Use this** adds the variable
-as an output for you.
-
-If you'd rather the notebook write its results itself, e.g., to share them
-as a file, add a cell that saves them, and cite the file instead, e.g.,
-`\ckvalue[.3f]{results/rates.json}{25}`:
-
-```python
-import json
-
-with open("results/rates.json", "w") as f:
-    json.dump(rates, f, indent=2)
-```
-
-`\ckvalue` comes from `calkit.sty`, which Calkit adds to your Overleaf
-project along with a `\usepackage{calkit}` line in the preamble. It reads
-the number from what the pipeline saved every time the paper compiles, so
-it can't be mistyped or left behind when the results change.
-
-<!-- TODO: needs human review -->
-
-If you've put numbers into a paper from code before, it was probably with
-a script that writes a `\newcommand` for each one into a `.tex` file the
-paper inputs, which means writing that script, rounding every number in
-it, and making up a name for each without digits, e.g.,
-`\RateTwentyFiveC`. With `\ckvalue`, the notebook's variables are saved as
-they are, and the paper says which notebook and key, and how to format it,
-where the number goes.
-
-A number that isn't a result, e.g., one you're quoting from another paper,
-can be left as is: add `% calkit: ignore` to the end of its line.
-
-## Say where a figure came from, on Overleaf
-
-You don't have to start from the terminal. Click the Calkit logo in
-Overleaf's sidebar. Its **Components** list shows everything the paper
-shows, with a dot for whether its origin is known, and in the editor and
-on the PDF, anything with no recorded origin is marked in red.
+Repeat the process for the rest of the components flagged as having
+no defined origin.
+Some of them will have come from a notebook.
+They can be attached from the popups or from the components list
+in the sidebar.
 
 <!-- Screenshot: img/overleaf-paper/components.png
 The Calkit sidebar listing the figures and numbers, with the spectra plot
@@ -270,7 +209,7 @@ on Overleaf shows how it's going.
 <!-- Screenshot: img/overleaf-paper/define-origin-script.png
 Defining the spectra plot's origin by picking plot_spectra.py. -->
 
-## The diagram: drawn in PowerPoint
+### The diagram: drawn in PowerPoint
 
 <!-- TODO: needs human review -->
 
@@ -294,102 +233,85 @@ the PowerPoint file has changed, the diagram in the paper is exported
 again, and the PowerPoint file is saved with the rest of the project, so
 it's backed up and every version of it is kept.
 
-## Change something and watch the paper follow
+## Change something and watch the paper react
 
-Now the figures and the number are accounted for, try changing them.
-
-Say the decay plot's axis labels need units. On Overleaf, hover over the
-plot's line in the editor, or select it in the Calkit sidebar, then click
-**Open in VS Code** on its card. VS Code opens `fit_rates.ipynb`, the
-notebook that makes it. Change the labels, then:
-
-```sh
-calkit run --save --overleaf
-```
-
-Calkit reruns only what's out of date, here the notebook and everything
-downstream of it, and the new plot is on Overleaf a few seconds later. You
-didn't export, upload, or retype anything, and you didn't have to remember
-which notebook made which figure, or what had to run after it.
-
-<!-- Screenshot: img/overleaf-paper/open-in-vscode.png
-The decay plot's card on Overleaf, with the "Open in VS Code" button. -->
-
-The same goes for the diagram. Open `figures/setup-diagram.pptx` in
+Open `figures/setup-diagram.pptx` in
 PowerPoint, change the slide, and save it. Then, on Overleaf, click
 **Run and sync** in the Calkit sidebar. Calkit on your laptop exports the
 slide, saves the project, and syncs the paper, and the new diagram is in
 the PDF the next time Overleaf compiles it.
 
-## When xr isn't enough: hand it to an agent
+## Add something new
 
-Try the last notebook the same way:
+Let's say we want to expand the analysis a little and
+calculate one more number to cite in the paper.
+Let's open up the existing analysis script directly in Overleaf,
+compute another variable, save it in the result JSON file,
+and add it to the paper by clicking the add new value button
+from the Calkit badge menu in the lower right corner.
+You'll see the new key we added to the result is already there to
+select, and when we click it the `\ckvalue` command is inserted
+in the Overleaf editor.
 
-```sh
-calkit xr arrhenius.ipynb
-```
+## Do some work locally in VS Code
 
-This one stops. It reads the temperature log from outside the project, so
-the pipeline couldn't run it anywhere else, and its rate constants are
-typed in rather than read from what `fit_rates.ipynb` saves, so they'd go
-stale. Fixing that takes judgment, which is a good job for an AI agent with
-Calkit's skills. In VS Code, start your agent and ask it, e.g.:
+From the Calkit badge or sidebar, click the "open locally" button.
+This will open the project in VS Code.
+Let's go ahead and change the color of one of the plot lines
+in the notebook.
+We can run the notebook as much as we like, but we don't actually have
+to.
+From the Calkit sidebar in VS Code, click the button to run the pipeline
+and sync to Overleaf in one go.
 
-> Add arrhenius.ipynb to the pipeline. It should read the rate constants
-> fit_rates.ipynb saves and the temperature log from the project, and save
-> the activation energy in kJ/mol as a value.
+Let's also try editing the paper itself.
+Change some of the text and open the PDF preview in VS Code.
+Make a comment by highlighting some text in the PDF.
+Click the run+sync button again and head back to Overleaf.
+We can see the plot line has changed and if we show comments
+on the PDF, the ones we made locally are visible in both places.
 
-The agent copies the temperature log into the project, changes the notebook
-to read the rate constants `fit_rates.ipynb` saves, records it in the
-pipeline after `fit_rates.ipynb`, and runs it, asking before it saves the
-project and syncs the paper. Read what it changed before you keep it: it's
-your analysis. Then, on Overleaf, right-click where the activation energy
-goes, choose **Insert from Calkit**, and select it.
+## Have a coding agent do some work
 
-<!-- TODO: needs human review -->
+Open a terminal in either VS Code or Overleaf and launch a coding agent,
+e.g., `claude`.
+Ask them to do some work and sync to Overleaf when done.
+For example:
 
-Now a bigger change, which you can do yourself or ask the agent for. Say
-the fits should only use the first 30 minutes of each run. In
-`fit_rates.ipynb`, keep only those rows before fitting, e.g.,
-`df = df[df.time_min <= 30]`, and run, save, and sync again. The decay
-plot, the rate constants in `rates`, the Arrhenius fit that reads them,
-and the activation energy all change, and so does every `\ckvalue` in the
-paper that shows one of them. By hand, that's rerunning
-two notebooks in the right order, uploading two figures, and finding and
-retyping every number that moved.
+> Create a table of TODO and run/sync Overleaf
 
-## Write the paper in VS Code too
+## Create a project release to submit with the paper
 
-You can keep writing on Overleaf, or write in VS Code, next to the
-analysis. Open `paper/main.tex` and click **Show PDF** in the editor's
-title bar to see the PDF beside it, with figures and numbers that lead back
-to what made them.
-**Sync with Overleaf** in the Calkit sidebar brings your coauthors' changes
-in and sends yours out.
+In the releases section of the sidebar, click the new release
+button.
+You can choose to release to Figshare, Zenodo or CaltechDATA
+(for Caltech users only).
+On creation, you'll be prompted to connect your account to calkit.io
+if necessary,
+and a draft record in the archival system will be created.
+You'll also notice a new entry has been added to `references.bib`.
+From the Calkit badge on Overleaf,
+insert a Calkit compendium statement to point readers to the article.
+You can create a section at the end called "Open research" and
+you'll see the `\ckarchive` command, which will show in the PDF as:
 
-Building the PDF on your laptop needs LaTeX, which Calkit installs for the
-project the first time, without Docker.
+> The materials to reproduce this paper are available from [x].
 
-## Start the paper at the start
+`[x]` will cite the archive by DOI in references.bib.
+Note that if this were a real publication you'd want to publish the draft
+before submission.
+For each paper revision, you'll want to create a new release as well.
+On acceptance, you can create v1.0.
+Since this is an exercise, delete the draft release from the sidebar,
+which will delete from both the Calkit project and the archival service.
 
-The starter paper was put together after the analysis was done, which is
-how most papers are. It works better the other way around: start the paper
-as soon as you start the analysis, with a figure, a number, or a sentence
-about what you expect, and fill it in as you go. Since running, saving, and
-syncing is one step, the paper is always current, and you see your results
-the way a reader will from the beginning.
+## Wrapping up
 
-## Release the paper for review
-
-When nothing is left unaccounted for, you can release the paper for review.
-Calkit checks that everything the paper shows can be traced all the way
-back, builds the PDF, and gives you a link to share with reviewers. Figures
-and numbers in the PDF link to where they came from, so a reviewer can see
-the code and data behind any of them.
-
-If anything is still unaccounted for, the release stops and says what, and
-where it leads back to, e.g., a figure made from a data file nothing
-records the source of.
-
-<!-- Screenshot: img/overleaf-paper/release.png
-Releasing the paper, and the shareable link. -->
+In this tutorial you learned how to keep your analysis connected to your
+writing for single-button reproducibility without losing the collaboration
+convenience of Overleaf.
+You can now iterate on any part of your project without
+having to worry about if updates made their way into the final copy.
+You can also feel confident that your project will run successfully
+for someone else, thereby enabling them to build upon your work more quickly
+and easily.

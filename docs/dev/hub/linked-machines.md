@@ -1172,8 +1172,8 @@ The plan, by phase, then the parts designed but not built yet.
    telling collaborators who else is working on their branch, which
    needs no machine sharing.
    Machines stay owner-only until how others may use one is decided;
-   anything run for someone else would be sandboxed, e.g., in a
-   container with only their workspace mounted.
+   [Sharing machines](#sharing-machines) proposes how, starting with
+   sandboxed builds.
    The same goes for donating spare compute to others' projects, e.g.,
    building their LaTeX papers, which also needs results checked, e.g.,
    by running a job on two machines, and is a sharing policy on brokered
@@ -1291,6 +1291,169 @@ download URLs, which expire after a day.
 
 Like everything on a channel, builds only run for channels opened with a
 valid grant.
+
+### Sharing machines
+
+<!-- TODO: needs human review -->
+
+Builds help most the people least likely to have the project on a
+machine: coauthors who only write on the hub.
+So a machine's owner can let others build on it, and later the hub can
+rent out machines to build on.
+That makes three kinds of machine:
+
+- Your own, e.g., a laptop or a workstation.
+- Shared, e.g., a lab workstation or group server plugged in for others.
+- Rented from the hub.
+
+All three take the same [build messages](#editor-build-messages) through
+a link.
+What differs is who may build, whose credentials a build uses, how it's
+kept apart from the rest of the machine, and who pays.
+
+#### Consent lives on the machine
+
+A machine is linked from the machine, with `calkit hub link install`,
+never from the hub, and who else may use it is decided there too:
+the hub asks, the machine decides.
+Each hub's link keeps its policy in its `link.yaml`, beside its token:
+
+```yaml
+share:
+  - project: alice/paper
+    users: [bob, carol]
+    allow: [build]
+  - org: lab
+    users: collaborators
+    allow: [build]
+```
+
+`collaborators` means whoever can write to the project on the hub.
+`calkit hub link share` edits the list at the machine.
+The owner can also edit it from the hub, which sends `link.share` over a
+channel only the owner can open, with the second factor sessions take,
+and the link writes the file, so what a machine allows can always be
+read on it.
+`share_from_hub: false` refuses edits from the hub, for owners who'd
+rather not trust it with that.
+
+Who a request comes from is still the hub's word, in the grant it signs,
+as it is for the owner today.
+The share list limits whom the hub can vouch for: a hub that's been
+broken into can claim to be Bob, but not get a build for Mallory, unless
+the list says `collaborators`, which leaves who counts to the hub.
+
+#### Grants say who and what for
+
+Today a grant's `sub` must be the machine's owner (`check_grant` in
+`calkit/hub/link.py`).
+Grants gain three claims:
+
+- `act`: `session` or `build`.
+  Sessions and workspace actions stay owner-only, and `build` is the
+  only thing others can be granted.
+- `project`: the project a grant to someone else may build.
+- `pay`: who pays, the requester or the project's owner or org, which
+  only rented machines read.
+
+A grant to anyone but the owner opens a channel that takes only
+`build.start` and `build.cancel`, for that project, and only if the
+share list allows that user and project.
+Owner-only builds come first, but with these claims, so sharing adds
+policy and sandboxing rather than changing the protocol.
+
+#### Builds for others are sandboxed
+
+A build runs project code, which a coauthor can change, so a build for
+anyone but the owner:
+
+- Runs in a rootless container, e.g., Podman, or Docker in its own VM on
+  macOS, with only its workspace mounted.
+  It gets no credentials and can't reach the link's socket, the user's
+  home folder, or other workspaces.
+- Has a workspace per user:
+  `~/.calkit/workspaces/<hub>/<owner>/<name>/users/<user>`, with
+  environment caches, e.g., uv's, pixi's, or Julia's, per user too, since
+  a cache one user's build can write is one another's build would run.
+- Has a data cache per project, not per machine, since one project's
+  data must never reach a build of another, even by its hash.
+- Gets its inputs and sends its outputs through the link, outside the
+  container, with a token the hub scopes to the requester and project,
+  so a build can't read anything its requester couldn't.
+  A save commits and pushes as the requester.
+
+Where a container can't be made, e.g., no runtime or Windows, the link
+refuses builds for others and the hub says why.
+The owner's own builds run unsandboxed, like workspace actions.
+
+#### Limits and records
+
+One machine's CPU and disk serve every hub it's linked to, so limits
+live in `~/.calkit/machine.yaml`, shared by all its links:
+
+- Builds at once, on the machine and per user.
+- Time, memory, and CPU per build.
+- Disk per user's workspace, removing the least recently used first.
+
+Links take build slots as lock files in `~/.calkit/machine/slots`, so
+links to two hubs can't together go over.
+Each build is recorded in `~/.calkit/machine/builds.log`: hub, user,
+project, commit, when, how long, and how it ended.
+The owner can read it on the machine, and each hub shows its own
+entries.
+
+#### Machines on several hubs
+
+A machine can be linked to several hubs, with a link for each.
+People are accounts on a hub, so who may do what is per hub:
+a link only takes grants its hub signed, and its share list names that
+hub's users and projects.
+Nothing one hub's users do shows on another: workspaces are filed by
+hub, data caches are per project, and each hub sees only its own
+builds.
+What the links share is the machine itself: its limits and build slots,
+and the lock that keeps two links from changing one workspace at once.
+
+A shared machine without an OS account per person is linked by its
+admin, and with `--org lab`, registered to the org, so the org's admins
+manage its share list on the hub and it stays when whoever set it up
+leaves.
+With an account per person, each runs their own link, as phase 5 says,
+and nothing needs sharing.
+
+#### Rented machines
+
+A rented machine is a [provisioned machine](#provisioned-machines)
+whose provider is the hub itself: created in the hub's cloud account,
+registered with a one-time token, then an ordinary linked machine.
+It belongs to the hub that rents it and is never linked to another.
+Each renter, a user or an org, gets their own VM, never a pool shared
+with strangers, stopped when idle.
+Builds are metered in machine-minutes against the grant's `pay`, and the
+hub signs no grant once that budget is spent.
+
+The hub pays for rented machines, so they're paid; building on your own
+or a shared machine costs the hub only the short-lived storage for
+outputs.
+
+#### Order
+
+1. Owner-only builds on the owner's machines, with `act`, `project`, and
+   `pay` in grants.
+2. Share lists, sandboxed builds for others, and machine-wide limits and
+   records.
+3. Org machines.
+4. Rented machines, after Codespaces as a provider.
+
+Open questions:
+
+- Whether a sandboxed build for someone else needs their second factor.
+  It protects the requester's account, while the sandbox protects the
+  machine either way.
+- Whether sandboxes get the network, which installing environments
+  needs, and which could otherwise be turned off once they're built.
+- Whether to allow `collaborators` in share lists at all, since it
+  leaves who's included to the hub.
 
 ### Keeping workspaces in sync
 

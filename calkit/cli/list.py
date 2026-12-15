@@ -718,6 +718,12 @@ def list_releases(
 
 @list_app.command(name="stages")
 def list_stages(
+    targets: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help=("Targets whose dependencies to check when using --stale.")
+        ),
+    ] = None,
     kinds: Annotated[
         list[str] | None,
         typer.Option("--kind", "-k", help="Filter stages by kind."),
@@ -728,7 +734,7 @@ def list_stages(
     json_output: Annotated[
         bool, typer.Option("--json", help="Output result as JSON.")
     ] = False,
-):
+) -> None:
     """List pipeline stages, including subprojects'."""
     ck_info = calkit.load_calkit_info()
     # Named as 'calkit status' names them and 'calkit run' accepts them
@@ -743,7 +749,11 @@ def list_stages(
     # This compiles the pipeline, cleans notebooks, and checks environments,
     # all of which can affect whether a stage is stale, so we don't skip them.
     if stale_only:
-        status = calkit.pipeline.get_status(ck_info=ck_info)
+        status = calkit.pipeline.get_status(
+            ck_info=ck_info,
+            targets=targets,
+            with_deps=targets is not None,
+        )
         if status.errors:
             raise_error(
                 "Failed to determine stale stages: " + "; ".join(status.errors)

@@ -2022,6 +2022,7 @@ def get_status(
     quiet_environment_checks: bool = False,
     progress: Callable[[str], None] | None = None,
     start_docker: Callable[[], None] | None = None,
+    with_deps: bool = False,
 ) -> PipelineStatus:
     """Get pipeline status after optional prep checks.
 
@@ -2031,6 +2032,7 @@ def get_status(
     out-of-date stages.
     With ``with_data_status``, DVC's data status is attached as well, left
     None if it fails so the caller can ask again and report why.
+    ``with_deps`` asks DVC to check the targets and their dependencies.
     ``progress`` is told what's being done as each step starts.
     ``start_docker`` is called when a stage needs Docker and it isn't
     ready, e.g., to offer to start it, and raises ``DockerNotReadyError``
@@ -2216,10 +2218,10 @@ def get_status(
             dvc_repo = calkit.dvc.get_dvc_repo()
             # calkit.dvc.core installs a filter on dvc.repo.status that drops
             # the noisy frozen-stage warning, so the call here stays quiet.
-            # Ask DVC for the complete stale set, then filter locally.
-            # DVC's own target filtering can miss stale propagation from
-            # isolated subprojects, which makes targeted status disagree with
-            # the full-project status view.
+            # Ask DVC for the complete stale set, then filter locally, since
+            # its target filtering can miss stale propagation from isolated
+            # subprojects. With dependencies requested, ask DVC only for
+            # those targets and their dependencies instead.
             # Held across all of these so DVC builds its index and hashes
             # each path once, rather than dropping them between calls
             dvc_data_status = None
@@ -2229,7 +2231,11 @@ def get_status(
                 calkit.dvc.memoized_hashes(),
             ):
                 step("Finding stale stages")
-                raw_status = dvc_repo.status()
+                raw_status = (
+                    dvc_repo.status(targets=targets, with_deps=True)
+                    if with_deps
+                    else dvc_repo.status()
+                )
                 dvc_out_paths = [
                     Path(os.path.relpath(out.fs_path)).as_posix()
                     for out in dvc_repo.index.outs
@@ -2510,7 +2516,7 @@ def get_status(
                 if isinstance(stage_cfg, dict)
                 else False,
             )
-        if targets:
+        if targets and not with_deps:
             ordered_stale_stages = {
                 display_name: stale_stage
                 for display_name, stale_stage in ordered_stale_stages.items()

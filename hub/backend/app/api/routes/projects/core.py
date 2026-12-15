@@ -7336,7 +7336,20 @@ def post_project_quarto_components(
         ).items():
             extension[rel] = json.dumps(data, indent=2)
     files = ["calkit.yaml"] if tree.is_file("calkit.yaml") else []
-    for path in [v.path for v in values] + [c.path for c in components]:
+    # Notebooks whose saved outputs it embeds, which the preview shows
+    embedded = calkit.quarto.extract_embedded_paths(
+        text, doc_path, quarto_dir=quarto_dir
+    )
+    # With the page each was rendered to, since a notebook's outputs are
+    # cleaned out of it before it's committed
+    embedded += [
+        html
+        for nb in embedded
+        if is_file(html := posixpath.splitext(nb)[0] + ".html")
+    ]
+    for path in (
+        [v.path for v in values] + [c.path for c in components] + embedded
+    ):
         if path in files or path in extension:
             continue
         if is_file(path):

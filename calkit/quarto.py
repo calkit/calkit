@@ -1914,20 +1914,28 @@ def extract_values(
 
 
 def extract_embedded_paths(
-    text: str, document_path: str, wdir: str | None = None
+    text: str,
+    document_path: str,
+    wdir: str | None = None,
+    quarto_dir: str | None = None,
 ) -> list[str]:
     """The documents a document embeds cells' outputs from, in order, as
     POSIX paths relative to ``wdir``, like ``document_path``.
 
     Quarto reads an embedded path relative to the document, or to the
-    Quarto project if it starts with a ``/``.
+    Quarto project if it starts with a ``/``, which is found from ``wdir``
+    unless given as ``quarto_dir``, e.g., by a caller reading a Git tree.
     """
     document_path = posixpath.normpath(Path(document_path).as_posix())
     paths = []
     for m in _EMBED_RE.finditer(text):
         path = m.group("path")
         if path.startswith("/"):
-            base = get_quarto_dir(document_path, wdir)
+            base = (
+                quarto_dir
+                if quarto_dir is not None
+                else get_quarto_dir(document_path, wdir)
+            )
             path = path.lstrip("/")
         else:
             base = posixpath.dirname(document_path)

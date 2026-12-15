@@ -35,6 +35,10 @@ const QUARTO_KINDS: FileKinds = {
     "js",
     "txt",
     "tex",
+    // Read for the outputs a document embeds from them, or from the page
+    // one was rendered to
+    "ipynb",
+    "html",
   ]),
   binary: new Set(["png", "jpg", "jpeg", "gif", "svg", "webp", "pdf"]),
 }

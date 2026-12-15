@@ -76,8 +76,14 @@ const MARKS_CSS =
 // The page as the preview shows it: marks styled, and its scroll position
 // kept across renders, which replace the whole page, by reporting it to the
 // editor and starting from the last one
+// The page's own links: one within it scrolls there, since in a srcdoc
+// frame it would load the hub's page, and one to a file in the project is
+// sent up, since there's nothing at its address to load
+const PREVIEW_LINKS =
+  "addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('a[href]');if(!a)return;const h=a.getAttribute('href');if(/^(https?:|mailto:)/i.test(h)){a.target='_blank';return}e.preventDefault();if(h[0]==='#'){const t=document.getElementById(decodeURIComponent(h.slice(1)));if(t)t.scrollIntoView({behavior:'smooth'})}else parent.postMessage({ckPreviewLink:h},'*')})"
+
 function decoratePreview(html: string, y: number): string {
-  const extra = `<style>${MARKS_CSS}</style><script>addEventListener('load',()=>scrollTo(0,${Math.round(y)}));addEventListener('scroll',()=>parent.postMessage({ckPreviewScroll:scrollY},'*'),{passive:true})</script>`
+  const extra = `<style>${MARKS_CSS}</style><script>addEventListener('load',()=>scrollTo(0,${Math.round(y)}));addEventListener('scroll',()=>parent.postMessage({ckPreviewScroll:scrollY},'*'),{passive:true});${PREVIEW_LINKS}</script>`
   // The last one, since an inlined script can hold the text too
   const end = html.lastIndexOf("</body>")
   return end < 0 ? html + extra : html.slice(0, end) + extra + html.slice(end)

@@ -118,13 +118,91 @@ function inline(html: string, docPath: string): string {
     })
 }
 
+type NotebookCell = {
+  source?: string | string[]
+  outputs?: { data?: Record<string, string | string[]> }[]
+}
+
+const joinText = (v: string | string[] | undefined) =>
+  Array.isArray(v) ? v.join("") : v ?? ""
+
+// A cell's saved output from a notebook in the files, as Markdown that shows
+// it, written where the document can read it, or null if there's none
+function getEmbedded(dir: string, src: string): string | null {
+  const [file, label] = src.replace(/^["']|["']$/g, "").split("#")
+  const nbPath = file.startsWith("/") ? file.slice(1) : dir + file
+  const text = readText(nbPath)
+  if (!label || text === null) return null
+  let cells: NotebookCell[]
+  try {
+    cells = JSON.parse(text).cells ?? []
+  } catch {
+    return null
+  }
+  const option = (source: string, name: string) =>
+    new RegExp(`^#\\|\\s*${name}:\\s*(.*?)\\s*$`, "m").exec(source)?.[1]
+  const cell = cells.find((c) => option(joinText(c.source), "label") === label)
+  if (!cell) return null
+  const caption = option(joinText(cell.source), "fig-cap") ?? ""
+  for (const { data } of cell.outputs ?? []) {
+    if (!data) continue
+    for (const [mime, extension] of [
+      ["image/png", "png"],
+      ["image/jpeg", "jpg"],
+      ["image/svg+xml", "svg"],
+    ]) {
+      if (!data[mime]) continue
+      const name = `.ck-embed/${label}.${extension}`
+      if (extension === "svg") {
+        vfs_add_file(dir + name, joinText(data[mime]))
+      } else {
+        const b64 = joinText(data[mime]).replace(/\s/g, "")
+        vfs_add_binary_file(
+          dir + name,
+          Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)),
+        )
+      }
+      return `![${caption}](${name}){#${label}}`
+    }
+    if (data["text/html"]) {
+      return `\`\`\`{=html}\n${joinText(data["text/html"])}\n\`\`\``
+    }
+  }
+  // Committed without outputs, it's shown as it was rendered, with its
+  // images in the page
+  const page = readText(nbPath.replace(/\.ipynb$/, ".html"))
+  const at = page?.indexOf(`id="${label}"`) ?? -1
+  if (!page || at < 0) return null
+  const next = page.indexOf(' id="fig-', at + 1)
+  const part = page.slice(at, next < 0 ? undefined : next)
+  const image = /<img[^>]*\ssrc="data:(image\/[\w+]+);base64,([^"]+)"/.exec(
+    part,
+  )
+  if (!image) return null
+  const shown =
+    /<figcaption[^>]*>([\s\S]*?)<\/figcaption>/
+      .exec(part)?.[1]
+      .replace(/<[^>]+>/g, "")
+      .replace(/^\s*Figure[\s\u00a0]*\d+:\s*/, "")
+      .trim() ?? caption
+  const extension = image[1].split("/")[1].replace("svg+xml", "svg")
+  const name = `.ck-embed/${label}.${extension}`
+  vfs_add_binary_file(
+    dir + name,
+    Uint8Array.from(atob(image[2]), (c) => c.charCodeAt(0)),
+  )
+  return `![${shown}](${name}){#${label}}`
+}
+
 // A document as Quarto 2 can render it: attributes in its order, which
-// Quarto 1 doesn't require, and an embedded notebook output, which it
-// can't show, named instead
-function prepare(text: string): string {
+// Quarto 1 doesn't require, and a notebook's output it embeds, which it
+// can't read, from the notebook's saved outputs
+function prepare(text: string, path: string): string {
+  const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : ""
   return orderAttributes(text).replace(
     /^([ \t]*)\{\{<\s*embed\s+(\S+?)\s*>\}\}[ \t]*$/gm,
-    (_, indent, src) => `${indent}*Not in draft: output from ${src}*`,
+    (_, indent, src) =>
+      indent + (getEmbedded(dir, src) ?? `*Not in draft: output from ${src}*`),
   )
 }
 
@@ -142,14 +220,20 @@ self.onmessage = async (event: MessageEvent<PreviewRequest>) => {
     for (const path of msg.remove ?? []) {
       vfs_remove_file(path)
     }
-    for (const [path, content] of Object.entries(msg.files)) {
+    // Documents last, since one can embed outputs from a notebook
+    const isDoc = (path: string) => /\.(qmd|md|markdown)$/.test(path)
+    const entries = Object.entries(msg.files)
+    for (const [path, content] of entries) {
+      if (isDoc(path)) continue
       if (typeof content === "string") {
-        vfs_add_file(
-          path,
-          /\.(qmd|md|markdown)$/.test(path) ? prepare(content) : content,
-        )
+        vfs_add_file(path, content)
       } else {
         vfs_add_binary_file(path, content)
+      }
+    }
+    for (const [path, content] of entries) {
+      if (isDoc(path) && typeof content === "string") {
+        vfs_add_file(path, prepare(content, path))
       }
     }
     return

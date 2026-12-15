@@ -689,6 +689,8 @@ def test_post_project_quarto_components(
         "figures/plot.png": b"png",
         "site/_quarto.yml": b"project:\n  type: default\n",
         "site/report.qmd": report.encode(),
+        "site/nb/fit.ipynb": b"{}",
+        "site/nb/fit.html": b"<html></html>",
     }
     ck_info = {
         "name": "p",
@@ -786,6 +788,22 @@ def test_post_project_quarto_components(
         )
         assert json.loads(body["extension"][quoted]) == {"sigma": 0.25}
         assert body["files"] == ["calkit.yaml", "results/m.json"]
+        # Notebooks it embeds outputs from, relative to it or, with a slash
+        # first, to its Quarto project
+        text = (
+            "{{< embed nb/fit.ipynb#fig-a >}}\n\n"
+            "{{< embed /nb/fit.ipynb#fig-b >}}\n\n"
+            "{{< embed gone.ipynb#fig-c >}}\n"
+        )
+        body = post({"site/report.qmd": text})
+        assert body["files"] == [
+            "calkit.yaml",
+            "site/nb/fit.ipynb",
+            "site/nb/fit.html",
+        ]
+        assert body["problems"] == [
+            "site/gone.ipynb is not in the project yet"
+        ]
         # A document showing nothing from the project needs only the
         # extension
         body = post({"site/report.qmd": "Just text.\n"})

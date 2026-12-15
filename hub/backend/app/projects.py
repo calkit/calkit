@@ -1606,6 +1606,7 @@ def record_overleaf_links(
 # CATEGORIES_PLURAL_TO_SINGULAR, which only covers the kinds that can be
 # imported between projects, so they're listed explicitly.
 _PATH_CATEGORIES = list(CATEGORIES_PLURAL_TO_SINGULAR) + [
+    "documents",
     "presentations",
     "results",
     "tables",

@@ -1230,6 +1230,46 @@ def test_get_project_presentations_reads_declared_at_ref(
     )
 
 
+def test_get_project_documents(client: TestClient) -> None:
+    # Read at the ref, forgiving about hand-written entries
+    response, mock_get_repo, mock_ck_for_ref, _ = _get_declared_at_ref(
+        client,
+        "documents",
+        "documents",
+        [
+            {"path": "drafts/main.tex", "title": "Draft", "description": "D"},
+            {"path": "notes/field-notes.md"},
+            {"path": "talk.qmd", "kind": "slides", "stage": "build-talk"},
+            {"path": "bad.md", "description": 5},
+            "not-a-mapping",
+            {"title": "No path"},
+        ],
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == [
+        {
+            "path": "drafts/main.tex",
+            "title": "Draft",
+            "description": "D",
+            "stage": None,
+        },
+        {
+            "path": "notes/field-notes.md",
+            "title": "Field notes",
+            "description": None,
+            "stage": None,
+        },
+        {
+            "path": "talk.qmd",
+            "title": "Talk",
+            "description": None,
+            "stage": "build-talk",
+        },
+    ]
+    assert mock_get_repo.call_args.kwargs["ref"] == "some-branch"
+    assert mock_ck_for_ref.call_args.kwargs["ref"] == "some-branch"
+
+
 def test_get_project_publications_tolerates_odd_declarations(
     client: TestClient,
 ) -> None:
@@ -7136,6 +7176,117 @@ def test_post_reference_item_creates_missing_collection(
     assert "smith2025" in bib_path.read_text()
     ck_info = ryaml.load((repo_dir / "calkit.yaml").read_text())
     assert ck_info["references"] == [{"path": "references.bib"}]
+
+
+def test_post_project_document_and_label(
+    client: TestClient, db: Session, tmp_path
+) -> None:
+    project, headers = _make_owner_with_project(db, client)
+    repo_dir = tmp_path / uuid.uuid4().hex[:8]
+    os.makedirs(repo_dir)
+    repo = git.Repo.init(path=repo_dir)
+    _set_identity(repo)
+    with open(repo_dir / "calkit.yaml", "w") as f:
+        f.write(
+            "# Kept\nname: p\npublications:\n"
+            "  - path: paper/paper.pdf\n    kind: report\n"
+        )
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Initial commit"])
+    remote_dir = tmp_path / f"{uuid.uuid4().hex[:8]}-remote"
+    remote = git.Repo.init(path=remote_dir, bare=True)
+    repo.git.remote(["add", "origin", str(remote_dir)])
+    repo.git.push(["-u", "origin", repo.active_branch.name])
+    url = f"/projects/{project.owner_account_name}/{project.name}/documents"
+    with patch("app.api.routes.projects.core.get_repo", return_value=repo):
+        # Each format gets its starter, committed and pushed
+        for body in [
+            {"path": "./drafts/main.tex", "title": "R&D", "description": "D"},
+            {"path": "talk/talk.qmd", "title": "Talk"},
+            {"path": "notes/notes.md", "title": "Notes", "myst": True},
+        ]:
+            resp = client.post(url, json=body, headers=headers)
+            assert resp.status_code == 200, resp.text
+        assert resp.json()["path"] == "notes/notes.md"
+        assert "\\title{R\\&D}" in (repo_dir / "drafts/main.tex").read_text()
+        assert (repo_dir / "talk/talk.qmd").read_text().startswith("---\n")
+        assert (
+            repo.head.commit.message.strip() == "Add document notes/notes.md"
+        )
+        assert remote.head.commit.hexsha == repo.head.commit.hexsha
+        assert not repo.is_dirty(untracked_files=True)
+        # The CLI's refusals come back as 400s with its message
+        for body, message in [
+            (
+                {"path": "notes/x.docx", "title": "T"},
+                "Unknown document format",
+            ),
+            ({"path": "drafts/main.tex", "title": "T"}, "already declared"),
+            (
+                {"path": "paper/paper.tex", "title": "T", "myst": True},
+                "--myst",
+            ),
+        ]:
+            resp = client.post(url, json=body, headers=headers)
+            assert resp.status_code == 400, resp.text
+            assert message in resp.json()["detail"]
+        assert not repo.is_dirty(untracked_files=True)
+        # Labeling moves an entry, keeping its fields, and validates the kind
+        for body, status in [
+            (
+                {
+                    "path": "nope.tex",
+                    "category": "publication",
+                    "kind": "report",
+                },
+                404,
+            ),
+            (
+                {
+                    "path": "drafts/main.tex",
+                    "category": "publication",
+                    "kind": "slides",
+                },
+                422,
+            ),
+            (
+                {
+                    "path": "drafts/main.tex",
+                    "category": "publication",
+                    "kind": "journal-article",
+                },
+                200,
+            ),
+            (
+                {
+                    "path": "talk/talk.qmd",
+                    "category": "presentation",
+                    "kind": "slides",
+                },
+                200,
+            ),
+        ]:
+            resp = client.post(f"{url}/label", json=body, headers=headers)
+            assert resp.status_code == status, resp.text
+    ck_text = (repo_dir / "calkit.yaml").read_text()
+    assert ck_text.startswith("# Kept\n")
+    ck_info = ryaml.load(ck_text)
+    assert ck_info["documents"] == [
+        {"path": "notes/notes.md", "title": "Notes"}
+    ]
+    assert ck_info["publications"][1] == {
+        "path": "drafts/main.tex",
+        "title": "R&D",
+        "kind": "journal-article",
+        "description": "D",
+    }
+    assert ck_info["presentations"] == [
+        {"path": "talk/talk.qmd", "title": "Talk", "kind": "slides"}
+    ]
+    assert repo.head.commit.message.strip() == (
+        "Label talk/talk.qmd as presentation (slides)"
+    )
+    assert remote.head.commit.hexsha == repo.head.commit.hexsha
 
 
 def test_get_user_overleaf_sync_scans_lazily(

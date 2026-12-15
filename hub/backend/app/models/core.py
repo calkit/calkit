@@ -2055,6 +2055,17 @@ class _DeclaredArtifact(BaseModel):
         return data
 
 
+class Document(_DeclaredArtifact):
+    """A document declared in calkit.yaml, not yet labeled a publication or
+    presentation. Its format comes from its extension.
+    """
+
+    path: str
+    title: str
+    description: str | None = None
+    stage: str | None = None
+
+
 # The kinds a publication can be are the CLI's: it's what writes and reads
 # calkit.yaml, and a kind it can't parse is one the project can't use. Note
 # presentations and posters are presentations, not publications, so they're

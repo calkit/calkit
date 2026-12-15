@@ -23,7 +23,15 @@ from datetime import datetime, timedelta
 from fnmatch import fnmatch
 from io import StringIO
 from pathlib import Path, PurePosixPath
-from typing import Annotated, Any, Literal, NamedTuple, Optional, cast
+from typing import (
+    Annotated,
+    Any,
+    Literal,
+    NamedTuple,
+    Optional,
+    cast,
+    get_args,
+)
 from urllib.parse import quote, urlparse
 
 import bibtexparser
@@ -138,6 +146,7 @@ from app.models import (
     Dataset,
     DatasetForImport,
     DatasetPublic,
+    Document,
     Figure,
     FileLock,
     GitRef,
@@ -7880,6 +7889,205 @@ def post_project_import_update(
     return ImportUpdate(
         path=path, changed=changed, rev=calkit.provenance.get_locked_rev(lock)
     )
+
+
+@router.get("/projects/{owner_name}/{project_name}/documents")
+def get_project_documents(
+    owner_name: str,
+    project_name: str,
+    current_user: CurrentUserOptional,
+    session: SessionDep,
+    ref: str | None = None,
+) -> list[Document]:
+    project = app.projects.get_project(
+        owner_name=owner_name,
+        project_name=project_name,
+        session=session,
+        current_user=current_user,
+        min_access_level="read",
+    )
+    repo = get_repo(
+        project=project,
+        user=current_user,
+        session=session,
+        ttl=DEFAULT_REPO_TTL,
+        ref=ref,
+        read_only=True,
+    )
+    ck_info = app.projects.get_ck_info_for_ref(
+        project=project, repo=repo, ref=ref
+    )
+    documents = ck_info.get("documents")
+    if not isinstance(documents, list):
+        return []
+    # calkit.yaml is hand-written, so skip entries that can't be documents
+    # rather than failing the whole listing
+    resp = []
+    for doc in documents:
+        if not isinstance(doc, dict) or not doc.get("path"):
+            continue
+        try:
+            resp.append(Document.model_validate(doc))
+        except ValidationError as e:
+            logger.warning(f"Skipping invalid document {doc.get('path')}: {e}")
+    return resp
+
+
+class DocumentPost(BaseModel):
+    path: str
+    title: str
+    description: str | None = None
+    # Start a .md document as MyST rather than plain Markdown
+    myst: bool = False
+
+
+@router.post("/projects/{owner_name}/{project_name}/documents")
+def post_project_document(
+    owner_name: str,
+    project_name: str,
+    req: DocumentPost,
+    current_user: CurrentUser,
+    session: SessionDep,
+) -> Document:
+    """Create a document from a starter for its format, read from the
+    path's extension.
+    """
+    path = _normalize_artifact_file_path(req.path)
+    if not req.title.strip():
+        raise HTTPException(422, "Title is required")
+    project = app.projects.get_project(
+        session=session,
+        owner_name=owner_name,
+        project_name=project_name,
+        current_user=current_user,
+        min_access_level="write",
+    )
+    repo = get_repo(
+        project=project, user=current_user, session=session, ttl=None
+    )
+    project_dir = get_project_dir(repo, project.path)
+    if not os.path.isdir(project_dir):
+        raise HTTPException(404, "Project folder not found in its repo")
+    # The CLI writes the starter and declares it, refusing an unknown
+    # format or a path already in use
+    cmd = ["calkit", "new", "document", "--no-commit", f"--title={req.title}"]
+    if req.description:
+        cmd.append(f"--description={req.description}")
+    if req.myst:
+        cmd.append("--myst")
+    cmd += ["--", path]
+    result = subprocess.run(
+        cmd, cwd=project_dir, capture_output=True, text=True
+    )
+    if result.returncode != 0:
+        # Surface the CLI's final "Error: ..." line rather than a 500
+        lines = [
+            line.strip() for line in result.stderr.splitlines() if line.strip()
+        ]
+        detail = lines[-1] if lines else "Failed to create document"
+        detail = detail.removeprefix("Error: ")
+        logger.warning(f"calkit new document failed: {detail}")
+        raise HTTPException(400, detail)
+    project_rel_dir = project.path or ""
+    repo.git.add(
+        [
+            "--",
+            posixpath.join(project_rel_dir, path),
+            posixpath.join(project_rel_dir, "calkit.yaml"),
+        ]
+    )
+    repo.git.commit(["-m", f"Add document {path}"])
+    push_and_expire(project, repo, in_folder=True)
+    return Document(
+        path=path, title=req.title, description=req.description or None
+    )
+
+
+class DocumentLabelPost(BaseModel):
+    path: str
+    category: Literal["publication", "presentation"]
+    kind: str
+
+
+@router.post("/projects/{owner_name}/{project_name}/documents/label")
+def post_project_document_label(
+    owner_name: str,
+    project_name: str,
+    req: DocumentLabelPost,
+    current_user: CurrentUser,
+    session: SessionDep,
+) -> Message:
+    """Label a document a publication or presentation, moving its entry in
+    calkit.yaml out of ``documents``.
+    """
+    path = _normalize_artifact_file_path(req.path)
+    kinds = get_args(
+        PublicationKind if req.category == "publication" else PresentationKind
+    )
+    if req.kind not in kinds:
+        raise HTTPException(
+            422, f"Kind must be one of: {', '.join(str(k) for k in kinds)}"
+        )
+    project = app.projects.get_project(
+        session=session,
+        owner_name=owner_name,
+        project_name=project_name,
+        current_user=current_user,
+        min_access_level="write",
+    )
+    repo = get_repo(
+        project=project, user=current_user, session=session, ttl=None
+    )
+    project_dir = get_project_dir(repo, project.path)
+    # Round-trip parsed, so the rewrite keeps comments and quoting
+    ck_info = get_ck_info_from_repo(repo, path=project.path)
+    documents = ck_info.get("documents")
+    if not isinstance(documents, list):
+        documents = []
+    index = next(
+        (
+            i
+            for i, doc in enumerate(documents)
+            if isinstance(doc, dict)
+            and isinstance(doc.get("path"), str)
+            and normalize_artifact_path(doc["path"]) == path
+        ),
+        None,
+    )
+    if index is None:
+        raise HTTPException(404, "Document not found")
+    section = req.category + "s"
+    targets = ck_info.get(section)
+    if not isinstance(targets, list):
+        targets = []
+    if any(
+        isinstance(t, dict)
+        and isinstance(t.get("path"), str)
+        and normalize_artifact_path(t["path"]) == path
+        for t in targets
+    ):
+        raise HTTPException(400, f"{path} is already a {req.category}")
+    # Keep the document's fields, with the kind after its title
+    doc = documents.pop(index)
+    labeled: dict[str, Any] = {}
+    for key, value in doc.items():
+        if key == "kind":
+            continue
+        labeled[key] = value
+        if key == "title":
+            labeled["kind"] = req.kind
+    labeled.setdefault("kind", req.kind)
+    targets.append(labeled)
+    ck_info[section] = targets
+    if documents:
+        ck_info["documents"] = documents
+    else:
+        ck_info.pop("documents", None)
+    ryaml.dump(ck_info, Path(project_dir, "calkit.yaml"))
+    repo.git.add(posixpath.join(project.path or "", "calkit.yaml"))
+    repo.git.commit(["-m", f"Label {path} as {req.category} ({req.kind})"])
+    push_and_expire(project, repo, in_folder=True)
+    return Message(message=f"Labeled {path} as {req.category}")
 
 
 @router.get("/projects/{owner_name}/{project_name}/presentations")

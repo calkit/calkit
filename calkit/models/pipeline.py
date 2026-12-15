@@ -76,19 +76,30 @@ def is_flag_and_value(arg: str) -> bool:
     )
 
 
+def is_shell_operator(arg: str) -> bool:
+    """Whether a stage arg is nothing but shell operators, e.g., '>' or
+    '2>&1', which a stage may pass on purpose, so it is left unquoted.
+    """
+    return bool(re.fullmatch(r"[0-9|&;<>]+", arg)) and not arg.isdigit()
+
+
 def quote_arg(arg: str) -> str:
     """A stage arg as one word of the shell command that runs it.
 
     Double quotes, since cmd.exe on Windows doesn't treat single quotes as
-    quoting. An arg with no whitespace, with quotes of its own, or that is
-    a flag and its value is left as it is, so commands compiled before
-    stay the same.
+    quoting. An arg with neither whitespace nor a shell operator character,
+    with quotes of its own, that is a flag and its value, that is only
+    shell operators, or that substitutes a command is left as it is, so
+    commands compiled before stay the same.
     """
     if (
-        not any(c.isspace() for c in arg)
+        not any(c.isspace() or c in "|&;<>()" for c in arg)
         or '"' in arg
         or "'" in arg
+        or "$(" in arg
+        or "`" in arg
         or is_flag_and_value(arg)
+        or is_shell_operator(arg)
     ):
         return arg
     # Doubled, so a trailing backslash doesn't escape the closing quote

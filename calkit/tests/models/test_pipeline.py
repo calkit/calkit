@@ -171,6 +171,19 @@ def test_quote_arg():
     assert quote_arg('--date="{date}"') == '--date="{date}"'
     assert quote_arg("'a b'") == "'a b'"
     assert quote_arg("--theta {theta}") == "--theta {theta}"
+    # Shell operator characters inside an arg would end the word or start a
+    # construct, so the arg is quoted
+    assert quote_arg("regex:(a|b)_L[0-9]+") == '"regex:(a|b)_L[0-9]+"'
+    assert quote_arg("https://x.org/?a=1&b=2") == '"https://x.org/?a=1&b=2"'
+    assert quote_arg("a;b") == '"a;b"'
+    # Globs keep expanding, and operators or command substitution passed on
+    # purpose keep working
+    assert quote_arg("data/*.csv") == "data/*.csv"
+    assert quote_arg(">") == ">"
+    assert quote_arg("2>&1") == "2>&1"
+    assert quote_arg("|") == "|"
+    assert quote_arg("$(nproc)") == "$(nproc)"
+    assert quote_arg("42") == "42"
     # Each stage kind with script args passes them through it
     s = PythonScriptStage(
         name="sample",

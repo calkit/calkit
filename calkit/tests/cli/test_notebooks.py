@@ -815,6 +815,42 @@ def test_execute_marimo_notebook(tmp_dir):
     # What's wrong is said before running anything
     with open("script.py", "w") as f:
         f.write("print('hi')\n")
+    # Without an environment, it runs in the one the notebook declares, once
+    # it's locked
+    shutil.copy("nbs/fit.py", "nbs/own.py")
+    with open("nbs/own.py") as f:
+        source = f.read()
+    with open("nbs/own.py", "w") as f:
+        f.write(
+            "# /// script\n"
+            f'# requires-python = ">={sys.version_info[0]}.'
+            f'{sys.version_info[1]}"\n'
+            "# dependencies = []\n"
+            "# ///\n" + source
+        )
+    res = subprocess.run(
+        ["calkit", "nb", "execute-marimo", "nbs/own.py"],
+        capture_output=True,
+        text=True,
+    )
+    assert "has no lock" in res.stdout + res.stderr
+    subprocess.check_call(["uv", "lock", "-q", "--script", "nbs/own.py"])
+    res = subprocess.run(
+        [
+            "calkit",
+            "nb",
+            "execute-marimo",
+            "-o",
+            "kind=value,variable_name=k",
+            "nbs/own.py",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    with open(".calkit/notebooks/outputs/nbs/own.py/values.json") as f:
+        assert json.load(f) == {"k": 1.5}
+    assert not os.path.isdir("nbs/__pycache__")
     for args, message in [
         (["script.py"], "script.py is not a marimo notebook"),
         (["missing.py"], "Notebook does not exist"),

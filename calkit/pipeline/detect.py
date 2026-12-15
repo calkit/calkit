@@ -96,6 +96,7 @@ def detect_stage(
     from git import InvalidGitRepositoryError
 
     import calkit.dvc
+    import calkit.environments.inline
     import calkit.git
     import calkit.notebooks
     from calkit.detect import (
@@ -111,6 +112,7 @@ def detect_stage(
     from calkit.environments import detect_env_for_stage
     from calkit.models.io import PathOutput
     from calkit.models.pipeline import (
+        INLINE_ENVIRONMENT_NAME,
         CommandStage,
         JuliaCommandStage,
         JuliaScriptStage,
@@ -205,6 +207,9 @@ def detect_stage(
     first_arg = cmd[0]
     stage: dict[str, Any] = {}
     language = None
+    # Whether it runs in the environment its own '# /// script' block
+    # declares, as a marimo notebook in marimo's sandbox does
+    uses_inline_env = False
     cls: type[BaseModel]
     if first_arg == "docker":
         # Docker runs for entrypoint-mode allowlisted images are normalized
@@ -310,6 +315,12 @@ def detect_stage(
         stage["kind"] = "marimo-notebook"
         stage["notebook_path"] = first_arg
         language = "python"
+        # Python 3.10 has no TOML reader to read the block with
+        try:
+            metadata = calkit.environments.inline.get_metadata(first_arg) or {}
+        except ImportError:
+            metadata = {}
+        uses_inline_env = environment is None and "requires-python" in metadata
     elif first_arg.lower().endswith(".py"):
         cls = PythonScriptStage
         stage["kind"] = "python-script"
@@ -443,6 +454,11 @@ def detect_stage(
     # Detect or create environment for this stage
     if docker_override_env_result is not None:
         env_result = docker_override_env_result
+    elif uses_inline_env:
+        env_result = EnvForStageResult(
+            name=INLINE_ENVIRONMENT_NAME, env={}, exists=True
+        )
+        notes.append(f"Using the environment {first_arg} declares")
     else:
         env_result = detect_env_for_stage(
             stage=stage,
@@ -451,7 +467,9 @@ def detect_stage(
             language=language,
         )
     env_name = env_result.name
-    stage["environment"] = env_name
+    # The notebook's own environment is the default, so it isn't written
+    if not uses_inline_env:
+        stage["environment"] = env_name
     # Detect inputs and outputs if not disabled
     detected_inputs = list(docker_override_detected_inputs)
     detected_outputs = list(docker_override_detected_outputs)

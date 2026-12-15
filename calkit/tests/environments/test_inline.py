@@ -135,5 +135,15 @@ def test_get_stage_script_path():
             None,
         ),
         ({"kind": "shell-script", "script_path": "a.sh"}, None),
+        # A marimo notebook can declare its own too
+        ({"kind": "marimo-notebook", "notebook_path": "nb.py"}, "nb.py"),
+        (
+            {
+                "kind": "marimo-notebook",
+                "notebook_path": "nb.py",
+                "environment": "py",
+            },
+            None,
+        ),
     ]:
         assert inline.get_stage_script_path(stage) == expected

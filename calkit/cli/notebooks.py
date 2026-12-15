@@ -1208,13 +1208,17 @@ def list_cell_outputs(
 def execute_marimo_notebook(
     path: Annotated[str, typer.Argument(help="Path to the marimo notebook.")],
     env_name: Annotated[
-        str,
+        str | None,
         typer.Option(
             "--environment",
             "-e",
-            help="Environment to run the notebook in; must include marimo.",
+            help=(
+                "Environment to run the notebook in, which must include "
+                "marimo; if not given, the one its '# /// script' block "
+                "declares, locked beside it."
+            ),
         ),
-    ],
+    ] = None,
     no_check: Annotated[
         bool,
         typer.Option(
@@ -1245,7 +1249,39 @@ def execute_marimo_notebook(
 
     import calkit.tables
     from calkit.cli.main import run_in_env
+    from calkit.environments.inline import get_lock_path
     from calkit.models.pipeline import NotebookCellOutput
+
+    def get_inline_python_path() -> str:
+        """Sync the environment the notebook declares to its lock, and
+        return its Python.
+        """
+        sync_cmd = ["uv", "sync", "--locked", "--script", path]
+        find_cmd = ["uv", "python", "find", "--script", path]
+        if not os.path.isfile(get_lock_path(path)):
+            raise_error(
+                f"{path} has no lock for its environment; run "
+                f"'calkit check env -n {path}' or give an environment"
+            )
+        try:
+            res = subprocess.run(
+                sync_cmd, capture_output=not verbose, text=True
+            )
+            if res.returncode != 0:
+                raise_error(
+                    f"Failed to set up {path}'s environment:\n"
+                    f"{(res.stderr or '').strip()}"
+                )
+            found = subprocess.run(
+                find_cmd, capture_output=True, text=True, check=True
+            )
+        except FileNotFoundError:
+            raise_error(f"uv is needed to run {path} in its own environment")
+            raise
+        except subprocess.CalledProcessError as e:
+            raise_error(f"Can't find {path}'s Python: {e.stderr.strip()}")
+            raise
+        return found.stdout.strip()
 
     # Check what's asked for before running anything
     if os.path.isabs(path):
@@ -1293,6 +1329,15 @@ def execute_marimo_notebook(
             if env_name == "_system":
                 subprocess.run(
                     ["python", runner_path],
+                    env=os.environ | date_env_vars,
+                    check=True,
+                )
+            # The notebook's own, as uv runs it as a script, e.g., in
+            # marimo's sandbox
+            elif env_name is None:
+                python_path = get_inline_python_path()
+                subprocess.run(
+                    [python_path, runner_path],
                     env=os.environ | date_env_vars,
                     check=True,
                 )

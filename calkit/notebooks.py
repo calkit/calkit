@@ -330,7 +330,9 @@ def _calkit_run_marimo(notebook_path, outputs, values_path, tables_dir):
     import os
     import sys
 
-    # As when it's run as a script, it imports from its own folder
+    # As when it's run as a script, it imports from its own folder, without
+    # leaving bytecode beside it
+    sys.dont_write_bytecode = True
     sys.path.insert(0, os.path.dirname(os.path.abspath(notebook_path)))
     sys.argv = [notebook_path]
     spec = importlib.util.spec_from_file_location(

@@ -3745,12 +3745,35 @@ class MarimoNotebookStage(Stage):
     notebook_path: RelativeChildPathString = Field(
         description="Path to the marimo notebook to run."
     )
+    environment: str = Field(
+        default=INLINE_ENVIRONMENT_NAME,
+        description=(
+            "Name of the environment in which to run this stage. Omit it to "
+            "run the notebook with uv in the environment its '# /// script' "
+            "block declares (PEP 723), as marimo's sandbox does, locked in "
+            "a '.lock' file beside it."
+        ),
+        json_schema_extra=_allow_null_without_default,
+    )
     cell_outputs: list[NotebookCellOutput] = Field(
         default=[],
         description="Values, figures, and tables the notebook defines, by "
         "variable name, saved by Calkit when the notebook runs, so it "
         "doesn't have to write them.",
     )
+
+    # The .python-version uv reads for a notebook's own environment, as seen
+    # from the stage's wdir, found when it's preprocessed
+    _python_version_path: str | None = PrivateAttr(default=None)
+
+    @field_validator("environment", mode="before")
+    @classmethod
+    def default_null_environment(cls, value: Any) -> Any:
+        return INLINE_ENVIRONMENT_NAME if value is None else value
+
+    @property
+    def uses_inline_environment(self) -> bool:
+        return self.environment == INLINE_ENVIRONMENT_NAME
 
     @model_validator(mode="after")
     def check_cell_outputs(self) -> "MarimoNotebookStage":
@@ -3792,7 +3815,43 @@ class MarimoNotebookStage(Stage):
 
     @property
     def dvc_deps(self) -> list[str]:
-        return [self.notebook_path] + super().dvc_deps
+        deps = [self.notebook_path]
+        if self.uses_inline_environment:
+            from calkit.environments.inline import get_lock_path
+
+            deps.append(get_lock_path(self.notebook_path))
+            if self._python_version_path is not None:
+                deps.append(self.path_from_wdir(self._python_version_path))
+        return deps + super().dvc_deps
+
+    def preprocess(
+        self,
+        project_dir: str | None,
+        is_output: Callable[[str], bool],
+        write_files: bool = False,
+        is_exact_output: Callable[[str], bool] | None = None,
+    ) -> None:
+        """Find the ``.python-version`` uv picks the interpreter for a
+        notebook's own environment with, checking another stage doesn't
+        make the notebook, since then there'd be no lock for it until that
+        ran.
+        """
+        from calkit.environments.inline import get_python_version_path
+
+        if not self.uses_inline_environment:
+            return
+        notebook_path = posixpath.normpath(
+            posixpath.join(self.wdir or "", self.notebook_path)
+        )
+        if is_output(notebook_path):
+            raise ValueError(
+                f"Stage '{self.name}' runs {notebook_path}, which another "
+                "stage makes, so it can't use the environment the notebook "
+                "declares; set the stage's environment"
+            )
+        self._python_version_path = get_python_version_path(
+            notebook_path, project_dir=project_dir or ""
+        )
 
     @property
     def dvc_outs(self) -> list[str | dict]:
@@ -3803,10 +3862,10 @@ class MarimoNotebookStage(Stage):
 
     @property
     def dvc_cmd(self) -> str:
-        cmd = (
-            "calkit nb execute-marimo --environment "
-            f"{self.inner_environment} --no-check"
-        )
+        # Without an environment, it runs in the one its notebook declares
+        cmd = "calkit nb execute-marimo --no-check"
+        if not self.uses_inline_environment:
+            cmd += f" --environment {self.inner_environment}"
         for out in self.cell_outputs:
             cmd += f' --output "{out.to_arg()}"'
         cmd += f' "{self.notebook_path}"'

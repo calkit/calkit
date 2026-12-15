@@ -67,6 +67,23 @@ def test_detect_stage(tmp_path, monkeypatch):
         ["nb.py"], {"pipeline": {"stages": {"nb": script_stage}}}
     )
     assert detection.stage.stage["kind"] == "python-script"
+    # One with its own environment, as in marimo's sandbox, runs in it
+    text = (tmp_path / "nb.py").read_text()
+    (tmp_path / "nb.py").write_text(
+        '# /// script\n# requires-python = ">=3.12"\n'
+        '# dependencies = ["marimo"]\n# ///\n' + text
+    )
+    detection = detect_stage(["nb.py"], ck_info)
+    assert detection.stage.stage["kind"] == "marimo-notebook"
+    assert "environment" not in detection.stage.stage
+    assert detection.environment.exists
+    assert detection.stage.stage == {
+        "kind": "marimo-notebook",
+        "notebook_path": "nb.py",
+    } | {k: v for k, v in detection.stage.stage.items() if k == "inputs"}
+    with_env = {"environments": {"py": {"kind": "uv", "path": "x.toml"}}}
+    detection = detect_stage(["nb.py"], with_env, environment="py")
+    assert detection.stage.stage["environment"] == "py"
     (tmp_path / "nb.py").unlink()
     # Declared paths are kept, and none found without looking
     detection = detect_stage(

@@ -2240,7 +2240,7 @@ def test_marimohtmlwasmstage():
     assert " --no-validate" in s.dvc_cmd
 
 
-def test_marimonotebookstage():
+def test_marimonotebookstage(tmp_path):
     s = MarimoNotebookStage(
         name="fit",
         environment="py",
@@ -2263,7 +2263,7 @@ def test_marimonotebookstage():
     )
     sd = s.to_dvc()
     assert sd["cmd"] == (
-        "calkit nb execute-marimo --environment py --no-check "
+        "calkit nb execute-marimo --no-check --environment py "
         '--output "kind=value,variable_name=k" '
         '--output "kind=figure,variable_name=fig,output_path=figures/fit.pdf" '
         '--output "kind=table,variable_name=df,output_path=tables/rates.tex,'
@@ -2281,9 +2281,25 @@ def test_marimonotebookstage():
         name="fit", environment="py", notebook_path="fit.py"
     )
     assert s.dvc_cmd == (
-        'calkit nb execute-marimo --environment py --no-check "fit.py"'
+        'calkit nb execute-marimo --no-check --environment py "fit.py"'
     )
     assert s.dvc_outs == []
+    # Without an environment, it runs in the one its notebook declares, as
+    # marimo's sandbox does, locked beside it
+    for environment in [{}, {"environment": None}]:
+        s = MarimoNotebookStage.model_validate(
+            {"name": "fit", "notebook_path": "nbs/fit.py"} | environment
+        )
+        assert s.uses_inline_environment
+        assert s.dvc_cmd == 'calkit nb execute-marimo --no-check "nbs/fit.py"'
+        assert s.dvc_deps == ["nbs/fit.py", "nbs/fit.py.lock"]
+        assert "environment" not in s.to_ck_dict()
+    os.makedirs(tmp_path / "nbs")
+    (tmp_path / ".python-version").write_text("3.12\n")
+    s.preprocess(str(tmp_path), is_output=lambda p: False)
+    assert s.dvc_deps == ["nbs/fit.py", "nbs/fit.py.lock", ".python-version"]
+    with pytest.raises(ValueError, match="another stage makes"):
+        s.preprocess(str(tmp_path), is_output=lambda p: p == "nbs/fit.py")
     # Outputs are named by variable, since marimo defines each in one cell
     bad_outputs = [
         [{"kind": "value", "variable_name": "k", "cell_id": "abc"}],

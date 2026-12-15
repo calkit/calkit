@@ -575,6 +575,15 @@ class Table(_CalkitObject):
     """
 
 
+class Document(_CalkitObject):
+    """A document not yet labeled a publication or presentation.
+
+    Its format is read from its extension, e.g., ``.tex`` for LaTeX or
+    ``.qmd`` for Quarto. Labeling it moves its entry into ``publications``
+    or ``presentations``.
+    """
+
+
 PresentationKind = Literal["slides", "poster"]
 
 
@@ -2598,6 +2607,11 @@ class ProjectInfo(Model):
         default=[],
         description="The project's findings, each referring to a file, or to "
         "part of one.",
+    )
+    documents: list[Document] = Field(
+        default=[],
+        description="The project's documents not yet labeled a publication "
+        "or presentation.",
     )
     publications: list[Publication] = Field(
         default=[],

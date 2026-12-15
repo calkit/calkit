@@ -363,6 +363,103 @@ def test_new_presentation(tmp_dir):
     assert pres[0]["stage"] == "build-slides"
 
 
+def test_new_document(tmp_dir):
+    def new_document(*args: str):
+        return runner.invoke(app, ["new", "document", *args])
+
+    repo = git.Repo.init()
+    repo.git.config(["user.email", "test@example.com"])
+    repo.git.config(["user.name", "Calkit Test"])
+    with open("calkit.yaml", "w") as f:
+        f.write(
+            "name: docs\n"
+            "publications:\n"
+            "  - path: paper/paper.pdf\n"
+            "    kind: journal-article\n"
+        )
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Start"])
+    # LaTeX, with the title escaped, folders created, and committed
+    res = new_document(
+        "drafts/main.tex", "--title", "50% of R&D", "--description", "Notes"
+    )
+    assert res.exit_code == 0, res.output
+    with open("drafts/main.tex") as f:
+        tex = f.read()
+    assert "\\documentclass{article}" in tex
+    assert "\\title{50\\% of R\\&D}" in tex
+    assert "\\maketitle" in tex
+    assert tex.rstrip().endswith("\\end{document}")
+    assert calkit.load_calkit_info()["documents"] == [
+        {
+            "path": "drafts/main.tex",
+            "title": "50% of R&D",
+            "description": "Notes",
+        }
+    ]
+    assert repo.head.commit.message.strip() == "Add document drafts/main.tex"
+    assert not repo.is_dirty(untracked_files=True)
+    # Quarto gets YAML front matter with the title quoted
+    res = new_document("talk/talk.qmd", "--title", 'Results: a "first" look')
+    assert res.exit_code == 0, res.output
+    with open("talk/talk.qmd") as f:
+        assert f.read() == '---\ntitle: "Results: a \\"first\\" look"\n---\n\n'
+    # MyST gets front matter, and plain Markdown a heading
+    res = new_document("notes/myst.md", "--title", "MyST doc", "--myst")
+    assert res.exit_code == 0, res.output
+    with open("notes/myst.md") as f:
+        assert f.read() == '---\ntitle: "MyST doc"\n---\n\n'
+    res = new_document("notes/plain.md", "--title", "Plain", "--no-commit")
+    assert res.exit_code == 0, res.output
+    with open("notes/plain.md") as f:
+        assert f.read() == "# Plain\n"
+    assert repo.is_dirty(untracked_files=True)
+    assert repo.head.commit.message.strip() == "Add document notes/myst.md"
+    paths = [d["path"] for d in calkit.load_calkit_info()["documents"]]
+    assert paths == [
+        "drafts/main.tex",
+        "talk/talk.qmd",
+        "notes/myst.md",
+        "notes/plain.md",
+    ]
+    # Refusals: unknown extension, --myst on a non-Markdown file, a path
+    # already declared anywhere, an existing file, and a path outside
+    for args, message in [
+        (["notes/doc.docx"], "Unknown document format"),
+        (["notes/doc.tex", "--myst"], "--myst only applies"),
+        (["drafts/main.tex", "-f"], "already declared as a document"),
+        (["notes/README"], "Unknown document format"),
+        (["../outside.md"], "inside the project"),
+    ]:
+        res = new_document(*args, "--title", "T")
+        assert res.exit_code != 0
+        assert message in res.output
+    os.makedirs("paper", exist_ok=True)
+    with open("paper/paper.tex", "w") as f:
+        f.write("keep")
+    res = new_document("paper/paper.tex", "--title", "T")
+    assert res.exit_code != 0
+    assert "already exists" in res.output
+    with open("paper/paper.tex") as f:
+        assert f.read() == "keep"
+    # Overwriting replaces the file
+    res = new_document("paper/paper.tex", "--title", "T", "--overwrite")
+    assert res.exit_code == 0, res.output
+    with open("paper/paper.tex") as f:
+        assert "\\title{T}" in f.read()
+    # So is a path declared as a publication or presentation
+    with open("calkit.yaml") as f:
+        ck_yaml = f.read()
+    with open("calkit.yaml", "w") as f:
+        f.write(
+            ck_yaml
+            + "presentations:\n  - path: slides/slides.qmd\n    kind: slides\n"
+        )
+    res = new_document("slides/slides.qmd", "--title", "T")
+    assert res.exit_code != 0
+    assert "already declared as a presentation" in res.output
+
+
 def test_new_publication(tmp_dir):
     subprocess.check_call(["calkit", "init"])
     subprocess.check_call(

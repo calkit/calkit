@@ -897,6 +897,7 @@ Create a new Calkit object.
 | [`figure\|fig`](#subcommand-new-create-figure-fig)                        | Create a new figure.                                                                                                                                 |
 | [`result`](#subcommand-new-create-result)                                 | Declare a new result.                                                                                                                                |
 | [`presentation\|pres`](#subcommand-new-create-presentation-pres)          | Declare a new presentation.                                                                                                                          |
+| [`document\|doc`](#subcommand-new-create-document-doc)                    | Create a new document.                                                                                                                               |
 | [`google-slides`](#subcommand-new-create-google-slides)                   | Create a Google Slides presentation and add it to the project, with a stage that exports it.                                                         |
 | [`question`](#subcommand-new-create-question)                             | Add a new question.                                                                                                                                  |
 | [`subproject`](#subcommand-new-create-subproject)                         | Create a subproject in a folder of this project.                                                                                                     |
@@ -1061,6 +1062,34 @@ Options:
 | `--stage`           | str     | no       |         | Name of the pipeline stage that generates this presentation. |
 | `--no-commit`       | boolean | no       | False   |                                                              |
 | `--overwrite`, `-f` | boolean | no       | False   | Overwrite existing presentation if one exists.               |
+
+<a id="subcommand-new-create-document-doc"></a>
+
+#### `calkit new|create document|doc`
+
+Create a new document.
+
+Usage:
+
+```text
+calkit new|create document|doc [OPTIONS] PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                                                                                                   |
+| -------- | ---- | -------- | ------- | ------------------------------------------------------------------------------------------------------------- |
+| `path`   | str  | yes      |         | Path for the document. Its extension sets the format: .tex (LaTeX), .qmd (Quarto), or .md (Markdown or MyST). |
+
+Options:
+
+| Option              | Type    | Required | Default | Description                                                             |
+| ------------------- | ------- | -------- | ------- | ----------------------------------------------------------------------- |
+| `--title`           | str     | yes      |         | Title of the document.                                                  |
+| `--description`     | str     | no       |         | Description of the document.                                            |
+| `--myst`            | boolean | no       | False   | Start a .md document as MyST (front matter) rather than plain Markdown. |
+| `--no-commit`       | boolean | no       | False   | Do not commit resulting changes to the repo.                            |
+| `--overwrite`, `-f` | boolean | no       | False   | Overwrite the file if it exists.                                        |
 
 <a id="subcommand-new-create-google-slides"></a>
 

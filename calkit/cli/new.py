@@ -1025,6 +1025,108 @@ def new_presentation(
     )
 
 
+@new_app.command(name="document|doc")
+def new_document(
+    path: Annotated[
+        str,
+        typer.Argument(
+            help=(
+                "Path for the document. Its extension sets the format: "
+                ".tex (LaTeX), .qmd (Quarto), or .md (Markdown or MyST)."
+            )
+        ),
+    ],
+    title: Annotated[
+        str, typer.Option("--title", help="Title of the document.")
+    ],
+    description: Annotated[
+        str | None,
+        typer.Option("--description", help="Description of the document."),
+    ] = None,
+    myst: Annotated[
+        bool,
+        typer.Option(
+            "--myst",
+            help="Start a .md document as MyST (front matter) rather than "
+            "plain Markdown.",
+        ),
+    ] = False,
+    no_commit: Annotated[
+        bool,
+        typer.Option(
+            "--no-commit", help="Do not commit resulting changes to the repo."
+        ),
+    ] = False,
+    overwrite: Annotated[
+        bool,
+        typer.Option(
+            "--overwrite", "-f", help="Overwrite the file if it exists."
+        ),
+    ] = False,
+) -> None:
+    """Create a new document."""
+    import json
+
+    from calkit.latex import escape_tex
+
+    # Check inputs
+    posix_path = pathlib.PurePosixPath(path.replace("\\", "/"))
+    if posix_path.is_absolute() or ".." in posix_path.parts:
+        raise_error("Document path must be inside the project")
+    path = posix_path.as_posix()
+    ext = posix_path.suffix.lower()
+    if ext not in [".tex", ".qmd", ".md", ".markdown"]:
+        raise_error(
+            f"Unknown document format '{ext or path}'; use .tex, .qmd, or .md"
+        )
+    if myst and ext not in [".md", ".markdown"]:
+        raise_error("--myst only applies to .md documents")
+    ck_info = calkit.load_calkit_info()
+    for section in ["documents", "publications", "presentations"]:
+        for obj in ck_info.get(section) or []:
+            if isinstance(obj, dict) and obj.get("path") == path:
+                singular = section.removesuffix("s")
+                raise_error(f"{path} is already declared as a {singular}")
+    if os.path.exists(path) and not overwrite:
+        raise_error(f"{path} already exists")
+    # Write the starter file
+    title_line = " ".join(title.split())
+    if ext == ".tex":
+        content = (
+            "\\documentclass{article}\n\n"
+            f"\\title{{{escape_tex(title_line)}}}\n\n"
+            "\\begin{document}\n\n"
+            "\\maketitle\n\n"
+            "Start writing here.\n\n"
+            "\\end{document}\n"
+        )
+    elif ext == ".qmd" or myst:
+        # A JSON string is a valid YAML double-quoted scalar
+        yaml_title = json.dumps(title_line, ensure_ascii=False)
+        content = f"---\ntitle: {yaml_title}\n---\n\n"
+    else:
+        content = f"# {title_line}\n"
+    _check_path_dir(path)
+    with open(path, "w") as f:
+        f.write(content)
+    # Declare it in calkit.yaml
+    doc = dict(path=path, title=title)
+    if description is not None:
+        doc["description"] = description
+    docs = ck_info.get("documents") or []
+    docs.append(doc)
+    ck_info["documents"] = docs
+    with open("calkit.yaml", "w") as f:
+        ryaml.dump(ck_info, f)
+    if not no_commit:
+        repo = calkit.git.get_repo()
+        # Absolute since Git runs from the repo root, which may be above
+        # a subproject
+        repo.git.add([os.path.abspath(path), os.path.abspath("calkit.yaml")])
+        if repo.git.diff("--staged"):
+            repo.git.commit(["-m", f"Add document {path}"])
+
+
 @new_app.command(name="google-slides")
 def new_google_slides(
     title: Annotated[str, typer.Option("--title", help="Its title.")],

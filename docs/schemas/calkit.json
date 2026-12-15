@@ -1494,6 +1494,60 @@
       "title": "DockerEnvironment",
       "type": "object"
     },
+    "Document": {
+      "description": "A document not yet labeled a publication or presentation.\n\nIts format is read from its extension, e.g., ``.tex`` for LaTeX or\n``.qmd`` for Quarto. Labeling it moves its entry into ``publications``\nor ``presentations``.",
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A longer description.",
+          "title": "Description"
+        },
+        "path": {
+          "description": "Path to the file, relative to the project root.",
+          "title": "Path",
+          "type": "string"
+        },
+        "stage": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Name of the pipeline stage that produces this.",
+          "title": "Stage"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A human-readable title.",
+          "title": "Title"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "Document",
+      "type": "object"
+    },
     "DocumentEvidence": {
       "description": "Evidence in the form of a document cited by path, e.g., a Markdown\nwrite-up, without declaring it as a publication.\n\nThe document must be built by a pipeline stage, usually a Markdown\nstage, so its numbers are injected from the results and go stale with\nthem; one written by hand is an error, like a typed-in value.",
       "properties": {
@@ -16841,6 +16895,15 @@
       "default": null,
       "description": "A short description of the project.",
       "title": "Description"
+    },
+    "documents": {
+      "default": [],
+      "description": "The project's documents not yet labeled a publication or presentation.",
+      "items": {
+        "$ref": "#/$defs/Document"
+      },
+      "title": "Documents",
+      "type": "array"
     },
     "env_vars": {
       "additionalProperties": {

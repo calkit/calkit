@@ -385,6 +385,10 @@ def test_build_ck_components(tmp_dir):
             "Padded: \\ckvalue[.3r]{results/metrics.json}{half}.\n"
             "Rounded: \\ckvalue[,.2r]{results/metrics.json}{big}.\n"
             "Math: \\ckvalue[.2m]{results/metrics.json}{rate}.\n"
+            # % starts a comment in TeX, so a percentage is written \%
+            "Percent: \\ckvalue[.1\\%]{results/metrics.json}{share}.\n"
+            "Signed: \\ckvalue[+.2f]{results/metrics.json}{rmse}.\n"
+            "Both: \\ckvalue[+.0\\%]{results/metrics.json}{half}.\n"
             "\\section{RMSE of \\ckvalue[.2f]{results/metrics.json}{rmse}}\n"
             "\\ckfigure[width=1cm]{figures/plot}\n"
             # Where a figure is exported from, which a URL's # and an
@@ -471,6 +475,11 @@ def test_build_ck_components(tmp_dir):
     assert "Rounded: 1,200,000." in text
     # m is scientific notation, which is always math in LaTeX
     assert "Math: 8.68 × 102" in text
+    # As Python formats them, i.e., times 100 to fixed places, and with a
+    # sign for positive numbers
+    assert "Percent: 1.2%." in text
+    assert "Signed: +0.12." in text
+    assert "Both: +50%." in text
     # An underscore comes back from the PDF as a space
     assert "Label: run a." in text
     # Fixed notation, though the value is written in exponent form

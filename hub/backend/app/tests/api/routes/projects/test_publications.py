@@ -691,6 +691,7 @@ def test_post_project_quarto_components(
         "site/report.qmd": report.encode(),
         "site/nb/fit.ipynb": b"{}",
         "site/nb/fit.html": b"<html></html>",
+        "site/report.html": b"<html></html>",
     }
     ck_info = {
         "name": "p",
@@ -809,6 +810,9 @@ def test_post_project_quarto_components(
         body = post({"site/report.qmd": "Just text.\n"})
         assert body["provenance"] is None
         assert body["files"] == ["calkit.yaml"]
+        # Code cells get the page it was rendered to, for their outputs
+        body = post({"site/report.qmd": "```{r}\nplot(1)\n```\n"})
+        assert body["files"] == ["calkit.yaml", "site/report.html"]
 
 
 def test_post_project_myst_components(

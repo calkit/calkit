@@ -174,32 +174,104 @@ function getEmbedded(dir: string, src: string): string | null {
   const at = page?.indexOf(`id="${label}"`) ?? -1
   if (!page || at < 0) return null
   const next = page.indexOf(' id="fig-', at + 1)
-  const part = page.slice(at, next < 0 ? undefined : next)
+  return getPageOutput(dir, page.slice(at, next < 0 ? undefined : next), {
+    label,
+    caption,
+  })
+}
+
+// The output in part of a rendered page, as Markdown that shows it: an image
+// written where the document can read it, or printed text
+function getPageOutput(
+  dir: string,
+  part: string,
+  { label, caption = "" }: { label?: string; caption?: string },
+): string | null {
   const image = /<img[^>]*\ssrc="data:(image\/[\w+]+);base64,([^"]+)"/.exec(
     part,
   )
-  if (!image) return null
-  const shown =
-    /<figcaption[^>]*>([\s\S]*?)<\/figcaption>/
-      .exec(part)?.[1]
-      .replace(/<[^>]+>/g, "")
-      .replace(/^\s*Figure[\s\u00a0]*\d+:\s*/, "")
-      .trim() ?? caption
-  const extension = image[1].split("/")[1].replace("svg+xml", "svg")
-  const name = `.ck-embed/${label}.${extension}`
-  vfs_add_binary_file(
-    dir + name,
-    Uint8Array.from(atob(image[2]), (c) => c.charCodeAt(0)),
+  if (image) {
+    const shown =
+      /<figcaption[^>]*>([\s\S]*?)<\/figcaption>/
+        .exec(part)?.[1]
+        .replace(/<[^>]+>/g, "")
+        .replace(/^\s*Figure[\s\u00a0]*\d+:\s*/, "")
+        .trim() ?? caption
+    const extension = image[1].split("/")[1].replace("svg+xml", "svg")
+    const name = `.ck-embed/${label ?? `cell-${++nUnlabeled}`}.${extension}`
+    vfs_add_binary_file(
+      dir + name,
+      Uint8Array.from(atob(image[2]), (c) => c.charCodeAt(0)),
+    )
+    return `![${shown}](${name})${label ? `{#${label}}` : ""}`
+  }
+  const printed =
+    /<div class="cell-output cell-output-stdout">\s*<pre[^>]*><code>([\s\S]*?)<\/code><\/pre>/.exec(
+      part,
+    )
+  if (!printed) return null
+  const text = printed[1]
+    .replace(/<[^>]+>/g, "")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&")
+  return `\`\`\`\n${text.replace(/\n$/, "")}\n\`\`\``
+}
+
+let nUnlabeled = 0
+
+// A document's code cells with the outputs from its last render, since the
+// draft runs no code: the cell's code as text, then what it made, found by
+// label, or else by position, in the page it was rendered to
+function fillCells(text: string, dir: string, path: string): string {
+  const page = readText(path.replace(/\.(qmd|md)$/i, ".html"))
+  const cellParts = page?.split(/<div class="cell"[ >]/).slice(1) ?? []
+  let nCells = 0
+  return text.replace(
+    /^(`{3,})[ \t]*\{([a-zA-Z]\w*)[^}\n]*\}[^\n]*\n([\s\S]*?)^\1[ \t]*$/gm,
+    (cell, _fence, language, body: string) => {
+      if (["mermaid", "dot", "ojs"].includes(language)) return cell
+      const index = nCells++
+      const option = (name: string) =>
+        new RegExp(`^#\\|\\s*${name}:\\s*(.*?)\\s*$`, "m").exec(body)?.[1]
+      const label = option("label")
+      const code = body.replace(/^#\|.*\n?/gm, "").replace(/\n$/, "")
+      let output: string | null = null
+      if (page && label) {
+        const at = page.indexOf(`id="${label}"`)
+        if (at >= 0) {
+          const next = page.indexOf(' id="fig-', at + 1)
+          output = getPageOutput(
+            dir,
+            page.slice(at, next < 0 ? undefined : next),
+            { label, caption: option("fig-cap") },
+          )
+        }
+      } else if (cellParts[index]) {
+        output = getPageOutput(dir, cellParts[index], {})
+      }
+      const shown =
+        option("echo") === "false"
+          ? ""
+          : `\`\`\`${language}\n${code}\n\`\`\`\n\n`
+      return (
+        shown +
+        (output ?? `*Not in draft: output from ${label ?? `${language} cell`}*`)
+      )
+    },
   )
-  return `![${shown}](${name}){#${label}}`
 }
 
 // A document as Quarto 2 can render it: attributes in its order, which
-// Quarto 1 doesn't require, and a notebook's output it embeds, which it
-// can't read, from the notebook's saved outputs
+// Quarto 1 doesn't require, its code cells' outputs from its last render,
+// and a notebook's output it embeds, which it can't read, from the
+// notebook's saved outputs
 function prepare(text: string, path: string): string {
   const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : ""
-  return orderAttributes(text).replace(
+  nUnlabeled = 0
+  return fillCells(orderAttributes(text), dir, path).replace(
     /^([ \t]*)\{\{<\s*embed\s+(\S+?)\s*>\}\}[ \t]*$/gm,
     (_, indent, src) =>
       indent + (getEmbedded(dir, src) ?? `*Not in draft: output from ${src}*`),

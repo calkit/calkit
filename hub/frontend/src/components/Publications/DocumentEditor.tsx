@@ -27,11 +27,11 @@ import {
   VStack,
   useDisclosure,
 } from "@chakra-ui/react"
+import { hoverTooltip } from "@codemirror/view"
 import { useQuery } from "@tanstack/react-query"
 import type { AxiosError } from "axios"
 import { EditorView } from "codemirror"
 import mixpanel from "mixpanel-browser"
-import { hoverTooltip } from "@codemirror/view"
 import { useEffect, useMemo, useRef, useState } from "react"
 
 import type { Publication } from "../../client"
@@ -558,6 +558,9 @@ const DocumentEditor = ({
         onClose={handleClose}
         size="full"
         motionPreset="none"
+        // Chakra's lock lets only this modal's content scroll, which
+        // freezes modals opened over it; covering the page, it needs none
+        blockScrollOnMount={false}
       >
         <ModalOverlay />
         <ModalContent>

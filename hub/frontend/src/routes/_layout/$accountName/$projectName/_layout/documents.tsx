@@ -3,6 +3,7 @@
  * where new ones are started, edited, and labeled.
  */
 import {
+  Badge,
   Box,
   Button,
   Code,
@@ -27,8 +28,8 @@ import {
   ModalOverlay,
   Portal,
   Select,
+  SimpleGrid,
   Text,
-  VStack,
   useColorModeValue,
 } from "@chakra-ui/react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
@@ -41,8 +42,8 @@ import { MdEdit } from "react-icons/md"
 import { z } from "zod"
 
 import type {
-  Document as ProjectDocument,
   Presentation,
+  Document as ProjectDocument,
   Publication,
 } from "../../../../../client"
 import { ProjectsService } from "../../../../../client"
@@ -50,12 +51,19 @@ import LoadingSpinner from "../../../../../components/Common/LoadingSpinner"
 import NoArtifactFound from "../../../../../components/Common/NoArtifactFound"
 import DocumentEditor from "../../../../../components/Publications/DocumentEditor"
 import LatexEditor from "../../../../../components/Publications/LatexEditor"
-import useProject from "../../../../../hooks/useProject"
 import useCustomToast from "../../../../../hooks/useCustomToast"
+import useProject, {
+  useProjectPresentations,
+  useProjectPublications,
+} from "../../../../../hooks/useProject"
 import { noAutofill } from "../../../../../lib/autofill"
 import { handleError } from "../../../../../lib/errors"
-import { mystEngine } from "../../../../../lib/mystProject"
-import { quartoEngine } from "../../../../../lib/quartoProject"
+import { getLatexSourcePath } from "../../../../../lib/latexProject"
+import { getMystSourcePath, mystEngine } from "../../../../../lib/mystProject"
+import {
+  getQuartoSourcePath,
+  quartoEngine,
+} from "../../../../../lib/quartoProject"
 
 const docSearchSchema = z.object({
   path: z.string().optional(),
@@ -106,6 +114,22 @@ function getEditorKind(path: string): "latex" | "quarto" | "myst" | null {
   if (/\.qmd$/i.test(path)) return "quarto"
   if (/\.(md|markdown)$/i.test(path)) return "myst"
   return null
+}
+
+// What a document is written in, from its extension
+function getFormatName(path: string): string {
+  const ext = path.split(".").pop()?.toLowerCase() ?? ""
+  const names: Record<string, string> = {
+    tex: "LaTeX",
+    qmd: "Quarto",
+    md: "Markdown",
+    markdown: "Markdown",
+    pdf: "PDF",
+    docx: "Word",
+    pptx: "PowerPoint",
+    html: "HTML",
+  }
+  return names[ext] ?? ext.toUpperCase()
 }
 
 // Where a new document goes, from its title, e.g., my-paper/main.tex
@@ -264,73 +288,142 @@ function NewDocument({
   )
 }
 
+// A document as listed, with its label if it has one
+interface ListedDoc {
+  path: string
+  // The file written, when the path is what it builds to, e.g., a PDF
+  sourcePath?: string
+  title: string
+  description?: string | null
+  label?: { category: "publication" | "presentation"; kind?: string | null }
+}
+
 interface DocRowProps {
-  doc: ProjectDocument
+  doc: ListedDoc
   canWrite: boolean
   isLabeling: boolean
   onEdit: () => void
+  onOpen: () => void
   onLabel: (category: "publication" | "presentation", kind: string) => void
 }
 
-function DocRow({ doc, canWrite, isLabeling, onEdit, onLabel }: DocRowProps) {
+function DocRow({
+  doc,
+  canWrite,
+  isLabeling,
+  onEdit,
+  onOpen,
+  onLabel,
+}: DocRowProps) {
   const bg = useColorModeValue("ui.secondary", "ui.darkSlate")
-  const editorKind = getEditorKind(doc.path)
+  const thumbBg = useColorModeValue("gray.100", "blackAlpha.300")
+  const sourcePath = doc.sourcePath ?? doc.path
+  const editorKind = getEditorKind(sourcePath)
+  const { label } = doc
+  const kindNames: Record<string, string> =
+    label?.category === "presentation" ? PRESENTATION_KINDS : PUBLICATION_KINDS
+  const labelText = label
+    ? (label.kind && kindNames[label.kind]) ||
+      (label.category === "publication" ? "Publication" : "Presentation")
+    : null
   return (
-    <Flex bg={bg} borderRadius="lg" p={3} align="center" gap={3}>
-      <Icon as={FiFileText} flexShrink={0} />
-      <Box flex={1} minW={0}>
-        <Text fontWeight="semibold" fontSize="sm" noOfLines={1}>
+    <Flex bg={bg} borderRadius="lg" direction="column" overflow="hidden">
+      <Flex
+        h="120px"
+        align="center"
+        justify="center"
+        direction="column"
+        gap={2}
+        bg={thumbBg}
+        cursor={canWrite && editorKind ? "pointer" : undefined}
+        onClick={canWrite && editorKind ? onEdit : label ? onOpen : undefined}
+      >
+        <Icon as={FiFileText} boxSize={10} color="gray.500" />
+        <Text fontSize="xs" color="gray.500">
+          {getFormatName(sourcePath)}
+        </Text>
+      </Flex>
+      <Box p={3} flex={1}>
+        <Text fontWeight="semibold" fontSize="sm" noOfLines={2}>
           {doc.title}
         </Text>
-        <Code fontSize="xs">{doc.path}</Code>
+        <Code fontSize="xs" noOfLines={1}>
+          {sourcePath}
+        </Code>
+        {labelText && (
+          <Badge
+            mt={1}
+            display="block"
+            w="fit-content"
+            fontSize="2xs"
+            colorScheme={label?.category === "publication" ? "blue" : "purple"}
+          >
+            {labelText}
+          </Badge>
+        )}
         {doc.description && (
           <Text fontSize="sm" color="gray.500" noOfLines={2} mt={1}>
             {doc.description}
           </Text>
         )}
       </Box>
-      {canWrite && (
-        <HStack spacing={2} flexShrink={0}>
-          {editorKind && (
+      {label ? (
+        <HStack spacing={2} px={3} pb={3}>
+          {canWrite && editorKind && label.category === "publication" && (
             <Button size="sm" leftIcon={<MdEdit />} onClick={onEdit}>
               Edit
             </Button>
           )}
-          <Menu>
-            <MenuButton
-              as={Button}
-              size="sm"
-              rightIcon={<FiChevronDown />}
-              isLoading={isLabeling}
-            >
-              Label as
-            </MenuButton>
-            <Portal>
-              <MenuList zIndex="popover">
-                <MenuGroup title="Publication">
-                  {Object.entries(PUBLICATION_KINDS).map(([kind, label]) => (
-                    <MenuItem
-                      key={kind}
-                      onClick={() => onLabel("publication", kind)}
-                    >
-                      {label}
-                    </MenuItem>
-                  ))}
-                </MenuGroup>
-                <MenuGroup title="Presentation">
-                  {Object.entries(PRESENTATION_KINDS).map(([kind, label]) => (
-                    <MenuItem
-                      key={kind}
-                      onClick={() => onLabel("presentation", kind)}
-                    >
-                      {label}
-                    </MenuItem>
-                  ))}
-                </MenuGroup>
-              </MenuList>
-            </Portal>
-          </Menu>
+          <Button size="sm" variant="ghost" onClick={onOpen}>
+            {label.category === "publication"
+              ? "Publications"
+              : "Presentations"}
+          </Button>
         </HStack>
+      ) : (
+        canWrite && (
+          <HStack spacing={2} px={3} pb={3}>
+            {editorKind && (
+              <Button size="sm" leftIcon={<MdEdit />} onClick={onEdit}>
+                Edit
+              </Button>
+            )}
+            <Menu>
+              <MenuButton
+                as={Button}
+                size="sm"
+                rightIcon={<FiChevronDown />}
+                isLoading={isLabeling}
+              >
+                Label as
+              </MenuButton>
+              <Portal>
+                <MenuList zIndex="popover">
+                  <MenuGroup title="Publication">
+                    {Object.entries(PUBLICATION_KINDS).map(([kind, label]) => (
+                      <MenuItem
+                        key={kind}
+                        onClick={() => onLabel("publication", kind)}
+                      >
+                        {label}
+                      </MenuItem>
+                    ))}
+                  </MenuGroup>
+                  <MenuGroup title="Presentation">
+                    {Object.entries(PRESENTATION_KINDS).map(([kind, label]) => (
+                      <MenuItem
+                        key={kind}
+                        onClick={() => onLabel("presentation", kind)}
+                      >
+                        {label}
+                      </MenuItem>
+                    ))}
+                  </MenuGroup>
+                </MenuList>
+              </Portal>
+            </Menu>
+          </HStack>
+        )
       )}
     </Flex>
   )
@@ -404,9 +497,46 @@ function Documents() {
     })
   const setNewOpen = (open: boolean) =>
     navigate({ search: (prev) => ({ ...prev, new_open: open || undefined }) })
-  const docs = documentsQuery.data ?? []
+  // Publications and presentations are documents with a label, listed too
+  // so the page shows everything the project writes
+  const { publicationsRequest } = useProjectPublications(
+    accountName,
+    projectName,
+    ref,
+  )
+  const { presentationsRequest } = useProjectPresentations(
+    accountName,
+    projectName,
+    ref,
+  )
+  const unlabeled: ListedDoc[] = documentsQuery.data ?? []
+  const docs: ListedDoc[] = [
+    ...unlabeled,
+    ...(publicationsRequest.data ?? []).map((p: Publication) => ({
+      path: p.path,
+      sourcePath:
+        getQuartoSourcePath(p) ??
+        getMystSourcePath(p) ??
+        getLatexSourcePath(p) ??
+        undefined,
+      title: p.title,
+      description: p.description,
+      label: { category: "publication" as const, kind: p.kind },
+    })),
+    ...(presentationsRequest.data ?? []).map((p: Presentation) => ({
+      path: p.path,
+      title: p.title,
+      description: p.description,
+      label: { category: "presentation" as const, kind: p.kind },
+    })),
+  ]
+  const openLabeled = (doc: ListedDoc, edit: boolean) =>
+    navigate({
+      to: `../${doc.label?.category}s`,
+      search: { path: doc.path, editor_open: edit || undefined } as any,
+    } as any)
   const editingDoc = editorOpen
-    ? docs.find((d) => d.path === selectedPath)
+    ? unlabeled.find((d) => d.path === selectedPath)
     : undefined
   const editorKind = editingDoc ? getEditorKind(editingDoc.path) : null
   return (
@@ -447,7 +577,7 @@ function Documents() {
       {documentsQuery.isPending ? (
         <LoadingSpinner height="300px" />
       ) : docs.length ? (
-        <VStack align="stretch" spacing={2}>
+        <SimpleGrid columns={{ base: 1, sm: 2, lg: 3, xl: 4 }} spacing={4}>
           {docs.map((doc) => (
             <DocRow
               key={doc.path}
@@ -457,13 +587,16 @@ function Documents() {
                 labelMutation.isPending &&
                 labelMutation.variables?.path === doc.path
               }
-              onEdit={() => openEditor(doc.path)}
+              onEdit={() =>
+                doc.label ? openLabeled(doc, true) : openEditor(doc.path)
+              }
+              onOpen={() => openLabeled(doc, false)}
               onLabel={(category, kind) =>
                 labelMutation.mutate({ path: doc.path, category, kind })
               }
             />
           ))}
-        </VStack>
+        </SimpleGrid>
       ) : (
         <NoArtifactFound
           icon={FiFileText}

@@ -7356,6 +7356,11 @@ def post_project_quarto_components(
         for nb in embedded
         if is_file(html := posixpath.splitext(nb)[0] + ".html")
     ]
+    # And the page the document was last rendered to, for its code cells'
+    # outputs, since the preview runs no code
+    page = posixpath.splitext(doc_path)[0] + ".html"
+    if re.search(r"^```+\s*\{[a-zA-Z]", text, re.M) and is_file(page):
+        embedded.append(page)
     for path in (
         [v.path for v in values] + [c.path for c in components] + embedded
     ):

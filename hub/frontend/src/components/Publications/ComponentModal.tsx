@@ -173,7 +173,13 @@ const ComponentModal = ({
       : `${base}/pipeline`
   const figure = { path: path ?? "", stage: stageName } as Figure
   return (
-    <Modal isOpen={isOpen} onClose={onClose} size="2xl" scrollBehavior="inside">
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      size="2xl"
+      scrollBehavior="inside"
+      isCentered
+    >
       <ModalOverlay />
       <ModalContent>
         <ModalHeader fontSize="md">

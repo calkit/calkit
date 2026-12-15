@@ -118,6 +118,19 @@ local function words(value)
   return out
 end
 
+-- The project file or stage a node names, for a viewer that knows the
+-- project, e.g., the hub's editor, to open
+local function named(node)
+  local attributes = {}
+  if node.path then
+    table.insert(attributes, {"data-ck-path", node.path})
+  end
+  if node.stage then
+    table.insert(attributes, {"data-ck-stage", node.stage})
+  end
+  return pandoc.Attr("", {}, attributes)
+end
+
 local function inline(node)
   local kind = node.type
   if kind == "text" then
@@ -127,10 +140,10 @@ local function inline(node)
   elseif kind == "emphasis" then
     return pandoc.Inlines({pandoc.Emph(inlines(node.children))})
   elseif kind == "inlineCode" then
-    return pandoc.Inlines({pandoc.Code(node.value or "")})
+    return pandoc.Inlines({pandoc.Code(node.value or "", named(node))})
   elseif kind == "link" then
     return pandoc.Inlines({
-      pandoc.Link(inlines(node.children), node.url or ""),
+      pandoc.Link(inlines(node.children), node.url or "", "", named(node)),
     })
   end
   quarto.log.warning("Calkit provenance: unknown inline " .. tostring(kind))

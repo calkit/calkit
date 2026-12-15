@@ -146,31 +146,40 @@ inlines = function(nodes)
 end
 
 local function data_table(node)
-  local head, body, columns = {}, {}, 0
+  local rows, columns = {}, 0
+  local header = false
   for index, row in ipairs(node.children or {}) do
-    local cells, header = {}, false
+    local cells = {}
     for _, item in ipairs(row.children or {}) do
-      if item.header then
+      if index == 1 and item.header then
         header = true
       end
-      table.insert(cells, {pandoc.Plain(inlines(item.children))})
+      table.insert(cells, pandoc.Plain(inlines(item.children)))
     end
-    if #cells > columns then
-      columns = #cells
-    end
-    if index == 1 and header then
-      head = cells
-    else
-      table.insert(body, cells)
-    end
+    columns = math.max(columns, #cells)
+    table.insert(rows, cells)
   end
-  local aligns, widths = {}, {}
-  for index = 1, columns do
-    aligns[index] = pandoc.AlignDefault
-    widths[index] = 0
+  -- Not pandoc.SimpleTable, which Quarto 2 doesn't implement
+  local function to_row(cells)
+    local out = {}
+    for j = 1, columns do
+      table.insert(out, pandoc.Cell({cells[j] or pandoc.Plain({})}))
+    end
+    return pandoc.Row(out)
   end
-  return pandoc.utils.from_simple_table(
-    pandoc.SimpleTable({}, aligns, widths, head, body)
+  local colspecs, head, body = {}, {}, {}
+  for _ = 1, columns do
+    table.insert(colspecs, {pandoc.AlignDefault, nil})
+  end
+  for index, cells in ipairs(rows) do
+    table.insert(index == 1 and header and head or body, to_row(cells))
+  end
+  return pandoc.Table(
+    pandoc.Caption(),
+    colspecs,
+    pandoc.TableHead(head),
+    {{attr = pandoc.Attr(), body = body, head = {}, row_head_columns = 0}},
+    pandoc.TableFoot()
   )
 end
 

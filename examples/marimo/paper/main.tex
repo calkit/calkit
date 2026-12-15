@@ -1,0 +1,65 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{booktabs}
+\usepackage{calkit}
+
+\title{How long until the coffee is cool enough to drink?}
+\author{A. Researcher}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\section{Introduction}
+
+A cup of coffee left on a desk cools toward the temperature of the room,
+\ckvalue[.0f]{notebooks/process.py}{ambient_temp}~\unit{\degreeCelsius}.
+Newton's law of cooling says the rate is proportional to the difference
+between the two, so the temperature decays exponentially,
+\begin{equation}
+  T(t) = T_a + (T_0 - T_a) e^{-kt},
+\end{equation}
+where $T_a$ is the ambient temperature, $T_0$ the initial temperature,
+and $k$ the cooling rate.
+
+\section{Results}
+
+Fitting the measurements gives a cooling rate of
+$k = \ckvalue[.4f]{notebooks/process.py}{cooling_rate}$~\unit{\per\minute},
+i.e., a time constant of
+\ckvalue[.1f]{notebooks/process.py}{time_constant}~\unit{\minute},
+from an initial temperature of
+\ckvalue[.1f]{notebooks/process.py}{initial_temp}~\unit{\degreeCelsius}.
+The model fits the measurements to within
+\ckvalue[.2f]{notebooks/process.py}{rmse}~\unit{\degreeCelsius} RMS
+(Figure~\ref{fig:cooling} and Table~\ref{tab:checkpoints}),
+with residuals that show no trend (Figure~\ref{fig:residuals}).
+
+The coffee reaches a drinkable
+\ckvalue[.0f]{notebooks/process.py}{drinkable_temp}~\unit{\degreeCelsius}
+after \ckvalue[.1f]{notebooks/process.py}{drinkable_time}~\unit{\minute}.
+
+\begin{figure}[htbp]
+  \centering
+  \ckfigure[width=0.6\textwidth]{figures/cooling.pdf}
+  \caption{Measured and modeled temperature of the coffee.}
+  \label{fig:cooling}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \ckfigure[width=0.6\textwidth]{figures/residuals.pdf}
+  \caption{Measured minus modeled temperature.}
+  \label{fig:residuals}
+\end{figure}
+
+\begin{table}[htbp]
+  \centering
+  \caption{Temperature every ten minutes.}
+  \label{tab:checkpoints}
+  \cktable{tables/checkpoints.tex}
+\end{table}
+
+\end{document}

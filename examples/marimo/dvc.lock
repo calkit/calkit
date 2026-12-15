@@ -1,0 +1,67 @@
+schema: '2.0'
+stages:
+  process:
+    cmd: calkit nb execute-marimo --no-check --output 
+      "kind=value,variable_name=ambient_temp" --output 
+      "kind=value,variable_name=initial_temp" --output 
+      "kind=value,variable_name=cooling_rate" --output 
+      "kind=value,variable_name=time_constant" --output 
+      "kind=value,variable_name=rmse" --output 
+      "kind=value,variable_name=drinkable_temp" --output 
+      "kind=value,variable_name=drinkable_time" "notebooks/process.py"
+    deps:
+    - path: data/cooling.csv
+      hash: md5
+      md5: c890918bf28f5eb49e1312749f7a22df
+      size: 259
+    - path: notebooks/process.py
+      hash: md5
+      md5: 2efa421b2cadcb1ea7ba58aa570b5b2c
+      size: 2430
+    - path: notebooks/process.py.lock
+      hash: md5
+      md5: 598f9281ed31ebada61e849c300eaa7c
+      size: 179947
+    outs:
+    - path: .calkit/notebooks/outputs/notebooks/process.py/values.json
+      hash: md5
+      md5: cdc6583976492d6158a11c40ccf080c6
+      size: 238
+    - path: results/cooling.csv
+      hash: md5
+      md5: d7d7964568cde9339afcd79214ab5bd8
+      size: 692
+  figures:
+    cmd: calkit nb execute-marimo --no-check --output 
+      "kind=figure,variable_name=fig_cooling,output_path=figures/cooling.pdf" 
+      --output 
+      "kind=figure,variable_name=fig_residuals,output_path=figures/residuals.pdf"
+      --output 
+      "kind=table,variable_name=checkpoints,output_path=tables/checkpoints.tex,format=.1f"
+      "notebooks/figures.py"
+    deps:
+    - path: notebooks/figures.py
+      hash: md5
+      md5: f89d6cb5daf4b0aed13f008ba4294391
+      size: 1840
+    - path: notebooks/figures.py.lock
+      hash: md5
+      md5: 87665c65f8fe4c08aa8501fa53136431
+      size: 291678
+    - path: results/cooling.csv
+      hash: md5
+      md5: d7d7964568cde9339afcd79214ab5bd8
+      size: 692
+    outs:
+    - path: figures/cooling.pdf
+      hash: md5
+      md5: d6b39a9f55c83518b9d080d73ed840d4
+      size: 13829
+    - path: figures/residuals.pdf
+      hash: md5
+      md5: d8e24b475500d81e339ca903c31afdef
+      size: 11524
+    - path: tables/checkpoints.tex
+      hash: md5
+      md5: d8d40b0807f990e7a023b209986e3a86
+      size: 404

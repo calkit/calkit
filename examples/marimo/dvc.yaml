@@ -1,0 +1,59 @@
+stages:
+  process:
+    cmd: calkit nb execute-marimo --no-check --output
+      "kind=value,variable_name=ambient_temp" --output
+      "kind=value,variable_name=initial_temp" --output
+      "kind=value,variable_name=cooling_rate" --output
+      "kind=value,variable_name=time_constant" --output
+      "kind=value,variable_name=rmse" --output
+      "kind=value,variable_name=drinkable_temp" --output
+      "kind=value,variable_name=drinkable_time" "notebooks/process.py"
+    deps:
+      - notebooks/process.py
+      - notebooks/process.py.lock
+      - data/cooling.csv
+    outs:
+      - results/cooling.csv:
+          cache: false
+          persist: false
+      - .calkit/notebooks/outputs/notebooks/process.py/values.json:
+          cache: false
+    desc: Automatically generated from the 'process' stage in calkit.yaml.
+      Changes made here will be overwritten.
+  figures:
+    cmd: calkit nb execute-marimo --no-check --output
+      "kind=figure,variable_name=fig_cooling,output_path=figures/cooling.pdf"
+      --output
+      "kind=figure,variable_name=fig_residuals,output_path=figures/residuals.pdf"
+      --output
+      "kind=table,variable_name=checkpoints,output_path=tables/checkpoints.tex,format=.1f"
+      "notebooks/figures.py"
+    deps:
+      - notebooks/figures.py
+      - notebooks/figures.py.lock
+      - results/cooling.csv
+    outs:
+      - figures/cooling.pdf:
+          cache: false
+      - figures/residuals.pdf:
+          cache: false
+      - tables/checkpoints.tex:
+          cache: false
+    desc: Automatically generated from the 'figures' stage in calkit.yaml.
+      Changes made here will be overwritten.
+  build-paper:
+    cmd: calkit latex build -e tex --no-check paper/main.tex
+    deps:
+      - paper/main.tex
+      - .calkit/env-locks/tex
+      - .calkit/notebooks/outputs/notebooks/process.py/values.json
+      - figures/cooling.pdf
+      - figures/residuals.pdf
+      - tables/checkpoints.tex
+      - paper/calkit.sty
+      - paper/_calkit/values.tex
+    outs:
+      - paper/main.pdf:
+          cache: false
+    desc: Automatically generated from the 'build-paper' stage in calkit.yaml.
+      Changes made here will be overwritten.

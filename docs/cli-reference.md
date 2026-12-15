@@ -2808,8 +2808,8 @@ calkit list|ls stages [OPTIONS] [TARGETS...]
 ```
 
 <!-- TODO: needs human review -->
-Targets are used with `--stale` to check only those stages and their
-dependencies.
+Targets list those stages and their dependencies, regardless of staleness.
+Use `--stale` to show only out-of-date stages among them.
 
 Options:
 

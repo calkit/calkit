@@ -261,6 +261,10 @@ def test_list_stages(tmp_dir):
     )
     assert "stage1" not in out
     assert "stage2" in out
+    out = subprocess.check_output(
+        ["calkit", "list", "stages", "stage2"], text=True
+    )
+    assert out.split() == ["stage1", "stage2"]
     with open("train.py", "a") as f:
         f.write("print('Changed')\n")
     out = subprocess.check_output(

@@ -1249,16 +1249,14 @@ def test_update_path_storage(tmp_dir, tmp_path_factory):
     assert "up to date" in subprocess.check_output(
         ["dvc", "status", "make"], text=True
     )
-    git("add", "-A")
-    git("commit", "-qm", "To DVC")
+    assert git("log", "-1", "--pretty=%s").strip() == "Move to DVC storage"
     # A stage's outputs are relative to its working directory
     result = update("sub/out.txt", "--to", "dvc")
     assert result.exit_code == 0, result.output
     stage = calkit.load_calkit_info()["pipeline"]["stages"]["sub"]
     assert list(stage["outputs"]) == ["out.txt"]
     assert not git("ls-files", "--", "sub/out.txt").strip()
-    git("add", "-A")
-    git("commit", "-qm", "Sub to DVC")
+    assert git("log", "-1", "--pretty=%s").strip() == "Move to DVC storage"
     # Back to Git, with outputs and a file added on its own, which leaves
     # none of them ignored or still tracked by DVC
     result = update("out.txt", "other.txt", "data.csv", "--to", "git")
@@ -1267,20 +1265,20 @@ def test_update_path_storage(tmp_dir, tmp_path_factory):
     for path in ["out.txt", "other.txt", "data.csv"]:
         assert git("ls-files", "--", path).strip() == path
     assert not os.path.isfile("data.csv.dvc")
-    git("commit", "-qam", "To Git")
+    assert git("log", "-1", "--pretty=%s").strip() == "Move to Git storage"
     # And the file on its own back to DVC
     result = update("data.csv", "--to", "dvc")
     assert result.exit_code == 0, result.output
     assert os.path.isfile("data.csv.dvc")
     assert not git("ls-files", "--", "data.csv").strip()
-    git("commit", "-qam", "To DVC again")
+    assert git("log", "-1", "--pretty=%s").strip() == "Move to DVC storage"
     # A file tracked by both is repaired rather than skipped
     git("add", "-f", "data.csv")
     git("commit", "-qm", "Track it twice")
     result = update("data.csv", "--to", "dvc")
     assert result.exit_code == 0, result.output
     assert not git("ls-files", "--", "data.csv").strip()
-    git("commit", "-qm", "Repair")
+    assert git("log", "-1", "--pretty=%s").strip() == "Move to DVC storage"
     # A .gitignore with changes of its own isn't staged, since that would
     # commit them too, and when DVC's autostage, which 'calkit add' turned
     # on, stages it anyway, that's said

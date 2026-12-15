@@ -230,11 +230,6 @@ ignore_missing_imports = true
 module = ["jsonschema"]
 ignore_missing_imports = true
 
-# Imported only inside a marimo notebook, from its own environment
-[[tool.mypy.overrides]]
-module = ["marimo", "marimo.*"]
-ignore_missing_imports = true
-
 # The hub backend is checked strict; mypy can't set ``strict`` per-module,
 # so the remainder of its flag bundle is enumerated here (the rest are
 # already enabled globally above)

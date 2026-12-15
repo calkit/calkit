@@ -1,21 +1,27 @@
-"""Running a project's pipeline, and syncing it with Overleaf, from inside a
+"""Run a Calkit project's pipeline, and sync it with Overleaf, from inside a
 marimo notebook.
 
-The pipeline runs the notebook itself, in a process of its own, so what a
+Calkit is called as the command installed on this machine, rather than
+imported, so a notebook's environment needs only this and marimo. The
+pipeline runs the notebook itself, in a process of its own, so what a
 document shows always comes from a pipeline run, not the live session.
 """
 
 from __future__ import annotations
 
+import json
 import os
+import shutil
 import subprocess
-import sys
 from collections import deque
 from pathlib import Path
 from typing import Any
 
+__all__ = ["run_button", "run_pipeline"]
+
 # How many lines of the pipeline's output to show while it runs
 N_LOG_LINES = 12
+INSTALL_URL = "https://docs.calkit.org/installation/"
 
 
 def find_project_dir(start: str | Path) -> Path | None:
@@ -36,6 +42,42 @@ def get_notebook_path() -> Path | None:
     except Exception:
         return None
     return Path(filename).resolve() if filename else None
+
+
+def get_run_cmd(overleaf: bool = False) -> list[str] | None:
+    """The command running the pipeline with the Calkit installed on this
+    machine, or None if it isn't.
+    """
+    calkit_path = shutil.which("calkit")
+    if calkit_path is None:
+        return None
+    cmd = [calkit_path, "run"]
+    if overleaf:
+        cmd.append("--overleaf")
+    return cmd
+
+
+def get_outputs(notebook_path: Path, project_dir: Path) -> list[dict]:
+    """What a notebook saves for documents to cite, as
+    ``calkit nb outputs --json`` lists them, or none if it can't say.
+    """
+    calkit_path = shutil.which("calkit")
+    if calkit_path is None:
+        return []
+    rel = Path(os.path.relpath(notebook_path, project_dir)).as_posix()
+    try:
+        res = subprocess.run(
+            [calkit_path, "nb", "outputs", "--json", rel],
+            cwd=project_dir,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        described = json.loads(res.stdout) if res.returncode == 0 else []
+    except (OSError, ValueError):
+        return []
+    return described if isinstance(described, list) else []
 
 
 def run_button(overleaf: bool = False, label: str | None = None) -> Any:
@@ -64,8 +106,6 @@ def run_pipeline(
     """
     import marimo as mo
 
-    import calkit.notebooks
-
     # Not until clicked, and never in the run the pipeline makes, which would
     # run it again
     if button is not None:
@@ -79,15 +119,19 @@ def run_pipeline(
         return mo.callout(
             mo.md(f"No Calkit project at or above `{start}`"), kind="danger"
         )
-    # Run with this environment's Calkit, which imported this module
-    cmd = [sys.executable, "-m", "calkit", "run"]
-    if overleaf:
-        cmd.append("--overleaf")
-    lines: deque[str] = deque(maxlen=N_LOG_LINES)
+    cmd = get_run_cmd(overleaf=overleaf)
+    if cmd is None:
+        return mo.callout(
+            mo.md(
+                f"Calkit isn't installed; see [installation]({INSTALL_URL})"
+            ),
+            kind="danger",
+        )
     title = "Running pipeline"
     if overleaf:
         title += " and syncing Overleaf"
     mo.output.replace(mo.md(f"**{title}**"))
+    lines: deque[str] = deque(maxlen=N_LOG_LINES)
     proc = subprocess.Popen(
         cmd,
         cwd=project_dir,
@@ -109,8 +153,8 @@ def run_pipeline(
         )
     returncode = proc.wait()
     mo.output.clear()
-    log = mo.plain_text("\n".join(lines))
     if returncode != 0:
+        log = mo.plain_text("\n".join(lines))
         return mo.callout(
             mo.vstack([mo.md("**Pipeline failed**"), log]), kind="danger"
         )
@@ -118,20 +162,13 @@ def run_pipeline(
     items: list[Any] = [mo.md(f"**{done}**")]
     # What this notebook saves, to cite from a document
     if notebook_path is not None:
-        rel = Path(os.path.relpath(notebook_path, project_dir)).as_posix()
-        try:
-            described = calkit.notebooks.list_cell_outputs(
-                rel, wdir=str(project_dir)
-            )
-        except Exception:
-            described = []
         rows = [
             {
-                "Output": d["output_path"] or d["variable_name"],
+                "Output": d.get("output_path") or d.get("variable_name"),
                 "Saved value": d.get("saved_value", ""),
-                "Cite with": d["citation"] or "",
+                "Cite with": d.get("citation") or "",
             }
-            for d in described
+            for d in get_outputs(notebook_path, project_dir)
         ]
         if rows:
             items.append(mo.ui.table(rows, selection=None))

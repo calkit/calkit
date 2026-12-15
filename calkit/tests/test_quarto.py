@@ -1123,7 +1123,7 @@ def test_provenance_filter(tmp_path: Path) -> None:
 
     def get_summaries(html: str) -> list[tuple[str, str]]:
         found = re.findall(
-            r'<details class="ck-provenance ([^"]*)"><summary[^>]*>(.*?)'
+            r'<details class="ck-provenance ([^"]*)"[^>]*><summary[^>]*>(.*?)'
             r"</summary>",
             html,
             re.S,
@@ -1303,7 +1303,7 @@ def test_provenance_filter(tmp_path: Path) -> None:
     assert get_summaries(html) == [("ck-ok", "Provenance")] * 3
     # Expanded, it's how it came to be, with a graph of only what it's
     # made from, and links to the repo's host and the document
-    figure_view = html.split('<details class="ck-provenance ck-ok">')[1]
+    figure_view = html.split('<details class="ck-provenance ck-ok"')[1]
     figure_view = figure_view.split("</details>")[0]
     assert '<pre class="ck-mermaid">' in figure_view
     assert '[["clean"]]' in figure_view
@@ -1313,6 +1313,14 @@ def test_provenance_filter(tmp_path: Path) -> None:
         and "/scripts/plot.py" in figure_view
     )
     assert '<a href="#tbl-data"><code>data/clean.csv</code></a>' in figure_view
+    # Each file and stage, and the component itself, is named for a viewer
+    # that knows the project, e.g., the hub's editor, to open
+    assert 'data-ck-path="scripts/plot.py"' in figure_view
+    assert '<code data-ck-stage="clean">clean</code>' in figure_view
+    assert (
+        'data-ck-path="figures/plot.svg"'
+        in html.split('<details class="ck-provenance ck-ok"')[0]
+    )
     # Values read as text, opening where they came from, except one with
     # it turned off, and one from a reference says what it's recorded as
     values = get_values(html)
@@ -1335,8 +1343,8 @@ def test_provenance_filter(tmp_path: Path) -> None:
         )
     assert "saved from a cell of" in popovers[values[2][1]]
     assert (
-        "<strong>Stage</strong> <code>fit</code> (jupyter-notebook)"
-        in popovers[values[2][1]]
+        '<strong>Stage</strong> <code data-ck-stage="fit">fit</code> '
+        "(jupyter-notebook)" in popovers[values[2][1]]
     )
     assert (
         "quoted from reference <code>liu2025</code>" in popovers[values[3][1]]

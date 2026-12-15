@@ -164,6 +164,19 @@ local function words(value)
   return out
 end
 
+-- The project file or stage a node names, for a viewer that knows the
+-- project, e.g., the hub's editor, to open
+local function named(node)
+  local attributes = {}
+  if node.path then
+    table.insert(attributes, {"data-ck-path", node.path})
+  end
+  if node.stage then
+    table.insert(attributes, {"data-ck-stage", node.stage})
+  end
+  return pandoc.Attr("", {}, attributes)
+end
+
 local function inline(node)
   local kind = node.type
   if kind == "text" then
@@ -173,10 +186,10 @@ local function inline(node)
   elseif kind == "emphasis" then
     return pandoc.Inlines({pandoc.Emph(inlines(node.children))})
   elseif kind == "inlineCode" then
-    return pandoc.Inlines({pandoc.Code(node.value or "")})
+    return pandoc.Inlines({pandoc.Code(node.value or "", named(node))})
   elseif kind == "link" then
     return pandoc.Inlines({
-      pandoc.Link(inlines(node.children), node.url or ""),
+      pandoc.Link(inlines(node.children), node.url or "", "", named(node)),
     })
   end
   quarto.log.warning("Calkit provenance: unknown inline " .. tostring(kind))
@@ -502,6 +515,8 @@ local function get_image(el, url)
     end
   end
   table.sort(attributes, function(a, b) return a[1] < b[1] end)
+  local src = (el.attributes.src or ""):gsub("^/+", "")
+  table.insert(attributes, {"data-ck-path", normpath(src)})
   local alt = el.attributes.alt and words(el.attributes.alt)
     or pandoc.Inlines({})
   return pandoc.Image(alt, url, "", pandoc.Attr("", el.classes, attributes))
@@ -670,7 +685,8 @@ local function get_provenance(provenance, changed, path)
     local out = pandoc.Blocks({
       pandoc.RawBlock(
         "html",
-        '<details class="' .. classes .. '"><summary aria-label="'
+        '<details class="' .. classes .. '" data-ck-path="' .. escape(path)
+          .. '"><summary aria-label="'
           .. escape("Where " .. path .. " came from: "
             .. pandoc.utils.stringify(summary))
           .. '">' .. to_html({pandoc.Plain(summary)}) .. "</summary>"
@@ -695,7 +711,7 @@ local function get_provenance(provenance, changed, path)
   return pandoc.Blocks({})
 end
 
-local function unrecorded()
+local function unrecorded(path)
   if not quarto.doc.is_format("html:js") then
     return pandoc.Blocks({})
   end
@@ -703,7 +719,8 @@ local function unrecorded()
   return pandoc.Blocks({
     pandoc.RawBlock(
       "html",
-      '<details class="ck-provenance ck-missing"><summary>'
+      '<details class="ck-provenance ck-missing" data-ck-path="'
+        .. escape(path) .. '"><summary>'
         .. "⚠️ No provenance recorded</summary>"
     ),
     pandoc.Para({
@@ -762,7 +779,7 @@ local function component_div(el, kind)
           .. "place 'calkit quarto render' doesn't look, e.g., an include?"
       )
     end
-    out:extend(unrecorded())
+    out:extend(unrecorded(path))
   elseif record.provenance then
     local changed = get_changed(data, path, record.sha1)
     out:extend(get_provenance(record.provenance, changed, path))
@@ -2416,11 +2433,30 @@ def get_provenance_records(
     def make_emphasis(value: str) -> dict:
         return {"type": "emphasis", "children": [make_text(value)]}
 
-    def make_code(value: str) -> dict:
-        return {"type": "inlineCode", "value": value}
+    def mark(node: dict, path: str | None, stage: str | None) -> dict:
+        # The project file or stage a node names, so a viewer that knows
+        # the project, e.g., the hub's editor, can open it; ``data`` is how
+        # MyST passes attributes through to HTML
+        props = {}
+        if path is not None:
+            node["path"] = props["data-ck-path"] = path
+        if stage is not None:
+            node["stage"] = props["data-ck-stage"] = stage
+        if props:
+            node["data"] = {"hProperties": props}
+        return node
 
-    def make_link(url: str, *children: dict) -> dict:
-        return {"type": "link", "url": url, "children": list(children)}
+    def make_code(
+        value: str, path: str | None = None, stage: str | None = None
+    ) -> dict:
+        return mark({"type": "inlineCode", "value": value}, path, stage)
+
+    def make_link(url: str, *children: dict, path: str | None = None) -> dict:
+        return mark(
+            {"type": "link", "url": url, "children": list(children)},
+            path,
+            None,
+        )
 
     def make_paragraph(*children: dict) -> dict:
         return {"type": "paragraph", "children": list(children)}
@@ -2561,15 +2597,15 @@ def get_provenance_records(
             return [make_link("#" + labels[path], make_code(path))]
         url = get_file_url(path, commit_sha)
         if url:
-            return [make_link(url, make_code(path))]
+            return [make_link(url, make_code(path), path=path)]
         if lock_md5s.get(path) and (
             path in dvc_cached or is_file(path + ".dvc")
         ):
             return [
-                make_code(path),
+                make_code(path, path=path),
                 make_text(f" (DVC md5 {lock_md5s[path][:7]})"),
             ]
-        return [make_code(path)]
+        return [make_code(path, path=path)]
 
     def get_environment_nodes(stage: str) -> list[dict]:
         ck_stage = ck_stages.get(stage.split("@")[0]) or {}
@@ -2660,7 +2696,11 @@ def get_provenance_records(
         commit_sha = (
             str(run["git_rev"]) if run and run.get("git_rev") else None
         )
-        head = [make_strong("Stage"), make_text(" "), make_code(name)]
+        head = [
+            make_strong("Stage"),
+            make_text(" "),
+            make_code(name, stage=name.split("@")[0]),
+        ]
         if ck_stage.get("kind"):
             head.append(make_text(f" ({ck_stage['kind']})"))
         env_nodes = get_environment_nodes(name)
@@ -2729,7 +2769,10 @@ def get_provenance_records(
             else:
                 state = "✅ unchanged"
             source_nodes = (
-                [make_text("stage "), make_code(producer)]
+                [
+                    make_text("stage "),
+                    make_code(producer, stage=producer.split("@")[0]),
+                ]
                 if producer is not None
                 else get_origin_nodes(dep, gaps)
                 or [

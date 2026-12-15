@@ -29,8 +29,9 @@ import {
 } from "@chakra-ui/react"
 import { useQuery } from "@tanstack/react-query"
 import type { AxiosError } from "axios"
-import type { EditorView } from "codemirror"
+import { EditorView } from "codemirror"
 import mixpanel from "mixpanel-browser"
+import { hoverTooltip } from "@codemirror/view"
 import { useEffect, useMemo, useRef, useState } from "react"
 
 import type { Publication } from "../../client"
@@ -45,6 +46,7 @@ import { type ProjectFile, ext, loadLatexProject } from "../../lib/latexProject"
 import CodeEditorPane from "../Common/CodeEditorPane"
 import CommentsPanel from "../Common/CommentsPanel"
 import DiscardChangesDialog from "../Common/DiscardChangesDialog"
+import ComponentModal, { type ComponentTarget } from "./ComponentModal"
 import PublicationView from "./PublicationView"
 
 interface DocumentEditorProps {
@@ -68,6 +70,7 @@ const RENDER_DELAY_MS = 800
 // Comments go in the panel rather than the text, and suggested changes look
 // like tracked changes
 const MARKS_CSS =
+  "[data-ck-path]:is(a,code,img),code[data-ck-stage]{cursor:pointer}" +
   ".quarto-edit-comment{display:none}" +
   ".quarto-highlight{background:#fff3a3}" +
   ".quarto-insert{color:#1a7f37;text-decoration:underline}" +
@@ -76,17 +79,30 @@ const MARKS_CSS =
 // The page as the preview shows it: marks styled, and its scroll position
 // kept across renders, which replace the whole page, by reporting it to the
 // editor and starting from the last one
-// The page's own links: one within it scrolls there, since in a srcdoc
-// frame it would load the hub's page, and one to a file in the project is
-// sent up, since there's nothing at its address to load
+// The page's own links: what Calkit named as a project file or stage, or a
+// link to a file in the project, is sent up to open where it came from,
+// since there's nothing at its address to load, and one within the page
+// scrolls there, since in a srcdoc frame it would load the hub's page
 const PREVIEW_LINKS =
-  "addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('a[href]');if(!a)return;const h=a.getAttribute('href');if(/^(https?:|mailto:)/i.test(h)){a.target='_blank';return}e.preventDefault();if(h[0]==='#'){const t=document.getElementById(decodeURIComponent(h.slice(1)));if(t)t.scrollIntoView({behavior:'smooth'})}else parent.postMessage({ckPreviewLink:h},'*')})"
+  "addEventListener('click',e=>{const n=e.target.closest&&e.target.closest('a[data-ck-path],code[data-ck-path],code[data-ck-stage],img[data-ck-path]');if(n){e.preventDefault();parent.postMessage({ckPreviewOpen:{path:n.dataset.ckPath,stage:n.dataset.ckStage}},'*');return}const a=e.target.closest&&e.target.closest('a[href]');if(!a)return;const h=a.getAttribute('href');if(/^(https?:|mailto:)/i.test(h)){a.target='_blank';return}e.preventDefault();if(h[0]==='#'){const t=document.getElementById(decodeURIComponent(h.slice(1)));if(t)t.scrollIntoView({behavior:'smooth'})}else parent.postMessage({ckPreviewLink:h},'*')})"
 
 function decoratePreview(html: string, y: number): string {
   const extra = `<style>${MARKS_CSS}</style><script>addEventListener('load',()=>scrollTo(0,${Math.round(y)}));addEventListener('scroll',()=>parent.postMessage({ckPreviewScroll:scrollY},'*'),{passive:true});${PREVIEW_LINKS}</script>`
   // The last one, since an inlined script can hold the text too
   const end = html.lastIndexOf("</body>")
   return end < 0 ? html + extra : html.slice(0, end) + extra + html.slice(end)
+}
+
+// A path in the project, from one relative to the document's folder, or to
+// the project with a slash first
+function resolvePath(dir: string, href: string): string {
+  const parts: string[] = []
+  const joined = href.startsWith("/") ? href.slice(1) : dir + href
+  for (const part of decodeURI(joined).split("/")) {
+    if (part === "..") parts.pop()
+    else if (part && part !== ".") parts.push(part)
+  }
+  return parts.join("/")
 }
 
 // Mermaid diagrams drawn as SVG, by their source, since the page's sandbox
@@ -166,6 +182,11 @@ const DocumentEditor = ({
   const [docVersion, setDocVersion] = useState(0)
   const [showResolvedComments, setShowResolvedComments] = useState(false)
   const [view, setView] = useState<"draft" | "pipeline">("draft")
+  // What's open over the editor to see where it came from
+  const [target, setTarget] = useState<ComponentTarget | null>(null)
+  const docDir = docPath.includes("/")
+    ? docPath.slice(0, docPath.lastIndexOf("/") + 1)
+    : ""
   // Saved here, so the pipeline's output is behind until it runs again
   const [savedHere, setSavedHere] = useState(false)
   const previewPath = engine.getPreviewPath(activePath, docPath)
@@ -226,11 +247,20 @@ const DocumentEditor = ({
       },
     )
     const onMessage = (event: MessageEvent) => {
-      if (
-        event.source === frameRef.current?.contentWindow &&
-        typeof event.data?.ckPreviewScroll === "number"
-      ) {
+      if (event.source !== frameRef.current?.contentWindow) return
+      if (typeof event.data?.ckPreviewScroll === "number") {
         scrollRef.current = event.data.ckPreviewScroll
+      } else if (event.data?.ckPreviewOpen) {
+        const { path, stage } = event.data.ckPreviewOpen
+        setTarget({
+          path: typeof path === "string" ? path : undefined,
+          stage: typeof stage === "string" ? stage : undefined,
+        })
+      } else if (typeof event.data?.ckPreviewLink === "string") {
+        // Relative to the document, without its fragment or query
+        const href = event.data.ckPreviewLink.split(/[?#]/)[0]
+        const dir = docPath.slice(0, docPath.lastIndexOf("/") + 1)
+        if (href) setTarget({ path: resolvePath(dir, href) })
       }
     }
     window.addEventListener("message", onMessage)
@@ -305,6 +335,62 @@ const DocumentEditor = ({
   // open now
   const renderRef = useRef(render)
   renderRef.current = render
+  // A file the project has that the source names, e.g., a component's
+  // src, opens where it came from, by hovering or Cmd/Ctrl-clicking it
+  const getNamedPath = (text: string): string | null => {
+    const known = (p: string) =>
+      componentsRef.current.files.some((f) => f.path === p) ||
+      git.buffersRef.current.has(p) ||
+      git.binariesRef.current.has(p) ||
+      fetchedRef.current.get(p) != null
+    for (const p of [resolvePath(docDir, text), resolvePath("", text)]) {
+      if (known(p)) return p
+    }
+    return null
+  }
+  const getNamedPathRef = useRef(getNamedPath)
+  getNamedPathRef.current = getNamedPath
+  const sourceLinks = useMemo(() => {
+    const find = (view: EditorView, pos: number) => {
+      const line = view.state.doc.lineAt(pos)
+      for (const m of line.text.matchAll(/[\w./-]+\.\w+/g)) {
+        const from = line.from + m.index
+        const to = from + m[0].length
+        if (pos < from || pos > to) continue
+        const path = getNamedPathRef.current(m[0])
+        return path ? { from, to, path } : null
+      }
+      return null
+    }
+    return [
+      hoverTooltip((view, pos) => {
+        const found = find(view, pos)
+        if (!found) return null
+        return {
+          pos: found.from,
+          end: found.to,
+          above: true,
+          create: () => {
+            const dom = document.createElement("button")
+            dom.textContent = "Where it came from"
+            dom.style.cssText = "padding:2px 8px;font-size:12px;cursor:pointer"
+            dom.onclick = () => setTarget({ path: found.path })
+            return { dom }
+          },
+        }
+      }),
+      EditorView.domEventHandlers({
+        click: (event, view) => {
+          if (!(event.metaKey || event.ctrlKey)) return false
+          const pos = view.posAtCoords({ x: event.clientX, y: event.clientY })
+          const found = pos === null ? null : find(view, pos)
+          if (!found) return false
+          setTarget({ path: found.path })
+          return true
+        },
+      }),
+    ]
+  }, [])
   const scheduleRender = () => {
     if (renderTimerRef.current) window.clearTimeout(renderTimerRef.current)
     renderTimerRef.current = window.setTimeout(() => {
@@ -606,6 +692,7 @@ const DocumentEditor = ({
                       scheduleRender()
                     }}
                     onModEnter={requestSave}
+                    extensions={sourceLinks}
                   />
                 </Box>
                 <Flex flex="1" minW={0} direction="column" bg="white">
@@ -798,6 +885,34 @@ const DocumentEditor = ({
           onClose()
         }}
       />
+      {target && (
+        <ComponentModal
+          isOpen
+          onClose={() => setTarget(null)}
+          ownerName={ownerName}
+          projectName={projectName}
+          target={target}
+          bytes={(() => {
+            const file = target.path
+              ? componentsRef.current.files.find((f) => f.path === target.path)
+              : undefined
+            return (
+              file?.bytes ??
+              (target.path
+                ? git.binariesRef.current.get(target.path)
+                : undefined)
+            )
+          })()}
+          summary={
+            flagged.find((f) => f.key === target.path)?.summary ?? undefined
+          }
+          onChanged={() => {
+            // What it shows may have been made again
+            if (target.path) fetchedRef.current.delete(target.path)
+            scheduleRender()
+          }}
+        />
+      )}
     </>
   )
 }

@@ -299,7 +299,10 @@ function makeComponent(name, kind, options) {
       };
       const out = [];
       if (kind === "figure") {
-        const image = { type: "image", url };
+        // Named, for a viewer that knows the project to open what made it
+        const image = {
+          type: "image", url, data: { hProperties: { "data-ck-path": relPath } },
+        };
         for (const key of ["width", "align", "alt"]) {
           if (opts[key]) {
             image[key] = opts[key];

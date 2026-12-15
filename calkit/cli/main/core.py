@@ -756,6 +756,14 @@ def get_status(
             ),
         ),
     ] = False,
+    with_deps: Annotated[
+        bool,
+        typer.Option(
+            "--with-deps",
+            "-d",
+            help="Check targets and their dependencies.",
+        ),
+    ] = False,
     as_json: Annotated[
         bool, typer.Option("--json", help="Output status as JSON.")
     ] = False,
@@ -791,6 +799,7 @@ def get_status(
             check_environments=not no_check_envs,
             clean_notebooks=True,
             compile_to_dvc=True,
+            with_deps=with_deps,
             with_data_status="dvc" in (categories or []),
             with_storage_problems="dvc" in (categories or []),
             quiet_environment_checks=True,

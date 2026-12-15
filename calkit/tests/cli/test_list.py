@@ -3,11 +3,16 @@
 import json
 import os
 import subprocess
+from pathlib import Path
+from typing import Any
 from unittest import mock
 
+import pytest
 from typer.testing import CliRunner
 
 import calkit
+import calkit.dvc
+import calkit.pipeline
 from calkit.cli.main.core import app as calkit_app
 
 
@@ -225,17 +230,20 @@ def test_list_stages(tmp_dir):
                     "kind": "python-script",
                     "script_path": "train.py",
                     "environment": "_system",
+                    "outputs": ["out1.txt"],
                 },
                 "stage2": {
                     "kind": "shell-command",
-                    "command": "echo Hello",
+                    "command": "cat out1.txt > out2.txt",
                     "environment": "_system",
+                    "inputs": ["out1.txt"],
+                    "outputs": ["out2.txt"],
                 },
             }
         }
     }
     with open("train.py", "w") as f:
-        f.write("print('Training...')\n")
+        f.write("open('out1.txt', 'w').write('Training...')\n")
     with open("calkit.yaml", "w") as f:
         calkit.ryaml.dump(ck_info, f)
     out = subprocess.check_output("calkit list stages", shell=True, text=True)
@@ -253,13 +261,24 @@ def test_list_stages(tmp_dir):
     )
     assert "stage1" not in out
     assert "stage2" in out
+    out = subprocess.check_output(
+        ["calkit", "list", "stages", "stage2"], text=True
+    )
+    assert out.split() == ["stage1", "stage2"]
+    with open("train.py", "a") as f:
+        f.write("print('Changed')\n")
+    out = subprocess.check_output(
+        ["calkit", "list", "stages", "--stale", "stage2"], text=True
+    )
+    assert "stage1" in out
+    assert "stage2" in out
     # JSON output includes each stage's definition, and respects the filters
     out = subprocess.check_output(
         ["calkit", "list", "stages", "--json"], text=True
     )
     stages_json = json.loads(out)
     assert set(stages_json) == {"stage1", "stage2"}
-    assert stages_json["stage2"]["command"] == "echo Hello"
+    assert stages_json["stage2"]["command"] == "cat out1.txt > out2.txt"
     out = subprocess.check_output(
         ["calkit", "list", "stages", "--kind", "python-script", "--json"],
         text=True,
@@ -284,6 +303,28 @@ def test_list_stages(tmp_dir):
         calkit.ryaml.dump(ck_info, f)
     out = subprocess.check_output(["calkit", "list", "stages"], text=True)
     assert out.split() == ["stage1", "stage2", "sub:s", "sub/nested:n"]
+
+
+def test_status_with_dependencies(
+    tmp_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump({"pipeline": {"stages": {"target": {}}}}, f)
+    monkeypatch.setattr(calkit.dvc, "get_dvc_repo", lambda: object())
+    calls: list[dict[str, Any]] = []
+
+    def get_status(**kwargs: Any) -> calkit.pipeline.PipelineStatus:
+        calls.append(kwargs)
+        return calkit.pipeline.PipelineStatus(has_pipeline=True)
+
+    monkeypatch.setattr(calkit.pipeline, "get_status", get_status)
+    result = CliRunner().invoke(
+        calkit_app,
+        ["status", "-c", "pipeline", "--json", "-d", "target"],
+    )
+    assert result.exit_code == 0, result.output
+    assert calls[0]["targets"] == ["target"]
+    assert calls[0]["with_deps"] is True
 
 
 def test_list_subprojects(tmp_dir):

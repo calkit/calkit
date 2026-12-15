@@ -128,9 +128,10 @@ Options:
 
 | Option             | Type      | Required | Default | Description                                                                                                                                                                                           |
 | ------------------ | --------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--category`, `-c` | list[str] | no       |         | Status categories to show: project, questions, git, dvc, pipeline, or imports. By default, all but imports are shown, since checking imports asks each one's source. Can be specified multiple times. |
-| `--no-env-check`   | boolean   | no       | False   | Skip environment checks. Note that this may produce an inaccurate pipeline status if materialized environments have changed.                                                                          |
-| `--json`           | boolean   | no       | False   | Output status as JSON.                                                                                                                                                                                |
+| `--category`, `-c`  | list[str] | no       |         | Status categories to show: project, questions, git, dvc, pipeline, or imports. By default, all but imports are shown, since checking imports asks each one's source. Can be specified multiple times. |
+| `--no-env-check`    | boolean   | no       | False   | Skip environment checks. Note that this may produce an inaccurate pipeline status if materialized environments have changed.                                                                          |
+| `--with-deps`, `-d` | boolean   | no       | False   | Check targets and their dependencies.                                                                                                                                                                  |
+| `--json`            | boolean   | no       | False   | Output status as JSON.                                                                                                                                                                                |
 
 <a id="top-command-diff"></a>
 
@@ -2803,8 +2804,12 @@ List pipeline stages, including subprojects'.
 Usage:
 
 ```text
-calkit list|ls stages [OPTIONS]
+calkit list|ls stages [OPTIONS] [TARGETS...]
 ```
+
+<!-- TODO: needs human review -->
+Targets list those stages and their dependencies, regardless of staleness.
+Use `--stale` to show only out-of-date stages among them.
 
 Options:
 

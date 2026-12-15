@@ -175,7 +175,8 @@ The error falls to \ckvalue[.2f]{results/metrics.json}{rmse}.
   Keys are separated by dots to reach into nested values, e.g., `fit.slope`.
   <!-- TODO: needs human review -->
   For a value saved from a notebook cell, use the notebook's path,
-  e.g., `\ckvalue[.3f]{fit-rates.ipynb}{k_25}`.
+  e.g., `\ckvalue[.3f]{fit-rates.ipynb}{k_25}`,
+  or a marimo notebook's, e.g., `\ckvalue[.3f]{fit-rates.py}{k_25}`.
   See [saving values from cells](notebooks.md#saving-values-figures-and-tables-from-cells)
   for more info.
 - `\ckfigure[options]{path}` includes a figure, with the same options as

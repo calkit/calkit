@@ -774,3 +774,59 @@ def test_cell_outputs(tmp_dir):
         assert out.returncode != 0
         assert message in out.stdout + out.stderr
         assert not os.path.isdir(".calkit/notebooks/outputs/fit.ipynb/_saving")
+
+
+def test_execute_marimo_notebook(tmp_dir):
+    from calkit.tests.test_notebooks import FAKE_MARIMO_NOTEBOOK
+
+    os.makedirs("nbs")
+    with open("nbs/fit.py", "w") as f:
+        f.write(FAKE_MARIMO_NOTEBOOK)
+    with open("nbs/helper.py", "w") as f:
+        f.write("K = 1.5\n")
+    with open("old.csv", "w") as f:
+        f.write("stale")
+
+    def run(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["calkit", "nb", "execute-marimo", "-e", "_system", *args],
+            capture_output=True,
+            text=True,
+        )
+
+    res = run(
+        "-o",
+        "kind=value,variable_name=k",
+        "-o",
+        "kind=table,variable_name=rows,output_path=old.csv",
+        "-o",
+        "kind=figure,variable_name=fig,output_path=figures/fit.pdf",
+        "nbs/fit.py",
+    )
+    assert res.returncode == 0, res.stderr
+    values_path = ".calkit/notebooks/outputs/nbs/fit.py/values.json"
+    with open(values_path) as f:
+        assert json.load(f) == {"k": 1.5}
+    with open("old.csv") as f:
+        assert f.read().splitlines() == ["T,k", "25,0.0309"]
+    assert os.path.isfile("figures/fit.pdf")
+    # Nothing's left in the scratch folder
+    assert os.listdir(os.path.dirname(values_path)) == ["values.json"]
+    # What's wrong is said before running anything
+    with open("script.py", "w") as f:
+        f.write("print('hi')\n")
+    for args, message in [
+        (["script.py"], "script.py is not a marimo notebook"),
+        (["missing.py"], "Notebook does not exist"),
+        (
+            ["-o", "kind=value,cell_id=abc,variable_name=k", "nbs/fit.py"],
+            "by its variable alone",
+        ),
+        (
+            ["-o", "kind=value,variable_name=nope", "nbs/fit.py"],
+            "there's no variable 'nope'",
+        ),
+    ]:
+        res = run(*args)
+        assert res.returncode != 0
+        assert message in res.stdout + res.stderr

@@ -442,3 +442,74 @@ pipeline:
 ```
 
 For more information, see [pipeline iteration](pipeline/index.md#iteration).
+
+<!-- TODO: needs human review -->
+
+## marimo notebooks
+
+A [marimo](https://marimo.io) notebook can save values, figures, and tables
+for a document the same way.
+Add it to the pipeline with `calkit xr`,
+which gives it a `marimo-notebook` stage:
+
+```sh
+calkit xr analysis.py
+```
+
+marimo defines each variable in one cell,
+so an output is named by its variable alone, without a cell:
+
+```sh
+calkit nb add-output analysis.py value -v k_25
+calkit nb add-output analysis.py figure -v fig -o figures/decay.pdf
+calkit nb add-output analysis.py table -v rates_df -o tables/rates.tex
+```
+
+```yaml
+pipeline:
+  stages:
+    analysis:
+      kind: marimo-notebook
+      notebook_path: analysis.py
+      environment: py
+      cell_outputs:
+        - kind: value
+          variable_name: k_25
+        - kind: figure
+          variable_name: fig
+          output_path: figures/decay.pdf
+          storage: git
+```
+
+The stage runs the notebook as a script,
+from the project's folder,
+then saves what it names after every cell has run.
+A LaTeX document cites a value with the notebook's path,
+e.g., `\ckvalue[.3f]{analysis.py}{k_25}`,
+and a figure or table with `\ckfigure` or `\cktable`.
+The notebook's environment needs marimo, but not Calkit.
+
+To run the pipeline from the notebook,
+e.g., after changing a calculation,
+add a button with `calkit-python` in the notebook's environment:
+
+```python
+import calkit.marimo as ckm
+
+run = ckm.run_button(overleaf=True)
+run
+```
+
+and in another cell:
+
+```python
+ckm.run_pipeline(run, overleaf=True)
+```
+
+Clicking it runs the pipeline,
+syncing with Overleaf before and after with `overleaf=True`,
+as `calkit run --overleaf` does,
+then lists what the notebook saves and how to cite each.
+The pipeline runs the notebook again in a process of its own,
+so what a document shows always comes from a pipeline run,
+not the open session.

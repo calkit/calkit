@@ -75,6 +75,8 @@ CELL_IMAGE_MIME_TYPES = {
     ".svg": "image/svg+xml",
     ".pdf": "application/pdf",
 }
+# Stages whose notebooks can save cell outputs
+CELL_OUTPUT_STAGE_KINDS = ("jupyter-notebook", "marimo-notebook")
 # Marks the cells Calkit adds to save cell outputs, which are taken out of
 # the executed notebook again
 CAPTURE_CELL_KEY = "calkit_capture"
@@ -319,6 +321,57 @@ def _calkit_save_cell_outputs(where, outputs, values_path, tables_dir):
 """
 
 
+# Runs a marimo notebook and saves its cell outputs from what it defines,
+# with CAPTURE_HELPER before it, in the notebook's environment, which needn't
+# have Calkit installed
+MARIMO_RUNNER = r"""
+def _calkit_run_marimo(notebook_path, outputs, values_path, tables_dir):
+    import importlib.util
+    import os
+    import sys
+
+    # As when it's run as a script, it imports from its own folder
+    sys.path.insert(0, os.path.dirname(os.path.abspath(notebook_path)))
+    sys.argv = [notebook_path]
+    spec = importlib.util.spec_from_file_location(
+        "_calkit_marimo_notebook", notebook_path
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    _, defs = module.app.run()
+    # marimo keeps names starting with _ private, so these don't clash
+    globals().update(defs)
+    try:
+        _calkit_save_cell_outputs(
+            "running the notebook", outputs, values_path, tables_dir
+        )
+    except (NameError, TypeError, ValueError) as e:
+        if str(e).startswith("Calkit: "):
+            sys.exit(str(e).removeprefix("Calkit: "))
+        raise
+"""
+
+
+def get_marimo_runner_source(
+    notebook_path: str,
+    outputs: list[dict],
+    values_path: str,
+    tables_dir: str,
+) -> str:
+    """A Python script that runs a marimo notebook and saves its cell
+    outputs, given as ``NotebookCellOutput.model_dump`` gives them, with
+    every path relative to where it runs.
+    """
+    args = json.dumps([[i, o] for i, o in enumerate(outputs)])
+    return (
+        CAPTURE_HELPER
+        + MARIMO_RUNNER
+        + f"\n_calkit_run_marimo({notebook_path!r}, "
+        f"__import__('json').loads({args!r}), {values_path!r}, "
+        f"{tables_dir!r})\n"
+    )
+
+
 def get_notebook_values_path(
     notebook_path: str, parameters: dict[str, Any] | None = None
 ) -> str:
@@ -344,7 +397,7 @@ def get_notebook_of_values_path(path: str) -> str | None:
     if not (path.startswith(prefix) and path.endswith("/values.json")):
         return None
     name = path.removeprefix(prefix).removesuffix("/values.json")
-    return name if name.lower().endswith(".ipynb") else None
+    return name if name.lower().endswith((".ipynb", ".py")) else None
 
 
 def get_cell_ids(nb: dict) -> list[str | None]:
@@ -530,7 +583,7 @@ def find_notebook_stages(ck_info: dict, notebook_path: str) -> list[str]:
         name
         for name, stage in stages.items()
         if isinstance(stage, dict)
-        and stage.get("kind") == "jupyter-notebook"
+        and stage.get("kind") in CELL_OUTPUT_STAGE_KINDS
         and get_stage_notebook_path(stage) == path
     ]
 
@@ -764,6 +817,24 @@ def get_notebook_stage(
                     f"{notebook_path} is rendered by Quarto stage '{name}'; "
                     "use Quarto's embed shortcode or inline code instead"
                 )
+            # A marimo notebook run as a script, e.g., added before Calkit
+            # knew marimo notebooks
+            if (
+                isinstance(s, dict)
+                and s.get("kind") == "python-script"
+                and posixpath.normpath(
+                    posixpath.join(
+                        s.get("wdir") or "", str(s.get("script_path", ""))
+                    )
+                )
+                == path
+            ):
+                raise ValueError(
+                    f"Stage '{name}' runs {notebook_path} as a script; "
+                    "change its kind to 'marimo-notebook', with "
+                    "'notebook_path' rather than 'script_path', to save "
+                    "outputs from it"
+                )
         raise ValueError(
             f"{notebook_path} isn't in the pipeline yet; add it first, e.g., "
             f"with 'calkit xr {notebook_path}'"
@@ -796,7 +867,11 @@ def add_cell_outputs(
 
     import calkit
     import calkit.dvc
-    from calkit.models.pipeline import JupyterNotebookStage, NotebookCellOutput
+    from calkit.models.pipeline import (
+        JupyterNotebookStage,
+        MarimoNotebookStage,
+        NotebookCellOutput,
+    )
 
     def get_message(e: ValidationError) -> str:
         return "; ".join(
@@ -815,11 +890,26 @@ def add_cell_outputs(
         raise ValueError("Name the cell by its ID or position, not both")
     ck_info = calkit.load_calkit_info(wdir=wdir)
     name = get_notebook_stage(ck_info, notebook_path, stage)
-    try:
-        with open(fpath, encoding="utf-8") as f:
-            nb = json.load(f)
-    except (OSError, json.JSONDecodeError) as e:
-        raise ValueError(f"Can't read {notebook_path}: {e}")
+    stage_dict = ck_info["pipeline"]["stages"][name]
+    # marimo defines each variable in one cell, so it names an output alone
+    is_marimo = stage_dict.get("kind") == "marimo-notebook"
+    nb: dict = {}
+    if is_marimo:
+        if cell_index is not None or any(o.get("cell_id") for o in outputs):
+            raise ValueError(
+                "A marimo notebook's outputs are named by variable, not cell"
+            )
+        if any(o.get("variable_name") is None for o in outputs):
+            raise ValueError(
+                "Name the variable holding each output, since a marimo "
+                "notebook's are saved by variable"
+            )
+    else:
+        try:
+            with open(fpath, encoding="utf-8") as f:
+                nb = json.load(f)
+        except (OSError, json.JSONDecodeError) as e:
+            raise ValueError(f"Can't read {notebook_path}: {e}")
     if cell_index is not None:
         n_cells = len(nb.get("cells", []))
         if not 0 <= cell_index < n_cells:
@@ -848,7 +938,6 @@ def add_cell_outputs(
     for item in saved:
         if saved.count(item) > 1:
             raise ValueError(f"'{item}' is given twice")
-    stage_dict = ck_info["pipeline"]["stages"][name]
     # New figures go in Git. An edited one keeps its storage, and one DVC
     # already caches, e.g., removed and added back, stays there.
     existing = {
@@ -880,10 +969,9 @@ def add_cell_outputs(
     updated = [dict(o) for o in stage_dict.get("cell_outputs") or []]
     for output in added:
         updated = get_cell_outputs_with(updated, output)
+    stage_cls = MarimoNotebookStage if is_marimo else JupyterNotebookStage
     try:
-        JupyterNotebookStage.model_validate(
-            dict(stage_dict) | {"cell_outputs": updated}
-        )
+        stage_cls.model_validate(dict(stage_dict) | {"cell_outputs": updated})
     except ValidationError as e:
         raise ValueError(get_message(e))
     stage_dict["cell_outputs"] = updated
@@ -892,7 +980,7 @@ def add_cell_outputs(
         f"{notebook_path}'s cell IDs look renumbered by nbstripout, so "
         "outputs may be saved after the wrong cell (install nbstripout "
         "with --keep-id)"
-        if has_ordinal_cell_ids(nb)
+        if not is_marimo and has_ordinal_cell_ids(nb)
         else None
     )
     citations = [

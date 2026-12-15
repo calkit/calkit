@@ -2031,6 +2031,7 @@ def get_git_output_paths(  # type: ignore[no-any-unimported]
         JupyterNotebookStage,
         LatexStage,
         MarimoHtmlWasmStage,
+        MarimoNotebookStage,
         PathOutput,
         Pipeline,
         QuestionsToLatexStage,
@@ -2054,6 +2055,8 @@ def get_git_output_paths(  # type: ignore[no-any-unimported]
         outs = [o for o in stage.outputs or [] if isinstance(o, PathOutput)]
         if isinstance(stage, JupyterNotebookStage):
             outs += stage.notebook_outputs
+        elif isinstance(stage, MarimoNotebookStage):
+            outs += stage.cell_output_paths
         elif isinstance(stage, MarimoHtmlWasmStage):
             outs += stage.app_outputs
         elif isinstance(stage, ReferencesCheckStage):

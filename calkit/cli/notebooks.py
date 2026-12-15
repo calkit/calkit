@@ -1204,6 +1204,134 @@ def list_cell_outputs(
             typer.echo(f"  {item['citation']}")
 
 
+@notebooks_app.command("execute-marimo")
+def execute_marimo_notebook(
+    path: Annotated[str, typer.Argument(help="Path to the marimo notebook.")],
+    env_name: Annotated[
+        str,
+        typer.Option(
+            "--environment",
+            "-e",
+            help="Environment to run the notebook in; must include marimo.",
+        ),
+    ],
+    no_check: Annotated[
+        bool,
+        typer.Option(
+            "--no-check", help="Do not check environment before running."
+        ),
+    ] = False,
+    cell_outputs: Annotated[
+        list[str],
+        typer.Option(
+            "--output",
+            "-o",
+            help=(
+                "Value, figure, or table the notebook defines to save, e.g., "
+                "'kind=value,variable_name=k' or 'kind=figure,"
+                "variable_name=fig,output_path=figures/fit.pdf'. Can be "
+                "repeated."
+            ),
+        ),
+    ] = [],
+    verbose: Annotated[
+        bool, typer.Option("--verbose", "-v", help="Print verbose output.")
+    ] = False,
+) -> None:
+    """Run a marimo notebook, saving values, figures, and tables it defines,
+    e.g., for a LaTeX document to cite.
+    """
+    import shutil
+
+    import calkit.tables
+    from calkit.cli.main import run_in_env
+    from calkit.models.pipeline import NotebookCellOutput
+
+    # Check what's asked for before running anything
+    if os.path.isabs(path):
+        raise_error("Path must be relative")
+    if not os.path.isfile(path):
+        raise_error(f"Notebook does not exist: {path}")
+    with open(path, encoding="utf-8") as f:
+        head = f.read(calkit.notebooks.MARIMO_DETECT_N_BYTES)
+    if not calkit.notebooks.is_marimo_notebook(head):
+        raise_error(f"{path} is not a marimo notebook")
+    try:
+        outputs = [NotebookCellOutput.from_arg(a) for a in cell_outputs]
+    except ValueError as e:
+        raise_error(f"Invalid output: {e}")
+    for o in outputs:
+        if o.cell_id is not None or o.variable_name is None:
+            raise_error(
+                "Name each output of a marimo notebook by its variable alone"
+            )
+    # Outputs are saved into a scratch folder beside the values file, then
+    # moved where they go, so a failed run leaves none half-written
+    values_path = calkit.notebooks.get_notebook_values_path(path)
+    scratch_dir = os.path.join(os.path.dirname(values_path), "_saving")
+    if os.path.isdir(scratch_dir):
+        shutil.rmtree(scratch_dir)
+    os.makedirs(scratch_dir)
+    runner_path = os.path.join(scratch_dir, "run.py")
+    with open(runner_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(
+            calkit.notebooks.get_marimo_runner_source(
+                Path(path).as_posix(),
+                outputs=[o.model_dump() for o in outputs],
+                values_path=Path(scratch_dir, "values.json").as_posix(),
+                tables_dir=Path(scratch_dir, "tables").as_posix(),
+            )
+        )
+    # Each figure and table is written again, so a stale one isn't kept
+    for o in outputs:
+        if o.output_path is not None and os.path.isfile(o.output_path):
+            os.remove(o.output_path)
+    date_env_vars = calkit.core.get_output_date_env_vars()
+    try:
+        try:
+            # This machine's Python has no environment to run in
+            if env_name == "_system":
+                subprocess.run(
+                    ["python", runner_path],
+                    env=os.environ | date_env_vars,
+                    check=True,
+                )
+            else:
+                run_in_env(
+                    ["python", Path(runner_path).as_posix()],
+                    env_name=env_name,
+                    env_var=[f"{k}={v}" for k, v in date_env_vars.items()],
+                    no_check=no_check,
+                    verbose=verbose,
+                )
+        except (typer.Exit, SystemExit, subprocess.CalledProcessError):
+            raise_error(f"Failed to run {path}")
+        saved = []
+        if any(o.kind == "value" for o in outputs):
+            os.makedirs(os.path.dirname(values_path), exist_ok=True)
+            shutil.move(os.path.join(scratch_dir, "values.json"), values_path)
+            saved.append(values_path)
+        for i, o in enumerate(outputs):
+            if o.output_path is None:
+                continue
+            if o.kind == "table":
+                with open(
+                    os.path.join(scratch_dir, "tables", f"{i}.json"),
+                    encoding="utf-8",
+                ) as f:
+                    table = json.load(f)
+                calkit.tables.write_table(o.output_path, table, o.format)
+            elif not os.path.isfile(o.output_path):
+                raise_error(
+                    f"{o.output_path} wasn't saved from '{o.variable_name}'"
+                )
+            saved.append(o.output_path)
+        if saved:
+            typer.echo("Saved " + ", ".join(dict.fromkeys(saved)))
+    finally:
+        shutil.rmtree(scratch_dir, ignore_errors=True)
+
+
 @notebooks_app.command(
     name="export-marimo-wasm",
     help="Export a marimo notebook to a WebAssembly app.",

@@ -277,6 +277,7 @@ def test_ck_components(tmp_dir):
                     "tables/summary.tex",
                     "results/m.json",
                     ".calkit/notebooks/outputs/nbs/fit.ipynb/values.json",
+                    ".calkit/notebooks/outputs/nbs/fit.py/values.json",
                 }
             ),
         )
@@ -314,6 +315,11 @@ def test_ck_components(tmp_dir):
         None,
         "No values saved from other.ipynb yet; add it as a cell output "
         "and run the pipeline",
+    )
+    # So is one from a marimo notebook
+    assert component_path("nbs/fit.py") == (
+        ".calkit/notebooks/outputs/nbs/fit.py/values.json",
+        None,
     )
     # The same can be worked out without the files on disk, e.g., from the
     # hub's copy of a repo, with figures stored with DVC fetched by name

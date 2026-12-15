@@ -969,6 +969,22 @@ than inferred from the dependency graph. They are dependencies too.
 | `output_storage`        | Literal['git', 'dvc'] \| None | no       | 'dvc'   | Where to store the exported app.                                                                             |
 | `validate_notebook`     | bool                          | no       | True    | Run the notebook before exporting, to catch one that would fail in the browser.                              |
 
+### `marimo-notebook`
+
+Model class: `MarimoNotebookStage`
+
+A stage that runs a marimo notebook, saving values, figures, and
+tables it defines, e.g., for a LaTeX document to cite.
+
+marimo defines each global variable in one cell only, so a cell output
+is named by its variable alone, and saved after the whole notebook
+runs.
+
+| Kind-specific parameter | Type                     | Required | Default | Description                                                                                                                                   |
+| ----------------------- | ------------------------ | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `notebook_path`         | str                      | yes      |         | Path to the marimo notebook to run.                                                                                                           |
+| `cell_outputs`          | list[NotebookCellOutput] | no       |         | Values, figures, and tables the notebook defines, by variable name, saved by Calkit when the notebook runs, so it doesn't have to write them. |
+
 ### `markdown`
 
 Model class: `MarkdownStage`

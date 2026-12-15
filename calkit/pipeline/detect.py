@@ -116,6 +116,7 @@ def detect_stage(
         JuliaScriptStage,
         JupyterNotebookStage,
         LatexStage,
+        MarimoNotebookStage,
         MatlabCommandStage,
         MatlabScriptStage,
         PythonScriptStage,
@@ -124,6 +125,26 @@ def detect_stage(
         ShellScriptStage,
     )
     from calkit.pipeline.core import stages_are_similar
+
+    def is_new_marimo_notebook(path: str) -> bool:
+        """Whether a path is a marimo notebook no stage runs as a script
+        yet, which keeps that stage's kind.
+        """
+        if not path.lower().endswith(".py") or not os.path.isfile(path):
+            return False
+        with open(path, encoding="utf-8", errors="replace") as f:
+            head = f.read(calkit.notebooks.MARIMO_DETECT_N_BYTES)
+        if not calkit.notebooks.is_marimo_notebook(head):
+            return False
+        return not any(
+            isinstance(s, dict)
+            and s.get("kind") == "python-script"
+            and posixpath.normpath(
+                posixpath.join(s.get("wdir") or "", str(s.get("script_path")))
+            )
+            == posixpath.normpath(path.replace("\\", "/"))
+            for s in stages.values()
+        )
 
     def _determine_output_storage(
         path: str,
@@ -283,6 +304,11 @@ def detect_stage(
         stage["script_path"] = cmd[1]
         if len(cmd) > 2:
             stage["args"] = cmd[2:]
+        language = "python"
+    elif is_new_marimo_notebook(first_arg) and len(cmd) == 1:
+        cls = MarimoNotebookStage
+        stage["kind"] = "marimo-notebook"
+        stage["notebook_path"] = first_arg
         language = "python"
     elif first_arg.lower().endswith(".py"):
         cls = PythonScriptStage

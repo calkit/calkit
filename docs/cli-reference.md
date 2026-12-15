@@ -2179,16 +2179,17 @@ Options:
 
 Work with computational notebooks.
 
-| Command                                                             | Description                                                                           |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| [`clean`](#subcommand-notebooks-nb-clean)                           | Clean notebook and place a copy in the cleaned notebooks directory.                   |
-| [`clean-all`](#subcommand-notebooks-nb-clean-all)                   | Clean all notebooks in the pipeline.                                                  |
-| [`check-kernel`](#subcommand-notebooks-nb-check-kernel)             | Check that an environment has a registered Jupyter kernel.                            |
-| [`execute`](#subcommand-notebooks-nb-execute)                       | Execute notebook and place a copy in the relevant directory.                          |
-| [`add-output`](#subcommand-notebooks-nb-add-output)                 | Save a value, figure, or table from a cell each time the pipeline runs the notebook.  |
-| [`remove-output`](#subcommand-notebooks-nb-remove-output)           | Stop saving a value, figure, or table from a notebook's cell.                         |
-| [`outputs`](#subcommand-notebooks-nb-outputs)                       | List values, figures, and tables saved from a notebook's cells, and how to cite each. |
-| [`export-marimo-wasm`](#subcommand-notebooks-nb-export-marimo-wasm) | Export a marimo notebook to a WebAssembly app.                                        |
+| Command                                                             | Description                                                                                               |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| [`clean`](#subcommand-notebooks-nb-clean)                           | Clean notebook and place a copy in the cleaned notebooks directory.                                       |
+| [`clean-all`](#subcommand-notebooks-nb-clean-all)                   | Clean all notebooks in the pipeline.                                                                      |
+| [`check-kernel`](#subcommand-notebooks-nb-check-kernel)             | Check that an environment has a registered Jupyter kernel.                                                |
+| [`execute`](#subcommand-notebooks-nb-execute)                       | Execute notebook and place a copy in the relevant directory.                                              |
+| [`add-output`](#subcommand-notebooks-nb-add-output)                 | Save a value, figure, or table from a cell each time the pipeline runs the notebook.                      |
+| [`remove-output`](#subcommand-notebooks-nb-remove-output)           | Stop saving a value, figure, or table from a notebook's cell.                                             |
+| [`outputs`](#subcommand-notebooks-nb-outputs)                       | List values, figures, and tables saved from a notebook's cells, and how to cite each.                     |
+| [`execute-marimo`](#subcommand-notebooks-nb-execute-marimo)         | Run a marimo notebook, saving values, figures, and tables it defines, e.g., for a LaTeX document to cite. |
+| [`export-marimo-wasm`](#subcommand-notebooks-nb-export-marimo-wasm) | Export a marimo notebook to a WebAssembly app.                                                            |
 
 <a id="subcommand-notebooks-nb-clean"></a>
 
@@ -2373,6 +2374,33 @@ Options:
 | Option   | Type    | Required | Default | Description         |
 | -------- | ------- | -------- | ------- | ------------------- |
 | `--json` | boolean | no       | False   | Print them as JSON. |
+
+<a id="subcommand-notebooks-nb-execute-marimo"></a>
+
+#### `calkit notebooks|nb execute-marimo`
+
+Run a marimo notebook, saving values, figures, and tables it defines, e.g., for a LaTeX document to cite.
+
+Usage:
+
+```text
+calkit notebooks|nb execute-marimo [OPTIONS] PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                  |
+| -------- | ---- | -------- | ------- | ---------------------------- |
+| `path`   | str  | yes      |         | Path to the marimo notebook. |
+
+Options:
+
+| Option                | Type      | Required | Default | Description                                                                                                                                                               |
+| --------------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--environment`, `-e` | str       | yes      |         | Environment to run the notebook in; must include marimo.                                                                                                                  |
+| `--no-check`          | boolean   | no       | False   | Do not check environment before running.                                                                                                                                  |
+| `--output`, `-o`      | list[str] | no       |         | Value, figure, or table the notebook defines to save, e.g., 'kind=value,variable_name=k' or 'kind=figure,variable_name=fig,output_path=figures/fit.pdf'. Can be repeated. |
+| `--verbose`, `-v`     | boolean   | no       | False   | Print verbose output.                                                                                                                                                     |
 
 <a id="subcommand-notebooks-nb-export-marimo-wasm"></a>
 

@@ -27,6 +27,7 @@ from calkit.models.pipeline import (
     ManualStepStage,
     MapPathsStage,
     MarimoHtmlWasmStage,
+    MarimoNotebookStage,
     MarkdownStage,
     MatlabCommandStage,
     MatlabScriptStage,
@@ -2237,6 +2238,80 @@ def test_marimohtmlwasmstage():
         validate_notebook=False,
     )
     assert " --no-validate" in s.dvc_cmd
+
+
+def test_marimonotebookstage():
+    s = MarimoNotebookStage(
+        name="fit",
+        environment="py",
+        notebook_path="nbs/fit.py",
+        cell_outputs=[
+            {"kind": "value", "variable_name": "k"},
+            {
+                "kind": "figure",
+                "variable_name": "fig",
+                "output_path": "figures/fit.pdf",
+                "storage": "git",
+            },
+            {
+                "kind": "table",
+                "variable_name": "df",
+                "output_path": "tables/rates.tex",
+                "format": ".2f",
+            },
+        ],
+    )
+    sd = s.to_dvc()
+    assert sd["cmd"] == (
+        "calkit nb execute-marimo --environment py --no-check "
+        '--output "kind=value,variable_name=k" '
+        '--output "kind=figure,variable_name=fig,output_path=figures/fit.pdf" '
+        '--output "kind=table,variable_name=df,output_path=tables/rates.tex,'
+        'format=.2f" "nbs/fit.py"'
+    )
+    assert sd["deps"] == ["nbs/fit.py"]
+    # Values go in Git, beside where a Jupyter notebook's would
+    assert sd["outs"] == [
+        {".calkit/notebooks/outputs/nbs/fit.py/values.json": {"cache": False}},
+        {"figures/fit.pdf": {"cache": False}},
+        {"tables/rates.tex": {"cache": False}},
+    ]
+    # Without outputs, it just runs the notebook
+    s = MarimoNotebookStage(
+        name="fit", environment="py", notebook_path="fit.py"
+    )
+    assert s.dvc_cmd == (
+        'calkit nb execute-marimo --environment py --no-check "fit.py"'
+    )
+    assert s.dvc_outs == []
+    # Outputs are named by variable, since marimo defines each in one cell
+    bad_outputs = [
+        [{"kind": "value", "variable_name": "k", "cell_id": "abc"}],
+        [{"kind": "figure", "cell_id": "abc", "output_path": "f.pdf"}],
+        [{"kind": "value", "variable_name": "k"}] * 2,
+    ]
+    for cell_outputs in bad_outputs:
+        with pytest.raises(ValidationError):
+            MarimoNotebookStage(
+                name="fit",
+                environment="py",
+                notebook_path="fit.py",
+                cell_outputs=cell_outputs,
+            )
+    with pytest.raises(ValidationError, match="can't be in 'outputs'"):
+        MarimoNotebookStage(
+            name="fit",
+            environment="py",
+            notebook_path="fit.py",
+            outputs=["f.pdf"],
+            cell_outputs=[
+                {
+                    "kind": "figure",
+                    "variable_name": "f",
+                    "output_path": "f.pdf",
+                }
+            ],
+        )
 
 
 def test_mappathsstage_rejects_paths_outside_the_project():

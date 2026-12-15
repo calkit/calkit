@@ -591,6 +591,7 @@ class Stage(Model):
         "shell-command",
         "shell-script",
         "jupyter-notebook",
+        "marimo-notebook",
         "r-script",
         "julia-script",
         "julia-command",
@@ -3536,6 +3537,28 @@ def get_resolved_notebook_parameters(parameters: dict, params: dict) -> dict:
     return updated_params
 
 
+def check_cell_outputs_unique(
+    cell_outputs: list[NotebookCellOutput],
+    outputs: list[str | PathOutput],
+) -> None:
+    """Check a notebook stage saves each value and file once, and that
+    none of its files are in its ``outputs`` too.
+    """
+    values = [o.variable_name for o in cell_outputs if o.kind == "value"]
+    for name in set(values):
+        if values.count(name) > 1:
+            raise ValueError(f"Value '{name}' is saved more than once")
+    paths = [o.output_path for o in cell_outputs if o.output_path is not None]
+    declared = [o if isinstance(o, str) else o.path for o in outputs]
+    for path in paths:
+        if paths.count(path) > 1:
+            raise ValueError(f"{path} is saved from more than one cell")
+        if path in declared:
+            raise ValueError(
+                f"{path} is a cell output, so it can't be in 'outputs' too"
+            )
+
+
 class JupyterNotebookStage(Stage):
     """A stage that runs a Jupyter notebook.
 
@@ -3576,25 +3599,7 @@ class JupyterNotebookStage(Stage):
 
     @model_validator(mode="after")
     def check_cell_outputs(self) -> "JupyterNotebookStage":
-        values = [
-            o.variable_name for o in self.cell_outputs if o.kind == "value"
-        ]
-        for name in set(values):
-            if values.count(name) > 1:
-                raise ValueError(f"Value '{name}' is saved more than once")
-        paths = [
-            o.output_path
-            for o in self.cell_outputs
-            if o.output_path is not None
-        ]
-        declared = [o if isinstance(o, str) else o.path for o in self.outputs]
-        for path in paths:
-            if paths.count(path) > 1:
-                raise ValueError(f"{path} is saved from more than one cell")
-            if path in declared:
-                raise ValueError(
-                    f"{path} is a cell output, so it can't be in 'outputs' too"
-                )
+        check_cell_outputs_unique(self.cell_outputs, self.outputs)
         if self.cell_outputs and self.language not in (None, "python"):
             raise ValueError("Cell outputs are only saved from Python")
         return self
@@ -3725,6 +3730,89 @@ class JupyterNotebookStage(Stage):
             ),
             PathOutput(path=self.html_path, storage=self.html_storage),
         ] + self.cell_output_paths
+
+
+class MarimoNotebookStage(Stage):
+    """A stage that runs a marimo notebook, saving values, figures, and
+    tables it defines, e.g., for a LaTeX document to cite.
+
+    marimo defines each global variable in one cell only, so a cell output
+    is named by its variable alone, and saved after the whole notebook
+    runs.
+    """
+
+    kind: Literal["marimo-notebook"] = "marimo-notebook"
+    notebook_path: RelativeChildPathString = Field(
+        description="Path to the marimo notebook to run."
+    )
+    cell_outputs: list[NotebookCellOutput] = Field(
+        default=[],
+        description="Values, figures, and tables the notebook defines, by "
+        "variable name, saved by Calkit when the notebook runs, so it "
+        "doesn't have to write them.",
+    )
+
+    @model_validator(mode="after")
+    def check_cell_outputs(self) -> "MarimoNotebookStage":
+        for o in self.cell_outputs:
+            if o.cell_id is not None:
+                raise ValueError(
+                    "A marimo notebook's outputs are named by variable, "
+                    "not cell"
+                )
+            if o.variable_name is None:
+                raise ValueError(
+                    f"Name the variable holding {o.output_path}, since "
+                    "marimo notebooks are saved by variable"
+                )
+        check_cell_outputs_unique(self.cell_outputs, self.outputs)
+        return self
+
+    @property
+    def values_path(self) -> str:
+        """Where the values it defines are saved."""
+        from calkit.notebooks import get_notebook_values_path
+
+        return get_notebook_values_path(self.notebook_path)
+
+    @property
+    def cell_output_paths(self) -> list[PathOutput]:
+        """The files its cell outputs are saved to: the values file, if
+        any are values, and each figure and table.
+        """
+        outs = []
+        if any(o.kind == "value" for o in self.cell_outputs):
+            outs.append(PathOutput(path=self.values_path, storage="git"))
+        for o in self.cell_outputs:
+            if o.output_path is not None:
+                outs.append(
+                    PathOutput(path=o.output_path, storage=o.stored_with)
+                )
+        return outs
+
+    @property
+    def dvc_deps(self) -> list[str]:
+        return [self.notebook_path] + super().dvc_deps
+
+    @property
+    def dvc_outs(self) -> list[str | dict]:
+        outs = super().dvc_outs
+        for out in self.cell_output_paths:
+            outs.append({out.path: {"cache": out.storage == "dvc"}})
+        return outs
+
+    @property
+    def dvc_cmd(self) -> str:
+        cmd = (
+            "calkit nb execute-marimo --environment "
+            f"{self.inner_environment} --no-check"
+        )
+        for out in self.cell_outputs:
+            cmd += f' --output "{out.to_arg()}"'
+        cmd += f' "{self.notebook_path}"'
+        if self.scheduler is not None:
+            cmd = self.scheduler_cmd + " --command -- " + cmd
+        return cmd
 
 
 class WordToPdfStage(Stage):
@@ -4860,6 +4948,7 @@ class Pipeline(Model):
                 | SBatchStage
                 | MapPathsStage
                 | MarimoHtmlWasmStage
+                | MarimoNotebookStage
                 | MarkdownStage
                 | SkipJsonSchema[_MarkdownPdfStage]
                 | ProcedureStage

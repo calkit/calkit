@@ -1255,9 +1255,9 @@ def component_candidates(
         )
         if posixpath.splitext(rel)[1].lower() not in exts:
             return [rel + ext for ext in exts] + [rel], None
-    # A value cited from a notebook is one its cells make, which the
-    # pipeline saves beside it
-    elif rel.lower().endswith(".ipynb"):
+    # A value cited from a notebook, Jupyter or marimo, is one its cells
+    # make, which the pipeline saves beside it
+    elif rel.lower().endswith((".ipynb", ".py")):
         from calkit.notebooks import get_notebook_values_path
 
         return [get_notebook_values_path(rel)], None
@@ -1276,7 +1276,9 @@ def component_path(
     for candidate in candidates:
         if exists(candidate):
             return candidate, None
-    if component.kind == "value" and component.path.lower().endswith(".ipynb"):
+    if component.kind == "value" and component.path.lower().endswith(
+        (".ipynb", ".py")
+    ):
         return None, (
             f"No values saved from {component.path} yet; add it as a cell "
             "output and run the pipeline"

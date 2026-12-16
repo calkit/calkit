@@ -5193,6 +5193,7 @@ def list_artifacts(
     listed too. Each entry is annotated as by ``annotate_artifacts``.
     """
     import calkit.detect
+    import calkit.entities
 
     if ck_info is None:
         ck_info = calkit.load_calkit_info(wdir=wdir)
@@ -5220,6 +5221,14 @@ def list_artifacts(
                 and os.path.splitext(path)[1].lower() in extensions
             ):
                 entries.append({"path": path, "detected": True})
+    # Named and titled as calkit.yaml does, here or on a stage's output
+    named = calkit.entities.get_by_path(ck_info, kind.removesuffix("s"))
+    for entry in entries:
+        entity = named.get(entry.get("path"))
+        for field in ("name", "title", "description"):
+            if entity is not None and not entry.get(field):
+                if getattr(entity, field):
+                    entry[field] = getattr(entity, field)
     return annotate_artifacts(
         entries, ck_info=ck_info, wdir=wdir, status=status
     )

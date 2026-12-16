@@ -402,6 +402,109 @@ def describe_connections(
             )
 
 
+def _describe_entity(kind: str, ref: str, as_json: bool) -> None:
+    """Describe a figure, table, result, or value by its name, or by its
+    path if it has none, then the file it's in, as 'describe file' does.
+    """
+    import calkit.entities
+    import calkit.pipeline
+    from calkit.questions import read_evidence_file, resolve_key
+
+    ck_info = calkit.load_calkit_info()
+    try:
+        entities = calkit.entities.get_entities(ck_info).get(kind, {})
+    except ValueError as e:
+        raise_error(str(e))
+    entity = entities.get(ref)
+    if entity is None and kind == "value":
+        known = ", ".join(sorted(entities)) or "none"
+        raise_error(f"No value named {ref} (named values: {known})")
+    if entity is None:
+        entity = next((e for e in entities.values() if e.path == ref), None)
+    path = entity.path if entity is not None else ref
+    desc: dict = {
+        "kind": kind,
+        "name": entity.name if entity else None,
+        "path": path,
+        "key": entity.key if entity else None,
+        "title": entity.title if entity else None,
+        "description": entity.description if entity else None,
+        "declared_in": entity.declared_in if entity else None,
+    }
+    if kind == "value" and entity is not None:
+        try:
+            desc["value"] = resolve_key(
+                read_evidence_file(path), entity.key or ""
+            )
+        except Exception as e:
+            desc["value"] = None
+            desc["problem"] = f"Can't read it yet: {e}"
+    if as_json:
+        try:
+            (annotated,) = calkit.pipeline.annotate_artifacts(
+                [dict(desc)], ck_info=ck_info, status=True
+            )
+        except RuntimeError as e:
+            raise_error(f"Failed to determine status: {e}")
+        echo_json(annotated)
+        return
+    _echo_description(desc)
+    if os.path.isfile(path):
+        typer.echo("")
+        describe_file(path)
+    elif entity is None:
+        raise_error(
+            f"No {kind} named {ref}, and {ref} doesn't exist; see "
+            f"'calkit list {kind}s'"
+        )
+
+
+@describe_app.command(name="figure|fig")
+def describe_figure(
+    ref: Annotated[str, typer.Argument(help="Name or path of a figure.")],
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print as JSON.")
+    ] = False,
+) -> None:
+    """Describe a figure, what made it, and whether it's reproducible."""
+    _describe_entity("figure", ref, as_json)
+
+
+@describe_app.command(name="table|tbl")
+def describe_table(
+    ref: Annotated[str, typer.Argument(help="Name or path of a table.")],
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print as JSON.")
+    ] = False,
+) -> None:
+    """Describe a table, what made it, and whether it's reproducible."""
+    _describe_entity("table", ref, as_json)
+
+
+@describe_app.command(name="result|res")
+def describe_result(
+    ref: Annotated[str, typer.Argument(help="Name or path of a result.")],
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print as JSON.")
+    ] = False,
+) -> None:
+    """Describe a result, what made it, and whether it's reproducible."""
+    _describe_entity("result", ref, as_json)
+
+
+@describe_app.command(name="value|val")
+def describe_value(
+    name: Annotated[str, typer.Argument(help="Name of a value.")],
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print as JSON.")
+    ] = False,
+) -> None:
+    """Describe a value calkit.yaml names: what it is now, where it's
+    read from, what made it, and whether it's reproducible.
+    """
+    _describe_entity("value", name, as_json)
+
+
 @describe_app.command(name="file")
 def describe_file(
     path: Annotated[str, typer.Argument(help="Path of a file.")],
@@ -558,7 +661,27 @@ def describe_file(
         name = kind.removesuffix("s") if kind != "misc" else "file"
         typer.echo(f"{rel_path}: {name}" + (f" '{title}'" if title else ""))
     else:
-        typer.echo(f"{rel_path}: not declared in calkit.yaml")
+        # Or named on a stage's output
+        import calkit.entities
+
+        entity = next(
+            (
+                e
+                for kind_name in ("figure", "table", "result", "dataset")
+                for e in [
+                    calkit.entities.get_by_path(ck_info, kind_name).get(
+                        rel_path
+                    )
+                ]
+                if e is not None
+            ),
+            None,
+        )
+        if entity is not None:
+            title = f" '{entity.title}'" if entity.title else ""
+            typer.echo(f"{rel_path}: {entity.kind} {entity.name}{title}")
+        else:
+            typer.echo(f"{rel_path}: not declared in calkit.yaml")
     if stage is not None:
         typer.echo(f"Made by stage: {stage}")
         if stale_stages:

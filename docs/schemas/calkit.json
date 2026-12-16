@@ -3261,6 +3261,19 @@
           "title": "Delete Before Run",
           "type": "boolean"
         },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A longer description.",
+          "title": "Description"
+        },
         "ignore": {
           "anyOf": [
             {
@@ -3344,6 +3357,19 @@
           "default": "dvc",
           "description": "Where to store this output. Use null to leave it untracked.",
           "title": "Storage"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A human-readable title.",
+          "title": "Title"
         },
         "values": {
           "anyOf": [
@@ -9490,6 +9516,19 @@
           "title": "Delete Before Run",
           "type": "boolean"
         },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A longer description.",
+          "title": "Description"
+        },
         "ignore": {
           "anyOf": [
             {
@@ -9560,6 +9599,19 @@
           "default": "dvc",
           "description": "Where to store this output. Use null to leave it untracked.",
           "title": "Storage"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A human-readable title.",
+          "title": "Title"
         },
         "values": {
           "anyOf": [
@@ -14593,6 +14645,19 @@
           "title": "Delete Before Run",
           "type": "boolean"
         },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A longer description.",
+          "title": "Description"
+        },
         "ignore": {
           "anyOf": [
             {
@@ -14682,6 +14747,19 @@
           "default": "dvc",
           "description": "Where to store this output. Use null to leave it untracked.",
           "title": "Storage"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A human-readable title.",
+          "title": "Title"
         },
         "values": {
           "anyOf": [

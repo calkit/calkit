@@ -435,3 +435,39 @@ def test_describe_file(kit_project, tmp_path):
         res = runner.invoke(app, ["describe", "file", path])
         assert res.exit_code != 0
         assert message in res.stdout + str(res.stderr)
+
+
+def test_describe_value(tmp_dir):
+    os.makedirs("results")
+    with open("results/fit.json", "w") as f:
+        json.dump({"fit": {"slope": 2.5}}, f)
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "results": [
+                    {
+                        "path": "results/fit.json",
+                        "key": "fit.slope",
+                        "name": "slope",
+                        "title": "Fit slope",
+                    }
+                ]
+            },
+            f,
+        )
+    runner = CliRunner()
+    result = runner.invoke(app, ["desc", "value", "slope", "--json"])
+    assert result.exit_code == 0, result.output
+    desc = json.loads(result.output)
+    assert (desc["path"], desc["key"], desc["value"], desc["title"]) == (
+        "results/fit.json",
+        "fit.slope",
+        2.5,
+        "Fit slope",
+    )
+    result = runner.invoke(app, ["desc", "value", "slope"])
+    assert "value: 2.5" in result.output
+    assert "results/fit.json" in result.output
+    result = runner.invoke(app, ["desc", "value", "nope"])
+    assert result.exit_code != 0
+    assert "No value named nope (named values: slope)" in result.output

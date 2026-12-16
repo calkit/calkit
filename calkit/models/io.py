@@ -321,6 +321,12 @@ class PathOutput(Model):
         description="What documents and links refer to it by instead of "
         "its path, unique among its kind in the project. Needs 'kind'.",
     )
+    title: str | None = Field(
+        default=None, description="A human-readable title."
+    )
+    description: str | None = Field(
+        default=None, description="A longer description."
+    )
     values: list[NamedValue] | None = Field(
         default=None,
         description="Values in this output file that documents show by "

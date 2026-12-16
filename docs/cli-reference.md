@@ -2443,32 +2443,34 @@ Options:
 
 List Calkit objects.
 
-| Command                                                         | Description                                                                                    |
-| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| [`notebooks\|nb`](#subcommand-list-ls-notebooks-nb)             | List notebooks in the project.                                                                 |
-| [`figures\|figs`](#subcommand-list-ls-figures-figs)             | List figures in the project.                                                                   |
-| [`datasets`](#subcommand-list-ls-datasets)                      | List datasets in the project.                                                                  |
-| [`results`](#subcommand-list-ls-results)                        | List results in the project.                                                                   |
-| [`presentations\|pres`](#subcommand-list-ls-presentations-pres) | List presentations in the project.                                                             |
-| [`tables\|tbls`](#subcommand-list-ls-tables-tbls)               | List tables in the project.                                                                    |
-| [`questions\|q`](#subcommand-list-ls-questions-q)               | List the project's questions (1-indexed).                                                      |
-| [`comments`](#subcommand-list-ls-comments)                      | List review comment threads in LaTeX, Markdown, and Quarto documents.                          |
-| [`publications\|pubs`](#subcommand-list-ls-publications-pubs)   | List publications in the project.                                                              |
-| [`misc`](#subcommand-list-ls-misc)                              | List misc artifacts in the project, i.e., attributed paths that aren't one of the typed kinds. |
-| [`references\|refs`](#subcommand-list-ls-references-refs)       | List reference collections in the project.                                                     |
-| [`environments\|envs`](#subcommand-list-ls-environments-envs)   | List environments in the project.                                                              |
-| [`requirements\|reqs`](#subcommand-list-ls-requirements-reqs)   | List what a machine needs to run the project.                                                  |
-| [`templates`](#subcommand-list-ls-templates)                    | List all available Calkit templates, grouped by kind.                                          |
-| [`installed`](#subcommand-list-ls-installed)                    | List apps installed on this machine that Calkit can install.                                   |
-| [`installers`](#subcommand-list-ls-installers)                  | List apps with a registered native installer.                                                  |
-| [`procedures`](#subcommand-list-ls-procedures)                  | List procedures in the current project.                                                        |
-| [`releases`](#subcommand-list-ls-releases)                      | List releases.                                                                                 |
-| [`stages`](#subcommand-list-ls-stages)                          | List pipeline stages, including subprojects'.                                                  |
-| [`subprojects`](#subcommand-list-ls-subprojects)                | List subprojects, including nested ones, by path.                                              |
-| [`latex-diffs`](#subcommand-list-ls-latex-diffs)                | List the LaTeX diffs the pipeline keeps and whether each is current.                           |
-| [`remotes`](#subcommand-list-ls-remotes)                        | List Git and DVC remotes.                                                                      |
-| [`imports`](#subcommand-list-ls-imports)                        | List everything in the project that was imported from elsewhere.                               |
-| [`kits`](#subcommand-list-ls-kits)                              | List the kits created from this project, newest first.                                         |
+| Command                                                         | Description                                                                                     |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| [`notebooks\|nb`](#subcommand-list-ls-notebooks-nb)             | List notebooks in the project.                                                                  |
+| [`figures\|figs`](#subcommand-list-ls-figures-figs)             | List figures in the project.                                                                    |
+| [`datasets`](#subcommand-list-ls-datasets)                      | List datasets in the project.                                                                   |
+| [`results`](#subcommand-list-ls-results)                        | List results in the project.                                                                    |
+| [`values\|vals`](#subcommand-list-ls-values-vals)               | List the values calkit.yaml names, with what each is now.                                       |
+| [`documents\|docs`](#subcommand-list-ls-documents-docs)         | List documents in the project, including publications and presentations, each with which it is. |
+| [`presentations\|pres`](#subcommand-list-ls-presentations-pres) | List presentations in the project.                                                              |
+| [`tables\|tbls`](#subcommand-list-ls-tables-tbls)               | List tables in the project.                                                                     |
+| [`questions\|q`](#subcommand-list-ls-questions-q)               | List the project's questions (1-indexed).                                                       |
+| [`comments`](#subcommand-list-ls-comments)                      | List review comment threads in LaTeX, Markdown, and Quarto documents.                           |
+| [`publications\|pubs`](#subcommand-list-ls-publications-pubs)   | List publications in the project.                                                               |
+| [`misc`](#subcommand-list-ls-misc)                              | List misc artifacts in the project, i.e., attributed paths that aren't one of the typed kinds.  |
+| [`references\|refs`](#subcommand-list-ls-references-refs)       | List reference collections in the project.                                                      |
+| [`environments\|envs`](#subcommand-list-ls-environments-envs)   | List environments in the project.                                                               |
+| [`requirements\|reqs`](#subcommand-list-ls-requirements-reqs)   | List what a machine needs to run the project.                                                   |
+| [`templates`](#subcommand-list-ls-templates)                    | List all available Calkit templates, grouped by kind.                                           |
+| [`installed`](#subcommand-list-ls-installed)                    | List apps installed on this machine that Calkit can install.                                    |
+| [`installers`](#subcommand-list-ls-installers)                  | List apps with a registered native installer.                                                   |
+| [`procedures`](#subcommand-list-ls-procedures)                  | List procedures in the current project.                                                         |
+| [`releases`](#subcommand-list-ls-releases)                      | List releases.                                                                                  |
+| [`stages`](#subcommand-list-ls-stages)                          | List pipeline stages, including subprojects'.                                                   |
+| [`subprojects`](#subcommand-list-ls-subprojects)                | List subprojects, including nested ones, by path.                                               |
+| [`latex-diffs`](#subcommand-list-ls-latex-diffs)                | List the LaTeX diffs the pipeline keeps and whether each is current.                            |
+| [`remotes`](#subcommand-list-ls-remotes)                        | List Git and DVC remotes.                                                                       |
+| [`imports`](#subcommand-list-ls-imports)                        | List everything in the project that was imported from elsewhere.                                |
+| [`kits`](#subcommand-list-ls-kits)                              | List the kits created from this project, newest first.                                          |
 
 <a id="subcommand-list-ls-notebooks-nb"></a>
 
@@ -2547,6 +2549,46 @@ Options:
 | `--json`          | boolean | no       | False   | Output result as JSON.                                          |
 | `--declared-only` | boolean | no       | False   | Only list results declared in calkit.yaml; skip auto-detection. |
 | `--status`, `-s`  | boolean | no       | False   | Also say whether each result's stage is up to date.             |
+
+<a id="subcommand-list-ls-values-vals"></a>
+
+#### `calkit list|ls values|vals`
+
+List the values calkit.yaml names, with what each is now.
+
+Documents show these by name, e.g., \ckvalue{fit-slope}. Any other value is shown by its file and key.
+
+Usage:
+
+```text
+calkit list|ls values|vals [OPTIONS]
+```
+
+Options:
+
+| Option           | Type    | Required | Default | Description                                        |
+| ---------------- | ------- | -------- | ------- | -------------------------------------------------- |
+| `--status`, `-s` | boolean | no       | False   | Also say whether each value's stage is up to date. |
+| `--json`         | boolean | no       | False   | Output result as JSON.                             |
+
+<a id="subcommand-list-ls-documents-docs"></a>
+
+#### `calkit list|ls documents|docs`
+
+List documents in the project, including publications and presentations, each with which it is.
+
+Usage:
+
+```text
+calkit list|ls documents|docs [OPTIONS]
+```
+
+Options:
+
+| Option           | Type    | Required | Default | Description                                           |
+| ---------------- | ------- | -------- | ------- | ----------------------------------------------------- |
+| `--status`, `-s` | boolean | no       | False   | Also say whether each document's stage is up to date. |
+| `--json`         | boolean | no       | False   | Output result as JSON.                                |
 
 <a id="subcommand-list-ls-presentations-pres"></a>
 
@@ -3023,9 +3065,9 @@ calkit show table|tbl [OPTIONS] PATH
 
 Arguments:
 
-| Argument | Type | Required | Default | Description        |
-| -------- | ---- | -------- | ------- | ------------------ |
-| `path`   | str  | yes      |         | Path to the table. |
+| Argument | Type | Required | Default | Description                |
+| -------- | ---- | -------- | ------- | -------------------------- |
+| `path`   | str  | yes      |         | Name or path of the table. |
 
 Options:
 
@@ -3057,9 +3099,9 @@ calkit show result|res [OPTIONS] PATH
 
 Arguments:
 
-| Argument | Type | Required | Default | Description         |
-| -------- | ---- | -------- | ------- | ------------------- |
-| `path`   | str  | yes      |         | Path to the result. |
+| Argument | Type | Required | Default | Description                 |
+| -------- | ---- | -------- | ------- | --------------------------- |
+| `path`   | str  | yes      |         | Name or path of the result. |
 
 Options:
 
@@ -3078,16 +3120,20 @@ Options:
 
 Describe things.
 
-| Command                                                             | Description                                                        |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| [`system`](#subcommand-describe-desc-system)                        | Describe the system.                                               |
-| [`environment\|env`](#subcommand-describe-desc-environment-env)     | Describe a single environment, including spec and lock file paths. |
-| [`environments\|envs`](#subcommand-describe-desc-environments-envs) | Describe all environments, including spec and lock file paths.     |
-| [`subprojects`](#subcommand-describe-desc-subprojects)              | Describe subprojects, including nested ones.                       |
-| [`storage`](#subcommand-describe-desc-storage)                      | Describe project's Git and DVC storage.                            |
-| [`schema`](#subcommand-describe-desc-schema)                        | Print the JSON schema for calkit.yaml.                             |
-| [`connections`](#subcommand-describe-desc-connections)              | Describe components and connections between them.                  |
-| [`file`](#subcommand-describe-desc-file)                            | Describe a file, what made it, and whether it's reproducible.      |
+| Command                                                             | Description                                                                                                            |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| [`system`](#subcommand-describe-desc-system)                        | Describe the system.                                                                                                   |
+| [`environment\|env`](#subcommand-describe-desc-environment-env)     | Describe a single environment, including spec and lock file paths.                                                     |
+| [`environments\|envs`](#subcommand-describe-desc-environments-envs) | Describe all environments, including spec and lock file paths.                                                         |
+| [`subprojects`](#subcommand-describe-desc-subprojects)              | Describe subprojects, including nested ones.                                                                           |
+| [`storage`](#subcommand-describe-desc-storage)                      | Describe project's Git and DVC storage.                                                                                |
+| [`schema`](#subcommand-describe-desc-schema)                        | Print the JSON schema for calkit.yaml.                                                                                 |
+| [`connections`](#subcommand-describe-desc-connections)              | Describe components and connections between them.                                                                      |
+| [`figure\|fig`](#subcommand-describe-desc-figure-fig)               | Describe a figure, what made it, and whether it's reproducible.                                                        |
+| [`table\|tbl`](#subcommand-describe-desc-table-tbl)                 | Describe a table, what made it, and whether it's reproducible.                                                         |
+| [`result\|res`](#subcommand-describe-desc-result-res)               | Describe a result, what made it, and whether it's reproducible.                                                        |
+| [`value\|val`](#subcommand-describe-desc-value-val)                 | Describe a value calkit.yaml names: what it is now, where it's read from, what made it, and whether it's reproducible. |
+| [`file`](#subcommand-describe-desc-file)                            | Describe a file, what made it, and whether it's reproducible.                                                          |
 
 <a id="subcommand-describe-desc-system"></a>
 
@@ -3219,6 +3265,102 @@ Usage:
 ```text
 calkit describe|desc connections [OPTIONS]
 ```
+
+Options:
+
+| Option   | Type    | Required | Default | Description    |
+| -------- | ------- | -------- | ------- | -------------- |
+| `--json` | boolean | no       | False   | Print as JSON. |
+
+<a id="subcommand-describe-desc-figure-fig"></a>
+
+#### `calkit describe|desc figure|fig`
+
+Describe a figure, what made it, and whether it's reproducible.
+
+Usage:
+
+```text
+calkit describe|desc figure|fig [OPTIONS] REF
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description               |
+| -------- | ---- | -------- | ------- | ------------------------- |
+| `ref`    | str  | yes      |         | Name or path of a figure. |
+
+Options:
+
+| Option   | Type    | Required | Default | Description    |
+| -------- | ------- | -------- | ------- | -------------- |
+| `--json` | boolean | no       | False   | Print as JSON. |
+
+<a id="subcommand-describe-desc-table-tbl"></a>
+
+#### `calkit describe|desc table|tbl`
+
+Describe a table, what made it, and whether it's reproducible.
+
+Usage:
+
+```text
+calkit describe|desc table|tbl [OPTIONS] REF
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description              |
+| -------- | ---- | -------- | ------- | ------------------------ |
+| `ref`    | str  | yes      |         | Name or path of a table. |
+
+Options:
+
+| Option   | Type    | Required | Default | Description    |
+| -------- | ------- | -------- | ------- | -------------- |
+| `--json` | boolean | no       | False   | Print as JSON. |
+
+<a id="subcommand-describe-desc-result-res"></a>
+
+#### `calkit describe|desc result|res`
+
+Describe a result, what made it, and whether it's reproducible.
+
+Usage:
+
+```text
+calkit describe|desc result|res [OPTIONS] REF
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description               |
+| -------- | ---- | -------- | ------- | ------------------------- |
+| `ref`    | str  | yes      |         | Name or path of a result. |
+
+Options:
+
+| Option   | Type    | Required | Default | Description    |
+| -------- | ------- | -------- | ------- | -------------- |
+| `--json` | boolean | no       | False   | Print as JSON. |
+
+<a id="subcommand-describe-desc-value-val"></a>
+
+#### `calkit describe|desc value|val`
+
+Describe a value calkit.yaml names: what it is now, where it's read from, what made it, and whether it's reproducible.
+
+Usage:
+
+```text
+calkit describe|desc value|val [OPTIONS] NAME
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description      |
+| -------- | ---- | -------- | ------- | ---------------- |
+| `name`   | str  | yes      |         | Name of a value. |
 
 Options:
 

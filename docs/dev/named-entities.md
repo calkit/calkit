@@ -157,6 +157,43 @@ Where it's kept follows its target:
   so concurrent comments don't conflict,
   replacing the copies in the hub's database.
 
+### Self-contained formats
+
+PowerPoint, Word, Google Slides, and Google Docs files get emailed,
+copied, and moved away from the project,
+so what's in them has to name its component on its own.
+They use one URI grammar, the one #2363 introduced for decks,
+so one parser reads every carrier:
+
+```text
+calkit://calkit.io/owner/project?kind=figure&name=fit
+calkit://calkit.io/owner/project?kind=value&name=fit-slope&format=.2f
+calkit://calkit.io/owner/project/results/fit.json?kind=value&key=r2
+calkit:figures/fit.png?kind=figure
+```
+
+- **A name or a path, never both,**
+  since two identities in one link disagree the first time something is
+  renamed.
+  A component with a name is linked by it.
+- **The kind is always given,**
+  with the text commands' names, so a figure is a figure in every format.
+- **Names and paths are normalized the same way,**
+  and anything leaving the project is refused.
+- **Names resolve in the project holding the file,**
+  so a fork or a renamed project still reads its own,
+  as #2363 does with the project a deck records.
+
+The carrier differs by format,
+some of which are still to check:
+
+- **Images:** the alt text title, in PowerPoint, Google Slides, Word
+  (`wp:docPr`), and Google Docs (an inline object's title).
+- **Values in running text:** a PowerPoint field whose type is the link;
+  in Word, a content control (`w:sdt`) with the link as its tag, since
+  bookmarks' names are too short and restricted;
+  in Google Docs, a named range named by the link.
+
 ### Across projects
 
 People who split their work into several projects will want to show
@@ -213,4 +250,12 @@ reading those would go through the same pinned import.
 - **Names across connected projects.**
   An import could bring an entity's name with it,
   or take a new one in the importing project.
+- **A result's name with a key.**
+  Today a name in a value link or `ckvalue` is a result's,
+  i.e., a file, and the key is given beside it,
+  e.g., `?kind=value&name=wake&key=deficit`.
+  With named values, `name` could mean a value's name alone,
+  with a name and a key read as a result and a key for compatibility,
+  or results could become their own kind, e.g., `kind=result`,
+  which would also be how a document shows a whole result as a table.
 - **Migrating comments** from the hub's database into `.calkit/comments`.

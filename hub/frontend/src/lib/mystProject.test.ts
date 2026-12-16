@@ -67,4 +67,29 @@ describe("MyST engine", () => {
     // Front matter can't hold one
     expect(() => mystEngine.comments.add(text, 5, 10, entry("x"))).toThrow()
   })
+
+  it("finds and writes Calkit's components", () => {
+    const { syntax } = mystEngine
+    const text = [
+      syntax.figure("figures/fit.png", "fig-fit", "The fit."),
+      "",
+      `R² is ${syntax.value("results/fit.json", "r2", ".3f")}.`,
+      "````markdown",
+      ":::{cktable} x.csv",
+      "````",
+      syntax.table("data/cal.csv", "tbl-cal", "Offsets."),
+    ].join("\n")
+    expect(text.split("\n").slice(0, 5)).toEqual([
+      ":::{ckfigure} figures/fit.png",
+      ":label: fig-fit",
+      "The fit.",
+      ":::",
+      "",
+    ])
+    expect(syntax.find(text).map((c) => [c.kind, c.path, c.key])).toEqual([
+      ["figure", "figures/fit.png", undefined],
+      ["value", "results/fit.json", "r2"],
+      ["table", "data/cal.csv", undefined],
+    ])
+  })
 })

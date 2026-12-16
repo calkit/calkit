@@ -1578,6 +1578,8 @@ class Result(SQLModel):
     # Which value inside the file this result is; null means the whole file.
     # Several results can share a path with different keys.
     key: str | None = None
+    # What documents can refer to it by, instead of its path
+    name: str | None = None
     stage_status: StageStatus | None = None
 
 

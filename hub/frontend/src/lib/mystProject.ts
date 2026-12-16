@@ -5,7 +5,12 @@
  * of Calkit's comment schema.
  */
 import { ProjectsService, type Publication } from "../client"
-import { type DocumentEngine, collectComponents } from "./documentEngine"
+import {
+  type ComponentRef,
+  type DocumentEngine,
+  collectComponents,
+  getValueArgs,
+} from "./documentEngine"
 import { DocumentPreview } from "./documentPreview"
 import {
   type TexThread,
@@ -69,6 +74,40 @@ function changeThread(
   const lines = text.split("\n")
   const thread = parseComments(lines).find((t) => threadKey(t) === key)
   return thread ? editComment(lines, thread, change).join("\n") : text
+}
+
+// Calkit's directives and value roles, outside code blocks
+export function findMystComponents(text: string): ComponentRef[] {
+  const out: ComponentRef[] = []
+  let fence: string | null = null
+  let offset = 0
+  for (const line of text.split("\n")) {
+    const directive =
+      /^\s*(?::{3,}|`{3,})\s*\{ck(figure|table|include)\}\s*(.*?)\s*$/.exec(
+        line,
+      )
+    const f = /^\s*(`{3,}|~{3,})/.exec(line)
+    if (directive && fence === null) {
+      out.push({
+        kind: directive[1] as ComponentRef["kind"],
+        path: directive[2],
+        from: offset,
+      })
+    } else if (f) {
+      if (fence === null) fence = f[1]
+      else if (line.trim().startsWith(fence)) fence = null
+    } else if (fence === null) {
+      for (const m of line.matchAll(/\{ckvalue\}`([^`]*)`/g)) {
+        out.push({
+          kind: "value",
+          ...getValueArgs(m[1]),
+          from: offset + (m.index ?? 0),
+        })
+      }
+    }
+    offset += line.length + 1
+  }
+  return out
 }
 
 export const mystEngine: DocumentEngine = {
@@ -168,5 +207,14 @@ export const mystEngine: DocumentEngine = {
       })),
     resolve: (text, key, resolved) =>
       changeThread(text, key, (t) => ({ ...t, resolved })),
+  },
+  syntax: {
+    find: findMystComponents,
+    figure: (path, label, caption) =>
+      `:::{ckfigure} ${path}\n:label: ${label}\n${caption}\n:::`,
+    table: (path, label, caption) =>
+      `:::{cktable} ${path}\n:label: ${label}\n${caption}\n:::`,
+    value: (path, key, format) =>
+      `{ckvalue}\`${[path, key, format].filter(Boolean).join(" ")}\``,
   },
 }

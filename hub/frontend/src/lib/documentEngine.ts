@@ -47,6 +47,70 @@ export interface DocumentComponents {
   flagged: FlaggedComponent[]
 }
 
+// A figure, table, file, or value a document shows, as written in it
+export interface ComponentRef {
+  kind: "figure" | "table" | "include" | "value"
+  // Relative to the project; for a value, its results file or name
+  path: string
+  // A value's key, e.g., fit.slope
+  key?: string
+  // Where it's written in the source
+  from: number
+}
+
+// How a kind of document writes Calkit's components
+export interface ComponentSyntax {
+  // Those a file shows, in order
+  find(text: string): ComponentRef[]
+  // Source showing one, as a block or, for a value, inline
+  figure(path: string, label: string, caption: string): string
+  table(path: string, label: string, caption: string): string
+  value(path: string, key: string, format: string): string
+}
+
+// Words of a file name as an ID, e.g., fig-fit-results for fit_results.png
+export function getLabel(prefix: string, path: string): string {
+  const stem = (path.split("/").pop() ?? path).replace(/\.[^.]*$/, "")
+  const words = stem.toLowerCase().replace(/[^a-z0-9]+/g, "-")
+  return `${prefix}-${words.replace(/^-+|-+$/g, "") || "1"}`
+}
+
+// The values in a results file's data by dotted key, e.g., fit.slope,
+// leaving out what's not a number, string, or bool
+export function flattenValues(
+  data: unknown,
+  prefix = "",
+): [string, string | number | boolean][] {
+  if (data === null || typeof data !== "object") {
+    return prefix && ["string", "number", "boolean"].includes(typeof data)
+      ? [[prefix, data as string | number | boolean]]
+      : []
+  }
+  if (Array.isArray(data)) return []
+  return Object.entries(data).flatMap(([k, v]) =>
+    flattenValues(v, prefix ? `${prefix}.${k}` : k),
+  )
+}
+
+// Shortcode or role arguments, split on spaces outside quotes
+export function splitArgs(args: string): string[] {
+  return [...args.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(
+    (m) => m[1] ?? m[2] ?? m[3],
+  )
+}
+
+// A value's file and key from its arguments, given in order or by name
+export function getValueArgs(args: string): { path: string; key?: string } {
+  const named: Record<string, string> = {}
+  const plain: string[] = []
+  for (const a of splitArgs(args)) {
+    const m = /^(\w+)=(.*)$/.exec(a)
+    if (m) named[m[1]] = m[2].replace(/^["']|["']$/g, "")
+    else plain.push(a)
+  }
+  return { path: named.src ?? plain[0] ?? "", key: named.key ?? plain[1] }
+}
+
 export interface DocumentEngine {
   // As people know it, e.g., "Quarto"
   name: string
@@ -75,6 +139,7 @@ export interface DocumentEngine {
     fetched: Map<string, ProjectFile | null>,
   ): Promise<DocumentComponents>
   comments: DocumentComments
+  syntax: ComponentSyntax
 }
 
 type ProvenanceNode = { value?: string; children?: ProvenanceNode[] }

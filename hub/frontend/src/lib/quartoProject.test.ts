@@ -51,4 +51,29 @@ describe("Quarto engine", () => {
       /^Use `alpha` here\.\[>> c\]\{/,
     )
   })
+
+  it("finds and writes Calkit's components", () => {
+    const { syntax } = quartoEngine
+    const text = [
+      syntax.figure("figures/fit.png", "fig-fit", "The fit."),
+      "",
+      `R² is ${syntax.value("results/my fit.json", "r2", ".3f")}, and`,
+      "{{< ckvalue src=results/m.json key=rmse >}}.",
+      "```markdown",
+      "::: {.cktable src=x.csv}",
+      "```",
+      syntax.table("data/cal.csv", "tbl-cal", "Offsets."),
+    ].join("\n")
+    expect(text.split("\n").slice(0, 3)).toEqual([
+      '::: {#fig-fit .ckfigure src="figures/fit.png"}',
+      "The fit.",
+      ":::",
+    ])
+    expect(syntax.find(text).map((c) => [c.kind, c.path, c.key])).toEqual([
+      ["figure", "figures/fit.png", undefined],
+      ["value", "results/my fit.json", "r2"],
+      ["value", "results/m.json", "rmse"],
+      ["table", "data/cal.csv", undefined],
+    ])
+  })
 })

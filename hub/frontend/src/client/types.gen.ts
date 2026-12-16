@@ -7346,6 +7346,10 @@ export type Result = {
    * Key
    */
   key?: string | null
+  /**
+   * Name
+   */
+  name?: string | null
   stage_status?: StageStatus | null
 }
 

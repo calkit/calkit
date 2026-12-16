@@ -42,14 +42,15 @@ reached by path as now.
 ## What's named today
 
 - **By name already:** stages, environments, subprojects, and references,
-  as keys in calkit.yaml.
-- **By path, with an optional name:** results, i.e., entries in `results`
-  with a `name`, a `path`, and an optional `key`.
-  Documents' `ckvalue` calls accept a result's name in place of its path,
-  e.g., `#ckvalue("metrics", "n")`,
-  but still take the key separately, and ignore the entry's own `key`.
-- **By path only:** figures, tables, datasets, and documents, i.e.,
-  publications and presentations.
+as keys in calkit.yaml.
+<!-- TODO: needs human review -->
+- **By path, with an optional name:** figures, tables, datasets,
+  documents, and results, in their sections or on the stage output that
+  makes them, and values, i.e., entries in `results` with a `key`, or an
+  output's `values`.
+  A value's name is shown alone, e.g., `#ckvalue("fit-slope")`;
+  a result's name, or a value's, given a key is its file,
+  e.g., `#ckvalue("metrics", "n")`, as before values had names.
 - **By kind, without a name:** a notebook's `cell_outputs`,
   which say each is a `value`, `figure`, or `table`.
 - **Comments:** threads in a document's source, with stable IDs;
@@ -105,9 +106,14 @@ figures:
     imported_from: ...
 ```
 
-Compiling fails on two entities of one kind with the same name,
+<!-- TODO: needs human review -->
+
+Two entities of one kind with the same name are an error,
 as DVC fails on two stages writing one path,
-and on a reference to a name nothing declares.
+and so are one thing with two names, and a result and a value sharing one,
+since `ckvalue` looks in both.
+A document showing a name nothing declares shows `??`,
+and compiling it reports the name.
 A notebook's `cell_outputs` could take a `name` the same way.
 
 ### Referring
@@ -256,11 +262,12 @@ reading those would go through the same pinned import.
   An import could bring an entity's name with it,
   or take a new one in the importing project.
 - **A result's name with a key.**
-  Today a name in a value link or `ckvalue` is a result's,
-  i.e., a file, and the key is given beside it,
-  e.g., `?kind=value&name=wake&key=deficit`.
-  With named values, `name` could mean a value's name alone,
-  with a name and a key read as a result and a key for compatibility,
-  or results could become their own kind, e.g., `kind=result`,
-  which would also be how a document shows a whole result as a table.
+  <!-- TODO: needs human review -->
+  In documents, a name alone is a value's,
+  and a name with a key is a result's, or a value's file,
+  so references written before values had names keep their meaning.
+  Whether links do the same, e.g., `?kind=value&name=wake&key=deficit`,
+  or results become their own kind there, e.g., `kind=result`,
+  which would also be how a document shows a whole result as a table,
+  is still open.
 - **Migrating comments** from the hub's database into `.calkit/comments`.

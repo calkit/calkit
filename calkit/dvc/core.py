@@ -11,7 +11,7 @@ import posixpath
 import re
 import sys
 import threading
-from collections.abc import Collection, Container, Iterator
+from collections.abc import Callable, Collection, Container, Iterator
 from itertools import groupby
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -1078,9 +1078,13 @@ def get_dvc_lock_holder(wdir: str | None = None) -> dict | None:
 
     Only meaningful right after a ``LockError``: the lock file persists with a
     stale PID after release, so the recorded PID is the genuine holder only when
-    the lock is actually held (i.e. we just failed to acquire it). Returns
-    ``{"pid": int, "cmd": str}`` or ``None`` if it can't be determined (no lock
-    file, an unparseable/hardlink-lock file, or the process is gone).
+    the lock is actually held. Even then the ``LockError`` may have come from a
+    stage's own paths rather than the repo lock, since DVC releases the repo
+    lock while a stage's command runs, leaving the caller's PID in the file, so
+    that PID is never reported. Returns ``{"pid": int, "cmd": str}`` or
+    ``None`` if it can't be determined (no lock file, an
+    unparseable/hardlink-lock file, the caller's own PID, or the process is
+    gone).
     """
     import psutil  # Always available as a DVC dependency
 
@@ -2947,26 +2951,62 @@ def hash_file(path: str) -> dict:
     }
 
 
+def get_dvc_ignore_filter(
+    path: str,
+) -> Callable[..., tuple[list[str], list[str]]] | None:
+    """Get DVC's ``.dvcignore`` filter for the DVC repo holding a path.
+
+    The filter takes a folder's absolute path and the names of its folders
+    and files, and returns the names DVC doesn't ignore.
+
+    The repo is the nearest folder at or above the path with a ``.dvc``
+    folder. Returns ``None`` if there's no such repo, or DVC can't read its
+    ignore files, in which case nothing is left out.
+    """
+    from dvc.fs import LocalFileSystem
+    from dvc.ignore import DvcIgnoreFilter
+
+    current = os.path.abspath(path)
+    while not os.path.isdir(os.path.join(current, ".dvc")):
+        parent = os.path.dirname(current)
+        if parent == current:
+            return None
+        current = parent
+    try:
+        ignore_filter: Callable[..., tuple[list[str], list[str]]] = (
+            DvcIgnoreFilter(LocalFileSystem(), current)
+        )
+        return ignore_filter
+    except Exception as e:
+        logger.debug(f"Couldn't read .dvcignore files under {current}: {e}")
+        return None
+
+
 def hash_directory(path: str) -> dict:
     """Compute MD5 hash, total size, and file count of directory.
 
     Returns a dictionary formatted like a DVC lock file entry.
     Uses DVC's approach: hash each file and combine into directory hash.
-    Files ``.dvcignore`` excludes are still hashed, so the result differs
-    from DVC's for a directory with any.
+    Files the DVC repo's ``.dvcignore`` files exclude are left out, as DVC
+    leaves them out, so the hash matches the one DVC records.
     """
     entries = []
     total_size = 0
     num_files = 0
+    ignore_filter = get_dvc_ignore_filter(path)
     # Walk directory in sorted order for deterministic results
-    for root, dirs, files in os.walk(path):
+    for root, dirs, files in os.walk(os.path.abspath(path)):
+        if ignore_filter is not None:
+            dirs[:], files[:] = ignore_filter(root, dirs, files)
         # Sort directories to ensure consistent walk order
         dirs.sort()
         # Sort files within each directory
         for name in sorted(files):
             file_path = os.path.join(root, name)
             try:
-                rel_path = Path(os.path.relpath(file_path, path)).as_posix()
+                rel_path = Path(
+                    os.path.relpath(file_path, os.path.abspath(path))
+                ).as_posix()
                 file_info = hash_file(file_path)
                 # DVC format: entry with "md5" and "relpath" keys
                 entries.append({"md5": file_info["md5"], "relpath": rel_path})

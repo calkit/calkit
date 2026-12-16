@@ -250,8 +250,11 @@ def test_get_status_names_run_not_itself_while_stage_runs(tmp_dir):
     finally:
         run.wait(timeout=60)
     joined = " ".join(status.errors)
-    assert "in progress" in joined
+    # The run is named, not the fallback that names nothing
+    assert "pipeline run is in progress" in joined
     assert f"PID {os.getpid()}" not in joined
+    # On Windows the PID Popen gives is the calkit launcher's, not the
+    # Python process running the pipeline
     if sys.platform != "win32":
         assert f"PID {run.pid}" in joined
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from typing import Literal
 
@@ -78,6 +79,20 @@ class LatexTemplate(Template):
     packages: list[str] = []
 
 
+class TypstTemplate(Template):
+    """Model for a Typst template, usually a starter for one on Typst
+    Universe, which Typst downloads when it compiles.
+
+    Attributes
+    ----------
+    target : string
+        The document to compile, relative to the template's folder.
+    """
+
+    kind: Literal["typst"] = "typst"
+    target: str = "paper.typ"
+
+
 class ProjectTemplate(Template):
     """A whole project to start from.
 
@@ -137,6 +152,18 @@ TEMPLATES: dict[str, dict[str, Template]] = {
             name="report",
             title="Report or thesis (chapters)",
             description="A longer document organized into chapters.",
+        ),
+    },
+    "typst": {
+        "ieee": TypstTemplate(
+            name="ieee",
+            title="IEEE paper",
+            description="Two-column IEEE paper, from charged-ieee.",
+        ),
+        "arxiv": TypstTemplate(
+            name="arxiv",
+            title="Preprint (arXiv style)",
+            description="Single-column preprint, from arkheion.",
         ),
     },
     # Project templates
@@ -247,7 +274,10 @@ def use_template(name: str, dest_dir: str, **kwargs):
     files = template.files
     if files is None:
         files = os.listdir(loc)
-    if isinstance(template, LatexTemplate) and template.target not in files:
+    if (
+        isinstance(template, (LatexTemplate, TypstTemplate))
+        and template.target not in files
+    ):
         files.append(template.target)
     if os.path.exists(dest_dir):
         if os.path.isfile(dest_dir):
@@ -275,4 +305,24 @@ def use_template(name: str, dest_dir: str, **kwargs):
                 line = r"\title{" + kwargs["title"] + "}\n"
             txt += line
         with open(os.path.join(dest_dir, template.target), "w") as f:
+            f.write(txt)
+    # A Typst template's title is its first ``title:`` argument
+    if isinstance(template, TypstTemplate) and "title" in kwargs:
+        import json
+
+        fpath = os.path.join(dest_dir, template.target)
+        with open(fpath) as f:
+            txt = f.read()
+        # A JSON string is a valid Typst string
+        title = json.dumps(
+            " ".join(kwargs["title"].split()), ensure_ascii=False
+        )
+        txt = re.sub(
+            r"^(\s*title: ).*,$",
+            lambda m: f"{m.group(1)}{title},",
+            txt,
+            count=1,
+            flags=re.MULTILINE,
+        )
+        with open(fpath, "w") as f:
             f.write(txt)

@@ -3,7 +3,8 @@
  * work on the writing: the source beside a draft preview rendered in the
  * browser, which runs no code, with figures, tables, and values from the
  * pipeline flagged when they're out of date, and comment threads kept in
- * the source. Saving commits to the project.
+ * the source. Saving commits to the project. The draft is also shown on
+ * its own, without the editor, e.g., on the files page.
  */
 import {
   Badge,
@@ -965,3 +966,122 @@ const DocumentEditor = ({
 }
 
 export default DocumentEditor
+
+interface DocumentViewProps {
+  engine: DocumentEngine
+  ownerName: string
+  projectName: string
+  docPath: string
+}
+
+// A document as the editor's draft shows it, without the editor, e.g., on
+// the files page, with its components opening where they came from
+export const DocumentView = ({
+  engine,
+  ownerName,
+  projectName,
+  docPath,
+}: DocumentViewProps) => {
+  const frameRef = useRef<HTMLIFrameElement | null>(null)
+  const filesRef = useRef<ProjectFile[]>([])
+  const [html, setHtml] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [target, setTarget] = useState<ComponentTarget | null>(null)
+  const [version, setVersion] = useState(0)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: version renders it again after a component it shows changed
+  useEffect(() => {
+    let cancelled = false
+    const preview = engine.createPreview()
+    const previewPath = engine.getPreviewPath(docPath, docPath)
+    setHtml(null)
+    setError(null)
+    // The document's files, then what the hub says it reads, which goes
+    // last so a committed copy doesn't replace it
+    Promise.all([
+      loadLatexProject(ownerName, projectName, docPath, null, {
+        kinds: engine.kinds,
+      }),
+      engine
+        .loadComponents(ownerName, projectName, previewPath, {}, new Map())
+        .catch(() => ({ files: [], written: [] })),
+      preview.ready,
+    ])
+      .then(async ([projectFiles, found]) => {
+        const files = new Map<string, string | Uint8Array>()
+        const add = (f: ProjectFile) =>
+          files.set(f.path, f.kind === "text" ? f.text ?? "" : f.bytes!)
+        found.files.forEach(add)
+        projectFiles.forEach(add)
+        found.written.forEach(add)
+        filesRef.current = [...found.files, ...projectFiles]
+        preview.setFiles(files)
+        const page = await drawDiagrams(await preview.render(previewPath))
+        if (!cancelled) setHtml(decoratePreview(page, 0))
+      })
+      .catch((e) => {
+        if (!cancelled) setError(e instanceof Error ? e.message : String(e))
+      })
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== frameRef.current?.contentWindow) return
+      if (event.data?.ckPreviewOpen) {
+        const { path, stage } = event.data.ckPreviewOpen
+        setTarget({
+          path: typeof path === "string" ? path : undefined,
+          stage: typeof stage === "string" ? stage : undefined,
+        })
+      } else if (typeof event.data?.ckPreviewLink === "string") {
+        const href = event.data.ckPreviewLink.split(/[?#]/)[0]
+        const dir = docPath.slice(0, docPath.lastIndexOf("/") + 1)
+        if (href) setTarget({ path: resolvePath(dir, href) })
+      }
+    }
+    window.addEventListener("message", onMessage)
+    return () => {
+      cancelled = true
+      window.removeEventListener("message", onMessage)
+      preview.terminate()
+    }
+  }, [engine, ownerName, projectName, docPath, version])
+  return (
+    <Box height="calc(100vh - 200px)" borderRadius="lg" overflow="hidden">
+      {html ? (
+        <iframe
+          ref={frameRef}
+          title="Rendered"
+          srcDoc={html}
+          sandbox="allow-scripts allow-popups"
+          style={{
+            width: "100%",
+            height: "100%",
+            border: 0,
+            background: "white",
+          }}
+        />
+      ) : error ? (
+        <Text color="red.400" fontSize="sm" whiteSpace="pre-wrap">
+          {error}
+        </Text>
+      ) : (
+        <Flex height="100%" align="center" justify="center" gap={2}>
+          <Spinner size="sm" />
+          <Text fontSize="sm">Rendering</Text>
+        </Flex>
+      )}
+      {target && (
+        <ComponentModal
+          isOpen
+          onClose={() => setTarget(null)}
+          ownerName={ownerName}
+          projectName={projectName}
+          target={target}
+          bytes={
+            target.path
+              ? filesRef.current.find((f) => f.path === target.path)?.bytes
+              : undefined
+          }
+          onChanged={() => setVersion((v) => v + 1)}
+        />
+      )}
+    </Box>
+  )
+}

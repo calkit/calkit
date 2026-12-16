@@ -9,6 +9,7 @@ import {
   Code,
   Flex,
   FormControl,
+  FormHelperText,
   FormLabel,
   HStack,
   Heading,
@@ -42,11 +43,12 @@ import { MdEdit } from "react-icons/md"
 import { z } from "zod"
 
 import type {
+  DocumentPost,
   Presentation,
   Document as ProjectDocument,
   Publication,
 } from "../../../../../client"
-import { ProjectsService } from "../../../../../client"
+import { MiscService, ProjectsService } from "../../../../../client"
 import LoadingSpinner from "../../../../../components/Common/LoadingSpinner"
 import NoArtifactFound from "../../../../../components/Common/NoArtifactFound"
 import DocumentEditor from "../../../../../components/Publications/DocumentEditor"
@@ -182,12 +184,30 @@ function NewDocument({
   const [path, setPath] = useState("")
   const [pathEdited, setPathEdited] = useState(false)
   const [description, setDescription] = useState("")
+  // Empty for none, which leaves it a plain document
+  const [kind, setKind] = useState("")
+  const [template, setTemplate] = useState("")
+  // The registry is in the calkit package, so the list comes from the hub
+  const templatesQuery = useQuery({
+    queryKey: ["templates", format],
+    queryFn: () =>
+      MiscService.getTemplates({ kind: format }).then(
+        (response) => response.data,
+      ),
+    enabled: isOpen && (format === "latex" || format === "typst"),
+    staleTime: Number.POSITIVE_INFINITY,
+  })
+  const templates =
+    format === "latex" || format === "typst" ? templatesQuery.data ?? [] : []
+  const selectedTemplate = templates.find((t) => t.name === template)
   const reset = () => {
     setTitle("")
     setFormat("latex")
     setPath("")
     setPathEdited(false)
     setDescription("")
+    setKind("")
+    setTemplate("")
   }
   const close = () => {
     reset()
@@ -203,6 +223,8 @@ function NewDocument({
           title,
           description: description || null,
           myst: format === "myst",
+          kind: (kind || null) as DocumentPost["kind"],
+          template: template || null,
         },
       }).then((response) => response.data),
     onSuccess: (doc) => {
@@ -216,6 +238,7 @@ function NewDocument({
   })
   const changeFormat = (next: Format) => {
     setFormat(next)
+    setTemplate("")
     if (!pathEdited) {
       setPath(getDefaultPath(title, next))
       return
@@ -257,6 +280,26 @@ function NewDocument({
             />
           </FormControl>
           <FormControl mt={4}>
+            <FormLabel>Type</FormLabel>
+            <Select value={kind} onChange={(e) => setKind(e.target.value)}>
+              <option value="">Not set</option>
+              <optgroup label="Publication">
+                {Object.entries(PUBLICATION_KINDS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Presentation">
+                {Object.entries(PRESENTATION_KINDS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </optgroup>
+            </Select>
+          </FormControl>
+          <FormControl mt={4}>
             <FormLabel>Format</FormLabel>
             <Select
               value={format}
@@ -269,6 +312,25 @@ function NewDocument({
               ))}
             </Select>
           </FormControl>
+          {templates.length > 0 && (
+            <FormControl mt={4}>
+              <FormLabel>Template</FormLabel>
+              <Select
+                value={template}
+                onChange={(e) => setTemplate(e.target.value)}
+              >
+                <option value="">None</option>
+                {templates.map((t) => (
+                  <option key={t.name} value={t.name}>
+                    {t.title}
+                  </option>
+                ))}
+              </Select>
+              {selectedTemplate?.description && (
+                <FormHelperText>{selectedTemplate.description}</FormHelperText>
+              )}
+            </FormControl>
+          )}
           <FormControl mt={4} isRequired>
             <FormLabel>Path</FormLabel>
             <Input

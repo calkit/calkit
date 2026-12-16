@@ -7205,6 +7205,12 @@ def test_post_project_document_and_label(
             {"path": "./drafts/main.tex", "title": "R&D", "description": "D"},
             {"path": "talk/talk.qmd", "title": "Talk"},
             {"path": "paper/doc.typ", "title": "Typst"},
+            {
+                "path": "jfm/main.tex",
+                "title": "Flows",
+                "kind": "journal-article",
+                "template": "latex/jfm",
+            },
             {"path": "notes/notes.md", "title": "Notes", "myst": True},
         ]:
             resp = client.post(url, json=body, headers=headers)
@@ -7212,8 +7218,10 @@ def test_post_project_document_and_label(
         assert resp.json()["path"] == "notes/notes.md"
         assert "\\title{R\\&D}" in (repo_dir / "drafts/main.tex").read_text()
         assert (repo_dir / "talk/talk.qmd").read_text().startswith("---\n")
-        # Typst's comes with Calkit's library beside it
+        # Typst's comes with Calkit's library beside it, and a template's with
+        # its files
         assert (repo_dir / "paper/calkit.typ").is_file()
+        assert (repo_dir / "jfm/jfm.cls").is_file()
         assert (
             repo.head.commit.message.strip() == "Add document notes/notes.md"
         )
@@ -7229,6 +7237,10 @@ def test_post_project_document_and_label(
             (
                 {"path": "paper/paper.tex", "title": "T", "myst": True},
                 "--myst",
+            ),
+            (
+                {"path": "x/x.qmd", "title": "T", "template": "latex/jfm"},
+                "No .qmd template",
             ),
         ]:
             resp = client.post(url, json=body, headers=headers)
@@ -7280,6 +7292,11 @@ def test_post_project_document_and_label(
         {"path": "notes/notes.md", "title": "Notes"},
     ]
     assert ck_info["publications"][1] == {
+        "path": "jfm/main.tex",
+        "title": "Flows",
+        "kind": "journal-article",
+    }
+    assert ck_info["publications"][2] == {
         "path": "drafts/main.tex",
         "title": "R&D",
         "kind": "journal-article",

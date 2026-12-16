@@ -1083,13 +1083,15 @@ Arguments:
 
 Options:
 
-| Option              | Type    | Required | Default | Description                                                             |
-| ------------------- | ------- | -------- | ------- | ----------------------------------------------------------------------- |
-| `--title`           | str     | yes      |         | Title of the document.                                                  |
-| `--description`     | str     | no       |         | Description of the document.                                            |
-| `--myst`            | boolean | no       | False   | Start a .md document as MyST (front matter) rather than plain Markdown. |
-| `--no-commit`       | boolean | no       | False   | Do not commit resulting changes to the repo.                            |
-| `--overwrite`, `-f` | boolean | no       | False   | Overwrite the file if it exists.                                        |
+| Option              | Type    | Required | Default | Description                                                                                                                    |
+| ------------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `--title`           | str     | yes      |         | Title of the document.                                                                                                         |
+| `--description`     | str     | no       |         | Description of the document.                                                                                                   |
+| `--myst`            | boolean | no       | False   | Start a .md document as MyST (front matter) rather than plain Markdown.                                                        |
+| `--kind`            | str     | no       |         | What it is, e.g., 'journal-article' or 'phd-thesis', which declares it a publication, or 'slides' or 'poster', a presentation. |
+| `--template`        | str     | no       |         | Template to start from, of the document's format, e.g., 'latex/jfm' or 'typst/ieee'.                                           |
+| `--no-commit`       | boolean | no       | False   | Do not commit resulting changes to the repo.                                                                                   |
+| `--overwrite`, `-f` | boolean | no       | False   | Overwrite the file if it exists.                                                                                               |
 
 <a id="subcommand-new-create-google-slides"></a>
 

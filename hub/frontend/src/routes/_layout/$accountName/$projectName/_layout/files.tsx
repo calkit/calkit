@@ -53,7 +53,9 @@ import SelectedItemInfo, {
 import UploadFile from "../../../../../components/Files/UploadFile"
 import NotebookRunLauncher from "../../../../../components/Notebooks/NotebookRunLauncher"
 import NotebookView from "../../../../../components/Notebooks/NotebookView"
-import DocumentEditor from "../../../../../components/Publications/DocumentEditor"
+import DocumentEditor, {
+  DocumentView,
+} from "../../../../../components/Publications/DocumentEditor"
 import LatexEditor from "../../../../../components/Publications/LatexEditor"
 import { isLoggedIn } from "../../../../../hooks/useAuth"
 import useProject from "../../../../../hooks/useProject"
@@ -482,6 +484,15 @@ function Files() {
   const showTable = isTabular && (view !== "raw" || !hasRaw)
   // Markdown renders, with its source a toggle away too
   const isMarkdown = suffix === "md" || suffix === "qmd"
+  // A Quarto or Typst document renders as the editor's draft does
+  const renderedEngine =
+    selectedItemQuery?.data?.in_repo && !ref
+      ? suffix === "qmd"
+        ? quartoEngine
+        : suffix === "typ"
+          ? typstEngine
+          : null
+      : null
   // And so does a Plotly figure, which is JSON with data and a layout
   const selectedContent = selectedItemQuery?.data?.content
   const isPlotly = useMemo(() => {
@@ -577,7 +588,10 @@ function Files() {
                   </Button>
                 </ButtonGroup>
               ) : null}
-              {hasRaw || isPlotly || (isMarkdown && selectedContent) ? (
+              {hasRaw ||
+              isPlotly ||
+              renderedEngine ||
+              (isMarkdown && selectedContent) ? (
                 <ButtonGroup size="xs" isAttached variant="outline" mb={2}>
                   <Button
                     onClick={() => setView(undefined)}
@@ -636,6 +650,14 @@ function Files() {
                     fillHeight
                   />
                 </Box>
+              ) : renderedEngine && view !== "raw" && selectedPath ? (
+                <DocumentView
+                  key={selectedPath}
+                  engine={renderedEngine}
+                  ownerName={accountName}
+                  projectName={projectName}
+                  docPath={selectedPath}
+                />
               ) : showExecuted ? (
                 notebooksQuery.isPending || !notebook ? (
                   <LoadingSpinner />

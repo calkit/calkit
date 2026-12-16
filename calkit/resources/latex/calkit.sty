@@ -198,13 +198,36 @@
   }
 \cs_new_protected:Npn \cksetfile #1#2
   { \cs_set:cpn { ck@f@ \__calkit_name:n {#1} } {#2} }
-% Written by Calkit into _calkit/values.tex for a value calkit.yaml names,
-% with what it links to, so \ckvalue knows a name takes no key
+% Written by Calkit into _calkit/values.tex for a value shown by name, with
+% what it links to, so a PDF bookmark, which can't look ahead for a key,
+% knows it takes none
 \cs_new_protected:Npn \cksetname #1#2
   { \cs_set:cpn { ck@n@ \__calkit_name:n {#1} } {#2} }
 \cs_new:Npn \ck@if@name #1
   { \cs_if_exist:cTF { ck@n@ \__calkit_name:n {#1} } }
-\cs_new:Npn \ck@namelink #1 { \use:c { ck@n@ \__calkit_name:n {#1} } }
+\cs_new:Npn \ck@namelink #1
+  {
+    \cs_if_exist:cT { ck@n@ \__calkit_name:n {#1} }
+      { \use:c { ck@n@ \__calkit_name:n {#1} } }
+  }
+% Whether a value's first argument is a path, and whether a brace group
+% follows, without skipping the space after
+\cs_new:Npn \ck@ifpath #1
+  {
+    \tl_if_in:nnTF {#1} { / } { \use_i:nn }
+      { \tl_if_in:nnTF {#1} { . } { \use_i:nn } { \use_ii:nn } }
+  }
+\cs_new_protected:Npn \ck@ifbrace #1#2
+  { \peek_charcode:NTF \c_group_begin_token {#1} {#2} }
+% Written by Calkit into _calkit/values.tex for a name given a key: the
+% file it's for, which the value links to
+\cs_new_protected:Npn \cksetpath #1#2
+  { \cs_set:cpn { ck@p@ \__calkit_name:n {#1} } {#2} }
+\cs_new:Npn \ck@resultpath #1
+  {
+    \cs_if_exist:cTF { ck@p@ \__calkit_name:n {#1} }
+      { \use:c { ck@p@ \__calkit_name:n {#1} } } {#1}
+  }
 % The value as it is, for a PDF bookmark, e.g., from a \section with hyperref
 \cs_new:Npn \ck@plain #1#2
   {
@@ -344,16 +367,21 @@
 % which is what Calkit writes \ckvalue as to mark up a diff
 \newcommand\cknum[2][]{\ck@num{#1}{#2}}
 % \ckvalue[format]{name}: a value calkit.yaml names, or
-% \ckvalue[format]{path}{key}: a value from a results file
-\newcommand\ckvalue[2][]{%
-  \ck@if@name{#2}{\ck@namedvalue{#1}{#2}}{\ck@pathvalue{#1}{#2}}}
+% \ckvalue[format]{path or result's name}{key}: a value from a results file.
+% A path, which has a / or ., takes a key, and a name takes one only from
+% a brace group right after it, whatever calkit.yaml declares, so what's
+% written means the same thing before values.tex is up to date.
+\newcommand\ckvalue[2][]{\ck@ifpath{#2}%
+  {\ck@pathvalue{#1}{#2}}%
+  {\ck@ifbrace{\ck@pathvalue{#1}{#2}}{\ck@namedvalue{#1}{#2}}}}
 \newcommand\ck@namedvalue[2]{%
   \ck@if@value{#2}{}%
     {\ck@link{\ck@namelink{#2}}{\ck@value{#1}{#2}{}}}%
     {\ck@missing{#2}}}
 \newcommand\ck@pathvalue[3]{%
   \ck@if@value{#2}{#3}%
-    {\ck@link{results?path=#2\string&key=#3}{\ck@value{#1}{#2}{#3}}}%
+    {\ck@link{results?path=\ck@resultpath{#2}\string&key=#3}%
+      {\ck@value{#1}{#2}{#3}}}%
     {\ck@missing{#3 from #2}}}
 % \ckrefval[format]{citation key}{name}: a value quoted from a reference,
 % which calkit.yaml records with where in the reference it is, and which

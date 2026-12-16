@@ -1884,24 +1884,46 @@ def test_compact_value_markers(tmp_path, monkeypatch):
         "slope": ("fit.json", "a.b"),
     }
     found = extract_values(
-        "<!-- ckvalue slope .2f -->?<!-- /ckvalue -->"
+        "<!-- ckvalue slope format=.2f -->?<!-- /ckvalue -->"
         " <!-- ckvalue r2 -->?<!-- /ckvalue -->"
-        " <!-- ckvalue fit n -->?<!-- /ckvalue -->",
+        " <!-- ckvalue fit n -->?<!-- /ckvalue -->"
+        " <!-- ckvalue r2 other -->?<!-- /ckvalue -->",
         "README.md",
         results=named,
     )
+    # A value's name given a key is its file, as before values had names
     assert [(v.path, v.key, v.format) for v in found] == [
         ("fit.json", "a.b", "{:.2f}"),
         ("fit.json", "r2", None),
         ("fit.json", "n", None),
+        ("fit.json", "other", None),
     ]
-    with pytest.raises(ValueError, match="names both a result and a value"):
+    # Names results gave before they were checked are still results'
+    assert results_by_name(
+        {
+            "results": [
+                {"name": "x", "path": "a.json"},
+                {"name": "x", "path": "a.json", "key": "k"},
+                {"name": "Mean drag", "path": "b.json", "key": "m"},
+            ]
+        }
+    ) == {"x": "a.json", "Mean drag": "b.json"}
+    with pytest.raises(ValueError, match="names both a result"):
         results_by_name(
             {
-                "results": [
-                    {"name": "x", "path": "a.json"},
-                    {"name": "x", "path": "a.json", "key": "k"},
-                ]
+                "results": [{"name": "fit", "path": "a.json"}],
+                "pipeline": {
+                    "stages": {
+                        "s": {
+                            "outputs": [
+                                {
+                                    "path": "b.json",
+                                    "values": [{"name": "fit", "key": "k"}],
+                                }
+                            ]
+                        }
+                    }
+                },
             }
         )
 

@@ -2922,7 +2922,11 @@ def get_shown_values(
     results = results_by_name(ck_info)
     try:
         stat = os.stat(fpath)
-        signature = [stat.st_size, stat.st_mtime_ns, results]
+        # As JSON reads it back, e.g., a named value's file and key as a
+        # list, so it matches what's cached
+        signature = json.loads(
+            json.dumps([stat.st_size, stat.st_mtime_ns, results])
+        )
     except OSError:
         return []
     try:
@@ -3012,14 +3016,17 @@ def results_by_name(ck_info: dict) -> dict[str, str | tuple[str, str]]:
     """
     import calkit.entities
 
+    entities = calkit.entities.get_entities(ck_info)
+    named_values = entities.get("value", {})
     out: dict[str, str | tuple[str, str]] = {}
     for entry in ck_info.get("results") or []:
         if not isinstance(entry, dict):
             continue
         name = entry.get("name")
         path = entry.get("path")
-        # One with a key names a value, added below
-        if not name or not path or entry.get("key"):
+        # One with a key names a value, added below, unless its name
+        # couldn't be one, which is still read as a result's, as before
+        if not name or not path or str(name) in named_values:
             continue
         if name in out and out[name] != path:
             raise ValueError(
@@ -3027,15 +3034,9 @@ def results_by_name(ck_info: dict) -> dict[str, str | tuple[str, str]]:
                 f"'{path}'); names must be unique to refer to one"
             )
         out[name] = Path(str(path)).as_posix()
-    entities = calkit.entities.get_entities(ck_info)
     for name, result in entities.get("result", {}).items():
         out.setdefault(name, result.path)
     for name, value in entities.get("value", {}).items():
-        if name in out:
-            raise ValueError(
-                f"'{name}' names both a result and a value; names must be "
-                "unique to refer to one"
-            )
         out[name] = (value.path, value.key or "")
     return out
 
@@ -3058,8 +3059,8 @@ def _ckvalue_args(
     Positional arguments fill source, key and format in that order, and may
     be given by name instead; a positional after a keyword, a slot filled
     twice, or a name that is not a parameter is an error rather than a
-    silently dropped argument. A declared value's name in ``results`` takes
-    no key, so a second positional argument is its format.
+    silently dropped argument. A declared value's name in ``results`` needs
+    no key, and with one, is read as its file, as a result's name is.
     """
     if args_text.startswith("["):
         option = args_text[1:].split("]", 1)[0]
@@ -3130,11 +3131,8 @@ def _ckvalue_args(
                 line=line,
             )
     named = (results or {}).get(got["source"]) if kind != "path" else None
-    if isinstance(named, tuple):
-        if "key" in got and "format" not in got and n_positional == 2:
-            got["format"] = got.pop("key")
-        if "key" not in got:
-            got["key"] = named[1]
+    if isinstance(named, tuple) and "key" not in got:
+        got["key"] = named[1]
     if "key" not in got:
         raise MarkdownParseError(
             f"'ckvalue {got['source']}' names no key; give one positionally "

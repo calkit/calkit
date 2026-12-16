@@ -7320,9 +7320,12 @@ def post_project_quarto_components(
     except ValueError as e:
         values = []
         problems.append(str(e))
-    components = calkit.quarto.extract_components(
-        text, calkit.entities.get_entities(ck_info)
-    )
+    try:
+        entities = calkit.entities.get_entities(ck_info)
+    except Exception as e:
+        entities = {}
+        problems.append(str(e))
+    components = calkit.quarto.extract_components(text, entities)
     # The nearest Quarto project at or above the document, where Quarto
     # looks for the extension
     quarto_dir = folder = posixpath.dirname(doc_path)
@@ -7656,13 +7659,19 @@ def post_project_myst_components(
         ).items()
     }
     problems = []
+    # Without names, a component given by path is still found
+    try:
+        entities = calkit.entities.get_entities(ck_info)
+    except Exception as e:
+        entities = {}
+        problems.append(str(e))
     try:
         components, roles, included = calkit.myst.extract_document(
             text,
             doc_path,
             read_text=read_text,
             results=results_by_name(ck_info),
-            entities=calkit.entities.get_entities(ck_info),
+            entities=entities,
         )
     except (MarkdownParseError, ValueError) as e:
         components, roles, included = [], [], []

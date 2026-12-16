@@ -2167,10 +2167,18 @@ def add(
                 else:
                     typer.echo(f"Adding {path} to Git")
                     git_queue.append(path)
-        # In chunks, so no command line gets too long, and one at a time
-        # where Git refuses one, so the rest are still staged
-        for start in range(0, len(git_queue), 500):
-            chunk = git_queue[start : start + 500]
+        # In chunks, so no command line gets too long, e.g., Windows' at
+        # 32,767 characters, and one at a time where Git refuses one, so the
+        # rest are still staged
+        chunks: list[list[str]] = []
+        length = 0
+        for queued in git_queue:
+            if not chunks or length + len(queued) > 8000:
+                chunks.append([])
+                length = 0
+            chunks[-1].append(queued)
+            length += len(queued) + 1
+        for chunk in chunks:
             if not git_add(*chunk, quiet=len(chunk) > 1):
                 for queued in chunk if len(chunk) > 1 else []:
                     git_add(queued)

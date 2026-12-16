@@ -49,19 +49,51 @@ def get_entities(ck_info: dict) -> dict[str, dict[str, Entity]]:
     sections and its stages' outputs.
 
     A result with a key names a value, and one without names the file.
-    Two entities of a kind with one name, unless they're the same thing
+    Results and values share names, since a document's ``ckvalue`` looks
+    in both. Two entities with one name, unless they're the same thing
     declared twice, e.g., a figure a stage outputs and the figures section
-    gives a title, is an error, since a reference to it would be ambiguous.
+    gives a title, is an error, since a reference to it would be ambiguous,
+    and so is one thing with two names. A name in ``results`` that
+    couldn't be one, which was allowed before names were checked, is left
+    out rather than stopping the project, and still read as a result's
+    name where it was before.
     """
     out: dict[str, dict[str, Entity]] = {}
 
     def add(entity: Entity) -> None:
         if not NAME_RE.match(entity.name):
+            if entity.declared_in == "results":
+                return
             raise ValueError(
                 f"'{entity.name}' in {entity.declared_in} can't be a name; "
                 "use letters, numbers, - and _, without / or ."
             )
         names = out.setdefault(entity.kind, {})
+        # A value and a result can't share a name either
+        shared = {"value": "result", "result": "value"}.get(entity.kind)
+        other = out.get(shared, {}).get(entity.name) if shared else None
+        if other is not None:
+            raise ValueError(
+                f"'{entity.name}' names both a {other.kind}, in "
+                f"{other.declared_in}, and a {entity.kind}, in "
+                f"{entity.declared_in}; names must be unique to refer to one"
+            )
+        renamed = next(
+            (
+                e
+                for e in names.values()
+                if (e.path, e.key) == (entity.path, entity.key)
+                and e.name != entity.name
+            ),
+            None,
+        )
+        if renamed is not None:
+            what = entity.path + (f" at {entity.key}" if entity.key else "")
+            raise ValueError(
+                f"{what} is named both '{renamed.name}', in "
+                f"{renamed.declared_in}, and '{entity.name}', in "
+                f"{entity.declared_in}; give it one name"
+            )
         existing = names.get(entity.name)
         if existing is not None and (existing.path, existing.key) != (
             entity.path,
@@ -82,10 +114,18 @@ def get_entities(ck_info: dict) -> dict[str, dict[str, Entity]]:
                 description=existing.description or entity.description,
             )
 
-    def norm(path: object, wdir: str | None = None) -> str | None:
+    def norm(path: object, wdir: object = None) -> str | None:
         if not isinstance(path, str) or not path:
             return None
-        return posixpath.normpath(posixpath.join(wdir or "", path))
+        wdir = wdir if isinstance(wdir, str) else ""
+        return posixpath.normpath(posixpath.join(wdir, path))
+
+    results = [r for r in ck_info.get("results") or [] if isinstance(r, dict)]
+    # A name results gives more than once was a result's before names were
+    # checked, e.g., one file with keys given in each entry, so it's left
+    # to be read that way
+    result_names = [str(r.get("name")) for r in results if r.get("name")]
+    legacy = {n for n in result_names if result_names.count(n) > 1}
 
     for section, kind in SECTION_KINDS.items():
         for entry in ck_info.get(section) or []:
@@ -104,8 +144,8 @@ def get_entities(ck_info: dict) -> dict[str, dict[str, Entity]]:
                         entry.get("description"),
                     )
                 )
-    for entry in ck_info.get("results") or []:
-        if not isinstance(entry, dict) or not entry.get("name"):
+    for entry in results:
+        if not entry.get("name") or str(entry["name"]) in legacy:
             continue
         path = norm(entry.get("path"))
         if path is None:
@@ -122,7 +162,8 @@ def get_entities(ck_info: dict) -> dict[str, dict[str, Entity]]:
                 entry.get("description"),
             )
         )
-    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    pipeline = ck_info.get("pipeline")
+    stages = pipeline.get("stages") if isinstance(pipeline, dict) else None
     for stage_name, stage in (
         stages.items() if isinstance(stages, dict) else []
     ):
@@ -136,13 +177,13 @@ def get_entities(ck_info: dict) -> dict[str, dict[str, Entity]]:
             if path is None:
                 continue
             # One naming values is a result, which needn't say so
-            kind = output.get("kind") or (
+            output_kind = output.get("kind") or (
                 "result" if output.get("values") else None
             )
-            if output.get("name") and kind:
+            if output.get("name") and output_kind:
                 add(
                     Entity(
-                        str(kind),
+                        str(output_kind),
                         str(output["name"]),
                         path,
                         None,
@@ -167,11 +208,6 @@ def get_entities(ck_info: dict) -> dict[str, dict[str, Entity]]:
                         )
                     )
     return out
-
-
-def get_value(ck_info: dict, name: str) -> Entity | None:
-    """The value a name declares, if any."""
-    return get_entities(ck_info).get("value", {}).get(name)
 
 
 def get_path(ck_info: dict, kind: str, name: str) -> str | None:

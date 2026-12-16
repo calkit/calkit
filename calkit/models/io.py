@@ -3,7 +3,13 @@
 import os
 from typing import Any, Literal
 
-from pydantic import ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    ConfigDict,
+    Field,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from calkit.models.base import Model
 
@@ -306,7 +312,7 @@ class NamedValue(Model):
 
     name: str = Field(description="Name of the value, e.g., 'fit-slope'.")
     key: str = Field(description="Where it is in the file, e.g., 'fit.slope'.")
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", coerce_numbers_to_str=True)
 
 
 class PathOutput(Model):
@@ -349,6 +355,18 @@ class PathOutput(Model):
     )
     # Do not allow extra keys
     model_config = ConfigDict(extra="forbid")
+
+    @model_serializer(mode="wrap")
+    def drop_unset_names(self, handler: Any) -> Any:
+        """Leave out what names it when unset, which a CLI from before
+        outputs could be named doesn't accept.
+        """
+        data = handler(self)
+        if isinstance(data, dict):
+            for field in ("kind", "name", "values", "title", "description"):
+                if data.get(field) is None:
+                    data.pop(field, None)
+        return data
 
     @model_validator(mode="after")
     def check_ignore_storage(self) -> "PathOutput":

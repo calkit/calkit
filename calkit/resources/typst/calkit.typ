@@ -56,6 +56,19 @@
 // result's path, and a value's path and key, from its sections and its
 // stages' outputs
 #let _list(v) = if type(v) == array { v } else { () }
+// A path with . and .. parts resolved, as Python's posixpath.normpath does
+#let _norm(path) = {
+  let parts = ()
+  for part in path.split("/") {
+    if part == "" or part == "." { continue }
+    if part == ".." and parts.len() > 0 and parts.last() != ".." {
+      let _ = parts.pop()
+    } else {
+      parts.push(part)
+    }
+  }
+  parts.join("/", default: ".")
+}
 #let _names() = {
   let info = yaml("/calkit.yaml")
   let out = (figure: (:), table: (:), result: (:), value: (:))
@@ -68,15 +81,25 @@
   for (section, kind) in (figures: "figure", tables: "table") {
     for e in _list(info.at(section, default: none)) {
       if type(e) == dictionary and e.at("name", default: none) != none {
-        out = add(out, kind, e.name, (path: e.path, key: none))
+        out = add(out, kind, e.name, (path: _norm(e.path), key: none))
       }
     }
   }
-  for e in _list(info.at("results", default: none)) {
-    if type(e) == dictionary and e.at("name", default: none) != none {
-      let key = e.at("key", default: none)
-      out = add(out, if key == none { "result" } else { "value" }, e.name, (path: e.path, key: key))
-    }
+  // A name results gives more than once, or that couldn't be one, is a
+  // result's, as before names were checked
+  let results = _list(info.at("results", default: none)).filter(e => type(e) == dictionary and e.at("name", default: none) != none and "path" in e)
+  let counts = (:)
+  for e in results {
+    let name = str(e.name)
+    counts.insert(name, counts.at(name, default: 0) + 1)
+  }
+  for e in results {
+    let name = str(e.name)
+    let key = e.at("key", default: none)
+    let legacy = counts.at(name) > 1 or name.match(regex("^[A-Za-z0-9][A-Za-z0-9_-]*$")) == none
+    let kind = if key == none or legacy { "result" } else { "value" }
+    if kind == "result" and name in out.result { continue }
+    out = add(out, kind, name, (path: _norm(e.path), key: if kind == "value" { key }))
   }
   let stages = info.at("pipeline", default: none)
   stages = if type(stages) == dictionary { stages.at("stages", default: none) }
@@ -86,7 +109,7 @@
     let outputs = if type(stage) == dictionary { stage.at("outputs", default: none) }
     for o in _list(outputs) {
       if type(o) != dictionary or "path" not in o { continue }
-      let path = prefix + o.path
+      let path = _norm(prefix + o.path)
       // One naming values is a result, which needn't say so
       let values = _list(o.at("values", default: none))
       let kind = o.at("kind", default: if values.len() > 0 { "result" } else { none })

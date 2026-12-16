@@ -52,7 +52,7 @@ def test_get_entities():
     assert calkit.entities.get_path(ck_info, "figure", "fit") == (
         "figures/fit.png"
     )
-    assert calkit.entities.get_value(ck_info, "nope") is None
+    assert calkit.entities.get_path(ck_info, "value", "nope") is None
     assert calkit.entities.get_entities({}) == {}
     # One name for two things of a kind is ambiguous, but not across kinds
     with pytest.raises(ValueError, match="Two figures are named 'fit'"):
@@ -78,3 +78,81 @@ def test_get_entities():
             calkit.entities.get_entities(
                 {"figures": [{"path": "a.png", "name": bad}]}
             )
+    # One thing with two names, or a result and a value sharing one, would
+    # be ambiguous too
+    with pytest.raises(ValueError, match="named both 'fit-plot'"):
+        calkit.entities.get_entities(
+            {
+                "figures": [{"path": "a.png", "name": "fit-plot"}],
+                "pipeline": {
+                    "stages": {
+                        "s": {
+                            "outputs": [
+                                {
+                                    "path": "a.png",
+                                    "kind": "figure",
+                                    "name": "fit",
+                                }
+                            ]
+                        }
+                    }
+                },
+            }
+        )
+    with pytest.raises(ValueError, match="names both a result"):
+        calkit.entities.get_entities(
+            {
+                "results": [{"path": "a.json", "name": "fit"}],
+                "pipeline": {
+                    "stages": {
+                        "s": {
+                            "outputs": [
+                                {
+                                    "path": "b.json",
+                                    "values": [{"name": "fit", "key": "k"}],
+                                }
+                            ]
+                        }
+                    }
+                },
+            }
+        )
+    # Names results gave before they were checked are left out, not errors
+    assert (
+        calkit.entities.get_entities(
+            {
+                "results": [
+                    {"path": "a.json", "name": "summary", "key": "a"},
+                    {"path": "a.json", "name": "summary", "key": "b"},
+                    {"path": "b.json", "name": "Mean drag"},
+                ]
+            }
+        )
+        == {}
+    )
+    # As is calkit.yaml that isn't what its schema says
+    assert (
+        calkit.entities.get_entities({"pipeline": ["x"], "results": "nope"})
+        == {}
+    )
+    assert (
+        calkit.entities.get_entities(
+            {
+                "pipeline": {
+                    "stages": {
+                        "s": {
+                            "wdir": 3,
+                            "outputs": [
+                                {
+                                    "path": "a.png",
+                                    "kind": "figure",
+                                    "name": "a",
+                                }
+                            ],
+                        }
+                    }
+                }
+            }
+        )["figure"]["a"].path
+        == "a.png"
+    )

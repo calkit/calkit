@@ -1005,7 +1005,9 @@ _CK_COMMAND_RE = re.compile(
     r"\\ck(?P<kind>(?P<value>v)alue|figure|table|include)"
     rf"\s*(?:\[(?P<option>(?:[^\]{{}}]|{_BRACED})*)\])?"
     r"\s*\{(?P<first>[^}]*)\}"
-    r"(?(value)(?:\s*\{(?P<second>[^}]*)\})?)"
+    # A value's key, which follows a path past spaces, and a name only
+    # right after it, as calkit.sty reads it
+    r"(?(value)(?:(?P<gap>\s*)\{(?P<second>[^}]*)\})?)"
 )
 # \ckrefval[format]{citation key}{name}, a value quoted from a reference,
 # which reads from the file Calkit writes them all to
@@ -1100,8 +1102,10 @@ def read_ck_usage(
 
     A component referred to by name is found in ``entities``, as
     ``calkit.entities.get_entities`` returns them, or else the ones
-    calkit.yaml declares, read with ``read``. A value named by one
-    argument that nothing declares is returned without a key.
+    calkit.yaml declares, read with ``read``. A value given no key is one
+    calkit.yaml names, returned without a key if nothing does, and a name
+    given a key is a result's, or a value's file, as before values had
+    names.
     """
     import calkit.entities
 
@@ -1128,28 +1132,31 @@ def read_ck_usage(
         kind, option, first = match.group("kind", "option", "first")
         option, second = (option or "").strip(), match.group("second")
         first = first.strip()
+        if match.group("gap") and calkit.entities.NAME_RE.match(first):
+            second = None
         if "#" in first + (second or ""):
             continue
         entity = entities.get(kind, {}).get(first)
-        if entity is not None:
-            component = CkComponent(
-                kind, entity.path, entity.key, option, name=first
-            )
-        elif kind == "value" and second is None:
-            component = CkComponent(kind, first, None, option, name=first)
-        elif kind == "value" and first in entities.get("result", {}):
-            # A result's name and a key, which calkit.sty looks up by both
+        if kind == "value" and second is None:
             component = CkComponent(
                 kind,
-                entities["result"][first].path,
-                (second or "").strip(),
+                entity.path if entity else first,
+                entity.key if entity else None,
                 option,
-                label=first,
+                name=first,
             )
         elif kind == "value":
+            # A name and a key, which calkit.sty looks up by both
+            named = entities.get("result", {}).get(first) or entity
             component = CkComponent(
-                kind, first, (second or "").strip(), option
+                kind,
+                named.path if named else first,
+                second.strip(),
+                option,
+                label=first if named else None,
             )
+        elif entity is not None:
+            component = CkComponent(kind, entity.path, name=first)
         else:
             component = CkComponent(kind, first)
         found.append((match.start(), component))
@@ -1718,6 +1725,8 @@ def plan_ck_components(
     lines = ["%% Written by Calkit from what the documents here include.\n"]
     if link_base:
         lines.append(f"\\cklinkbase{{{link_base}}}\n")
+    # A figure and a table can share a name, but not in values.tex
+    file_names: dict[str, str] = {}
     for c in components:
         if c.kind == "value":
             continue
@@ -1753,6 +1762,12 @@ def plan_ck_components(
             except Exception as e:
                 problems.append(f"{rel}: {e}")
             continue
+        if c.name and file_names.setdefault(c.name, rel) != rel:
+            problems.append(
+                f"'{c.name}' names both {file_names[c.name]} and {rel}; "
+                "give them different names"
+            )
+            continue
         files[rel] = files.get(rel, False) or here
         # Where TeX finds one named without an extension, and nothing for one
         # named in full, so values.tex is the same whether or not the file
@@ -1770,9 +1785,17 @@ def plan_ck_components(
             continue
         written.add((shown, c.key))
         if c.key is None:
+            # So a PDF bookmark, which can't look ahead, takes no key
+            lines.append(f"\\cksetname{{{c.path}}}{{}}\n")
             problems.append(f"calkit.yaml names no value '{c.path}'")
             continue
         rel, problem, here = find(c)
+        if c.name:
+            link = f"results?path={rel}\\string&key={c.key}" if rel else ""
+            lines.append(f"\\cksetname{{{c.name}}}{{{link}}}\n")
+        elif c.label and rel:
+            # What a name given a key links to
+            lines.append(f"\\cksetpath{{{c.label}}}{{{rel}}}\n")
         if rel is None:
             # A reference with no values recorded has no file of them
             problems.append(
@@ -1785,11 +1808,6 @@ def plan_ck_components(
         name = c.label or c.name or c.path
         # A value shown by name is looked up without a key
         tex_key = "" if c.name else c.key
-        if c.name:
-            lines.append(
-                f"\\cksetname{{{c.name}}}"
-                f"{{results?path={rel}\\string&key={c.key}}}\n"
-            )
         if not here:
             start = f"\\cksetvalue{{{name}}}{{{tex_key}}}{{"
             kept_line = next(

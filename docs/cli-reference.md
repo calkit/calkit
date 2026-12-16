@@ -3120,20 +3120,21 @@ Options:
 
 Describe things.
 
-| Command                                                             | Description                                                                                                            |
-| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| [`system`](#subcommand-describe-desc-system)                        | Describe the system.                                                                                                   |
-| [`environment\|env`](#subcommand-describe-desc-environment-env)     | Describe a single environment, including spec and lock file paths.                                                     |
-| [`environments\|envs`](#subcommand-describe-desc-environments-envs) | Describe all environments, including spec and lock file paths.                                                         |
-| [`subprojects`](#subcommand-describe-desc-subprojects)              | Describe subprojects, including nested ones.                                                                           |
-| [`storage`](#subcommand-describe-desc-storage)                      | Describe project's Git and DVC storage.                                                                                |
-| [`schema`](#subcommand-describe-desc-schema)                        | Print the JSON schema for calkit.yaml.                                                                                 |
-| [`connections`](#subcommand-describe-desc-connections)              | Describe components and connections between them.                                                                      |
-| [`figure\|fig`](#subcommand-describe-desc-figure-fig)               | Describe a figure, what made it, and whether it's reproducible.                                                        |
-| [`table\|tbl`](#subcommand-describe-desc-table-tbl)                 | Describe a table, what made it, and whether it's reproducible.                                                         |
-| [`result\|res`](#subcommand-describe-desc-result-res)               | Describe a result, what made it, and whether it's reproducible.                                                        |
-| [`value\|val`](#subcommand-describe-desc-value-val)                 | Describe a value calkit.yaml names: what it is now, where it's read from, what made it, and whether it's reproducible. |
-| [`file`](#subcommand-describe-desc-file)                            | Describe a file, what made it, and whether it's reproducible.                                                          |
+| Command                                                             | Description                                                                                                                           |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| [`system`](#subcommand-describe-desc-system)                        | Describe the system.                                                                                                                  |
+| [`environment\|env`](#subcommand-describe-desc-environment-env)     | Describe a single environment, including spec and lock file paths.                                                                    |
+| [`environments\|envs`](#subcommand-describe-desc-environments-envs) | Describe all environments, including spec and lock file paths.                                                                        |
+| [`subprojects`](#subcommand-describe-desc-subprojects)              | Describe subprojects, including nested ones.                                                                                          |
+| [`storage`](#subcommand-describe-desc-storage)                      | Describe project's Git and DVC storage.                                                                                               |
+| [`schema`](#subcommand-describe-desc-schema)                        | Print the JSON schema for calkit.yaml.                                                                                                |
+| [`connections`](#subcommand-describe-desc-connections)              | Describe components and connections between them.                                                                                     |
+| [`project\|proj`](#subcommand-describe-desc-project-proj)           | Give an overview of the project: what it is, and how many of each kind of thing it has, e.g., figures, values, documents, and stages. |
+| [`figure\|fig`](#subcommand-describe-desc-figure-fig)               | Describe a figure, what made it, and whether it's reproducible.                                                                       |
+| [`table\|tbl`](#subcommand-describe-desc-table-tbl)                 | Describe a table, what made it, and whether it's reproducible.                                                                        |
+| [`result\|res`](#subcommand-describe-desc-result-res)               | Describe a result, what made it, and whether it's reproducible.                                                                       |
+| [`value\|val`](#subcommand-describe-desc-value-val)                 | Describe a value calkit.yaml names: what it is now, where it's read from, what made it, and whether it's reproducible.                |
+| [`file`](#subcommand-describe-desc-file)                            | Describe a file, what made it, and whether it's reproducible.                                                                         |
 
 <a id="subcommand-describe-desc-system"></a>
 
@@ -3264,6 +3265,26 @@ Usage:
 
 ```text
 calkit describe|desc connections [OPTIONS]
+```
+
+Options:
+
+| Option   | Type    | Required | Default | Description    |
+| -------- | ------- | -------- | ------- | -------------- |
+| `--json` | boolean | no       | False   | Print as JSON. |
+
+<a id="subcommand-describe-desc-project-proj"></a>
+
+#### `calkit describe|desc project|proj`
+
+Give an overview of the project: what it is, and how many of each kind of thing it has, e.g., figures, values, documents, and stages.
+
+Each kind is listed with 'calkit list <kind>'. Whether the pipeline is up to date is 'calkit status'.
+
+Usage:
+
+```text
+calkit describe|desc project|proj [OPTIONS]
 ```
 
 Options:

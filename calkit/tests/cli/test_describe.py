@@ -471,3 +471,41 @@ def test_describe_value(tmp_dir):
     result = runner.invoke(app, ["desc", "value", "nope"])
     assert result.exit_code != 0
     assert "No value named nope (named values: slope)" in result.output
+
+
+def test_describe_project(tmp_dir):
+    os.makedirs("figures")
+    with open("figures/a.png", "wb") as f:
+        f.write(b"png")
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "name": "p",
+                "title": "A project",
+                "figures": [{"path": "figures/a.png", "name": "a"}],
+                "results": [{"path": "r.json", "key": "k", "name": "k"}],
+                "publications": [{"path": "paper.pdf"}],
+                "presentations": [{"path": "talk.pdf"}],
+                "pipeline": {
+                    "stages": {"s": {"kind": "command", "command": "true"}}
+                },
+            },
+            f,
+        )
+    runner = CliRunner()
+    result = runner.invoke(app, ["desc", "proj", "--json"])
+    assert result.exit_code == 0, result.output
+    desc = json.loads(result.output)
+    assert (desc["name"], desc["title"]) == ("p", "A project")
+    assert desc["figures"] == {"count": 1, "named": 1}
+    assert desc["values"] == 1
+    assert desc["documents"] == {
+        "publications": 1,
+        "presentations": 1,
+        "documents": 0,
+    }
+    assert desc["stages"] == 1
+    result = runner.invoke(app, ["describe", "project"])
+    assert "p: A project" in result.output
+    assert "Figures:" in result.output and "1, 1 named" in result.output
+    assert "2 (1 publication, 1 presentation)" in result.output

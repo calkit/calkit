@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import pathlib
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 
@@ -400,6 +400,131 @@ def describe_connections(
             typer.echo(
                 typer.style(f"{describe(node)}: missing origin", fg="red")
             )
+
+
+@describe_app.command(name="project|proj")
+def describe_project(
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print as JSON.")
+    ] = False,
+) -> None:
+    """Give an overview of the project: what it is, and how many of each
+    kind of thing it has, e.g., figures, values, documents, and stages.
+
+    Each kind is listed with 'calkit list <kind>'. Whether the pipeline is
+    up to date is 'calkit status'.
+    """
+    import calkit.entities
+    import calkit.pipeline
+    import calkit.results
+    import calkit.tables
+    from calkit.questions import check_questions
+
+    if not os.path.isfile("calkit.yaml"):
+        raise_error("No calkit.yaml here")
+    ck_info = calkit.load_calkit_info()
+    try:
+        entities = calkit.entities.get_entities(ck_info)
+    except ValueError as e:
+        warn(str(e), err=as_json)
+        entities = {}
+
+    def count_named(entries: list[dict]) -> dict:
+        return {
+            "count": len(entries),
+            "named": sum(1 for e in entries if e.get("name")),
+        }
+
+    def declared(section: str) -> list:
+        return [o for o in ck_info.get(section) or [] if o]
+
+    figures = calkit.pipeline.list_artifacts("figures", ck_info=ck_info)
+    results = calkit.pipeline.list_artifacts(
+        "results",
+        ck_info=ck_info,
+        pending_extensions=calkit.results.EXTENSIONS,
+    )
+    datasets = calkit.pipeline.list_artifacts("datasets", ck_info=ck_info)
+    tables = calkit.tables.list_tables(ck_info=ck_info)
+    questions = check_questions(
+        ck_info=ck_info,
+        check_pipeline=False,
+        check_history=False,
+        check_changes=False,
+    ).questions
+    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    desc: dict[str, Any] = {
+        "name": ck_info.get("name") or os.path.basename(os.getcwd()),
+        "title": ck_info.get("title"),
+        "description": ck_info.get("description"),
+        "figures": count_named(figures),
+        "tables": count_named(tables),
+        "results": count_named(results),
+        "values": len(entities.get("value", {})),
+        "datasets": count_named(datasets),
+        "documents": {
+            "publications": len(declared("publications")),
+            "presentations": len(declared("presentations")),
+            "documents": len(declared("documents")),
+        },
+        "notebooks": len(declared("notebooks")),
+        "stages": len(stages),
+        "environments": len(ck_info.get("environments") or {}),
+        "questions": {
+            "count": len(questions),
+            "answered": sum(1 for q in questions if q.answered),
+        },
+        "references": len(declared("references")),
+        "subprojects": len(declared("subprojects")),
+    }
+    if as_json:
+        echo_json(desc)
+        return
+
+    def plural(n: int, noun: str) -> str:
+        return f"{n} {noun}" + ("s" if n != 1 else "")
+
+    def with_named(counts: dict) -> str:
+        named = f", {counts['named']} named" if counts["named"] else ""
+        return f"{counts['count']}{named}"
+
+    title = f": {desc['title']}" if desc["title"] else ""
+    typer.echo(f"{desc['name']}{title}")
+    if desc["description"]:
+        typer.echo(desc["description"])
+    typer.echo("")
+    docs = desc["documents"]
+    rows = {
+        "Figures": with_named(desc["figures"]),
+        "Tables": with_named(desc["tables"]),
+        "Results": with_named(desc["results"]),
+        "Named values": desc["values"],
+        "Datasets": with_named(desc["datasets"]),
+        "Documents": f"{sum(docs.values())} ("
+        + ", ".join(
+            plural(n, kind.removesuffix("s")) for kind, n in docs.items() if n
+        )
+        + ")"
+        if sum(docs.values())
+        else 0,
+        "Notebooks": desc["notebooks"],
+        "Pipeline stages": desc["stages"],
+        "Environments": desc["environments"],
+        "Questions": f"{desc['questions']['count']}, "
+        f"{desc['questions']['answered']} answered"
+        if desc["questions"]["count"]
+        else 0,
+        "References": desc["references"],
+        "Subprojects": desc["subprojects"],
+    }
+    width = max(len(label) for label in rows)
+    for label, val in rows.items():
+        typer.echo(f"{label + ':':<{width + 1}} {val}")
+    typer.echo("")
+    typer.echo(
+        "List each with 'calkit list <kind>', e.g., 'calkit list figures'; "
+        "see what's out of date with 'calkit status'"
+    )
 
 
 def _describe_entity(kind: str, ref: str, as_json: bool) -> None:

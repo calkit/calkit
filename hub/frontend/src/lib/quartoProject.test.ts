@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest"
 
 import type { Publication } from "../client"
-import { getQuartoSourcePath, quartoEngine } from "./quartoProject"
+import {
+  getQuartoSetupChange,
+  getQuartoSourcePath,
+  quartoEngine,
+} from "./quartoProject"
 
 const entry = (text: string) => ({
   author: "A",
@@ -75,5 +79,32 @@ describe("Quarto engine", () => {
       ["value", "results/m.json", "rmse"],
       ["table", "data/cal.csv", undefined],
     ])
+  })
+
+  it("lists Calkit's filter in front matter before a block component", () => {
+    const apply = (text: string, others = new Map<string, string>()) => {
+      const change = getQuartoSetupChange(text, others)
+      return change
+        ? text.slice(0, change.from) + change.insert + text.slice(change.from)
+        : text
+    }
+    expect(apply("---\ntitle: T\n---\n\nText.\n")).toBe(
+      "---\nfilters:\n  - at: pre-ast\n    path: calkit\ntitle: T\n---\n\nText.\n",
+    )
+    expect(apply("---\nfilters:\n  - other.lua\n---\n")).toBe(
+      "---\nfilters:\n  - at: pre-ast\n    path: calkit\n  - other.lua\n---\n",
+    )
+    expect(apply("Text.\n")).toBe(
+      "---\nfilters:\n  - at: pre-ast\n    path: calkit\n---\n\nText.\n",
+    )
+    // Not when it's listed already, here or for the project
+    const listed = "---\nfilters:\n  - at: pre-ast\n    path: calkit\n---\n"
+    expect(getQuartoSetupChange(listed, new Map())).toBeNull()
+    expect(
+      getQuartoSetupChange(
+        "Text.\n",
+        new Map([["paper/_quarto.yml", "filters:\n  - path: calkit\n"]]),
+      ),
+    ).toBeNull()
   })
 })

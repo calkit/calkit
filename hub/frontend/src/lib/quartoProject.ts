@@ -110,6 +110,32 @@ export function findQuartoComponents(text: string): ComponentRef[] {
   return out
 }
 
+// Calkit's filter as front matter lists it, as `FILTER_CONFIG` in
+// calkit/quarto.py has it, to run before Quarto numbers figures
+const FILTER_ITEM = "  - at: pre-ast\n    path: calkit\n"
+
+// Adding Calkit's filter to the front matter, unless it or a Quarto
+// project or metadata file lists it already
+export function getQuartoSetupChange(
+  text: string,
+  others: Map<string, string>,
+): { from: number; insert: string } | null {
+  const lists = (yaml: string) => /^\s*(-\s*)?path:\s*calkit\s*$/m.test(yaml)
+  for (const [path, other] of others) {
+    if (/(^|\/)(_quarto|_metadata)\.ya?ml$/.test(path) && lists(other)) {
+      return null
+    }
+  }
+  const fm = /^---\n([\s\S]*?\n)?---\s*(\n|$)/.exec(text)
+  if (!fm) return { from: 0, insert: `---\nfilters:\n${FILTER_ITEM}---\n\n` }
+  const body = fm[1] ?? ""
+  if (lists(body)) return null
+  const filters = /^filters:[ \t]*\n/m.exec(body)
+  return filters
+    ? { from: 4 + filters.index + filters[0].length, insert: FILTER_ITEM }
+    : { from: 4, insert: `filters:\n${FILTER_ITEM}` }
+}
+
 // A shortcode argument, quoted if it has to be
 const arg = (s: string) => (/^[^\s"'=]+$/.test(s) ? s : JSON.stringify(s))
 
@@ -225,6 +251,7 @@ export const quartoEngine: DocumentEngine = {
   },
   syntax: {
     find: findQuartoComponents,
+    getSetupChange: getQuartoSetupChange,
     figure: (path, label, caption) =>
       `::: {#${label} .ckfigure src=${JSON.stringify(path)}}\n${caption}\n:::`,
     table: (path, label, caption) =>

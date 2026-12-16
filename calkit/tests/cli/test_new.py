@@ -3290,6 +3290,32 @@ def test_new_comment(tmp_dir):
         assert f.read().startswith(
             f'# Note\n\n<!-- COMMENT id={added["id"]} highlight={{text: "Some"}}\n'
         )
+    # In Typst, as line comments, below its setup
+    with open("paper.typ", "w") as f:
+        f.write('#import "calkit.typ": *\n= Intro\nSome *bold* text.\n')
+    added = json.loads(
+        ck(
+            "new",
+            "comment",
+            "paper.typ",
+            "-l",
+            "1",
+            "-m",
+            "Hm.",
+            "--author",
+            "B",
+            "--json",
+        )
+    )
+    # Where it is with the thread above it
+    assert added["anchor"] == {"line": 5, "end_line": 5, "text": "Intro"}
+    with open("paper.typ") as f:
+        assert f.read().split("\n")[1:5] == [
+            f"// COMMENT id={added['id']}",
+            "//   B (" + added["messages"][0]["date"] + "):",
+            "//     Hm.",
+            "= Intro",
+        ]
     # Front matter is left whole, with threads only below it
     with open("fm.md", "w") as f:
         f.write("---\ntitle: T\n---\n\nText.\n")

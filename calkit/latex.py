@@ -2125,6 +2125,15 @@ _FLOAT_RE = re.compile(
 )
 # Markdown, where review comments can be kept too, in HTML comments
 _MARKDOWN_EXTS = (".md", ".markdown")
+# A Typst file included on its own line, e.g., #include "intro.typ"
+_TYPST_INCLUDE_RE = re.compile(r'^\s*#include\s+"([^"\n]+)"\s*$')
+# What starts a Typst paragraph, as the hub's editor finds them: structure,
+# or a call, unless it's one that goes inside a paragraph
+_TYPST_BLOCK_START_RE = re.compile(
+    r"^\s*(=+\s|[-+]\s|\d+\.\s|#(?!(ckvalue|ckrefval|cite|ref|emph|strong|"
+    r"link|text|footnote|underline|smallcaps|sub|super|highlight|raw|box|h|"
+    r"sym|math)\b))"
+)
 _MD_COMMENT_RE = re.compile(r"^[ ]{0,3}<!--")
 _MD_FENCE_RE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})")
 # What a thread goes above: also MyST's directives, fenced with colons
@@ -2275,6 +2284,7 @@ class Block:
     # it in the rendered document
     floating: bool = False
     markdown: bool = False
+    typst: bool = False
     # The document's macros without arguments, by name, which render as
     # their text
     macros: dict[str, str] = field(default_factory=dict)
@@ -2296,6 +2306,8 @@ class Block:
         src = "\n".join(ln.text for ln in self.lines)
         if self.markdown:
             return demarkdown(src)
+        if self.typst:
+            return detypst(src)
         return detex(expand_macros(src, self.macros))
 
     @property
@@ -2329,7 +2341,7 @@ class Block:
         """The display math environment this block is, if any, e.g.,
         ``equation*``, or ``[`` for ``\\[``."""
         m = _DISPLAY_RE.match(self.lines[0].text)
-        if m is None or self.markdown:
+        if m is None or self.markdown or self.typst:
             return None
         if m.group(1):
             return m.group(1) + m.group(2)
@@ -2400,16 +2412,22 @@ def is_markdown(path: str) -> bool:
     return path.lower().endswith(_MARKDOWN_EXTS)
 
 
+def is_typst(path: str) -> bool:
+    return path.lower().endswith(".typ")
+
+
 def flatten(
     main_path: str, read: Callable[[str], str | None] = read_file
 ) -> list[SourceLine]:
     """Inline \\input and friends, keeping each line's file and number.
 
     Files are read with ``read``, e.g., to read them at a Git revision.
-    Markdown inputs nothing.
+    Markdown inputs nothing, and Typst a file on its own line with
+    ``#include``, from the including file's folder.
     """
     main = Path(main_path)
     markdown = is_markdown(main_path)
+    typst = is_typst(main_path)
     out: list[SourceLine] = []
     seen: set[str] = set()
 
@@ -2421,6 +2439,13 @@ def flatten(
             return
         seen.add(key)
         for i, line in enumerate(text.split("\n"), 1):
+            if typst:
+                m = _TYPST_INCLUDE_RE.match(line)
+                if m is None or m.group(1).startswith("/"):
+                    out.append(SourceLine(rel, i, line))
+                else:
+                    visit(path.parent / m.group(1), base)
+                continue
             matches = (
                 []
                 if markdown
@@ -3056,6 +3081,51 @@ def markdown_blocks(lines: list[SourceLine]) -> list[Block]:
         cur.append(ln)
     end()
     return [b for b in out if b.text]
+
+
+def typst_blocks(lines: list[SourceLine]) -> list[Block]:
+    """Split Typst into paragraph-sized blocks, as the hub's editor finds
+    them: blank lines and structure, e.g., headings, list items, and
+    function calls, start one, a heading is one of its own, and a comment
+    line before one isn't part of it."""
+    out: list[Block] = []
+    cur: list[SourceLine] = []
+    for ln in lines:
+        stripped = ln.text.strip()
+        if not stripped:
+            if cur:
+                out.append(Block(cur, typst=True))
+            cur = []
+            continue
+        if stripped.startswith("//"):
+            if cur:
+                cur.append(ln)
+            continue
+        if cur and _TYPST_BLOCK_START_RE.match(ln.text):
+            out.append(Block(cur, typst=True))
+            cur = []
+        cur.append(ln)
+        # A heading is one line
+        if re.match(r"\s*=+\s", ln.text):
+            out.append(Block(cur, typst=True))
+            cur = []
+    if cur:
+        out.append(Block(cur, typst=True))
+    return [b for b in out if b.text]
+
+
+def detypst(text: str) -> str:
+    """Typst markup roughly as it reads rendered, to find a paragraph by
+    its text, e.g., a line of the PDF."""
+    text = re.sub(r"(?m)^\s*//.*$", "", text)
+    # Setup renders nothing
+    text = re.sub(r"(?m)^\s*#(import|include|set|show|let)\b.*$", "", text)
+    text = re.sub(r"(?m)^\s*(=+|[-+]|\d+\.)\s+", "", text)
+    # Labels and references, and calls' names and arguments up to content
+    text = re.sub(r"<[\w:.-]+>|@[\w:.-]+", " ", text)
+    text = re.sub(r"#[\w.-]+(\([^()\[\]]*\))?", " ", text)
+    text = re.sub(r"[\[\]*_`$\\]", "", text)
+    return " ".join(text.split())
 
 
 def blocks(lines: list[SourceLine]) -> list[Block]:
@@ -3738,7 +3808,8 @@ class TexComment:
 
     The first entry is the comment itself, the rest are replies. In
     Markdown, the thread is an HTML comment, with the lines LaTeX would
-    have after their ``%``.
+    have after their ``%``, and in Typst, line comments, with them after
+    ``//``.
     """
 
     entries: list[Entry]
@@ -3754,6 +3825,7 @@ class TexComment:
     # Attributes this version doesn't know, kept so they survive a rewrite
     attrs: dict[str, Any] = field(default_factory=dict)
     markdown: bool = False
+    typst: bool = False
 
     @property
     def author(self) -> str:
@@ -3802,10 +3874,9 @@ class TexComment:
         first, indent = (
             ("<!-- COMMENT", "  ")
             if self.markdown
-            else (
-                "% COMMENT",
-                "%   ",
-            )
+            else ("// COMMENT", "//   ")
+            if self.typst
+            else ("% COMMENT", "%   ")
         )
         out = [first]
         # Attributes continue onto their own lines when they don't fit
@@ -3829,7 +3900,7 @@ class TexComment:
 
 def parse_comments(lines: list[str]) -> list[TexComment]:
     """Comment blocks in a file's lines, with their position and extent,
-    in LaTeX or Markdown."""
+    in LaTeX, Markdown, or Typst."""
     out: list[TexComment] = []
     # The fence of the Markdown code being read, if any, where a thread is
     # only shown, e.g., as an example. LaTeX's are found regardless, so a
@@ -3848,7 +3919,12 @@ def parse_comments(lines: list[str]) -> list[TexComment]:
             fence is None
             and re.match(r"<!-- COMMENT( |$)", lines[i]) is not None
         )
-        if not markdown and not re.match(r"% COMMENT( |$)", lines[i]):
+        typst = not markdown and bool(re.match(r"// COMMENT( |$)", lines[i]))
+        if (
+            not markdown
+            and not typst
+            and not re.match(r"% COMMENT( |$)", lines[i])
+        ):
             i += 1
             continue
         start = i
@@ -3866,8 +3942,11 @@ def parse_comments(lines: list[str]) -> list[TexComment]:
             body_lines.append(" " + lines[end].split("-->")[0])
             i = end + 1
         else:
-            while i < len(lines) and re.match(r"%(   |$)", lines[i]):
-                body_lines.append(lines[i][1:])
+            prefix = "//" if typst else "%"
+            while i < len(lines) and re.match(
+                re.escape(prefix) + r"(   |$)", lines[i]
+            ):
+                body_lines.append(lines[i][len(prefix) :])
                 i += 1
         entries: list[Entry] = []
         for body in body_lines:
@@ -3907,6 +3986,7 @@ def parse_comments(lines: list[str]) -> list[TexComment]:
                     issue=str(issue) if issue else None,
                     attrs=attrs,
                     markdown=markdown,
+                    typst=typst,
                 )
             )
     return out
@@ -3934,6 +4014,10 @@ def file_blocks(path: str, lines: list[str]) -> list[Block]:
     """The blocks of one file on its own, without following its inputs."""
     if is_markdown(path):
         return markdown_blocks(
+            [SourceLine(path, i, text) for i, text in enumerate(lines, 1)]
+        )
+    if is_typst(path):
+        return typst_blocks(
             [SourceLine(path, i, text) for i, text in enumerate(lines, 1)]
         )
     return blocks(
@@ -4079,13 +4163,13 @@ def list_comments(
 def comment_documents(ck_info: dict) -> list[str]:
     """The documents the pipeline builds into PDFs, whose threads, with
     those in the files they input, are the project's: each latex stage's,
-    and each markdown stage's with a PDF."""
+    each markdown stage's with a PDF, and each typst stage's."""
     out = []
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
     for stage in stages.values():
         if not isinstance(stage, dict) or not stage.get("target_path"):
             continue
-        if stage.get("kind") == "latex":
+        if stage.get("kind") in ("latex", "typst"):
             target = Path(stage.get("wdir") or "", stage["target_path"])
         elif stage.get("kind") == "markdown" and stage.get("pdf"):
             target = Path(stage["target_path"])
@@ -4173,7 +4257,9 @@ def add_comment(lines: list[str], lineno: int, tc: TexComment) -> None:
         )
         if end is not None and lineno <= end + 1:
             raise ValueError("Front matter can't hold a comment")
-    blks = file_blocks(".md" if tc.markdown else "", lines)
+    blks = file_blocks(
+        ".md" if tc.markdown else ".typ" if tc.typst else "", lines
+    )
     blk = next((b for b in blks if b.lines[-1].lineno >= lineno), None)
     if blk is None:
         raise ValueError(f"No paragraph at or after line {lineno}")

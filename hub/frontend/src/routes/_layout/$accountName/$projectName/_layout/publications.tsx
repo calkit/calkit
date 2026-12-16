@@ -585,10 +585,11 @@ function Publications() {
       </HStack>
     ) : undefined
 
-  // A PDF a latex stage builds keeps its comments in its source
-  const isLatexPub =
-    (selectedPub?.calkit_stage as { kind?: string } | null | undefined)
-      ?.kind === "latex"
+  // A PDF a latex or typst stage builds keeps its comments in its source
+  const isLatexPub = ["latex", "typst"].includes(
+    (selectedPub?.calkit_stage as { kind?: string } | null | undefined)?.kind ??
+      "",
+  )
   const latexComments = useLatexComments(
     accountName,
     projectName,
@@ -674,7 +675,7 @@ function Publications() {
     ...(isLatexPub ? latexThreads.map(latexThreadToHighlight) : []),
     ...pdfComments.map(commentToHighlight),
   ].filter((h): h is AnnotationHighlight => h !== null)
-  // On a PDF built from LaTeX, comments kept here rather than in the source
+  // On a PDF built from source, comments kept here rather than in the source
   // are from before the source kept them, until they're moved into it
   const keptHere = new Set(pdfComments.map((c) => c.id))
   const keptHereThreads = isLatexPub
@@ -898,8 +899,8 @@ function Publications() {
                   <Box bg={secBgColor} borderRadius="lg" p={3}>
                     <Text fontSize="sm" mb={2}>
                       {keptHereThreads === 1
-                        ? "1 comment is kept on the hub rather than in the LaTeX source."
-                        : `${keptHereThreads} comments are kept on the hub rather than in the LaTeX source.`}
+                        ? "1 comment is kept on the hub rather than in the source."
+                        : `${keptHereThreads} comments are kept on the hub rather than in the source.`}
                     </Text>
                     <Button
                       size="sm"

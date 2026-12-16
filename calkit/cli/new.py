@@ -1694,6 +1694,7 @@ def new_comment(
         highlight_occ=occ,
         id=calkit.latex.new_comment_id(),
         markdown=calkit.latex.is_markdown(path),
+        typst=calkit.latex.is_typst(path),
     )
     try:
         calkit.latex.add_comment(lines, line, tc)

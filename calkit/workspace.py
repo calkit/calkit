@@ -696,7 +696,14 @@ def check_connection(workspace: Workspace) -> None:
     raise ConnectionProblem(_authorize_hint(workspace))
 
 
-def remote_system_info(workspace: Workspace) -> dict:
+# Set by 'calkit run' to a directory where each machine's properties are
+# kept for the rest of the run, which its stages inherit
+REMOTE_INFO_CACHE_ENV_VAR = "CALKIT_REMOTE_INFO_CACHE"
+
+
+def remote_system_info(
+    workspace: Workspace, apps: list[str] | None = None
+) -> dict:
     """Read the far end's machine properties.
 
     A ``system`` env's lock describes the machine the results depend on,
@@ -705,32 +712,80 @@ def remote_system_info(workspace: Workspace) -> dict:
     activate any inner environment, so it can report them itself rather
     than needing a second, shell-based way to ask the same questions.
     """
-    try:
-        out = subprocess.check_output(
-            workspace.login_argv("calkit describe system --json")
-        ).decode()
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        raise ValueError(
-            f"Could not read machine properties from '{workspace.host}'. "
-            "Locking them requires Calkit on that machine; install it "
-            "there, or remove 'lock' from the environment."
-        )
-    try:
-        return json.loads(out)
-    except json.JSONDecodeError:
-        pass
-    # A login shell is what makes Calkit findable at all here, and logging
-    # in is also what prints a MOTD or whatever else the profile echoes.
-    # The description is one JSON object, so take it from where it starts.
-    start = out.find("{")
-    if start != -1:
+
+    def describe() -> dict:
+        command = "calkit describe system --json"
+        # Versions of apps beyond the ones always reported, e.g., to lock them
+        extra = [a for a in apps or [] if a not in calkit.ALWAYS_REPORTED_APPS]
+        for app in extra:
+            command += f" --app {shlex.quote(app)}"
         try:
-            return json.loads(out[start:])
-        except json.JSONDecodeError:
-            pass
-    raise ValueError(
-        f"Got an unreadable system description from '{workspace.host}'"
-    )
+            out = subprocess.check_output(
+                workspace.login_argv(command)
+            ).decode()
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            too_old = (
+                ", and a version new enough to report app versions with "
+                "'--app'"
+                if extra
+                else ""
+            )
+            raise ValueError(
+                f"Could not read machine properties from '{workspace.host}' "
+                "with 'calkit describe system'. Checking that machine's "
+                f"requirements or lock needs Calkit installed there{too_old}."
+            )
+        # A login shell is what makes Calkit findable at all here, and logging
+        # in is also what prints a MOTD or whatever else the profile echoes.
+        # The description is one JSON object, so take it from where it starts.
+        info = None
+        for text in [out, out[out.find("{") :] if "{" in out else ""]:
+            try:
+                info = json.loads(text)
+                break
+            except json.JSONDecodeError:
+                pass
+        if not isinstance(info, dict):
+            raise ValueError(
+                f"Got an unreadable system description from '{workspace.host}'"
+            )
+        # Older versions report, e.g., 'Rscript_version', where keys are now
+        # all lowercase, and their own Python as 'python_version', which is
+        # now the one on PATH
+        info = {k.lower(): v for k, v in info.items()}
+        if "python_version" in info and "calkit_python_version" not in info:
+            info["calkit_python_version"] = info.pop("python_version")
+        return info
+
+    # One read per machine per 'calkit run', rather than one per stage
+    cache_dir = os.environ.get(REMOTE_INFO_CACHE_ENV_VAR)
+    if not cache_dir:
+        return describe()
+    key = hashlib.sha1(
+        json.dumps(
+            [
+                workspace.host,
+                workspace.user,
+                workspace.ssh_key,
+                sorted(apps or []),
+            ]
+        ).encode()
+    ).hexdigest()
+    cache_fpath = os.path.join(cache_dir, key + ".json")
+    try:
+        with open(cache_fpath) as f:
+            cached: dict = json.load(f)
+        return cached
+    except (OSError, json.JSONDecodeError):
+        pass
+    info = describe()
+    os.makedirs(cache_dir, exist_ok=True)
+    # Replaced whole, so a stage reading it at the same time never sees half
+    tmp_fpath = f"{cache_fpath}.{os.getpid()}.tmp"
+    with open(tmp_fpath, "w") as f:
+        json.dump(info, f)
+    os.replace(tmp_fpath, cache_fpath)
+    return info
 
 
 class MachineMismatch(ConnectionProblem):
@@ -817,6 +872,7 @@ def check_requirements(
     from here is say precisely what was missing and where.
     """
     from calkit.core import _normalize_requirement
+    from calkit.install import NAME_ALIASES
 
     reqs = [_normalize_requirement(raw) for raw in requirements]
     if not reqs:
@@ -828,7 +884,14 @@ def check_requirements(
         req["kind"] == "app" and req.get("version_spec") for req in reqs
     ):
         if system_info is None:
-            system_info = remote_system_info(workspace)
+            system_info = remote_system_info(
+                workspace,
+                apps=[
+                    NAME_ALIASES.get(r["name"], r["name"])
+                    for r in reqs
+                    if r["kind"] == "app" and r.get("version_spec")
+                ],
+            )
     for req in properties:
         calkit.check_property_requirement(
             req, system_info or {}, described_as=described_as
@@ -844,21 +907,38 @@ def check_requirements(
             # under a profile that runs with 'set -u'.
             cmd = f'test -n "${{{name}:-}}"'
             if _remote_rc(workspace, cmd, verbose=verbose) != 0:
-                raise ValueError(
+                msg = (
                     f"env-var '{name}' is not set on {described_as}. Set it "
                     "in that machine's shell profile, since a stage running "
                     "there reads its environment, not this one's."
                 )
-        elif kind == "app":
-            cmd = f"command -v {shlex.quote(name)}"
+                if req.get("setup_command"):
+                    msg += f" Get a value with '{req['setup_command']}'."
+                raise ValueError(msg)
+        elif kind == "env-var-path":
+            cmd = f'test -e "${{{name}:-}}"'
             if _remote_rc(workspace, cmd, verbose=verbose) != 0:
                 raise ValueError(
-                    f"app '{name}' was not found on {described_as}"
+                    f"env-var-path '{name}' isn't a path that exists on "
+                    f"{described_as}. Set it in that machine's shell "
+                    "profile, since a stage running there reads its "
+                    "environment, not this one's."
                 )
+        elif kind == "app":
+            # Looked for as the binary it provides, e.g., code for vscode
+            binary = NAME_ALIASES.get(name, name)
+            cmd = f"command -v {shlex.quote(binary)}"
+            if _remote_rc(workspace, cmd, verbose=verbose) != 0:
+                msg = f"app '{name}' was not found on {described_as}"
+                if req.get("setup_command"):
+                    msg += (
+                        f". To install it there, run: {req['setup_command']}"
+                    )
+                raise ValueError(msg)
             spec = req.get("version_spec")
             if spec:
                 calkit.check_app_version(
-                    name,
+                    binary,
                     spec,
                     system_info=system_info or {},
                     described_as=described_as,
@@ -878,6 +958,23 @@ def check_requirements(
                 )
                 if setup_command:
                     msg += f". To satisfy it there, run: {setup_command}"
+                raise ValueError(msg)
+        elif kind == "aws-credentials":
+            cmd = "aws sts get-caller-identity --query Account --output text"
+            if req.get("profile"):
+                cmd += f" --profile {shlex.quote(req['profile'])}"
+            if req.get("account_id"):
+                account_id = shlex.quote(str(req["account_id"]))
+                cmd = f'test "$({cmd} 2>/dev/null)" = {account_id}'
+            if _remote_rc(workspace, cmd, verbose=verbose) != 0:
+                msg = (
+                    f"aws-credentials requirement '{name}' is not satisfied "
+                    f"on {described_as}"
+                )
+                if req.get("setup_command"):
+                    msg += (
+                        f". To satisfy it there, run: {req['setup_command']}"
+                    )
                 raise ValueError(msg)
         else:
             raise ValueError(
@@ -926,7 +1023,7 @@ def expand_with_prompts(
     against a host by that name. Answers are stored in ``.env`` so the
     question is only asked once.
     """
-    from calkit.dependencies import prompt_and_store_env_var
+    from calkit.requirements import prompt_and_store_env_var
 
     for name in _referenced_env_vars(value):
         if os.environ.get(name):
@@ -971,6 +1068,43 @@ def _existing_key() -> str | None:
 SSH_CONFIG_PATH = "~/.ssh/config"
 
 
+# Kept open after the first connection, so later ones reuse it rather than
+# asking for a second factor, e.g., Duo, each time. %C is a hash of the
+# connection, which keeps the socket's path short enough for Unix.
+SHARED_CONNECTION_OPTIONS = {
+    "ControlMaster": "auto",
+    "ControlPath": "~/.ssh/cm-%C",
+    "ControlPersist": "8h",
+}
+
+
+def get_ssh_config(host: str) -> dict[str, str]:
+    """What SSH resolves for ``host`` from its own configuration.
+
+    Parameters
+    ----------
+    host : str
+        The host as it would be passed to ``ssh``.
+
+    Returns
+    -------
+    dict[str, str]
+        Each option's first value, keyed by its lowercase name, as
+        ``ssh -G`` prints it, or nothing if SSH can't be asked.
+    """
+    try:
+        out = subprocess.check_output(
+            ["ssh", "-G", host], stderr=subprocess.DEVNULL
+        ).decode()
+    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+        return {}
+    config: dict[str, str] = {}
+    for line in out.splitlines():
+        key, _, value = line.partition(" ")
+        config.setdefault(key.lower(), value.strip())
+    return config
+
+
 def ssh_login_user(host: str) -> str | None:
     """Who SSH would log in to ``host`` as, given its own configuration.
 
@@ -978,16 +1112,26 @@ def ssh_login_user(host: str) -> str | None:
     entry is honored, and that the default we offer is the one the user
     would get by typing ``ssh <host>`` themselves.
     """
-    try:
-        out = subprocess.check_output(
-            ["ssh", "-G", host], stderr=subprocess.DEVNULL
-        ).decode()
-    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
-        return None
-    for line in out.splitlines():
-        if line.startswith("user "):
-            return line.split(None, 1)[1].strip() or None
-    return None
+    return get_ssh_config(host).get("user") or None
+
+
+def shares_connections(host: str) -> bool:
+    """Whether SSH keeps a connection to ``host`` open for others to reuse.
+
+    Parameters
+    ----------
+    host : str
+        The host as it would be passed to ``ssh``.
+
+    Returns
+    -------
+    bool
+        True if ``ControlMaster`` is set for it.
+    """
+    return get_ssh_config(host).get("controlmaster", "false") not in (
+        "false",
+        "no",
+    )
 
 
 def ssh_config_has_host(host: str) -> bool:
@@ -1017,13 +1161,37 @@ def remember_ssh_user(host: str, user: str) -> str:
     person. Appended rather than merged, and only when there is no block
     for this host already, so an existing configuration is never rewritten.
     """
+    return add_ssh_config_host(host, {"User": user})
+
+
+def add_ssh_config_host(host: str, options: dict[str, str]) -> str:
+    """Append a Host block to ``~/.ssh/config``, creating it if needed.
+
+    Never rewrites what's there, so callers only add a block for a host
+    that has none. A new file is made readable only by its owner, as SSH
+    requires.
+
+    Parameters
+    ----------
+    host : str
+        The name the block is for, e.g., an alias like ``cluster``.
+    options : dict[str, str]
+        The block's options, e.g., ``{"User": "me"}``.
+
+    Returns
+    -------
+    str
+        The path of the file written.
+    """
     path = os.path.expanduser(SSH_CONFIG_PATH)
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     exists = os.path.isfile(path)
     with open(path, "a") as f:
         if exists and os.path.getsize(path):
             f.write("\n")
-        f.write(f"# Added by Calkit\nHost {host}\n    User {user}\n")
+        f.write(f"# Added by Calkit\nHost {host}\n")
+        for key, value in options.items():
+            f.write(f"    {key} {value}\n")
     if not exists:
         os.chmod(path, 0o600)
     return path
@@ -1141,6 +1309,127 @@ def ensure_reachable(
     # Confirm it actually took, rather than trusting the copy
     check_connection(workspace)
     return workspace
+
+
+def _shared_connection_hint(workspace: Workspace) -> str:
+    """How to stop a host asking for a second factor every time."""
+    host = workspace.host
+    if shares_connections(host):
+        return (
+            f"If '{host}' asks for a second factor, e.g., Duo, open a "
+            "connection for later ones to share with:"
+            f"\n\n    ssh {workspace.target}"
+        )
+    options = dict(SHARED_CONNECTION_OPTIONS)
+    if ssh_config_has_host(host):
+        where = f"add these to its entry in {SSH_CONFIG_PATH}"
+    else:
+        where = f"add an entry for it to {SSH_CONFIG_PATH}"
+        options = {"HostName": "<address>", "User": "<username>"} | options
+    lines = "\n".join(f"        {k} {v}" for k, v in options.items())
+    return (
+        f"If '{host}' asks for a second factor, e.g., Duo, {where}, so "
+        f"connections share one that's open:\n\n    Host {host}\n{lines}"
+        f"\n\nthen open one with 'ssh {workspace.target}'."
+    )
+
+
+def ensure_ssh_host(
+    workspace: Workspace, interactive: bool, verbose: bool = False
+) -> Workspace:
+    """Get a cluster's login host to answer without a prompt.
+
+    Clusters often ask for a second factor, e.g., Duo, at every login,
+    which no key gets past, so submitting jobs unattended means sharing a
+    connection someone opened, which SSH does with ``ControlMaster``. On a
+    terminal, a host with no ``~/.ssh/config`` entry is offered one, which
+    may share connections, and a shared connection is offered to be
+    opened, before what :func:`ensure_reachable` offers for a key. Nothing
+    is written without asking, and an existing entry is never changed.
+
+    Without a terminal this is only a check, which fails with what to
+    write and run.
+
+    Parameters
+    ----------
+    workspace : Workspace
+        Where the cluster's jobs are submitted from.
+    interactive : bool
+        Whether someone is there to answer prompts.
+    verbose : bool
+        Whether to print the commands run.
+
+    Returns
+    -------
+    Workspace
+        The workspace to use, as for :func:`ensure_reachable`.
+
+    Raises
+    ------
+    ConnectionProblem
+        If the host still can't be reached without a prompt.
+    """
+
+    def ask(question: str, default: str | None) -> str | None:
+        prompt = f"{question} [{default}]" if default else question
+        try:
+            return input(f"{prompt}: ").strip() or default
+        except EOFError:
+            return default
+
+    host = workspace.host
+    try:
+        check_connection(workspace)
+        return workspace
+    except HostKeyChanged:
+        raise
+    except ConnectionProblem as e:
+        if not interactive:
+            if isinstance(e, HostKeyUnknown):
+                raise
+            raise ConnectionProblem(
+                f"{e}\n\n{_shared_connection_hint(workspace)}"
+            ) from e
+    if not ssh_config_has_host(host):
+        print(f"No entry for '{host}' in {SSH_CONFIG_PATH}")
+        if _confirm("Add one?"):
+            options: dict[str, str] = {}
+            hostname = ask(f"Address of '{host}'", host)
+            if hostname:
+                options["HostName"] = hostname
+            user = ask(
+                f"Log in to '{host}' as",
+                workspace.user or ssh_login_user(host),
+            )
+            if user:
+                options["User"] = user
+            if _confirm(
+                "Share one connection, so a second factor, e.g., Duo, "
+                "is asked for once?"
+            ):
+                options |= SHARED_CONNECTION_OPTIONS
+            written = add_ssh_config_host(host, options)
+            print(f"Added Host entry for '{host}' to {written}")
+    if shares_connections(host):
+        print(
+            f"Open a connection to '{host}' for later ones to share with:"
+            f"\n\n    ssh {workspace.target}\n"
+        )
+        if _confirm("Open one now?"):
+            # Without BatchMode, so SSH can ask for a password, a second
+            # factor, or to check the host's fingerprint
+            argv = ["ssh"] + workspace.ssh_options + [workspace.target, "true"]
+            if verbose:
+                print(f"Running: {argv}")
+            subprocess.run(argv)
+            try:
+                check_connection(workspace)
+                return workspace
+            except HostKeyChanged:
+                raise
+            except ConnectionProblem:
+                pass
+    return ensure_reachable(workspace, interactive=True, verbose=verbose)
 
 
 CALKIT_INSTALL_CMD = "curl -LsSf install.calkit.org | sh"
@@ -1768,7 +2057,7 @@ def dvc_remote_url(workspace: Workspace) -> str:
 def _dvc(
     args: list[str], wdir: str | None = None
 ) -> subprocess.CompletedProcess:
-
+    calkit.dvc.ensure_writable_site_cache()
     return subprocess.run(
         ["dvc"] + args,
         cwd=wdir,

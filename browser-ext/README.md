@@ -1,8 +1,8 @@
 # Calkit browser extension
 
-A Chrome extension (Manifest V3) for working with Calkit projects from the
-sites where the work actually happens: GitHub, Overleaf, and journal and
-preprint pages.
+A Chrome and Firefox extension (Manifest V3) for working with Calkit
+projects from the sites where the work actually happens: GitHub, Overleaf,
+and journal and preprint pages.
 
 ## What it does
 
@@ -96,6 +96,22 @@ npm run build
 Then, in Chrome, open `chrome://extensions`, turn on **Developer mode**, click
 **Load unpacked**, and select the `dist` directory.
 
+<!-- TODO: needs human review -->
+
+In Firefox (140 or later), open `about:debugging#/runtime/this-firefox`,
+click **Load Temporary Add-on**, and select `dist/manifest.json`, built with
+`npm run build:firefox`, which lists the worker as a background script too,
+since Firefox doesn't run service workers in extensions. Chrome warns about
+that key, so a plain `npm run build` leaves it out.
+Firefox removes a temporary add-on when it quits.
+`npm run lint:firefox` runs the checks Firefox Add-ons runs on an upload.
+
+`make browser-ext` builds one ZIP for both stores, plus the source archive
+Firefox Add-ons asks for, since the build bundles and minifies the code.
+To rebuild from that archive, run
+`npm ci && npm run build && node scripts/package-manifest.mjs dist/manifest.json`
+in `browser-ext`, which matches the package apart from source maps.
+
 ## Signing in
 
 The extension uses the hub's device authorization flow, the same one
@@ -152,10 +168,20 @@ don't own is the point of it.
 public/manifest.json   Extension manifest
 popup.html             Toolbar popup page, built to dist/popup.html
 options.html           Options page, built to dist/options.html
-src/background/        Service worker: auth, API calls, message routing
-src/content/           One content script per site (github, overleaf,
-                       references)
-src/core/              Hub config, storage, API client, page detection, UI
+src/worker/            Service worker: auth, API calls, message routing
+src/overleaf/          Content script for Overleaf, one module per part of
+                       the page (badge and panel in index.ts, sidebar,
+                       pdf-viewer, origins, citations), plus editor.ts,
+                       which runs in Overleaf's own world to mark problems
+                       in its editor, review/, the page Overleaf's PDF
+                       pane shows for commenting on the PDF, and
+                       script-editor/, the page for editing the script
+                       behind a figure or value beside it
+src/github/            Content script for GitHub (pr, repo-home), and
+                       viewer/, the page for a DVC-tracked artifact or diff
+src/references/        Content script for publisher and preprint pages
+src/core/              Shared by all of them: hub config, storage, API
+                       client, page detection, UI
 src/popup/             Popup script and shared page styles
 src/options/           Options script
 ```

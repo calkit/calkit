@@ -1,7 +1,9 @@
 [build-system]
 requires = [
-  "hatchling>=1.5.0",
-  "jupyterlab>=4.0.0,<5",
+  # 1.32.1 and 1.32.3 gave the build hook interface a second type parameter,
+  # breaking hatch-jupyter-builder (subscripts it with one); 1.32.4 reverted it
+  "hatchling>=1.5.0,<1.33.1",
+  "jupyter-builder>=1.2.3",
   "hatch-nodejs-version>=0.3.2",
   "hatch-vcs>=0.3.0",
 ]
@@ -30,8 +32,12 @@ dependencies = [
   "bibtexparser",
   "checksumdir",
   "docx2pdf",
+  # 1.2.15 reports a folder ignored when only its contents are, e.g., by
+  # 'data/*', so DVC skips the pointers in it that are unignored, e.g., by
+  # '!data/*.dvc'; https://github.com/treeverse/scmrepo/issues/481
+  "dulwich>=1.2.5,<1.2.15",
   "dvc[all]==3.67.1",
-  "fastapi",
+  "filelock",
   "gitpython",
   "keyring",
   "nbconvert",
@@ -39,17 +45,26 @@ dependencies = [
   "pillow",
   "pydantic[email]",
   "pydantic-settings",
+  # Renders figures too detailed for Word's PDF import as images
+  "pypdfium2>=5.13.0",
   # pygtrie 2.6.0 moved _NONE_STEP off the Trie class, but sqltrie (via
   # DVC) still reads Trie._NONE_STEP in longest_prefix, so every DVC index
   # diff raises AttributeError; see treeverse/sqltrie#97
   "pygtrie<2.6.0",
-  "pyjwt",
+  "pyjwt[crypto]",
   "python-dotenv>=1",
   "pywin32; platform_system == 'Windows'",
   "requests",
+  # Releases differ in where they wrap dvc.lock's long lines, so pin one to
+  # keep the file from flipping between machines
+  "ruamel.yaml>=0.19.1,<0.20",
+  # Lets DVC parse dvc.lock with libyaml, several times faster; limited to
+  # where it has wheels, since elsewhere it would need a compiler to install,
+  # and without it DVC just falls back to pure Python
+  "ruamel.yaml.clib>=0.2.15; platform_python_implementation == 'CPython' and python_version < '3.15' and (sys_platform == 'darwin' or (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64' or platform_machine == 'i686')) or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'x86')))",
   "rich",
-  "typer==0.27.2",
-  "uvicorn",
+  "typer==0.29.1",
+  "websockets",
   "tqdm>=4.67.1",
   "psutil>=7.0.0",
   "papermill>=2.6.0",
@@ -59,6 +74,9 @@ dependencies = [
   "toml>=0.10.2",
   "texsoup>=0.3.3",
   "fsspec>=2026.4.0",
+  # Transfers for projects whose DVC storage is on Hugging Face; only for
+  # architectures with wheels, so others can install without Rust
+  "hf-xet>=1.4.0,<2; platform_machine == 'AMD64' or platform_machine == 'ARM64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'",
 ]
 description = "Reproducibility simplified."
 dynamic = ["version"]
@@ -68,12 +86,13 @@ requires-python = ">=3.10"
 
 [project.optional-dependencies]
 data = ["pandas>=2.2.3", "polars>=1.18.0"]
-xet = ["xet>=0.0.1"]  # For fast large file transfers with XeT protocol
 
 [dependency-groups]
 dev = [
   "deptry>=0.22.0",
   "ipykernel",
+  # Builds the JupyterLab extension outside of an isolated build
+  "jupyter-builder>=1.2.3",
   "jsonschema",
   "types-jsonschema",
   "kaleido==0.2.1",
@@ -99,6 +118,9 @@ dev = [
   "ruff",
   "mkdocs-glightbox>=0.5.2",
   "scipy>=1.15.3",
+  "pypandoc-binary>=1.13",
+  "matplotlib>=3.10.8",
+  "simpy>=4.1.1",
 ]
 
 [project.urls]
@@ -154,7 +176,7 @@ version_cmd = "hatch version"
 
 [tool.jupyter-releaser.hooks]
 before-build-npm = [
-  "python -m pip install 'jupyterlab>=4.0.0,<5'",
+  "python -m pip install 'jupyter-builder>=1.2.3'",
   "cd jupyterlab-ext && jlpm",
   "cd jupyterlab-ext && jlpm build:prod",
 ]
@@ -193,6 +215,12 @@ module = [
     "dvc.*",
     "requests",
     "pypdfium2",
+    "hf_xet",
+    "pypdfium2.*",
+    "psutil",
+    "simpy",
+    "pypandoc",
+    "configobj",
 ]
 ignore_missing_imports = true
 
@@ -246,7 +274,12 @@ members = ["hub/backend"]
 # Version is dynamic, derived from the Git tags by hatch-vcs; see the same
 # setting in hub/backend/pyproject.toml for why uv needs to be told that
 [tool.uv]
-cache-keys = [{ git = { commit = true, tags = true } }]
+# Listing any key replaces uv's default of pyproject.toml, without which
+# an uncommitted dependency change is ignored
+cache-keys = [
+  { file = "pyproject.toml" },
+  { git = { commit = true, tags = true } },
+]
 # 'emails' and 'encutils' (via the hub backend and cssutils) ask for chardet
 # with no upper bound, so resolution picks up 7.x. requests asserts chardet
 # < 6 at import and warns on every single command when it doesn't hold, which
@@ -265,6 +298,11 @@ env = [
   # and the config falls back to its YAML file, which is what tests want.
   "PYTHON_KEYRING_BACKEND=keyring.backends.fail.Keyring",
 ]
-# The hub backend's tests need the compose stack and its own environment;
-# they run via test-hub.yml, not from the workspace root
-addopts = "-n auto -p pytest_jupyter.jupyter_server --ignore=hub"
+# The hub backend's tests need the compose stack and its own environment,
+# and the assistant's need Qt; they run via test-hub.yml and
+# test-assistant.yml, not from the workspace root. Examples are projects
+# with their own environments, and their tests aren't Calkit's
+# loadgroup so tests marked with the same xdist_group run on one
+# worker, e.g., the ones that build conda environments, which
+# corrupt each other's half-extracted packages in the shared cache
+addopts = "-n auto --dist loadgroup -p pytest_jupyter.jupyter_server --ignore=hub --ignore=assistant --ignore=examples"

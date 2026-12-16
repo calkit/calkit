@@ -1,12 +1,25 @@
 """Functionality for working with MATLAB."""
 
+import datetime
+import glob
 import hashlib
 import os
+import platform
 import re
+import shutil
 import subprocess
+import sys
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Literal
+
+MPM_DOCS_URL = "https://www.mathworks.com/help/install/ug/mpminstall.html"
+# MathWorks' list of each release's products, as mpm names them
+PRODUCT_LIST_URL = (
+    "https://raw.githubusercontent.com/mathworks-ref-arch/matlab-dockerfile/"
+    "main/mpm-input-files/{release}/mpm-input-{release_lower}.txt"
+)
 
 DOCKERFILE_TEMPLATE = r"""
 # Copyright 2023-2025 The MathWorks, Inc.
@@ -125,6 +138,55 @@ def get_docker_image_name(ck_info: dict, env_name: str) -> str:
         " ".join(sorted(products)).encode("utf-8")
     ).hexdigest()[:8]
     return f"matlab:{version.lower()}-{products_md5}"
+
+
+def get_docker_run_cmd(
+    image_name: str,
+    args: list[str],
+    wdir: str | None = None,
+    matlab_path: list[str] | None = None,
+) -> list[str]:
+    """Return the command that runs MATLAB's command line in its Docker
+    image, with this directory, the project's, mounted at ``/work`` and
+    MATLAB started in ``wdir`` inside it, and project folders, relative to
+    it, on the path.
+    """
+    import calkit.core
+
+    license_server = os.getenv("MATLAB_LICENSE_SERVER")
+    if license_server is None:
+        raise ValueError(
+            "MATLAB_LICENSE_SERVER environment variable must be set"
+        )
+    matlab_wdir = Path("/work", wdir or ".").as_posix()
+    cmd = [
+        "docker",
+        "run",
+        "--platform",
+        "linux/amd64",  # Ensure compatibility with MATLAB
+        # A pipeline stage is nobody's terminal session: asking for a
+        # TTY there puts the user's terminal into raw mode for the
+        # duration, and the container's own line discipline stops
+        # translating newlines, so everything the stage prints
+        # staircases down the screen. DVC sets DVC_STAGE for the
+        # commands it runs, which is how a stage is told apart from
+        # someone running 'calkit xenv' themselves
+        "-it" if calkit.core.is_tty() and not os.getenv("DVC_STAGE") else "-i",
+        "--rm",
+        "-w",
+        matlab_wdir,
+        "-v",
+        f"{os.getcwd()}:/work",
+        "-e",
+        f"MLM_LICENSE_FILE={license_server}",
+    ]
+    if matlab_path:
+        cmd += [
+            "-e",
+            "MATLABPATH="
+            + ":".join(Path("/work", p).as_posix() for p in matlab_path),
+        ]
+    return cmd + [image_name, "-sd", matlab_wdir] + args
 
 
 def _is_valid_project_path(path: str) -> bool:
@@ -420,7 +482,10 @@ def _detect_matlab_io_static(
 
 
 def get_deps_from_matlab(
-    filepath: str, environment: str = "_system"
+    filepath: str,
+    environment: str = "_system",
+    matlab_path: list[str] | None = None,
+    env_add_path: str = "merge",
 ) -> list[str]:
     """Automatically get dependencies from MATLAB.
 
@@ -434,29 +499,65 @@ def get_deps_from_matlab(
         Path to the MATLAB file (.m) to analyze
     environment : str
         Environment name to use for running MATLAB. Default is "_system".
+    matlab_path : list[str] | None
+        The stage's folders on the path, relative to here.
+    env_add_path : str
+        How the stage combines them with its environment's.
 
     Returns
     -------
     list[str]
         List of dependency file paths in POSIX format.
     """
-    # Build command as a list to avoid shell injection
-    cmd_list = []
+    import calkit
+
+    kind = None
     if environment != "_system":
-        cmd_list.extend(
-            ["calkit", "xenv", "-n", environment, "--no-check", "--"]
-        )
-    cmd_list.append("matlab")
-    cmd_list.append("-batch")
-    # Quote the filepath for MATLAB and escape single quotes
-    quoted = filepath.replace("'", "''")
-    # MATLAB code that adds the current folder to path and
-    # prints required files for the given file. Use disp to ensure
-    # newline-separated output.
-    matlab_code = (
-        "addpath(genpath(pwd)); "
-        f"f = matlab.codetools.requiredFilesAndProducts('{quoted}'); "
-        "for i=1:numel(f); disp(f{i}); end"
+        envs = calkit.load_calkit_info().get("environments") or {}
+        kind = (envs.get(environment) or {}).get("kind")
+        # What a switch picks here, which is what the stage runs in
+        if kind == calkit.environments.SWITCH_KIND:
+            try:
+                picked = calkit.environments.resolve_switch(environment, envs)
+            except ValueError:
+                picked = None
+            picked_env = (
+                calkit.environments.get_env(picked, envs) if picked else None
+            )
+            kind = (picked_env or {}).get("kind")
+    # Octave has no requiredFilesAndProducts
+    if kind == "octave":
+        return _get_deps_from_matlab_static(filepath)
+    # Run as the stage is, in its MATLAB environment with its folders, or
+    # started here, since a startup file or MATLAB's default folder could
+    # otherwise put it elsewhere. Another kind of environment starts it in
+    # the project where that is, e.g., in a container. A list avoids shell
+    # injection.
+    if environment == "_system":
+        cmd_list = ["matlab", "-sd", os.getcwd(), "-batch"]
+    elif kind not in ("matlab", "matlab-docker"):
+        cmd_list = ["calkit", "xenv", "-n", environment, "--no-check", "--"]
+        cmd_list += ["matlab", "-batch"]
+    else:
+        cmd_list = ["calkit", "matlab", "-e", environment]
+        if kind == "matlab-docker":
+            cmd_list.append("--no-env-check")
+        for path in matlab_path or []:
+            cmd_list += ["-p", path]
+        if env_add_path != "merge":
+            cmd_list += ["--env-add-path", env_add_path]
+        cmd_list.append("-c")
+    # It's only found by a relative path if its folder is on MATLAB's path,
+    # so it's made absolute from MATLAB's folder, which in Docker isn't
+    # this one, and what it needs is said relative to it
+    quoted = os.path.relpath(filepath).replace("'", "''")
+    # A MATLAB environment's own folders are what the stage runs with, but
+    # otherwise any of the project's might be added by the code itself
+    matlab_code = "" if kind == "matlab" else "addpath(genpath(pwd)); "
+    matlab_code += (
+        "f = matlab.codetools.requiredFilesAndProducts("
+        f"fullfile(pwd, '{quoted}')); "
+        "for i=1:numel(f); disp(strrep(f{i}, [pwd filesep], '')); end"
     )
     cmd_list.append(matlab_code)
     try:
@@ -478,6 +579,9 @@ def get_deps_from_matlab(
     ]
     rel_paths: list[str] = []
     for p in abs_paths:
+        # MATLAB can print other things first, e.g., a startup warning
+        if not os.path.isfile(p):
+            continue
         try:
             # Convert to a path relative to the current working dir
             rel = os.path.relpath(p)
@@ -488,6 +592,9 @@ def get_deps_from_matlab(
         rel_posix = Path(rel).as_posix()
         if rel_posix not in rel_paths:
             rel_paths.append(rel_posix)
+    # It names the file itself, so with no files, it didn't answer
+    if not rel_paths:
+        return _get_deps_from_matlab_static(filepath)
     # Remove the target file itself from dependencies
     fp_posix = Path(filepath).as_posix()
     return [p for p in rel_paths if p != fp_posix]
@@ -521,7 +628,11 @@ def _get_deps_from_matlab_static(filepath: str) -> list[str]:
 
 
 def detect_matlab_script_io(
-    script_path: str, environment: str = "_system", wdir: str | None = None
+    script_path: str,
+    environment: str = "_system",
+    wdir: str | None = None,
+    matlab_path: list[str] | None = None,
+    env_add_path: str = "merge",
 ) -> dict[str, list[str]]:
     """Detect inputs and outputs for a MATLAB script.
 
@@ -544,7 +655,9 @@ def detect_matlab_script_io(
         Dictionary with 'inputs' and 'outputs' keys containing detected file paths.
     """
     # Get .m file dependencies from MATLAB's requiredFilesAndProducts
-    matlab_deps = get_deps_from_matlab(script_path, environment)
+    matlab_deps = get_deps_from_matlab(
+        script_path, environment, matlab_path, env_add_path
+    )
     # Also use static analysis to detect data file I/O
     # (requiredFilesAndProducts only detects .m files, not data files)
     if not os.path.exists(script_path):
@@ -573,7 +686,11 @@ def detect_matlab_script_io(
 
 
 def detect_matlab_command_io(
-    command: str, environment: str = "_system", wdir: str | None = None
+    command: str,
+    environment: str = "_system",
+    wdir: str | None = None,
+    matlab_path: list[str] | None = None,
+    env_add_path: str = "merge",
 ) -> dict[str, list[str]]:
     """Detect inputs and outputs for a MATLAB command.
 
@@ -607,7 +724,9 @@ def detect_matlab_command_io(
         ) as f:
             f.write(command)
             temp_path = f.name
-        matlab_deps = get_deps_from_matlab(temp_path, environment)
+        matlab_deps = get_deps_from_matlab(
+            temp_path, environment, matlab_path, env_add_path
+        )
         # Normalize dependency paths and remove the temporary file entry
         root_dir = os.path.realpath(wdir)
         temp_real = os.path.realpath(temp_path)
@@ -652,3 +771,614 @@ def detect_matlab_command_io(
             except FileNotFoundError:
                 # File may have already been removed; ignore in cleanup
                 pass
+
+
+def get_store_dir() -> str:
+    """Return the directory MATLAB releases and ``mpm`` are kept in."""
+    import calkit
+
+    home = os.path.abspath(calkit.get_user_home())
+    return os.path.join(home, ".calkit", "matlab")
+
+
+def normalize_release(release: str) -> str:
+    """Write a MATLAB release as MathWorks does, e.g., ``R2025b``."""
+    release = str(release).strip()
+    if not re.fullmatch(r"[Rr]\d{4}[ABab]", release):
+        raise ValueError(
+            f"'{release}' isn't a MATLAB release, which looks like 'R2025b'"
+        )
+    return "R" + release[1:5] + release[5].lower()
+
+
+def parse_release_spec(spec: str | list[str]) -> list[list[tuple[str, str]]]:
+    """Read which MATLAB releases a spec allows, as alternatives, each a
+    list of conditions that all hold, e.g., ``[[(">=", "R2023b"), ("<",
+    "R2026a")]]``.
+
+    A spec is a release, conditions joined by commas, e.g.,
+    ``>=R2023b,<R2026a``, or a list of these, any of which will do.
+    """
+    items = spec if isinstance(spec, list) else [spec]
+    if not items:
+        raise ValueError("A MATLAB release spec can't be an empty list")
+    alternatives = []
+    for item in items:
+        conditions = []
+        for part in str(item).split(","):
+            found = re.fullmatch(r"\s*(>=|<=|==|!=|>|<)?\s*(\S+)\s*", part)
+            try:
+                if found is None:
+                    raise ValueError()
+                release = normalize_release(found[2])
+            except ValueError:
+                raise ValueError(
+                    f"'{item}' isn't a MATLAB release spec, e.g., 'R2025b' "
+                    "or '>=R2023b,<R2026a'"
+                ) from None
+            conditions.append((found[1] or "==", release))
+        alternatives.append(conditions)
+    return alternatives
+
+
+def normalize_release_spec(spec: str | list[str]) -> str | list[str]:
+    """Write a MATLAB release spec with releases as MathWorks writes them,
+    checking it, e.g., ``>=R2023b,<R2026a``.
+    """
+    written = [
+        ",".join(("" if op == "==" else op) + r for op, r in conditions)
+        for conditions in parse_release_spec(spec)
+    ]
+    return written if isinstance(spec, list) else written[0]
+
+
+def format_release_spec(spec: str | list[str]) -> str:
+    """Write a MATLAB release spec for a message, e.g., ``R2024b or
+    >=R2025b``.
+    """
+    written = normalize_release_spec(spec)
+    return " or ".join(written) if isinstance(written, list) else written
+
+
+def release_matches(release: str, spec: str | list[str]) -> bool:
+    """Whether a MATLAB release is one a spec allows."""
+    import operator
+
+    ops = {
+        ">=": operator.ge,
+        "<=": operator.le,
+        "==": operator.eq,
+        "!=": operator.ne,
+        ">": operator.gt,
+        "<": operator.lt,
+    }
+    # Written as MathWorks does, releases sort as text
+    release = normalize_release(release)
+    return any(
+        all(ops[op](release, other) for op, other in conditions)
+        for conditions in parse_release_spec(spec)
+    )
+
+
+def get_exact_release(spec: str | list[str]) -> str | None:
+    """Return the release a spec allows if it allows only one."""
+    alternatives = parse_release_spec(spec)
+    if len(alternatives) == 1 and len(alternatives[0]) == 1:
+        op, release = alternatives[0][0]
+        if op == "==":
+            return release
+    return None
+
+
+def select_release(
+    spec: str | list[str], releases: Iterable[str]
+) -> str | None:
+    """Return the newest of some MATLAB releases a spec allows, if any."""
+    allowed = [r for r in releases if release_matches(r, spec)]
+    return max(allowed, key=normalize_release) if allowed else None
+
+
+def get_known_releases(today: datetime.date | None = None) -> list[str]:
+    """Return the MATLAB releases ``mpm`` can install, newest first,
+    taking an 'a' release to be out by June and a 'b' by October, since
+    they've shipped as late as May and September.
+    """
+    today = today or datetime.date.today()
+    releases = []
+    for year in range(today.year, 2016, -1):
+        for half, month in (("b", 10), ("a", 6)):
+            if (year, month) <= (today.year, today.month):
+                releases.append(f"R{year}{half}")
+    return [r for r in releases if r >= "R2017b"]
+
+
+def normalize_products(products: list[str] | None) -> list[str]:
+    """Write MATLAB products as ``mpm`` takes them, e.g.,
+    ``Optimization_Toolbox``, sorted and without MATLAB itself.
+    """
+    names = {re.sub(r"[\s_]+", "_", str(p).strip()) for p in products or []}
+    return sorted(n for n in names if n and n.lower() != "matlab")
+
+
+def get_product_names(release: str) -> set[str] | None:
+    """Return the products a release has, as ``mpm`` names them, from
+    MathWorks' list, kept once downloaded, or None if it can't be had,
+    e.g., offline.
+    """
+    import requests
+
+    fpath = os.path.join(get_store_dir(), "products", f"{release}.txt")
+    if not os.path.isfile(fpath):
+        url = PRODUCT_LIST_URL.format(
+            release=release, release_lower=release.lower()
+        )
+        try:
+            resp = requests.get(url, timeout=30)
+            resp.raise_for_status()
+        except requests.RequestException:
+            return None
+        os.makedirs(os.path.dirname(fpath), exist_ok=True)
+        with open(fpath, "w", encoding="utf-8") as f:
+            f.write(resp.text)
+    with open(fpath, encoding="utf-8") as f:
+        names = set(re.findall(r"(?m)^#?product\.(\S+)", f.read()))
+    return names or None
+
+
+def check_products(products: list[str], release: str | None) -> list[str]:
+    """Return products as a release names them, in any case, raising if
+    one isn't a product of it.
+
+    Not checked if the release or its products aren't known, e.g., offline.
+    """
+    import difflib
+
+    names = get_product_names(release) if release and products else None
+    if not names:
+        return products
+    by_lower = {n.lower(): n for n in names}
+    checked = []
+    for product in products:
+        name = by_lower.get(product.lower())
+        if name is None:
+            message = (
+                f"'{product.replace('_', ' ')}' isn't a MATLAB {release} "
+                "product"
+            )
+            close = difflib.get_close_matches(product, names, n=1)
+            if close:
+                message += f"; did you mean '{close[0].replace('_', ' ')}'?"
+            raise ValueError(message)
+        checked.append(name)
+    return sorted(set(checked))
+
+
+def read_version_info(root: str) -> dict[str, str]:
+    """Read a MATLAB installation's version info, without starting it."""
+    try:
+        with open(
+            os.path.join(root, "VersionInfo.xml"), encoding="utf-8"
+        ) as f:
+            text = f.read()
+    except OSError:
+        return {}
+    return {
+        key: found[1].strip()
+        for key in ("version", "release", "description")
+        if (found := re.search(rf"<{key}>([^<]*)</{key}>", text))
+    }
+
+
+def get_release(root: str) -> str | None:
+    """Read which release a MATLAB installation is, without starting it."""
+    release = read_version_info(root).get("release") or ""
+    return release if re.fullmatch(r"R\d{4}[ab]", release) else None
+
+
+def get_version(root: str) -> str | None:
+    """Read a MATLAB installation's version as its ``version`` function
+    gives it, e.g., ``25.2.0.3177638 (R2025b) Update 5``, without starting
+    it.
+    """
+    info = read_version_info(root)
+    if not info.get("version"):
+        return None
+    version = info["version"]
+    if info.get("release"):
+        version += f" ({info['release']})"
+    if info.get("description"):
+        version += f" {info['description']}"
+    return version
+
+
+def get_exe_path(root: str) -> str:
+    """Return the path of a MATLAB installation's executable."""
+    name = "matlab.exe" if sys.platform == "win32" else "matlab"
+    return os.path.join(root, "bin", name)
+
+
+def find_installs() -> dict[str, str]:
+    """Find MATLAB installations, by release.
+
+    The one on the PATH comes first, then the rest, newest first, from the
+    standard places and those Calkit installed, a release in both being the
+    one in a standard place.
+    """
+    roots = []
+    on_path = shutil.which("matlab")
+    if on_path is not None:
+        roots.append(
+            os.path.dirname(os.path.dirname(os.path.realpath(on_path)))
+        )
+    home = os.path.expanduser("~")
+    if sys.platform == "darwin":
+        patterns = [
+            "/Applications/MATLAB_R*.app",
+            os.path.join(home, "Applications", "MATLAB_R*.app"),
+        ]
+    elif sys.platform == "win32":
+        program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
+        patterns = [os.path.join(program_files, "MATLAB", "R*")]
+    else:
+        patterns = [
+            "/usr/local/MATLAB/R*",
+            "/opt/MATLAB/R*",
+            os.path.join(home, "MATLAB", "R*"),
+        ]
+    patterns.append(os.path.join(get_store_dir(), "releases", "R*"))
+    for pattern in patterns:
+        roots += sorted(glob.glob(pattern))
+    found: dict[str, str] = {}
+    for root in roots:
+        release = get_release(root)
+        if release is not None and release not in found:
+            found[release] = root
+    # Newest first, wherever each is, after the one on the PATH
+    releases = sorted(found, reverse=True)
+    on_path_release = get_release(roots[0]) if on_path else None
+    if on_path_release in found:
+        releases.remove(on_path_release)
+        releases.insert(0, on_path_release)
+    return {release: found[release] for release in releases}
+
+
+def find_root(
+    release: str | list[str] | None = None,
+    products: list[str] | None = None,
+) -> str:
+    """Find a MATLAB installation: the newest a release spec allows, else
+    the one on the PATH, else the newest.
+    """
+    installs = find_installs()
+    if release:
+        selected = select_release(release, installs)
+        if selected is not None:
+            return installs[selected]
+        exact = get_exact_release(release)
+        to_install = exact or select_release(release, get_known_releases())
+        if to_install is None:
+            raise ValueError(
+                f"No MATLAB release is {format_release_spec(release)}"
+            )
+        cmd = get_mpm_cmd(to_install, normalize_products(products), None)
+        if exact:
+            message = f"MATLAB {exact} isn't installed; install it"
+        else:
+            message = (
+                f"No MATLAB {format_release_spec(release)} is installed; "
+                "install one"
+            )
+        raise ValueError(f"{message} with '{cmd}' (see {MPM_DOCS_URL})")
+    if not installs:
+        raise ValueError("MATLAB isn't installed")
+    return next(iter(installs.values()))
+
+
+def check_install(
+    release: str | list[str] | None,
+    products: list[str] | None,
+    interactive: bool = False,
+) -> str:
+    """Make sure MATLAB, of a release a spec allows if given, with
+    products, is here, offering to install what's missing with ``mpm`` if
+    ``interactive``, and return its directory.
+
+    Where none the spec allows is here, the newest it allows is offered.
+    """
+    products = normalize_products(products)
+    exact = get_exact_release(release) if release else None
+    if exact:
+        products = check_products(products, exact)
+    try:
+        root: str | None = find_root(release, products)
+        if not exact:
+            products = check_products(products, get_release(str(root)))
+        missing = get_missing_products(str(root), products)
+    except ValueError:
+        if not (interactive and release):
+            raise
+        root, missing = None, products
+    if root is not None and not missing:
+        return root
+    # The release installed, or to install
+    if root is not None:
+        to_install = exact or get_release(str(root)) or "?"
+    else:
+        assert release
+        to_install = exact or select_release(release, get_known_releases())
+        if to_install is None:
+            return find_root(release, products)
+        if not exact:
+            products = missing = check_products(products, to_install)
+    if not (interactive and install_with_mpm(to_install, missing, root)):
+        if root is None:
+            root = find_root(release, products)
+        raise ValueError(
+            f"MATLAB {to_install} at {root} doesn't have "
+            f"{', '.join(p.replace('_', ' ') for p in missing)}; install "
+            f"with '{get_mpm_cmd(to_install, missing, root)}' "
+            f"(see {MPM_DOCS_URL})"
+        )
+    return root if root is not None else find_root(to_install, products)
+
+
+def get_missing_products(root: str, products: list[str]) -> list[str]:
+    """Return the products an installation doesn't have, in any case,
+    since they're only named as it names them when its release's list
+    could be had.
+    """
+    installed = {p.lower() for p in get_installed_products(root)}
+    return [p for p in products if p.lower() not in installed]
+
+
+def get_path_root() -> str | None:
+    """Return the directory of the MATLAB the PATH runs, if any, which for
+    a wrapper script is the folder above the one it's in.
+    """
+    exe = shutil.which("matlab")
+    if exe is None:
+        return None
+    return os.path.dirname(os.path.dirname(os.path.realpath(exe)))
+
+
+def ask_release(exe: str, use_cache: bool = True) -> str | None:
+    """Ask a MATLAB its release, which is slow, for one whose installation
+    can't be read, e.g., one run by a wrapper script.
+
+    The answer is kept for the executable as it is, by its size and
+    modification time, since requirements are checked before every run.
+    Without ``use_cache``, it's asked again, e.g., for a wrapper that now
+    runs another release without having changed.
+    """
+    import json
+
+    cache_fpath = os.path.join(get_store_dir(), "asked-releases.json")
+    exe = os.path.abspath(exe)
+    try:
+        exe_stat = os.stat(exe)
+        key = [exe_stat.st_size, exe_stat.st_mtime_ns]
+    except OSError:
+        key = None
+    try:
+        with open(cache_fpath, encoding="utf-8") as f:
+            cache = json.load(f)
+    except (OSError, ValueError):
+        cache = {}
+    entry = cache.get(exe) if isinstance(cache, dict) else None
+    if use_cache and isinstance(entry, dict) and entry.get("key") == key:
+        return entry.get("release")
+    try:
+        out = subprocess.run(
+            [exe, "-batch", "disp(version('-release'))"],
+            capture_output=True,
+            text=True,
+            timeout=300,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    found = re.search(r"\b(\d{4}[ab])\b", out)
+    release = f"R{found[1]}" if found else None
+    # No answer could be, e.g., no license right now, so it's asked again
+    if release is not None and key is not None:
+        cache = cache if isinstance(cache, dict) else {}
+        cache[exe] = {"key": key, "release": release}
+        os.makedirs(os.path.dirname(cache_fpath), exist_ok=True)
+        with open(cache_fpath, "w", encoding="utf-8") as f:
+            json.dump(cache, f, indent=2)
+    return release
+
+
+def check_path_install(
+    release: str | list[str] | None,
+    products: list[str] | None,
+    interactive: bool = False,
+    use_cache: bool = True,
+) -> str:
+    """Make sure the MATLAB on the PATH, which is what a stage running
+    ``matlab`` itself gets, is of a release a spec allows if given, with
+    products, offering to install missing products into it with ``mpm`` if
+    ``interactive``, and return its directory.
+
+    ``use_cache`` is for the release of one that has to be asked it, as
+    :func:`ask_release` keeps it.
+
+    Unlike a 'matlab' environment, nothing is found off the PATH, nor is
+    the PATH changed.
+    """
+    products = normalize_products(products)
+    root = get_path_root()
+    if root is None:
+        installs = find_installs()
+        selected = (
+            select_release(release, installs)
+            if release
+            else next(iter(installs), None)
+        )
+        where = (
+            f"add {os.path.dirname(get_exe_path(installs[selected]))} to it"
+            if selected
+            else "install it"
+        )
+        raise ValueError(
+            f"MATLAB isn't on the PATH; {where}, or use a 'matlab' "
+            "environment, which finds it anywhere"
+        )
+    found = get_release(root)
+    if found is None and release:
+        found = ask_release(get_exe_path(root), use_cache=use_cache)
+    if release and (found is None or not release_matches(found, release)):
+        raise ValueError(
+            f"MATLAB on the PATH is {found or 'of an unknown release'}, not "
+            f"{format_release_spec(release)}; put one that is first on the "
+            "PATH, or use a 'matlab' environment, which finds it anywhere"
+        )
+    products = check_products(products, found)
+    # One whose products can't be read, e.g., run by a wrapper, is trusted
+    if not os.path.isdir(os.path.join(root, "appdata", "products")):
+        return root
+    missing = get_missing_products(root, products)
+    if missing and not (
+        interactive and found and install_with_mpm(found, missing, root)
+    ):
+        cmd = get_mpm_cmd(found or "<release>", missing, root)
+        raise ValueError(
+            f"MATLAB {found or ''} on the PATH doesn't have "
+            f"{', '.join(p.replace('_', ' ') for p in missing)}; install "
+            f"with '{cmd}' (see {MPM_DOCS_URL})".replace("  ", " ")
+        )
+    return root
+
+
+def get_installed_products(root: str) -> set[str]:
+    """Read which products a MATLAB installation has, as ``mpm`` names
+    them, without starting it.
+    """
+    products_dir = os.path.join(root, "appdata", "products")
+    try:
+        fnames = os.listdir(products_dir)
+    except OSError:
+        return set()
+    names = set()
+    for fname in fnames:
+        found = re.match(r"^(.+?) \d+(\.\d+)* \S+\.xml$", fname)
+        if found:
+            names.add(re.sub(r"\s+", "_", found[1]))
+    return names
+
+
+def get_mpm_args(
+    release: str, products: list[str], root: str | None
+) -> list[str]:
+    """Return ``mpm``'s arguments to install products into an installation,
+    or a release into the store, where Calkit looks, since ``mpm``'s own
+    default can need root and isn't a standard place.
+    """
+    destination = root or os.path.join(get_store_dir(), "releases", release)
+    products = products if root else ["MATLAB"] + products
+    return [
+        "install",
+        f"--release={release}",
+        f"--destination={destination}",
+        "--products",
+    ] + products
+
+
+def get_mpm_cmd(release: str, products: list[str], root: str | None) -> str:
+    """Return the ``mpm`` command that installs a release or products."""
+    args = get_mpm_args(release, products, root)
+    args[2] = '--destination="' + args[2].split("=", 1)[1] + '"'
+    return " ".join(["mpm"] + args)
+
+
+def get_mpm_path() -> str:
+    """Return the path of MathWorks' ``mpm``, downloading it into the store
+    if it isn't there.
+    """
+    import requests
+
+    urls = {
+        ("Linux", "x86_64"): "https://www.mathworks.com/mpm/glnxa64/mpm",
+        ("Darwin", "arm64"): "https://www.mathworks.com/mpm/maca64/mpm",
+        ("Darwin", "x86_64"): "https://www.mathworks.com/mpm/maci64/mpm",
+        ("Windows", "AMD64"): "https://www.mathworks.com/mpm/win64/mpm",
+    }
+    url = urls.get((platform.system(), platform.machine()))
+    if url is None:
+        raise ValueError(
+            "mpm, which installs MATLAB, isn't available for this machine"
+        )
+    name = "mpm.exe" if sys.platform == "win32" else "mpm"
+    fpath = os.path.join(get_store_dir(), "bin", name)
+    if not os.path.isfile(fpath):
+        os.makedirs(os.path.dirname(fpath), exist_ok=True)
+        resp = requests.get(url, timeout=600)
+        resp.raise_for_status()
+        tmp_fpath = f"{fpath}.{os.getpid()}.tmp"
+        with open(tmp_fpath, "wb") as f:
+            f.write(resp.content)
+        os.chmod(tmp_fpath, 0o755)
+        os.replace(tmp_fpath, fpath)
+    return fpath
+
+
+def install_with_mpm(
+    release: str, products: list[str], root: str | None
+) -> bool:
+    """Ask whether to install a MATLAB release, or products into an
+    installation of it, with ``mpm``, and do it, returning whether it
+    worked.
+    """
+    what = (
+        f"{', '.join(p.replace('_', ' ') for p in products)} into MATLAB "
+        f"{release}"
+        if root
+        else f"MATLAB {release}"
+    )
+    print(f"  {get_mpm_cmd(release, products, root)}")
+    try:
+        answer = input(f"Run this to install {what}? [Y/n] ").strip().lower()
+    except EOFError:
+        answer = "n"
+    if answer not in ("", "y", "yes"):
+        print("  Skipped.")
+        return False
+    cmd = [get_mpm_path()] + get_mpm_args(release, products, root)
+    if subprocess.call(cmd) != 0:
+        return False
+    if root is None:
+        print(
+            f"  Activate MATLAB {release} with your license, e.g., by "
+            "starting it once, before running with it."
+        )
+    return True
+
+
+def get_run_cmd(root: str, code: str, wdir: str | None = None) -> list[str]:
+    """Return the command that runs MATLAB code with an installation.
+
+    A licensing launcher from MathWorks' GitHub Actions is used where it's
+    beside MATLAB, since MATLAB itself needs a license there:
+    ``matlab-batch`` with a batch licensing token, else
+    ``run-matlab-command``, through which their run actions license public
+    projects.
+    """
+    bin_dir = os.path.join(root, "bin")
+    on_path = shutil.which("matlab")
+    beside = on_path is not None and os.path.realpath(
+        os.path.dirname(on_path)
+    ) == os.path.realpath(bin_dir)
+    launcher_names = ["matlab-batch"]
+    if not os.environ.get("MLM_LICENSE_TOKEN"):
+        launcher_names.insert(0, "run-matlab-command")
+    for name in launcher_names:
+        launcher = shutil.which(name)
+        if launcher is not None and beside:
+            return [launcher, code]
+    return [
+        get_exe_path(root),
+        "-sd",
+        os.path.abspath(wdir or "."),
+        "-noFigureWindows",
+        "-batch",
+        code,
+    ]

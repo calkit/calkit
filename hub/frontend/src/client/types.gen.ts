@@ -31,9 +31,122 @@ export type AccountPublic = {
 }
 
 /**
+ * ActiveCounts
+ */
+export type ActiveCounts = {
+  /**
+   * Last Day
+   */
+  last_day: number
+  /**
+   * Last 7 Days
+   */
+  last_7_days: number
+  /**
+   * Last 30 Days
+   */
+  last_30_days: number
+}
+
+/**
+ * AgentInfo
+ *
+ * A coding agent running in a workspace, e.g., Claude Code.
+ */
+export type AgentInfo = {
+  /**
+   * Tool
+   */
+  tool: string
+  /**
+   * Pid
+   */
+  pid: number
+  /**
+   * Started
+   */
+  started?: string | null
+  /**
+   * Where
+   */
+  where?: "session" | "tmux" | "terminal"
+  /**
+   * App
+   */
+  app?: string | null
+  /**
+   * Name
+   */
+  name?: string | null
+  /**
+   * Status
+   */
+  status?: string | null
+}
+
+/**
+ * AnalyticsStats
+ */
+export type AnalyticsStats = {
+  /**
+   * Likely human users with any event in Mixpanel, sent by the hub's backend or frontend, so last_30_days is MAU. Only users who accepted analytics are tracked, so this is a lower bound.
+   */
+  active_users: ActiveCounts
+  /**
+   * Active users plus visitors who accepted analytics and, without signing in, sent two or more events on a day, at least one after input. Anonymous page views aren't counted, since their IDs change daily.
+   */
+  active_visitors: ActiveCounts
+  /**
+   * Visitor-days from visitors who didn't accept analytics, i.e., distinct (UTC day, visitor) pairs with a page view in the window that followed input and wasn't from a bot. Not unique people: their IDs reset daily, so one person visiting on three days counts three times.
+   */
+  human_visits: ActiveCounts
+  /**
+   * Human visits as above that included a project page, leaving out projects owned by excluded accounts
+   */
+  human_project_visits: ActiveCounts
+  /**
+   * Distinct projects, not owned by excluded accounts, with human visits as above
+   */
+  projects_viewed: ActiveCounts
+}
+
+/**
+ * ArtifactComponent
+ *
+ * A project figure, value, or table shown in an artifact, e.g., a
+ * Google Slides presentation, as its export recorded it.
+ */
+export type ArtifactComponent = {
+  /**
+   * Kind
+   */
+  kind: "figure" | "value" | "table"
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Key
+   */
+  key?: string | null
+  /**
+   * Format
+   */
+  format?: string | null
+  /**
+   * Slide Id
+   */
+  slide_id?: string | null
+}
+
+/**
  * Body_login-login_access_token
  */
 export type BodyLoginLoginAccessToken = {
+  /**
+   * Analytics Consent
+   */
+  analytics_consent?: boolean | null
   /**
    * Grant Type
    */
@@ -152,6 +265,16 @@ export type BodyProjectsPostProjectFigure = {
    * Created With Ai
    */
   created_with_ai?: string | null
+}
+
+/**
+ * Body_projects-post_project_google_file_figure
+ */
+export type BodyProjectsPostProjectGoogleFileFigure = {
+  /**
+   * File
+   */
+  file: Blob | File
 }
 
 /**
@@ -321,6 +444,176 @@ export type BodyProjectsPutProjectContents = {
 }
 
 /**
+ * Body_users-post_user_google_presentation_figure
+ */
+export type BodyUsersPostUserGooglePresentationFigure = {
+  /**
+   * File
+   */
+  file: Blob | File
+}
+
+/**
+ * BoxAccess
+ *
+ * Access to a project's folder in Box.
+ *
+ * The token is downscoped to the folder and lasts about an hour, so a
+ * client can reuse it for every file in the project until it expires.
+ */
+export type BoxAccess = {
+  /**
+   * Kind
+   */
+  kind?: "box"
+  /**
+   * Operation
+   */
+  operation: "upload" | "download"
+  /**
+   * Folder Id
+   */
+  folder_id: string
+  /**
+   * Access Token
+   */
+  access_token: string
+  /**
+   * Expires At Unixts
+   */
+  expires_at_unixts: number
+  /**
+   * File Id
+   */
+  file_id?: string | null
+  /**
+   * Size
+   */
+  size?: number | null
+}
+
+/**
+ * BoxAuthStart
+ */
+export type BoxAuthStart = {
+  /**
+   * Authorize Url
+   */
+  authorize_url: string
+  /**
+   * Redirect Uri
+   */
+  redirect_uri: string
+}
+
+/**
+ * BoxAuthStartRequest
+ */
+export type BoxAuthStartRequest = {
+  /**
+   * State
+   */
+  state: string
+}
+
+/**
+ * CheckIn
+ *
+ * What a machine reports each time it checks in.
+ */
+export type CheckIn = {
+  /**
+   * Calkit Version
+   */
+  calkit_version?: string | null
+  /**
+   * Mode
+   */
+  mode?: "service" | "foreground" | "cron" | null
+  /**
+   * Connected
+   */
+  connected?: boolean
+  /**
+   * Restart Pending
+   */
+  restart_pending?: boolean
+  /**
+   * Workspaces
+   */
+  workspaces?: Array<WorkspaceInfo>
+  /**
+   * Channel Sessions
+   */
+  channel_sessions?: Array<string>
+  public_key?: PublicKey | null
+  /**
+   * Usage
+   */
+  usage?: {
+    [key: string]: unknown | number
+  }
+}
+
+/**
+ * CheckInResp
+ *
+ * Where and how a machine connects to the relay.
+ */
+export type CheckInResp = {
+  /**
+   * Machine Id
+   */
+  machine_id: string
+  /**
+   * Name
+   */
+  name: string
+  /**
+   * User Id
+   */
+  user_id: string
+  /**
+   * Relay Url
+   */
+  relay_url: string
+  /**
+   * Relay Token
+   */
+  relay_token: string
+  /**
+   * Check In Interval
+   */
+  check_in_interval?: number
+  /**
+   * Grant Public Key
+   */
+  grant_public_key: string
+  /**
+   * Connect
+   */
+  connect?: boolean
+  /**
+   * Restart
+   */
+  restart?: boolean
+  /**
+   * Ended Sessions
+   */
+  ended_sessions?: Array<string>
+}
+
+/**
+ * CliToken
+ */
+export type CliToken = {
+  /**
+   * Token
+   */
+  token: string
+}
+
+/**
  * Collaborator
  */
 export type Collaborator = {
@@ -402,6 +695,14 @@ export type ConnectedAccounts = {
    */
   overleaf: boolean
   /**
+   * Overleaf Token
+   */
+  overleaf_token?: boolean
+  /**
+   * Overleaf Session
+   */
+  overleaf_session?: boolean
+  /**
    * Google
    */
   google: boolean
@@ -409,6 +710,20 @@ export type ConnectedAccounts = {
    * Zotero
    */
   zotero: boolean
+  /**
+   * Huggingface
+   */
+  huggingface?: boolean
+  /**
+   * Box
+   */
+  box?: boolean
+  /**
+   * Account Names
+   */
+  account_names?: {
+    [key: string]: string
+  }
   /**
    * Cli
    */
@@ -492,6 +807,10 @@ export type ContentsItem = {
    * Dir Items
    */
   dir_items?: Array<ContentsItemBase> | null
+  /**
+   * Commit Sha
+   */
+  commit_sha?: string | null
 }
 
 /**
@@ -1148,6 +1467,38 @@ export type CreatorPost = {
 }
 
 /**
+ * CredentialStoragePublic
+ *
+ * Storage reached with the current user's account on a service.
+ */
+export type CredentialStoragePublic = {
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Kind
+   */
+  kind: string
+  /**
+   * Bucket
+   */
+  bucket: string
+  /**
+   * Dedicated
+   */
+  dedicated: boolean
+  /**
+   * Owner
+   */
+  owner: string
+  /**
+   * Projects
+   */
+  projects: Array<string>
+}
+
+/**
  * DVCImport
  *
  * The necessary information to import a DVC object, which can be saved to
@@ -1706,6 +2057,16 @@ export type DvcPipelineStage = {
 }
 
 /**
+ * EmailChangeCode
+ */
+export type EmailChangeCode = {
+  /**
+   * Email
+   */
+  email: string
+}
+
+/**
  * EmailVerificationConfirm
  */
 export type EmailVerificationConfirm = {
@@ -1793,6 +2154,56 @@ export type ExistsResult = {
    * Exists
    */
   exists: boolean
+}
+
+/**
+ * ExportStage
+ */
+export type ExportStage = {
+  /**
+   * Name
+   */
+  name: string
+  /**
+   * Stage
+   */
+  stage: {
+    [key: string]: unknown
+  }
+  /**
+   * Exported By
+   */
+  exported_by?: string | null
+  /**
+   * Saved
+   */
+  saved?: boolean
+}
+
+/**
+ * ExportStagePost
+ */
+export type ExportStagePost = {
+  /**
+   * Source
+   */
+  source: string
+  /**
+   * Output
+   */
+  output: string
+  /**
+   * App
+   */
+  app?: string | null
+  /**
+   * Files
+   */
+  files?: Array<StageFile>
+  /**
+   * Save
+   */
+  save?: boolean
 }
 
 /**
@@ -2187,7 +2598,7 @@ export type FsOpBatchRequest = {
   /**
    * Operation
    */
-  operation: "exists" | "info"
+  operation: "exists" | "info" | "register"
   /**
    * Paths
    */
@@ -2196,6 +2607,16 @@ export type FsOpBatchRequest = {
    * Include
    */
   include?: Array<"exists" | "info" | "content"> | null
+  /**
+   * Xet Hashes
+   */
+  xet_hashes?: {
+    [key: string]: string
+  } | null
+  /**
+   * Bucket
+   */
+  bucket?: string | null
 }
 
 /**
@@ -2292,11 +2713,33 @@ export type FsOpResponse = {
     | ({
         kind: "sftp"
       } & SftpAccess)
+    | ({
+        kind: "hf-xet"
+      } & XetAccess)
+    | ({
+        kind: "box"
+      } & BoxAccess)
     | null
   /**
    * Result
    */
   result?: FsListResult | ExistsResult | InfoResult | OperationResult | null
+}
+
+/**
+ * GitHubActionsRunOptions
+ */
+export type GitHubActionsRunOptions = {
+  /**
+   * Workflow
+   */
+  workflow?: string | null
+  /**
+   * Inputs
+   */
+  inputs?: {
+    [key: string]: string
+  }
 }
 
 /**
@@ -2369,6 +2812,41 @@ export type GitHubReleasePost = {
    * Generate Release Notes
    */
   generate_release_notes?: boolean
+}
+
+/**
+ * GitHubToken
+ */
+export type GitHubToken = {
+  /**
+   * Token
+   */
+  token: string
+  /**
+   * Expires
+   */
+  expires: number
+}
+
+/**
+ * GitHubTokenReq
+ *
+ * What a machine shows to get a token for Git, and the GitHub repo Git
+ * asked about.
+ */
+export type GitHubTokenReq = {
+  /**
+   * Grant
+   */
+  grant: string
+  /**
+   * Owner
+   */
+  owner: string
+  /**
+   * Repo
+   */
+  repo: string
 }
 
 /**
@@ -2566,6 +3044,239 @@ export type GithubPullRequest = {
 }
 
 /**
+ * GoogleComponent
+ *
+ * A project figure, value, or table a presentation shows, found by
+ * its alt text title.
+ */
+export type GoogleComponent = {
+  /**
+   * Kind
+   */
+  kind: "figure" | "value" | "table"
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Key
+   */
+  key?: string | null
+  /**
+   * Format
+   */
+  format?: string | null
+  /**
+   * Slide Id
+   */
+  slide_id: string
+  /**
+   * Element Id
+   */
+  element_id: string
+  /**
+   * Tag
+   */
+  tag: string
+  /**
+   * Text
+   */
+  text?: string | null
+  /**
+   * Rows
+   */
+  rows?: Array<Array<string>> | null
+}
+
+/**
+ * GoogleComponentsPut
+ */
+export type GoogleComponentsPut = {
+  /**
+   * Values
+   */
+  values?: {
+    [key: string]: string
+  }
+  /**
+   * Tables
+   */
+  tables?: {
+    [key: string]: Array<Array<string>>
+  }
+}
+
+/**
+ * GoogleComponentsPutResponse
+ */
+export type GoogleComponentsPutResponse = {
+  /**
+   * Values
+   */
+  values: number
+  /**
+   * Tables
+   */
+  tables: number
+  /**
+   * Modified Time
+   */
+  modified_time: string
+}
+
+/**
+ * GoogleFigurePut
+ */
+export type GoogleFigurePut = {
+  /**
+   * Replaced
+   */
+  replaced: number
+  /**
+   * Added
+   */
+  added: boolean
+  /**
+   * Modified Time
+   */
+  modified_time: string
+}
+
+/**
+ * GoogleFile
+ */
+export type GoogleFile = {
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Title
+   */
+  title: string | null
+  /**
+   * Kind
+   */
+  kind: string
+  /**
+   * Url
+   */
+  url: string
+  /**
+   * Modified Time
+   */
+  modified_time: string
+}
+
+/**
+ * GooglePicker
+ */
+export type GooglePicker = {
+  /**
+   * Access Token
+   */
+  access_token: string
+  /**
+   * Api Key
+   */
+  api_key: string
+  /**
+   * App Id
+   */
+  app_id: string
+}
+
+/**
+ * GooglePresentationPost
+ */
+export type GooglePresentationPost = {
+  /**
+   * Title
+   */
+  title: string
+}
+
+/**
+ * GoogleSlide
+ */
+export type GoogleSlide = {
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Notes
+   */
+  notes: string
+  /**
+   * Notes Id
+   */
+  notes_id: string | null
+  /**
+   * Is Skipped
+   */
+  is_skipped: boolean
+  /**
+   * Bounds
+   */
+  bounds: Array<number> | null
+}
+
+/**
+ * GoogleSlideTagsPost
+ */
+export type GoogleSlideTagsPost = {
+  /**
+   * Tags
+   */
+  tags: {
+    [key: string]: string
+  }
+}
+
+/**
+ * GoogleSlideTagsResponse
+ */
+export type GoogleSlideTagsResponse = {
+  /**
+   * Tagged
+   */
+  tagged: number
+}
+
+/**
+ * GoogleSlides
+ */
+export type GoogleSlides = {
+  /**
+   * Page Size
+   */
+  page_size: Array<number>
+  /**
+   * Slides
+   */
+  slides: Array<GoogleSlide>
+}
+
+/**
+ * GoogleSlidesPresentationPost
+ */
+export type GoogleSlidesPresentationPost = {
+  /**
+   * Title
+   */
+  title: string
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Kind
+   */
+  kind?: "slides" | "poster" | null
+}
+
+/**
  * HTTPValidationError
  */
 export type HttpValidationError = {
@@ -2650,6 +3361,23 @@ export type HttpRequestAccess = {
 }
 
 /**
+ * HubStats
+ */
+export type HubStats = {
+  users: UserStats
+  projects: ProjectStats
+  machines?: MachineStats | null
+  /**
+   * Excluded Accounts
+   */
+  excluded_accounts: Array<string>
+  /**
+   * From Mixpanel; null when not configured or unreachable
+   */
+  analytics?: AnalyticsStats | null
+}
+
+/**
  * HubVersion
  */
 export type HubVersion = {
@@ -2657,6 +3385,44 @@ export type HubVersion = {
    * Version
    */
   version: string
+}
+
+/**
+ * HuggingFaceAccount
+ */
+export type HuggingFaceAccount = {
+  /**
+   * Username
+   */
+  username: string | null
+  /**
+   * Orgs
+   */
+  orgs: Array<string>
+}
+
+/**
+ * HuggingFaceAuthStart
+ */
+export type HuggingFaceAuthStart = {
+  /**
+   * Authorize Url
+   */
+  authorize_url: string
+  /**
+   * Redirect Uri
+   */
+  redirect_uri: string
+}
+
+/**
+ * HuggingFaceAuthStartRequest
+ */
+export type HuggingFaceAuthStartRequest = {
+  /**
+   * State
+   */
+  state: string
 }
 
 /**
@@ -2675,6 +3441,34 @@ export type ImportInfo = {
    * Git Rev
    */
   git_rev?: string | null
+  /**
+   * Path
+   */
+  path: string
+}
+
+/**
+ * ImportUpdate
+ */
+export type ImportUpdate = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Changed
+   */
+  changed: boolean
+  /**
+   * Rev
+   */
+  rev?: string | null
+}
+
+/**
+ * ImportUpdatePost
+ */
+export type ImportUpdatePost = {
   /**
    * Path
    */
@@ -2787,6 +3581,10 @@ export type Issue = {
    * Artifact Path
    */
   artifact_path?: string | null
+  /**
+   * Is Pull Request
+   */
+  is_pull_request?: boolean
 }
 
 /**
@@ -2833,6 +3631,254 @@ export type ItemLock = {
    * User Github Username
    */
   user_github_username: string
+}
+
+/**
+ * LastRun
+ *
+ * How the latest pipeline run in a workspace ended.
+ */
+export type LastRun = {
+  /**
+   * Status
+   */
+  status: string
+  /**
+   * Started
+   */
+  started?: string | null
+  /**
+   * Ended
+   */
+  ended?: string | null
+  /**
+   * Failed Stages
+   */
+  failed_stages?: Array<string>
+}
+
+/**
+ * LatexCommentMessage
+ */
+export type LatexCommentMessage = {
+  /**
+   * Author
+   */
+  author: string
+  /**
+   * Email
+   */
+  email?: string | null
+  /**
+   * Date
+   */
+  date?: string | null
+  /**
+   * Text
+   */
+  text: string
+}
+
+/**
+ * LatexCommentPatch
+ */
+export type LatexCommentPatch = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Ref
+   */
+  ref?: string | null
+  /**
+   * Key
+   */
+  key: string
+  /**
+   * Resolved
+   */
+  resolved: boolean
+}
+
+/**
+ * LatexCommentPost
+ */
+export type LatexCommentPost = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Ref
+   */
+  ref?: string | null
+  /**
+   * Comment
+   */
+  comment: string
+  highlight?: CommentHighlight | null
+  /**
+   * Create Github Issue
+   */
+  create_github_issue?: boolean
+}
+
+/**
+ * LatexCommentReplyPost
+ */
+export type LatexCommentReplyPost = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Ref
+   */
+  ref?: string | null
+  /**
+   * Key
+   */
+  key: string
+  /**
+   * Body
+   */
+  body: string
+}
+
+/**
+ * LatexCommentThread
+ */
+export type LatexCommentThread = {
+  /**
+   * Key
+   */
+  key: string
+  /**
+   * Id
+   */
+  id?: string | null
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Line
+   */
+  line: number
+  /**
+   * Resolved
+   */
+  resolved: boolean
+  /**
+   * Issue
+   */
+  issue?: string | null
+  /**
+   * Highlight
+   */
+  highlight?: string | null
+  /**
+   * Position
+   */
+  position?: {
+    [key: string]: unknown
+  } | null
+  /**
+   * Messages
+   */
+  messages: Array<LatexCommentMessage>
+}
+
+/**
+ * LatexComments
+ */
+export type LatexComments = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Source
+   */
+  source: string
+  /**
+   * Rev
+   */
+  rev: string
+  /**
+   * Branch
+   */
+  branch: string | null
+  /**
+   * Can Comment
+   */
+  can_comment: boolean
+  /**
+   * Threads
+   */
+  threads: Array<LatexCommentThread>
+}
+
+/**
+ * LatexCommentsMove
+ */
+export type LatexCommentsMove = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Ref
+   */
+  ref?: string | null
+}
+
+/**
+ * LatexComponents
+ *
+ * What a document needs beside it for calkit.sty's commands, as
+ * ``calkit latex build`` would write it.
+ */
+export type LatexComponents = {
+  /**
+   * Loads Calkit
+   */
+  loads_calkit: boolean
+  /**
+   * Style
+   */
+  style?: string | null
+  /**
+   * Values
+   */
+  values?: string | null
+  /**
+   * Copies
+   */
+  copies?: Array<string>
+  /**
+   * Problems
+   */
+  problems?: Array<string>
+}
+
+/**
+ * LatexComponentsRequest
+ *
+ * A LaTeX document to bring calkit.sty's components in for.
+ */
+export type LatexComponentsRequest = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Sources
+   */
+  sources?: {
+    [key: string]: string
+  }
 }
 
 /**
@@ -2901,11 +3947,12 @@ export type LatexDocxCommentEntry = {
 /**
  * LatexDocxEdit
  *
- * A paragraph the reviewer changed, as one decision for the lead.
+ * A paragraph, piece of inline math, or equation the reviewer
+ * changed, as one decision for the lead.
  *
- * ``proposed`` is the paragraph as it reads with every tracked change
- * accepted, which is what applying it writes. ``status`` says whether
- * that can happen:
+ * ``proposed`` is it as it reads with every tracked change accepted,
+ * which is what applying it writes. ``status`` says whether that can
+ * happen:
  *
  * - ``applicable``: accepted in Word or made with tracking off; applied
  * by a merge unless rejected.
@@ -2922,6 +3969,12 @@ export type LatexDocxEdit = {
    */
   key: string
   /**
+   * Kind
+   *
+   * 'text', 'math' (inline), or 'equation'.
+   */
+  kind?: string
+  /**
    * Path
    */
   path: string
@@ -2936,7 +3989,7 @@ export type LatexDocxEdit = {
   /**
    * Sent
    *
-   * The paragraph as it was exported.
+   * What was exported.
    */
   sent: string
   /**
@@ -3274,6 +4327,247 @@ export type LatexReviewPlan = {
 }
 
 /**
+ * LogoutRequest
+ */
+export type LogoutRequest = {
+  /**
+   * Refresh Token
+   */
+  refresh_token?: string | null
+}
+
+/**
+ * MachineOut
+ *
+ * A machine as the API returns it: its record plus its current state.
+ */
+export type MachineOut = {
+  /**
+   * Id
+   */
+  id?: string
+  /**
+   * User Id
+   */
+  user_id: string
+  /**
+   * Name
+   */
+  name: string
+  /**
+   * Hostname
+   */
+  hostname?: string | null
+  /**
+   * System Machine Id
+   */
+  system_machine_id?: string | null
+  /**
+   * Platform
+   */
+  platform?: string | null
+  /**
+   * Calkit Version
+   */
+  calkit_version?: string | null
+  /**
+   * Hosts
+   */
+  hosts?: Array<string>
+  /**
+   * Created
+   */
+  created?: string
+  /**
+   * Last Seen
+   */
+  last_seen?: string | null
+  /**
+   * Mode
+   */
+  mode?: string | null
+  /**
+   * Connected
+   */
+  connected?: boolean
+  /**
+   * Connect Requested At
+   */
+  connect_requested_at?: string | null
+  /**
+   * Restart Pending
+   */
+  restart_pending?: boolean
+  /**
+   * Restart Requested
+   */
+  restart_requested?: boolean
+  /**
+   * Is Active
+   */
+  is_active?: boolean
+  /**
+   * Is Online
+   */
+  is_online: boolean
+  /**
+   * Is Asleep
+   */
+  is_asleep: boolean
+  /**
+   * Workspace Count
+   */
+  workspace_count: number
+}
+
+/**
+ * MachinePost
+ *
+ * What a machine reports about itself when registering.
+ */
+export type MachinePost = {
+  /**
+   * Name
+   */
+  name?: string | null
+  /**
+   * Hostname
+   */
+  hostname?: string | null
+  /**
+   * Machine Id
+   */
+  machine_id?: string | null
+  /**
+   * Platform
+   */
+  platform?: string | null
+  /**
+   * Calkit Version
+   */
+  calkit_version?: string | null
+  /**
+   * Hosts
+   */
+  hosts?: Array<string>
+  public_key?: PublicKey | null
+}
+
+/**
+ * MachineRegistered
+ *
+ * A newly registered machine, with the token only returned here.
+ */
+export type MachineRegistered = {
+  /**
+   * Id
+   */
+  id?: string
+  /**
+   * User Id
+   */
+  user_id: string
+  /**
+   * Name
+   */
+  name: string
+  /**
+   * Hostname
+   */
+  hostname?: string | null
+  /**
+   * System Machine Id
+   */
+  system_machine_id?: string | null
+  /**
+   * Platform
+   */
+  platform?: string | null
+  /**
+   * Calkit Version
+   */
+  calkit_version?: string | null
+  /**
+   * Hosts
+   */
+  hosts?: Array<string>
+  /**
+   * Created
+   */
+  created?: string
+  /**
+   * Last Seen
+   */
+  last_seen?: string | null
+  /**
+   * Mode
+   */
+  mode?: string | null
+  /**
+   * Connected
+   */
+  connected?: boolean
+  /**
+   * Connect Requested At
+   */
+  connect_requested_at?: string | null
+  /**
+   * Restart Pending
+   */
+  restart_pending?: boolean
+  /**
+   * Restart Requested
+   */
+  restart_requested?: boolean
+  /**
+   * Is Active
+   */
+  is_active?: boolean
+  /**
+   * Is Online
+   */
+  is_online: boolean
+  /**
+   * Is Asleep
+   */
+  is_asleep: boolean
+  /**
+   * Workspace Count
+   */
+  workspace_count: number
+  /**
+   * Token
+   */
+  token: string
+  /**
+   * Grant Public Key
+   */
+  grant_public_key: string
+}
+
+/**
+ * MachineStats
+ */
+export type MachineStats = {
+  /**
+   * Linked
+   */
+  linked: number
+  /**
+   * Users
+   */
+  users: number
+  /**
+   * Users with a linked machine that checked in
+   */
+  users_online: ActiveCounts
+  /**
+   * Users who connected to one of their machines from the browser, so last_30_days is the feature's MAU
+   */
+  users_connected: ActiveCounts
+}
+
+/**
  * MapPathEntry
  *
  * One copy to add, as ``MapPathsStage.mapping_from`` takes it.
@@ -3513,20 +4807,6 @@ export type Notification = {
 }
 
 /**
- * OAuthCodeExchange
- */
-export type OAuthCodeExchange = {
-  /**
-   * Code
-   */
-  code: string
-  /**
-   * Redirect Uri
-   */
-  redirect_uri: string
-}
-
-/**
  * OnboardingFlagPost
  */
 export type OnboardingFlagPost = {
@@ -3581,6 +4861,16 @@ export type OperationResult = {
    * Message
    */
   message?: string | null
+}
+
+/**
+ * OrgMemberPatch
+ */
+export type OrgMemberPatch = {
+  /**
+   * Role
+   */
+  role: "read" | "write" | "admin" | "owner"
 }
 
 /**
@@ -3740,7 +5030,7 @@ export type OrgUserPublic = {
   /**
    * Github Name
    */
-  github_name: string
+  github_name: string | null
   /**
    * Role
    */
@@ -3763,6 +5053,12 @@ export type OrgsResponse = {
 
 /**
  * OverleafLinkPublic
+ *
+ * A folder of a Calkit project an Overleaf project syncs with, and what
+ * the current user can do with that project.
+ *
+ * ``github_repo_url`` is the project's repo on GitHub, in one canonical
+ * form, e.g., to open it in a Codespace, or none if it's elsewhere.
  */
 export type OverleafLinkPublic = {
   /**
@@ -3789,6 +5085,10 @@ export type OverleafLinkPublic = {
    * Current User Access
    */
   current_user_access: "read" | "write" | "admin" | "owner" | null
+  /**
+   * Github Repo Url
+   */
+  github_repo_url?: string | null
 }
 
 /**
@@ -3807,6 +5107,26 @@ export type OverleafLookup = {
    * Projects Remaining
    */
   projects_remaining: number
+}
+
+/**
+ * OverleafSessionPut
+ */
+export type OverleafSessionPut = {
+  /**
+   * Session
+   */
+  session: string
+}
+
+/**
+ * OverleafSessionResponse
+ */
+export type OverleafSessionResponse = {
+  /**
+   * Session
+   */
+  session: string
 }
 
 /**
@@ -3961,6 +5281,165 @@ export type Pipeline = {
 }
 
 /**
+ * PipelinePut
+ */
+export type PipelinePut = {
+  /**
+   * Yaml
+   */
+  yaml: string
+  /**
+   * Message
+   */
+  message?: string | null
+}
+
+/**
+ * PipelineRun
+ *
+ * A run of the pipeline, wherever it ran.
+ */
+export type PipelineRun = {
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Location
+   */
+  location: "github-actions"
+  /**
+   * Status
+   */
+  status: "queued" | "running" | "succeeded" | "failed" | "canceled"
+  /**
+   * Created
+   */
+  created: string
+  /**
+   * Started
+   */
+  started?: string | null
+  /**
+   * Finished
+   */
+  finished?: string | null
+  /**
+   * Url
+   */
+  url?: string | null
+  /**
+   * Git Rev
+   */
+  git_rev?: string | null
+  /**
+   * Branch
+   */
+  branch?: string | null
+  /**
+   * Started By
+   */
+  started_by?: string | null
+  /**
+   * Github Workflow
+   */
+  github_workflow?: string | null
+  /**
+   * Github Run Id
+   */
+  github_run_id?: number | null
+}
+
+/**
+ * PipelineRunLogPart
+ *
+ * Part of a run's log, e.g., a GitHub Actions job's.
+ */
+export type PipelineRunLogPart = {
+  /**
+   * Name
+   */
+  name: string
+  /**
+   * Status
+   */
+  status: "queued" | "running" | "succeeded" | "failed" | "canceled"
+  /**
+   * Phases
+   */
+  phases?: Array<PipelineRunLogPhase>
+  /**
+   * Log
+   */
+  log?: string | null
+  /**
+   * Log Truncated
+   */
+  log_truncated?: boolean
+}
+
+/**
+ * PipelineRunLogPhase
+ */
+export type PipelineRunLogPhase = {
+  /**
+   * Name
+   */
+  name: string
+  /**
+   * Status
+   */
+  status: "queued" | "running" | "succeeded" | "failed" | "canceled"
+}
+
+/**
+ * PipelineRunLogs
+ */
+export type PipelineRunLogs = {
+  /**
+   * Parts
+   */
+  parts?: Array<PipelineRunLogPart>
+}
+
+/**
+ * PipelineRunPost
+ */
+export type PipelineRunPost = {
+  /**
+   * Location
+   */
+  location?: "github-actions"
+  github_actions?: GitHubActionsRunOptions
+}
+
+/**
+ * PipelineRuns
+ */
+export type PipelineRuns = {
+  /**
+   * Runs
+   */
+  runs?: Array<PipelineRun>
+  /**
+   * Total
+   */
+  total?: number
+  /**
+   * Github Workflow
+   */
+  github_workflow?: string | null
+  /**
+   * Can Start
+   */
+  can_start?: boolean
+  /**
+   * Cannot Start Reason
+   */
+  cannot_start_reason?: string | null
+}
+
+/**
  * PipelineStage
  *
  * One stage of the Calkit pipeline, as editable YAML.
@@ -4029,6 +5508,21 @@ export type PipelineStagePut = {
 }
 
 /**
+ * PipelineYaml
+ *
+ * The project's whole pipeline, as editable YAML.
+ *
+ * The YAML is the ``pipeline:`` block of calkit.yaml, exactly as the
+ * pipeline page shows it -- same key order, same comments.
+ */
+export type PipelineYaml = {
+  /**
+   * Yaml
+   */
+  yaml: string
+}
+
+/**
  * Presentation
  *
  * A presentation declared in calkit.yaml, or auto-detected in the repo.
@@ -4067,6 +5561,14 @@ export type Presentation = {
    * Storage
    */
   storage?: "git" | "dvc" | "dvc-zip" | null
+  /**
+   * Edit Url
+   */
+  edit_url?: string | null
+  /**
+   * Components
+   */
+  components?: Array<ArtifactComponent>
 }
 
 /**
@@ -4350,6 +5852,10 @@ export type ProjectComment = {
    */
   git_rev?: string | null
   /**
+   * Moved To Source
+   */
+  moved_to_source?: string | null
+  /**
    * User Github Username
    */
   readonly user_github_username: string | null
@@ -4402,6 +5908,16 @@ export type ProjectCommentPost = {
    * Git Ref
    */
   git_ref?: string | null
+}
+
+/**
+ * ProjectHfBucketPost
+ */
+export type ProjectHfBucketPost = {
+  /**
+   * Bucket
+   */
+  bucket: string
 }
 
 /**
@@ -4581,6 +6097,10 @@ export type ProjectOptionalExtended = {
    */
   git_repo_url: string
   /**
+   * Path
+   */
+  path?: string | null
+  /**
    * Latest Git Rev
    */
   latest_git_rev?: string | null
@@ -4621,6 +6141,14 @@ export type ProjectOptionalExtended = {
    */
   current_user_access?: "read" | "write" | "admin" | "owner" | null
   /**
+   * Superproject Id
+   */
+  superproject_id?: string | null
+  /**
+   * Subproject Name
+   */
+  subproject_name?: string | null
+  /**
    * Calkit Info Keys
    */
   calkit_info_keys?: Array<string> | null
@@ -4628,6 +6156,18 @@ export type ProjectOptionalExtended = {
    * Readme Content
    */
   readme_content?: string | null
+  /**
+   * Superproject
+   */
+  superproject?: string | null
+  /**
+   * Subprojects
+   */
+  subprojects?: Array<SubprojectPublic> | null
+  /**
+   * Repo Project
+   */
+  repo_project?: string | null
 }
 
 /**
@@ -4646,6 +6186,10 @@ export type ProjectPatch = {
    * Is Public
    */
   is_public?: boolean | null
+  /**
+   * Share Google Files
+   */
+  share_google_files?: boolean
 }
 
 /**
@@ -4659,7 +6203,7 @@ export type ProjectPost = {
   /**
    * Title
    */
-  title: string
+  title?: string | null
   /**
    * Description
    */
@@ -4684,6 +6228,10 @@ export type ProjectPost = {
    * Git Repo Url
    */
   git_repo_url?: string | null
+  /**
+   * Path
+   */
+  path?: string | null
   /**
    * Latest Git Rev
    */
@@ -4712,6 +6260,14 @@ export type ProjectPost = {
    * Keep Template History
    */
   keep_template_history?: boolean
+  /**
+   * Empty Repo
+   */
+  empty_repo?: boolean
+  /**
+   * Overleaf Project Url
+   */
+  overleaf_project_url?: string | null
 }
 
 /**
@@ -4751,6 +6307,10 @@ export type ProjectPublic = {
    */
   git_repo_url: string
   /**
+   * Path
+   */
+  path?: string | null
+  /**
    * Latest Git Rev
    */
   latest_git_rev?: string | null
@@ -4790,6 +6350,14 @@ export type ProjectPublic = {
    * Current User Access
    */
   current_user_access?: "read" | "write" | "admin" | "owner" | null
+  /**
+   * Superproject Id
+   */
+  superproject_id?: string | null
+  /**
+   * Subproject Name
+   */
+  subproject_name?: string | null
 }
 
 /**
@@ -4818,6 +6386,50 @@ export type ProjectPushEventPost = {
    * Targets
    */
   targets?: Array<string> | null
+}
+
+/**
+ * ProjectS3BucketPost
+ */
+export type ProjectS3BucketPost = {
+  /**
+   * Connection
+   */
+  connection: string
+  /**
+   * Url
+   */
+  url: string
+}
+
+/**
+ * ProjectStats
+ */
+export type ProjectStats = {
+  /**
+   * Total
+   */
+  total: number
+  /**
+   * Public
+   */
+  public: number
+  /**
+   * Private
+   */
+  private: number
+  /**
+   * Owners
+   */
+  owners: number
+  /**
+   * Worked On
+   */
+  worked_on: number
+  /**
+   * Updated Last 90 Days
+   */
+  updated_last_90_days: number
 }
 
 /**
@@ -4853,6 +6465,38 @@ export type ProjectStatusPost = {
 }
 
 /**
+ * ProjectStoragePut
+ */
+export type ProjectStoragePut = {
+  /**
+   * Dvc Storage Id
+   */
+  dvc_storage_id: string | null
+}
+
+/**
+ * ProjectStorageSettings
+ */
+export type ProjectStorageSettings = {
+  dvc: StorageResourcePublic | null
+  /**
+   * Previous
+   */
+  previous: Array<StorageResourcePublic>
+}
+
+/**
+ * ProjectStorageUsage
+ */
+export type ProjectStorageUsage = {
+  /**
+   * Project Used Gb
+   */
+  project_used_gb: number
+  account?: StorageUsage | null
+}
+
+/**
  * ProjectsPublic
  */
 export type ProjectsPublic = {
@@ -4864,6 +6508,204 @@ export type ProjectsPublic = {
    * Count
    */
   count: number
+}
+
+/**
+ * Provenance
+ *
+ * Where an artifact, or one value inside a results file, came from.
+ */
+export type Provenance = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Key
+   */
+  key?: string | null
+  /**
+   * Exists
+   */
+  exists?: boolean
+  /**
+   * Value
+   */
+  value?: unknown
+  /**
+   * Value Error
+   */
+  value_error?: string | null
+  /**
+   * Stage
+   */
+  stage?: string | null
+  /**
+   * Stage Kind
+   */
+  stage_kind?: string | null
+  /**
+   * Stage App
+   */
+  stage_app?: string | null
+  /**
+   * Source
+   */
+  source?: string | null
+  /**
+   * Command
+   */
+  command?: string | null
+  /**
+   * Message
+   */
+  message?: string | null
+  /**
+   * Inputs
+   */
+  inputs?: Array<string>
+  /**
+   * Input To Stages
+   */
+  input_to_stages?: Array<string>
+  /**
+   * Used In
+   */
+  used_in?: Array<ProvenanceUse>
+  stage_status?: StageStatus | null
+  /**
+   * Stale Reason
+   */
+  stale_reason?: "pipeline" | "frozen" | null
+  /**
+   * Copied From
+   */
+  copied_from?: string | null
+  /**
+   * Copy Stage
+   */
+  copy_stage?: string | null
+  /**
+   * Origin
+   */
+  origin?: string | null
+  /**
+   * Origin Url
+   */
+  origin_url?: string | null
+  /**
+   * Origin Path
+   */
+  origin_path?: string | null
+  /**
+   * Updatable
+   */
+  updatable?: boolean
+  /**
+   * Update Available
+   */
+  update_available?: boolean | null
+  /**
+   * Gaps
+   */
+  gaps?: Array<ProvenanceGap>
+}
+
+/**
+ * ProvenanceGap
+ *
+ * Something nothing records the origin of, and the chain to it.
+ */
+export type ProvenanceGap = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Steps
+   */
+  steps?: Array<ProvenanceStep>
+  /**
+   * Unchecked
+   */
+  unchecked?: boolean
+}
+
+/**
+ * ProvenanceStep
+ *
+ * A path on the way back from an artifact, and the stage producing it.
+ */
+export type ProvenanceStep = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Stage
+   */
+  stage?: string | null
+}
+
+/**
+ * ProvenanceUse
+ *
+ * Something a stage makes from a path, e.g., a figure from data.
+ */
+export type ProvenanceUse = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Stage
+   */
+  stage: string
+  /**
+   * Kind
+   */
+  kind?:
+    | "figure"
+    | "publication"
+    | "document"
+    | "table"
+    | "result"
+    | "dataset"
+    | null
+  /**
+   * Title
+   */
+  title?: string | null
+}
+
+/**
+ * PublicKey
+ *
+ * A P-256 public key as a JSON Web Key, e.g., a browser's for one
+ * connection, or a machine's own.
+ *
+ * The browser signs every message it sends the machine with the private
+ * half of its key, which it can't export, so a grant naming this key is
+ * no use to the relay that carries it, and the machine signs its replies
+ * with its own, so the relay can't forge those either.
+ */
+export type PublicKey = {
+  /**
+   * Kty
+   */
+  kty: "EC"
+  /**
+   * Crv
+   */
+  crv: "P-256"
+  /**
+   * X
+   */
+  x: string
+  /**
+   * Y
+   */
+  y: string
 }
 
 /**
@@ -4922,6 +6764,10 @@ export type Publication = {
    * Storage
    */
   storage?: "git" | "dvc" | "dvc-zip" | null
+  /**
+   * Latex Diffs
+   */
+  latex_diffs?: Array<PublicationLatexDiff>
 }
 
 /**
@@ -4941,7 +6787,7 @@ export type PublicationComponent = {
   /**
    * Via
    */
-  via?: "folder" | "input"
+  via?: "folder" | "input" | "included"
   /**
    * Stage
    */
@@ -4980,6 +6826,42 @@ export type PublicationComponents = {
    * N Unknown
    */
   n_unknown: number
+}
+
+/**
+ * PublicationLatexDiff
+ *
+ * A PDF marking up what changed in a publication between revisions.
+ */
+export type PublicationLatexDiff = {
+  /**
+   * From Ref
+   */
+  from_ref: string
+  /**
+   * To Ref
+   */
+  to_ref: string
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Stage
+   */
+  stage?: string | null
+  /**
+   * Content
+   */
+  content?: string | null
+  /**
+   * Url
+   */
+  url?: string | null
+  /**
+   * Storage
+   */
+  storage?: "git" | "dvc" | "dvc-zip" | null
 }
 
 /**
@@ -5041,7 +6923,14 @@ export type QuestionEvidence = {
   /**
    * Kind
    */
-  kind: "figure" | "result" | "table" | "publication"
+  kind:
+    | "figure"
+    | "result"
+    | "value"
+    | "table"
+    | "publication"
+    | "document"
+    | null
   /**
    * Path
    */
@@ -5051,9 +6940,37 @@ export type QuestionEvidence = {
    */
   key?: string | null
   /**
+   * Values
+   */
+  values?: Array<QuestionEvidenceValue> | null
+  /**
+   * Name
+   */
+  name?: string | null
+  /**
+   * Section
+   */
+  section?: string | null
+  /**
+   * Label
+   */
+  label?: string | null
+  /**
+   * Lines
+   */
+  lines?: string | null
+  /**
    * Explanation
    */
   explanation?: string | null
+  /**
+   * Explanation Path
+   */
+  explanation_path?: string | null
+  /**
+   * Git Ref
+   */
+  git_ref?: string | null
   figure?: Figure | null
   result?: Result | null
   publication?: Publication | null
@@ -5061,6 +6978,15 @@ export type QuestionEvidence = {
    * Value
    */
   value?: string | null
+  /**
+   * Stage
+   */
+  stage?: string | null
+  stage_status?: StageStatus | null
+  /**
+   * Stale Reason
+   */
+  stale_reason?: "missing" | "pipeline" | "frozen" | null
 }
 
 /**
@@ -5070,7 +6996,14 @@ export type QuestionEvidencePost = {
   /**
    * Kind
    */
-  kind: "figure" | "result" | "table" | "publication"
+  kind:
+    | "figure"
+    | "result"
+    | "value"
+    | "table"
+    | "publication"
+    | "document"
+    | null
   /**
    * Path
    */
@@ -5080,9 +7013,59 @@ export type QuestionEvidencePost = {
    */
   key?: string | null
   /**
+   * Values
+   */
+  values?: {
+    [key: string]: string
+  } | null
+  /**
+   * Name
+   */
+  name?: string | null
+  /**
+   * Section
+   */
+  section?: string | null
+  /**
+   * Label
+   */
+  label?: string | null
+  /**
+   * Lines
+   */
+  lines?: string | null
+  /**
    * Explanation
    */
   explanation?: string | null
+  /**
+   * Explanation Path
+   */
+  explanation_path?: string | null
+  /**
+   * Git Ref
+   */
+  git_ref?: string | null
+}
+
+/**
+ * QuestionEvidenceValue
+ *
+ * One of the named values a result evidence entry cites.
+ */
+export type QuestionEvidenceValue = {
+  /**
+   * Name
+   */
+  name: string
+  /**
+   * Key
+   */
+  key: string
+  /**
+   * Value
+   */
+  value?: string | null
 }
 
 /**
@@ -5124,6 +7107,10 @@ export type QuestionPublic = {
    */
   hypothesis?: string | null
   /**
+   * Approach
+   */
+  approach?: string | null
+  /**
    * Answer
    */
   answer?: string | null
@@ -5131,6 +7118,14 @@ export type QuestionPublic = {
    * Evidence
    */
   evidence?: Array<QuestionEvidence>
+  /**
+   * Verifications
+   */
+  verifications?: Array<QuestionSignOff>
+  /**
+   * Validations
+   */
+  validations?: Array<QuestionSignOff>
 }
 
 /**
@@ -5146,6 +7141,10 @@ export type QuestionPut = {
    */
   hypothesis?: string | null
   /**
+   * Approach
+   */
+  approach?: string | null
+  /**
    * Answer
    */
   answer?: string | null
@@ -5153,6 +7152,44 @@ export type QuestionPut = {
    * Evidence
    */
   evidence?: Array<QuestionEvidencePost>
+}
+
+/**
+ * QuestionSignOff
+ *
+ * A verification or validation of a question, checked against history.
+ *
+ * A verification says the stages behind the evidence implement the
+ * approach; a validation says the approach suits the question and the
+ * evidence justifies the answer. Stale means what it vouches for changed
+ * after the commit that added it; unchecked means that commit couldn't be
+ * found.
+ */
+export type QuestionSignOff = {
+  /**
+   * By
+   */
+  by: string
+  /**
+   * Date
+   */
+  date?: string | null
+  /**
+   * Notes
+   */
+  notes?: string | null
+  /**
+   * With Ai
+   */
+  with_ai?: Array<string>
+  /**
+   * Status
+   */
+  status: "current" | "stale" | "unchecked"
+  /**
+   * Message
+   */
+  message?: string | null
 }
 
 /**
@@ -5434,6 +7471,37 @@ export type RefreshTokenRequest = {
    * Refresh Token
    */
   refresh_token: string
+}
+
+/**
+ * RelayTokenReq
+ *
+ * What a browser asking to connect to a machine sends.
+ */
+export type RelayTokenReq = {
+  public_key: PublicKey
+}
+
+/**
+ * RelayTokenResp
+ *
+ * Where and how a browser connects to a machine through the relay,
+ * and how it checks the replies it gets are the machine's.
+ */
+export type RelayTokenResp = {
+  /**
+   * Relay Url
+   */
+  relay_url: string
+  /**
+   * Token
+   */
+  token: string
+  machine_public_key: PublicKey
+  /**
+   * Grant Id
+   */
+  grant_id: string
 }
 
 /**
@@ -6092,9 +8160,25 @@ export type ReproCheck = {
    */
   misc_needing_provenance?: Array<string>
   /**
+   * Provenance Gaps
+   */
+  provenance_gaps?: Array<string>
+  /**
+   * Unchecked Imports
+   */
+  unchecked_imports?: Array<string>
+  /**
    * Scripts Not In Pipeline
    */
   scripts_not_in_pipeline?: Array<string>
+  /**
+   * Paths Outside Project
+   */
+  paths_outside_project?: Array<string>
+  /**
+   * Eol Unpinned
+   */
+  eol_unpinned?: Array<string>
   /**
    * N Dvc Remotes
    */
@@ -6109,6 +8193,22 @@ export type ReproCheck = {
    * Unattributed Numbers
    */
   unattributed_numbers?: Array<{
+    [key: string]: unknown
+  }>
+  /**
+   * N Refvals
+   */
+  n_refvals?: number
+  /**
+   * Refval Problems
+   */
+  refval_problems?: Array<{
+    [key: string]: unknown
+  }>
+  /**
+   * Refvals Unchecked
+   */
+  refvals_unchecked?: Array<{
     [key: string]: unknown
   }>
   /**
@@ -6183,6 +8283,111 @@ export type Result = {
    * Key
    */
   key?: string | null
+  stage_status?: StageStatus | null
+}
+
+/**
+ * S3ConnectionPost
+ */
+export type S3ConnectionPost = {
+  /**
+   * Endpoint Url
+   */
+  endpoint_url?: string | null
+  /**
+   * Region
+   */
+  region?: string | null
+  /**
+   * Access Key Id
+   */
+  access_key_id: string
+  /**
+   * Secret Access Key
+   */
+  secret_access_key: string
+  /**
+   * Name
+   */
+  name: string
+}
+
+/**
+ * S3ConnectionPublic
+ */
+export type S3ConnectionPublic = {
+  /**
+   * Name
+   */
+  name: string
+  /**
+   * Endpoint Url
+   */
+  endpoint_url: string | null
+  /**
+   * Region
+   */
+  region: string | null
+  /**
+   * Access Key Id
+   */
+  access_key_id: string
+}
+
+/**
+ * S3ConnectionPut
+ */
+export type S3ConnectionPut = {
+  /**
+   * Endpoint Url
+   */
+  endpoint_url?: string | null
+  /**
+   * Region
+   */
+  region?: string | null
+  /**
+   * Access Key Id
+   */
+  access_key_id: string
+  /**
+   * Secret Access Key
+   */
+  secret_access_key: string
+}
+
+/**
+ * ScriptData
+ *
+ * Data a script reads from outside the project, and its place in it.
+ */
+export type ScriptData = {
+  /**
+   * External
+   */
+  external: string
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Files
+   */
+  files?: Array<ScriptDataFile>
+}
+
+/**
+ * ScriptDataFile
+ */
+export type ScriptDataFile = {
+  /**
+   * Path
+   */
+  path?: string
+  /**
+   * Content
+   */
+  content: string
 }
 
 /**
@@ -6223,6 +8428,19 @@ export type SearchResults = {
    * Results
    */
   results: Array<SearchResultItem>
+}
+
+/**
+ * SessionCredentialsReq
+ *
+ * What a machine shows to get credentials for one of its sessions: the
+ * grant of the channel that opened it, or last attached to it.
+ */
+export type SessionCredentialsReq = {
+  /**
+   * Grant
+   */
+  grant: string
 }
 
 /**
@@ -6360,6 +8578,155 @@ export type SoftwareItem = {
 }
 
 /**
+ * StageFile
+ *
+ * A file a new stage needs, e.g., a script or the file a figure is
+ * exported from.
+ */
+export type StageFile = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Content
+   */
+  content?: string | null
+  /**
+   * Created By Me
+   */
+  created_by_me?: boolean
+}
+
+/**
+ * StageFromScriptOrNotebookPost
+ */
+export type StageFromScriptOrNotebookPost = {
+  /**
+   * Script Path
+   */
+  script_path: string
+  /**
+   * Content
+   */
+  content?: string | null
+  /**
+   * Shows
+   */
+  shows?: string | null
+  /**
+   * Produces
+   */
+  produces?: string | null
+  /**
+   * Data
+   */
+  data?: Array<ScriptData>
+  /**
+   * Save
+   */
+  save?: boolean
+}
+
+/**
+ * StageFromScriptOrNotebookResponse
+ */
+export type StageFromScriptOrNotebookResponse = {
+  /**
+   * Stage Name
+   */
+  stage_name: string
+  /**
+   * Stage Yaml
+   */
+  stage_yaml: string
+  /**
+   * Environment
+   */
+  environment: string
+  /**
+   * Environment Is New
+   */
+  environment_is_new: boolean
+  /**
+   * Environment Spec Path
+   */
+  environment_spec_path?: string | null
+  /**
+   * Environment Spec Content
+   */
+  environment_spec_content?: string | null
+  /**
+   * Dependencies
+   */
+  dependencies?: Array<string>
+  /**
+   * Inputs
+   */
+  inputs?: Array<string>
+  /**
+   * Outputs
+   */
+  outputs?: Array<string>
+  /**
+   * Found Outputs
+   */
+  found_outputs?: Array<string>
+  /**
+   * Missing Inputs
+   */
+  missing_inputs?: Array<string>
+  /**
+   * External Inputs
+   */
+  external_inputs?: Array<string>
+  /**
+   * Rewritten
+   */
+  rewritten?: Array<string>
+  /**
+   * Produces
+   */
+  produces?: string | null
+  /**
+   * Included In
+   */
+  included_in?: Array<string>
+  /**
+   * Saved
+   */
+  saved?: boolean
+  /**
+   * Git Repo Url
+   */
+  git_repo_url: string
+}
+
+/**
+ * StagePost
+ */
+export type StagePost = {
+  /**
+   * Name
+   */
+  name?: string | null
+  /**
+   * Stage
+   */
+  stage: {
+    [key: string]: unknown
+  }
+  /**
+   * Files
+   */
+  files?: Array<StageFile>
+  /**
+   * Message
+   */
+  message?: string | null
+}
+
+/**
  * StageStatus
  */
 export type StageStatus = {
@@ -6392,6 +8759,66 @@ export type StageStatus = {
 }
 
 /**
+ * StorageResourcePublic
+ */
+export type StorageResourcePublic = {
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Name
+   */
+  name: string | null
+  /**
+   * Kind
+   */
+  kind: string
+  /**
+   * Bucket
+   */
+  bucket: string
+  /**
+   * Dedicated
+   */
+  dedicated: boolean
+  /**
+   * Read Only
+   */
+  read_only?: boolean
+  /**
+   * Created
+   */
+  created: string
+  /**
+   * Connected By
+   */
+  connected_by: string
+}
+
+/**
+ * StorageTransferStatus
+ */
+export type StorageTransferStatus = {
+  /**
+   * Status
+   */
+  status: string | null
+  /**
+   * Error
+   */
+  error?: string | null
+  /**
+   * Provider
+   */
+  provider?: string | null
+  /**
+   * Connection
+   */
+  connection?: string | null
+}
+
+/**
  * StorageUsage
  */
 export type StorageUsage = {
@@ -6403,6 +8830,38 @@ export type StorageUsage = {
    * Used Gb
    */
   used_gb: number
+}
+
+/**
+ * SubprojectPublic
+ *
+ * A project's subproject, nested under it or a project of its own.
+ */
+export type SubprojectPublic = {
+  /**
+   * Path
+   */
+  path?: string | null
+  /**
+   * Name
+   */
+  name: string
+  /**
+   * Title
+   */
+  title: string
+  /**
+   * Description
+   */
+  description?: string | null
+  /**
+   * Project
+   */
+  project: string
+  /**
+   * Nested
+   */
+  nested: boolean
 }
 
 /**
@@ -6451,6 +8910,62 @@ export type SubscriptionUpdate = {
    * Discount Code
    */
   discount_code?: string | null
+}
+
+/**
+ * TOTPCode
+ */
+export type TotpCode = {
+  /**
+   * Code
+   */
+  code: string
+}
+
+/**
+ * TOTPConfirm
+ */
+export type TotpConfirm = {
+  /**
+   * Code
+   */
+  code: string
+  /**
+   * Email Code
+   */
+  email_code: string
+}
+
+/**
+ * TOTPSetup
+ */
+export type TotpSetup = {
+  /**
+   * Secret
+   */
+  secret: string
+  /**
+   * Otpauth Uri
+   */
+  otpauth_uri: string
+}
+
+/**
+ * TOTPStatus
+ */
+export type TotpStatus = {
+  /**
+   * Enabled
+   */
+  enabled: boolean
+  /**
+   * Verified
+   */
+  verified: boolean
+  /**
+   * Verified Until
+   */
+  verified_until?: string | null
 }
 
 /**
@@ -6844,6 +9359,10 @@ export type TokenResp = {
    * Last Used
    */
   last_used?: string | null
+  /**
+   * Machine Id
+   */
+  machine_id?: string | null
 }
 
 /**
@@ -6872,6 +9391,63 @@ export type UpdateSubscriptionResponse = {
    * Stripe Session Client Secret
    */
   stripe_session_client_secret: string | null
+}
+
+/**
+ * UserAdminPublic
+ *
+ * A user as listed for a superuser, with what they own.
+ */
+export type UserAdminPublic = {
+  /**
+   * Email
+   */
+  email: string
+  /**
+   * Is Active
+   */
+  is_active?: boolean
+  /**
+   * Is Superuser
+   */
+  is_superuser?: boolean
+  /**
+   * Full Name
+   */
+  full_name?: string | null
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Created
+   */
+  created: string
+  /**
+   * Github Username
+   */
+  github_username: string | null
+  /**
+   * Email Verified
+   */
+  email_verified: boolean
+  /**
+   * Can Link Machines
+   */
+  can_link_machines: boolean
+  subscription: UserSubscription | null
+  /**
+   * Analytics Consent
+   */
+  analytics_consent?: boolean | null
+  /**
+   * N Projects
+   */
+  n_projects?: number
+  /**
+   * N Private Projects
+   */
+  n_private_projects?: number
 }
 
 /**
@@ -6944,7 +9520,15 @@ export type UserPublic = {
    * Email Verified
    */
   email_verified: boolean
+  /**
+   * Can Link Machines
+   */
+  can_link_machines: boolean
   subscription: UserSubscription | null
+  /**
+   * Analytics Consent
+   */
+  analytics_consent?: boolean | null
 }
 
 /**
@@ -6967,6 +9551,30 @@ export type UserRegister = {
    * Full Name
    */
   full_name?: string | null
+  /**
+   * Analytics Consent
+   */
+  analytics_consent?: boolean | null
+}
+
+/**
+ * UserStats
+ */
+export type UserStats = {
+  /**
+   * Total
+   */
+  total: number
+  /**
+   * Verified
+   */
+  verified: number
+  /**
+   * Likely Human
+   *
+   * Users with a GitHub or other connected identity, a verified email, an invitation to a project or org, a personal access token, or sessions on two or more days. Password signup checks none of these, so it's how bot accounts get in.
+   */
+  likely_human: number
 }
 
 /**
@@ -7028,6 +9636,30 @@ export type UserSubscription = {
 }
 
 /**
+ * UserSubscriptionAdminUpdate
+ *
+ * A superuser's direct edit of a user's subscription, bypassing Stripe.
+ */
+export type UserSubscriptionAdminUpdate = {
+  /**
+   * Plan Name
+   */
+  plan_name: "free" | "standard" | "professional"
+  /**
+   * Period Months
+   */
+  period_months: 1 | 12
+  /**
+   * Price
+   */
+  price: number
+  /**
+   * Paid Until
+   */
+  paid_until?: string | null
+}
+
+/**
  * UserTokenPublic
  */
 export type UserTokenPublic = {
@@ -7067,6 +9699,10 @@ export type UserTokenPublic = {
    * Last Used
    */
   last_used?: string | null
+  /**
+   * Machine Id
+   */
+  machine_id?: string | null
 }
 
 /**
@@ -7111,6 +9747,14 @@ export type UserUpdateMe = {
    * Github Username
    */
   github_username?: string | null
+  /**
+   * Analytics Consent
+   */
+  analytics_consent?: boolean | null
+  /**
+   * Email Code
+   */
+  email_code?: string | null
 }
 
 /**
@@ -7120,7 +9764,7 @@ export type UsersPublic = {
   /**
    * Data
    */
-  data: Array<UserPublic>
+  data: Array<UserAdminPublic>
   /**
    * Count
    */
@@ -7143,6 +9787,210 @@ export type ValidationError = {
    * Error Type
    */
   type: string
+}
+
+/**
+ * Workspace
+ *
+ * A workspace along with the machine it's on.
+ */
+export type Workspace = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Kind
+   */
+  kind?: "personal" | "managed"
+  /**
+   * Project
+   */
+  project?: string | null
+  /**
+   * Branch
+   */
+  branch?: string | null
+  /**
+   * Commit
+   */
+  commit?: string | null
+  /**
+   * Dirty
+   */
+  dirty?: boolean | null
+  /**
+   * Ahead
+   */
+  ahead?: number | null
+  /**
+   * Behind
+   */
+  behind?: number | null
+  /**
+   * Running
+   */
+  running?: boolean
+  /**
+   * Running Stages
+   */
+  running_stages?: Array<string>
+  /**
+   * Running Since
+   */
+  running_since?: string | null
+  last_run?: LastRun | null
+  /**
+   * In Use By
+   */
+  in_use_by?: string | null
+  /**
+   * Last Activity
+   */
+  last_activity?: string | null
+  /**
+   * Agents
+   */
+  agents?: Array<AgentInfo>
+  /**
+   * Machine Id
+   */
+  machine_id: string
+  /**
+   * Machine Name
+   */
+  machine_name: string
+  /**
+   * Machine Online
+   */
+  machine_online: boolean
+  /**
+   * Machine Asleep
+   */
+  machine_asleep: boolean
+  /**
+   * Machine Platform
+   */
+  machine_platform: string | null
+  /**
+   * Updated
+   */
+  updated: string
+  /**
+   * On Hub
+   */
+  on_hub: boolean
+}
+
+/**
+ * WorkspaceInfo
+ *
+ * A workspace as a machine reports it at check-in.
+ */
+export type WorkspaceInfo = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Kind
+   */
+  kind?: "personal" | "managed"
+  /**
+   * Project
+   */
+  project?: string | null
+  /**
+   * Branch
+   */
+  branch?: string | null
+  /**
+   * Commit
+   */
+  commit?: string | null
+  /**
+   * Dirty
+   */
+  dirty?: boolean | null
+  /**
+   * Ahead
+   */
+  ahead?: number | null
+  /**
+   * Behind
+   */
+  behind?: number | null
+  /**
+   * Running
+   */
+  running?: boolean
+  /**
+   * Running Stages
+   */
+  running_stages?: Array<string>
+  /**
+   * Running Since
+   */
+  running_since?: string | null
+  last_run?: LastRun | null
+  /**
+   * In Use By
+   */
+  in_use_by?: string | null
+  /**
+   * Last Activity
+   */
+  last_activity?: string | null
+  /**
+   * Agents
+   */
+  agents?: Array<AgentInfo>
+}
+
+/**
+ * XetAccess
+ *
+ * Access to Hugging Face storage through the Xet protocol.
+ *
+ * The client uploads or downloads content with ``hf_xet`` using this
+ * short-lived token, which covers the whole bucket, so a client can reuse
+ * it until it expires. After uploads, the client sends a batch
+ * ``register`` operation with their Xet hashes so the hub can add the
+ * paths to the bucket, which the token alone can't do.
+ */
+export type XetAccess = {
+  /**
+   * Kind
+   */
+  kind?: "hf-xet"
+  /**
+   * Operation
+   */
+  operation: "upload" | "download"
+  /**
+   * Bucket
+   */
+  bucket?: string | null
+  /**
+   * Cas Url
+   */
+  cas_url: string
+  /**
+   * Access Token
+   */
+  access_token: string
+  /**
+   * Expires At Unixts
+   */
+  expires_at_unixts: number
+  /**
+   * Xet Hash
+   */
+  xet_hash?: string | null
+  /**
+   * Size
+   */
+  size?: number | null
 }
 
 /**
@@ -7347,6 +10195,38 @@ export type ContentsItemBase = {
 }
 
 /**
+ * OAuthCodeExchange
+ */
+export type AppApiRoutesLoginOAuthCodeExchange = {
+  /**
+   * Code
+   */
+  code: string
+  /**
+   * Redirect Uri
+   */
+  redirect_uri: string
+  /**
+   * Analytics Consent
+   */
+  analytics_consent?: boolean | null
+}
+
+/**
+ * OAuthCodeExchange
+ */
+export type AppApiRoutesUsersOAuthCodeExchange = {
+  /**
+   * Code
+   */
+  code: string
+  /**
+   * Redirect Uri
+   */
+  redirect_uri: string
+}
+
+/**
  * FileLock
  */
 export type FileLockWritable = {
@@ -7506,6 +10386,10 @@ export type ProjectCommentWritable = {
    * Git Rev
    */
   git_rev?: string | null
+  /**
+   * Moved To Source
+   */
+  moved_to_source?: string | null
 }
 
 /**
@@ -7609,9 +10493,25 @@ export type ReproCheckWritable = {
    */
   misc_needing_provenance?: Array<string>
   /**
+   * Provenance Gaps
+   */
+  provenance_gaps?: Array<string>
+  /**
+   * Unchecked Imports
+   */
+  unchecked_imports?: Array<string>
+  /**
    * Scripts Not In Pipeline
    */
   scripts_not_in_pipeline?: Array<string>
+  /**
+   * Paths Outside Project
+   */
+  paths_outside_project?: Array<string>
+  /**
+   * Eol Unpinned
+   */
+  eol_unpinned?: Array<string>
   /**
    * N Dvc Remotes
    */
@@ -7628,6 +10528,22 @@ export type ReproCheckWritable = {
   unattributed_numbers?: Array<{
     [key: string]: unknown
   }>
+  /**
+   * N Refvals
+   */
+  n_refvals?: number
+  /**
+   * Refval Problems
+   */
+  refval_problems?: Array<{
+    [key: string]: unknown
+  }>
+  /**
+   * Refvals Unchecked
+   */
+  refvals_unchecked?: Array<{
+    [key: string]: unknown
+  }>
 }
 
 /**
@@ -7642,6 +10558,63 @@ export type UpdateSubscriptionResponseWritable = {
    * Stripe Session Client Secret
    */
   stripe_session_client_secret: string | null
+}
+
+/**
+ * UserAdminPublic
+ *
+ * A user as listed for a superuser, with what they own.
+ */
+export type UserAdminPublicWritable = {
+  /**
+   * Email
+   */
+  email: string
+  /**
+   * Is Active
+   */
+  is_active?: boolean
+  /**
+   * Is Superuser
+   */
+  is_superuser?: boolean
+  /**
+   * Full Name
+   */
+  full_name?: string | null
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Created
+   */
+  created: string
+  /**
+   * Github Username
+   */
+  github_username: string | null
+  /**
+   * Email Verified
+   */
+  email_verified: boolean
+  /**
+   * Can Link Machines
+   */
+  can_link_machines: boolean
+  subscription: UserSubscriptionWritable | null
+  /**
+   * Analytics Consent
+   */
+  analytics_consent?: boolean | null
+  /**
+   * N Projects
+   */
+  n_projects?: number
+  /**
+   * N Private Projects
+   */
+  n_private_projects?: number
 }
 
 /**
@@ -7680,7 +10653,15 @@ export type UserPublicWritable = {
    * Email Verified
    */
   email_verified: boolean
+  /**
+   * Can Link Machines
+   */
+  can_link_machines: boolean
   subscription: UserSubscriptionWritable | null
+  /**
+   * Analytics Consent
+   */
+  analytics_consent?: boolean | null
 }
 
 /**
@@ -7744,7 +10725,7 @@ export type UsersPublicWritable = {
   /**
    * Data
    */
-  data: Array<UserPublicWritable>
+  data: Array<UserAdminPublicWritable>
   /**
    * Count
    */
@@ -7865,6 +10846,34 @@ export type RefreshAccessTokenResponses = {
 export type RefreshAccessTokenResponse =
   RefreshAccessTokenResponses[keyof RefreshAccessTokenResponses]
 
+export type PostLogoutData = {
+  /**
+   * Req
+   */
+  body?: LogoutRequest | null
+  path?: never
+  query?: never
+  url: "/logout"
+}
+
+export type PostLogoutErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostLogoutError = PostLogoutErrors[keyof PostLogoutErrors]
+
+export type PostLogoutResponses = {
+  /**
+   * Successful Response
+   */
+  200: Message
+}
+
+export type PostLogoutResponse = PostLogoutResponses[keyof PostLogoutResponses]
+
 export type RecoverPasswordData = {
   body?: never
   path: {
@@ -7956,7 +10965,7 @@ export type RecoverPasswordHtmlContentResponse =
   RecoverPasswordHtmlContentResponses[keyof RecoverPasswordHtmlContentResponses]
 
 export type LoginWithGithubData = {
-  body: OAuthCodeExchange
+  body: AppApiRoutesLoginOAuthCodeExchange
   path?: never
   query?: never
   url: "/login/github"
@@ -7983,7 +10992,7 @@ export type LoginWithGithubResponse =
   LoginWithGithubResponses[keyof LoginWithGithubResponses]
 
 export type LoginWithGoogleData = {
-  body: OAuthCodeExchange
+  body: AppApiRoutesLoginOAuthCodeExchange
   path?: never
   query?: never
   url: "/login/google"
@@ -8297,6 +11306,50 @@ export type UpdateCurrentUserResponses = {
 export type UpdateCurrentUserResponse =
   UpdateCurrentUserResponses[keyof UpdateCurrentUserResponses]
 
+export type PostUserEmailChangeCodeData = {
+  body: EmailChangeCode
+  path?: never
+  query?: never
+  url: "/user/email-change-code"
+}
+
+export type PostUserEmailChangeCodeErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostUserEmailChangeCodeError =
+  PostUserEmailChangeCodeErrors[keyof PostUserEmailChangeCodeErrors]
+
+export type PostUserEmailChangeCodeResponses = {
+  /**
+   * Successful Response
+   */
+  200: Message
+}
+
+export type PostUserEmailChangeCodeResponse =
+  PostUserEmailChangeCodeResponses[keyof PostUserEmailChangeCodeResponses]
+
+export type PostUserSessionsEndOthersData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/user/sessions/end-others"
+}
+
+export type PostUserSessionsEndOthersResponses = {
+  /**
+   * Successful Response
+   */
+  200: Message
+}
+
+export type PostUserSessionsEndOthersResponse =
+  PostUserSessionsEndOthersResponses[keyof PostUserSessionsEndOthersResponses]
+
 export type UpdateCurrentUserPasswordData = {
   body: UpdatePassword
   path?: never
@@ -8421,6 +11474,38 @@ export type RegisterUserResponses = {
 export type RegisterUserResponse =
   RegisterUserResponses[keyof RegisterUserResponses]
 
+export type GetUserStorageByIdData = {
+  body?: never
+  path: {
+    /**
+     * User Id
+     */
+    user_id: string
+  }
+  query?: never
+  url: "/users/{user_id}/storage"
+}
+
+export type GetUserStorageByIdErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserStorageByIdError =
+  GetUserStorageByIdErrors[keyof GetUserStorageByIdErrors]
+
+export type GetUserStorageByIdResponses = {
+  /**
+   * Successful Response
+   */
+  200: StorageUsage
+}
+
+export type GetUserStorageByIdResponse =
+  GetUserStorageByIdResponses[keyof GetUserStorageByIdResponses]
+
 export type DeleteUserData = {
   body?: never
   path: {
@@ -8511,6 +11596,38 @@ export type UpdateUserResponses = {
 }
 
 export type UpdateUserResponse = UpdateUserResponses[keyof UpdateUserResponses]
+
+export type PutUserSubscriptionAdminData = {
+  body: UserSubscriptionAdminUpdate
+  path: {
+    /**
+     * User Id
+     */
+    user_id: string
+  }
+  query?: never
+  url: "/users/{user_id}/subscription"
+}
+
+export type PutUserSubscriptionAdminErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PutUserSubscriptionAdminError =
+  PutUserSubscriptionAdminErrors[keyof PutUserSubscriptionAdminErrors]
+
+export type PutUserSubscriptionAdminResponses = {
+  /**
+   * Successful Response
+   */
+  200: UserSubscription
+}
+
+export type PutUserSubscriptionAdminResponse =
+  PutUserSubscriptionAdminResponses[keyof PutUserSubscriptionAdminResponses]
 
 export type GetUserGithubReposData = {
   body?: never
@@ -8749,7 +11866,7 @@ export type GetUserConnectedAccountsResponse =
   GetUserConnectedAccountsResponses[keyof GetUserConnectedAccountsResponses]
 
 export type PostUserZenodoAuthData = {
-  body: OAuthCodeExchange
+  body: AppApiRoutesUsersOAuthCodeExchange
   path?: never
   query?: never
   url: "/user/zenodo-auth"
@@ -8809,6 +11926,131 @@ export type GetUserGithubTokenResponses = {
 export type GetUserGithubTokenResponse =
   GetUserGithubTokenResponses[keyof GetUserGithubTokenResponses]
 
+export type PostUserHuggingfaceAuthStartData = {
+  body: HuggingFaceAuthStartRequest
+  path?: never
+  query?: never
+  url: "/user/huggingface-auth/start"
+}
+
+export type PostUserHuggingfaceAuthStartErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostUserHuggingfaceAuthStartError =
+  PostUserHuggingfaceAuthStartErrors[keyof PostUserHuggingfaceAuthStartErrors]
+
+export type PostUserHuggingfaceAuthStartResponses = {
+  /**
+   * Successful Response
+   */
+  200: HuggingFaceAuthStart
+}
+
+export type PostUserHuggingfaceAuthStartResponse =
+  PostUserHuggingfaceAuthStartResponses[keyof PostUserHuggingfaceAuthStartResponses]
+
+export type PostUserHuggingfaceAuthData = {
+  body: AppApiRoutesUsersOAuthCodeExchange
+  path?: never
+  query?: never
+  url: "/user/huggingface-auth"
+}
+
+export type PostUserHuggingfaceAuthErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostUserHuggingfaceAuthError =
+  PostUserHuggingfaceAuthErrors[keyof PostUserHuggingfaceAuthErrors]
+
+export type PostUserHuggingfaceAuthResponses = {
+  /**
+   * Successful Response
+   */
+  200: Message
+}
+
+export type PostUserHuggingfaceAuthResponse =
+  PostUserHuggingfaceAuthResponses[keyof PostUserHuggingfaceAuthResponses]
+
+export type GetUserHuggingfaceAccountData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/user/huggingface-account"
+}
+
+export type GetUserHuggingfaceAccountResponses = {
+  /**
+   * Successful Response
+   */
+  200: HuggingFaceAccount
+}
+
+export type GetUserHuggingfaceAccountResponse =
+  GetUserHuggingfaceAccountResponses[keyof GetUserHuggingfaceAccountResponses]
+
+export type PostUserBoxAuthStartData = {
+  body: BoxAuthStartRequest
+  path?: never
+  query?: never
+  url: "/user/box-auth/start"
+}
+
+export type PostUserBoxAuthStartErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostUserBoxAuthStartError =
+  PostUserBoxAuthStartErrors[keyof PostUserBoxAuthStartErrors]
+
+export type PostUserBoxAuthStartResponses = {
+  /**
+   * Successful Response
+   */
+  200: BoxAuthStart
+}
+
+export type PostUserBoxAuthStartResponse =
+  PostUserBoxAuthStartResponses[keyof PostUserBoxAuthStartResponses]
+
+export type PostUserBoxAuthData = {
+  body: AppApiRoutesUsersOAuthCodeExchange
+  path?: never
+  query?: never
+  url: "/user/box-auth"
+}
+
+export type PostUserBoxAuthErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostUserBoxAuthError =
+  PostUserBoxAuthErrors[keyof PostUserBoxAuthErrors]
+
+export type PostUserBoxAuthResponses = {
+  /**
+   * Successful Response
+   */
+  200: Message
+}
+
+export type PostUserBoxAuthResponse =
+  PostUserBoxAuthResponses[keyof PostUserBoxAuthResponses]
+
 export type GetUserOverleafTokenData = {
   body?: never
   path?: never
@@ -8853,8 +12095,329 @@ export type PutUserOverleafTokenResponses = {
 export type PutUserOverleafTokenResponse =
   PutUserOverleafTokenResponses[keyof PutUserOverleafTokenResponses]
 
+export type GetUserOverleafSessionData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/user/overleaf-session"
+}
+
+export type GetUserOverleafSessionResponses = {
+  /**
+   * Successful Response
+   */
+  200: OverleafSessionResponse
+}
+
+export type GetUserOverleafSessionResponse =
+  GetUserOverleafSessionResponses[keyof GetUserOverleafSessionResponses]
+
+export type PutUserOverleafSessionData = {
+  body: OverleafSessionPut
+  path?: never
+  query?: never
+  url: "/user/overleaf-session"
+}
+
+export type PutUserOverleafSessionErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PutUserOverleafSessionError =
+  PutUserOverleafSessionErrors[keyof PutUserOverleafSessionErrors]
+
+export type PutUserOverleafSessionResponses = {
+  /**
+   * Successful Response
+   */
+  200: Message
+}
+
+export type PutUserOverleafSessionResponse =
+  PutUserOverleafSessionResponses[keyof PutUserOverleafSessionResponses]
+
+export type PostUserGooglePresentationData = {
+  body: GooglePresentationPost
+  path?: never
+  query?: never
+  url: "/user/google/presentations"
+}
+
+export type PostUserGooglePresentationErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostUserGooglePresentationError =
+  PostUserGooglePresentationErrors[keyof PostUserGooglePresentationErrors]
+
+export type PostUserGooglePresentationResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleFile
+}
+
+export type PostUserGooglePresentationResponse =
+  PostUserGooglePresentationResponses[keyof PostUserGooglePresentationResponses]
+
+export type GetUserGooglePickerData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/user/google/picker"
+}
+
+export type GetUserGooglePickerResponses = {
+  /**
+   * Successful Response
+   */
+  200: GooglePicker
+}
+
+export type GetUserGooglePickerResponse =
+  GetUserGooglePickerResponses[keyof GetUserGooglePickerResponses]
+
+export type GetUserGoogleFileData = {
+  body?: never
+  path: {
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/user/google/files/{file_id}"
+}
+
+export type GetUserGoogleFileErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserGoogleFileError =
+  GetUserGoogleFileErrors[keyof GetUserGoogleFileErrors]
+
+export type GetUserGoogleFileResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleFile
+}
+
+export type GetUserGoogleFileResponse =
+  GetUserGoogleFileResponses[keyof GetUserGoogleFileResponses]
+
+export type PostUserGooglePresentationFigureData = {
+  body: BodyUsersPostUserGooglePresentationFigure
+  path: {
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query: {
+    /**
+     * Path
+     */
+    path: string
+  }
+  url: "/user/google/files/{file_id}/figures"
+}
+
+export type PostUserGooglePresentationFigureErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostUserGooglePresentationFigureError =
+  PostUserGooglePresentationFigureErrors[keyof PostUserGooglePresentationFigureErrors]
+
+export type PostUserGooglePresentationFigureResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleFigurePut
+}
+
+export type PostUserGooglePresentationFigureResponse =
+  PostUserGooglePresentationFigureResponses[keyof PostUserGooglePresentationFigureResponses]
+
+export type GetUserGooglePresentationSlidesData = {
+  body?: never
+  path: {
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/user/google/files/{file_id}/slides"
+}
+
+export type GetUserGooglePresentationSlidesErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserGooglePresentationSlidesError =
+  GetUserGooglePresentationSlidesErrors[keyof GetUserGooglePresentationSlidesErrors]
+
+export type GetUserGooglePresentationSlidesResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleSlides
+}
+
+export type GetUserGooglePresentationSlidesResponse =
+  GetUserGooglePresentationSlidesResponses[keyof GetUserGooglePresentationSlidesResponses]
+
+export type PostUserGooglePresentationSlideTagsData = {
+  body: GoogleSlideTagsPost
+  path: {
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/user/google/files/{file_id}/slide-tags"
+}
+
+export type PostUserGooglePresentationSlideTagsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostUserGooglePresentationSlideTagsError =
+  PostUserGooglePresentationSlideTagsErrors[keyof PostUserGooglePresentationSlideTagsErrors]
+
+export type PostUserGooglePresentationSlideTagsResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleSlideTagsResponse
+}
+
+export type PostUserGooglePresentationSlideTagsResponse =
+  PostUserGooglePresentationSlideTagsResponses[keyof PostUserGooglePresentationSlideTagsResponses]
+
+export type GetUserGooglePresentationComponentsData = {
+  body?: never
+  path: {
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/user/google/files/{file_id}/components"
+}
+
+export type GetUserGooglePresentationComponentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserGooglePresentationComponentsError =
+  GetUserGooglePresentationComponentsErrors[keyof GetUserGooglePresentationComponentsErrors]
+
+export type GetUserGooglePresentationComponentsResponses = {
+  /**
+   * Response Users-Get User Google Presentation Components
+   *
+   * Successful Response
+   */
+  200: Array<GoogleComponent>
+}
+
+export type GetUserGooglePresentationComponentsResponse =
+  GetUserGooglePresentationComponentsResponses[keyof GetUserGooglePresentationComponentsResponses]
+
+export type PutUserGooglePresentationComponentsData = {
+  body: GoogleComponentsPut
+  path: {
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/user/google/files/{file_id}/components"
+}
+
+export type PutUserGooglePresentationComponentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PutUserGooglePresentationComponentsError =
+  PutUserGooglePresentationComponentsErrors[keyof PutUserGooglePresentationComponentsErrors]
+
+export type PutUserGooglePresentationComponentsResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleComponentsPutResponse
+}
+
+export type PutUserGooglePresentationComponentsResponse =
+  PutUserGooglePresentationComponentsResponses[keyof PutUserGooglePresentationComponentsResponses]
+
+export type GetUserGoogleFileExportData = {
+  body?: never
+  path: {
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query: {
+    /**
+     * Format
+     */
+    format: string
+  }
+  url: "/user/google/files/{file_id}/export"
+}
+
+export type GetUserGoogleFileExportErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserGoogleFileExportError =
+  GetUserGoogleFileExportErrors[keyof GetUserGoogleFileExportErrors]
+
+export type GetUserGoogleFileExportResponses = {
+  /**
+   * Successful Response
+   */
+  200: unknown
+}
+
 export type PostUserGoogleAuthData = {
-  body: OAuthCodeExchange
+  body: AppApiRoutesUsersOAuthCodeExchange
   path?: never
   query?: never
   url: "/user/google-auth"
@@ -8881,7 +12444,7 @@ export type PostUserGoogleAuthResponse =
   PostUserGoogleAuthResponses[keyof PostUserGoogleAuthResponses]
 
 export type PostUserGithubAuthData = {
-  body: OAuthCodeExchange
+  body: AppApiRoutesUsersOAuthCodeExchange
   path?: never
   query?: never
   url: "/user/github-auth"
@@ -8951,6 +12514,121 @@ export type PostUserZoteroAuthResponses = {
 export type PostUserZoteroAuthResponse =
   PostUserZoteroAuthResponses[keyof PostUserZoteroAuthResponses]
 
+export type GetUserS3ConnectionsData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/user/s3-connections"
+}
+
+export type GetUserS3ConnectionsResponses = {
+  /**
+   * Response Users-Get User S3 Connections
+   *
+   * Successful Response
+   */
+  200: Array<S3ConnectionPublic>
+}
+
+export type GetUserS3ConnectionsResponse =
+  GetUserS3ConnectionsResponses[keyof GetUserS3ConnectionsResponses]
+
+export type PostUserS3ConnectionData = {
+  body: S3ConnectionPost
+  path?: never
+  query?: never
+  url: "/user/s3-connections"
+}
+
+export type PostUserS3ConnectionErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostUserS3ConnectionError =
+  PostUserS3ConnectionErrors[keyof PostUserS3ConnectionErrors]
+
+export type PostUserS3ConnectionResponses = {
+  /**
+   * Successful Response
+   */
+  200: S3ConnectionPublic
+}
+
+export type PostUserS3ConnectionResponse =
+  PostUserS3ConnectionResponses[keyof PostUserS3ConnectionResponses]
+
+export type DeleteUserS3ConnectionData = {
+  body?: never
+  path: {
+    /**
+     * Name
+     */
+    name: string
+  }
+  query?: {
+    /**
+     * Storage Action
+     */
+    storage_action?: "transfer" | "orphan" | null
+  }
+  url: "/user/s3-connections/{name}"
+}
+
+export type DeleteUserS3ConnectionErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type DeleteUserS3ConnectionError =
+  DeleteUserS3ConnectionErrors[keyof DeleteUserS3ConnectionErrors]
+
+export type DeleteUserS3ConnectionResponses = {
+  /**
+   * Successful Response
+   */
+  200: Message
+}
+
+export type DeleteUserS3ConnectionResponse =
+  DeleteUserS3ConnectionResponses[keyof DeleteUserS3ConnectionResponses]
+
+export type PutUserS3ConnectionData = {
+  body: S3ConnectionPut
+  path: {
+    /**
+     * Name
+     */
+    name: string
+  }
+  query?: never
+  url: "/user/s3-connections/{name}"
+}
+
+export type PutUserS3ConnectionErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PutUserS3ConnectionError =
+  PutUserS3ConnectionErrors[keyof PutUserS3ConnectionErrors]
+
+export type PutUserS3ConnectionResponses = {
+  /**
+   * Successful Response
+   */
+  200: S3ConnectionPublic
+}
+
+export type PutUserS3ConnectionResponse =
+  PutUserS3ConnectionResponses[keyof PutUserS3ConnectionResponses]
+
 export type DeleteUserExternalCredentialData = {
   body?: never
   path: {
@@ -8959,7 +12637,12 @@ export type DeleteUserExternalCredentialData = {
      */
     provider: string
   }
-  query?: never
+  query?: {
+    /**
+     * Storage Action
+     */
+    storage_action?: "transfer" | "orphan" | null
+  }
   url: "/user/external-credentials/{provider}"
 }
 
@@ -9079,6 +12762,130 @@ export type PutUserOnboardingFlagResponses = {
 
 export type PutUserOnboardingFlagResponse =
   PutUserOnboardingFlagResponses[keyof PutUserOnboardingFlagResponses]
+
+export type DeleteUserTotpData = {
+  body: TotpCode
+  path?: never
+  query?: never
+  url: "/user/totp"
+}
+
+export type DeleteUserTotpErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type DeleteUserTotpError =
+  DeleteUserTotpErrors[keyof DeleteUserTotpErrors]
+
+export type DeleteUserTotpResponses = {
+  /**
+   * Successful Response
+   */
+  200: TotpStatus
+}
+
+export type DeleteUserTotpResponse =
+  DeleteUserTotpResponses[keyof DeleteUserTotpResponses]
+
+export type GetUserTotpData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/user/totp"
+}
+
+export type GetUserTotpErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserTotpError = GetUserTotpErrors[keyof GetUserTotpErrors]
+
+export type GetUserTotpResponses = {
+  /**
+   * Successful Response
+   */
+  200: TotpStatus
+}
+
+export type GetUserTotpResponse =
+  GetUserTotpResponses[keyof GetUserTotpResponses]
+
+export type PostUserTotpData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/user/totp"
+}
+
+export type PostUserTotpResponses = {
+  /**
+   * Successful Response
+   */
+  200: TotpSetup
+}
+
+export type PostUserTotpResponse =
+  PostUserTotpResponses[keyof PostUserTotpResponses]
+
+export type PostUserTotpConfirmData = {
+  body: TotpConfirm
+  path?: never
+  query?: never
+  url: "/user/totp/confirm"
+}
+
+export type PostUserTotpConfirmErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostUserTotpConfirmError =
+  PostUserTotpConfirmErrors[keyof PostUserTotpConfirmErrors]
+
+export type PostUserTotpConfirmResponses = {
+  /**
+   * Successful Response
+   */
+  200: TotpStatus
+}
+
+export type PostUserTotpConfirmResponse =
+  PostUserTotpConfirmResponses[keyof PostUserTotpConfirmResponses]
+
+export type PostUserTotpVerifyData = {
+  body: TotpCode
+  path?: never
+  query?: never
+  url: "/user/totp/verify"
+}
+
+export type PostUserTotpVerifyErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostUserTotpVerifyError =
+  PostUserTotpVerifyErrors[keyof PostUserTotpVerifyErrors]
+
+export type PostUserTotpVerifyResponses = {
+  /**
+   * Successful Response
+   */
+  200: TotpStatus
+}
+
+export type PostUserTotpVerifyResponse =
+  PostUserTotpVerifyResponses[keyof PostUserTotpVerifyResponses]
 
 export type GetHubVersionData = {
   body?: never
@@ -9223,6 +13030,41 @@ export type PostDiscountCodeResponses = {
 
 export type PostDiscountCodeResponse =
   PostDiscountCodeResponses[keyof PostDiscountCodeResponses]
+
+export type GetHubStatsData = {
+  body?: never
+  path?: never
+  query?: {
+    /**
+     * Exclude
+     */
+    exclude?: Array<string>
+    /**
+     * Include Superusers
+     */
+    include_superusers?: boolean
+  }
+  url: "/stats"
+}
+
+export type GetHubStatsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetHubStatsError = GetHubStatsErrors[keyof GetHubStatsErrors]
+
+export type GetHubStatsResponses = {
+  /**
+   * Successful Response
+   */
+  200: HubStats
+}
+
+export type GetHubStatsResponse =
+  GetHubStatsResponses[keyof GetHubStatsResponses]
 
 export type GetSubscriptionPlansData = {
   body?: never
@@ -9568,7 +13410,12 @@ export type DeleteProjectData = {
      */
     project_name: string
   }
-  query?: never
+  query?: {
+    /**
+     * Delete Hub Storage
+     */
+    delete_hub_storage?: boolean
+  }
   url: "/projects/{owner_name}/{project_name}"
 }
 
@@ -9677,7 +13524,12 @@ export type DeleteProjectByIdData = {
      */
     project_id: string
   }
-  query?: never
+  query?: {
+    /**
+     * Delete Hub Storage
+     */
+    delete_hub_storage?: boolean
+  }
   url: "/projects/{project_id}"
 }
 
@@ -10503,6 +14355,46 @@ export type PostProjectQuestionResponses = {
 export type PostProjectQuestionResponse =
   PostProjectQuestionResponses[keyof PostProjectQuestionResponses]
 
+export type DeleteProjectQuestionData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * Number
+     */
+    number: number
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/questions/{number}"
+}
+
+export type DeleteProjectQuestionErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type DeleteProjectQuestionError =
+  DeleteProjectQuestionErrors[keyof DeleteProjectQuestionErrors]
+
+export type DeleteProjectQuestionResponses = {
+  /**
+   * Successful Response
+   */
+  200: Message
+}
+
+export type DeleteProjectQuestionResponse =
+  DeleteProjectQuestionResponses[keyof DeleteProjectQuestionResponses]
+
 export type PutProjectQuestionData = {
   body: QuestionPut
   path: {
@@ -11291,6 +15183,47 @@ export type GetProjectPublicationComponentsResponses = {
 export type GetProjectPublicationComponentsResponse =
   GetProjectPublicationComponentsResponses[keyof GetProjectPublicationComponentsResponses]
 
+export type PostProjectLatexComponentsData = {
+  body: LatexComponentsRequest
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: {
+    /**
+     * Ref
+     */
+    ref?: string | null
+  }
+  url: "/projects/{owner_name}/{project_name}/latex-components"
+}
+
+export type PostProjectLatexComponentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectLatexComponentsError =
+  PostProjectLatexComponentsErrors[keyof PostProjectLatexComponentsErrors]
+
+export type PostProjectLatexComponentsResponses = {
+  /**
+   * Successful Response
+   */
+  200: LatexComponents
+}
+
+export type PostProjectLatexComponentsResponse =
+  PostProjectLatexComponentsResponses[keyof PostProjectLatexComponentsResponses]
+
 export type PostProjectMiscData = {
   body: MiscArtifactPost
   path: {
@@ -11326,6 +15259,42 @@ export type PostProjectMiscResponses = {
 
 export type PostProjectMiscResponse =
   PostProjectMiscResponses[keyof PostProjectMiscResponses]
+
+export type PostProjectImportUpdateData = {
+  body: ImportUpdatePost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/imports/update"
+}
+
+export type PostProjectImportUpdateErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectImportUpdateError =
+  PostProjectImportUpdateErrors[keyof PostProjectImportUpdateErrors]
+
+export type PostProjectImportUpdateResponses = {
+  /**
+   * Successful Response
+   */
+  200: ImportUpdate
+}
+
+export type PostProjectImportUpdateResponse =
+  PostProjectImportUpdateResponses[keyof PostProjectImportUpdateResponses]
 
 export type GetProjectPresentationsData = {
   body?: never
@@ -11369,6 +15338,371 @@ export type GetProjectPresentationsResponses = {
 
 export type GetProjectPresentationsResponse =
   GetProjectPresentationsResponses[keyof GetProjectPresentationsResponses]
+
+export type PostProjectGoogleSlidesPresentationData = {
+  body: GoogleSlidesPresentationPost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/presentations/google-slides"
+}
+
+export type PostProjectGoogleSlidesPresentationErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectGoogleSlidesPresentationError =
+  PostProjectGoogleSlidesPresentationErrors[keyof PostProjectGoogleSlidesPresentationErrors]
+
+export type PostProjectGoogleSlidesPresentationResponses = {
+  /**
+   * Successful Response
+   */
+  200: Presentation
+}
+
+export type PostProjectGoogleSlidesPresentationResponse =
+  PostProjectGoogleSlidesPresentationResponses[keyof PostProjectGoogleSlidesPresentationResponses]
+
+export type GetProjectGoogleFileData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}"
+}
+
+export type GetProjectGoogleFileErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectGoogleFileError =
+  GetProjectGoogleFileErrors[keyof GetProjectGoogleFileErrors]
+
+export type GetProjectGoogleFileResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleFile
+}
+
+export type GetProjectGoogleFileResponse =
+  GetProjectGoogleFileResponses[keyof GetProjectGoogleFileResponses]
+
+export type PostProjectGoogleFileData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}"
+}
+
+export type PostProjectGoogleFileErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectGoogleFileError =
+  PostProjectGoogleFileErrors[keyof PostProjectGoogleFileErrors]
+
+export type PostProjectGoogleFileResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleFile
+}
+
+export type PostProjectGoogleFileResponse =
+  PostProjectGoogleFileResponses[keyof PostProjectGoogleFileResponses]
+
+export type GetProjectGoogleFileExportData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query: {
+    /**
+     * Format
+     */
+    format: string
+  }
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/export"
+}
+
+export type GetProjectGoogleFileExportErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectGoogleFileExportError =
+  GetProjectGoogleFileExportErrors[keyof GetProjectGoogleFileExportErrors]
+
+export type GetProjectGoogleFileExportResponses = {
+  /**
+   * Successful Response
+   */
+  200: unknown
+}
+
+export type PostProjectGoogleFileFigureData = {
+  body: BodyProjectsPostProjectGoogleFileFigure
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query: {
+    /**
+     * Path
+     */
+    path: string
+  }
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/figures"
+}
+
+export type PostProjectGoogleFileFigureErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectGoogleFileFigureError =
+  PostProjectGoogleFileFigureErrors[keyof PostProjectGoogleFileFigureErrors]
+
+export type PostProjectGoogleFileFigureResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleFigurePut
+}
+
+export type PostProjectGoogleFileFigureResponse =
+  PostProjectGoogleFileFigureResponses[keyof PostProjectGoogleFileFigureResponses]
+
+export type GetProjectGoogleFileSlidesData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/slides"
+}
+
+export type GetProjectGoogleFileSlidesErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectGoogleFileSlidesError =
+  GetProjectGoogleFileSlidesErrors[keyof GetProjectGoogleFileSlidesErrors]
+
+export type GetProjectGoogleFileSlidesResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleSlides
+}
+
+export type GetProjectGoogleFileSlidesResponse =
+  GetProjectGoogleFileSlidesResponses[keyof GetProjectGoogleFileSlidesResponses]
+
+export type PostProjectGoogleFileSlideTagsData = {
+  body: GoogleSlideTagsPost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/slide-tags"
+}
+
+export type PostProjectGoogleFileSlideTagsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectGoogleFileSlideTagsError =
+  PostProjectGoogleFileSlideTagsErrors[keyof PostProjectGoogleFileSlideTagsErrors]
+
+export type PostProjectGoogleFileSlideTagsResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleSlideTagsResponse
+}
+
+export type PostProjectGoogleFileSlideTagsResponse =
+  PostProjectGoogleFileSlideTagsResponses[keyof PostProjectGoogleFileSlideTagsResponses]
+
+export type GetProjectGoogleFileComponentsData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/components"
+}
+
+export type GetProjectGoogleFileComponentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectGoogleFileComponentsError =
+  GetProjectGoogleFileComponentsErrors[keyof GetProjectGoogleFileComponentsErrors]
+
+export type GetProjectGoogleFileComponentsResponses = {
+  /**
+   * Response Projects-Get Project Google File Components
+   *
+   * Successful Response
+   */
+  200: Array<GoogleComponent>
+}
+
+export type GetProjectGoogleFileComponentsResponse =
+  GetProjectGoogleFileComponentsResponses[keyof GetProjectGoogleFileComponentsResponses]
+
+export type PutProjectGoogleFileComponentsData = {
+  body: GoogleComponentsPut
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/components"
+}
+
+export type PutProjectGoogleFileComponentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PutProjectGoogleFileComponentsError =
+  PutProjectGoogleFileComponentsErrors[keyof PutProjectGoogleFileComponentsErrors]
+
+export type PutProjectGoogleFileComponentsResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleComponentsPutResponse
+}
+
+export type PutProjectGoogleFileComponentsResponse =
+  PutProjectGoogleFileComponentsResponses[keyof PutProjectGoogleFileComponentsResponses]
 
 export type PostProjectOverleafPublicationData = {
   body: BodyProjectsPostProjectOverleafPublication
@@ -11644,6 +15978,42 @@ export type GetProjectPipelineResponses = {
 
 export type GetProjectPipelineResponse =
   GetProjectPipelineResponses[keyof GetProjectPipelineResponses]
+
+export type PutProjectPipelineData = {
+  body: PipelinePut
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/pipeline"
+}
+
+export type PutProjectPipelineErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PutProjectPipelineError =
+  PutProjectPipelineErrors[keyof PutProjectPipelineErrors]
+
+export type PutProjectPipelineResponses = {
+  /**
+   * Successful Response
+   */
+  200: PipelineYaml
+}
+
+export type PutProjectPipelineResponse =
+  PutProjectPipelineResponses[keyof PutProjectPipelineResponses]
 
 export type GetProjectPipelineStageData = {
   body?: never
@@ -13568,12 +17938,7 @@ export type GetProjectDvcFileData = {
      */
     md5: string
   }
-  query?: {
-    /**
-     * Scope
-     */
-    scope?: string | null
-  }
+  query?: never
   url: "/projects/{owner_name}/{project_name}/dvc/files/md5/{idx}/{md5}"
 }
 
@@ -13614,12 +17979,7 @@ export type PostProjectDvcFileData = {
      */
     md5: string
   }
-  query?: {
-    /**
-     * Scope
-     */
-    scope?: string | null
-  }
+  query?: never
   url: "/projects/{owner_name}/{project_name}/dvc/files/md5/{idx}/{md5}"
 }
 
@@ -13804,6 +18164,284 @@ export type PostProjectMapPathsResponses = {
 export type PostProjectMapPathsResponse =
   PostProjectMapPathsResponses[keyof PostProjectMapPathsResponses]
 
+export type PostProjectStageFromScriptOrNotebookData = {
+  body: StageFromScriptOrNotebookPost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/pipeline/stages/from-script-or-notebook"
+}
+
+export type PostProjectStageFromScriptOrNotebookErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectStageFromScriptOrNotebookError =
+  PostProjectStageFromScriptOrNotebookErrors[keyof PostProjectStageFromScriptOrNotebookErrors]
+
+export type PostProjectStageFromScriptOrNotebookResponses = {
+  /**
+   * Successful Response
+   */
+  200: StageFromScriptOrNotebookResponse
+}
+
+export type PostProjectStageFromScriptOrNotebookResponse =
+  PostProjectStageFromScriptOrNotebookResponses[keyof PostProjectStageFromScriptOrNotebookResponses]
+
+export type PostProjectPipelineStageData = {
+  body: StagePost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/pipeline/stages"
+}
+
+export type PostProjectPipelineStageErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectPipelineStageError =
+  PostProjectPipelineStageErrors[keyof PostProjectPipelineStageErrors]
+
+export type PostProjectPipelineStageResponses = {
+  /**
+   * Successful Response
+   */
+  200: PipelineStage
+}
+
+export type PostProjectPipelineStageResponse =
+  PostProjectPipelineStageResponses[keyof PostProjectPipelineStageResponses]
+
+export type PostProjectPipelineExportStageData = {
+  body: ExportStagePost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/pipeline/stages/export"
+}
+
+export type PostProjectPipelineExportStageErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectPipelineExportStageError =
+  PostProjectPipelineExportStageErrors[keyof PostProjectPipelineExportStageErrors]
+
+export type PostProjectPipelineExportStageResponses = {
+  /**
+   * Successful Response
+   */
+  200: ExportStage
+}
+
+export type PostProjectPipelineExportStageResponse =
+  PostProjectPipelineExportStageResponses[keyof PostProjectPipelineExportStageResponses]
+
+export type GetProjectPipelineRunsData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: {
+    /**
+     * Limit
+     */
+    limit?: number
+    /**
+     * Offset
+     */
+    offset?: number
+  }
+  url: "/projects/{owner_name}/{project_name}/pipeline/runs"
+}
+
+export type GetProjectPipelineRunsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectPipelineRunsError =
+  GetProjectPipelineRunsErrors[keyof GetProjectPipelineRunsErrors]
+
+export type GetProjectPipelineRunsResponses = {
+  /**
+   * Successful Response
+   */
+  200: PipelineRuns
+}
+
+export type GetProjectPipelineRunsResponse =
+  GetProjectPipelineRunsResponses[keyof GetProjectPipelineRunsResponses]
+
+export type PostProjectPipelineRunData = {
+  body: PipelineRunPost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/pipeline/runs"
+}
+
+export type PostProjectPipelineRunErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectPipelineRunError =
+  PostProjectPipelineRunErrors[keyof PostProjectPipelineRunErrors]
+
+export type PostProjectPipelineRunResponses = {
+  /**
+   * Successful Response
+   */
+  200: PipelineRun
+}
+
+export type PostProjectPipelineRunResponse =
+  PostProjectPipelineRunResponses[keyof PostProjectPipelineRunResponses]
+
+export type GetProjectPipelineRunLogsData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * Run Id
+     */
+    run_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/pipeline/runs/{run_id}/logs"
+}
+
+export type GetProjectPipelineRunLogsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectPipelineRunLogsError =
+  GetProjectPipelineRunLogsErrors[keyof GetProjectPipelineRunLogsErrors]
+
+export type GetProjectPipelineRunLogsResponses = {
+  /**
+   * Successful Response
+   */
+  200: PipelineRunLogs
+}
+
+export type GetProjectPipelineRunLogsResponse =
+  GetProjectPipelineRunLogsResponses[keyof GetProjectPipelineRunLogsResponses]
+
+export type GetProjectProvenanceData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query: {
+    /**
+     * Path
+     */
+    path: string
+    /**
+     * Key
+     */
+    key?: string | null
+    /**
+     * Ref
+     */
+    ref?: string | null
+  }
+  url: "/projects/{owner_name}/{project_name}/provenance"
+}
+
+export type GetProjectProvenanceErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectProvenanceError =
+  GetProjectProvenanceErrors[keyof GetProjectProvenanceErrors]
+
+export type GetProjectProvenanceResponses = {
+  /**
+   * Successful Response
+   */
+  200: Provenance
+}
+
+export type GetProjectProvenanceResponse =
+  GetProjectProvenanceResponses[keyof GetProjectProvenanceResponses]
+
 export type PostProjectFigureScriptData = {
   body: FigureScriptPost
   path: {
@@ -13877,6 +18515,18 @@ export type GetProjectDatasetCsvData = {
      * Col Limit
      */
     col_limit?: number
+    /**
+     * Sort Col
+     */
+    sort_col?: number | null
+    /**
+     * Descending
+     */
+    descending?: boolean
+    /**
+     * Q
+     */
+    q?: string | null
   }
   url: "/projects/{owner_name}/{project_name}/dataset-csv/{path}"
 }
@@ -14381,6 +19031,244 @@ export type PostContribRequestResponseResponses = {
 
 export type PostContribRequestResponseResponse =
   PostContribRequestResponseResponses[keyof PostContribRequestResponseResponses]
+
+export type DeleteProjectLatexCommentData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query: {
+    /**
+     * Path
+     */
+    path: string
+    /**
+     * Key
+     */
+    key: string
+    /**
+     * Ref
+     */
+    ref?: string | null
+  }
+  url: "/projects/{owner_name}/{project_name}/latex-comments"
+}
+
+export type DeleteProjectLatexCommentErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type DeleteProjectLatexCommentError =
+  DeleteProjectLatexCommentErrors[keyof DeleteProjectLatexCommentErrors]
+
+export type DeleteProjectLatexCommentResponses = {
+  /**
+   * Successful Response
+   */
+  200: LatexComments
+}
+
+export type DeleteProjectLatexCommentResponse =
+  DeleteProjectLatexCommentResponses[keyof DeleteProjectLatexCommentResponses]
+
+export type GetProjectLatexCommentsData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query: {
+    /**
+     * Path
+     */
+    path: string
+    /**
+     * Ref
+     */
+    ref?: string | null
+  }
+  url: "/projects/{owner_name}/{project_name}/latex-comments"
+}
+
+export type GetProjectLatexCommentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectLatexCommentsError =
+  GetProjectLatexCommentsErrors[keyof GetProjectLatexCommentsErrors]
+
+export type GetProjectLatexCommentsResponses = {
+  /**
+   * Successful Response
+   */
+  200: LatexComments
+}
+
+export type GetProjectLatexCommentsResponse =
+  GetProjectLatexCommentsResponses[keyof GetProjectLatexCommentsResponses]
+
+export type PatchProjectLatexCommentData = {
+  body: LatexCommentPatch
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/latex-comments"
+}
+
+export type PatchProjectLatexCommentErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PatchProjectLatexCommentError =
+  PatchProjectLatexCommentErrors[keyof PatchProjectLatexCommentErrors]
+
+export type PatchProjectLatexCommentResponses = {
+  /**
+   * Successful Response
+   */
+  200: LatexComments
+}
+
+export type PatchProjectLatexCommentResponse =
+  PatchProjectLatexCommentResponses[keyof PatchProjectLatexCommentResponses]
+
+export type PostProjectLatexCommentData = {
+  body: LatexCommentPost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/latex-comments"
+}
+
+export type PostProjectLatexCommentErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectLatexCommentError =
+  PostProjectLatexCommentErrors[keyof PostProjectLatexCommentErrors]
+
+export type PostProjectLatexCommentResponses = {
+  /**
+   * Successful Response
+   */
+  200: LatexComments
+}
+
+export type PostProjectLatexCommentResponse =
+  PostProjectLatexCommentResponses[keyof PostProjectLatexCommentResponses]
+
+export type PostProjectLatexCommentReplyData = {
+  body: LatexCommentReplyPost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/latex-comments/replies"
+}
+
+export type PostProjectLatexCommentReplyErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectLatexCommentReplyError =
+  PostProjectLatexCommentReplyErrors[keyof PostProjectLatexCommentReplyErrors]
+
+export type PostProjectLatexCommentReplyResponses = {
+  /**
+   * Successful Response
+   */
+  200: LatexComments
+}
+
+export type PostProjectLatexCommentReplyResponse =
+  PostProjectLatexCommentReplyResponses[keyof PostProjectLatexCommentReplyResponses]
+
+export type PostProjectLatexCommentsMoveData = {
+  body: LatexCommentsMove
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/latex-comments/move"
+}
+
+export type PostProjectLatexCommentsMoveErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectLatexCommentsMoveError =
+  PostProjectLatexCommentsMoveErrors[keyof PostProjectLatexCommentsMoveErrors]
+
+export type PostProjectLatexCommentsMoveResponses = {
+  /**
+   * Successful Response
+   */
+  200: LatexComments
+}
+
+export type PostProjectLatexCommentsMoveResponse =
+  PostProjectLatexCommentsMoveResponses[keyof PostProjectLatexCommentsMoveResponses]
 
 export type GetReferencesData = {
   body?: never
@@ -15257,6 +20145,78 @@ export type AddOrgMemberResponses = {
 export type AddOrgMemberResponse =
   AddOrgMemberResponses[keyof AddOrgMemberResponses]
 
+export type DeleteOrgMemberData = {
+  body?: never
+  path: {
+    /**
+     * Org Name
+     */
+    org_name: string
+    /**
+     * Username
+     */
+    username: string
+  }
+  query?: never
+  url: "/orgs/{org_name}/members/{username}"
+}
+
+export type DeleteOrgMemberErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type DeleteOrgMemberError =
+  DeleteOrgMemberErrors[keyof DeleteOrgMemberErrors]
+
+export type DeleteOrgMemberResponses = {
+  /**
+   * Successful Response
+   */
+  200: Message
+}
+
+export type DeleteOrgMemberResponse =
+  DeleteOrgMemberResponses[keyof DeleteOrgMemberResponses]
+
+export type UpdateOrgMemberData = {
+  body: OrgMemberPatch
+  path: {
+    /**
+     * Org Name
+     */
+    org_name: string
+    /**
+     * Username
+     */
+    username: string
+  }
+  query?: never
+  url: "/orgs/{org_name}/members/{username}"
+}
+
+export type UpdateOrgMemberErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type UpdateOrgMemberError =
+  UpdateOrgMemberErrors[keyof UpdateOrgMemberErrors]
+
+export type UpdateOrgMemberResponses = {
+  /**
+   * Successful Response
+   */
+  200: Message
+}
+
+export type UpdateOrgMemberResponse =
+  UpdateOrgMemberResponses[keyof UpdateOrgMemberResponses]
+
 export type PutOrgSubscriptionData = {
   body: OrgSubscriptionUpdate
   path: {
@@ -15604,3 +20564,735 @@ export type GetFeatureVotesResponses = {
 
 export type GetFeatureVotesResponse =
   GetFeatureVotesResponses[keyof GetFeatureVotesResponses]
+
+export type GetAccountStorageData = {
+  body?: never
+  path: {
+    /**
+     * Account Name
+     */
+    account_name: string
+  }
+  query?: never
+  url: "/accounts/{account_name}/storage"
+}
+
+export type GetAccountStorageErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetAccountStorageError =
+  GetAccountStorageErrors[keyof GetAccountStorageErrors]
+
+export type GetAccountStorageResponses = {
+  /**
+   * Response Storage-Get Account Storage
+   *
+   * Successful Response
+   */
+  200: Array<StorageResourcePublic>
+}
+
+export type GetAccountStorageResponse =
+  GetAccountStorageResponses[keyof GetAccountStorageResponses]
+
+export type DeleteAccountStorageData = {
+  body?: never
+  path: {
+    /**
+     * Account Name
+     */
+    account_name: string
+    /**
+     * Storage Name
+     */
+    storage_name: string
+  }
+  query?: never
+  url: "/accounts/{account_name}/storage/{storage_name}"
+}
+
+export type DeleteAccountStorageErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type DeleteAccountStorageError =
+  DeleteAccountStorageErrors[keyof DeleteAccountStorageErrors]
+
+export type DeleteAccountStorageResponses = {
+  /**
+   * Successful Response
+   */
+  200: unknown
+}
+
+export type GetUserServiceStorageData = {
+  body?: never
+  path: {
+    /**
+     * Provider
+     */
+    provider: "huggingface" | "box" | "s3"
+  }
+  query?: {
+    /**
+     * Connection
+     */
+    connection?: string
+  }
+  url: "/user/storage/{provider}"
+}
+
+export type GetUserServiceStorageErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserServiceStorageError =
+  GetUserServiceStorageErrors[keyof GetUserServiceStorageErrors]
+
+export type GetUserServiceStorageResponses = {
+  /**
+   * Response Storage-Get User Service Storage
+   *
+   * Successful Response
+   */
+  200: Array<CredentialStoragePublic>
+}
+
+export type GetUserServiceStorageResponse =
+  GetUserServiceStorageResponses[keyof GetUserServiceStorageResponses]
+
+export type GetUserStorageTransferData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/user/storage-transfer"
+}
+
+export type GetUserStorageTransferResponses = {
+  /**
+   * Successful Response
+   */
+  200: StorageTransferStatus
+}
+
+export type GetUserStorageTransferResponse =
+  GetUserStorageTransferResponses[keyof GetUserStorageTransferResponses]
+
+export type GetProjectStorageData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/storage"
+}
+
+export type GetProjectStorageErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectStorageError =
+  GetProjectStorageErrors[keyof GetProjectStorageErrors]
+
+export type GetProjectStorageResponses = {
+  /**
+   * Successful Response
+   */
+  200: ProjectStorageSettings
+}
+
+export type GetProjectStorageResponse =
+  GetProjectStorageResponses[keyof GetProjectStorageResponses]
+
+export type PutProjectStorageData = {
+  body: ProjectStoragePut
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/storage"
+}
+
+export type PutProjectStorageErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PutProjectStorageError =
+  PutProjectStorageErrors[keyof PutProjectStorageErrors]
+
+export type PutProjectStorageResponses = {
+  /**
+   * Successful Response
+   */
+  200: ProjectStorageSettings
+}
+
+export type PutProjectStorageResponse =
+  PutProjectStorageResponses[keyof PutProjectStorageResponses]
+
+export type GetProjectStorageUsageData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/storage/usage"
+}
+
+export type GetProjectStorageUsageErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectStorageUsageError =
+  GetProjectStorageUsageErrors[keyof GetProjectStorageUsageErrors]
+
+export type GetProjectStorageUsageResponses = {
+  /**
+   * Successful Response
+   */
+  200: ProjectStorageUsage
+}
+
+export type GetProjectStorageUsageResponse =
+  GetProjectStorageUsageResponses[keyof GetProjectStorageUsageResponses]
+
+export type PostProjectBoxFolderData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/storage/box-folders"
+}
+
+export type PostProjectBoxFolderErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectBoxFolderError =
+  PostProjectBoxFolderErrors[keyof PostProjectBoxFolderErrors]
+
+export type PostProjectBoxFolderResponses = {
+  /**
+   * Successful Response
+   */
+  200: ProjectStorageSettings
+}
+
+export type PostProjectBoxFolderResponse =
+  PostProjectBoxFolderResponses[keyof PostProjectBoxFolderResponses]
+
+export type PostProjectHfBucketData = {
+  body: ProjectHfBucketPost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/storage/hf-buckets"
+}
+
+export type PostProjectHfBucketErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectHfBucketError =
+  PostProjectHfBucketErrors[keyof PostProjectHfBucketErrors]
+
+export type PostProjectHfBucketResponses = {
+  /**
+   * Successful Response
+   */
+  200: ProjectStorageSettings
+}
+
+export type PostProjectHfBucketResponse =
+  PostProjectHfBucketResponses[keyof PostProjectHfBucketResponses]
+
+export type PostProjectS3BucketData = {
+  body: ProjectS3BucketPost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/storage/s3-buckets"
+}
+
+export type PostProjectS3BucketErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectS3BucketError =
+  PostProjectS3BucketErrors[keyof PostProjectS3BucketErrors]
+
+export type PostProjectS3BucketResponses = {
+  /**
+   * Successful Response
+   */
+  200: StorageResourcePublic
+}
+
+export type PostProjectS3BucketResponse =
+  PostProjectS3BucketResponses[keyof PostProjectS3BucketResponses]
+
+export type GetMachinesData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/machines"
+}
+
+export type GetMachinesResponses = {
+  /**
+   * Response Machines-Get Machines
+   *
+   * Successful Response
+   */
+  200: Array<MachineOut>
+}
+
+export type GetMachinesResponse =
+  GetMachinesResponses[keyof GetMachinesResponses]
+
+export type PostMachineData = {
+  body: MachinePost
+  path?: never
+  query?: never
+  url: "/machines"
+}
+
+export type PostMachineErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostMachineError = PostMachineErrors[keyof PostMachineErrors]
+
+export type PostMachineResponses = {
+  /**
+   * Successful Response
+   */
+  200: MachineRegistered
+}
+
+export type PostMachineResponse =
+  PostMachineResponses[keyof PostMachineResponses]
+
+export type DeleteMachineSelfData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/machines/self"
+}
+
+export type DeleteMachineSelfResponses = {
+  /**
+   * Successful Response
+   */
+  200: MachineOut
+}
+
+export type DeleteMachineSelfResponse =
+  DeleteMachineSelfResponses[keyof DeleteMachineSelfResponses]
+
+export type GetMachineSelfData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/machines/self"
+}
+
+export type GetMachineSelfResponses = {
+  /**
+   * Successful Response
+   */
+  200: MachineOut
+}
+
+export type GetMachineSelfResponse =
+  GetMachineSelfResponses[keyof GetMachineSelfResponses]
+
+export type DeleteMachineData = {
+  body?: never
+  path: {
+    /**
+     * Machine Id
+     */
+    machine_id: string
+  }
+  query?: never
+  url: "/machines/{machine_id}"
+}
+
+export type DeleteMachineErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type DeleteMachineError = DeleteMachineErrors[keyof DeleteMachineErrors]
+
+export type DeleteMachineResponses = {
+  /**
+   * Successful Response
+   */
+  200: MachineOut
+}
+
+export type DeleteMachineResponse =
+  DeleteMachineResponses[keyof DeleteMachineResponses]
+
+export type PostMachineCheckInData = {
+  body: CheckIn
+  path?: never
+  query?: never
+  url: "/machines/check-in"
+}
+
+export type PostMachineCheckInErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostMachineCheckInError =
+  PostMachineCheckInErrors[keyof PostMachineCheckInErrors]
+
+export type PostMachineCheckInResponses = {
+  /**
+   * Successful Response
+   */
+  200: CheckInResp
+}
+
+export type PostMachineCheckInResponse =
+  PostMachineCheckInResponses[keyof PostMachineCheckInResponses]
+
+export type PostMachineWakeData = {
+  body?: never
+  path: {
+    /**
+     * Machine Id
+     */
+    machine_id: string
+  }
+  query?: never
+  url: "/machines/{machine_id}/wake"
+}
+
+export type PostMachineWakeErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostMachineWakeError =
+  PostMachineWakeErrors[keyof PostMachineWakeErrors]
+
+export type PostMachineWakeResponses = {
+  /**
+   * Successful Response
+   */
+  200: MachineOut
+}
+
+export type PostMachineWakeResponse =
+  PostMachineWakeResponses[keyof PostMachineWakeResponses]
+
+export type PostMachineRestartData = {
+  body?: never
+  path: {
+    /**
+     * Machine Id
+     */
+    machine_id: string
+  }
+  query?: never
+  url: "/machines/{machine_id}/restart"
+}
+
+export type PostMachineRestartErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostMachineRestartError =
+  PostMachineRestartErrors[keyof PostMachineRestartErrors]
+
+export type PostMachineRestartResponses = {
+  /**
+   * Successful Response
+   */
+  200: MachineOut
+}
+
+export type PostMachineRestartResponse =
+  PostMachineRestartResponses[keyof PostMachineRestartResponses]
+
+export type PostMachineRelayTokenData = {
+  body: RelayTokenReq
+  path: {
+    /**
+     * Machine Id
+     */
+    machine_id: string
+  }
+  query?: never
+  url: "/machines/{machine_id}/relay-token"
+}
+
+export type PostMachineRelayTokenErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostMachineRelayTokenError =
+  PostMachineRelayTokenErrors[keyof PostMachineRelayTokenErrors]
+
+export type PostMachineRelayTokenResponses = {
+  /**
+   * Successful Response
+   */
+  200: RelayTokenResp
+}
+
+export type PostMachineRelayTokenResponse =
+  PostMachineRelayTokenResponses[keyof PostMachineRelayTokenResponses]
+
+export type PostMachineCliTokenRequestData = {
+  body?: never
+  path: {
+    /**
+     * Machine Id
+     */
+    machine_id: string
+  }
+  query?: never
+  url: "/machines/{machine_id}/cli-token-request"
+}
+
+export type PostMachineCliTokenRequestErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostMachineCliTokenRequestError =
+  PostMachineCliTokenRequestErrors[keyof PostMachineCliTokenRequestErrors]
+
+export type PostMachineCliTokenRequestResponses = {
+  /**
+   * Successful Response
+   */
+  200: Message
+}
+
+export type PostMachineCliTokenRequestResponse =
+  PostMachineCliTokenRequestResponses[keyof PostMachineCliTokenRequestResponses]
+
+export type PostMachineCliTokenData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/machines/cli-token"
+}
+
+export type PostMachineCliTokenResponses = {
+  /**
+   * Successful Response
+   */
+  200: CliToken
+}
+
+export type PostMachineCliTokenResponse =
+  PostMachineCliTokenResponses[keyof PostMachineCliTokenResponses]
+
+export type PostMachineSessionTokenData = {
+  body: SessionCredentialsReq
+  path?: never
+  query?: never
+  url: "/machines/session-token"
+}
+
+export type PostMachineSessionTokenErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostMachineSessionTokenError =
+  PostMachineSessionTokenErrors[keyof PostMachineSessionTokenErrors]
+
+export type PostMachineSessionTokenResponses = {
+  /**
+   * Successful Response
+   */
+  200: CliToken
+}
+
+export type PostMachineSessionTokenResponse =
+  PostMachineSessionTokenResponses[keyof PostMachineSessionTokenResponses]
+
+export type PostMachineGithubTokenData = {
+  body: GitHubTokenReq
+  path?: never
+  query?: never
+  url: "/machines/github-token"
+}
+
+export type PostMachineGithubTokenErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostMachineGithubTokenError =
+  PostMachineGithubTokenErrors[keyof PostMachineGithubTokenErrors]
+
+export type PostMachineGithubTokenResponses = {
+  /**
+   * Successful Response
+   */
+  200: GitHubToken
+}
+
+export type PostMachineGithubTokenResponse =
+  PostMachineGithubTokenResponses[keyof PostMachineGithubTokenResponses]
+
+export type GetWorkspacesData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/workspaces"
+}
+
+export type GetWorkspacesResponses = {
+  /**
+   * Response Machines-Get Workspaces
+   *
+   * Successful Response
+   */
+  200: Array<Workspace>
+}
+
+export type GetWorkspacesResponse =
+  GetWorkspacesResponses[keyof GetWorkspacesResponses]
+
+export type GetProjectWorkspacesData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/workspaces"
+}
+
+export type GetProjectWorkspacesErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectWorkspacesError =
+  GetProjectWorkspacesErrors[keyof GetProjectWorkspacesErrors]
+
+export type GetProjectWorkspacesResponses = {
+  /**
+   * Response Machines-Get Project Workspaces
+   *
+   * Successful Response
+   */
+  200: Array<Workspace>
+}
+
+export type GetProjectWorkspacesResponse =
+  GetProjectWorkspacesResponses[keyof GetProjectWorkspacesResponses]

@@ -23,6 +23,10 @@ class LatexDocxExport(BaseModel):
     dirty: bool = Field(
         default=False, description="Whether the source had uncommitted edits."
     )
+    engine: str = Field(
+        default="word",
+        description="What made the Word copy: 'word' or 'libreoffice'.",
+    )
     permission: str = Field(
         default="suggest", description="'suggest' or 'comment'."
     )
@@ -31,6 +35,12 @@ class LatexDocxExport(BaseModel):
         default=0, description="Paragraphs with no source location."
     )
     comments_exported: int = 0
+    equations: int = Field(
+        default=0, description="Display equations converted from the source."
+    )
+    inline_equations: int = Field(
+        default=0, description="Inline equations converted from the source."
+    )
     files: dict[str, str] = Field(
         default={},
         description=(
@@ -76,11 +86,12 @@ class LatexDocxMergeComment(BaseModel):
 
 
 class LatexDocxEdit(BaseModel):
-    """A paragraph the reviewer changed, as one decision for the lead.
+    """A paragraph, piece of inline math, or equation the reviewer
+    changed, as one decision for the lead.
 
-    ``proposed`` is the paragraph as it reads with every tracked change
-    accepted, which is what applying it writes. ``status`` says whether
-    that can happen:
+    ``proposed`` is it as it reads with every tracked change accepted,
+    which is what applying it writes. ``status`` says whether that can
+    happen:
 
     - ``applicable``: accepted in Word or made with tracking off; applied
       by a merge unless rejected.
@@ -93,10 +104,13 @@ class LatexDocxEdit(BaseModel):
     """
 
     key: str
+    kind: str = Field(
+        default="text", description="'text', 'math' (inline), or 'equation'."
+    )
     path: str
     lineno: int
     status: str
-    sent: str = Field(description="The paragraph as it was exported.")
+    sent: str = Field(description="What was exported.")
     proposed: str
     authors: list[str] = []
     reason: str | None = None

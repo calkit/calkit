@@ -29,7 +29,9 @@ const shouldBypassRefreshForRequest = (requestUrl?: string): boolean => {
   // The URL may be a bare path or absolute (the generated client passes the
   // full URL, base included, through its axios instance).
   const path = new URL(requestUrl, "http://relative").pathname
-  return path.endsWith("/login/refresh")
+  // Signing out sends its refresh token, so it never waits on a refresh,
+  // which could stall it
+  return path.endsWith("/login/refresh") || path.endsWith("/logout")
 }
 
 const decodeBase64Url = (value: string): string => {
@@ -154,6 +156,18 @@ export const forceRefreshAccessToken = async (): Promise<string | null> => {
 export const setPostLoginRedirect = (target: string): void => {
   if (typeof window === "undefined") return
   localStorage.setItem("post_login_redirect", target)
+}
+
+/**
+ * Where the next login will land, without consuming it.
+ *
+ * Only for deciding what to show; `popPostLoginRedirect` is what the
+ * navigation itself reads, and it applies the same safety check.
+ */
+export const peekPostLoginRedirect = (): string | null => {
+  if (typeof window === "undefined") return null
+  const target = localStorage.getItem("post_login_redirect")
+  return target?.startsWith("/") && !target.includes("..") ? target : null
 }
 
 /**

@@ -1,11 +1,161 @@
 """Functionality for working with Mixpanel."""
 
+import json
+import time
+from datetime import UTC, datetime, timedelta
+from typing import NamedTuple
+
+import requests
 from mixpanel import Mixpanel
 
+from app import cache
 from app.config import settings
+from app.core import logger
 from app.models import Project, User
 
 mp = Mixpanel(settings.MIXPANEL_TOKEN)
+
+
+# Frontend events that fire without input, for events from before the
+# frontend sent ``interacted`` with every event
+AUTOMATIC_EVENTS = {"404 (front end)", "Session auto-logout"}
+
+
+class Usage(NamedTuple):
+    # By distinct ID: when last seen and last engaged, as Unix times (0 if
+    # never), and whether the ID is an account's rather than a device's
+    people: dict[str, tuple[float, float, bool]]
+    # Anonymous visitors' human page views, as (UTC day, visitor ID, owner
+    # name, project name, latest time), one per page owner and project
+    visits: list[tuple[str, str, str, str, float]]
+
+
+def get_usage(days: int = 30) -> Usage | None:
+    """Who used the hub in the last ``days`` days, from Mixpanel.
+
+    People are everyone who accepted analytics, keyed by distinct ID. A
+    device looks like a person on a day it sent two or more events, at least
+    one after input: bots that rotate their user agent or address get a
+    fresh device for each request, and a page left open sends no input. A device's events from before signing in are folded
+    into the account when a later event links the two. Read from the raw
+    event export, since the Query API can't count unique people across all
+    events without a saved report. Anonymous page views are kept apart as
+    visits, since their IDs change daily, and only those the hub judged
+    human count. Events from automated browsers are left out. None when
+    reading isn't configured or fails.
+    """
+    username = settings.MIXPANEL_SERVICE_ACCOUNT_USERNAME
+    secret = settings.MIXPANEL_SERVICE_ACCOUNT_SECRET
+    if not (username and secret and settings.MIXPANEL_PROJECT_ID):
+        return None
+    # Cached since the export allows 60 requests an hour
+    key = cache.make_key("mixpanel", "usage", str(days))
+    cached = cache.get_json(key)
+    if cached is not None:
+        return Usage(
+            people={
+                k: (v[0], v[1], v[2]) for k, v in cached["people"].items()
+            },
+            visits=[(v[0], v[1], v[2], v[3], v[4]) for v in cached["visits"]],
+        )
+    since = time.time() - days * 86400
+    # Export dates are UTC for projects created since 2023
+    today = datetime.now(UTC).date()
+    last_seen: dict[str, float] = {}
+    accounts: set[str] = set()
+    # Event count, whether any followed input, and the latest, by ID and day
+    days_seen: dict[tuple[str, str], tuple[int, bool, float]] = {}
+    device_accounts: dict[str, str] = {}
+    visits: dict[tuple[str, str, str, str], float] = {}
+    try:
+        resp = requests.get(
+            f"https://{settings.MIXPANEL_EXPORT_HOST}/api/2.0/export",
+            params={
+                "project_id": settings.MIXPANEL_PROJECT_ID,
+                "from_date": (today - timedelta(days=days)).isoformat(),
+                "to_date": today.isoformat(),
+            },
+            auth=(username, secret),
+            timeout=10,
+            stream=True,
+        )
+        if not resp.ok:
+            # The body says why, e.g., a permission the account lacks
+            raise RuntimeError(
+                f"export returned {resp.status_code}: {resp.text[:500]}"
+            )
+        for line in resp.iter_lines():
+            if not line:
+                continue
+            event = json.loads(line)
+            props = event.get("properties", {})
+            t = props.get("time", 0)
+            if t < since:
+                continue
+            day = datetime.fromtimestamp(t, UTC).date().isoformat()
+            if props.get("anonymous"):
+                if props.get("human") is True:
+                    visit = (
+                        day,
+                        str(props.get("distinct_id") or ""),
+                        str(props.get("owner_name") or ""),
+                        str(props.get("project_name") or ""),
+                    )
+                    visits[visit] = max(t, visits.get(visit, 0.0))
+                continue
+            if props.get("bot") or props.get("webdriver"):
+                continue
+            user_id = props.get("$user_id")
+            distinct_id = str(props.get("distinct_id") or "")
+            device_id = props.get("$device_id")
+            if user_id and device_id:
+                device_accounts[f"$device:{device_id}"] = str(user_id)
+            person = str(user_id or distinct_id)
+            if not person:
+                continue
+            # The browser SDK prefixes IDs that aren't signed in
+            if user_id or not distinct_id.startswith("$device:"):
+                accounts.add(person)
+            last_seen[person] = max(t, last_seen.get(person, 0.0))
+            # The frontend sends whether there was input yet with every
+            # event; older custom events mostly came from clicks
+            name = str(event.get("event", ""))
+            if "interacted" in props:
+                had_input = props["interacted"] is True
+            else:
+                had_input = not name.startswith("$") and (
+                    name not in AUTOMATIC_EVENTS
+                )
+            n, any_input, latest = days_seen.get(
+                (person, day), (0, False, 0.0)
+            )
+            days_seen[(person, day)] = (
+                n + 1,
+                any_input or had_input,
+                max(latest, t),
+            )
+    except Exception as e:
+        # Usage numbers aren't worth failing a response over
+        logger.warning(f"Could not read events from Mixpanel: {e}")
+        return None
+    # Fold devices into the accounts they signed in as
+    for device, account in device_accounts.items():
+        if device in last_seen and device not in accounts:
+            t = last_seen.pop(device)
+            last_seen[account] = max(t, last_seen.get(account, 0.0))
+    last_engaged: dict[str, float] = {}
+    for (person, _), (n, any_input, latest) in days_seen.items():
+        if n >= 2 and any_input and person in last_seen:
+            last_engaged[person] = max(latest, last_engaged.get(person, 0.0))
+    usage = Usage(
+        people={
+            person: (t, last_engaged.get(person, 0.0), person in accounts)
+            for person, t in last_seen.items()
+        },
+        visits=[(*visit, t) for visit, t in visits.items()],
+    )
+    cache.set_json(key, usage._asdict(), ttl=3600)
+    return usage
 
 
 def track(
@@ -14,11 +164,55 @@ def track(
     add_event_info: dict | None = None,
     meta: dict | None = None,
 ):
+    # Users who haven't answered the consent question are treated as having
+    # said no, the same as in the browser
+    if user.analytics_consent is not True:
+        return
     return mp.track(
         str(user.id),
         event_name=event_name,
         properties=add_event_info,
         meta=meta,
+    )
+
+
+def track_anonymous_pageview(
+    visitor_id: str,
+    path: str,
+    bot: bool,
+    interacted: bool,
+    dwell_ms: int = 0,
+    owner_name: str | None = None,
+    project_name: str | None = None,
+) -> None:
+    """A page view from a visitor who hasn't opted in.
+
+    ``visitor_id`` is a per-day hash computed by the caller, so views from one
+    visitor group for the day without being linkable across days, and nothing
+    is ever stored on the visitor's device. ``interacted`` says whether any
+    real input happened, which is what tells a person apart from a
+    browser-driving bot that reports no such signal. ``owner_name`` and
+    ``project_name`` name the page for project views, which is what lets
+    interest in a project be seen.
+    """
+    properties: dict[str, object] = {
+        "path": path,
+        "bot": bot,
+        "interacted": interacted,
+        "human": not bot and interacted,
+        "dwell_ms": dwell_ms,
+        "anonymous": True,
+        # Tells Mixpanel not to geolocate or store the request's IP
+        "$ip": "0",
+    }
+    if owner_name is not None:
+        properties["owner_name"] = owner_name
+    if project_name is not None:
+        properties["project_name"] = project_name
+    mp.track(
+        visitor_id,
+        event_name="$mp_web_page_view",
+        properties=properties,
     )
 
 
@@ -30,12 +224,14 @@ def user_created_new_token(user: User, scope: str | None, expires_days: int):
     )
 
 
-def user_logged_in(user: User):
-    track(user, "Logged in")
+def user_logged_in(user: User, provider: str, first: bool):
+    track(
+        user, "Logged in", add_event_info=dict(provider=provider, first=first)
+    )
 
 
-def user_signed_up(user: User):
-    track(user, "Signed up")
+def user_signed_up(user: User, provider: str):
+    track(user, "Signed up", add_event_info=dict(provider=provider))
 
 
 def user_dvc_pushed(user: User, owner_name: str, project_name: str):
@@ -114,6 +310,7 @@ def user_performed_fs_op(
     owner_name: str,
     project_name: str,
     operation: str,
+    backend: str | None = None,
 ):
     track(
         user,
@@ -122,6 +319,172 @@ def user_performed_fs_op(
             owner_name=owner_name,
             project_name=project_name,
             operation=operation,
+            backend=backend,
+        ),
+    )
+
+
+def user_connected_huggingface(user: User, first: bool) -> None:
+    track(user, "Connected Hugging Face", add_event_info=dict(first=first))
+
+
+def user_connected_box(user: User, first: bool) -> None:
+    track(user, "Connected Box", add_event_info=dict(first=first))
+
+
+def user_created_project_storage(
+    user: User,
+    owner_name: str,
+    project_name: str,
+    kind: str,
+    is_public: bool,
+    in_org: bool,
+) -> None:
+    """``in_org`` says whether it's under one of the user's organizations
+    on the service, rather than their own account there.
+    """
+    track(
+        user,
+        "Created project storage",
+        add_event_info=dict(
+            owner_name=owner_name,
+            project_name=project_name,
+            kind=kind,
+            is_public=is_public,
+            in_org=in_org,
+        ),
+    )
+
+
+def user_connected_s3(user: User, endpoint_host: str, replaced: bool) -> None:
+    """``endpoint_host`` is where the storage is, e.g., an OSN pod, or
+    ``aws`` for AWS itself.
+    """
+    track(
+        user,
+        "Connected S3",
+        add_event_info=dict(endpoint_host=endpoint_host, replaced=replaced),
+    )
+
+
+def user_changed_project_storage(
+    user: User,
+    owner_name: str,
+    project_name: str,
+    from_kind: str,
+    to_kind: str,
+) -> None:
+    """Kinds are a storage resource's, e.g., ``hf-bucket``, or ``hub`` for
+    the hub's own storage.
+    """
+    track(
+        user,
+        "Changed project storage",
+        add_event_info=dict(
+            owner_name=owner_name,
+            project_name=project_name,
+            from_kind=from_kind,
+            to_kind=to_kind,
+        ),
+    )
+
+
+def user_pushed_to_external_storage(
+    user: User, owner_name: str, project_name: str, kind: str, n_files: int
+) -> None:
+    """One per batch of files added, so summing ``n_files`` counts them."""
+    track(
+        user,
+        "Pushed to external storage",
+        add_event_info=dict(
+            owner_name=owner_name,
+            project_name=project_name,
+            kind=kind,
+            n_files=n_files,
+        ),
+    )
+
+
+def user_disconnected_with_storage(
+    user: User,
+    provider: str,
+    storage_action: str,
+    n_storage: int,
+    n_projects: int,
+) -> None:
+    track(
+        user,
+        "Disconnected account with storage",
+        add_event_info=dict(
+            provider=provider,
+            storage_action=storage_action,
+            n_storage=n_storage,
+            n_projects=n_projects,
+        ),
+    )
+
+
+def user_transferred_storage(
+    user: User,
+    n_storage: int,
+    n_objects: int,
+    succeeded: bool,
+    provider: str = "huggingface",
+) -> None:
+    """A transfer of external storage to the hub's own finished."""
+    track(
+        user,
+        "Transferred storage to hub",
+        add_event_info=dict(
+            n_storage=n_storage,
+            n_objects=n_objects,
+            succeeded=succeeded,
+            provider=provider,
+        ),
+    )
+
+
+def user_connection_lapsed(user: User, provider: str) -> None:
+    """A connected account stopped working, e.g., a Box connection unused
+    for 60 days, so its user has to connect it again.
+    """
+    track(user, "Connection lapsed", add_event_info=dict(provider=provider))
+
+
+def user_deleted_project(
+    user: User,
+    owner_name: str,
+    project_name: str,
+    delete_hub_storage: bool,
+    n_external_storage: int,
+) -> None:
+    track(
+        user,
+        "Deleted project",
+        add_event_info=dict(
+            owner_name=owner_name,
+            project_name=project_name,
+            delete_hub_storage=delete_hub_storage,
+            n_external_storage=n_external_storage,
+        ),
+    )
+
+
+def user_changed_project_visibility(
+    user: User,
+    owner_name: str,
+    project_name: str,
+    is_public: bool,
+    n_buckets: int,
+) -> None:
+    track(
+        user,
+        "Changed project visibility",
+        add_event_info=dict(
+            owner_name=owner_name,
+            project_name=project_name,
+            is_public=is_public,
+            n_buckets=n_buckets,
         ),
     )
 
@@ -264,9 +627,58 @@ def user_saved_figure_script(
         "Saved figure script",
         add_event_info=dict(
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             env_created=env_created,
             n_inputs=n_inputs,
             n_packages=n_packages,
         ),
     )
+
+
+def user_linked_machine(user: User, platform: str | None, n_machines: int):
+    """A machine linked, with how many the user has linked, so the first
+    stands out.
+    """
+    track(
+        user,
+        "Linked machine",
+        add_event_info=dict(platform=platform, n_machines=n_machines),
+    )
+
+
+def user_unlinked_machine(user: User, platform: str | None, days_linked: int):
+    track(
+        user,
+        "Unlinked machine",
+        add_event_info=dict(platform=platform, days_linked=days_linked),
+    )
+
+
+def machine_came_online(user: User, platform: str | None, mode: str | None):
+    """A linked machine's first check-in, which a link that failed to
+    install or start never sends.
+    """
+    track(
+        user,
+        "Machine came online",
+        add_event_info=dict(platform=platform, mode=mode),
+    )
+
+
+def user_used_machine(
+    user: User, platform: str | None, mode: str | None, usage: dict[str, int]
+):
+    """What browsers asked a machine to do since its last check-in, as
+    counts of each kind of request, e.g., ``sessions.open`` or
+    ``workspace.run``, and agents started in its sessions, e.g.,
+    ``agent.claude``, never what they ran or where.
+    """
+    track(
+        user,
+        "Used machine",
+        add_event_info=dict(platform=platform, mode=mode) | usage,
+    )
+
+
+def user_created_google_slides_presentation(user: User) -> None:
+    track(user, "Created Google Slides presentation")

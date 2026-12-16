@@ -44,8 +44,204 @@ export const AccountPublicSchema = {
   title: "AccountPublic",
 } as const
 
+export const ActiveCountsSchema = {
+  properties: {
+    last_day: {
+      type: "integer",
+      title: "Last Day",
+    },
+    last_7_days: {
+      type: "integer",
+      title: "Last 7 Days",
+    },
+    last_30_days: {
+      type: "integer",
+      title: "Last 30 Days",
+    },
+  },
+  type: "object",
+  required: ["last_day", "last_7_days", "last_30_days"],
+  title: "ActiveCounts",
+} as const
+
+export const AgentInfoSchema = {
+  properties: {
+    tool: {
+      type: "string",
+      maxLength: 32,
+      title: "Tool",
+    },
+    pid: {
+      type: "integer",
+      maximum: 2147483647,
+      minimum: 0,
+      title: "Pid",
+    },
+    started: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Started",
+    },
+    where: {
+      type: "string",
+      enum: ["session", "tmux", "terminal"],
+      title: "Where",
+      default: "terminal",
+    },
+    app: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 256,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "App",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 256,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+    },
+    status: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Status",
+    },
+  },
+  type: "object",
+  required: ["tool", "pid"],
+  title: "AgentInfo",
+  description: "A coding agent running in a workspace, e.g., Claude Code.",
+} as const
+
+export const AnalyticsStatsSchema = {
+  properties: {
+    active_users: {
+      $ref: "#/components/schemas/ActiveCounts",
+      description:
+        "Likely human users with any event in Mixpanel, sent by the hub's backend or frontend, so last_30_days is MAU. Only users who accepted analytics are tracked, so this is a lower bound.",
+    },
+    active_visitors: {
+      $ref: "#/components/schemas/ActiveCounts",
+      description:
+        "Active users plus visitors who accepted analytics and, without signing in, sent two or more events on a day, at least one after input. Anonymous page views aren't counted, since their IDs change daily.",
+    },
+    human_visits: {
+      $ref: "#/components/schemas/ActiveCounts",
+      description:
+        "Visitor-days from visitors who didn't accept analytics, i.e., distinct (UTC day, visitor) pairs with a page view in the window that followed input and wasn't from a bot. Not unique people: their IDs reset daily, so one person visiting on three days counts three times.",
+    },
+    human_project_visits: {
+      $ref: "#/components/schemas/ActiveCounts",
+      description:
+        "Human visits as above that included a project page, leaving out projects owned by excluded accounts",
+    },
+    projects_viewed: {
+      $ref: "#/components/schemas/ActiveCounts",
+      description:
+        "Distinct projects, not owned by excluded accounts, with human visits as above",
+    },
+  },
+  type: "object",
+  required: [
+    "active_users",
+    "active_visitors",
+    "human_visits",
+    "human_project_visits",
+    "projects_viewed",
+  ],
+  title: "AnalyticsStats",
+} as const
+
+export const ArtifactComponentSchema = {
+  properties: {
+    kind: {
+      type: "string",
+      enum: ["figure", "value", "table"],
+      title: "Kind",
+    },
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    key: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Key",
+    },
+    format: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Format",
+    },
+    slide_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Slide Id",
+    },
+  },
+  type: "object",
+  required: ["kind", "path"],
+  title: "ArtifactComponent",
+  description:
+    "A project figure, value, or table shown in an artifact, e.g., a\nGoogle Slides presentation, as its export recorded it.",
+} as const
+
 export const Body_login_login_access_tokenSchema = {
   properties: {
+    analytics_consent: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Analytics Consent",
+    },
     grant_type: {
       anyOf: [
         {
@@ -280,6 +476,19 @@ export const Body_projects_post_project_figureSchema = {
   type: "object",
   required: ["path", "title", "description"],
   title: "Body_projects-post_project_figure",
+} as const
+
+export const Body_projects_post_project_google_file_figureSchema = {
+  properties: {
+    file: {
+      type: "string",
+      format: "binary",
+      title: "File",
+    },
+  },
+  type: "object",
+  required: ["file"],
+  title: "Body_projects-post_project_google_file_figure",
 } as const
 
 export const Body_projects_post_project_latex_reviewSchema = {
@@ -603,6 +812,267 @@ export const Body_projects_put_project_contentsSchema = {
   title: "Body_projects-put_project_contents",
 } as const
 
+export const Body_users_post_user_google_presentation_figureSchema = {
+  properties: {
+    file: {
+      type: "string",
+      format: "binary",
+      title: "File",
+    },
+  },
+  type: "object",
+  required: ["file"],
+  title: "Body_users-post_user_google_presentation_figure",
+} as const
+
+export const BoxAccessSchema = {
+  properties: {
+    kind: {
+      type: "string",
+      const: "box",
+      title: "Kind",
+      default: "box",
+    },
+    operation: {
+      type: "string",
+      enum: ["upload", "download"],
+      title: "Operation",
+    },
+    folder_id: {
+      type: "string",
+      title: "Folder Id",
+    },
+    access_token: {
+      type: "string",
+      title: "Access Token",
+    },
+    expires_at_unixts: {
+      type: "integer",
+      title: "Expires At Unixts",
+    },
+    file_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "File Id",
+    },
+    size: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Size",
+    },
+  },
+  type: "object",
+  required: ["operation", "folder_id", "access_token", "expires_at_unixts"],
+  title: "BoxAccess",
+  description:
+    "Access to a project's folder in Box.\n\nThe token is downscoped to the folder and lasts about an hour, so a\nclient can reuse it for every file in the project until it expires.",
+} as const
+
+export const BoxAuthStartSchema = {
+  properties: {
+    authorize_url: {
+      type: "string",
+      title: "Authorize Url",
+    },
+    redirect_uri: {
+      type: "string",
+      title: "Redirect Uri",
+    },
+  },
+  type: "object",
+  required: ["authorize_url", "redirect_uri"],
+  title: "BoxAuthStart",
+} as const
+
+export const BoxAuthStartRequestSchema = {
+  properties: {
+    state: {
+      type: "string",
+      title: "State",
+    },
+  },
+  type: "object",
+  required: ["state"],
+  title: "BoxAuthStartRequest",
+} as const
+
+export const CheckInSchema = {
+  properties: {
+    calkit_version: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Calkit Version",
+    },
+    mode: {
+      anyOf: [
+        {
+          type: "string",
+          enum: ["service", "foreground", "cron"],
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Mode",
+    },
+    connected: {
+      type: "boolean",
+      title: "Connected",
+      default: true,
+    },
+    restart_pending: {
+      type: "boolean",
+      title: "Restart Pending",
+      default: false,
+    },
+    workspaces: {
+      items: {
+        $ref: "#/components/schemas/WorkspaceInfo",
+      },
+      type: "array",
+      maxItems: 200,
+      title: "Workspaces",
+      default: [],
+    },
+    channel_sessions: {
+      items: {
+        type: "string",
+        format: "uuid",
+      },
+      type: "array",
+      maxItems: 100,
+      title: "Channel Sessions",
+      default: [],
+    },
+    public_key: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/PublicKey",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    usage: {
+      patternProperties: {
+        "^[a-z][a-z_]*\\.[a-z_]+$": {
+          type: "integer",
+          maximum: 2147483647,
+          minimum: 0,
+        },
+      },
+      propertyNames: {
+        maxLength: 40,
+      },
+      type: "object",
+      maxProperties: 50,
+      title: "Usage",
+      default: {},
+    },
+  },
+  type: "object",
+  title: "CheckIn",
+  description: "What a machine reports each time it checks in.",
+} as const
+
+export const CheckInRespSchema = {
+  properties: {
+    machine_id: {
+      type: "string",
+      format: "uuid",
+      title: "Machine Id",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    user_id: {
+      type: "string",
+      format: "uuid",
+      title: "User Id",
+    },
+    relay_url: {
+      type: "string",
+      title: "Relay Url",
+    },
+    relay_token: {
+      type: "string",
+      title: "Relay Token",
+    },
+    check_in_interval: {
+      type: "integer",
+      title: "Check In Interval",
+      default: 60,
+    },
+    grant_public_key: {
+      type: "string",
+      title: "Grant Public Key",
+    },
+    connect: {
+      type: "boolean",
+      title: "Connect",
+      default: false,
+    },
+    restart: {
+      type: "boolean",
+      title: "Restart",
+      default: false,
+    },
+    ended_sessions: {
+      items: {
+        type: "string",
+        format: "uuid",
+      },
+      type: "array",
+      title: "Ended Sessions",
+      default: [],
+    },
+  },
+  type: "object",
+  required: [
+    "machine_id",
+    "name",
+    "user_id",
+    "relay_url",
+    "relay_token",
+    "grant_public_key",
+  ],
+  title: "CheckInResp",
+  description: "Where and how a machine connects to the relay.",
+} as const
+
+export const CliTokenSchema = {
+  properties: {
+    token: {
+      type: "string",
+      title: "Token",
+    },
+  },
+  type: "object",
+  required: ["token"],
+  title: "CliToken",
+} as const
+
 export const CollaboratorSchema = {
   properties: {
     user_id: {
@@ -717,6 +1187,16 @@ export const ConnectedAccountsSchema = {
       type: "boolean",
       title: "Overleaf",
     },
+    overleaf_token: {
+      type: "boolean",
+      title: "Overleaf Token",
+      default: false,
+    },
+    overleaf_session: {
+      type: "boolean",
+      title: "Overleaf Session",
+      default: false,
+    },
     google: {
       type: "boolean",
       title: "Google",
@@ -724,6 +1204,24 @@ export const ConnectedAccountsSchema = {
     zotero: {
       type: "boolean",
       title: "Zotero",
+    },
+    huggingface: {
+      type: "boolean",
+      title: "Huggingface",
+      default: false,
+    },
+    box: {
+      type: "boolean",
+      title: "Box",
+      default: false,
+    },
+    account_names: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Account Names",
+      default: {},
     },
     cli: {
       type: "boolean",
@@ -895,6 +1393,17 @@ export const ContentsItemSchema = {
         },
       ],
       title: "Dir Items",
+    },
+    commit_sha: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Commit Sha",
     },
   },
   type: "object",
@@ -2268,6 +2777,43 @@ export const CreatorPostSchema = {
     "Someone credited with creating a dataset.\n\nEverything is optional here; that a person needs an email or an ORCID\nis enforced by the calkit model this is validated through, so the rule\nlives in one place rather than being restated and left to drift.",
 } as const
 
+export const CredentialStoragePublicSchema = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    kind: {
+      type: "string",
+      title: "Kind",
+    },
+    bucket: {
+      type: "string",
+      title: "Bucket",
+    },
+    dedicated: {
+      type: "boolean",
+      title: "Dedicated",
+    },
+    owner: {
+      type: "string",
+      title: "Owner",
+    },
+    projects: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Projects",
+    },
+  },
+  type: "object",
+  required: ["id", "kind", "bucket", "dedicated", "owner", "projects"],
+  title: "CredentialStoragePublic",
+  description: "Storage reached with the current user's account on a service.",
+} as const
+
 export const DVCImportSchema = {
   properties: {
     outs: {
@@ -3281,6 +3827,19 @@ export const DvcPipelineStageSchema = {
   title: "DvcPipelineStage",
 } as const
 
+export const EmailChangeCodeSchema = {
+  properties: {
+    email: {
+      type: "string",
+      format: "email",
+      title: "Email",
+    },
+  },
+  type: "object",
+  required: ["email"],
+  title: "EmailChangeCode",
+} as const
+
 export const EmailVerificationConfirmSchema = {
   properties: {
     code: {
@@ -3412,6 +3971,79 @@ export const ExistsResultSchema = {
   type: "object",
   required: ["exists"],
   title: "ExistsResult",
+} as const
+
+export const ExportStageSchema = {
+  properties: {
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    stage: {
+      additionalProperties: true,
+      type: "object",
+      title: "Stage",
+    },
+    exported_by: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exported By",
+    },
+    saved: {
+      type: "boolean",
+      title: "Saved",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["name", "stage"],
+  title: "ExportStage",
+} as const
+
+export const ExportStagePostSchema = {
+  properties: {
+    source: {
+      type: "string",
+      title: "Source",
+    },
+    output: {
+      type: "string",
+      title: "Output",
+    },
+    app: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "App",
+    },
+    files: {
+      items: {
+        $ref: "#/components/schemas/StageFile",
+      },
+      type: "array",
+      title: "Files",
+      default: [],
+    },
+    save: {
+      type: "boolean",
+      title: "Save",
+      default: true,
+    },
+  },
+  type: "object",
+  required: ["source", "output"],
+  title: "ExportStagePost",
 } as const
 
 export const ExternalReleasePostSchema = {
@@ -4066,7 +4698,7 @@ export const FsOpBatchRequestSchema = {
   properties: {
     operation: {
       type: "string",
-      enum: ["exists", "info"],
+      enum: ["exists", "info", "register"],
       title: "Operation",
     },
     paths: {
@@ -4090,6 +4722,32 @@ export const FsOpBatchRequestSchema = {
         },
       ],
       title: "Include",
+    },
+    xet_hashes: {
+      anyOf: [
+        {
+          additionalProperties: {
+            type: "string",
+            pattern: "^[0-9a-f]{64}$",
+          },
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Xet Hashes",
+    },
+    bucket: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Bucket",
     },
   },
   type: "object",
@@ -4229,10 +4887,18 @@ export const FsOpResponseSchema = {
             {
               $ref: "#/components/schemas/SftpAccess",
             },
+            {
+              $ref: "#/components/schemas/XetAccess",
+            },
+            {
+              $ref: "#/components/schemas/BoxAccess",
+            },
           ],
           discriminator: {
             propertyName: "kind",
             mapping: {
+              box: "#/components/schemas/BoxAccess",
+              "hf-xet": "#/components/schemas/XetAccess",
               "http-request": "#/components/schemas/HttpRequestAccess",
               "presigned-chunked":
                 "#/components/schemas/PresignedChunkedAccess",
@@ -4275,6 +4941,32 @@ export const FsOpResponseSchema = {
   title: "FsOpResponse",
   description:
     "Response describing how to perform a file system operation\n(get/put/exists/list) for a given path within the project.",
+} as const
+
+export const GitHubActionsRunOptionsSchema = {
+  properties: {
+    workflow: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workflow",
+    },
+    inputs: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Inputs",
+      default: {},
+    },
+  },
+  type: "object",
+  title: "GitHubActionsRunOptions",
 } as const
 
 export const GitHubInstallationsSchema = {
@@ -4366,6 +5058,48 @@ export const GitHubReleasePostSchema = {
   type: "object",
   required: ["tag_name", "body"],
   title: "GitHubReleasePost",
+} as const
+
+export const GitHubTokenSchema = {
+  properties: {
+    token: {
+      type: "string",
+      title: "Token",
+    },
+    expires: {
+      type: "integer",
+      title: "Expires",
+    },
+  },
+  type: "object",
+  required: ["token", "expires"],
+  title: "GitHubToken",
+} as const
+
+export const GitHubTokenReqSchema = {
+  properties: {
+    grant: {
+      type: "string",
+      maxLength: 8192,
+      title: "Grant",
+    },
+    owner: {
+      type: "string",
+      pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$",
+      title: "Owner",
+    },
+    repo: {
+      type: "string",
+      maxLength: 100,
+      pattern: "^[A-Za-z0-9._]*[A-Za-z0-9_][A-Za-z0-9._-]*$",
+      title: "Repo",
+    },
+  },
+  type: "object",
+  required: ["grant", "owner", "repo"],
+  title: "GitHubTokenReq",
+  description:
+    "What a machine shows to get a token for Git, and the GitHub repo Git\nasked about.",
 } as const
 
 export const GitImportSchema = {
@@ -4658,6 +5392,345 @@ export const GithubPullRequestSchema = {
   title: "GithubPullRequest",
 } as const
 
+export const GoogleComponentSchema = {
+  properties: {
+    kind: {
+      type: "string",
+      enum: ["figure", "value", "table"],
+      title: "Kind",
+    },
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    key: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Key",
+    },
+    format: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Format",
+    },
+    slide_id: {
+      type: "string",
+      title: "Slide Id",
+    },
+    element_id: {
+      type: "string",
+      title: "Element Id",
+    },
+    tag: {
+      type: "string",
+      title: "Tag",
+    },
+    text: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Text",
+    },
+    rows: {
+      anyOf: [
+        {
+          items: {
+            items: {
+              type: "string",
+            },
+            type: "array",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Rows",
+    },
+  },
+  type: "object",
+  required: ["kind", "path", "slide_id", "element_id", "tag"],
+  title: "GoogleComponent",
+  description:
+    "A project figure, value, or table a presentation shows, found by\nits alt text title.",
+} as const
+
+export const GoogleComponentsPutSchema = {
+  properties: {
+    values: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Values",
+      default: {},
+    },
+    tables: {
+      additionalProperties: {
+        items: {
+          items: {
+            type: "string",
+          },
+          type: "array",
+        },
+        type: "array",
+      },
+      type: "object",
+      title: "Tables",
+      default: {},
+    },
+  },
+  type: "object",
+  title: "GoogleComponentsPut",
+} as const
+
+export const GoogleComponentsPutResponseSchema = {
+  properties: {
+    values: {
+      type: "integer",
+      title: "Values",
+    },
+    tables: {
+      type: "integer",
+      title: "Tables",
+    },
+    modified_time: {
+      type: "string",
+      title: "Modified Time",
+    },
+  },
+  type: "object",
+  required: ["values", "tables", "modified_time"],
+  title: "GoogleComponentsPutResponse",
+} as const
+
+export const GoogleFigurePutSchema = {
+  properties: {
+    replaced: {
+      type: "integer",
+      title: "Replaced",
+    },
+    added: {
+      type: "boolean",
+      title: "Added",
+    },
+    modified_time: {
+      type: "string",
+      title: "Modified Time",
+    },
+  },
+  type: "object",
+  required: ["replaced", "added", "modified_time"],
+  title: "GoogleFigurePut",
+} as const
+
+export const GoogleFileSchema = {
+  properties: {
+    id: {
+      type: "string",
+      title: "Id",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+    kind: {
+      type: "string",
+      title: "Kind",
+    },
+    url: {
+      type: "string",
+      title: "Url",
+    },
+    modified_time: {
+      type: "string",
+      title: "Modified Time",
+    },
+  },
+  type: "object",
+  required: ["id", "title", "kind", "url", "modified_time"],
+  title: "GoogleFile",
+} as const
+
+export const GooglePickerSchema = {
+  properties: {
+    access_token: {
+      type: "string",
+      title: "Access Token",
+    },
+    api_key: {
+      type: "string",
+      title: "Api Key",
+    },
+    app_id: {
+      type: "string",
+      title: "App Id",
+    },
+  },
+  type: "object",
+  required: ["access_token", "api_key", "app_id"],
+  title: "GooglePicker",
+} as const
+
+export const GooglePresentationPostSchema = {
+  properties: {
+    title: {
+      type: "string",
+      title: "Title",
+    },
+  },
+  type: "object",
+  required: ["title"],
+  title: "GooglePresentationPost",
+} as const
+
+export const GoogleSlideSchema = {
+  properties: {
+    id: {
+      type: "string",
+      title: "Id",
+    },
+    notes: {
+      type: "string",
+      title: "Notes",
+    },
+    notes_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Notes Id",
+    },
+    is_skipped: {
+      type: "boolean",
+      title: "Is Skipped",
+    },
+    bounds: {
+      anyOf: [
+        {
+          items: {
+            type: "number",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Bounds",
+    },
+  },
+  type: "object",
+  required: ["id", "notes", "notes_id", "is_skipped", "bounds"],
+  title: "GoogleSlide",
+} as const
+
+export const GoogleSlideTagsPostSchema = {
+  properties: {
+    tags: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Tags",
+    },
+  },
+  type: "object",
+  required: ["tags"],
+  title: "GoogleSlideTagsPost",
+} as const
+
+export const GoogleSlideTagsResponseSchema = {
+  properties: {
+    tagged: {
+      type: "integer",
+      title: "Tagged",
+    },
+  },
+  type: "object",
+  required: ["tagged"],
+  title: "GoogleSlideTagsResponse",
+} as const
+
+export const GoogleSlidesSchema = {
+  properties: {
+    page_size: {
+      items: {
+        type: "number",
+      },
+      type: "array",
+      title: "Page Size",
+    },
+    slides: {
+      items: {
+        $ref: "#/components/schemas/GoogleSlide",
+      },
+      type: "array",
+      title: "Slides",
+    },
+  },
+  type: "object",
+  required: ["page_size", "slides"],
+  title: "GoogleSlides",
+} as const
+
+export const GoogleSlidesPresentationPostSchema = {
+  properties: {
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    kind: {
+      anyOf: [
+        {
+          type: "string",
+          enum: ["slides", "poster"],
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Kind",
+    },
+  },
+  type: "object",
+  required: ["title", "path"],
+  title: "GoogleSlidesPresentationPost",
+} as const
+
 export const HTTPValidationErrorSchema = {
   properties: {
     detail: {
@@ -4796,6 +5869,48 @@ export const HttpRequestAccessSchema = {
   title: "HttpRequestAccess",
 } as const
 
+export const HubStatsSchema = {
+  properties: {
+    users: {
+      $ref: "#/components/schemas/UserStats",
+    },
+    projects: {
+      $ref: "#/components/schemas/ProjectStats",
+    },
+    machines: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/MachineStats",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    excluded_accounts: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Excluded Accounts",
+    },
+    analytics: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/AnalyticsStats",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "From Mixpanel; null when not configured or unreachable",
+    },
+  },
+  type: "object",
+  required: ["users", "projects", "excluded_accounts"],
+  title: "HubStats",
+} as const
+
 export const HubVersionSchema = {
   properties: {
     version: {
@@ -4806,6 +5921,60 @@ export const HubVersionSchema = {
   type: "object",
   required: ["version"],
   title: "HubVersion",
+} as const
+
+export const HuggingFaceAccountSchema = {
+  properties: {
+    username: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Username",
+    },
+    orgs: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Orgs",
+    },
+  },
+  type: "object",
+  required: ["username", "orgs"],
+  title: "HuggingFaceAccount",
+} as const
+
+export const HuggingFaceAuthStartSchema = {
+  properties: {
+    authorize_url: {
+      type: "string",
+      title: "Authorize Url",
+    },
+    redirect_uri: {
+      type: "string",
+      title: "Redirect Uri",
+    },
+  },
+  type: "object",
+  required: ["authorize_url", "redirect_uri"],
+  title: "HuggingFaceAuthStart",
+} as const
+
+export const HuggingFaceAuthStartRequestSchema = {
+  properties: {
+    state: {
+      type: "string",
+      title: "State",
+    },
+  },
+  type: "object",
+  required: ["state"],
+  title: "HuggingFaceAuthStartRequest",
 } as const
 
 export const ImportInfoSchema = {
@@ -4837,6 +6006,45 @@ export const ImportInfoSchema = {
   type: "object",
   required: ["project_owner", "project_name", "path"],
   title: "ImportInfo",
+} as const
+
+export const ImportUpdateSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    changed: {
+      type: "boolean",
+      title: "Changed",
+    },
+    rev: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Rev",
+    },
+  },
+  type: "object",
+  required: ["path", "changed"],
+  title: "ImportUpdate",
+} as const
+
+export const ImportUpdatePostSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+  },
+  type: "object",
+  required: ["path"],
+  title: "ImportUpdatePost",
 } as const
 
 export const ImportedFromPostSchema = {
@@ -5028,6 +6236,11 @@ export const IssueSchema = {
       ],
       title: "Artifact Path",
     },
+    is_pull_request: {
+      type: "boolean",
+      title: "Is Pull Request",
+      default: false,
+    },
   },
   type: "object",
   required: [
@@ -5102,6 +6315,410 @@ export const ItemLockSchema = {
   type: "object",
   required: ["created", "user_id", "user_email", "user_github_username"],
   title: "ItemLock",
+} as const
+
+export const LastRunSchema = {
+  properties: {
+    status: {
+      type: "string",
+      maxLength: 16,
+      title: "Status",
+    },
+    started: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Started",
+    },
+    ended: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Ended",
+    },
+    failed_stages: {
+      items: {
+        type: "string",
+        maxLength: 256,
+      },
+      type: "array",
+      maxItems: 50,
+      title: "Failed Stages",
+      default: [],
+    },
+  },
+  type: "object",
+  required: ["status"],
+  title: "LastRun",
+  description: "How the latest pipeline run in a workspace ended.",
+} as const
+
+export const LatexCommentMessageSchema = {
+  properties: {
+    author: {
+      type: "string",
+      title: "Author",
+    },
+    email: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Email",
+    },
+    date: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Date",
+    },
+    text: {
+      type: "string",
+      title: "Text",
+    },
+  },
+  type: "object",
+  required: ["author", "text"],
+  title: "LatexCommentMessage",
+} as const
+
+export const LatexCommentPatchSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    ref: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Ref",
+    },
+    key: {
+      type: "string",
+      title: "Key",
+    },
+    resolved: {
+      type: "boolean",
+      title: "Resolved",
+    },
+  },
+  type: "object",
+  required: ["path", "key", "resolved"],
+  title: "LatexCommentPatch",
+} as const
+
+export const LatexCommentPostSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    ref: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Ref",
+    },
+    comment: {
+      type: "string",
+      title: "Comment",
+    },
+    highlight: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CommentHighlight",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    create_github_issue: {
+      type: "boolean",
+      title: "Create Github Issue",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["path", "comment"],
+  title: "LatexCommentPost",
+} as const
+
+export const LatexCommentReplyPostSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    ref: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Ref",
+    },
+    key: {
+      type: "string",
+      title: "Key",
+    },
+    body: {
+      type: "string",
+      title: "Body",
+    },
+  },
+  type: "object",
+  required: ["path", "key", "body"],
+  title: "LatexCommentReplyPost",
+} as const
+
+export const LatexCommentThreadSchema = {
+  properties: {
+    key: {
+      type: "string",
+      title: "Key",
+    },
+    id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Id",
+    },
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    line: {
+      type: "integer",
+      title: "Line",
+    },
+    resolved: {
+      type: "boolean",
+      title: "Resolved",
+    },
+    issue: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Issue",
+    },
+    highlight: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Highlight",
+    },
+    position: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Position",
+    },
+    messages: {
+      items: {
+        $ref: "#/components/schemas/LatexCommentMessage",
+      },
+      type: "array",
+      title: "Messages",
+    },
+  },
+  type: "object",
+  required: ["key", "path", "line", "resolved", "messages"],
+  title: "LatexCommentThread",
+} as const
+
+export const LatexCommentsSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    source: {
+      type: "string",
+      title: "Source",
+    },
+    rev: {
+      type: "string",
+      title: "Rev",
+    },
+    branch: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Branch",
+    },
+    can_comment: {
+      type: "boolean",
+      title: "Can Comment",
+    },
+    threads: {
+      items: {
+        $ref: "#/components/schemas/LatexCommentThread",
+      },
+      type: "array",
+      title: "Threads",
+    },
+  },
+  type: "object",
+  required: ["path", "source", "rev", "branch", "can_comment", "threads"],
+  title: "LatexComments",
+} as const
+
+export const LatexCommentsMoveSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    ref: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Ref",
+    },
+  },
+  type: "object",
+  required: ["path"],
+  title: "LatexCommentsMove",
+} as const
+
+export const LatexComponentsSchema = {
+  properties: {
+    loads_calkit: {
+      type: "boolean",
+      title: "Loads Calkit",
+    },
+    style: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Style",
+    },
+    values: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Values",
+    },
+    copies: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Copies",
+      default: [],
+    },
+    problems: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Problems",
+      default: [],
+    },
+  },
+  type: "object",
+  required: ["loads_calkit"],
+  title: "LatexComponents",
+  description:
+    "What a document needs beside it for calkit.sty's commands, as\n``calkit latex build`` would write it.",
+} as const
+
+export const LatexComponentsRequestSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    sources: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Sources",
+      default: {},
+    },
+  },
+  type: "object",
+  required: ["path"],
+  title: "LatexComponentsRequest",
+  description: "A LaTeX document to bring calkit.sty's components in for.",
 } as const
 
 export const LatexDocxCommentSchema = {
@@ -5194,6 +6811,12 @@ export const LatexDocxEditSchema = {
       type: "string",
       title: "Key",
     },
+    kind: {
+      type: "string",
+      title: "Kind",
+      description: "'text', 'math' (inline), or 'equation'.",
+      default: "text",
+    },
     path: {
       type: "string",
       title: "Path",
@@ -5209,7 +6832,7 @@ export const LatexDocxEditSchema = {
     sent: {
       type: "string",
       title: "Sent",
-      description: "The paragraph as it was exported.",
+      description: "What was exported.",
     },
     proposed: {
       type: "string",
@@ -5263,7 +6886,7 @@ export const LatexDocxEditSchema = {
   required: ["key", "path", "lineno", "status", "sent", "proposed"],
   title: "LatexDocxEdit",
   description:
-    "A paragraph the reviewer changed, as one decision for the lead.\n\n``proposed`` is the paragraph as it reads with every tracked change\naccepted, which is what applying it writes. ``status`` says whether\nthat can happen:\n\n- ``applicable``: accepted in Word or made with tracking off; applied\n  by a merge unless rejected.\n- ``pending``: still a tracked change in Word; applied only when\n  accepted explicitly.\n- ``already-applied``: the source already reads this way.\n- ``unplaced``: the paragraph or its edited words can't be found in\n  the source; ``reason`` says which. Apply by hand.\n- ``rejected``: declined in an earlier merge of this document.",
+    "A paragraph, piece of inline math, or equation the reviewer\nchanged, as one decision for the lead.\n\n``proposed`` is it as it reads with every tracked change accepted,\nwhich is what applying it writes. ``status`` says whether that can\nhappen:\n\n- ``applicable``: accepted in Word or made with tracking off; applied\n  by a merge unless rejected.\n- ``pending``: still a tracked change in Word; applied only when\n  accepted explicitly.\n- ``already-applied``: the source already reads this way.\n- ``unplaced``: the paragraph or its edited words can't be found in\n  the source; ``reason`` says which. Apply by hand.\n- ``rejected``: declined in an earlier merge of this document.",
 } as const
 
 export const LatexDocxMergeSchema = {
@@ -5743,6 +7366,460 @@ export const LatexReviewPlanSchema = {
   title: "LatexReviewPlan",
 } as const
 
+export const LogoutRequestSchema = {
+  properties: {
+    refresh_token: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Refresh Token",
+    },
+  },
+  type: "object",
+  title: "LogoutRequest",
+} as const
+
+export const MachineOutSchema = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    user_id: {
+      type: "string",
+      format: "uuid",
+      title: "User Id",
+    },
+    name: {
+      type: "string",
+      maxLength: 64,
+      minLength: 1,
+      title: "Name",
+    },
+    hostname: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Hostname",
+    },
+    system_machine_id: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "System Machine Id",
+    },
+    platform: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Platform",
+    },
+    calkit_version: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Calkit Version",
+    },
+    hosts: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Hosts",
+    },
+    created: {
+      type: "string",
+      format: "date-time",
+      title: "Created",
+    },
+    last_seen: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Last Seen",
+    },
+    mode: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 16,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Mode",
+    },
+    connected: {
+      type: "boolean",
+      title: "Connected",
+      default: false,
+    },
+    connect_requested_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Connect Requested At",
+    },
+    restart_pending: {
+      type: "boolean",
+      title: "Restart Pending",
+      default: false,
+    },
+    restart_requested: {
+      type: "boolean",
+      title: "Restart Requested",
+      default: false,
+    },
+    is_active: {
+      type: "boolean",
+      title: "Is Active",
+      default: true,
+    },
+    is_online: {
+      type: "boolean",
+      title: "Is Online",
+    },
+    is_asleep: {
+      type: "boolean",
+      title: "Is Asleep",
+    },
+    workspace_count: {
+      type: "integer",
+      title: "Workspace Count",
+    },
+  },
+  type: "object",
+  required: ["user_id", "name", "is_online", "is_asleep", "workspace_count"],
+  title: "MachineOut",
+  description:
+    "A machine as the API returns it: its record plus its current state.",
+} as const
+
+export const MachinePostSchema = {
+  properties: {
+    name: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+    },
+    hostname: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Hostname",
+    },
+    machine_id: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Machine Id",
+    },
+    platform: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Platform",
+    },
+    calkit_version: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Calkit Version",
+    },
+    hosts: {
+      items: {
+        type: "string",
+        maxLength: 255,
+      },
+      type: "array",
+      maxItems: 20,
+      title: "Hosts",
+      default: [],
+    },
+    public_key: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/PublicKey",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+  },
+  type: "object",
+  title: "MachinePost",
+  description: "What a machine reports about itself when registering.",
+} as const
+
+export const MachineRegisteredSchema = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    user_id: {
+      type: "string",
+      format: "uuid",
+      title: "User Id",
+    },
+    name: {
+      type: "string",
+      maxLength: 64,
+      minLength: 1,
+      title: "Name",
+    },
+    hostname: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Hostname",
+    },
+    system_machine_id: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "System Machine Id",
+    },
+    platform: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Platform",
+    },
+    calkit_version: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Calkit Version",
+    },
+    hosts: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Hosts",
+    },
+    created: {
+      type: "string",
+      format: "date-time",
+      title: "Created",
+    },
+    last_seen: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Last Seen",
+    },
+    mode: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 16,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Mode",
+    },
+    connected: {
+      type: "boolean",
+      title: "Connected",
+      default: false,
+    },
+    connect_requested_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Connect Requested At",
+    },
+    restart_pending: {
+      type: "boolean",
+      title: "Restart Pending",
+      default: false,
+    },
+    restart_requested: {
+      type: "boolean",
+      title: "Restart Requested",
+      default: false,
+    },
+    is_active: {
+      type: "boolean",
+      title: "Is Active",
+      default: true,
+    },
+    is_online: {
+      type: "boolean",
+      title: "Is Online",
+    },
+    is_asleep: {
+      type: "boolean",
+      title: "Is Asleep",
+    },
+    workspace_count: {
+      type: "integer",
+      title: "Workspace Count",
+    },
+    token: {
+      type: "string",
+      title: "Token",
+    },
+    grant_public_key: {
+      type: "string",
+      title: "Grant Public Key",
+    },
+  },
+  type: "object",
+  required: [
+    "user_id",
+    "name",
+    "is_online",
+    "is_asleep",
+    "workspace_count",
+    "token",
+    "grant_public_key",
+  ],
+  title: "MachineRegistered",
+  description: "A newly registered machine, with the token only returned here.",
+} as const
+
+export const MachineStatsSchema = {
+  properties: {
+    linked: {
+      type: "integer",
+      title: "Linked",
+    },
+    users: {
+      type: "integer",
+      title: "Users",
+    },
+    users_online: {
+      $ref: "#/components/schemas/ActiveCounts",
+      description: "Users with a linked machine that checked in",
+    },
+    users_connected: {
+      $ref: "#/components/schemas/ActiveCounts",
+      description:
+        "Users who connected to one of their machines from the browser, so last_30_days is the feature's MAU",
+    },
+  },
+  type: "object",
+  required: ["linked", "users", "users_online", "users_connected"],
+  title: "MachineStats",
+} as const
+
 export const MapPathEntrySchema = {
   properties: {
     src: {
@@ -6171,22 +8248,6 @@ export const NotificationSchema = {
     "In-app notification delivered to a user when a comment is posted on\ntheir project (or a project they collaborate on).\n\nDesigned to be lightweight: no fan-out to external services here.\n``link`` stores a frontend URL (e.g., ``/owner/project/publications?path=…``)\nso the notification can deep-link directly to the relevant item.",
 } as const
 
-export const OAuthCodeExchangeSchema = {
-  properties: {
-    code: {
-      type: "string",
-      title: "Code",
-    },
-    redirect_uri: {
-      type: "string",
-      title: "Redirect Uri",
-    },
-  },
-  type: "object",
-  required: ["code", "redirect_uri"],
-  title: "OAuthCodeExchange",
-} as const
-
 export const OnboardingFlagPostSchema = {
   properties: {
     step: {
@@ -6275,6 +8336,19 @@ export const OperationResultSchema = {
   required: ["success"],
   title: "OperationResult",
   description: "Result for file operations like delete, move, copy.",
+} as const
+
+export const OrgMemberPatchSchema = {
+  properties: {
+    role: {
+      type: "string",
+      enum: ["read", "write", "admin", "owner"],
+      title: "Role",
+    },
+  },
+  type: "object",
+  required: ["role"],
+  title: "OrgMemberPatch",
 } as const
 
 export const OrgMemberPostSchema = {
@@ -6519,7 +8593,14 @@ export const OrgUserPublicSchema = {
       title: "Name",
     },
     github_name: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Github Name",
     },
     role: {
@@ -6585,6 +8666,17 @@ export const OverleafLinkPublicSchema = {
       ],
       title: "Current User Access",
     },
+    github_repo_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Github Repo Url",
+    },
   },
   type: "object",
   required: [
@@ -6596,6 +8688,8 @@ export const OverleafLinkPublicSchema = {
     "current_user_access",
   ],
   title: "OverleafLinkPublic",
+  description:
+    "A folder of a Calkit project an Overleaf project syncs with, and what\nthe current user can do with that project.\n\n``github_repo_url`` is the project's repo on GitHub, in one canonical\nform, e.g., to open it in a Codespace, or none if it's elsewhere.",
 } as const
 
 export const OverleafLookupSchema = {
@@ -6619,6 +8713,30 @@ export const OverleafLookupSchema = {
   type: "object",
   required: ["links", "projects_scanned", "projects_remaining"],
   title: "OverleafLookup",
+} as const
+
+export const OverleafSessionPutSchema = {
+  properties: {
+    session: {
+      type: "string",
+      title: "Session",
+    },
+  },
+  type: "object",
+  required: ["session"],
+  title: "OverleafSessionPut",
+} as const
+
+export const OverleafSessionResponseSchema = {
+  properties: {
+    session: {
+      type: "string",
+      title: "Session",
+    },
+  },
+  type: "object",
+  required: ["session"],
+  title: "OverleafSessionResponse",
 } as const
 
 export const OverleafSyncPostSchema = {
@@ -6868,6 +8986,285 @@ export const PipelineSchema = {
   title: "Pipeline",
 } as const
 
+export const PipelinePutSchema = {
+  properties: {
+    yaml: {
+      type: "string",
+      title: "Yaml",
+    },
+    message: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Message",
+    },
+  },
+  type: "object",
+  required: ["yaml"],
+  title: "PipelinePut",
+} as const
+
+export const PipelineRunSchema = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    location: {
+      type: "string",
+      const: "github-actions",
+      title: "Location",
+    },
+    status: {
+      type: "string",
+      enum: ["queued", "running", "succeeded", "failed", "canceled"],
+      title: "Status",
+    },
+    created: {
+      type: "string",
+      format: "date-time",
+      title: "Created",
+    },
+    started: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Started",
+    },
+    finished: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Finished",
+    },
+    url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Url",
+    },
+    git_rev: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Git Rev",
+    },
+    branch: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Branch",
+    },
+    started_by: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Started By",
+    },
+    github_workflow: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Github Workflow",
+    },
+    github_run_id: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Github Run Id",
+    },
+  },
+  type: "object",
+  required: ["id", "location", "status", "created"],
+  title: "PipelineRun",
+  description: "A run of the pipeline, wherever it ran.",
+} as const
+
+export const PipelineRunLogPartSchema = {
+  properties: {
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    status: {
+      type: "string",
+      enum: ["queued", "running", "succeeded", "failed", "canceled"],
+      title: "Status",
+    },
+    phases: {
+      items: {
+        $ref: "#/components/schemas/PipelineRunLogPhase",
+      },
+      type: "array",
+      title: "Phases",
+      default: [],
+    },
+    log: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Log",
+    },
+    log_truncated: {
+      type: "boolean",
+      title: "Log Truncated",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["name", "status"],
+  title: "PipelineRunLogPart",
+  description: "Part of a run's log, e.g., a GitHub Actions job's.",
+} as const
+
+export const PipelineRunLogPhaseSchema = {
+  properties: {
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    status: {
+      type: "string",
+      enum: ["queued", "running", "succeeded", "failed", "canceled"],
+      title: "Status",
+    },
+  },
+  type: "object",
+  required: ["name", "status"],
+  title: "PipelineRunLogPhase",
+} as const
+
+export const PipelineRunLogsSchema = {
+  properties: {
+    parts: {
+      items: {
+        $ref: "#/components/schemas/PipelineRunLogPart",
+      },
+      type: "array",
+      title: "Parts",
+      default: [],
+    },
+  },
+  type: "object",
+  title: "PipelineRunLogs",
+} as const
+
+export const PipelineRunPostSchema = {
+  properties: {
+    location: {
+      type: "string",
+      const: "github-actions",
+      title: "Location",
+      default: "github-actions",
+    },
+    github_actions: {
+      $ref: "#/components/schemas/GitHubActionsRunOptions",
+    },
+  },
+  type: "object",
+  title: "PipelineRunPost",
+} as const
+
+export const PipelineRunsSchema = {
+  properties: {
+    runs: {
+      items: {
+        $ref: "#/components/schemas/PipelineRun",
+      },
+      type: "array",
+      title: "Runs",
+      default: [],
+    },
+    total: {
+      type: "integer",
+      title: "Total",
+      default: 0,
+    },
+    github_workflow: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Github Workflow",
+    },
+    can_start: {
+      type: "boolean",
+      title: "Can Start",
+      default: false,
+    },
+    cannot_start_reason: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Cannot Start Reason",
+    },
+  },
+  type: "object",
+  title: "PipelineRuns",
+} as const
+
 export const PipelineStageSchema = {
   properties: {
     name: {
@@ -6942,6 +9339,20 @@ export const PipelineStagePutSchema = {
   type: "object",
   required: ["yaml"],
   title: "PipelineStagePut",
+} as const
+
+export const PipelineYamlSchema = {
+  properties: {
+    yaml: {
+      type: "string",
+      title: "Yaml",
+    },
+  },
+  type: "object",
+  required: ["yaml"],
+  title: "PipelineYaml",
+  description:
+    "The project's whole pipeline, as editable YAML.\n\nThe YAML is the ``pipeline:`` block of calkit.yaml, exactly as the\npipeline page shows it -- same key order, same comments.",
 } as const
 
 export const PresentationSchema = {
@@ -7031,6 +9442,25 @@ export const PresentationSchema = {
         },
       ],
       title: "Storage",
+    },
+    edit_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Edit Url",
+    },
+    components: {
+      items: {
+        $ref: "#/components/schemas/ArtifactComponent",
+      },
+      type: "array",
+      title: "Components",
+      default: [],
     },
   },
   type: "object",
@@ -7517,6 +9947,18 @@ export const ProjectCommentSchema = {
       ],
       title: "Git Rev",
     },
+    moved_to_source: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Moved To Source",
+    },
     user_github_username: {
       anyOf: [
         {
@@ -7643,6 +10085,18 @@ export const ProjectCommentPostSchema = {
   type: "object",
   required: ["comment"],
   title: "ProjectCommentPost",
+} as const
+
+export const ProjectHfBucketPostSchema = {
+  properties: {
+    bucket: {
+      type: "string",
+      title: "Bucket",
+    },
+  },
+  type: "object",
+  required: ["bucket"],
+  title: "ProjectHfBucketPost",
 } as const
 
 export const ProjectInvitationCreatedSchema = {
@@ -7913,13 +10367,13 @@ export const ProjectOptionalExtendedSchema = {
     name: {
       type: "string",
       maxLength: 255,
-      minLength: 4,
+      minLength: 3,
       title: "Name",
     },
     title: {
       type: "string",
       maxLength: 255,
-      minLength: 4,
+      minLength: 3,
       title: "Title",
     },
     description: {
@@ -7974,6 +10428,18 @@ export const ProjectOptionalExtendedSchema = {
       type: "string",
       maxLength: 2048,
       title: "Git Repo Url",
+    },
+    path: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 512,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Path",
     },
     latest_git_rev: {
       anyOf: [
@@ -8058,6 +10524,29 @@ export const ProjectOptionalExtendedSchema = {
       ],
       title: "Current User Access",
     },
+    superproject_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Superproject Id",
+    },
+    subproject_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Subproject Name",
+    },
     calkit_info_keys: {
       anyOf: [
         {
@@ -8082,6 +10571,42 @@ export const ProjectOptionalExtendedSchema = {
         },
       ],
       title: "Readme Content",
+    },
+    superproject: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Superproject",
+    },
+    subprojects: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/SubprojectPublic",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Subprojects",
+    },
+    repo_project: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Repo Project",
     },
   },
   type: "object",
@@ -8133,6 +10658,11 @@ export const ProjectPatchSchema = {
       ],
       title: "Is Public",
     },
+    share_google_files: {
+      type: "boolean",
+      title: "Share Google Files",
+      default: false,
+    },
   },
   type: "object",
   title: "ProjectPatch",
@@ -8143,13 +10673,20 @@ export const ProjectPostSchema = {
     name: {
       type: "string",
       maxLength: 255,
-      minLength: 4,
+      minLength: 3,
       title: "Name",
     },
     title: {
-      type: "string",
-      maxLength: 255,
-      minLength: 4,
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          minLength: 3,
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Title",
     },
     description: {
@@ -8211,6 +10748,18 @@ export const ProjectPostSchema = {
         },
       ],
       title: "Git Repo Url",
+    },
+    path: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 512,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Path",
     },
     latest_git_rev: {
       anyOf: [
@@ -8288,9 +10837,26 @@ export const ProjectPostSchema = {
       title: "Keep Template History",
       default: false,
     },
+    empty_repo: {
+      type: "boolean",
+      title: "Empty Repo",
+      default: false,
+    },
+    overleaf_project_url: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 2048,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Overleaf Project Url",
+    },
   },
   type: "object",
-  required: ["name", "title"],
+  required: ["name"],
   title: "ProjectPost",
 } as const
 
@@ -8299,13 +10865,13 @@ export const ProjectPublicSchema = {
     name: {
       type: "string",
       maxLength: 255,
-      minLength: 4,
+      minLength: 3,
       title: "Name",
     },
     title: {
       type: "string",
       maxLength: 255,
-      minLength: 4,
+      minLength: 3,
       title: "Title",
     },
     description: {
@@ -8360,6 +10926,18 @@ export const ProjectPublicSchema = {
       type: "string",
       maxLength: 2048,
       title: "Git Repo Url",
+    },
+    path: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 512,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Path",
     },
     latest_git_rev: {
       anyOf: [
@@ -8444,6 +11022,29 @@ export const ProjectPublicSchema = {
       ],
       title: "Current User Access",
     },
+    superproject_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Superproject Id",
+    },
+    subproject_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Subproject Name",
+    },
   },
   type: "object",
   required: [
@@ -8515,6 +11116,61 @@ export const ProjectPushEventPostSchema = {
     "A push that happened somewhere else.\n\nWhat was pushed and where, recorded for reference: the hub works out the\ncurrent state from the repo itself, so none of this is trusted as input,\nbut it is what makes a log line worth reading.",
 } as const
 
+export const ProjectS3BucketPostSchema = {
+  properties: {
+    connection: {
+      type: "string",
+      title: "Connection",
+    },
+    url: {
+      type: "string",
+      title: "Url",
+    },
+  },
+  type: "object",
+  required: ["connection", "url"],
+  title: "ProjectS3BucketPost",
+} as const
+
+export const ProjectStatsSchema = {
+  properties: {
+    total: {
+      type: "integer",
+      title: "Total",
+    },
+    public: {
+      type: "integer",
+      title: "Public",
+    },
+    private: {
+      type: "integer",
+      title: "Private",
+    },
+    owners: {
+      type: "integer",
+      title: "Owners",
+    },
+    worked_on: {
+      type: "integer",
+      title: "Worked On",
+    },
+    updated_last_90_days: {
+      type: "integer",
+      title: "Updated Last 90 Days",
+    },
+  },
+  type: "object",
+  required: [
+    "total",
+    "public",
+    "private",
+    "owners",
+    "worked_on",
+    "updated_last_90_days",
+  ],
+  title: "ProjectStats",
+} as const
+
 export const ProjectStatusSchema = {
   properties: {
     timestamp: {
@@ -8568,6 +11224,73 @@ export const ProjectStatusPostSchema = {
   title: "ProjectStatusPost",
 } as const
 
+export const ProjectStoragePutSchema = {
+  properties: {
+    dvc_storage_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Dvc Storage Id",
+    },
+  },
+  type: "object",
+  required: ["dvc_storage_id"],
+  title: "ProjectStoragePut",
+} as const
+
+export const ProjectStorageSettingsSchema = {
+  properties: {
+    dvc: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/StorageResourcePublic",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    previous: {
+      items: {
+        $ref: "#/components/schemas/StorageResourcePublic",
+      },
+      type: "array",
+      title: "Previous",
+    },
+  },
+  type: "object",
+  required: ["dvc", "previous"],
+  title: "ProjectStorageSettings",
+} as const
+
+export const ProjectStorageUsageSchema = {
+  properties: {
+    project_used_gb: {
+      type: "number",
+      title: "Project Used Gb",
+    },
+    account: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/StorageUsage",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+  },
+  type: "object",
+  required: ["project_used_gb"],
+  title: "ProjectStorageUsage",
+} as const
+
 export const ProjectsPublicSchema = {
   properties: {
     data: {
@@ -8585,6 +11308,364 @@ export const ProjectsPublicSchema = {
   type: "object",
   required: ["data", "count"],
   title: "ProjectsPublic",
+} as const
+
+export const ProvenanceSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    key: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Key",
+    },
+    exists: {
+      type: "boolean",
+      title: "Exists",
+      default: false,
+    },
+    value: {
+      title: "Value",
+    },
+    value_error: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Value Error",
+    },
+    stage: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Stage",
+    },
+    stage_kind: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Stage Kind",
+    },
+    stage_app: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Stage App",
+    },
+    source: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Source",
+    },
+    command: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Command",
+    },
+    message: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Message",
+    },
+    inputs: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Inputs",
+    },
+    input_to_stages: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Input To Stages",
+    },
+    used_in: {
+      items: {
+        $ref: "#/components/schemas/ProvenanceUse",
+      },
+      type: "array",
+      title: "Used In",
+    },
+    stage_status: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/StageStatus",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    stale_reason: {
+      anyOf: [
+        {
+          type: "string",
+          enum: ["pipeline", "frozen"],
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Stale Reason",
+    },
+    copied_from: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Copied From",
+    },
+    copy_stage: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Copy Stage",
+    },
+    origin: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Origin",
+    },
+    origin_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Origin Url",
+    },
+    origin_path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Origin Path",
+    },
+    updatable: {
+      type: "boolean",
+      title: "Updatable",
+      default: false,
+    },
+    update_available: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Update Available",
+    },
+    gaps: {
+      items: {
+        $ref: "#/components/schemas/ProvenanceGap",
+      },
+      type: "array",
+      title: "Gaps",
+    },
+  },
+  type: "object",
+  required: ["path"],
+  title: "Provenance",
+  description:
+    "Where an artifact, or one value inside a results file, came from.",
+} as const
+
+export const ProvenanceGapSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    steps: {
+      items: {
+        $ref: "#/components/schemas/ProvenanceStep",
+      },
+      type: "array",
+      title: "Steps",
+    },
+    unchecked: {
+      type: "boolean",
+      title: "Unchecked",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["path"],
+  title: "ProvenanceGap",
+  description: "Something nothing records the origin of, and the chain to it.",
+} as const
+
+export const ProvenanceStepSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    stage: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Stage",
+    },
+  },
+  type: "object",
+  required: ["path"],
+  title: "ProvenanceStep",
+  description:
+    "A path on the way back from an artifact, and the stage producing it.",
+} as const
+
+export const ProvenanceUseSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    stage: {
+      type: "string",
+      title: "Stage",
+    },
+    kind: {
+      anyOf: [
+        {
+          type: "string",
+          enum: [
+            "figure",
+            "publication",
+            "document",
+            "table",
+            "result",
+            "dataset",
+          ],
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Kind",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+  },
+  type: "object",
+  required: ["path", "stage"],
+  title: "ProvenanceUse",
+  description: "Something a stage makes from a path, e.g., a figure from data.",
+} as const
+
+export const PublicKeySchema = {
+  properties: {
+    kty: {
+      type: "string",
+      const: "EC",
+      title: "Kty",
+    },
+    crv: {
+      type: "string",
+      const: "P-256",
+      title: "Crv",
+    },
+    x: {
+      type: "string",
+      pattern: "^[A-Za-z0-9_-]{43}$",
+      title: "X",
+    },
+    y: {
+      type: "string",
+      pattern: "^[A-Za-z0-9_-]{43}$",
+      title: "Y",
+    },
+  },
+  type: "object",
+  required: ["kty", "crv", "x", "y"],
+  title: "PublicKey",
+  description:
+    "A P-256 public key as a JSON Web Key, e.g., a browser's for one\nconnection, or a machine's own.\n\nThe browser signs every message it sends the machine with the private\nhalf of its key, which it can't export, so a grant naming this key is\nno use to the relay that carries it, and the machine signs its replies\nwith its own, so the relay can't forge those either.",
 } as const
 
 export const PublicationSchema = {
@@ -8716,6 +11797,14 @@ export const PublicationSchema = {
       ],
       title: "Storage",
     },
+    latex_diffs: {
+      items: {
+        $ref: "#/components/schemas/PublicationLatexDiff",
+      },
+      type: "array",
+      title: "Latex Diffs",
+      default: [],
+    },
   },
   type: "object",
   required: ["path", "title"],
@@ -8736,7 +11825,7 @@ export const PublicationComponentSchema = {
     },
     via: {
       type: "string",
-      enum: ["folder", "input"],
+      enum: ["folder", "input", "included"],
       title: "Via",
       default: "folder",
     },
@@ -8824,6 +11913,73 @@ export const PublicationComponentsSchema = {
   type: "object",
   required: ["folder", "items", "n_unknown"],
   title: "PublicationComponents",
+} as const
+
+export const PublicationLatexDiffSchema = {
+  properties: {
+    from_ref: {
+      type: "string",
+      title: "From Ref",
+    },
+    to_ref: {
+      type: "string",
+      title: "To Ref",
+    },
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    stage: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Stage",
+    },
+    content: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Content",
+    },
+    url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Url",
+    },
+    storage: {
+      anyOf: [
+        {
+          type: "string",
+          enum: ["git", "dvc", "dvc-zip"],
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Storage",
+    },
+  },
+  type: "object",
+  required: ["from_ref", "to_ref", "path"],
+  title: "PublicationLatexDiff",
+  description:
+    "A PDF marking up what changed in a publication between revisions.",
 } as const
 
 export const PublicationOverleafSchema = {
@@ -8916,8 +12072,22 @@ export const QuestionSchema = {
 export const QuestionEvidenceSchema = {
   properties: {
     kind: {
-      type: "string",
-      enum: ["figure", "result", "table", "publication"],
+      anyOf: [
+        {
+          type: "string",
+          enum: [
+            "figure",
+            "result",
+            "value",
+            "table",
+            "publication",
+            "document",
+          ],
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Kind",
     },
     path: {
@@ -8935,6 +12105,64 @@ export const QuestionEvidenceSchema = {
       ],
       title: "Key",
     },
+    values: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/QuestionEvidenceValue",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Values",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+    },
+    section: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Section",
+    },
+    label: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Label",
+    },
+    lines: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Lines",
+    },
     explanation: {
       anyOf: [
         {
@@ -8945,6 +12173,28 @@ export const QuestionEvidenceSchema = {
         },
       ],
       title: "Explanation",
+    },
+    explanation_path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Explanation Path",
+    },
+    git_ref: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Git Ref",
     },
     figure: {
       anyOf: [
@@ -8987,6 +12237,39 @@ export const QuestionEvidenceSchema = {
       ],
       title: "Value",
     },
+    stage: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Stage",
+    },
+    stage_status: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/StageStatus",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    stale_reason: {
+      anyOf: [
+        {
+          type: "string",
+          enum: ["missing", "pipeline", "frozen"],
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Stale Reason",
+    },
   },
   type: "object",
   required: ["kind", "path"],
@@ -8996,8 +12279,22 @@ export const QuestionEvidenceSchema = {
 export const QuestionEvidencePostSchema = {
   properties: {
     kind: {
-      type: "string",
-      enum: ["figure", "result", "table", "publication"],
+      anyOf: [
+        {
+          type: "string",
+          enum: [
+            "figure",
+            "result",
+            "value",
+            "table",
+            "publication",
+            "document",
+          ],
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Kind",
     },
     path: {
@@ -9015,6 +12312,64 @@ export const QuestionEvidencePostSchema = {
       ],
       title: "Key",
     },
+    values: {
+      anyOf: [
+        {
+          additionalProperties: {
+            type: "string",
+          },
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Values",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+    },
+    section: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Section",
+    },
+    label: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Label",
+    },
+    lines: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Lines",
+    },
     explanation: {
       anyOf: [
         {
@@ -9026,10 +12381,60 @@ export const QuestionEvidencePostSchema = {
       ],
       title: "Explanation",
     },
+    explanation_path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Explanation Path",
+    },
+    git_ref: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Git Ref",
+    },
   },
   type: "object",
   required: ["kind", "path"],
   title: "QuestionEvidencePost",
+} as const
+
+export const QuestionEvidenceValueSchema = {
+  properties: {
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    key: {
+      type: "string",
+      title: "Key",
+    },
+    value: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Value",
+    },
+  },
+  type: "object",
+  required: ["name", "key"],
+  title: "QuestionEvidenceValue",
+  description: "One of the named values a result evidence entry cites.",
 } as const
 
 export const QuestionPostSchema = {
@@ -9086,6 +12491,17 @@ export const QuestionPublicSchema = {
       ],
       title: "Hypothesis",
     },
+    approach: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Approach",
+    },
     answer: {
       anyOf: [
         {
@@ -9103,6 +12519,22 @@ export const QuestionPublicSchema = {
       },
       type: "array",
       title: "Evidence",
+      default: [],
+    },
+    verifications: {
+      items: {
+        $ref: "#/components/schemas/QuestionSignOff",
+      },
+      type: "array",
+      title: "Verifications",
+      default: [],
+    },
+    validations: {
+      items: {
+        $ref: "#/components/schemas/QuestionSignOff",
+      },
+      type: "array",
+      title: "Validations",
       default: [],
     },
   },
@@ -9135,6 +12567,17 @@ export const QuestionPutSchema = {
       ],
       title: "Hypothesis",
     },
+    approach: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Approach",
+    },
     answer: {
       anyOf: [
         {
@@ -9157,6 +12600,66 @@ export const QuestionPutSchema = {
   },
   type: "object",
   title: "QuestionPut",
+} as const
+
+export const QuestionSignOffSchema = {
+  properties: {
+    by: {
+      type: "string",
+      title: "By",
+    },
+    date: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Date",
+    },
+    notes: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Notes",
+    },
+    with_ai: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "With Ai",
+      default: [],
+    },
+    status: {
+      type: "string",
+      enum: ["current", "stale", "unchecked"],
+      title: "Status",
+    },
+    message: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Message",
+    },
+  },
+  type: "object",
+  required: ["by", "status"],
+  title: "QuestionSignOff",
+  description:
+    "A verification or validation of a question, checked against history.\n\nA verification says the stages behind the evidence implement the\napproach; a validation says the approach suits the question and the\nevidence justifies the answer. Stale means what it vouches for changed\nafter the commit that added it; unchecked means that commit couldn't be\nfound.",
 } as const
 
 export const ReferenceEntrySchema = {
@@ -9614,6 +13117,43 @@ export const RefreshTokenRequestSchema = {
   type: "object",
   required: ["refresh_token"],
   title: "RefreshTokenRequest",
+} as const
+
+export const RelayTokenReqSchema = {
+  properties: {
+    public_key: {
+      $ref: "#/components/schemas/PublicKey",
+    },
+  },
+  type: "object",
+  required: ["public_key"],
+  title: "RelayTokenReq",
+  description: "What a browser asking to connect to a machine sends.",
+} as const
+
+export const RelayTokenRespSchema = {
+  properties: {
+    relay_url: {
+      type: "string",
+      title: "Relay Url",
+    },
+    token: {
+      type: "string",
+      title: "Token",
+    },
+    machine_public_key: {
+      $ref: "#/components/schemas/PublicKey",
+    },
+    grant_id: {
+      type: "string",
+      title: "Grant Id",
+    },
+  },
+  type: "object",
+  required: ["relay_url", "token", "machine_public_key", "grant_id"],
+  title: "RelayTokenResp",
+  description:
+    "Where and how a browser connects to a machine through the relay,\nand how it checks the replies it gets are the machine's.",
 } as const
 
 export const ReleaseCommentPostSchema = {
@@ -10772,12 +14312,44 @@ export const ReproCheckSchema = {
       title: "Misc Needing Provenance",
       default: [],
     },
+    provenance_gaps: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Provenance Gaps",
+      default: [],
+    },
+    unchecked_imports: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Unchecked Imports",
+      default: [],
+    },
     scripts_not_in_pipeline: {
       items: {
         type: "string",
       },
       type: "array",
       title: "Scripts Not In Pipeline",
+      default: [],
+    },
+    paths_outside_project: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Paths Outside Project",
+      default: [],
+    },
+    eol_unpinned: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Eol Unpinned",
       default: [],
     },
     n_dvc_remotes: {
@@ -10799,6 +14371,27 @@ export const ReproCheckSchema = {
       },
       type: "array",
       title: "Unattributed Numbers",
+    },
+    n_refvals: {
+      type: "integer",
+      title: "N Refvals",
+      default: 0,
+    },
+    refval_problems: {
+      items: {
+        additionalProperties: true,
+        type: "object",
+      },
+      type: "array",
+      title: "Refval Problems",
+    },
+    refvals_unchecked: {
+      items: {
+        additionalProperties: true,
+        type: "object",
+      },
+      type: "array",
+      title: "Refvals Unchecked",
     },
     recommendation: {
       anyOf: [
@@ -10942,10 +14535,192 @@ export const ResultSchema = {
       ],
       title: "Key",
     },
+    stage_status: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/StageStatus",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
   },
   type: "object",
   required: ["path", "title"],
   title: "Result",
+} as const
+
+export const S3ConnectionPostSchema = {
+  properties: {
+    endpoint_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Endpoint Url",
+    },
+    region: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Region",
+    },
+    access_key_id: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Access Key Id",
+    },
+    secret_access_key: {
+      type: "string",
+      maxLength: 1024,
+      minLength: 1,
+      title: "Secret Access Key",
+    },
+    name: {
+      type: "string",
+      pattern: "^[a-z0-9][a-z0-9-]{1,63}$",
+      title: "Name",
+    },
+  },
+  type: "object",
+  required: ["access_key_id", "secret_access_key", "name"],
+  title: "S3ConnectionPost",
+} as const
+
+export const S3ConnectionPublicSchema = {
+  properties: {
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    endpoint_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Endpoint Url",
+    },
+    region: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Region",
+    },
+    access_key_id: {
+      type: "string",
+      title: "Access Key Id",
+    },
+  },
+  type: "object",
+  required: ["name", "endpoint_url", "region", "access_key_id"],
+  title: "S3ConnectionPublic",
+} as const
+
+export const S3ConnectionPutSchema = {
+  properties: {
+    endpoint_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Endpoint Url",
+    },
+    region: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Region",
+    },
+    access_key_id: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Access Key Id",
+    },
+    secret_access_key: {
+      type: "string",
+      maxLength: 1024,
+      minLength: 1,
+      title: "Secret Access Key",
+    },
+  },
+  type: "object",
+  required: ["access_key_id", "secret_access_key"],
+  title: "S3ConnectionPut",
+} as const
+
+export const ScriptDataSchema = {
+  properties: {
+    external: {
+      type: "string",
+      title: "External",
+    },
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    files: {
+      items: {
+        $ref: "#/components/schemas/ScriptDataFile",
+      },
+      type: "array",
+      title: "Files",
+      default: [],
+    },
+  },
+  type: "object",
+  required: ["external", "path"],
+  title: "ScriptData",
+  description:
+    "Data a script reads from outside the project, and its place in it.",
+} as const
+
+export const ScriptDataFileSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+      default: "",
+    },
+    content: {
+      type: "string",
+      title: "Content",
+    },
+  },
+  type: "object",
+  required: ["content"],
+  title: "ScriptDataFile",
 } as const
 
 export const SearchResultItemSchema = {
@@ -11022,6 +14797,21 @@ export const SearchResultsSchema = {
   type: "object",
   required: ["results"],
   title: "SearchResults",
+} as const
+
+export const SessionCredentialsReqSchema = {
+  properties: {
+    grant: {
+      type: "string",
+      maxLength: 8192,
+      title: "Grant",
+    },
+  },
+  type: "object",
+  required: ["grant"],
+  title: "SessionCredentialsReq",
+  description:
+    "What a machine shows to get credentials for one of its sessions: the\ngrant of the channel that opened it, or last attached to it.",
 } as const
 
 export const SftpAccessSchema = {
@@ -11234,6 +15024,273 @@ export const SoftwareItemSchema = {
   title: "SoftwareItem",
 } as const
 
+export const StageFileSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    content: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Content",
+    },
+    created_by_me: {
+      type: "boolean",
+      title: "Created By Me",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["path"],
+  title: "StageFile",
+  description:
+    "A file a new stage needs, e.g., a script or the file a figure is\nexported from.",
+} as const
+
+export const StageFromScriptOrNotebookPostSchema = {
+  properties: {
+    script_path: {
+      type: "string",
+      title: "Script Path",
+    },
+    content: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Content",
+    },
+    shows: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Shows",
+    },
+    produces: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Produces",
+    },
+    data: {
+      items: {
+        $ref: "#/components/schemas/ScriptData",
+      },
+      type: "array",
+      title: "Data",
+      default: [],
+    },
+    save: {
+      type: "boolean",
+      title: "Save",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["script_path"],
+  title: "StageFromScriptOrNotebookPost",
+} as const
+
+export const StageFromScriptOrNotebookResponseSchema = {
+  properties: {
+    stage_name: {
+      type: "string",
+      title: "Stage Name",
+    },
+    stage_yaml: {
+      type: "string",
+      title: "Stage Yaml",
+    },
+    environment: {
+      type: "string",
+      title: "Environment",
+    },
+    environment_is_new: {
+      type: "boolean",
+      title: "Environment Is New",
+    },
+    environment_spec_path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Environment Spec Path",
+    },
+    environment_spec_content: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Environment Spec Content",
+    },
+    dependencies: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Dependencies",
+      default: [],
+    },
+    inputs: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Inputs",
+      default: [],
+    },
+    outputs: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Outputs",
+      default: [],
+    },
+    found_outputs: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Found Outputs",
+      default: [],
+    },
+    missing_inputs: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Missing Inputs",
+      default: [],
+    },
+    external_inputs: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "External Inputs",
+      default: [],
+    },
+    rewritten: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Rewritten",
+      default: [],
+    },
+    produces: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Produces",
+    },
+    included_in: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Included In",
+      default: [],
+    },
+    saved: {
+      type: "boolean",
+      title: "Saved",
+      default: false,
+    },
+    git_repo_url: {
+      type: "string",
+      title: "Git Repo Url",
+    },
+  },
+  type: "object",
+  required: [
+    "stage_name",
+    "stage_yaml",
+    "environment",
+    "environment_is_new",
+    "git_repo_url",
+  ],
+  title: "StageFromScriptOrNotebookResponse",
+} as const
+
+export const StagePostSchema = {
+  properties: {
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+    },
+    stage: {
+      additionalProperties: true,
+      type: "object",
+      title: "Stage",
+    },
+    files: {
+      items: {
+        $ref: "#/components/schemas/StageFile",
+      },
+      type: "array",
+      title: "Files",
+      default: [],
+    },
+    message: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Message",
+    },
+  },
+  type: "object",
+  required: ["stage"],
+  title: "StagePost",
+} as const
+
 export const StageStatusSchema = {
   properties: {
     status: {
@@ -11280,6 +15337,116 @@ export const StageStatusSchema = {
   title: "StageStatus",
 } as const
 
+export const StorageResourcePublicSchema = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+    },
+    kind: {
+      type: "string",
+      title: "Kind",
+    },
+    bucket: {
+      type: "string",
+      title: "Bucket",
+    },
+    dedicated: {
+      type: "boolean",
+      title: "Dedicated",
+    },
+    read_only: {
+      type: "boolean",
+      title: "Read Only",
+      default: false,
+    },
+    created: {
+      type: "string",
+      format: "date-time",
+      title: "Created",
+    },
+    connected_by: {
+      type: "string",
+      title: "Connected By",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "name",
+    "kind",
+    "bucket",
+    "dedicated",
+    "created",
+    "connected_by",
+  ],
+  title: "StorageResourcePublic",
+} as const
+
+export const StorageTransferStatusSchema = {
+  properties: {
+    status: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Status",
+    },
+    error: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Error",
+    },
+    provider: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provider",
+    },
+    connection: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Connection",
+    },
+  },
+  type: "object",
+  required: ["status"],
+  title: "StorageTransferStatus",
+} as const
+
 export const StorageUsageSchema = {
   properties: {
     limit_gb: {
@@ -11294,6 +15461,54 @@ export const StorageUsageSchema = {
   type: "object",
   required: ["limit_gb", "used_gb"],
   title: "StorageUsage",
+} as const
+
+export const SubprojectPublicSchema = {
+  properties: {
+    path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Path",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    project: {
+      type: "string",
+      title: "Project",
+    },
+    nested: {
+      type: "boolean",
+      title: "Nested",
+    },
+  },
+  type: "object",
+  required: ["name", "title", "project", "nested"],
+  title: "SubprojectPublic",
+  description:
+    "A project's subproject, nested under it or a project of its own.",
 } as const
 
 export const SubscriptionPlanSchema = {
@@ -11363,6 +15578,84 @@ export const SubscriptionUpdateSchema = {
   type: "object",
   required: ["plan_name", "period"],
   title: "SubscriptionUpdate",
+} as const
+
+export const TOTPCodeSchema = {
+  properties: {
+    code: {
+      type: "string",
+      maxLength: 8,
+      minLength: 6,
+      title: "Code",
+    },
+  },
+  type: "object",
+  required: ["code"],
+  title: "TOTPCode",
+} as const
+
+export const TOTPConfirmSchema = {
+  properties: {
+    code: {
+      type: "string",
+      maxLength: 8,
+      minLength: 6,
+      title: "Code",
+    },
+    email_code: {
+      type: "string",
+      maxLength: 8,
+      minLength: 6,
+      title: "Email Code",
+    },
+  },
+  type: "object",
+  required: ["code", "email_code"],
+  title: "TOTPConfirm",
+} as const
+
+export const TOTPSetupSchema = {
+  properties: {
+    secret: {
+      type: "string",
+      title: "Secret",
+    },
+    otpauth_uri: {
+      type: "string",
+      title: "Otpauth Uri",
+    },
+  },
+  type: "object",
+  required: ["secret", "otpauth_uri"],
+  title: "TOTPSetup",
+} as const
+
+export const TOTPStatusSchema = {
+  properties: {
+    enabled: {
+      type: "boolean",
+      title: "Enabled",
+    },
+    verified: {
+      type: "boolean",
+      title: "Verified",
+    },
+    verified_until: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Verified Until",
+    },
+  },
+  type: "object",
+  required: ["enabled", "verified"],
+  title: "TOTPStatus",
 } as const
 
 export const TableSchema = {
@@ -12075,6 +16368,18 @@ export const TokenRespSchema = {
       ],
       title: "Last Used",
     },
+    machine_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Machine Id",
+    },
   },
   type: "object",
   required: ["access_token", "user_id", "expires", "is_active"],
@@ -12129,6 +16434,111 @@ export const UpdateSubscriptionResponseSchema = {
   type: "object",
   required: ["subscription", "stripe_session_client_secret"],
   title: "UpdateSubscriptionResponse",
+} as const
+
+export const UserAdminPublicSchema = {
+  properties: {
+    email: {
+      type: "string",
+      maxLength: 255,
+      format: "email",
+      title: "Email",
+    },
+    is_active: {
+      type: "boolean",
+      title: "Is Active",
+      default: true,
+    },
+    is_superuser: {
+      type: "boolean",
+      title: "Is Superuser",
+      default: false,
+    },
+    full_name: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Full Name",
+    },
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    created: {
+      type: "string",
+      format: "date-time",
+      title: "Created",
+    },
+    github_username: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Github Username",
+    },
+    email_verified: {
+      type: "boolean",
+      title: "Email Verified",
+    },
+    can_link_machines: {
+      type: "boolean",
+      title: "Can Link Machines",
+    },
+    subscription: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/UserSubscription",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    analytics_consent: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Analytics Consent",
+    },
+    n_projects: {
+      type: "integer",
+      title: "N Projects",
+      default: 0,
+    },
+    n_private_projects: {
+      type: "integer",
+      title: "N Private Projects",
+      default: 0,
+    },
+  },
+  type: "object",
+  required: [
+    "email",
+    "id",
+    "created",
+    "github_username",
+    "email_verified",
+    "can_link_machines",
+    "subscription",
+  ],
+  title: "UserAdminPublic",
+  description: "A user as listed for a superuser, with what they own.",
 } as const
 
 export const UserCreateSchema = {
@@ -12252,6 +16662,10 @@ export const UserPublicSchema = {
       type: "boolean",
       title: "Email Verified",
     },
+    can_link_machines: {
+      type: "boolean",
+      title: "Can Link Machines",
+    },
     subscription: {
       anyOf: [
         {
@@ -12262,6 +16676,17 @@ export const UserPublicSchema = {
         },
       ],
     },
+    analytics_consent: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Analytics Consent",
+    },
   },
   type: "object",
   required: [
@@ -12270,6 +16695,7 @@ export const UserPublicSchema = {
     "created",
     "github_username",
     "email_verified",
+    "can_link_machines",
     "subscription",
   ],
   title: "UserPublic",
@@ -12313,10 +16739,43 @@ export const UserRegisterSchema = {
       ],
       title: "Full Name",
     },
+    analytics_consent: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Analytics Consent",
+    },
   },
   type: "object",
   required: ["email", "password"],
   title: "UserRegister",
+} as const
+
+export const UserStatsSchema = {
+  properties: {
+    total: {
+      type: "integer",
+      title: "Total",
+    },
+    verified: {
+      type: "integer",
+      title: "Verified",
+    },
+    likely_human: {
+      type: "integer",
+      title: "Likely Human",
+      description:
+        "Users with a GitHub or other connected identity, a verified email, an invitation to a project or org, a personal access token, or sessions on two or more days. Password signup checks none of these, so it's how bot accounts get in.",
+    },
+  },
+  type: "object",
+  required: ["total", "verified", "likely_human"],
+  title: "UserStats",
 } as const
 
 export const UserSubscriptionSchema = {
@@ -12422,6 +16881,43 @@ export const UserSubscriptionSchema = {
   title: "UserSubscription",
 } as const
 
+export const UserSubscriptionAdminUpdateSchema = {
+  properties: {
+    plan_name: {
+      type: "string",
+      enum: ["free", "standard", "professional"],
+      title: "Plan Name",
+    },
+    period_months: {
+      type: "integer",
+      enum: [1, 12],
+      title: "Period Months",
+    },
+    price: {
+      type: "number",
+      minimum: 0,
+      title: "Price",
+    },
+    paid_until: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Paid Until",
+    },
+  },
+  type: "object",
+  required: ["plan_name", "period_months", "price"],
+  title: "UserSubscriptionAdminUpdate",
+  description:
+    "A superuser's direct edit of a user's subscription, bypassing Stripe.",
+} as const
+
 export const UserTokenPublicSchema = {
   properties: {
     id: {
@@ -12487,6 +16983,18 @@ export const UserTokenPublicSchema = {
         },
       ],
       title: "Last Used",
+    },
+    machine_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Machine Id",
     },
   },
   type: "object",
@@ -12588,6 +17096,29 @@ export const UserUpdateMeSchema = {
       ],
       title: "Github Username",
     },
+    analytics_consent: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Analytics Consent",
+    },
+    email_code: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 8,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Email Code",
+    },
   },
   type: "object",
   title: "UserUpdateMe",
@@ -12597,7 +17128,7 @@ export const UsersPublicSchema = {
   properties: {
     data: {
       items: {
-        $ref: "#/components/schemas/UserPublic",
+        $ref: "#/components/schemas/UserAdminPublic",
       },
       type: "array",
       title: "Data",
@@ -12640,6 +17171,443 @@ export const ValidationErrorSchema = {
   type: "object",
   required: ["loc", "msg", "type"],
   title: "ValidationError",
+} as const
+
+export const WorkspaceSchema = {
+  properties: {
+    path: {
+      type: "string",
+      maxLength: 4096,
+      title: "Path",
+    },
+    kind: {
+      type: "string",
+      enum: ["personal", "managed"],
+      title: "Kind",
+      default: "personal",
+    },
+    project: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 257,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Project",
+    },
+    branch: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 256,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Branch",
+    },
+    commit: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Commit",
+    },
+    dirty: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Dirty",
+    },
+    ahead: {
+      anyOf: [
+        {
+          type: "integer",
+          maximum: 2147483647,
+          minimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Ahead",
+    },
+    behind: {
+      anyOf: [
+        {
+          type: "integer",
+          maximum: 2147483647,
+          minimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Behind",
+    },
+    running: {
+      type: "boolean",
+      title: "Running",
+      default: false,
+    },
+    running_stages: {
+      items: {
+        type: "string",
+        maxLength: 256,
+      },
+      type: "array",
+      maxItems: 50,
+      title: "Running Stages",
+      default: [],
+    },
+    running_since: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Running Since",
+    },
+    last_run: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/LastRun",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    in_use_by: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 256,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "In Use By",
+    },
+    last_activity: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Last Activity",
+    },
+    agents: {
+      items: {
+        $ref: "#/components/schemas/AgentInfo",
+      },
+      type: "array",
+      maxItems: 20,
+      title: "Agents",
+      default: [],
+    },
+    machine_id: {
+      type: "string",
+      format: "uuid",
+      title: "Machine Id",
+    },
+    machine_name: {
+      type: "string",
+      title: "Machine Name",
+    },
+    machine_online: {
+      type: "boolean",
+      title: "Machine Online",
+    },
+    machine_asleep: {
+      type: "boolean",
+      title: "Machine Asleep",
+    },
+    machine_platform: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Machine Platform",
+    },
+    updated: {
+      type: "string",
+      title: "Updated",
+    },
+    on_hub: {
+      type: "boolean",
+      title: "On Hub",
+    },
+  },
+  type: "object",
+  required: [
+    "path",
+    "machine_id",
+    "machine_name",
+    "machine_online",
+    "machine_asleep",
+    "machine_platform",
+    "updated",
+    "on_hub",
+  ],
+  title: "Workspace",
+  description: "A workspace along with the machine it's on.",
+} as const
+
+export const WorkspaceInfoSchema = {
+  properties: {
+    path: {
+      type: "string",
+      maxLength: 4096,
+      title: "Path",
+    },
+    kind: {
+      type: "string",
+      enum: ["personal", "managed"],
+      title: "Kind",
+      default: "personal",
+    },
+    project: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 257,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Project",
+    },
+    branch: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 256,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Branch",
+    },
+    commit: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Commit",
+    },
+    dirty: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Dirty",
+    },
+    ahead: {
+      anyOf: [
+        {
+          type: "integer",
+          maximum: 2147483647,
+          minimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Ahead",
+    },
+    behind: {
+      anyOf: [
+        {
+          type: "integer",
+          maximum: 2147483647,
+          minimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Behind",
+    },
+    running: {
+      type: "boolean",
+      title: "Running",
+      default: false,
+    },
+    running_stages: {
+      items: {
+        type: "string",
+        maxLength: 256,
+      },
+      type: "array",
+      maxItems: 50,
+      title: "Running Stages",
+      default: [],
+    },
+    running_since: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Running Since",
+    },
+    last_run: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/LastRun",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    in_use_by: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 256,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "In Use By",
+    },
+    last_activity: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Last Activity",
+    },
+    agents: {
+      items: {
+        $ref: "#/components/schemas/AgentInfo",
+      },
+      type: "array",
+      maxItems: 20,
+      title: "Agents",
+      default: [],
+    },
+  },
+  type: "object",
+  required: ["path"],
+  title: "WorkspaceInfo",
+  description: "A workspace as a machine reports it at check-in.",
+} as const
+
+export const XetAccessSchema = {
+  properties: {
+    kind: {
+      type: "string",
+      const: "hf-xet",
+      title: "Kind",
+      default: "hf-xet",
+    },
+    operation: {
+      type: "string",
+      enum: ["upload", "download"],
+      title: "Operation",
+    },
+    bucket: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Bucket",
+    },
+    cas_url: {
+      type: "string",
+      title: "Cas Url",
+    },
+    access_token: {
+      type: "string",
+      title: "Access Token",
+    },
+    expires_at_unixts: {
+      type: "integer",
+      title: "Expires At Unixts",
+    },
+    xet_hash: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Xet Hash",
+    },
+    size: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Size",
+    },
+  },
+  type: "object",
+  required: ["operation", "cas_url", "access_token", "expires_at_unixts"],
+  title: "XetAccess",
+  description:
+    "Access to Hugging Face storage through the Xet protocol.\n\nThe client uploads or downloads content with ``hf_xet`` using this\nshort-lived token, which covers the whole bucket, so a client can reuse\nit until it expires. After uploads, the client sends a batch\n``register`` operation with their Xet hashes so the hub can add the\npaths to the bucket, which the token alone can't do.",
 } as const
 
 export const ZoteroAuthFinishSchema = {
@@ -12989,6 +17957,49 @@ export const _ContentsItemBaseSchema = {
   title: "_ContentsItemBase",
 } as const
 
+export const app__api__routes__login__OAuthCodeExchangeSchema = {
+  properties: {
+    code: {
+      type: "string",
+      title: "Code",
+    },
+    redirect_uri: {
+      type: "string",
+      title: "Redirect Uri",
+    },
+    analytics_consent: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Analytics Consent",
+    },
+  },
+  type: "object",
+  required: ["code", "redirect_uri"],
+  title: "OAuthCodeExchange",
+} as const
+
+export const app__api__routes__users__OAuthCodeExchangeSchema = {
+  properties: {
+    code: {
+      type: "string",
+      title: "Code",
+    },
+    redirect_uri: {
+      type: "string",
+      title: "Redirect Uri",
+    },
+  },
+  type: "object",
+  required: ["code", "redirect_uri"],
+  title: "OAuthCodeExchange",
+} as const
+
 export const FileLockWritableSchema = {
   properties: {
     project_id: {
@@ -13258,6 +18269,18 @@ export const ProjectCommentWritableSchema = {
       ],
       title: "Git Rev",
     },
+    moved_to_source: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Moved To Source",
+    },
   },
   type: "object",
   required: ["project_id", "user_id", "comment"],
@@ -13380,12 +18403,44 @@ export const ReproCheckWritableSchema = {
       title: "Misc Needing Provenance",
       default: [],
     },
+    provenance_gaps: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Provenance Gaps",
+      default: [],
+    },
+    unchecked_imports: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Unchecked Imports",
+      default: [],
+    },
     scripts_not_in_pipeline: {
       items: {
         type: "string",
       },
       type: "array",
       title: "Scripts Not In Pipeline",
+      default: [],
+    },
+    paths_outside_project: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Paths Outside Project",
+      default: [],
+    },
+    eol_unpinned: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Eol Unpinned",
       default: [],
     },
     n_dvc_remotes: {
@@ -13407,6 +18462,27 @@ export const ReproCheckWritableSchema = {
       },
       type: "array",
       title: "Unattributed Numbers",
+    },
+    n_refvals: {
+      type: "integer",
+      title: "N Refvals",
+      default: 0,
+    },
+    refval_problems: {
+      items: {
+        additionalProperties: true,
+        type: "object",
+      },
+      type: "array",
+      title: "Refval Problems",
+    },
+    refvals_unchecked: {
+      items: {
+        additionalProperties: true,
+        type: "object",
+      },
+      type: "array",
+      title: "Refvals Unchecked",
     },
   },
   type: "object",
@@ -13461,6 +18537,111 @@ export const UpdateSubscriptionResponseWritableSchema = {
   type: "object",
   required: ["subscription", "stripe_session_client_secret"],
   title: "UpdateSubscriptionResponse",
+} as const
+
+export const UserAdminPublicWritableSchema = {
+  properties: {
+    email: {
+      type: "string",
+      maxLength: 255,
+      format: "email",
+      title: "Email",
+    },
+    is_active: {
+      type: "boolean",
+      title: "Is Active",
+      default: true,
+    },
+    is_superuser: {
+      type: "boolean",
+      title: "Is Superuser",
+      default: false,
+    },
+    full_name: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Full Name",
+    },
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    created: {
+      type: "string",
+      format: "date-time",
+      title: "Created",
+    },
+    github_username: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Github Username",
+    },
+    email_verified: {
+      type: "boolean",
+      title: "Email Verified",
+    },
+    can_link_machines: {
+      type: "boolean",
+      title: "Can Link Machines",
+    },
+    subscription: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/UserSubscriptionWritable",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    analytics_consent: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Analytics Consent",
+    },
+    n_projects: {
+      type: "integer",
+      title: "N Projects",
+      default: 0,
+    },
+    n_private_projects: {
+      type: "integer",
+      title: "N Private Projects",
+      default: 0,
+    },
+  },
+  type: "object",
+  required: [
+    "email",
+    "id",
+    "created",
+    "github_username",
+    "email_verified",
+    "can_link_machines",
+    "subscription",
+  ],
+  title: "UserAdminPublic",
+  description: "A user as listed for a superuser, with what they own.",
 } as const
 
 export const UserPublicWritableSchema = {
@@ -13518,6 +18699,10 @@ export const UserPublicWritableSchema = {
       type: "boolean",
       title: "Email Verified",
     },
+    can_link_machines: {
+      type: "boolean",
+      title: "Can Link Machines",
+    },
     subscription: {
       anyOf: [
         {
@@ -13528,6 +18713,17 @@ export const UserPublicWritableSchema = {
         },
       ],
     },
+    analytics_consent: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Analytics Consent",
+    },
   },
   type: "object",
   required: [
@@ -13536,6 +18732,7 @@ export const UserPublicWritableSchema = {
     "created",
     "github_username",
     "email_verified",
+    "can_link_machines",
     "subscription",
   ],
   title: "UserPublic",
@@ -13643,7 +18840,7 @@ export const UsersPublicWritableSchema = {
   properties: {
     data: {
       items: {
-        $ref: "#/components/schemas/UserPublicWritable",
+        $ref: "#/components/schemas/UserAdminPublicWritable",
       },
       type: "array",
       title: "Data",

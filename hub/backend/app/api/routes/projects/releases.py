@@ -21,6 +21,7 @@ import secrets
 import uuid
 import xml.etree.ElementTree as ET
 from datetime import date, datetime
+from pathlib import Path
 from typing import Any, Literal, cast
 from urllib.parse import quote
 
@@ -36,8 +37,13 @@ import app.projects
 from app import arxiv, messaging, mixpanel, users
 from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
 from app.config import settings
-from app.core import ryaml, utcnow
-from app.git import get_repo, get_repo_tree_for_ref, resolve_commit_sha
+from app.core import ryaml, utcnow, web_url_or_none
+from app.git import (
+    get_repo,
+    get_repo_tree_for_ref,
+    push_and_expire,
+    resolve_commit_sha,
+)
 from app.models import (
     ContentsItem,
     ExternalReleasePost,
@@ -64,6 +70,7 @@ from app.models import (
     User,
 )
 from app.pipeline import compute_stage_statuses, find_stage_for_path
+from app.storage import ProjectStorage
 from calkit.models import Release as CkRelease  # type: ignore[import-untyped]
 
 logger = logging.getLogger("uvicorn")
@@ -114,6 +121,8 @@ def _get_pipeline_output_staleness(
     path: str | None,
     owner_name: str,
     project_name: str,
+    storage_locations: list[ProjectStorage] | None = None,
+    project_path: str | None = None,
 ) -> ReleaseStaleness:
     """Report whether the pipeline stage that produces *path* is up-to-date.
 
@@ -125,7 +134,7 @@ def _get_pipeline_output_staleness(
     if not path or path == ".":
         return result
     try:
-        tree = get_repo_tree_for_ref(repo, git_rev)
+        tree = get_repo_tree_for_ref(repo, git_rev, path=project_path)
         dvc_lock: dict[str, Any] = {}
         if tree.is_file("dvc.lock"):
             dvc_lock = ryaml.load(tree.read_bytes("dvc.lock").decode()) or {}
@@ -141,6 +150,7 @@ def _get_pipeline_output_staleness(
             tree=tree,
             owner_name=owner_name,
             project_name=project_name,
+            storage_locations=storage_locations,
             cache_token=git_rev,
         )
         ss = statuses.get(stage)
@@ -160,25 +170,22 @@ def _get_pipeline_output_staleness(
 def _get_member_access(
     session: SessionDep, project: Project, current_user: User | None
 ) -> str | None:
-    """The caller's project access level, or None if they aren't a member.
+    """The caller's project access level, or None if they have none.
 
-    Never raises -- a logged-in user with no access to a private project comes
-    back as None (or ``read`` for a public project) so the share-token path can
-    still authorize them.
+    Never raises -- anyone with no access, e.g., to a private project, comes
+    back as None so the share-token path can still authorize them.
     """
-    if current_user is None:
-        return "read" if project.is_public else None
     try:
         p = app.projects.get_project(
             session=session,
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             current_user=current_user,
             min_access_level=None,
         )
         return p.current_user_access
     except HTTPException:
-        return "read" if project.is_public else None
+        return None
 
 
 def _hash_share_token(token: str) -> str:
@@ -203,13 +210,13 @@ def _send_share_email(
         return False
     app_base = settings.frontend_host.rstrip("/")
     link = (
-        f"{app_base}/{project.owner_account_name}/{project.name}"
+        f"{app_base}/{project.owner_account_name}/{project.address}"
         f"/releases/{quote(release.name, safe='')}?token={raw_token}"
     )
     inviter = inviter_user.full_name or inviter_user.email
     email_data = messaging.generate_release_share_email(
         email_to=token.email,
-        project_name=project.name,
+        project_name=project.address,
         release_name=release.name,
         link=link,
         inviter=inviter,
@@ -265,11 +272,7 @@ def _authorize_release(
     # authorization comes from a valid share token rather than membership, so we
     # can't go through get_project (which 403s a logged-in non-member of a
     # private project).
-    project = session.exec(
-        select(Project)
-        .where(Project.owner_account.has(name=owner_name.lower()))  # type: ignore[attr-defined]
-        .where(sqlalchemy.func.lower(Project.name) == project_name.lower())
-    ).first()
+    project = app.projects.find_project(session, owner_name, project_name)
     if project is None:
         raise HTTPException(404, "Project not found")
     release = session.exec(
@@ -315,7 +318,7 @@ def _build_release_view(
         created=release.created,
         owner_account_name=project.owner_account_name,
         owner_account_display_name=project.owner_account_display_name,
-        project_name=project.name,
+        project_name=project.address,
         project_title=project.title,
         permission=cast(Literal["view", "comment", "manage"], permission),
         viewer_email=share_token.email if share_token is not None else None,
@@ -356,7 +359,7 @@ def _store_internal_release_copy(
     path = (release_in.path or ".").strip()
     if not path or path == ".":
         return None
-    tree = get_repo_tree_for_ref(repo, git_rev)
+    tree = get_repo_tree_for_ref(repo, git_rev, path=project.path)
     dvc_lock_outs = app.projects.get_ck_info_and_dvc_outs_from_tree(
         project, tree
     ).dvc_lock_outs
@@ -370,7 +373,7 @@ def _store_internal_release_copy(
     if dvc_out is None and not tree.is_file(path):
         return None
     stored_filename = _build_stored_release_filename(
-        project.name, path, release_in.name
+        project.address, path, release_in.name
     )
     release_dir = f".calkit/releases/{release_in.name}"
     stored_rel = f"{release_dir}/{stored_filename}"
@@ -388,10 +391,7 @@ def _store_internal_release_copy(
                 }
             ]
         }
-        with open(
-            os.path.join(repo.working_dir, stored_rel + ".dvc"), "w"
-        ) as f:
-            ryaml.dump(pointer, f)
+        ryaml.dump(pointer, Path(repo.working_dir, stored_rel + ".dvc"))
         with open(
             os.path.join(repo.working_dir, release_dir, ".gitignore"), "a"
         ) as f:
@@ -407,6 +407,7 @@ def _store_internal_release_copy(
 
 
 def _commit_calkit_change(
+    project: Project,
     repo: git.Repo,
     message: str,
     *,
@@ -428,7 +429,7 @@ def _commit_calkit_change(
         for path in rm or []:
             repo.git.rm(["-r", "--ignore-unmatch", path])
         repo.git.commit(["-m", message])
-        repo.git.push(["origin", branch])
+        push_and_expire(project, repo, branch)
     except GitCommandError as e:
         repo.git.reset(["--hard", f"origin/{branch}"])
         repo.git.clean(["-fd"])
@@ -478,9 +479,9 @@ def _record_internal_release_in_calkit_yaml(
     ).model_dump(exclude_none=True, exclude_defaults=True)
     releases[release_in.name] = entry
     ck_info["releases"] = releases
-    with open(ck_path, "w") as f:
-        ryaml.dump(ck_info, f)
+    ryaml.dump(ck_info, Path(ck_path))
     _commit_calkit_change(
+        project,
         repo,
         f"Add internal release {release_in.name}",
         error_detail=(
@@ -541,7 +542,7 @@ def post_project_release(
             _ = repo.commit(git_rev).tree / release_in.path
         except Exception:
             try:
-                tree = get_repo_tree_for_ref(repo, git_rev)
+                tree = get_repo_tree_for_ref(repo, git_rev, path=project.path)
                 (
                     ck_info,
                     dvc_lock_outs,
@@ -624,7 +625,11 @@ def post_project_release(
             git_rev,
             release_in.path,
             project.owner_account_name,
-            project.name,
+            project.address,
+            storage_locations=app.projects.get_storage_locations_for_project(
+                project
+            ),
+            project_path=project.path,
         )
         if not staleness.up_to_date:
             raise HTTPException(
@@ -719,9 +724,9 @@ def post_external_release(
     ).model_dump(exclude_none=True, exclude_defaults=True)
     releases[release_in.name] = entry
     ck_info["releases"] = releases
-    with open(ck_path, "w") as f:
-        ryaml.dump(ck_info, f)
+    ryaml.dump(ck_info, Path(ck_path))
     _commit_calkit_change(
+        project,
         repo,
         f"Declare release {release_in.name}",
         error_detail=(
@@ -1134,11 +1139,11 @@ def import_github_releases(
     if not imported:
         return Message(message="No new GitHub releases to import")
     ck_info["releases"] = releases
-    with open(ck_path, "w") as f:
-        ryaml.dump(ck_info, f)
+    ryaml.dump(ck_info, Path(ck_path))
     # A clear error instead of an opaque 500 when the user has Calkit write
     # access but not GitHub push access to the repo.
     _commit_calkit_change(
+        project,
         repo,
         f"Import {len(imported)} release(s) from GitHub",
         error_detail=(
@@ -1272,7 +1277,7 @@ def get_project_releases(
                 # A missing ``public`` key means public. Visibility is separate
                 # from where it was released (internal vs an external venue).
                 public=rel.get("public", True),
-                url=rel.get("url"),
+                url=web_url_or_none(rel.get("url")),
                 doi=rel.get("doi"),
                 publisher=rel.get("publisher"),
                 date=release_date,
@@ -1312,7 +1317,15 @@ def get_release_staleness(
     if git_rev is None:
         raise HTTPException(400, f"Could not resolve Git ref '{git_ref}'")
     return _get_pipeline_output_staleness(
-        repo, git_rev, path, project.owner_account_name, project.name
+        repo,
+        git_rev,
+        path,
+        project.owner_account_name,
+        project.address,
+        storage_locations=app.projects.get_storage_locations_for_project(
+            project
+        ),
+        project_path=project.path,
     )
 
 
@@ -1354,9 +1367,9 @@ def delete_project_release(
     if isinstance(entry, dict) and entry.get("internal"):
         del releases[release_name]
         ck_info["releases"] = releases
-        with open(ck_path, "w") as f:
-            ryaml.dump(ck_info, f)
+        ryaml.dump(ck_info, Path(ck_path))
         _commit_calkit_change(
+            project,
             repo,
             f"Remove internal release {release_name}",
             # Remove the stored copy we saved (no-op if there wasn't one).
@@ -1441,7 +1454,7 @@ def create_release_github_release(
         return ReleaseGithubResult(url=existing_url, created=False)
     app_base = settings.frontend_host.rstrip("/")
     link = (
-        f"{app_base}/{project.owner_account_name}/{project.name}"
+        f"{app_base}/{project.owner_account_name}/{project.address}"
         f"/releases/{quote(release.name, safe='')}"
     )
     body_parts = []
@@ -1720,7 +1733,7 @@ def get_release_content(
         ttl=None,
         ref=release.git_rev,
     )
-    tree = get_repo_tree_for_ref(repo, release.git_rev)
+    tree = get_repo_tree_for_ref(repo, release.git_rev, path=project.path)
     (
         ck_info,
         dvc_lock_outs,
@@ -1899,19 +1912,10 @@ def post_release_comment(
         "via_share_link": share_token is not None,
         "opened_github_issue": comment.external_url is not None,
     }
+    # Anonymous commenters have no account to hold a consent answer, so only
+    # signed-in commenters are tracked
     if current_user is not None:
         mixpanel.track(current_user, "Posted release comment", event_props)
-    else:
-        distinct_id = (
-            f"share-token:{share_token.id}"
-            if share_token is not None
-            else "anonymous-release-commenter"
-        )
-        mixpanel.mp.track(
-            distinct_id,
-            event_name="Posted release comment",
-            properties=event_props,
-        )
     return ReleaseCommentPublic(
         id=comment.id,
         author_name=comment.author_name,
@@ -1982,7 +1986,7 @@ def _mirror_release_comment_to_github(
     # A top-level comment: open a new issue for the thread.
     app_base = settings.frontend_host.rstrip("/")
     link = (
-        f"{app_base}/{project.owner_account_name}/{project.name}"
+        f"{app_base}/{project.owner_account_name}/{project.address}"
         f"/releases/{quote(release.name, safe='')}"
     )
     title = f"Feedback on release {release.name}"

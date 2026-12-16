@@ -501,7 +501,7 @@ def test_prune_command_is_quoted_and_scoped():
 
 
 def test_remote_system_info_reads_the_machine_that_runs_the_stage(
-    monkeypatch,
+    monkeypatch, tmp_path
 ):
     # A system env's lock describes the machine the results depend on, which
     # is the far end, not this one
@@ -512,14 +512,47 @@ def test_remote_system_info_reads_the_machine_that_runs_the_stage(
     )
     w = ws.Workspace(host="box", wdir="/w")
     assert ws.remote_system_info(w) == {"cpu_count": 64, "os": "Linux"}
+    # An older Calkit's keys are read as they're named now, after whatever
+    # logging in printed
+    monkeypatch.setattr(
+        ws.subprocess,
+        "check_output",
+        lambda argv, *a, **kw: (
+            b'Welcome\n{"Rscript_version": "4.3", "python_version": "3.11.2"}'
+        ),
+    )
+    assert ws.remote_system_info(w) == {
+        "rscript_version": "4.3",
+        "calkit_python_version": "3.11.2",
+    }
 
     # Calkit has to be there to answer; say so rather than failing obscurely
     def fail(argv, *a, **kw):
         raise subprocess.CalledProcessError(127, argv)
 
     monkeypatch.setattr(ws.subprocess, "check_output", fail)
-    with pytest.raises(ValueError, match="requires Calkit on that machine"):
+    with pytest.raises(ValueError, match="needs Calkit installed there."):
         ws.remote_system_info(w)
+    # Asking for an app's version needs a Calkit new enough to take '--app'
+    with pytest.raises(ValueError, match="new enough to report app"):
+        ws.remote_system_info(w, apps=["jq"])
+    # During a run each machine is asked once, and again only for other apps
+    calls = []
+
+    def answer(argv, *a, **kw):
+        calls.append(argv)
+        return b'{"cpu_count": 64}'
+
+    monkeypatch.setattr(ws.subprocess, "check_output", answer)
+    monkeypatch.setenv(ws.REMOTE_INFO_CACHE_ENV_VAR, str(tmp_path))
+    assert ws.remote_system_info(w) == {"cpu_count": 64}
+    assert ws.remote_system_info(w) == {"cpu_count": 64}
+    assert len(calls) == 1
+    ws.remote_system_info(w, apps=["jq", "git"])
+    assert len(calls) == 2
+    assert "--app jq" in " ".join(calls[-1])
+    # Apps it always reports aren't asked for, so an older Calkit can answer
+    assert "--app git" not in " ".join(calls[-1])
 
 
 def test_workspace_from_env_carries_the_machine_id():
@@ -1091,6 +1124,66 @@ def test_declining_still_says_who_to_authorize_as(monkeypatch):
     assert "ssh-copy-id -i /tmp/k parallels@box" in str(excinfo.value)
 
 
+def test_ensure_ssh_host(monkeypatch):
+    w = ws.Workspace(host="box", wdir="/w")
+    failure: list[Exception] = [ws.HostKeyChanged("changed")]
+
+    def check(ws_):
+        if failure:
+            raise failure[0]
+
+    monkeypatch.setattr(ws, "check_connection", check)
+    monkeypatch.setattr(
+        "builtins.input", lambda *a: pytest.fail("offered to fix it")
+    )
+    ran = []
+    monkeypatch.setattr(
+        ws.subprocess, "run", lambda argv, **kw: ran.append(argv)
+    )
+    fallback = []
+    monkeypatch.setattr(
+        ws,
+        "ensure_reachable",
+        lambda ws_, interactive, verbose=False: fallback.append(ws_) or ws_,
+    )
+    # A changed host key is never remedied, nor is an unknown one without
+    # a terminal
+    with pytest.raises(ws.HostKeyChanged):
+        ws.ensure_ssh_host(w, interactive=True)
+    failure[0] = ws.HostKeyUnknown("unknown")
+    with pytest.raises(ws.HostKeyUnknown, match="^unknown$"):
+        ws.ensure_ssh_host(w, interactive=False)
+    # One already sharing connections only needs one opened
+    failure[0] = ws.ConnectionProblem("nope")
+    ws.remember_ssh_user("box", "me")
+    monkeypatch.setattr(ws, "shares_connections", lambda host: True)
+    with pytest.raises(ws.ConnectionProblem) as excinfo:
+        ws.ensure_ssh_host(w, interactive=False)
+    assert "open a connection for later ones to share" in str(excinfo.value)
+    assert "ControlMaster" not in str(excinfo.value)
+    # On a terminal, opening one is offered, and an entry that's there
+    # isn't, nor is it changed
+    config = os.path.join(os.environ["HOME"], ".ssh", "config")
+    with open(config) as f:
+        before = f.read()
+    answers = iter(["y", "n"])
+    monkeypatch.setattr("builtins.input", lambda *a: next(answers))
+
+    def opened(argv, **kw):
+        ran.append(argv)
+        failure.clear()
+
+    monkeypatch.setattr(ws.subprocess, "run", opened)
+    assert ws.ensure_ssh_host(w, interactive=True) is w
+    assert ran == [["ssh", "box", "true"]] and fallback == []
+    # Declining leaves what's offered for a key
+    failure.append(ws.ConnectionProblem("nope"))
+    ws.ensure_ssh_host(w, interactive=True)
+    assert fallback == [w] and len(ran) == 1
+    with open(config) as f:
+        assert f.read() == before
+
+
 def test_tests_cannot_reach_the_real_home():
     # The guard above is load-bearing: this module writes SSH keys and
     # ~/.ssh/config entries, and reaching a real one damages a machine
@@ -1387,6 +1480,11 @@ def test_scheduler_dispatches_to_a_remote_host(tmp_dir, monkeypatch):
     monkeypatch.setattr(
         sched.calkit.environments, "host_is_local", lambda h: False
     )
+    monkeypatch.setattr(
+        sched.sys,
+        "argv",
+        ["calkit", "scheduler", "batch", "--name", "sim", "--", "./run.sh"],
+    )
     sched.run_batch(
         name="sim",
         target="./run.sh",
@@ -1442,10 +1540,55 @@ def test_requirements_are_checked_where_the_stage_will_run(monkeypatch):
     failing.add("command -v julia")
     with pytest.raises(ValueError, match="app 'julia' was not found on host"):
         ws.check_requirements(w, ["julia"])
+    # And so is how the project says to install it
+    with pytest.raises(ValueError, match="To install it there, run: get-j"):
+        ws.check_requirements(
+            w, [{"kind": "app", "name": "julia", "setup_command": "get-j"}]
+        )
+    # An app is looked for as the binary it provides, but named as declared
+    ws.check_requirements(w, ["nodejs"])
+    assert "command -v node" in ran[-1]
+    failing.add("command -v node")
+    with pytest.raises(ValueError, match="app 'nodejs' was not found"):
+        ws.check_requirements(w, ["nodejs"])
     failing.clear()
     failing.add("SCRATCH")
     with pytest.raises(ValueError, match="env-var 'SCRATCH' is not set"):
         ws.check_requirements(w, [{"kind": "env-var", "name": "SCRATCH"}])
+    # How to get a value is passed along
+    with pytest.raises(ValueError, match="Get a value with 'get-token'"):
+        ws.check_requirements(
+            w,
+            [
+                {
+                    "kind": "env-var",
+                    "name": "SCRATCH",
+                    "setup_command": "get-token",
+                }
+            ],
+        )
+    failing.clear()
+    # A path is looked for there, not here
+    ran.clear()
+    path_req = {"kind": "env-var-path", "name": "SOLVER", "search_paths": "*"}
+    ws.check_requirements(w, [path_req])
+    assert 'test -e "${SOLVER:-}"' in ran[0]
+    failing.add("SOLVER")
+    with pytest.raises(ValueError, match="'SOLVER' isn't a path that exists"):
+        ws.check_requirements(w, [path_req])
+    failing.clear()
+    # AWS credentials are checked there, for the account asked for
+    ran.clear()
+    aws = {"kind": "aws-credentials", "account_id": "012", "profile": "p"}
+    ws.check_requirements(w, [aws])
+    assert "get-caller-identity" in ran[0]
+    assert "--profile p" in ran[0]
+    assert "= 012" in ran[0]
+    failing.add("get-caller-identity")
+    with pytest.raises(
+        ValueError, match="'aws-credentials-p-012' is not satisfied on host"
+    ):
+        ws.check_requirements(w, [aws])
     failing.clear()
     failing.add("gh auth")
     with pytest.raises(ValueError, match="To satisfy it there, run: gh login"):

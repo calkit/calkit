@@ -1,6 +1,7 @@
 """Tests for ``calkit.docker``."""
 
 import sys
+from unittest import mock
 from unittest.mock import Mock
 
 import pytest
@@ -11,18 +12,11 @@ from calkit.docker import (
     _parse_docker_run_command,
     _parse_volume_spec,
     _uses_entrypoint_command_mode,
-    build_lock,
-    get_image_name,
-    get_lock_archs,
-    get_lock_digest_refs,
     get_remote_image_ref,
     is_auth_error,
     keep_only_repo_digests,
-    lock_matches_image,
-    lock_matches_spec,
     login_to_registry,
     platform_to_arch_name,
-    resolve_registry_prefix,
     split_image_ref,
 )
 
@@ -159,66 +153,6 @@ def test_platform_to_arch_name():
     assert platform_to_arch_name("windows/amd64") is None
 
 
-def test_lock_matching():
-    lock = {
-        "RootFS": {"Type": "layers", "Layers": ["sha256:a", "sha256:b"]},
-        "DockerfileMD5": "abc",
-        "DepsMD5s": {"reqs.txt": "def"},
-    }
-    kwargs = dict(dockerfile_md5="abc", deps_md5s={"reqs.txt": "def"})
-    assert lock_matches_spec(lock, **kwargs)  # type: ignore[arg-type]
-    # Inputs that decide what gets built are what make a lock stale
-    assert not lock_matches_spec(
-        lock,
-        dockerfile_md5="changed",
-        deps_md5s={"reqs.txt": "def"},
-    )
-    assert not lock_matches_spec(lock, dockerfile_md5="abc", deps_md5s={})
-    assert lock_matches_image(
-        lock, {"RootFS": {"Layers": ["sha256:a", "sha256:b"]}}
-    )
-    assert not lock_matches_image(lock, {"RootFS": {"Layers": ["sha256:a"]}})
-    assert not lock_matches_image(lock, {})
-    assert not lock_matches_image({}, {"RootFS": {"Layers": ["sha256:a"]}})
-
-
-def test_get_lock_digest_refs():
-    lock = {"RepoDigests": ["sha256:remote"]}
-    # A bare digest is only pullable once paired with a repo, and the repo
-    # comes from the environment as it is now, so a digest left over from a
-    # different image is asked for somewhere it cannot resolve
-    assert get_lock_digest_refs(lock) == []
-    assert get_lock_digest_refs(lock, "ghcr.io/o/p/my-image:latest") == [
-        "ghcr.io/o/p/my-image@sha256:remote"
-    ]
-    assert get_lock_digest_refs(lock, "other/image:latest") == [
-        "other/image@sha256:remote"
-    ]
-    # Locks written before digests were stored bare still work, and the
-    # project's own registry is preferred, since that's the copy it controls
-    legacy = {
-        "RepoDigests": [
-            "my-image@sha256:local",
-            "ghcr.io/o/p/my-image@sha256:remote",
-        ]
-    }
-    assert get_lock_digest_refs(legacy) == [
-        "my-image@sha256:local",
-        "ghcr.io/o/p/my-image@sha256:remote",
-    ]
-    assert get_lock_digest_refs(legacy, "ghcr.io/o/p/my-image:latest")[0] == (
-        "ghcr.io/o/p/my-image@sha256:remote"
-    )
-    assert get_lock_digest_refs({}) == []
-    assert get_lock_digest_refs({"RepoDigests": ["no-digest-here"]}) == []
-    assert (
-        get_lock_digest_refs(
-            {"RepoDigests": ["no-digest-here"]}, "ghcr.io/o/p/img"
-        )
-        == []
-    )
-
-
 def test_keep_only_repo_digests():
     identity = {
         "RepoDigests": [
@@ -239,56 +173,6 @@ def test_keep_only_repo_digests():
     ] == ["sha256:remote"]
     # The original is left alone so callers can keep using it
     assert len(identity["RepoDigests"]) == 2
-
-
-def test_build_lock():
-    identity = {
-        "RepoTags": ["something-else:latest"],
-        "RepoDigests": ["sha256:abc"],
-        "Architecture": "amd64",
-        "Os": "linux",
-        "RootFS": {"Type": "layers", "Layers": ["sha256:a"]},
-    }
-    lock = build_lock(
-        identity=identity,
-        dockerfile_md5="abc",
-        deps_md5s={},
-        run_config={"WorkDir": "/work"},
-    )
-    # What an image is called says nothing about what it is, and a lock
-    # already belongs to the environment whose directory it sits in, so
-    # renaming an image doesn't rerun every stage in it
-    assert "RepoTags" not in lock
-    assert lock["WorkDir"] == "/work"
-    assert lock["DockerfileMD5"] == "abc"
-    # Key order has to be stable, since a lock written for another platform
-    # must match what that platform would write for itself
-    other = build_lock(
-        identity=dict(reversed(list(identity.items()))),
-        dockerfile_md5="abc",
-        deps_md5s={},
-        run_config={"WorkDir": "/work"},
-    )
-    assert list(lock) == list(other)
-
-
-def test_resolve_registry_prefix(tmp_dir):
-    # Registries are opt-in, since pushing publishes an image
-    assert resolve_registry_prefix(
-        {"kind": "docker", "path": "Dockerfile"}
-    ) is (None)
-    assert resolve_registry_prefix({"registry": "none"}) is None
-    assert resolve_registry_prefix({"registry": "reg.example.com/ns"}) == (
-        "reg.example.com/ns"
-    )
-
-
-def test_get_lock_archs():
-    assert get_lock_archs({}) == ["amd64", "arm64"]
-    archs = get_lock_archs(
-        {"build_platforms": ["linux/amd64", "linux/arm/v7"]}
-    )
-    assert archs == ["amd64", "arm64", "arm-v7"]
 
 
 def test_pull_image_with_login(monkeypatch):
@@ -335,6 +219,54 @@ def test_pull_image_with_login(monkeypatch):
     assert logins == ["ghcr.io/o/p:latest"]
 
 
+def test_inspect_image(monkeypatch):
+    import subprocess
+
+    calls = []
+
+    def run(cmd, capture_output=False, text=False):
+        calls.append(cmd)
+        result = subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if "--platform" in cmd and platform_error:
+            result.returncode = 1
+            result.stderr = platform_error
+            return result
+        arch = cmd[cmd.index("--platform") + 1] if "--platform" in cmd else ""
+        result.stdout = f'[{{"Architecture": "{arch or "arm64"}"}}]'
+        return result
+
+    monkeypatch.setattr(subprocess, "run", run)
+    # A platform's image, which the containerd store keeps beside this
+    # machine's under one name
+    platform_error = ""
+    assert calkit.docker.inspect_image("img:1", platform="linux/amd64") == {
+        "Architecture": "linux/amd64"
+    }
+    assert calls == [
+        ["docker", "image", "inspect", "--platform", "linux/amd64", "img:1"]
+    ]
+    # Only this machine's is here, which isn't the one asked for
+    calls.clear()
+    platform_error = (
+        "Error response from daemon: image with reference img:1 was found "
+        "but does not provide the specified platform (linux/amd64)"
+    )
+    assert calkit.docker.inspect_image("img:1", platform="linux/amd64") is None
+    assert len(calls) == 1
+    # Docker before 28 can't inspect by platform, so the name's one image
+    calls.clear()
+    platform_error = "unknown flag: --platform"
+    assert calkit.docker.inspect_image("img:1", platform="linux/amd64") == {
+        "Architecture": "arm64"
+    }
+    assert calls[-1] == ["docker", "inspect", "img:1"]
+    # Without one, as before
+    calls.clear()
+    platform_error = "unused"
+    assert calkit.docker.inspect_image("img:1") == {"Architecture": "arm64"}
+    assert calls == [["docker", "inspect", "img:1"]]
+
+
 def test_is_auth_error():
     # What GHCR says when the token lacks 'write:packages'
     assert is_auth_error(
@@ -342,12 +274,42 @@ def test_is_auth_error():
         "not match expected scopes."
     )
     assert is_auth_error("denied: requested access to the resource is denied")
+    assert is_auth_error(
+        "8b7a0e7328e7: Waiting\nerror from registry: denied\ndenied"
+    )
     assert is_auth_error("unauthorized: authentication required")
     # Anything else has to be reported as-is rather than sending the user
     # off to fix credentials that were fine
     assert not is_auth_error("dial tcp: lookup ghcr.io: no such host")
     assert not is_auth_error("manifest unknown")
+    assert not is_auth_error(
+        "permission denied while trying to connect to the Docker daemon socket"
+    )
     assert not is_auth_error("")
+
+
+def test_registry_login_hint(monkeypatch):
+    import calkit.docker
+
+    monkeypatch.setattr(
+        calkit.docker, "get_github_username", lambda: "someone"
+    )
+    ref = "ghcr.io/o/p/img:latest"
+    # A refusal from GHCR says how to get a token that can push, since a
+    # push that can't prompt otherwise ends on a bare "unauthorized"
+    hint = calkit.docker.registry_login_hint(
+        ref, "error from registry: unauthorized"
+    )
+    assert calkit.docker.GITHUB_PACKAGES_TOKEN_URL in hint
+    assert "docker login ghcr.io -u someone" in hint
+    assert "calkit push docker" in hint
+    # Another registry gets only what Calkit knows: log in to it
+    hint = calkit.docker.registry_login_hint(
+        "docker.io/someone/img:v1", "unauthorized: authentication required"
+    )
+    assert "docker login docker.io" in hint
+    # Anything other than refused credentials is no login problem
+    assert calkit.docker.registry_login_hint(ref, "manifest unknown") == ""
 
 
 def test_login_to_registry_ignores_other_registries():
@@ -425,7 +387,8 @@ def test_run_showing_output_collapses_repeated_layer_status(capfd):
     # Everything Docker said is kept, since what a registry says on refusal
     # decides what happens next
     assert output.count("abc123: Waiting") == 2
-    shown = capfd.readouterr().out
+    # On stderr, so a command run in the environment keeps stdout
+    shown = capfd.readouterr().err
     # ...but a repeat of the same status isn't worth showing twice
     assert shown.count("abc123: Waiting") == 1
     assert shown.count("def456: Waiting") == 1
@@ -450,43 +413,138 @@ def tmp_dir(tmp_path, monkeypatch):
     return tmp_path
 
 
-def test_get_image_name(tmp_dir):
-    import calkit
+def test_ensure_image_available() -> None:
+    # An image already here needs no registry at all
+    with mock.patch("calkit.docker.image_exists_locally", return_value=True):
+        with mock.patch("calkit.docker.pull_image") as pull:
+            calkit.docker.ensure_image_available("some/image:1")
+            pull.assert_not_called()
+    # A pull that says nothing never reached the registry, which is local
+    # and affects every pull on the machine, so it's reported that way
+    # rather than as a missing image
+    with mock.patch("calkit.docker.image_exists_locally", return_value=False):
+        with mock.patch(
+            "calkit.docker.pull_image",
+            return_value=(False, "Docker said nothing for 60 seconds"),
+        ):
+            with pytest.raises(ValueError, match="never reached the registry"):
+                calkit.docker.ensure_image_available("some/image:1")
+        # Nor is a credential helper to blame when the daemon refused us
+        with mock.patch(
+            "calkit.docker.pull_image",
+            return_value=(
+                False,
+                "permission denied while trying to connect to the docker "
+                "API at unix:///var/run/docker.sock",
+            ),
+        ):
+            with pytest.raises(ValueError, match="'docker' group"):
+                calkit.docker.ensure_image_available("some/image:1")
+            # Under WSL, the group only applies once WSL itself restarts
+            with mock.patch("calkit.core.is_wsl", return_value=True):
+                with pytest.raises(ValueError, match="wsl --shutdown"):
+                    calkit.docker.ensure_image_available("some/image:1")
+        # A credential helper denied permission isn't about the group
+        with mock.patch(
+            "calkit.docker.pull_image",
+            return_value=(
+                False,
+                "error getting credentials - err: fork/exec "
+                "/usr/bin/docker-credential-desktop.exe: permission denied",
+            ),
+        ):
+            with pytest.raises(ValueError, match="credential helper"):
+                calkit.docker.ensure_image_available("some/image:1")
+        # One that got as far as talking to the registry is about the image
+        with mock.patch(
+            "calkit.docker.pull_image",
+            return_value=(False, "1: Pulling from some/image\nnot found"),
+        ):
+            with pytest.raises(ValueError, match="may not exist"):
+                calkit.docker.ensure_image_available("some/image:1")
+        # A successful pull is not an error
+        with mock.patch(
+            "calkit.docker.pull_image", return_value=(True, "1: Pulling")
+        ):
+            calkit.docker.ensure_image_available("some/image:1")
 
-    # An environment named after someone else's image keeps that name
-    assert (
-        get_image_name({"kind": "docker", "image": "alpine:3.18"}, "main")
-        == "alpine:3.18"
+
+def test_ensure_ready(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    def docker_info(returncode: int, stderr: str = "") -> Mock:
+        return Mock(return_value=Mock(returncode=returncode, stderr=stderr))
+
+    monkeypatch.setattr(
+        "calkit.docker.DAEMON_START_TIMEOUT", 0.0, raising=True
     )
-    # One with neither an image nor a Dockerfile has nothing to name
-    assert get_image_name({"kind": "docker"}, "main") is None
-    calkit.save_calkit_info(
-        {"owner": "Someone", "name": "Some-Project", "environments": {}}
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    # Not installed, which offers the installer only on a TTY
+    monkeypatch.setattr("shutil.which", lambda _: None)
+    with mock.patch("calkit.install.prompt_and_install") as install:
+        with pytest.raises(
+            calkit.docker.DockerNotReadyError, match="calkit install docker"
+        ):
+            calkit.docker.ensure_ready()
+        install.assert_not_called()
+        install.return_value = False
+        with pytest.raises(
+            calkit.docker.DockerNotReadyError, match="not installed"
+        ):
+            calkit.docker.ensure_ready(interactive=True)
+        install.assert_called_once_with("docker", interactive=True)
+    # Installed and running
+    monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/docker")
+    with mock.patch("subprocess.run", docker_info(0)):
+        calkit.docker.ensure_ready()
+    # Installed but not running
+    not_running = docker_info(1, "Cannot connect to the Docker daemon")
+    with mock.patch("subprocess.run", not_running):
+        with pytest.raises(
+            calkit.docker.DockerNotReadyError, match="not running"
+        ):
+            calkit.docker.ensure_ready()
+    # Installed but not usable by this user
+    with mock.patch("subprocess.run", docker_info(1, "permission denied")):
+        with pytest.raises(
+            calkit.docker.DockerNotReadyError, match="'docker' group"
+        ):
+            calkit.docker.ensure_ready()
+    # A daemon that doesn't answer at all
+    with mock.patch(
+        "subprocess.run", side_effect=subprocess.TimeoutExpired("docker", 30)
+    ):
+        with pytest.raises(
+            calkit.docker.DockerNotReadyError, match="did not answer"
+        ):
+            calkit.docker.ensure_ready()
+    # Docker Desktop is offered to be started on a TTY, and waited for
+    monkeypatch.setattr("calkit.docker.DAEMON_START_TIMEOUT", 10.0)
+    monkeypatch.setattr("sys.platform", "darwin")
+    monkeypatch.setattr("os.path.isdir", lambda _: True)
+    starting = Mock(
+        side_effect=[
+            Mock(returncode=1, stderr="Cannot connect"),
+            Mock(returncode=1, stderr="Cannot connect"),
+            Mock(returncode=0, stderr=""),
+        ]
     )
-    # One that builds its own image is named after the project and the
-    # environment, lowercased, since repository names must be
-    assert (
-        get_image_name({"kind": "docker", "path": "Dockerfile"}, "My-Env")
-        == "someone/some-project.my-env"
-    )
-    # An image that is named wins over the one that would be worked out
-    assert (
-        get_image_name(
-            {"kind": "docker", "path": "Dockerfile", "image": "mine"}, "env"
-        )
-        == "mine"
-    )
-    # A project that isn't published anywhere yet still names itself if
-    # calkit.yaml says what it's called
-    calkit.save_calkit_info({"name": "Some-Project", "environments": {}})
-    assert (
-        get_image_name({"kind": "docker", "path": "Dockerfile"}, "env")
-        == "some-project.env"
-    )
-    # With nothing to be named after, there's nothing to guess from: the
-    # directory a project sits in is not a name, since renaming it would
-    # rename the image, and every project called 'analysis' would collide
-    calkit.save_calkit_info({"environments": {}})
-    assert (
-        get_image_name({"kind": "docker", "path": "Dockerfile"}, "env") is None
-    )
+    with (
+        mock.patch("subprocess.run", starting),
+        mock.patch("subprocess.Popen") as popen,
+        mock.patch("builtins.input", return_value=""),
+    ):
+        calkit.docker.ensure_ready(interactive=True)
+    assert popen.call_args.args[0] == ["open", "-a", "Docker"]
+    assert starting.call_count == 3
+    # Declining to start it says how to
+    with (
+        mock.patch("subprocess.run", not_running),
+        mock.patch("subprocess.Popen") as popen,
+        mock.patch("builtins.input", return_value="n"),
+    ):
+        with pytest.raises(
+            calkit.docker.DockerNotReadyError, match="start Docker Desktop"
+        ):
+            calkit.docker.ensure_ready(interactive=True)
+    popen.assert_not_called()

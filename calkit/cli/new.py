@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import time
@@ -33,7 +34,11 @@ def _check_path_dir(path: str):
 
 
 def _person_from_options(
-    option: str, email: str | None, orcid: str | None, with_ai: list[str]
+    option: str,
+    email: str | None,
+    orcid: str | None,
+    with_ai: list[str],
+    name: str | None = None,
 ) -> dict | None:
     """Build a ``created_by`` entry from CLI options.
 
@@ -45,7 +50,7 @@ def _person_from_options(
 
     from calkit.models.core import _Person
 
-    if email is None and orcid is None and not with_ai:
+    if email is None and orcid is None and name is None and not with_ai:
         return None
     # ``with_ai`` is a list, one entry per --with-ai given. A single tool is
     # written as a scalar, which is what the docs show and what reads best
@@ -56,7 +61,9 @@ def _person_from_options(
     elif with_ai:
         with_ai_value = with_ai
     try:
-        person = _Person(email=email, orcid=orcid, with_ai=with_ai_value)
+        person = _Person(
+            email=email, name=name, orcid=orcid, with_ai=with_ai_value
+        )
     except ValidationError as e:
         raise_error(
             f"Invalid --{option}: "
@@ -188,6 +195,10 @@ def new_project(
     from calkit.cli.update import update_devcontainer
     from calkit.dvc import run_dvc_command
 
+    def _configure_identity(repo: git.Repo) -> None:
+        for key, value in calkit.git.configure_identity(repo).items():
+            typer.echo(f"Set Git {key} to {value} from your hub account")
+
     docs_url = "https://docs.calkit.org"
     success_message = (
         "\nCongrats on creating your new Calkit project!\n\n"
@@ -214,6 +225,23 @@ def new_project(
         repo = calkit.git.get_repo(abs_path)
     except (InvalidGitRepositoryError, NoSuchPathError):
         repo = None
+    if hub is not None:
+        # Creating on the hub here clones or scaffolds a whole repo, which
+        # in a folder of a larger one would nest a second repo inside it
+        parent = abs_path
+        while not os.path.isdir(parent):
+            parent = os.path.dirname(parent)
+        try:
+            top_dir = calkit.git.get_repo(parent).working_tree_dir
+        except (InvalidGitRepositoryError, NoSuchPathError):
+            top_dir = None
+        if top_dir is not None and os.path.realpath(
+            top_dir
+        ) != os.path.realpath(abs_path):
+            raise_error(
+                "This folder is inside a Git repo; create the project "
+                "without --hub, then run 'calkit update hub' in it"
+            )
     if repo is not None and git_repo_url is None:
         if verbose:
             typer.echo("Detecting Git repo URL from existing repo")
@@ -263,6 +291,8 @@ def new_project(
                 raise_error(f"Failed to initialize DVC repository: {e}")
             # Commit the DVC init changes
             if not no_commit:
+                if hub is not None:
+                    _configure_identity(repo)
                 repo.git.add(".dvc")
                 repo.git.commit(["-m", "Initialize DVC"])
     ck_info_fpath = os.path.join(abs_path, "calkit.yaml")
@@ -330,14 +360,36 @@ def new_project(
                         "make sure the organization exists on the hub "
                         "and that you have write access to it."
                     )
+            elif "GitHub App not enabled" in str(e):
+                msg += (
+                    "\n\nInstall the Calkit GitHub App, or give it access to "
+                    "this repo, from "
+                    f"{calkit.hub.get_hub_url()}/settings?tab=connected-accounts"
+                )
             raise_error(msg)
         # Now clone here
+        # Git gets GitHub credentials from the hub, so this machine needs no
+        # sign-in to GitHub, which the browser extension can't ask for
         if not os.path.isdir(abs_path):
-            subprocess.run(["git", "clone", resp["git_repo_url"], abs_path])
+            subprocess.run(
+                [
+                    "git",
+                    *calkit.git.get_github_credential_args(),
+                    "clone",
+                    resp["git_repo_url"],
+                    abs_path,
+                ]
+            )
+            if os.path.isdir(os.path.join(abs_path, ".git")):
+                cloned = calkit.git.get_repo(abs_path)
+                calkit.git.configure_github_credentials(cloned)
+                _configure_identity(cloned)
         elif repo is None:
             typer.echo("Fetching from newly created Git repo")
             repo = git.Repo.init(abs_path, initial_branch="main")
             repo.git.remote(["add", "origin", resp["git_repo_url"]])
+            calkit.git.configure_github_credentials(repo)
+            _configure_identity(repo)
             repo.git.fetch()
             checkout_cmd = ["-t", "origin/main"]
             if overwrite:
@@ -347,6 +399,7 @@ def new_project(
             except GitCommandError as e:
                 raise_error(f"Failed to check out main branch: {e}")
         else:
+            _configure_identity(repo)
             # Create a calkit.yaml file if one does not exist
             calkit_fpath = os.path.join(abs_path, "calkit.yaml")
             if not os.path.isfile(calkit_fpath):
@@ -409,7 +462,11 @@ def new_project(
                 repo.git.remote(["set-url", existing_remote.name, new_url])
             else:
                 typer.echo("Adding Git remote URL for hub repo")
-                repo.git.remote(["add", "origin", resp["git_repo_url"]])
+                new_url = resp["git_repo_url"]
+                repo.git.remote(["add", "origin", new_url])
+            # Not for an SSH remote kept above, which doesn't need it
+            if new_url.startswith("https://"):
+                calkit.git.configure_github_credentials(repo)
         try:
             remote_name = calkit.dvc.configure_remote(wdir=abs_path)
             calkit.dvc.set_remote_auth(remote_name=remote_name, wdir=abs_path)
@@ -425,6 +482,7 @@ def new_project(
         prj = calkit.detect_project_name(wdir=abs_path)
         hub_url = calkit.hub.get_hub_url()
         add_msg = f"\n\nYou can view your project at {hub_url}/{prj}"
+        calkit.record_project_path(abs_path)
         typer.echo(success_message + add_msg)
         return
     # If using a template, clone it first
@@ -434,17 +492,26 @@ def new_project(
         )
         if template_git_url is None:
             project = "/".join(template_name.split("/")[:2])
-            typer.echo(f"Fetching Git repo URL for {project} from the hub")
-            try:
-                template_git_url = calkit.hub.get(f"/projects/{project}")[
-                    "git_repo_url"
-                ]
-            except Exception as e:
-                raise_error(
-                    f"Could not fetch project {project} from the hub ({e}); "
-                    "for a repo not on the hub, pass its URL, e.g., "
-                    f"https://github.com/{template_name}"
-                )
+            # A template this package knows about carries its own repo URL,
+            # so the common case needs no hub: no request, no login, and it
+            # still works offline once the repo is reachable.
+            known = calkit.templates.find_project_template(project)
+            if known is not None:
+                if verbose:
+                    typer.echo(f"Using known template {project}")
+                template_git_url = known.git_repo_url
+            else:
+                typer.echo(f"Fetching Git repo URL for {project} from the hub")
+                try:
+                    template_git_url = calkit.hub.get(f"/projects/{project}")[
+                        "git_repo_url"
+                    ]
+                except Exception as e:
+                    raise_error(
+                        f"Could not fetch project {project} from the hub "
+                        f"({e}); for a repo not on the hub, pass its URL, "
+                        f"e.g., https://github.com/{template_name}"
+                    )
         if template_subdir is None:
             # Now clone it
             subprocess.run(["git", "clone", template_git_url, abs_path])
@@ -495,9 +562,16 @@ def new_project(
                 git_rev=git_rev,
             ),
         )
-        # Remove questions and owner if they're there
-        _ = ck_info.pop("questions", None)
+        # The template's questions are kept: an example template's question,
+        # its evidence, and the stages that produce it are the working
+        # example, and a new project reproduces the same answer from the
+        # same pipeline. They're there to be edited or deleted.
         _ = ck_info.pop("owner", None)
+        # The template's hub isn't this project's: it would point the CLI
+        # there over the user's own default, and a hub adds a folder with a
+        # matching hub as a project when its repo is pushed. Connecting to a
+        # hub is its own step, e.g., 'calkit update hub'.
+        _ = ck_info.pop("hub", None)
         # Write Calkit info
         with open(os.path.join(abs_path, "calkit.yaml"), "w") as f:
             ryaml.dump(ck_info, f)
@@ -547,10 +621,14 @@ def new_project(
             calkit.dvc.set_remote_auth(wdir=abs_path)
         except Exception:
             warn("Could not set authentication for Calkit DVC remote")
+        # Before adding, so what's committed is normalized by the rules
+        calkit.write_eol_rules(abs_path)
         # Commit this stuff to Git
         repo.git.add(".")
+        calkit.convert_worktree_eol(abs_path)
         if repo.git.diff("--staged"):
             repo.git.commit(["-m", f"Create new project from {template_name}"])
+        calkit.record_project_path(abs_path)
         typer.echo(success_message)
         return
     os.makedirs(abs_path, exist_ok=True)
@@ -560,6 +638,9 @@ def new_project(
         typer.echo("Initializing Git repository")
         subprocess.run(["git", "init", "-q"], cwd=abs_path)
     repo = calkit.git.get_repo(abs_path)
+    # Before anything is added, so what's committed is normalized by them
+    if calkit.write_eol_rules(abs_path):
+        repo.git.add(".gitattributes")
     if not os.path.isfile(os.path.join(abs_path, ".dvc", "config")):
         typer.echo("Initializing DVC repository")
         result = run_dvc_command(
@@ -605,8 +686,11 @@ def new_project(
             calkit.dvc.set_remote_auth(wdir=abs_path)
         except Exception as e:
             warn(f"Failed to set up Calkit DVC remote: {e}")
+    # Files written here have this platform's line endings
+    calkit.convert_worktree_eol(abs_path)
     if repo.git.diff("--staged") and not no_commit:
         repo.git.commit(["-m", "Initialize Calkit project"])
+    calkit.record_project_path(abs_path)
     typer.echo(success_message)
 
 
@@ -614,7 +698,7 @@ def new_project(
 def new_figure(
     path: str,
     title: Annotated[str, typer.Option("--title")],
-    description: Annotated[str, typer.Option("--description")],
+    description: Annotated[str | None, typer.Option("--description")] = None,
     stage_name: Annotated[
         str | None,
         typer.Option(
@@ -658,6 +742,10 @@ def new_figure(
             ),
         ),
     ] = None,
+    created_by_name: Annotated[
+        str | None,
+        typer.Option("--created-by-name", help="Their name."),
+    ] = None,
     created_by_orcid: Annotated[
         str | None,
         typer.Option(
@@ -674,6 +762,16 @@ def new_figure(
             ),
         ),
     ] = [],
+    google_slide: Annotated[
+        str | None,
+        typer.Option(
+            "--google-slide",
+            help=(
+                "URL of a Google Slides slide to export the figure from, "
+                "cropped to what's drawn on it, e.g., a diagram."
+            ),
+        ),
+    ] = None,
     no_commit: Annotated[bool, typer.Option("--no-commit")] = False,
     overwrite: Annotated[
         bool,
@@ -694,6 +792,11 @@ def new_figure(
         raise_error(f"Figure at path {path} already exists")
     elif overwrite and path in paths:
         figures = [fig for fig in figures if fig.get("path") != path]
+    if google_slide is not None and (cmd or deps or outs or outs_from_stage):
+        raise_error(
+            "A figure from a slide is exported by the presentation's stage, "
+            "so it takes no command, inputs, or outputs"
+        )
     if cmd is not None and stage_name is None:
         raise_error("Stage name must be provided if command is specified")
     if (deps or outs or outs_from_stage) and not cmd:
@@ -701,12 +804,21 @@ def new_figure(
     if (deps or outs or outs_from_stage) and not stage_name:
         raise_error("Stage name must be provided")
     created_by = _person_from_options(
-        "created-by", created_by_email, created_by_orcid, created_with_ai
+        "created-by",
+        created_by_email,
+        created_by_orcid,
+        created_with_ai,
+        name=created_by_name,
     )
     obj: dict = dict(path=path, title=title)
     if description is not None:
         obj["description"] = description
-    if stage_name is not None:
+    if google_slide is not None:
+        from calkit.google import add_slide_figure_from_url
+
+        # The figure's stage is found from its outputs
+        add_slide_figure_from_url(ck_info, google_slide, path, stage_name)
+    elif stage_name is not None:
         obj["stage"] = stage_name
     if created_by is not None:
         obj["created_by"] = created_by
@@ -754,6 +866,8 @@ def new_figure(
         repo.git.add("calkit.yaml")
         if cmd:
             repo.git.add("dvc.yaml")
+        if google_slide is not None:
+            repo.git.add(".calkit/google")
         if repo.git.diff("--staged"):
             repo.git.commit(["-m", f"Add figure {path}"])
 
@@ -911,6 +1025,87 @@ def new_presentation(
     )
 
 
+@new_app.command(name="google-slides")
+def new_google_slides(
+    title: Annotated[str, typer.Option("--title", help="Its title.")],
+    path: Annotated[
+        str,
+        typer.Option(
+            "--path", help="PDF to export it to, e.g., 'poster/poster.pdf'."
+        ),
+    ],
+    kind: Annotated[
+        str | None,
+        typer.Option(
+            "--kind",
+            help="Kind of presentation, either 'slides' or 'poster'.",
+        ),
+    ] = None,
+    stage_name: Annotated[
+        str | None,
+        typer.Option(
+            "--stage",
+            help="Name of the stage that exports it. Defaults to 'export-' "
+            "and the PDF's name.",
+        ),
+    ] = None,
+    figures: Annotated[
+        list[str],
+        typer.Option(
+            "--figure",
+            help="Project figure to put in it, a PNG, JPEG, or GIF.",
+        ),
+    ] = [],
+    no_pptx: Annotated[
+        bool,
+        typer.Option(
+            "--no-pptx", help="Don't keep a PowerPoint copy in the project."
+        ),
+    ] = False,
+    no_commit: Annotated[bool, typer.Option("--no-commit")] = False,
+) -> None:
+    """Create a Google Slides presentation and add it to the project, with a
+    stage that exports it.
+    """
+    import calkit.google
+    from calkit.google import add_project_file, get_hub_response
+
+    # Checked before it's created, so one that can't be added isn't left
+    # behind in Drive
+    stand_in = {
+        "id": "x" * 20,
+        "title": title,
+        "kind": "presentation",
+        "url": calkit.google.get_file_url("presentation", "x" * 20),
+    }
+    try:
+        calkit.google.add_slides_presentation(
+            calkit.load_calkit_info(),
+            stand_in,
+            path=path,
+            kind=kind,
+            stage_name=stage_name,
+            figures=figures,
+            pptx=not no_pptx,
+        )
+    except ValueError as e:
+        raise_error(str(e))
+    try:
+        info = get_hub_response(
+            "post", "/user/google/presentations", json={"title": title}
+        )
+    except Exception as e:
+        raise_error(f"Failed to create the presentation: {e}")
+    add_project_file(
+        info,
+        outputs=[path] + ([] if no_pptx else [path[:-4] + ".pptx"]),
+        stage_name=stage_name,
+        figures=figures,
+        presentation_kind=kind,
+        no_commit=no_commit,
+    )
+
+
 @new_app.command("question")
 def new_question(
     question: str,
@@ -931,6 +1126,361 @@ def new_question(
         repo = calkit.git.get_repo()
         repo.git.add("calkit.yaml")
         repo.git.commit(["-m", "Add question"])
+
+
+@new_app.command(name="subproject")
+def new_subproject(
+    path: Annotated[
+        str,
+        typer.Argument(help="Folder for the subproject, in this project."),
+    ],
+    name: Annotated[
+        str | None,
+        typer.Option(
+            "--name",
+            "-n",
+            help="Name, unique in this project; defaults to the folder's.",
+        ),
+    ] = None,
+    title: Annotated[
+        str | None,
+        typer.Option(
+            "--title", "-t", help="Title; defaults to the folder's name."
+        ),
+    ] = None,
+    description: Annotated[
+        str | None,
+        typer.Option("--description", "-d", help="Description."),
+    ] = None,
+    no_commit: Annotated[
+        bool, typer.Option("--no-commit", help="Do not commit the changes.")
+    ] = False,
+) -> None:
+    """Create a subproject in a folder of this project.
+
+    A subproject's pipeline runs and is checked with this project's, and it
+    shares this project's Git repo and DVC storage. A folder that already
+    holds a project is made a subproject, keeping its calkit.yaml.
+    """
+    import posixpath
+
+    import calkit.schema
+
+    if not os.path.isfile("calkit.yaml"):
+        raise_error(
+            "No calkit.yaml here; run this from the folder of the project "
+            "the subproject belongs to"
+        )
+    path = posixpath.normpath(path.replace("\\", "/"))
+    if posixpath.isabs(path) or path in (".", "..") or path.startswith("../"):
+        raise_error(f"'{path}' isn't a folder in this project")
+    ck_info = calkit.load_calkit_info()
+    subprojects = ck_info.get("subprojects") or []
+    listed = [
+        posixpath.normpath(s["path"] if isinstance(s, dict) else str(s))
+        for s in subprojects
+    ]
+    if path in listed:
+        raise_error(f"'{path}' is already a subproject")
+    # A folder that already holds a project keeps what its calkit.yaml says,
+    # apart from what's given here
+    sub_ck_fpath = os.path.join(path, "calkit.yaml")
+    exists = os.path.isfile(sub_ck_fpath)
+    if exists:
+        sub_info = calkit.load_calkit_info(wdir=path)
+        typer.echo(f"Making the project in '{path}' a subproject")
+    else:
+        folder = posixpath.basename(path)
+        sub_info = {
+            "name": calkit.to_kebab_case(folder),
+            "title": folder.replace("-", " ").replace("_", " ").capitalize(),
+        }
+        typer.echo(f"Creating subproject in '{path}'")
+    for key, value in [
+        ("name", name),
+        ("title", title),
+        ("description", description),
+    ]:
+        if value is not None:
+            sub_info[key] = value
+    # The name is part of the subproject's URL on a hub, under this one's
+    sub_name = str(sub_info.get("name") or "").strip().lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{2,254}", sub_name):
+        raise_error(
+            f"'{sub_name}' can't be a subproject's name; give one with "
+            "--name, at least 3 letters, numbers, dots, dashes, or "
+            "underscores, starting with a letter or number"
+        )
+    if not exists:
+        os.makedirs(path, exist_ok=True)
+    if not exists or name or title or description is not None:
+        with open(sub_ck_fpath, "w") as f:
+            ryaml.dump(sub_info, f)
+        calkit.schema.ensure_modeline(sub_ck_fpath)
+    entry = {"path": path}
+    if description is not None:
+        entry["description"] = description
+    subprojects.append(entry)
+    ck_info["subprojects"] = subprojects
+    with open("calkit.yaml", "w") as f:
+        ryaml.dump(ck_info, f)
+    if not no_commit:
+        repo = calkit.git.get_repo()
+        # Git runs from the top of the repo, which this project may be in a
+        # folder of
+        here = os.path.relpath(
+            os.getcwd(), str(repo.working_tree_dir)
+        ).replace(os.sep, "/")
+        fpaths = [
+            posixpath.normpath(posixpath.join(here, f))
+            for f in ["calkit.yaml", posixpath.join(path, "calkit.yaml")]
+        ]
+        repo.git.add(fpaths)
+        repo.git.commit(["-m", f"Add subproject {path}", "--", *fpaths])
+
+
+@new_app.command(name="ref-value")
+def new_ref_value(
+    key: Annotated[str, typer.Argument(help="Citation key of the reference.")],
+    name: Annotated[
+        str,
+        typer.Argument(
+            help="A name for the value, unique within the reference."
+        ),
+    ],
+    value: Annotated[
+        str,
+        typer.Option("--value", help="The value, as the reference gives it."),
+    ],
+    page: Annotated[
+        int | None,
+        typer.Option(
+            "--page", help="The page of the reference's PDF, counting from 1."
+        ),
+    ] = None,
+    context: Annotated[
+        str | None,
+        typer.Option(
+            "--context",
+            help="The passage the value is used in, copied from the "
+            "reference.",
+        ),
+    ] = None,
+    description: Annotated[
+        str | None,
+        typer.Option("--description", "-d", help="What the value is."),
+    ] = None,
+    collection: Annotated[
+        str | None,
+        typer.Option(
+            "--collection",
+            help="The reference collection, e.g., references.bib, if the key "
+            "is in more than one.",
+        ),
+    ] = None,
+    no_check: Annotated[
+        bool,
+        typer.Option(
+            "--no-check", help="Don't check it against the reference's PDF."
+        ),
+    ] = False,
+) -> None:
+    """Record a value a document quotes from a reference, to cite with
+    \\ckrefval.
+
+    It's checked against the reference's PDF, if one can be found, unless
+    --no-check is given.
+    """
+    import calkit.references.values
+
+    ck_info = calkit.load_calkit_info()
+    parsed: str | int | float = value
+    for kind in (int, float):
+        try:
+            parsed = kind(value)
+            break
+        except ValueError:
+            continue
+    try:
+        collection = calkit.references.values.add_value(
+            ck_info,
+            key=key,
+            name=name,
+            value=parsed,
+            page=page,
+            context=context,
+            description=description,
+            collection=collection,
+        )
+    except ValueError as e:
+        raise_error(str(e))
+    if not no_check:
+        from calkit.references import load_collections
+
+        entry = load_collections(paths=[collection]).get(collection, {})
+        source = calkit.references.values.get_pdf(
+            collection,
+            key,
+            entry=entry.get(key),
+            file=calkit.references.values.get_entry_file(
+                next(
+                    c
+                    for c in ck_info["references"]
+                    if isinstance(c, dict) and c.get("path") == collection
+                ),
+                key,
+            ),
+            download=True,
+        )
+        if source is None:
+            warn(f"Couldn't find a PDF of '{key}' to check it against")
+        else:
+            problem = calkit.references.values.check_value(
+                calkit.references.values.read_pdf_pages(source.path),
+                parsed,
+                page=page,
+                context=context,
+            )
+            if problem is not None:
+                raise_error(
+                    f"Not added, since in {source.source}, {problem}; "
+                    "use --no-check to add it anyway"
+                )
+    calkit.save_calkit_info(ck_info)
+    # What documents read the values from
+    calkit.references.values.write_values_file(ck_info)
+    typer.echo(f"Added '{name}' to '{key}' in {collection}")
+    typer.echo(
+        f"Quote it with \\ckrefval{{{key}}}{{{name}}} in LaTeX, "
+        f"{{{{< ckrefval {key} {name} >}}}} in Quarto, or "
+        f"<!-- ckrefval {key} {name} --><!-- /ckrefval --> in a Markdown "
+        "stage's document, and cite the reference as usual"
+    )
+
+
+@new_app.command(name="comment")
+def new_comment(
+    path: Annotated[
+        str,
+        typer.Argument(
+            help="File to comment in, or a PDF, whose comments go in its "
+            "review file."
+        ),
+    ],
+    text: Annotated[str, typer.Option("--text", "-m", help="The comment.")],
+    line: Annotated[
+        int | None,
+        typer.Option(
+            "--line",
+            "-l",
+            help="A line in, or just above, the paragraph to comment on; for "
+            "a PDF, the line number printed in its margin, if any.",
+        ),
+    ] = None,
+    page: Annotated[
+        int | None,
+        typer.Option("--page", help="For a PDF, the page it's about."),
+    ] = None,
+    highlight: Annotated[
+        str | None,
+        typer.Option(
+            "--highlight", help="Rendered text in the paragraph it's about."
+        ),
+    ] = None,
+    section: Annotated[
+        str | None,
+        typer.Option(
+            "--section",
+            help="For a PDF, the review's comments section to add it to "
+            "(e.g., major or minor), made if missing; defaults to the last.",
+        ),
+    ] = None,
+    occ: Annotated[
+        int,
+        typer.Option(
+            "--occ", help="Which occurrence of the highlight text, from 0."
+        ),
+    ] = 0,
+    author: Annotated[
+        str | None,
+        typer.Option("--author", help="Defaults to Git's user.name."),
+    ] = None,
+    email: Annotated[
+        str | None,
+        typer.Option("--email", help="Defaults to Git's user.email."),
+    ] = None,
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Output the thread as JSON.")
+    ] = False,
+) -> None:
+    """Start a review comment thread above a paragraph of a LaTeX or
+    Markdown document, printing its ID.
+
+    A comment on a PDF is added to the publication's review file instead,
+    as a numbered item saying where it's about, e.g., Page 3, line 120
+    ("quoted text"), in a section like Major comments, so it can be pasted
+    into a journal's review form.
+    The review file is listed in calkit.yaml and made beside the PDF if
+    there isn't one.
+    """
+    import json
+
+    import calkit.latex
+    from calkit.cli.latex import comment_entry
+
+    if not os.path.isfile(path):
+        raise_error(f"{path} does not exist")
+    if path.lower().endswith(".pdf"):
+        import calkit.reviews
+
+        # The review file only says where a comment is about from its page
+        if page is None and (line is not None or highlight):
+            raise_error("--line and --highlight need --page for a PDF")
+        review = calkit.reviews.ensure_review(path)
+        comment = calkit.reviews.ReviewComment(
+            text=text, page=page, line=line, quote=highlight or None
+        )
+        review_lines = (
+            pathlib.Path(review).read_text(encoding="utf-8").split("\n")
+        )
+        review_lines = calkit.reviews.add(review_lines, comment, section)
+        calkit.write_text(review, "\n".join(review_lines))
+        ordinal = next(
+            i
+            for i, c in enumerate(calkit.reviews.parse(review_lines), 1)
+            if c.lineno == comment.lineno
+        )
+        if as_json:
+            typer.echo(
+                json.dumps(
+                    calkit.reviews.to_dict(review, ordinal, comment), indent=2
+                )
+            )
+        else:
+            typer.echo(f"{review}:{comment.lineno}")
+        return
+    if line is None:
+        raise_error("--line is required, except for a PDF")
+    lines = pathlib.Path(path).read_text(encoding="utf-8").split("\n")
+    tc = calkit.latex.TexComment(
+        [comment_entry(text, author, email)],
+        highlight=highlight or None,
+        highlight_occ=occ,
+        id=calkit.latex.new_comment_id(),
+        markdown=calkit.latex.is_markdown(path),
+    )
+    try:
+        calkit.latex.add_comment(lines, line, tc)
+    except ValueError as e:
+        raise_error(str(e))
+    calkit.write_text(path, "\n".join(lines))
+    if as_json:
+        blks = calkit.latex.file_blocks(path, lines)
+        typer.echo(
+            json.dumps(calkit.latex.comment_to_dict(path, tc, blks), indent=2)
+        )
+    else:
+        typer.echo(tc.id)
 
 
 @new_app.command("notebook|nb")
@@ -1129,7 +1679,7 @@ def new_docker_env(
 ):
     """Create a new Docker environment."""
     from calkit.cli.check import check_environment
-    from calkit.docker import LAYERS
+    from calkit.environments.docker import LAYERS
 
     if base is not None and path is None:
         path = "Dockerfile"
@@ -1205,7 +1755,7 @@ def new_docker_env(
         env["inputs"] = inputs  # type: ignore
     if ports:
         env["ports"] = ports  # type: ignore
-    envs[name] = env
+    calkit.set_yaml_item(envs, name, env)
     ck_info["environments"] = envs
     with open("calkit.yaml", "w") as f:
         ryaml.dump(ck_info, f)
@@ -1319,6 +1869,10 @@ def new_dataset(
             ),
         ),
     ] = None,
+    created_by_name: Annotated[
+        str | None,
+        typer.Option("--created-by-name", help="Their name."),
+    ] = None,
     created_by_orcid: Annotated[
         str | None,
         typer.Option(
@@ -1363,7 +1917,11 @@ def new_dataset(
     if (deps or outs or outs_from_stage) and not stage_name:
         raise_error("Stage name must be provided")
     created_by = _person_from_options(
-        "created-by", created_by_email, created_by_orcid, created_with_ai
+        "created-by",
+        created_by_email,
+        created_by_orcid,
+        created_with_ai,
+        name=created_by_name,
     )
     obj: dict = dict(path=path, title=title)
     if description is not None:
@@ -1497,6 +2055,7 @@ def new_publication(
     ] = False,
 ) -> None:
     from calkit.models.pipeline import LatexStage
+    from calkit.templates import LatexTemplate
 
     ck_info = calkit.load_calkit_info()
     pubs = ck_info.get("publications", [])
@@ -1562,12 +2121,13 @@ def new_publication(
     repo = calkit.git.get_repo()
     # Create environment if applicable
     if env_name is not None and template_type == "latex":
-        env = dict(
-            kind="docker",
-            image="texlive/texlive:latest-full",
-            description="TeXlive full.",
-        )
-        envs[env_name] = env
+        from calkit.environments.texlive import DEFAULT_ENVIRONMENT
+
+        env = dict(DEFAULT_ENVIRONMENT)
+        # What the template's class needs that a build may not detect
+        if isinstance(template_obj, LatexTemplate) and template_obj.packages:
+            env["packages"] = list(template_obj.packages)
+        calkit.set_yaml_item(envs, env_name, env)
         ck_info["environments"] = envs
     # Copy in template files if applicable. This happens before the stage is
     # built so its inputs can be detected from the document itself: a template
@@ -1717,7 +2277,7 @@ def new_conda_env(
         env["prefix"] = prefix
     if description is not None:
         env["description"] = description
-    envs[name] = env
+    calkit.set_yaml_item(envs, name, env)
     ck_info["environments"] = envs
     with open("calkit.yaml", "w") as f:
         ryaml.dump(ck_info, f)
@@ -1747,7 +2307,15 @@ def new_uv_env(
     ] = None,
     packages: Annotated[
         list[str] | None,
-        typer.Argument(help="Packages to include in the environment."),
+        typer.Argument(
+            help=(
+                "Packages to include in the environment, e.g., "
+                "'pandas==2.2.3' to keep a version."
+            )
+        ),
+    ] = None,
+    description: Annotated[
+        str | None, typer.Option("--description", help="Description.")
     ] = None,
     no_check: Annotated[
         bool,
@@ -1781,6 +2349,23 @@ def new_uv_env(
             os.makedirs(envdir, exist_ok=True)
         else:
             envdir = "."
+    # uv picks the interpreter from .python-version, since requires-python
+    # is only a floor, so one already there has to agree with --python
+    python_version_path = os.path.join(envdir, ".python-version")
+    if python_version and os.path.isfile(python_version_path):
+        with open(python_version_path, encoding="utf-8") as f:
+            lines = [ln.strip() for ln in f.read().splitlines()]
+        existing_pin = next(
+            (ln for ln in lines if ln and not ln.startswith("#")), ""
+        )
+        if existing_pin != python_version and not existing_pin.startswith(
+            python_version + "."
+        ):
+            raise_error(
+                f"'{python_version_path}' already pins Python "
+                f"'{existing_pin}', not {python_version}; update it with "
+                f"'uv python pin {python_version}' or drop --python"
+            )
     if not os.path.isfile(path):
         res = subprocess.run(
             ["uv", "init", "--bare", "--directory", envdir, "--no-workspace"]
@@ -1788,22 +2373,234 @@ def new_uv_env(
         )
         if res.returncode != 0:
             raise_error("Failed to create uv environment")
+    pinned_python = False
+    if python_version and not os.path.isfile(python_version_path):
+        res = subprocess.run(
+            ["uv", "python", "pin", python_version], cwd=envdir
+        )
+        if res.returncode != 0:
+            raise_error(f"Failed to pin Python {python_version}")
+        pinned_python = True
     if packages:
         res = subprocess.run(["uv", "add"] + packages, cwd=envdir)
         if res.returncode != 0:
             raise_error("Failed to add packages to uv environment")
     if not no_check:
-        subprocess.run(["uv", "sync"], cwd=envdir)
-    envs[name] = dict(kind="uv", path=path)
+        res = subprocess.run(["uv", "sync"], cwd=envdir)
+        if res.returncode != 0:
+            raise_error("Failed to sync uv environment")
+    env = dict(kind="uv", path=path)
+    if description is not None:
+        env["description"] = description
+    calkit.set_yaml_item(envs, name, env)
     ck_info["environments"] = envs
     with open("calkit.yaml", "w") as f:
         ryaml.dump(ck_info, f)
     if not no_commit:
         repo = calkit.git.get_repo()
         repo.git.add(path)
+        # A project that ignores the pin has chosen not to commit it
+        if pinned_python and not repo.ignored(python_version_path):
+            repo.git.add(python_version_path)
         repo.git.add("calkit.yaml")
         if repo.git.diff("--staged"):
             repo.git.commit(["-m", f"Add uv environment {name}"])
+
+
+def _new_js_env(
+    kind: Literal["npm", "bun"],
+    name: str,
+    path: str | None,
+    packages: list[str] | None,
+    description: str | None,
+    no_check: bool,
+    no_commit: bool,
+) -> None:
+    """Create an npm or Bun environment."""
+    from calkit.cli.check import check_environment
+    from calkit.core import is_tty
+    from calkit.environments import javascript
+    from calkit.install import add_installed_to_path, prompt_and_install
+
+    # The package manager reads the one by that name in its folder
+    if path is not None and os.path.basename(path) != "package.json":
+        raise_error("Environment path must be a 'package.json'")
+    ck_info = calkit.load_calkit_info()
+    envs = ck_info.get("environments", {})
+    if name in envs:
+        raise_error(f"Environment with name {name} already exists")
+    # In the project directory, where scripts anywhere in the project find
+    # its packages, unless another environment has it
+    if path is None:
+        path = "package.json"
+        if any(
+            os.path.normpath(e.get("path") or "") == path
+            for e in envs.values()
+        ):
+            path = f".calkit/envs/{name}/package.json"
+    for other_name, other_env in envs.items():
+        if os.path.normpath(other_env.get("path") or "") == os.path.normpath(
+            path
+        ):
+            raise_error(
+                f"Environment '{other_name}' already uses '{path}'; "
+                "select another with --path"
+            )
+    app = "npm" if kind == "npm" else "bun"
+    if (
+        (packages or not no_check)
+        and not add_installed_to_path(app)
+        and not prompt_and_install(app, interactive=is_tty())
+    ):
+        raise_error(f"{app} isn't installed")
+    _check_path_dir(path)
+    if not os.path.isfile(path):
+        javascript.create_spec(path, name)
+    env = dict(kind=kind, path=path)
+    if packages:
+        try:
+            javascript.add_packages(env, packages)
+        except RuntimeError as e:
+            raise_error(str(e))
+    if description is not None:
+        env["description"] = description
+    calkit.set_yaml_item(envs, name, env)
+    ck_info["environments"] = envs
+    with open("calkit.yaml", "w") as f:
+        ryaml.dump(ck_info, f)
+    lock_fpath = javascript.get_lock_fpath(env)
+    if not no_check:
+        check_environment(env_name=name)
+    if not no_commit:
+        repo = calkit.git.get_repo()
+        repo.git.add(path)
+        if os.path.isfile(lock_fpath):
+            repo.git.add(lock_fpath)
+        repo.git.add("calkit.yaml")
+        if repo.git.diff("--staged"):
+            label = "npm" if kind == "npm" else "Bun"
+            repo.git.commit(["-m", f"Add {label} environment {name}"])
+
+
+@new_app.command("npm-env")
+def new_npm_env(
+    name: Annotated[
+        str, typer.Option("--name", "-n", help="Environment name.")
+    ],
+    packages: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help="Packages to include in the environment, e.g., "
+            "'@mermaid-js/mermaid-cli' or 'd3@7.9.0' to keep a version."
+        ),
+    ] = None,
+    path: Annotated[
+        str | None,
+        typer.Option(
+            "--path",
+            help="Environment file path. Must end with 'package.json'.",
+        ),
+    ] = None,
+    description: Annotated[
+        str | None, typer.Option("--description", help="Description.")
+    ] = None,
+    no_check: Annotated[
+        bool,
+        typer.Option(
+            "--no-check",
+            help="Do not check environment is up-to-date after creation.",
+        ),
+    ] = False,
+    no_commit: Annotated[
+        bool, typer.Option("--no-commit", help="Do not commit changes.")
+    ] = False,
+) -> None:
+    """Create a new npm environment for JavaScript packages."""
+    _new_js_env(
+        "npm",
+        name=name,
+        path=path,
+        packages=packages,
+        description=description,
+        no_check=no_check,
+        no_commit=no_commit,
+    )
+
+
+@new_app.command("bun-env")
+def new_bun_env(
+    name: Annotated[
+        str, typer.Option("--name", "-n", help="Environment name.")
+    ],
+    packages: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help="Packages to include in the environment, e.g., "
+            "'@mermaid-js/mermaid-cli' or 'd3@7.9.0' to keep a version."
+        ),
+    ] = None,
+    path: Annotated[
+        str | None,
+        typer.Option(
+            "--path",
+            help="Environment file path. Must end with 'package.json'.",
+        ),
+    ] = None,
+    description: Annotated[
+        str | None, typer.Option("--description", help="Description.")
+    ] = None,
+    no_check: Annotated[
+        bool,
+        typer.Option(
+            "--no-check",
+            help="Do not check environment is up-to-date after creation.",
+        ),
+    ] = False,
+    no_commit: Annotated[
+        bool, typer.Option("--no-commit", help="Do not commit changes.")
+    ] = False,
+) -> None:
+    """Create a new Bun environment for JavaScript packages, run with Bun
+    rather than Node."""
+    _new_js_env(
+        "bun",
+        name=name,
+        path=path,
+        packages=packages,
+        description=description,
+        no_check=no_check,
+        no_commit=no_commit,
+    )
+
+
+def _check_scheduler_host(env_name: str, env: dict) -> None:
+    """Check a scheduler env's host can be reached over SSH, offering to set
+    it up on a terminal, and warn with what to do if it can't.
+
+    Parameters
+    ----------
+    env_name : str
+        The environment's name.
+    env : dict
+        The environment, whose ``host`` is checked unless it's this machine.
+    """
+    import calkit.environments
+    import calkit.workspace as workspace
+    from calkit.core import is_tty
+
+    if calkit.environments.host_is_local(env.get("host")):
+        return
+    try:
+        # Only connecting is checked, so where the workspace goes doesn't
+        # matter yet
+        ws = workspace.Workspace.from_env(
+            env=env | {"wdir": env.get("wdir") or "~"}, env_name=env_name
+        )
+        workspace.ensure_ssh_host(ws, interactive=is_tty())
+    except (ValueError, subprocess.CalledProcessError) as e:
+        warn(f"Can't reach host '{env.get('host')}' yet: {e}")
+        return
+    typer.echo(f"Connected to '{ws.host}'")
 
 
 @new_app.command("slurm-env")
@@ -1862,6 +2659,13 @@ def new_slurm_env(
     no_commit: Annotated[
         bool, typer.Option("--no-commit", help="Do not commit changes.")
     ] = False,
+    no_check_host: Annotated[
+        bool,
+        typer.Option(
+            "--no-check-host",
+            help="Don't check the host can be reached over SSH.",
+        ),
+    ] = False,
 ):
     """Create a new SLURM environment."""
     host = host.strip()
@@ -1896,7 +2700,7 @@ def new_slurm_env(
             env["max_concurrent_jobs"] = max_concurrent_jobs  # type: ignore
     if description is not None:
         env["description"] = description
-    envs[name] = env
+    calkit.set_yaml_item(envs, name, env)
     ck_info["environments"] = envs
     with open("calkit.yaml", "w") as f:
         ryaml.dump(ck_info, f)
@@ -1910,6 +2714,8 @@ def new_slurm_env(
             repo.git.add(str(env_lock_fpath))
         if repo.git.diff("--staged"):
             repo.git.commit(["-m", f"Add SLURM environment {name}"])
+    if not no_check_host:
+        _check_scheduler_host(name, env)
 
 
 @new_app.command("pbs-env")
@@ -1969,6 +2775,13 @@ def new_pbs_env(
     no_commit: Annotated[
         bool, typer.Option("--no-commit", help="Do not commit changes.")
     ] = False,
+    no_check_host: Annotated[
+        bool,
+        typer.Option(
+            "--no-check-host",
+            help="Don't check the host can be reached over SSH.",
+        ),
+    ] = False,
 ):
     """Create a new PBS environment."""
     from calkit.cli.check import check_environment
@@ -2005,7 +2818,7 @@ def new_pbs_env(
             env["max_concurrent_jobs"] = max_concurrent_jobs  # type: ignore
     if description is not None:
         env["description"] = description
-    envs[name] = env
+    calkit.set_yaml_item(envs, name, env)
     ck_info["environments"] = envs
     with open("calkit.yaml", "w") as f:
         ryaml.dump(ck_info, f)
@@ -2017,6 +2830,8 @@ def new_pbs_env(
             repo.git.add(str(env_lock_fpath))
         if repo.git.diff("--staged"):
             repo.git.commit(["-m", f"Add PBS environment {name}"])
+    if not no_check_host:
+        _check_scheduler_host(name, env)
 
 
 @new_app.command("uv-venv")
@@ -2112,7 +2927,7 @@ def new_uv_venv(
         env["python"] = python_version
     if description is not None:
         env["description"] = description
-    envs[name] = env
+    calkit.set_yaml_item(envs, name, env)
     ck_info["environments"] = envs
     with open("calkit.yaml", "w") as f:
         ryaml.dump(ck_info, f)
@@ -2211,7 +3026,7 @@ def new_venv(
         env["prefix"] = prefix
     if description is not None:
         env["description"] = description
-    envs[name] = env
+    calkit.set_yaml_item(envs, name, env)
     ck_info["environments"] = envs
     with open("calkit.yaml", "w") as f:
         ryaml.dump(ck_info, f)
@@ -2314,7 +3129,7 @@ def new_pixi_env(
     env = dict(kind="pixi", path="pixi.toml", name=name)
     if description is not None:
         env["description"] = description
-    envs[name] = env
+    calkit.set_yaml_item(envs, name, env)
     ck_info["environments"] = envs
     with open("calkit.yaml", "w") as f:
         ryaml.dump(ck_info, f)
@@ -2457,7 +3272,7 @@ def new_julia_env(
     env = dict(kind="julia", path=path, julia=julia_version)
     if description is not None:
         env["description"] = description
-    envs[name] = env
+    calkit.set_yaml_item(envs, name, env)
     ck_info["environments"] = envs
     with open("calkit.yaml", "w") as f:
         ryaml.dump(ck_info, f)
@@ -2518,6 +3333,7 @@ def new_renv(
 ):
     """Create a new R environment with renv."""
     from calkit.environments import create_r_description_content
+    from calkit.environments.renv import describe_missing_r, find_rscript
 
     if path is not None and not path.endswith("DESCRIPTION"):
         raise_error("Environment path must end with 'DESCRIPTION'")
@@ -2563,11 +3379,15 @@ def new_renv(
     # Check if renv is already initialized
     lock_path = os.path.join(envdir, "renv.lock")
     renv_already_initialized = os.path.isfile(lock_path)
+    rscript = find_rscript(envdir, r_version, install=True)
+    if rscript is None and not renv_already_initialized:
+        raise_error(describe_missing_r(envdir, r_version))
     # Initialize renv if not already initialized
     if not renv_already_initialized:
+        assert rscript is not None
         # First ensure renv is installed with CRAN mirror configured
         install_cmd = [
-            "Rscript",
+            rscript,
             "--vanilla",
             "-e",
             (
@@ -2580,26 +3400,21 @@ def new_renv(
         if res.returncode != 0:
             raise_error("Failed to install renv package")
         # Now initialize renv
-        init_cmd = ["Rscript", "-e", "renv::init(bare=TRUE)"]
+        init_cmd = [rscript, "-e", "renv::init(bare=TRUE)"]
         res = subprocess.run(init_cmd, cwd=envdir)
         if res.returncode != 0:
             raise_error("Failed to initialize renv environment")
-        # Set R version if specified (renv will store it in renv.lock)
-        if r_version:
-            version_cmd = ["Rscript", "-e", f'renv::use(r = "{r_version}")']
-            res = subprocess.run(version_cmd, cwd=envdir)
-            if res.returncode != 0:
-                warn(f"Failed to set R version to {r_version}")
     # Install packages from DESCRIPTION and create lockfile
     if packages and not no_check and not renv_already_initialized:
+        assert rscript is not None
         # Use hydrate to install packages from DESCRIPTION
-        hydrate_cmd = ["Rscript", "-e", "renv::hydrate()"]
+        hydrate_cmd = [rscript, "-e", "renv::hydrate()"]
         res = subprocess.run(hydrate_cmd, cwd=envdir)
         if res.returncode != 0:
             warn("Failed to hydrate environment from DESCRIPTION")
         # Create lockfile from DESCRIPTION
         snapshot_cmd = [
-            "Rscript",
+            rscript,
             "-e",
             "renv::snapshot(type='explicit', prompt=FALSE)",
         ]
@@ -2608,9 +3423,11 @@ def new_renv(
             raise_error("Failed to create renv lockfile")
     # Add to calkit.yaml
     env_info = dict(kind="renv", path=path)
+    if r_version:
+        env_info["r"] = r_version
     if description:
         env_info["description"] = description
-    envs[name] = env_info
+    calkit.set_yaml_item(envs, name, env_info)
     ck_info["environments"] = envs
     with open("calkit.yaml", "w") as f:
         ryaml.dump(ck_info, f)
@@ -2626,6 +3443,266 @@ def new_renv(
         repo.git.add("calkit.yaml")
         if repo.git.diff("--staged"):
             repo.git.commit(["-m", f"Add renv environment {name}"])
+
+
+@new_app.command("texlive-env")
+def new_texlive_env(
+    name: Annotated[
+        str, typer.Option("--name", "-n", help="Environment name.")
+    ] = "tex",
+    packages: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help=(
+                "TeX Live packages beyond the base set (pdfLaTeX, LuaLaTeX, "
+                "latexmk); builds add what documents need anyway."
+            )
+        ),
+    ] = None,
+    release: Annotated[
+        int | None,
+        typer.Option(
+            "--release",
+            help=(
+                "TeX Live release; defaults to the latest frozen one, "
+                "written out so it only changes when you change it."
+            ),
+        ),
+    ] = None,
+    description: Annotated[
+        str | None, typer.Option("--description", help="Description.")
+    ] = None,
+    overwrite: Annotated[
+        bool,
+        typer.Option(
+            "--overwrite", "-f", help="Overwrite an existing environment."
+        ),
+    ] = False,
+    no_check: Annotated[
+        bool,
+        typer.Option(
+            "--no-check",
+            help="Don't lock and install it now.",
+        ),
+    ] = False,
+    no_commit: Annotated[
+        bool, typer.Option("--no-commit", help="Do not commit changes.")
+    ] = False,
+) -> None:
+    """Create a new TeX Live environment, which builds LaTeX documents
+    without Docker or a system TeX.
+    """
+    from calkit.cli.check import check_environment
+    from calkit.environments.texlive import DEFAULT_RELEASE
+
+    ck_info = calkit.load_calkit_info()
+    envs = ck_info.get("environments", {})
+    if name in envs and not overwrite:
+        raise_error(
+            f"Environment with name {name} already exists "
+            "(use -f to overwrite)"
+        )
+    # Pinned, so a new default in Calkit doesn't move it
+    env: dict = {"kind": "texlive", "release": release or DEFAULT_RELEASE}
+    if packages:
+        env["packages"] = packages
+    if description is not None:
+        env["description"] = description
+    calkit.set_yaml_item(envs, name, env)
+    ck_info["environments"] = envs
+    calkit.save_calkit_info(ck_info)
+    repo = calkit.git.get_repo()
+    repo.git.add("calkit.yaml")
+    if not no_check:
+        env_lock_fpath = check_environment(env_name=name)
+        if env_lock_fpath is not None:
+            repo.git.add(env_lock_fpath)
+    if not no_commit and repo.git.diff("--staged"):
+        repo.git.commit(["-m", f"Add TeX Live environment {name}"])
+
+
+@new_app.command("matlab-env")
+def new_matlab_env(
+    name: Annotated[
+        str, typer.Option("--name", "-n", help="Environment name.")
+    ] = "matlab",
+    packages: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help="Packages to install, e.g., 'chebfun', 'cvx@2.2.2', or "
+            "'owner/repo' for a GitHub repository's."
+        ),
+    ] = None,
+    release: Annotated[
+        str | None,
+        typer.Option(
+            "--release",
+            "-r",
+            help="MATLAB release, e.g., 'R2025b', or releases allowed, e.g., "
+            "'>=R2024b', locked to one; defaults to the one on the PATH, "
+            "written out so it only changes when you change it.",
+        ),
+    ] = None,
+    products: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--product",
+            "-p",
+            help="MATLAB product needed, e.g., 'Optimization Toolbox'. Can "
+            "be given more than once.",
+        ),
+    ] = None,
+    paths: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--add-path",
+            help="Project directory to put on MATLAB's path, with its "
+            "subdirectories. Can be given more than once.",
+        ),
+    ] = None,
+    description: Annotated[
+        str | None, typer.Option("--description", help="Description.")
+    ] = None,
+    overwrite: Annotated[
+        bool,
+        typer.Option(
+            "--overwrite", "-f", help="Overwrite an existing environment."
+        ),
+    ] = False,
+    no_check: Annotated[
+        bool,
+        typer.Option("--no-check", help="Don't lock and install it now."),
+    ] = False,
+    no_commit: Annotated[
+        bool, typer.Option("--no-commit", help="Do not commit changes.")
+    ] = False,
+) -> None:
+    """Create a new MATLAB environment, with a locked MATLAB release,
+    products, project paths, and packages.
+    """
+    from calkit.cli.check import check_environment
+
+    ck_info = calkit.load_calkit_info()
+    envs = ck_info.get("environments", {})
+    if name in envs and not overwrite:
+        raise_error(
+            f"Environment with name {name} already exists "
+            "(use -f to overwrite)"
+        )
+    try:
+        if release is None:
+            release = calkit.matlab.get_release(calkit.matlab.find_root())
+        else:
+            release = calkit.matlab.normalize_release_spec(release)
+    except ValueError as e:
+        raise_error(f"{e}; select a release with --release")
+    env: dict = {"kind": "matlab"}
+    if release is not None:
+        env["release"] = release
+    if products:
+        env["products"] = products
+    if paths:
+        env["add_path"] = [pathlib.Path(p).as_posix() for p in paths]
+    if packages:
+        env["packages"] = packages
+    if description is not None:
+        env["description"] = description
+    calkit.set_yaml_item(envs, name, env)
+    ck_info["environments"] = envs
+    calkit.save_calkit_info(ck_info)
+    repo = calkit.git.get_repo()
+    repo.git.add("calkit.yaml")
+    if not no_check:
+        env_lock_fpath = check_environment(env_name=name)
+        if env_lock_fpath is not None:
+            repo.git.add(env_lock_fpath)
+    if not no_commit and repo.git.diff("--staged"):
+        repo.git.commit(["-m", f"Add MATLAB environment {name}"])
+
+
+@new_app.command("octave-env")
+def new_octave_env(
+    name: Annotated[
+        str, typer.Option("--name", "-n", help="Environment name.")
+    ] = "octave",
+    packages: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help="Packages from Octave's package index, e.g., 'signal' or "
+            "'signal@1.4.9'."
+        ),
+    ] = None,
+    octave: Annotated[
+        str | None,
+        typer.Option(
+            "--octave",
+            help="Octave version, e.g., '10.3.0'; defaults to the one on "
+            "the PATH, written out so it only changes when you change it.",
+        ),
+    ] = None,
+    paths: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--add-path",
+            help="Project directory to put on Octave's path, with its "
+            "subdirectories. Can be given more than once.",
+        ),
+    ] = None,
+    description: Annotated[
+        str | None, typer.Option("--description", help="Description.")
+    ] = None,
+    overwrite: Annotated[
+        bool,
+        typer.Option(
+            "--overwrite", "-f", help="Overwrite an existing environment."
+        ),
+    ] = False,
+    no_check: Annotated[
+        bool,
+        typer.Option("--no-check", help="Don't lock and install it now."),
+    ] = False,
+    no_commit: Annotated[
+        bool, typer.Option("--no-commit", help="Do not commit changes.")
+    ] = False,
+) -> None:
+    """Create a new Octave environment, with a locked Octave version,
+    project paths, and packages from Octave's package index.
+    """
+    from calkit.cli.check import check_environment
+    from calkit.environments import octave as env_octave
+
+    ck_info = calkit.load_calkit_info()
+    envs = ck_info.get("environments", {})
+    if name in envs and not overwrite:
+        raise_error(
+            f"Environment with name {name} already exists "
+            "(use -f to overwrite)"
+        )
+    if octave is None:
+        try:
+            octave = env_octave.get_exe_version(env_octave.find_exe({}))
+        except ValueError as e:
+            raise_error(f"{e}; select a version with --octave")
+    env: dict = {"kind": "octave"}
+    if octave is not None:
+        env["octave"] = octave
+    if paths:
+        env["add_path"] = [pathlib.Path(p).as_posix() for p in paths]
+    if packages:
+        env["packages"] = packages
+    if description is not None:
+        env["description"] = description
+    calkit.set_yaml_item(envs, name, env)
+    ck_info["environments"] = envs
+    calkit.save_calkit_info(ck_info)
+    repo = calkit.git.get_repo()
+    repo.git.add("calkit.yaml")
+    if not no_check:
+        env_lock_fpath = check_environment(env_name=name)
+        if env_lock_fpath is not None:
+            repo.git.add(env_lock_fpath)
+    if not no_commit and repo.git.diff("--staged"):
+        repo.git.commit(["-m", f"Add Octave environment {name}"])
 
 
 @new_app.command("nix-env")
@@ -2758,7 +3835,7 @@ def new_nix_env(
     env_info: dict = dict(kind="nix", path=path)
     if description:
         env_info["description"] = description
-    envs[name] = env_info
+    calkit.set_yaml_item(envs, name, env_info)
     ck_info["environments"] = envs
     with open("calkit.yaml", "w") as f:
         ryaml.dump(ck_info, f)
@@ -2942,11 +4019,14 @@ def _save_stage(
         raise_error(
             f"Stage '{name}' already exists; consider using --overwrite"
         )
-    # Check environment exists
+    # Check its environments exist, each of a composed one, e.g., 'box:py'
     if not no_check:
         env_names = ck_info.get("environments", {})
-        if stage.environment not in env_names:
-            raise_error(f"Environment {stage.environment} does not exist")
+        for env_name in dict.fromkeys(
+            [stage.outer_environment, stage.inner_environment]
+        ):
+            if env_name not in env_names:
+                raise_error(f"Environment {env_name} does not exist")
     stages[name] = stage.to_ck_dict()
     with open("calkit.yaml", "w") as f:
         ryaml.dump(ck_info, f)
@@ -3309,6 +4389,74 @@ def new_latex_stage(
     )
 
 
+@new_app.command(name="mermaid-stage")
+def new_mermaid_stage(
+    name: StageArgs.name,
+    source_path: Annotated[
+        str,
+        typer.Option("--source", help="Mermaid file to draw, e.g., a .mmd."),
+    ],
+    output_path: Annotated[
+        str,
+        typer.Option(
+            "--output", "-o", help="File to draw to: a PDF, SVG, or PNG."
+        ),
+    ],
+    environment: Annotated[
+        str,
+        typer.Option(
+            "--environment",
+            "-e",
+            help="npm or Bun environment with the Mermaid CLI, created as "
+            "an npm one if it doesn't exist.",
+        ),
+    ] = "mermaid",
+    config_path: Annotated[
+        str | None,
+        typer.Option("--config", help="Mermaid configuration JSON file."),
+    ] = None,
+    overwrite: StageArgs.overwrite = False,
+    no_check: StageArgs.no_check = False,
+    no_commit: StageArgs.no_commit = False,
+) -> None:
+    """Add a stage to the pipeline that draws a Mermaid diagram."""
+    from calkit.export import MERMAID_CLI_PACKAGE
+
+    try:
+        stage = calkit.models.pipeline.MermaidExportStage(
+            kind="mermaid-export",
+            environment=environment,
+            source_path=source_path,
+            outputs=[output_path],
+            config_path=config_path,
+        )
+    except Exception as e:
+        raise_error(f"Invalid stage specification: {e}")
+    # The one drawing it, e.g., 'mermaid' in 'cluster:mermaid'
+    env_name = stage.inner_environment
+    envs = calkit.load_calkit_info().get("environments") or {}
+    if env_name in envs and envs[env_name].get("kind") not in ("npm", "bun"):
+        raise_error(f"Environment '{env_name}' isn't an npm or Bun one")
+    if env_name not in envs:
+        typer.echo(f"Creating npm environment '{env_name}'")
+        _new_js_env(
+            "npm",
+            name=env_name,
+            path=None,
+            packages=[MERMAID_CLI_PACKAGE],
+            description="Mermaid CLI, for drawing diagrams.",
+            no_check=no_check,
+            no_commit=no_commit,
+        )
+    _save_stage(
+        stage=stage,
+        name=name,
+        overwrite=overwrite,
+        no_check=no_check,
+        no_commit=no_commit,
+    )
+
+
 class NotebookStorage(str, Enum):
     git = "git"
     dvc = "dvc"
@@ -3434,6 +4582,28 @@ def new_release(
         str | None,
         typer.Option("--date", help="Release date. Will default to today."),
     ] = None,
+    include_pipeline: Annotated[
+        bool,
+        typer.Option(
+            "--pipeline",
+            help=(
+                "Include everything needed to reproduce the released path, "
+                "i.e., the pipeline, its lock file, and the stages, inputs, "
+                "and environments the path depends on. Stages unrelated to "
+                "the path are left out."
+            ),
+        ),
+    ] = False,
+    embed_kit: Annotated[
+        bool,
+        typer.Option(
+            "--kit",
+            help=(
+                "Embed a kit in the released file (what makes it, so it "
+                "can be unpacked into a project); see 'calkit new kit'."
+            ),
+        ),
+    ] = False,
     no_docker_images: Annotated[
         bool,
         typer.Option(
@@ -3484,15 +4654,17 @@ def new_release(
         ),
     ] = False,
     to: Annotated[
-        str,
+        str | None,
         typer.Option(
             "--to",
             help=(
                 "Archival service to use for external releases (zenodo or "
-                "caltechdata); ignored for --internal releases."
+                "caltechdata); ignored for --internal releases. "
+                "If not specified, default_archival_service from the config "
+                "will be used."
             ),
         ),
-    ] = "zenodo",
+    ] = None,
     draft_only: Annotated[
         bool,
         typer.Option(
@@ -3521,11 +4693,13 @@ def new_release(
     ] = False,
 ):
     """Create a new release."""
-    import bibtexparser
     import dotenv
 
+    import calkit.kits
     import calkit.pipeline
 
+    if to is None:
+        to = calkit.config.read().default_archival_service
     to = to.lower()
     dotenv.load_dotenv()
     ck_info = calkit.load_calkit_info()
@@ -3536,6 +4710,20 @@ def new_release(
     repo = calkit.git.get_repo()
     if name in repo.tags:
         raise_error(f"Git tag with name '{name}' already exists")
+    # A release commits to calkit.yaml and pushes the branch it's on, neither
+    # of which works from a detached HEAD. Check before anything is uploaded,
+    # so a release can't get published and then fail on the way out.
+    will_push = (
+        not dry_run and not no_push and not no_commit and not draft_only
+    )
+    if repo.head.is_detached and will_push:
+        # Suggest creating a branch rather than checking one out, since in a
+        # worktree the branch they'd want may be checked out elsewhere
+        raise_error(
+            "HEAD is detached, so there is no branch to commit the release "
+            "record to and push; create a branch at this revision first, "
+            "e.g., with `git switch -c <branch>`"
+        )
     # Detect the release kind from the path unless it was given with --kind. A
     # "." path is always a project release; otherwise prefer a declared
     # artifact in calkit.yaml, falling back to auto-detection from the path
@@ -3587,12 +4775,65 @@ def new_release(
             raise_error(str(e))
     # Check that the pipeline is up-to-date, limiting the check to the stage
     # that produces the released artifact when releasing a single path.
-    typer.echo("Checking pipeline is up-to-date for release")
     targets = None
+    # The stage that builds the released path, whose upstream stages define
+    # what a --pipeline release carries
+    pipeline_stage = ""
     if path != ".":
         stage_name = calkit.pipeline.get_stage_for_output(path, ck_info)
-        if stage_name is not None:
+        if stage_name is None:
+            if include_pipeline or embed_kit:
+                raise_error(
+                    f"No pipeline stage produces '{path}', "
+                    "so there is no pipeline to release along with it"
+                )
+        else:
             targets = [stage_name]
+            pipeline_stage = stage_name
+    elif embed_kit:
+        raise_error("Only a file can carry a kit, not a project release")
+    elif include_pipeline:
+        # A project release carries the whole pipeline already
+        typer.echo("Project releases already include the pipeline")
+        include_pipeline = False
+    if embed_kit and include_pipeline:
+        raise_error("Use --kit or --pipeline, not both")
+    if embed_kit:
+        if not os.path.isfile(path):
+            raise_error(f"Only a file can carry a calkit: {path}")
+        with open(path, "rb") as f:
+            try:
+                calkit.kits.get_format(f.read(), path)
+            except ValueError as e:
+                raise_error(str(e))
+    # A release that carries its pipeline is checked by running it, which
+    # needs the project's requirements met, so check them as 'calkit run'
+    # does before anything slow, like building environments or archiving.
+    # A project archive with no pipeline isn't run, as in
+    # check_project_release_archive, so its requirements don't matter here.
+    has_pipeline = bool(ck_info.get("pipeline")) or os.path.isfile("dvc.yaml")
+    if include_pipeline or (
+        path == "." and not internal_release and has_pipeline
+    ):
+        typer.echo("Checking project requirements")
+        # Variables the project sets itself can meet its requirements, as
+        # they do for 'calkit run'
+        calkit.set_env_vars(ck_info=ck_info)
+        for req_wdir, req_info in calkit.iter_projects(ck_info=ck_info):
+            try:
+                with calkit.in_project(req_wdir):
+                    # A dry run doesn't install anything
+                    calkit.check_requirements(
+                        ck_info=req_info,
+                        interactive=False if dry_run else None,
+                    )
+            except Exception as e:
+                raise_error(
+                    "Project requirements aren't met, so the release can't "
+                    "be checked by running its pipeline: "
+                    f"{calkit.describe_project(req_wdir)}{e}"
+                )
+    typer.echo("Checking pipeline is up-to-date for release")
     status = calkit.pipeline.get_status(
         ck_info=ck_info,
         targets=targets,
@@ -3617,6 +4858,15 @@ def new_release(
         release_date = str(calkit.utcnow().date())
     typer.echo(f"Using release date: {release_date}")
     git_rev = repo.git.rev_parse(["--short", "HEAD"])
+    # This goes both beside the archive, which is the copy the archival
+    # service displays, and inside it, so an extracted copy still says what
+    # produced it. Rebuilt below once a more specific title is known.
+    release_readme = calkit.releases.create_release_readme(
+        release_kind=release_kind,
+        name=name,
+        git_rev=git_rev,
+        title=ck_info.get("title"),
+    )
     # Fields below are populated only for external (archival) releases;
     # internal releases leave them empty.
     doi = None
@@ -3636,9 +4886,15 @@ def new_release(
             stored_filename = f"{project_name}-{name}.zip"
             is_zip = True
         elif os.path.isfile(path):
-            _, ext = os.path.splitext(os.path.basename(path))
-            stored_filename = f"{project_name}-{name}{ext}"
-            is_zip = False
+            # Releasing the pipeline along with the artifact means shipping
+            # more than one file, so the artifact gets zipped up with it
+            if include_pipeline:
+                stored_filename = f"{project_name}-{name}.zip"
+                is_zip = True
+            else:
+                _, ext = os.path.splitext(os.path.basename(path))
+                stored_filename = f"{project_name}-{name}{ext}"
+                is_zip = False
         else:
             raise_error(f"Release path '{path}' does not exist")
         stored_path = os.path.join(release_dir, stored_filename)
@@ -3648,10 +4904,50 @@ def new_release(
             typer.echo(f"Would {action} {path} to {stored_path_posix}")
         else:
             os.makedirs(release_dir, exist_ok=True)
-            if is_zip:
+            overrides: dict[str, str] = {}
+            if include_pipeline:
+                typer.echo(f"Pruning project to what builds {path}")
+                try:
+                    overrides, paths = calkit.releases.prune_for_stage(
+                        ck_info, pipeline_stage
+                    )
+                except Exception as e:
+                    raise_error(
+                        f"Failed to prune project for stage "
+                        f"'{pipeline_stage}': {e}"
+                    )
+            elif is_zip:
                 paths = calkit.releases.ls_files() if path == "." else [path]
+            else:
+                paths = []
+            if is_zip:
                 typer.echo(f"Archiving {path} to {stored_path_posix}")
-                calkit.releases.zip_paths(stored_path, paths)
+                calkit.releases.zip_paths(
+                    stored_path,
+                    paths,
+                    overrides=overrides
+                    | {"CALKIT-RELEASE.md": release_readme},
+                )
+                if include_pipeline:
+                    typer.echo("Checking extracted release archive")
+                    try:
+                        calkit.releases.check_project_release_archive(
+                            stored_path, verbose=verbose
+                        )
+                    except Exception as e:
+                        raise_error(str(e))
+            elif embed_kit:
+                typer.echo(f"Embedding kit in {stored_path_posix}")
+                try:
+                    calkit.kits.write_copy(
+                        path,
+                        stored_path,
+                        up_to_date=True,
+                        ck_info=ck_info,
+                        allow_uncommitted=False,
+                    )
+                except ValueError as e:
+                    raise_error(str(e))
             else:
                 typer.echo(f"Copying {path} to {stored_path_posix}")
                 shutil.copy2(path, stored_path)
@@ -3679,17 +4975,8 @@ def new_release(
         if path == ".":
             if release_kind is None:
                 release_kind = "project"
-            zip_path = release_files_dir + "/archive.zip"
-            all_paths = calkit.releases.ls_files()
-            typer.echo(f"Adding files to {zip_path}")
-            calkit.releases.zip_paths(zip_path, all_paths)
-            typer.echo("Checking extracted project release archive")
-            try:
-                calkit.releases.check_project_release_archive(
-                    zip_path, verbose=verbose
-                )
-            except Exception as e:
-                raise_error(str(e))
+            # Settle the title before building the archive, since the README
+            # that goes inside it is headed with the title
             title = ck_info.get("title")
             if title is None:
                 warn("Project has no title")
@@ -3698,12 +4985,48 @@ def new_release(
                 if not dry_run:
                     with open("calkit.yaml", "w") as f:
                         calkit.ryaml.dump(ck_info, f)
+            release_readme = calkit.releases.create_release_readme(
+                release_kind=release_kind,
+                name=name,
+                git_rev=git_rev,
+                title=title,
+            )
+            zip_path = release_files_dir + "/archive.zip"
+            all_paths = calkit.releases.ls_files()
+            typer.echo(f"Adding files to {zip_path}")
+            calkit.releases.zip_paths(
+                zip_path,
+                all_paths,
+                overrides={"CALKIT-RELEASE.md": release_readme},
+            )
+            typer.echo("Checking extracted project release archive")
+            try:
+                calkit.releases.check_project_release_archive(
+                    zip_path, verbose=verbose
+                )
+            except Exception as e:
+                raise_error(str(e))
         else:
             # TODO: Handle directories, e.g., datasets
             if not os.path.isfile(path):
                 raise_error("Single artifact releases must be a single file")
-            typer.echo(f"Copying {path} into {release_files_dir}")
-            shutil.copy2(path, release_files_dir)
+            if embed_kit:
+                typer.echo(f"Embedding kit in copy in {release_files_dir}")
+                try:
+                    calkit.kits.write_copy(
+                        path,
+                        os.path.join(
+                            release_files_dir, os.path.basename(path)
+                        ),
+                        up_to_date=True,
+                        ck_info=ck_info,
+                        allow_uncommitted=False,
+                    )
+                except ValueError as e:
+                    raise_error(str(e))
+            else:
+                typer.echo(f"Copying {path} into {release_files_dir}")
+                shutil.copy2(path, release_files_dir)
             # Check that this artifact actually exists
             artifact_key = (
                 release_kind + "s"
@@ -3724,9 +5047,46 @@ def new_release(
                 )
             if title is None:
                 raise_error(f"{release_kind} at {path} has no title")
+            release_readme = calkit.releases.create_release_readme(
+                release_kind=release_kind,
+                name=name,
+                git_rev=git_rev,
+                title=title,
+            )
+            # Ship the artifact's provenance beside it: the stages that
+            # build it, their inputs and environments, and a pipeline and
+            # lock file pruned to match
+            if include_pipeline:
+                zip_path = release_files_dir + "/archive.zip"
+                typer.echo(f"Pruning project to what builds {path}")
+                try:
+                    overrides, all_paths = calkit.releases.prune_for_stage(
+                        ck_info, pipeline_stage
+                    )
+                except Exception as e:
+                    raise_error(
+                        f"Failed to prune project for stage "
+                        f"'{pipeline_stage}': {e}"
+                    )
+                typer.echo(f"Adding files to {zip_path}")
+                calkit.releases.zip_paths(
+                    zip_path,
+                    all_paths,
+                    overrides=overrides
+                    | {"CALKIT-RELEASE.md": release_readme},
+                )
+                typer.echo("Checking extracted project release archive")
+                try:
+                    calkit.releases.check_project_release_archive(
+                        zip_path, verbose=verbose
+                    )
+                except Exception as e:
+                    raise_error(str(e))
         # Save a metadata file with each DVC file's MD5 checksum
         dvc_md5s = calkit.releases.make_dvc_md5s(
-            zipfile="archive.zip" if path == "." else None,
+            zipfile=(
+                "archive.zip" if path == "." or include_pipeline else None
+            ),
             paths=None if path == "." else [path],
         )
         dvc_md5s_path = release_dir + "/dvc-md5s.yaml"
@@ -3738,7 +5098,7 @@ def new_release(
         # Archive the project's Docker images, so reproducing it doesn't
         # depend on a registry keeping them around, and leave breadcrumbs
         # behind so the environment check can fetch them back
-        if path == "." and not no_docker_images:
+        if (path == "." or include_pipeline) and not no_docker_images:
             typer.echo("Archiving Docker images")
             docker_images = calkit.releases.save_docker_images(
                 release_files_dir
@@ -3752,16 +5112,11 @@ def new_release(
                     calkit.ryaml.dump(docker_images, f)
                 if not dry_run:
                     repo.git.add(docker_images_path)
-        # Create a README for the Zenodo release
-        readme_txt = f"# {title}\n"
-        git_rev = repo.git.rev_parse(["--short", "HEAD"])
-        readme_txt += (
-            f"\nThis is a {release_kind} release ({name}) generated with "
-            f"Calkit v{calkit.__version__} from Git rev {git_rev}.\n"
-        )
+        # Write the same README beside the archive, since this is the copy
+        # the archival service renders on the record page
         readme_path = release_files_dir + "/README.md"
         with open(readme_path, "w") as f:
-            f.write(readme_txt)
+            f.write(release_readme)
         # Check size of files dir
         size = calkit.get_size(release_files_dir)
         typer.echo(f"Release size: {(size / 1e6):.1f} MB")
@@ -3857,31 +5212,8 @@ def new_release(
             typer.echo(f"Read {len(authors)} author(s) from CITATION.cff")
         else:
             warn("No authors defined for the project")
-            still_entering_authors = True
-            n = 0
-            while still_entering_authors:
-                n += 1
-                author = dict()
-                author["first_name"] = typer.prompt(
-                    f"Enter the first name of author {n}"
-                )
-                author["last_name"] = typer.prompt(
-                    f"Enter the last name of author {n}"
-                )
-                author["affiliation"] = typer.prompt(
-                    f"Enter the affiliation of author {n}"
-                )
-                has_orcid = typer.confirm(
-                    f"Does author {n} have an ORCID?", default=False
-                )
-                if has_orcid:
-                    author["orcid"] = typer.prompt(
-                        f"Enter the ORCID of author {n}"
-                    )
-                authors.append(author)
-                still_entering_authors = typer.confirm(
-                    "Are there more authors to enter?", default=True
-                )
+            # A dry run changes nothing, the config included
+            authors = calkit.releases.prompt_authors(save_user=not dry_run)
             # Write authors out to CITATION.cff
             if not dry_run:
                 typer.echo("Writing authors to CITATION.cff")
@@ -3974,28 +5306,9 @@ def new_release(
                 record_id = invenio_dep["id"]
             files = os.listdir(release_files_dir)
             for filename in files:
-                typer.echo(f"Uploading {filename}")
-                fpath = os.path.join(release_files_dir, filename)
-                # First, initiate the file upload
-                calkit.invenio.post(
-                    f"/records/{record_id}/draft/files",
-                    json=[{"key": filename}],
-                    service=to,  # type: ignore
-                )
-                # Then upload the file content
-                with open(fpath, "rb") as f:
-                    file_data = f.read()
-                    resp = calkit.invenio.put(
-                        f"/records/{record_id}/draft/files/{filename}/content",
-                        headers={"Content-Type": "application/octet-stream"},
-                        as_json=False,
-                        service=to,  # type: ignore
-                        data=file_data,
-                    )
-                    typer.echo(f"Status code: {resp.status_code}")
-                # Commit the file
-                calkit.invenio.post(
-                    f"/records/{record_id}/draft/files/{filename}/commit",
+                calkit.invenio.upload_file_with_progress(
+                    record_id,
+                    os.path.join(release_files_dir, filename),
                     service=to,  # type: ignore
                 )
             # Reserve a DOI on the draft before publishing. The publish action's
@@ -4065,11 +5378,7 @@ def new_release(
         doi_md = None
         if release_kind == "project" and doi is not None:
             typer.echo("Adding DOI badge to README.md")
-            doi_base_url = calkit.releases.SERVICES[to]["url"]
-            doi_md = (
-                f"[![DOI]({doi_base_url}/badge/DOI/{doi}.svg)]"
-                f"(https://doi.org/{doi})"
-            )
+            doi_md = calkit.releases.create_doi_badge(doi, to)
             if os.path.isfile("README.md"):
                 with open("README.md") as f:
                     readme_txt = f.read()
@@ -4114,6 +5423,7 @@ def new_release(
         description=release_description,
         internal=internal_release,
         stored_path=stored_path_posix,
+        includes_pipeline=include_pipeline,
     ).model_dump()
     releases[name] = release
     ck_info["releases"] = releases
@@ -4167,7 +5477,7 @@ def new_release(
                 record_id=record_id,  # type: ignore
                 service=to,  # type: ignore
             )
-            new_entries = bibtexparser.loads(invenio_bibtex).entries
+            new_entries = calkit.releases.parse_bibtex(invenio_bibtex)
             if not new_entries:
                 raise ValueError("Failed to parse generated BibTeX entry")
             new_entry = new_entries[0]
@@ -4179,9 +5489,9 @@ def new_release(
             replace_ids = []
             if new_doi:
                 try:
-                    existing_entries = bibtexparser.loads(
+                    existing_entries = calkit.releases.parse_bibtex(
                         existing_text
-                    ).entries
+                    )
                 except Exception as e:
                     warn(f"Could not parse existing references to dedupe: {e}")
                     existing_entries = []
@@ -4220,7 +5530,7 @@ def new_release(
     if not dry_run and calkit.git.get_staged_files() and not no_commit:
         repo.git.commit(["-m", f"Create new {release_kind} release {name}"])
     # Push with Git
-    if not dry_run and not no_push and not no_commit and not draft_only:
+    if will_push:
         repo.git.push(["origin", repo.active_branch.name, "--tags"])
         # Now create GitHub release (external releases only)
         if not internal_release and not no_github_release:
@@ -4241,3 +5551,291 @@ def new_release(
             # TODO: Upload assets for GitHub release if they're not too big?
     typer.echo(f"New {release_kind} release {name} successfully created")
     return release
+
+
+@new_app.command(name="workspace")
+def new_workspace(
+    branch: Annotated[
+        str,
+        typer.Argument(
+            help=(
+                "The branch to work on there, created from the current "
+                "commit unless it exists here or on a remote."
+            )
+        ),
+    ],
+    path: Annotated[
+        str | None,
+        typer.Option(
+            "--path",
+            help=(
+                "Where to put it; defaults to beside this one, named after "
+                "it and the branch."
+            ),
+        ),
+    ] = None,
+    start_point: Annotated[
+        str | None,
+        typer.Option(
+            "--from",
+            help="What to start a new branch from, e.g., another branch.",
+        ),
+    ] = None,
+) -> None:
+    """Create another workspace for this project, e.g., to work on a change
+    without disturbing this one.
+
+    It's a Git worktree that shares the main checkout's DVC cache, so its data
+    is checked out without being pulled again.
+    """
+    import calkit.dvc.zip
+
+    repo = calkit.git.get_repo()
+    root = str(repo.working_dir)
+    # The main checkout, which differs when this is a worktree itself, so
+    # every workspace is named after it and shares its DVC cache
+    main_root = calkit.git.get_main_worktree_dir(repo) or root
+    if path is None:
+        name = re.sub(r"[^A-Za-z0-9._-]+", "-", branch).strip("-.")
+        path = os.path.join(
+            os.path.dirname(main_root), f"{os.path.basename(main_root)}-{name}"
+        )
+    path = os.path.abspath(path)
+    if os.path.exists(path):
+        raise_error(f"{path} already exists")
+    # A branch only on a remote, e.g., pushed from another machine, tracks it
+    # rather than starting over from here
+    remote_ref = None
+    if branch not in repo.heads and start_point is None:
+        remotes = sorted(
+            (r.name for r in repo.remotes), key=lambda n: n != "origin"
+        )
+        for remote in remotes:
+            ref = f"refs/remotes/{remote}/{branch}"
+            try:
+                repo.git.rev_parse("--verify", "--quiet", ref)
+            except Exception:
+                continue
+            remote_ref = ref
+            break
+    if branch in repo.heads:
+        if start_point is not None:
+            raise_error(f"Branch '{branch}' exists, so it can't start --from")
+        args = ["--", path, branch]
+    elif remote_ref is not None:
+        args = ["--track", "-b", branch, "--", path, remote_ref]
+    else:
+        # Positionals after --, so none can be taken as an option
+        args = ["-b", branch, "--", path]
+        args += [start_point] if start_point else []
+    try:
+        repo.git.worktree("add", *args)
+    except Exception as e:
+        raise_error(f"Could not create the worktree: {e}")
+    # Never through a link the branch committed in place of .dvc, which
+    # could point outside the workspace
+    if os.path.islink(os.path.join(path, ".dvc")):
+        warn("Not setting up DVC there, since its .dvc is a link")
+    # A branch can predate DVC being set up here, so it needs none
+    elif os.path.isdir(os.path.join(root, ".dvc")) and os.path.isdir(
+        os.path.join(path, ".dvc")
+    ):
+        # The remotes' settings, e.g., their auth, live in the local config,
+        # which Git doesn't carry over
+        cache_root = root
+        if os.path.isdir(os.path.join(main_root, ".dvc")):
+            cache_root = main_root
+        for source in (root, main_root):
+            local_config = os.path.join(source, ".dvc", "config.local")
+            if os.path.isfile(local_config):
+                # Never through a link the branch committed in its place
+                dest = os.path.join(path, ".dvc", "config.local")
+                if os.path.islink(dest):
+                    os.remove(dest)
+                shutil.copy(local_config, dest)
+                break
+        cache_dir = calkit.dvc.get_dvc_repo(cache_root).cache.local_cache_dir
+        calkit.dvc.run_dvc_command(
+            ["config", "--local", "cache.dir", cache_dir], cwd=path
+        )
+        # Data that was never pulled here stays missing until it is
+        if calkit.dvc.run_dvc_command(["checkout", "--quiet"], cwd=path):
+            warn("Some data isn't in the cache; run 'calkit pull' there")
+        calkit.dvc.zip.sync_all(direction="to-workspace", wdir=path)
+    typer.echo(f"Created a workspace at {path} on branch '{branch}'")
+
+
+@new_app.command(name="kit")
+def new_kit(
+    path: Annotated[
+        str, typer.Argument(help="Path of a figure or document to share.")
+    ],
+    output: Annotated[
+        str | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Where to write the copy; defaults to NAME.calkit.EXT here.",
+        ),
+    ] = None,
+    max_size: Annotated[
+        str | None,
+        typer.Option(
+            "--max-size",
+            help=(
+                "Largest the kit may grow, e.g., 500KB or 20MB; data that "
+                "doesn't fit is left out. Defaults to the file's size or "
+                "1MB, whichever is bigger."
+            ),
+        ),
+    ] = None,
+    no_data: Annotated[
+        bool,
+        typer.Option(
+            "--no-data",
+            help="Leave out all data, so the kit holds only the recipe.",
+        ),
+    ] = False,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            "-f",
+            help=(
+                "Create it even if the pipeline is out of date or there are "
+                "uncommitted changes, which leave it unrecorded."
+            ),
+        ),
+    ] = False,
+    no_record: Annotated[
+        bool,
+        typer.Option(
+            "--no-record",
+            help="Don't record it as a Git tag, or push that tag.",
+        ),
+    ] = False,
+    to_clipboard: Annotated[
+        bool,
+        typer.Option(
+            "--to-clipboard",
+            "-c",
+            help="Copy it to the clipboard, to paste into a chat or email.",
+        ),
+    ] = False,
+) -> None:
+    """Write a copy of a figure or document with a kit embedded.
+
+    The kit holds what makes the file (stages, scripts, environments, and
+    data that fits) so anyone with the copy can see what made it with
+    'calkit describe', open it as a project with 'calkit open kit', or
+    rerun it with 'calkit check kit'. Works with PNG, PDF, SVG, and HTML files.
+
+    It's recorded as a Git tag at the commit it came from, which is pushed,
+    so 'calkit list kits' shows what's been shared and the commit stays
+    available.
+    """
+    import calkit.kits
+    import calkit.pipeline
+
+    def parse_size(txt: str) -> int:
+        match = re.fullmatch(
+            r"\s*([\d.]+)\s*([kmg]?)b?\s*", txt, flags=re.IGNORECASE
+        )
+        if match is None:
+            raise_error(f"Invalid size: {txt}")
+        factor = {"": 1, "k": 1e3, "m": 1e6, "g": 1e9}[match.group(2).lower()]
+        return int(float(match.group(1)) * factor)
+
+    ck_info = calkit.load_calkit_info()
+    if not os.path.isfile(path):
+        raise_error(f"{path} doesn't exist")
+    stage = calkit.pipeline.get_stage_for_output(path, ck_info)
+    if stage is None:
+        raise_error(
+            f"No pipeline stage makes {path}, so there's nothing to put in "
+            "its kit"
+        )
+    typer.echo(f"Checking stage '{stage}' is up to date")
+    status = calkit.pipeline.get_status(
+        ck_info=ck_info,
+        targets=[stage],
+        check_environments=True,
+        clean_notebooks=True,
+        compile_to_dvc=True,
+    )
+    if status.errors:
+        raise_error("Pipeline checks failed: " + "; ".join(status.errors))
+    if status.failed_environment_checks and not force:
+        raise_error(
+            "Pipeline environment checks failed for: "
+            + ", ".join(status.failed_environment_checks)
+            + "; fix them or use --force"
+        )
+    if status.is_stale and not force:
+        raise_error(
+            "Out of date: "
+            + ", ".join(status.stale_stage_names)
+            + "; run pipeline or use --force"
+        )
+    if output is None:
+        stem, ext = os.path.splitext(os.path.basename(path))
+        output = f"{stem}.calkit{ext}"
+    if os.path.abspath(output) == os.path.abspath(path):
+        raise_error("Output would overwrite the original")
+    try:
+        kit, manifest = calkit.kits.write_copy(
+            path,
+            output,
+            up_to_date=not status.is_stale,
+            max_size=None if max_size is None else parse_size(max_size),
+            include_data=not no_data,
+            ck_info=ck_info,
+            allow_uncommitted=force,
+        )
+    except ValueError as e:
+        raise_error(str(e))
+    included = [f for f in manifest.files if f.included]
+    left_out = [f for f in manifest.files if not f.included]
+    kit_size = os.path.getsize(output) - manifest.artifact.size
+    typer.echo(
+        f"Wrote {output} (calkit: {kit_size / 1e3:.0f} KB, "
+        f"{calkit.kits.get_n_files_text(len(included))})"
+    )
+    if left_out:
+        typer.echo(
+            f"Left out {calkit.kits.get_n_files_text(len(left_out))} "
+            f"({sum(f.size for f in left_out) / 1e6:.1f} MB); "
+            "an unpacked copy can pull or remake them"
+        )
+    if manifest.source.uncommitted_paths:
+        warn(
+            "Uncommitted changes, so kit matches no commit and isn't "
+            "recorded: " + ", ".join(manifest.source.uncommitted_paths)
+        )
+    elif not no_record and manifest.source.commit_sha:
+        try:
+            tag_name = calkit.kits.record(kit, manifest)
+        except Exception as e:
+            warn(f"Couldn't record calkit: {e}")
+        else:
+            if "origin" in manifest.source.git_remotes:
+                try:
+                    calkit.kits.push_record(tag_name)
+                except Exception as e:
+                    stderr = getattr(e, "stderr", "") or str(e)
+                    warn(
+                        f"Recorded as tag {tag_name}, but couldn't push it: "
+                        + stderr.strip()
+                    )
+                else:
+                    typer.echo(f"Recorded as tag {tag_name}")
+            else:
+                typer.echo(f"Recorded as tag {tag_name} (no remote)")
+    if not manifest.source.git_remotes:
+        warn("No Git remote, so history can't be fetched from the kit")
+    if to_clipboard:
+        try:
+            calkit.kits.copy_to_clipboard(output)
+        except Exception as e:
+            raise_error(f"Couldn't copy to clipboard: {e}")
+        typer.echo(f"Copied {output} to clipboard")

@@ -15,7 +15,7 @@ import {
 } from "@chakra-ui/react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { AiOutlinePython } from "react-icons/ai"
 import { BsFiletypeYml } from "react-icons/bs"
 import {
@@ -34,23 +34,30 @@ import LoadingSpinner from "../../../../../components/Common/LoadingSpinner"
 import Tooltip from "../../../../../components/Common/Tooltip"
 
 import { type ContentsItem, ProjectsService } from "../../../../../client"
-import {
-  ArtifactCompareModal,
-  type ArtifactKind,
-} from "../../../../../components/Common/ArtifactCompareModal"
+import { ArtifactCompareModal } from "../../../../../components/Common/ArtifactCompareModal"
 import PageMenu from "../../../../../components/Common/PageMenu"
+import {
+  DatasetTable,
+  Hdf5Browser,
+  getTableSearchParams,
+} from "../../../../../components/Datasets/DatasetViewer"
+import FigureView from "../../../../../components/Figures/FigureView"
 import FileContent from "../../../../../components/Files/FileContent"
-import NotebookRunLauncher from "../../../../../components/Notebooks/NotebookRunLauncher"
-import NotebookView from "../../../../../components/Notebooks/NotebookView"
 import FileEditorModal, {
   isEditableText,
 } from "../../../../../components/Files/FileEditorModal"
 import SelectedItemInfo, {
+  type FileKind,
   inferKindFromPath,
 } from "../../../../../components/Files/SelectedItemInfo"
 import UploadFile from "../../../../../components/Files/UploadFile"
+import NotebookRunLauncher from "../../../../../components/Notebooks/NotebookRunLauncher"
+import NotebookView from "../../../../../components/Notebooks/NotebookView"
 import LatexEditor from "../../../../../components/Publications/LatexEditor"
+import { isLoggedIn } from "../../../../../hooks/useAuth"
 import useProject from "../../../../../hooks/useProject"
+import useRefreshProject from "../../../../../hooks/useRefreshProject"
+import { decodeBase64Utf8 } from "../../../../../lib/strings"
 
 const fileSearchSchema = z.object({
   path: z.string().catch(""),
@@ -63,6 +70,12 @@ const fileSearchSchema = z.object({
   // For a notebook: whether the source or the executed copy is shown, and
   // whether the in-browser runner is open
   nb_view: z.enum(["source", "executed"]).optional(),
+  // A table or Markdown file as its raw text, rather than rendered
+  view: z.enum(["raw"]).optional(),
+  // A table's search, sort ("2:desc"), and page of rows
+  tq: z.string().optional(),
+  tsort: z.string().optional(),
+  tpage: z.number().int().min(1).optional(),
   nb_run: z.boolean().optional(),
 })
 
@@ -180,6 +193,11 @@ function Item({ item, level, selectedPath, setSelectedPath }: ItemProps) {
       search: (prev) => ({
         ...prev,
         path: item.path,
+        // How the last file was being viewed
+        view: undefined,
+        tq: undefined,
+        tsort: undefined,
+        tpage: undefined,
       }),
     })
   }
@@ -261,6 +279,10 @@ function Files() {
     editor_open,
     file_editor_open,
     nb_view,
+    view,
+    tq,
+    tsort,
+    tpage,
     nb_run,
   } = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
@@ -334,9 +356,15 @@ function Files() {
   if (Array.isArray(files?.dir_items)) {
     files.dir_items.sort(sortByTypeAndName)
   }
+  const refreshProject = useRefreshProject(accountName, projectName)
+  // Fetching from the repo needs a login; otherwise just reload what we have
   const refresh = () => {
-    refetch()
-    selectedItemQuery.refetch()
+    if (isLoggedIn()) {
+      refreshProject.mutate()
+    } else {
+      refetch()
+      selectedItemQuery.refetch()
+    }
   }
 
   const clearRef = () => {
@@ -359,9 +387,9 @@ function Files() {
     })
 
   const selectedItem = selectedItemQuery.data
-  const artifactKind: ArtifactKind | undefined =
+  const artifactKind: FileKind | undefined =
     selectedItem?.type === "file"
-      ? (selectedItem.calkit_object?.kind as ArtifactKind | undefined) ??
+      ? (selectedItem.calkit_object?.kind as FileKind | undefined) ??
         inferKindFromPath(selectedItem.path)
       : undefined
   // The in-browser LaTeX editor can open a .tex source directly, or a LaTeX
@@ -431,10 +459,34 @@ function Files() {
     (notebooksQuery.isPending || hasExecuted)
   const setNbView = (view: "source" | "executed") =>
     navigate({ search: (prev) => ({ ...prev, nb_view: view }) })
+  // Tabular data shows as a table, paged, searched, and sorted by the
+  // server, with its raw text a toggle away for the text formats
+  const suffix = selectedPath?.toLowerCase().split(".").pop() ?? ""
+  const isHdf5 = suffix === "h5" || suffix === "hdf5"
+  const isTabular =
+    selectedItemQuery?.data?.type === "file" &&
+    (["csv", "tsv", "jsonl", "ndjson", "parquet"].includes(suffix) || isHdf5)
+  const hasRaw = isTabular && suffix !== "parquet" && !isHdf5
+  const showTable = isTabular && (view !== "raw" || !hasRaw)
+  // Markdown renders, with its source a toggle away too
+  const isMarkdown = suffix === "md" || suffix === "qmd"
+  // And so does a Plotly figure, which is JSON with data and a layout
+  const selectedContent = selectedItemQuery?.data?.content
+  const isPlotly = useMemo(() => {
+    if (suffix !== "json" || !selectedContent) return false
+    try {
+      const spec = JSON.parse(decodeBase64Utf8(selectedContent))
+      return Boolean(spec?.data && spec?.layout)
+    } catch {
+      return false
+    }
+  }, [suffix, selectedContent])
+  const setView = (next: "raw" | undefined) =>
+    navigate({ search: (prev) => ({ ...prev, view: next }) })
 
   return (
     <>
-      {filesPending || isRefetching ? (
+      {filesPending || isRefetching || refreshProject.isPending ? (
         <LoadingSpinner />
       ) : (
         <Flex height={"100%"} overflowX="hidden">
@@ -513,8 +565,65 @@ function Files() {
                   </Button>
                 </ButtonGroup>
               ) : null}
+              {hasRaw || isPlotly || (isMarkdown && selectedContent) ? (
+                <ButtonGroup size="xs" isAttached variant="outline" mb={2}>
+                  <Button
+                    onClick={() => setView(undefined)}
+                    isActive={view !== "raw"}
+                  >
+                    {isTabular ? "Table" : isPlotly ? "Figure" : "Rendered"}
+                  </Button>
+                  <Button
+                    onClick={() => setView("raw")}
+                    isActive={view === "raw"}
+                  >
+                    Raw
+                  </Button>
+                </ButtonGroup>
+              ) : null}
               {selectedPath !== undefined && selectedItemQuery.isPending ? (
                 <LoadingSpinner />
+              ) : showTable && selectedPath ? (
+                <Box height="calc(100vh - 200px)">
+                  {isHdf5 ? (
+                    <Hdf5Browser
+                      key={selectedPath}
+                      ownerName={accountName}
+                      projectName={projectName}
+                      path={selectedPath}
+                      gitRef={ref}
+                    />
+                  ) : (
+                    <DatasetTable
+                      key={selectedPath}
+                      ownerName={accountName}
+                      projectName={projectName}
+                      dataset={{ path: selectedPath }}
+                      gitRef={ref}
+                      state={{ q: tq, sort: tsort, page: tpage }}
+                      onStateChange={(patch) =>
+                        navigate({
+                          search: (prev) => ({
+                            ...prev,
+                            ...getTableSearchParams(patch),
+                          }),
+                          replace: true,
+                        })
+                      }
+                    />
+                  )}
+                </Box>
+              ) : isPlotly && view !== "raw" && selectedPath ? (
+                <Box height="calc(100vh - 200px)">
+                  <FigureView
+                    figure={{
+                      path: selectedPath,
+                      title: selectedItemQuery.data?.name ?? selectedPath,
+                      content: selectedContent,
+                    }}
+                    fillHeight
+                  />
+                </Box>
               ) : showExecuted ? (
                 notebooksQuery.isPending || !notebook ? (
                   <LoadingSpinner />
@@ -528,7 +637,13 @@ function Files() {
                 )
               ) : selectedItemQuery?.data?.content ||
                 selectedItemQuery?.data?.url ? (
-                <FileContent item={selectedItemQuery.data!} />
+                <FileContent
+                  item={selectedItemQuery.data!}
+                  accountName={accountName}
+                  projectName={projectName}
+                  gitRef={ref}
+                  raw={view === "raw"}
+                />
               ) : null}
             </Box>
             <Box
@@ -599,7 +714,13 @@ function Files() {
           ownerName={accountName}
           projectName={projectName}
           path={selectedItem.path}
-          kind={artifactKind ?? "file"}
+          kind={
+            artifactKind === "figure" ||
+            artifactKind === "publication" ||
+            artifactKind === "notebook"
+              ? artifactKind
+              : "file"
+          }
           initialRef={base_ref}
           initialRef2={compare_ref}
           onRefsChange={(r1, r2) =>
@@ -614,7 +735,7 @@ function Files() {
         />
       )}
 
-      {file_editor_open && editableFilePath && (
+      {file_editor_open && editableFilePath && canEdit && (
         <FileEditorModal
           isOpen={Boolean(file_editor_open)}
           onClose={closeFileEditor}
@@ -624,7 +745,7 @@ function Files() {
         />
       )}
 
-      {editor_open && latexTexPath && (
+      {editor_open && latexTexPath && canEdit && (
         <LatexEditor
           isOpen={Boolean(editor_open)}
           onClose={closeEditor}

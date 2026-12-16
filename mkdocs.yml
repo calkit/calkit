@@ -37,16 +37,18 @@ nav:
   - Home: index.md
   - Installation: installation.md
   - Quickstart: quickstart.md
-  - Sharing, collaboration, and backup (Calkit hub):
-      - hub/index.md
-      - Running your own: hub/self-hosting.md
-  - Collaboration: collaboration.md
-  - Project management: project-management.md
+  - Sharing and collaboration:
+      - Calkit hub: hub/index.md
+      - Running your own hub: hub/self-hosting.md
+      - Collaboration: collaboration.md
+      - Project management: project-management.md
+      - Kits: kits.md
+      - Releasing and archiving: releases.md
   - Use with AI tools: ai-tools.md
   - Questions, hypotheses, answers, and evidence: questions.md
   - Version control: version-control.md
   - The calkit.yaml file: calkit-yaml.md
-  - Requirements, configuration, and secrets: requirements.md
+  - Project requirements and setup: requirements.md
   - Environments: environments.md
   - The pipeline:
       - pipeline/index.md
@@ -61,13 +63,18 @@ nav:
   - References: references.md
   - Calculations: calculations.md
   - Apps: apps.md
-  - Releasing/archiving projects and artifacts: releases.md
-  - Local server (GUI interaction): local-server.md
-  - LaTeX documents: latex.md
-  - Overleaf integration: overleaf.md
-  - Browser extension:
-      - browser-ext/index.md
-      - Privacy policy: browser-ext/privacy.md
+  - Adding compute resources: compute.md
+  - Documents and presentations:
+      - documents/index.md
+      - LaTeX:
+          - latex.md
+          - overleaf.md
+          - Collaborating through Word: tutorials/latex-word.md
+      - quarto.md
+      - myst.md
+      - Office (Word and Excel): tutorials/office.md
+      - Google Workspace: google-workspace.md
+  - Browser extension: browser-ext/index.md
   - Subprojects: subprojects.md
   - Examples: examples.md
   - Tutorials:
@@ -78,21 +85,24 @@ nav:
       - tutorials/openfoam.md
       - tutorials/adding-latex-pub-docker.md
       - tutorials/latex-codespaces.md
-      - tutorials/latex-word.md
       - tutorials/notebook-pipeline.md
       - tutorials/procedures.md
       - tutorials/conda-envs.md
-      - tutorials/office.md
       - tutorials/matlab.md
       - tutorials/github-actions.md
       - tutorials/runnable-readme.md
       - tutorials/vscode-slurm-notebook.md
       - tutorials/ai-agents.md
       - tutorials/writing-first.md
+      - tutorials/peer-review.md
   - CLI reference: cli-reference.md
   - Help and support: help.md
   - Reproducibility: reproducibility.md
+  - Calkit vs. other tools: comparisons.md
+  - ROI calculator: roi/index.md
   - Governance: governance.md
+  - Testimonials: testimonials.md
+  - Privacy policy: privacy.md
   - Acknowledgements: acknowledgements.md
 # Internal design notes live in docs/dev; they're for contributors, not
 # users, so they're built out of the site rather than shown unlinked.

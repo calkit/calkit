@@ -315,6 +315,8 @@ const ImportOverleaf = ({
         onClose={onClose}
         size={{ base: "sm", md: "md" }}
         isCentered
+        // No fade, for the same reason as EditQuestion
+        motionPreset="none"
       >
         <ModalOverlay />
         <ModalContent
@@ -594,9 +596,7 @@ const ImportOverleaf = ({
                 </FormControl>
                 {/* Environment name */}
                 <FormControl mt={4} isInvalid={!!errors.environment}>
-                  <FormLabel htmlFor="environment">
-                    Docker environment name
-                  </FormLabel>
+                  <FormLabel htmlFor="environment">Environment name</FormLabel>
                   <Input
                     autoComplete="off"
                     id="environment"

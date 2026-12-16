@@ -58,7 +58,7 @@ import {
   type ReleaseSort,
   type SortKey,
 } from "./releaseSort"
-import TipBubble from "../Onboarding/TipBubble"
+import { safeHref } from "../../lib/strings"
 
 // Columns that read most naturally as descending on first click.
 const DESC_FIRST: Set<SortKey> = new Set(["date", "views", "comments"])
@@ -199,7 +199,7 @@ const ReleasesTable = ({
           ? "Released to GitHub"
           : "GitHub release already exists",
         description: (
-          <Link href={data.url} isExternal textDecoration="underline">
+          <Link href={safeHref(data.url)} isExternal textDecoration="underline">
             View the release on GitHub
           </Link>
         ),
@@ -276,17 +276,15 @@ const ReleasesTable = ({
         <Heading size="md">Releases</Heading>
         {userHasWriteAccess && (
           <>
-            <TipBubble tip="release" where="page">
-              <Button
-                variant="primary"
-                size="sm"
-                ml={4}
-                leftIcon={<Icon as={FaPlus} />}
-                onClick={openNewRelease}
-              >
-                New release
-              </Button>
-            </TipBubble>
+            <Button
+              variant="primary"
+              size="sm"
+              ml={4}
+              leftIcon={<Icon as={FaPlus} />}
+              onClick={openNewRelease}
+            >
+              New release
+            </Button>
             <Button
               size="sm"
               ml={2}
@@ -410,7 +408,7 @@ const ReleasesTable = ({
                         return (
                           <Tooltip label="View release on GitHub">
                             <Link
-                              href={githubUrl}
+                              href={safeHref(githubUrl)}
                               isExternal
                               color="green.500"
                               display="inline-flex"
@@ -498,6 +496,7 @@ const ReleasesTable = ({
         onClose={confirmDelete.onClose}
         isCentered
         size={{ base: "sm", md: "md" }}
+        motionPreset="none"
       >
         <ModalOverlay />
         <ModalContent>

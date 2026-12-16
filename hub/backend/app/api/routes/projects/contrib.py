@@ -523,7 +523,11 @@ def post_contrib_request_response(
     slug = re.sub(r"[^\w]+", "-", (name or email or "reviewer").split("@")[0])
     base = req.document_path or file.filename or "review.docx"
     path, wdir = stage_review(
-        project, repo, default_review_path(base, suffix=slug), data
+        session,
+        project,
+        repo,
+        default_review_path(base, suffix=slug),
+        data,
     )
     resp = ContribRequestResponse(
         request_id=req.id,

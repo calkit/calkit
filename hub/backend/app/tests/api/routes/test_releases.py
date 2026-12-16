@@ -347,7 +347,13 @@ def test_get_project_releases_includes_calkit_yaml(
                 "date": "2025-10-31",
                 "doi": "10.22002/640bx-nbn45",
                 "url": "https://doi.org/10.22002/640bx-nbn45",
-            }
+            },
+            # A link that isn't http(s) is dropped rather than rendered
+            "v0.2": {
+                "kind": "project",
+                "path": ".",
+                "url": "javascript:alert(1)",
+            },
         }
     }
     with (
@@ -367,8 +373,10 @@ def test_get_project_releases_includes_calkit_yaml(
         resp = client.get("/projects/test-owner/test-project/releases")
     assert resp.status_code == 200
     data = resp.json()
-    assert len(data) == 1
-    item = data[0]
+    assert len(data) == 2
+    item = next(d for d in data if d["name"] == "v0.1")
+    assert item["url"] == "https://doi.org/10.22002/640bx-nbn45"
+    assert next(d for d in data if d["name"] == "v0.2")["url"] is None
     assert item["source"] == "calkit"
     assert item["name"] == "v0.1"
     # A missing ``public`` key means the release is public.
@@ -471,7 +479,9 @@ def test_hash_share_token_is_sha256_and_not_identity() -> None:
 
 
 def _share_email_fixtures():
-    project = SimpleNamespace(owner_account_name="test-owner", name="proj")
+    project = SimpleNamespace(
+        owner_account_name="test-owner", address="proj", name="proj"
+    )
     release = SimpleNamespace(name="v1.0")
     token = SimpleNamespace(
         email="reviewer@example.com", permission="comment", note=None
@@ -553,7 +563,11 @@ def test_post_project_release_blocks_non_reproducible(
 ) -> None:
     """A stale artifact is rejected with 409 unless acknowledged."""
     fake_project = SimpleNamespace(
-        id=uuid.uuid4(), owner_account_name="test-owner", name="test-project"
+        path=None,
+        id=uuid.uuid4(),
+        owner_account_name="test-owner",
+        address="test-project",
+        name="test-project",
     )
 
     class _FakeTree:

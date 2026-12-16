@@ -10,7 +10,7 @@ import re
 import shlex
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from pydantic import (
     AfterValidator,
@@ -24,16 +24,114 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic.json_schema import SkipJsonSchema
 from typing_extensions import Annotated
 
+import calkit.google
 import calkit.latex
-from calkit.models.io import InputsFromStageOutputs, PathInput, PathOutput
+from calkit.models.base import Model
+from calkit.models.io import (
+    EnvVarInput,
+    GoogleSlideOutput,
+    InputsFromStageOutputs,
+    PathInput,
+    PathOutput,
+    ScheduleInput,
+    SlideOutput,
+)
 from calkit.models.iteration import (
+    DateRangeIteration,
     ExpandedParametersType,
     ParameterIteration,
     ParametersType,
     RangeIteration,
+    TableRow,
+    format_dates,
+    get_date_range_state_dir,
 )
+from calkit.models.requirements import RequirementType
+
+# Name for the environment of a Python script stage that names none, i.e.,
+# the one its script declares in inline metadata
+INLINE_ENVIRONMENT_NAME = "_inline"
+
+# What a stage's 'inputs' can list
+StageInput = (
+    str | EnvVarInput | ScheduleInput | PathInput | InputsFromStageOutputs
+)
+
+
+def is_flag_and_value(arg: str) -> bool:
+    """Whether a stage arg is a flag and its value in one item, e.g.,
+    '--theta {theta}'.
+
+    The shell splits these into separate arguments, as it always has, and
+    existing projects rely on that, so they are left unquoted.
+    """
+    return (
+        arg.startswith("-")
+        and any(c.isspace() for c in arg)
+        and '"' not in arg
+        and "'" not in arg
+    )
+
+
+def quote_arg(arg: str) -> str:
+    """A stage arg as one word of the shell command that runs it.
+
+    Double quotes, since cmd.exe on Windows doesn't treat single quotes as
+    quoting. An arg with no whitespace, with quotes of its own, or that is
+    a flag and its value is left as it is, so commands compiled before
+    stay the same.
+    """
+    if (
+        not any(c.isspace() for c in arg)
+        or '"' in arg
+        or "'" in arg
+        or is_flag_and_value(arg)
+    ):
+        return arg
+    # Doubled, so a trailing backslash doesn't escape the closing quote
+    body = arg.rstrip("\\")
+    return '"' + body + "\\" * 2 * (len(arg) - len(body)) + '"'
+
+
+def quote_literal_arg(arg: str) -> str:
+    """An arg as one word that sh and cmd.exe, which DVC runs stage commands
+    with on Windows, both pass through unchanged, so the command is the same
+    on every platform.
+
+    Double quotes protect everything else in both, so an arg with a
+    character one of them still acts on there is refused rather than
+    passed changed.
+    """
+    if arg and re.fullmatch(r"[\w@%+=:,./-]+", arg):
+        return arg
+    for char in ['"', "$", "`", "\n"]:
+        if char in arg:
+            raise ValueError(
+                f"{arg!r} can't be passed to a shell unchanged on every "
+                f"platform, since it contains {char!r}"
+            )
+    # Trailing backslashes are doubled, which both read back as one each
+    body = arg.rstrip("\\")
+    if "\\\\" in body:
+        raise ValueError(
+            f"{arg!r} can't be passed to a shell unchanged on every "
+            "platform, since it contains consecutive backslashes"
+        )
+    return '"' + body + "\\" * 2 * (len(arg) - len(body)) + '"'
+
+
+def quote_path_arg(path: str) -> str:
+    """A path as one word, the same on every platform where it can be, as
+    for :func:`quote_literal_arg`, otherwise quoted for sh alone, e.g., one
+    with a '$' in it, which cmd.exe can't be given unchanged.
+    """
+    try:
+        return quote_literal_arg(path)
+    except ValueError:
+        return shlex.quote(path)
 
 
 def check_path_relative_and_child_of_cwd(s: str) -> str:
@@ -71,6 +169,14 @@ RelativeChildPathString = Annotated[
 ]
 
 
+def compile_output_template(path: str) -> re.Pattern[str]:
+    """Compile an iterated stage's output template, e.g., ``plot-{n}.png``,
+    into a pattern matching what each iteration writes."""
+    return re.compile(
+        re.sub(r"(?:\\\$)?\\\{.*?\\\}", ".+", re.escape(path)) + r"\Z"
+    )
+
+
 def _non_glob_prefix(path: str) -> str:
     """Return the longest leading portion of a path containing no glob
     characters, so a pattern can be reduced to something usable as a DVC
@@ -86,11 +192,33 @@ def _non_glob_prefix(path: str) -> str:
     return "/".join(kept)
 
 
-class StageIteration(BaseModel):
+def _remove_period_file(period_dir: str, stop: str) -> None:
+    """Remove a date-range period's ``period.json``, if it has one, and the
+    directories it leaves empty, up to ``stop``.
+    """
+    fpath = os.path.join(period_dir, "period.json")
+    if not os.path.isfile(fpath):
+        return
+    os.remove(fpath)
+    dpath = period_dir
+    while os.path.normpath(dpath) != os.path.normpath(stop) and not (
+        os.listdir(dpath)
+    ):
+        os.rmdir(dpath)
+        dpath = os.path.dirname(dpath)
+
+
+class StageIteration(Model):
     """A model for the ``iterate_over`` key in a stage definition.
 
     If ``arg_name`` is a list, ``values`` also must be a list of lists with
-    each sublist the length of ``arg_name``.
+    each sublist the length of ``arg_name``, or, when it names two, date
+    ranges, whose periods' windows give its start and end.
+
+    Values can also be rows of a table, e.g., a site's name and location,
+    each with the same keys. A stage refers to a row's first value as,
+    e.g., ``{site}``, which also names its items, and to the others by
+    key, e.g., ``{site.lat}``.
     """
 
     arg_name: str | list[str] = Field(
@@ -102,9 +230,26 @@ class StageIteration(BaseModel):
         | float
         | str
         | RangeIteration
+        | DateRangeIteration
         | ParameterIteration
         | list[int | float | str]
+        | TableRow
     ] = Field(description="Values over which to iterate.")
+    exclude: list[int | float | str | dict[str, int | float | str]] | None = (
+        Field(
+            default=None,
+            description="Items to leave out, each as the values an item "
+            "has, by arg name, from this iteration or another of the "
+            "stage's, e.g., {site: A, start: 2025-03-15}, or for a single "
+            "'arg_name', just its value. An item with all of an exclusion's "
+            "values is left out.",
+        )
+    )
+
+    @field_validator("values", "exclude", mode="before")
+    @classmethod
+    def _format_dates(cls, value: Any) -> Any:
+        return format_dates(value)
 
     @field_validator("values")
     @classmethod
@@ -116,11 +261,24 @@ class StageIteration(BaseModel):
         if isinstance(arg_name, list):
             expected_length = len(arg_name)
             for i, value in enumerate(v):
+                # A date range's windows have a start and an end
+                if isinstance(value, DateRangeIteration):
+                    if expected_length != 2:
+                        raise ValueError(
+                            "A date range needs two arg names, for its "
+                            "windows' start and end"
+                        )
+                    if value.state_storage is not None:
+                        raise ValueError(
+                            "A date range keeping state needs a single "
+                            "arg_name, for its periods"
+                        )
+                    continue
                 # TODO: Support RangeIteration and ParameterIteration
                 if isinstance(value, (RangeIteration, ParameterIteration)):
                     raise ValueError(
-                        "RangeIteration and ParameterIteration are not "
-                        "allowed when arg_name is a list"
+                        "Ranges and parameters are not allowed when "
+                        "arg_name is a list"
                     )
                 # Check if the value is a list and has the correct length
                 if not isinstance(value, list):
@@ -137,14 +295,159 @@ class StageIteration(BaseModel):
                     )
         return v
 
+    @model_validator(mode="after")
+    def _one_state_storage(self) -> StageIteration:
+        # Every item depends on its period's directory, so all must have one
+        storage = {
+            v.state_storage if isinstance(v, DateRangeIteration) else None
+            for v in self.values
+        }
+        if len(storage) > 1:
+            raise ValueError(
+                f"Values of '{self.arg_name}' must all be date ranges with "
+                "the same state_storage, or none may have one"
+            )
+        # Each period is an item, so no two ranges can share one's name.
+        # With two arg names, items are windows, named by their bounds
+        # instead.
+        ranges = [
+            v
+            for v in self.values
+            if isinstance(v, DateRangeIteration)
+            and not v.used_arg_names
+            and not isinstance(self.arg_name, list)
+        ]
+        for n, date_range in enumerate(ranges):
+            for other in ranges[n + 1 :]:
+                if date_range.shares_period_names(other):
+                    raise ValueError(
+                        f"Date ranges of '{self.arg_name}' overlap, so "
+                        "they'd share periods"
+                    )
+        if not isinstance(self.arg_name, list):
+            return self
+        for value in self.exclude or []:
+            if not isinstance(value, dict):
+                raise ValueError(
+                    f"Exclusions from '{self.arg_name}' must be mappings of "
+                    "arg names to values, since it names more than one"
+                )
+        return self
+
+    @property
+    def used_arg_names(self) -> set[str]:
+        """The names of other args whose values its date ranges' bounds
+        use.
+        """
+        return {
+            name
+            for v in self.values
+            if isinstance(v, DateRangeIteration)
+            for name in v.used_arg_names
+        }
+
+    @property
+    def exclusions(self) -> list[dict[str, int | float | str]]:
+        """Each item to leave out, as the values it has, by arg name."""
+        return [
+            value if isinstance(value, dict) else {str(self.arg_name): value}
+            for value in self.exclude or []
+        ]
+
+    @property
+    def state_storage(self) -> str | None:
+        """Where the state of each date-range period is kept, if anywhere."""
+        first = self.values[0] if self.values else None
+        if isinstance(first, DateRangeIteration):
+            return first.state_storage
+        return None
+
+    def write_date_range_state(
+        self, stage_name: str, wdir: str | None = None
+    ) -> str | None:
+        """Write each period's ``period.json``, if it changed, and remove
+        those of periods no longer iterated over, returning the directory
+        the periods are in.
+
+        Only ``period.json`` is removed, since whatever else is in a
+        period's directory was written there by something else. A closed
+        period's window can't change while the range doesn't, so one
+        already checked on this machine isn't read again.
+        """
+        import datetime
+
+        from calkit.core import ensure_local_dir, write_if_changed
+
+        if self.state_storage is None:
+            return None
+        local_dir = ensure_local_dir(wdir=wdir)
+        state_dir = get_date_range_state_dir(stage_name, self.state_storage)
+        root = os.path.join(wdir or ".", state_dir)
+        ranges = [v for v in self.values if isinstance(v, DateRangeIteration)]
+        periods = {p["period"]: p for v in ranges for p in v.periods}
+        # Closed periods ending by 'closed_before' were checked for ranges
+        # written as 'ranges'
+        check_fpath = os.path.join(
+            local_dir, "date-range-checks", f"{stage_name}.json"
+        )
+        key = [v.model_dump(mode="json") for v in ranges]
+        try:
+            with open(check_fpath) as f:
+                check = json.load(f)
+        except (OSError, ValueError):
+            check = {}
+        checked_before = (
+            check.get("closed_before", "")
+            if check.get("ranges") == key
+            else ""
+        )
+        closed_before = ""
+        one_day = datetime.timedelta(days=1)
+        for name, period in periods.items():
+            fpath = os.path.join(root, name, "period.json")
+            last_day = datetime.date.fromisoformat(period["end"]) - one_day
+            closed = period["through"] == last_day.isoformat()
+            if closed:
+                closed_before = max(closed_before, period["end"])
+            if (
+                closed
+                and period["end"] <= checked_before
+                and os.path.isfile(fpath)
+            ):
+                continue
+            write_if_changed(fpath, json.dumps(period, indent=2) + "\n")
+        write_if_changed(
+            check_fpath,
+            json.dumps({"ranges": key, "closed_before": closed_before}) + "\n",
+        )
+        for name in os.listdir(root) if os.path.isdir(root) else []:
+            if name not in periods:
+                _remove_period_file(os.path.join(root, name), stop=root)
+        return state_dir
+
     def expand_values(
-        self, params: ParametersType | ExpandedParametersType
+        self,
+        params: ParametersType | ExpandedParametersType,
+        item: dict | None = None,
     ) -> list[int | float | str | dict[str, int | float | str]]:
-        vals = []
+        """The values, with ranges and parameters expanded, as mappings by
+        arg name if there's more than one, and with ``item``, the values of
+        an item's other args, filled into date ranges' bounds.
+        """
+        vals: list[int | float | str | dict[str, int | float | str]] = []
         if isinstance(self.arg_name, list):
             # Expand into a list of dictionaries, in which case the DVC arg
             # name must be auto-generated
             for vals_list in self.values:
+                if isinstance(vals_list, DateRangeIteration):
+                    date_range = (
+                        vals_list.fill(item) if item is not None else vals_list
+                    )
+                    vals += [
+                        dict(zip(self.arg_name, [p["start"], p["end"]]))
+                        for p in date_range.periods
+                    ]
+                    continue
                 if not isinstance(vals_list, list):
                     raise ValueError(
                         "Expected a list for vals_list, got "
@@ -154,22 +457,38 @@ class StageIteration(BaseModel):
                 for n, name in enumerate(self.arg_name):
                     v[name] = vals_list[n]
                 vals.append(v)
-        else:
-            # arg_name is a string
-            for vals_i in self.values:
-                if isinstance(vals_i, ParameterIteration):
-                    vals += vals_i.values_from_params(params)
-                elif isinstance(vals_i, RangeIteration):
-                    vals += vals_i.values
-                else:
-                    vals.append(vals_i)
+            return vals
+        # arg_name is a string
+        for vals_i in self.values:
+            if isinstance(vals_i, ParameterIteration):
+                vals += vals_i.values_from_params(params)
+            elif isinstance(vals_i, DateRangeIteration):
+                date_range = vals_i.fill(item) if item is not None else vals_i
+                vals += date_range.values
+            elif isinstance(vals_i, RangeIteration):
+                vals += vals_i.values
+            else:
+                vals.append(vals_i)  # type: ignore[arg-type]
+        # Rows are named by their first value, and filled in by key
+        rows = [v for v in vals if isinstance(v, dict)]
+        if rows and (
+            len(rows) < len(vals)
+            or any(
+                list(row)[:1] != list(rows[0])[:1] or set(row) != set(rows[0])
+                for row in rows
+            )
+        ):
+            raise ValueError(
+                f"Values of '{self.arg_name}' must all be rows with the same "
+                "keys, starting with the same one, or none can be"
+            )
         return vals
 
 
 EnvDefaultsMode = Literal["ignore", "replace", "merge"]
 
 
-class StageSchedulerOptions(BaseModel):
+class StageSchedulerOptions(Model):
     """Parameters for running a stage on a job scheduler (SLURM or PBS).
 
     The environment-level ``default_options`` are applied by ``calkit
@@ -228,7 +547,32 @@ def _allow_null(schema: dict[str, Any]) -> None:
     schema["anyOf"] = [inner, {"type": "null"}]
 
 
-class Stage(BaseModel):
+def _allow_null_without_default(schema: dict[str, Any]) -> None:
+    """Let a field's published schema accept null, without showing its
+    default, which is an internal name.
+    """
+    _allow_null(schema)
+    schema.pop("default", None)
+
+
+def _unique_paths(paths: list[str]) -> list[str]:
+    """Drop repeated paths, keeping the order they were first added in.
+
+    A stage can name the same path more than once: a document's target is
+    often also one of its inputs, and one source can be copied to several
+    destinations. DVC warns about a duplicate dep on every run, so the
+    generated stage lists each path once.
+    """
+    seen: set[str] = set()
+    unique: list[str] = []
+    for path in paths:
+        if path not in seen:
+            seen.add(path)
+            unique.append(path)
+    return unique
+
+
+class Stage(Model):
     """A stage in the pipeline."""
 
     name: str | None = Field(
@@ -239,6 +583,7 @@ class Stage(BaseModel):
         "python-script",
         "latex",
         "quarto",
+        "myst",
         "matlab-script",
         "matlab-command",
         "command",
@@ -250,10 +595,22 @@ class Stage(BaseModel):
         "julia-script",
         "julia-command",
         "word-to-pdf",
+        "manual-step",
+        "inkscape-export",
+        "gimp-export",
+        "pptx-export",
+        "mermaid-export",
+        "google-slides-export",
+        "google-drawings-export",
+        "google-docs-export",
+        "google-sheets-export",
         "map-paths",
         "marimo-html-wasm",
         "markdown",
+        "markdown-pdf",
         "procedure",
+        "questions-to-latex",
+        "references-check",
     ] = Field(description="What kind of stage this is.")
     environment: str = Field(
         description="Name of the environment in which to run this stage."
@@ -270,11 +627,13 @@ class Stage(BaseModel):
         "to this.",
     )
     # TODO: Support other input types
-    inputs: list[str | PathInput | InputsFromStageOutputs] = Field(
+    inputs: list[StageInput] = Field(
         default=[],
         description="Paths this stage depends on, which trigger a rerun when "
         "they change. Normally plain path strings; an object carrying a "
-        "'path' is also accepted.",
+        "'path' is also accepted, an 'env-var' entry makes the stage "
+        "depend on an environment variable's value, and a 'schedule' entry "
+        "makes it run once per period, e.g., once a day.",
         json_schema_extra=_allow_null,
     )
     # TODO: Support database outputs
@@ -298,7 +657,7 @@ class Stage(BaseModel):
     frozen: bool = Field(
         default=False,
         description="Never rerun this stage, treating its outputs as "
-        "up-to-date.",
+        "up-to-date, unless it's named outright with 'calkit run --force'.",
     )
     scheduler: StageSchedulerOptions | None = Field(
         default=None,
@@ -322,6 +681,12 @@ class Stage(BaseModel):
         "environment's first, then the stage's; 'ignore' never runs the "
         "environment's.",
     )
+    requirements: list[RequirementType] = Field(
+        default=[],
+        description="What must be true where this stage runs, in addition "
+        "to its environments' requirements. On a machine where they aren't "
+        "met, the stage is skipped and keeps its outputs.",
+    )
     # Do not allow extra keys
     model_config = ConfigDict(extra="forbid")
     # Resolved at pipeline-compilation time by set_stage_scheduler_options;
@@ -340,8 +705,23 @@ class Stage(BaseModel):
     # 'default_setup' already merged in per 'env_default_setup'. Resolved
     # when the pipeline is compiled, so the command in dvc.yaml says
     # everything that runs and DVC reruns the stage when any of it changes.
+    # For a machine switch, only the stage's own, since the pick's defaults
+    # are merged where it runs.
     _system_env_setup: list[str] = PrivateAttr(default_factory=list)
-
+    # Whether its system env leaves 'calkit xenv' nothing to do, with no
+    # machine to reach, setup to run, or lock to check, so a command that
+    # takes the env itself needn't be wrapped in it
+    _system_env_passive: bool = PrivateAttr(default=False)
+    # Env vars whose values this stage depends on, from its own inputs and
+    # its environments', resolved when the pipeline is compiled
+    _env_var_names: list[str] = PrivateAttr(default_factory=list)
+    # The runtime environment each item of an iterated stage uses, when its
+    # environment depends on their values, resolved when the pipeline is
+    # compiled
+    _item_environments: list[str] = PrivateAttr(default_factory=list)
+    # The parts of files the stage reads, which it depends on rather than the
+    # whole files, set when the pipeline is compiled; see calkit.file_parts
+    _file_parts: list[str] = PrivateAttr(default_factory=list)
     # Declared so the published schema accepts what the validator below
     # already migrates; without it an editor flags a ``slurm:`` stage that
     # runs fine.
@@ -351,6 +731,52 @@ class Stage(BaseModel):
         description="Deprecated name for 'scheduler'; set 'scheduler' "
         "instead.",
     )
+
+    @field_validator("iterate_over")
+    @classmethod
+    def _one_date_range_state(
+        cls, value: list[StageIteration] | None
+    ) -> list[StageIteration] | None:
+        # The periods of two would share the stage's state directory
+        if len([it for it in value or [] if it.state_storage]) > 1:
+            raise ValueError(
+                "Only one iteration of a stage can have a state_storage"
+            )
+        return value
+
+    @field_validator("iterate_over")
+    @classmethod
+    def _known_arg_names(
+        cls, value: list[StageIteration] | None
+    ) -> list[StageIteration] | None:
+        arg_names = set()
+        for it in value or []:
+            names = (
+                it.arg_name if isinstance(it.arg_name, list) else [it.arg_name]
+            )
+            arg_names |= set(names)
+        for it in value or []:
+            for exclusion in it.exclusions:
+                unknown = set(exclusion) - arg_names
+                if unknown:
+                    raise ValueError(
+                        f"Exclusion {exclusion} names {sorted(unknown)}, "
+                        "which the stage doesn't iterate over"
+                    )
+        # A date range can use the values of iterations before its own
+        earlier: set[str] = set()
+        for it in value or []:
+            unknown = it.used_arg_names - earlier
+            if unknown:
+                raise ValueError(
+                    f"Date ranges of '{it.arg_name}' use {sorted(unknown)}, "
+                    "which no iteration before them names"
+                )
+            names = (
+                it.arg_name if isinstance(it.arg_name, list) else [it.arg_name]
+            )
+            earlier |= set(names)
+        return value
 
     @model_validator(mode="before")
     @classmethod
@@ -445,8 +871,37 @@ class Stage(BaseModel):
         return self.environment
 
     @property
+    def environment_names(self) -> list[str]:
+        """The environments this stage uses, inner first, with its items'."""
+        names = [self.inner_environment, self.outer_environment]
+        names += self._item_environments
+        return [n for n in dict.fromkeys(names) if "{" not in n]
+
+    @property
     def dvc_cmd(self) -> str:
         raise NotImplementedError
+
+    def path_from_wdir(self, path: str) -> str:
+        """A project-relative path as seen from the stage's ``wdir``.
+
+        DVC resolves a stage's command and deps from its ``wdir``, but the
+        files Calkit generates for it live under the project root.
+        """
+        if self.wdir is None:
+            return path
+        return posixpath.relpath(path, posixpath.normpath(self.wdir))
+
+    @property
+    def file_stem(self) -> str:
+        """The stage's name as a file name, unique among stages."""
+        import hashlib
+
+        name = self.name or ""
+        safe = re.sub(r"[^A-Za-z0-9_.-]", "_", name)
+        if safe != name:
+            # So, e.g., 'a b' and 'a_b' don't share a file
+            safe += "-" + hashlib.md5(name.encode()).hexdigest()[:8]
+        return safe
 
     @property
     def setup_file_path(self) -> str | None:
@@ -467,10 +922,9 @@ class Stage(BaseModel):
         """
         if not self._system_env_setup:
             return None
-        # Stage names can carry characters a path shouldn't, e.g. the '@'
-        # DVC gives an iterated stage
-        safe = re.sub(r"[^A-Za-z0-9_.-]", "_", self.name)
-        return posixpath.join(".calkit", "stage-setup", f"{safe}.json")
+        return posixpath.join(
+            ".calkit", "stage-setup", f"{self.file_stem}.json"
+        )
 
     def write_setup_file(self, wdir: str | None = None) -> str | None:
         """Write the resolved setup commands, returning the path."""
@@ -479,30 +933,137 @@ class Stage(BaseModel):
         rel_path = self.setup_file_path
         if rel_path is None:
             return None
+        from calkit.core import write_if_changed
+
         fpath = os.path.join(wdir, rel_path) if wdir else rel_path
-        os.makedirs(os.path.dirname(fpath), exist_ok=True)
-        content = json.dumps(self._system_env_setup, indent=2) + "\n"
-        if os.path.isfile(fpath):
+        # Byte-identical on every platform, since it's a DVC dep, so the
+        # stage would otherwise rerun purely from switching machine
+        write_if_changed(
+            fpath, json.dumps(self._system_env_setup, indent=2) + "\n"
+        )
+        return rel_path
+
+    def get_file_parts(
+        self, ck_info: dict, project_dir: str | None = None
+    ) -> list[str]:
+        """The parts of files the stage reads, as their paths, which it
+        depends on rather than the whole files, so it goes out of date when
+        what it reads changes and not when, e.g., the project's description
+        does. None for most kinds."""
+        return []
+
+    @property
+    def env_var_file_path(self) -> str | None:
+        """Where hashes of the env vars this stage depends on are written.
+
+        Rewritten by every compile from this machine's values, and not
+        committed, like the setup file: ``dvc.lock`` records its checksum.
+        """
+        if not self._env_var_names:
+            return None
+        return posixpath.join(".calkit", "env-vars", f"{self.file_stem}.json")
+
+    def write_env_var_file(
+        self,
+        values: dict[str, str | None],
+        wdir: str | None = None,
+        keep_unset: bool = False,
+    ) -> str | None:
+        """Write hashes of the env vars this stage depends on.
+
+        With ``keep_unset``, one with no value here keeps the hash already
+        recorded.
+        """
+        import hashlib
+        import json
+
+        rel_path = self.env_var_file_path
+        if rel_path is None:
+            return None
+        fpath = os.path.join(wdir, rel_path) if wdir else rel_path
+        try:
             with open(fpath) as f:
-                if f.read() == content:
-                    return rel_path
-        # newline="\n" so the file is byte-identical on every platform:
-        # text mode writes CRLF on Windows, and this is a DVC dep, so the
-        # stage would rerun purely from switching machine
+                existing = f.read()
+            recorded = json.loads(existing)
+        except (OSError, ValueError):
+            existing, recorded = None, {}
+        hashes = {
+            name: (
+                (recorded.get(name) if keep_unset else None)
+                if values.get(name) is None
+                else hashlib.sha256(str(values[name]).encode()).hexdigest()
+            )
+            for name in self._env_var_names
+        }
+        os.makedirs(os.path.dirname(fpath), exist_ok=True)
+        content = json.dumps(hashes, indent=2, sort_keys=True) + "\n"
+        if existing == content:
+            return rel_path
         with open(fpath, "w", newline="\n") as f:
             f.write(content)
         return rel_path
+
+    @property
+    def input_paths(self) -> list[str]:
+        """The paths among this stage's inputs, i.e., not what's generated
+        for it, e.g., its schedule's period file.
+        """
+        paths = []
+        for i in self.inputs:
+            if isinstance(
+                i, (InputsFromStageOutputs, EnvVarInput, ScheduleInput)
+            ):
+                continue
+            path = i if isinstance(i, str) else i.path
+            if path not in paths:
+                paths.append(path)
+        return paths
+
+    def preprocess(
+        self,
+        project_dir: str | None,
+        is_output: Callable[[str], bool],
+        write_files: bool = False,
+        is_exact_output: Callable[[str], bool] | None = None,
+    ) -> None:
+        """Work out what the stage depends on from the project before it's
+        compiled, for a kind of stage whose sources name some of it.
+
+        ``project_dir`` is where the project is, and ``is_output`` says
+        whether a stage makes a project path, including by matching an
+        iterated stage's output pattern, while ``is_exact_output`` says
+        whether a stage declares it as is. With ``write_files``, the stage also
+        writes files it reads that aren't kept in the project, since it's
+        about to run or have its status checked. That happens on every
+        call, so only fast work belongs here.
+        """
 
     @property
     def dvc_deps(self) -> list[str]:
         deps = []
         setup_file = self.setup_file_path
         if setup_file is not None:
-            deps.append(setup_file)
+            deps.append(self.path_from_wdir(setup_file))
+        env_var_file = self.env_var_file_path
+        if env_var_file is not None:
+            deps.append(self.path_from_wdir(env_var_file))
+        for part in self._file_parts:
+            deps.append(self.path_from_wdir(part))
         for i in self.inputs:
-            if isinstance(i, InputsFromStageOutputs):
-                continue
-            path = i if isinstance(i, str) else i.path
+            if isinstance(i, ScheduleInput):
+                period_file = self.path_from_wdir(i.period_file_path)
+                if period_file not in deps:
+                    deps.append(period_file)
+        # Each item's period directory, filled in when the matrix is formatted
+        for it in self.iterate_over or []:
+            if it.state_storage is not None and isinstance(it.arg_name, str):
+                state_dir = get_date_range_state_dir(
+                    str(self.name), it.state_storage
+                )
+                deps.append(
+                    self.path_from_wdir(f"{state_dir}/{{{it.arg_name}}}")
+                )
+        for path in self.input_paths:
             if path not in deps:
                 deps.append(path)
         return deps
@@ -548,11 +1109,7 @@ class Stage(BaseModel):
             if self.inner_environment == self.outer_environment:
                 # Plain scheduler env: no inner runtime to dispatch into.
                 return sched_cmd + " --command --"
-            return (
-                sched_cmd
-                + " --command -- "
-                + f"calkit xenv -n {self.inner_environment} --no-check --"
-            )
+            return sched_cmd + " --command -- " + self.inner_cmd
         if self._system_env is not None:
             # Dispatch to the machine, telling it what this stage reads and
             # writes so the transfer follows the pipeline instead of a
@@ -568,16 +1125,34 @@ class Stage(BaseModel):
             # file is a dep, so editing either list still reruns the stage.
             setup_file = self.setup_file_path
             if setup_file is not None:
-                cmd += f" --setup-file {setup_file}"
+                cmd += f" --setup-file {self.path_from_wdir(setup_file)}"
             if self.inner_environment == self.outer_environment:
                 return cmd + " --"
             # The inner xenv runs in the workspace rather than here
-            return (
-                cmd
-                + " -- "
-                + f"calkit xenv -n {self.inner_environment} --no-check --"
-            )
+            return cmd + " -- " + self.inner_cmd
+        return self.inner_cmd
+
+    @property
+    def inner_cmd(self) -> str:
+        """Return the command that runs this stage's command in its inner
+        environment, which ``xenv_cmd`` ends with.
+        """
         return f"calkit xenv -n {self.inner_environment} --no-check --"
+
+    @property
+    def runs_in_shell(self) -> bool:
+        """Whether the command reaches a shell with no runtime in between.
+
+        True for ``_system``, for a system or scheduler environment used on
+        its own, i.e., wrapping no inner environment, since then the stage's
+        command runs as it is on that machine. Stages whose command is code
+        for an interpreter, e.g., MATLAB, have to start it themselves then.
+        """
+        if self.environment == "_system":
+            return True
+        if self._system_env is not None or self.scheduler is not None:
+            return self.inner_environment == self.outer_environment
+        return False
 
     @property
     def dvc_out_paths(self) -> list[str]:
@@ -639,8 +1214,12 @@ class Stage(BaseModel):
         if opts.options is not None:
             for opt in opts.options:
                 cmd += f" --option {opt}"
-        for setup_cmd in self.setup or []:
-            cmd += f" --setup {shlex.quote(setup_cmd)}"
+        setup_file = self.setup_file_path
+        if setup_file is not None:
+            cmd += f" --setup-file {self.path_from_wdir(setup_file)}"
+        else:
+            for setup_cmd in self.setup or []:
+                cmd += f" --setup {shlex.quote(setup_cmd)}"
         return cmd
 
     @property
@@ -679,6 +1258,13 @@ class Stage(BaseModel):
             delete_before_run=False,
         )
 
+    def get_app_versions(self) -> dict[str, str | None]:
+        """The versions of apps it runs that it doesn't declare as
+        requirements, by name, e.g., the one exporting a figure, to record
+        with a run, or None for one that can't be read.
+        """
+        return {}
+
     def to_dvc(self) -> dict:
         """Convert to a DVC stage.
 
@@ -687,12 +1273,12 @@ class Stage(BaseModel):
         """
         cmd = self.dvc_cmd
         deps = self.dvc_deps
-        for i in self.inputs:
-            if isinstance(i, InputsFromStageOutputs):
-                continue
-            path = i if isinstance(i, str) else i.path
+        for path in self.input_paths:
             if path not in deps:
                 deps.append(path)
+        # Each path appears once: a stage that names the same one twice, e.g.
+        # a target that is also an input, otherwise reaches DVC as a duplicate
+        deps = _unique_paths(deps)
         outs = self.dvc_outs
         log_out = self.scheduler_log_output
         if log_out is not None:
@@ -732,7 +1318,9 @@ class Stage(BaseModel):
         return stage
 
     def extra_dvc_stages(
-        self, resolve_ref: Callable[[str], str] | None = None
+        self,
+        revision_key: Callable[[str], str] | None = None,
+        extra_inputs: list[str] | None = None,
     ) -> dict[str, dict]:
         """Additional DVC stages this one compiles into, keyed by name.
 
@@ -740,8 +1328,11 @@ class Stage(BaseModel):
         the work has genuinely different inputs, so that a change to one
         part doesn't force the rest to run again.
 
-        ``resolve_ref`` turns a Git revision into a commit, for stages
-        whose inputs are revisions rather than files.
+        ``revision_key`` names a Git revision by the content of what the
+        stage reads, for stages whose inputs are revisions rather than
+        files. ``extra_inputs`` are paths the stage reads that are only
+        known once the whole pipeline is compiled, e.g., other stages'
+        outputs.
         """
         return {}
 
@@ -752,23 +1343,84 @@ class PythonScriptStage(Stage):
         description="Path to the Python script to run."
     )
     args: list[str] = Field(
-        default=[], description="Arguments passed to the script."
+        default=[],
+        description="Arguments passed to the script, each item one argument.",
     )
+    environment: str = Field(
+        default=INLINE_ENVIRONMENT_NAME,
+        description=(
+            "Name of the environment in which to run this stage. Omit it to "
+            "run the script with uv in the environment its '# /// script' "
+            "block declares (PEP 723), locked in a '.lock' file beside it."
+        ),
+        json_schema_extra=_allow_null_without_default,
+    )
+
+    # The .python-version uv reads for a script's own environment, as seen
+    # from the stage's wdir, found when it's preprocessed
+    _python_version_path: str | None = PrivateAttr(default=None)
+
+    @field_validator("environment", mode="before")
+    @classmethod
+    def default_null_environment(cls, value: Any) -> Any:
+        return INLINE_ENVIRONMENT_NAME if value is None else value
+
+    @property
+    def uses_inline_environment(self) -> bool:
+        return self.environment == INLINE_ENVIRONMENT_NAME
 
     @property
     def dvc_cmd(self) -> str:
-        cmd = f"{self.xenv_cmd} python {self.script_path}"
+        if self.uses_inline_environment:
+            cmd = f"uv run --locked --script {self.script_path}"
+        else:
+            cmd = f"{self.xenv_cmd} python {self.script_path}"
         for arg in self.args:
-            cmd += f" {arg}"
+            cmd += f" {quote_arg(arg)}"
         return cmd.strip()
 
     @property
     def dvc_deps(self) -> list[str]:
-        return [self.script_path] + super().dvc_deps
+        deps = [self.script_path]
+        if self.uses_inline_environment:
+            from calkit.environments.inline import get_lock_path
+
+            deps.append(get_lock_path(self.script_path))
+            if self._python_version_path is not None:
+                deps.append(self.path_from_wdir(self._python_version_path))
+        return deps + super().dvc_deps
+
+    def preprocess(
+        self,
+        project_dir: str | None,
+        is_output: Callable[[str], bool],
+        write_files: bool = False,
+        is_exact_output: Callable[[str], bool] | None = None,
+    ) -> None:
+        """Find the ``.python-version`` uv picks the interpreter for a
+        script's own environment with, checking another stage doesn't make
+        the script, since then there'd be no lock for it until that ran.
+        """
+        from calkit.environments.inline import get_python_version_path
+
+        if not self.uses_inline_environment:
+            return
+        script_path = posixpath.normpath(
+            posixpath.join(self.wdir or "", self.script_path)
+        )
+        if is_output(script_path):
+            raise ValueError(
+                f"Stage '{self.name}' runs {script_path}, which another "
+                "stage makes, so it can't use the environment the script "
+                "declares; set the stage's environment"
+            )
+        self._python_version_path = get_python_version_path(
+            script_path, project_dir=project_dir or ""
+        )
 
 
 class MapPathsStage(Stage):
-    class CopyFileToFile(BaseModel):
+    class CopyFileToFile(Model):
         """Copy a single file to a single destination path."""
 
         kind: Literal["file-to-file"] = Field(
@@ -792,7 +1444,7 @@ class MapPathsStage(Stage):
         def out_path(self) -> str:
             return self.dest
 
-    class CopyFileToDir(BaseModel):
+    class CopyFileToDir(Model):
         """Copy a single file into a directory, keeping its name."""
 
         kind: Literal["file-to-dir"] = Field(
@@ -816,7 +1468,7 @@ class MapPathsStage(Stage):
         def out_path(self) -> str:
             return Path(self.dest, Path(self.src).name).as_posix()
 
-    class DirToDirMerge(BaseModel):
+    class DirToDirMerge(Model):
         """Copy a directory's contents into another, keeping what's there."""
 
         kind: Literal["dir-to-dir-merge"] = Field(
@@ -840,7 +1492,7 @@ class MapPathsStage(Stage):
         def out_path(self) -> str:
             return self.dest
 
-    class DirToDirReplace(BaseModel):
+    class DirToDirReplace(Model):
         """Replace a directory with the contents of another."""
 
         kind: Literal["dir-to-dir-replace"] = Field(
@@ -933,7 +1585,7 @@ class MapPathsStage(Stage):
         deps = []
         for path in self.paths:
             deps.append(path.src)
-        return deps + super().dvc_deps
+        return _unique_paths(deps + super().dvc_deps)
 
     @property
     def dvc_outs(self) -> list[dict]:
@@ -962,6 +1614,27 @@ MapPathsStage.model_rebuild()
 
 
 class LatexStage(Stage):
+    class PythonScriptDiffFilter(Model):
+        """A Python script each marked-up document is piped through."""
+
+        kind: Literal["python-script"] = Field(
+            description="Run a Python script, reading the marked-up "
+            "document on stdin and writing the result to stdout."
+        )
+        script_path: RelativeChildPathString = Field(
+            description="Path to the Python script to run."
+        )
+        environment: str | None = Field(
+            default=None,
+            description="Environment to run the script in. Defaults to "
+            "Calkit's own Python, which has only the standard library and "
+            "Calkit's dependencies.",
+        )
+        args: list[str] = Field(
+            default=[],
+            description="Arguments passed to the script, each item one argument.",
+        )
+
     kind: Literal["latex"] = "latex"
     target_path: str = Field(description="Path to the .tex file to compile.")
     output_dir: str | None = Field(
@@ -982,11 +1655,16 @@ class LatexStage(Stage):
     diffs: list[str | list[str]] = Field(
         default=[],
         description="Comparisons to keep for this document, each a pair of "
-        "revisions. A bare string is shorthand for comparing that revision "
-        "against the working tree.",
+        "revisions. A bare string compares that revision against the "
+        "working tree, like the document itself is built from.",
     )
     diff_pdf_storage: Literal["git", "dvc"] | None = Field(
         default="dvc", description="Where to store the resulting diff PDFs."
+    )
+    keep_diff_tex: bool = Field(
+        default=False,
+        description="Keep the old, new, and marked-up .tex files beside "
+        "each diff PDF for inspection.",
     )
     verbose: bool = Field(
         default=False, description="Show full latexmk output."
@@ -1004,23 +1682,23 @@ class LatexStage(Stage):
         description="Extra arguments passed straight through to latexmk, for "
         "control Calkit does not model.",
     )
+    latexdiff_args: list[str] = Field(
+        default=[],
+        description="Extra arguments passed straight through to latexdiff "
+        "when building diffs, e.g., '--type=CFONT'. Changed figures are "
+        "shown old and new unless '--graphics-markup' is set here.",
+    )
+    diff_filter: PythonScriptDiffFilter | None = Field(
+        default=None,
+        description="Script each marked-up document is piped through before "
+        "it's built, e.g., to drop changes that don't change the rendered "
+        "text.",
+    )
 
     @property
     def diff_pairs(self) -> list[tuple[str, str]]:
-        """The revisions to compare, oldest side first.
-
-        A bare revision compares it against ``HEAD``. Every comparison
-        here is between two commits: one against the working tree can't be
-        reproduced, so it belongs to whoever is doing the work rather than
-        to the project.
-        """
-        pairs: list[tuple[str, str]] = []
-        for entry in self.diffs:
-            if isinstance(entry, str):
-                pairs.append((entry, "HEAD"))
-            else:
-                pairs.append((entry[0], entry[1]))
-        return pairs
+        """The revisions to compare, oldest side first."""
+        return calkit.latex.get_diff_pairs(self.diffs)
 
     @property
     def diff_paths(self) -> list[str]:
@@ -1030,7 +1708,9 @@ class LatexStage(Stage):
         ]
 
     def extra_dvc_stages(
-        self, resolve_ref: Callable[[str], str] | None = None
+        self,
+        revision_key: Callable[[str], str] | None = None,
+        extra_inputs: list[str] | None = None,
     ) -> dict[str, dict]:
         """One stage per diff, separate from building the document.
 
@@ -1039,58 +1719,105 @@ class LatexStage(Stage):
         would rebuild the paper whenever a comparison was added and would
         chain commands with ``&&``, which not every shell understands.
 
-        A revision that can move is resolved into the command, so the
-        command changes when it moves and DVC re-runs the stage. Without
-        that the only honest option is to run every time, which is what
-        happens when no resolver is given.
+        Each revision's key goes into the command, so the command changes
+        when what either revision contains does and DVC re-runs the stage.
+        Without keys the only honest option for a revision that can move
+        is to run every time.
         """
-        stages = {}
-        for (from_ref, to_ref), path in zip(self.diff_pairs, self.diff_paths):
-            name = (
-                f"{self.name}-diff-"
-                f"{calkit.latex.diff_stage_suffix(from_ref, to_ref)}"
+        desc = (
+            f"Automatically generated from the '{self.name}' stage "
+            "in calkit.yaml. Changes made here will be overwritten."
+        )
+        stages: dict[str, dict] = {}
+        deps = self.dvc_deps + (extra_inputs or [])
+        inputs = [
+            path
+            for path in deps
+            if path not in (self.target_path, self.latexmkrc_path)
+            and path not in self.component_copies
+            and not path.startswith(".calkit/")
+        ]
+        # Changing the filter's script rebuilds the diff
+        filter_deps = (
+            [self.diff_filter.script_path] if self.diff_filter else []
+        )
+        for entry, (from_ref, to_ref), path in zip(
+            self.diffs, self.diff_pairs, self.diff_paths
+        ):
+            name = calkit.latex.get_diff_stage_name(
+                str(self.name), from_ref, to_ref
             )
+            # A bare revision is compared with the working tree, like every
+            # other stage reads it, so a change can be checked before it's
+            # committed. Named for HEAD still, which is what it is once
+            # committed.
+            working = isinstance(entry, str)
             out: str | dict = path
             if self.diff_pdf_storage != "dvc":
                 out = {path: {"cache": False}}
-            # Revisions are resolved to the commit that last changed this
-            # document, not to the tip. The two describe the same document
-            # -- nothing since has touched it -- but the tip moves with
-            # every commit to anything, which would rewrite this command
-            # constantly, and saving that rewrite is itself a commit.
-            from_arg = resolve_ref(from_ref) if resolve_ref else from_ref
-            to_arg = resolve_ref(to_ref) if resolve_ref else to_ref
             cmd = (
                 f"calkit latex diff -e {shlex.quote(self.environment)}"
-                f" --no-check --from {shlex.quote(from_arg)}"
-                f" --to {shlex.quote(to_arg)}"
+                f" --no-check --from {shlex.quote(from_ref)}"
             )
+            if not working:
+                cmd += f" --to {shlex.quote(to_ref)}"
+            # Named by content rather than by commit: a merge, a rebase, or
+            # a commit to anything else makes a new commit without changing
+            # the document, and would otherwise rewrite this command and
+            # make the stage stale
+            if revision_key is not None:
+                key = revision_key(from_ref)
+                if not working:
+                    key += f"..{revision_key(to_ref)}"
+                cmd += f" --revision-key {shlex.quote(key)}"
+            # Built the way the document itself is, so a latexmkrc that sets
+            # search paths or shell escape applies to the diff too
+            if self.latexmkrc_path is not None:
+                cmd += f" -r {shlex.quote(self.latexmkrc_path)}"
+            for arg in self.latexmk_args:
+                cmd += f" --latexmk-arg {shlex.quote(arg)}"
+            for arg in self.latexdiff_args:
+                cmd += f" --latexdiff-arg {shlex.quote(arg)}"
+            if self.keep_diff_tex:
+                cmd += " --keep-tex"
+            if self.diff_filter is not None:
+                script = self.diff_filter.script_path
+                cmd += f" --filter-script {shlex.quote(script)}"
+                if self.diff_filter.environment is not None:
+                    env = self.diff_filter.environment
+                    cmd += f" --filter-env {shlex.quote(env)}"
+                for arg in self.diff_filter.args:
+                    cmd += f" --filter-arg {shlex.quote(arg)}"
+            # Each revision gets its own copies of any of these that are
+            # tracked with DVC, since a checkout only has their pointers
+            for input_path in inputs:
+                cmd += f" --input {shlex.quote(input_path)}"
             # Named from the pair as written, so the output path is the
-            # same on every branch even when the command holds commits
+            # same on every branch
             cmd += (
                 " --output-dir "
                 f"{shlex.quote(calkit.latex.get_diff_dir(from_ref, to_ref))}"
             )
             cmd += f" {shlex.quote(self.target_path)}"
-            # The command already names the exact commits being compared,
-            # so nothing in the working tree is an input. A DVC-tracked
-            # figure is the exception: its content isn't in Git, so only
-            # the dependency catches a change to it.
-            moving = calkit.latex.MOVING_REFS.intersection({from_ref, to_ref})
+            # The keys cover what Git holds at each revision, so for two
+            # fixed revisions nothing in the working tree is an input. One
+            # that can move also reads the working tree's files, since a
+            # DVC-tracked figure's content isn't in Git and only the
+            # dependency catches a change to it.
+            moving = working or calkit.latex.MOVING_REFS.intersection(
+                {from_ref, to_ref}
+            )
             stage: dict = {
                 "cmd": cmd,
-                "deps": self.dvc_deps if moving else [],
+                "deps": (deps if moving else []) + filter_deps,
                 "outs": [out],
-                "desc": (
-                    f"Automatically generated from the '{self.name}' stage "
-                    "in calkit.yaml. Changes made here will be overwritten."
-                ),
+                "desc": desc,
             }
             if self.wdir is not None:
                 stage["wdir"] = self.wdir
-            # Without a resolver the command holds a name rather than a
-            # commit, so there's nothing for DVC to notice moving
-            if moving and resolve_ref is None:
+            # Without keys the command holds only names, so there's nothing
+            # for DVC to notice moving
+            if moving and revision_key is None:
                 stage["always_changed"] = True
             stages[name] = stage
         return stages
@@ -1161,41 +1888,196 @@ class LatexStage(Stage):
             out_base = target
         return Path(os.path.normpath(out_base)).with_suffix(".pdf").as_posix()
 
-    @property
-    def dvc_cmd(self) -> str:
-        # Quote user-controlled paths/args so spaces or shell metacharacters in
-        # them don't corrupt the compiled DVC command.
-        cmd = (
-            f"calkit latex build -e {shlex.quote(self.environment)} --no-check"
-        )
+    def make_build_args(self) -> list[str]:
+        """Options for ``calkit latex build`` beyond the environment and
+        target, so a build outside the pipeline, e.g., an editor's, can
+        match the stage's.
+        """
+        args = []
         if self.latexmkrc_path is not None:
-            cmd += f" -r {shlex.quote(self.latexmkrc_path)}"
+            args += ["-r", self.latexmkrc_path]
         else:
             # Only drive latexmk's output/aux directories when the user has not
             # supplied a latexmkrc; a CLI -outdir would override the rc's
             # $out_dir. With a latexmkrc, it stays authoritative (and the
             # output_dir drift lint in calkit.pipeline covers mismatches).
             if self.output_dir is not None:
-                cmd += f" --output-dir {shlex.quote(self.output_dir)}"
+                args += ["--output-dir", self.output_dir]
             if self.aux_dir is not None:
-                cmd += f" --aux-dir {shlex.quote(self.aux_dir)}"
+                args += ["--aux-dir", self.aux_dir]
         if self.verbose:
-            cmd += " --verbose"
+            args.append("--verbose")
         if self.force:
-            cmd += " -f"
+            args.append("-f")
         if not self.synctex:
-            cmd += " --no-synctex"
+            args.append("--no-synctex")
         for arg in self.latexmk_args:
-            cmd += f" --latexmk-arg {shlex.quote(arg)}"
-        cmd += f" {shlex.quote(self.target_path)}"
-        return cmd
+            args += ["--latexmk-arg", arg]
+        return args
+
+    @property
+    def dvc_cmd(self) -> str:
+        # Quote user-controlled paths/args so spaces or shell metacharacters in
+        # them don't corrupt the compiled DVC command.
+        return "calkit latex build " + shlex.join(
+            ["-e", self.environment, "--no-check"]
+            + self.make_build_args()
+            + [self.target_path]
+        )
+
+    # Project paths the document's components depend on, the files among
+    # them it reads copies of, and whether it loads calkit.sty, set by
+    # preprocess
+    _component_paths: list[str] = PrivateAttr(default_factory=list)
+    _copied_paths: list[str] = PrivateAttr(default_factory=list)
+    _loads_calkit: bool = PrivateAttr(default=False)
+
+    def preprocess(
+        self,
+        project_dir: str | None,
+        is_output: Callable[[str], bool],
+        write_files: bool = False,
+        is_exact_output: Callable[[str], bool] | None = None,
+    ) -> None:
+        """Read which components the document includes with calkit.sty's
+        commands, since they're as much inputs as its source, and with
+        ``write_files``, map them in beside it.
+
+        Each is depended on where it's kept: the file, if it's there, stored
+        with DVC, or a stage output, or the folder holding it, if that's
+        stored with DVC or a stage output. A typo or a figure not made yet
+        prints as ?? instead of stopping the pipeline. The copies read of
+        files kept in Git are depended on too, which, unlike other copies,
+        are there before the stage runs on any clone.
+        """
+
+        def exists(p: str) -> bool:
+            return os.path.isfile(os.path.join(project_dir or "", p))
+
+        def is_input(p: str) -> bool:
+            return exists(p) or exists(p + ".dvc") or is_output(p)
+
+        def folder_kept_elsewhere(p: str) -> str | None:
+            parts = p.split("/")
+            for i in range(1, len(parts)):
+                folder = "/".join(parts[:i])
+                if is_output(folder) or exists(folder + ".dvc"):
+                    return folder
+            return None
+
+        document = os.path.join(
+            project_dir or "", self.wdir or "", self.target_path
+        )
+        self._loads_calkit, components = calkit.latex.read_ck_usage(document)
+        # Its commands can't compile without calkit.sty, e.g., a \ckvalue
+        # typed into a document that never loaded it
+        if (
+            write_files
+            and not self._loads_calkit
+            and calkit.latex.load_package(document)
+        ):
+            self._loads_calkit, components = calkit.latex.read_ck_usage(
+                document
+            )
+        paths = []
+        copied = []
+        for c in components:
+            named, _ = calkit.latex.component_path(c, lambda p: True)
+            if named is None:
+                continue
+            folder = folder_kept_elsewhere(named)
+            if folder is not None:
+                paths.append(folder)
+                continue
+            rel, _ = calkit.latex.component_path(c, is_input)
+            if rel is None:
+                continue
+            paths.append(rel)
+            if (
+                c.kind != "value"
+                and exists(rel)
+                and not exists(rel + ".dvc")
+                and not is_output(rel)
+            ):
+                copied.append(rel)
+        # What it includes plainly, e.g., with \includegraphics, is as much
+        # an input, e.g., a figure a stage exports, except the component
+        # copies, which come after, so the order doesn't depend on whether
+        # they've been written yet, and which detection leaves out
+        wdir = self.wdir or ""
+        for rel in calkit.latex.detect_inputs(
+            self.target_path,
+            wdir=os.path.join(project_dir or "", wdir),
+            is_output=lambda p: is_output(posixpath.join(wdir, p)),
+            is_exact_output=(
+                None
+                if is_exact_output is None
+                else lambda p: is_exact_output(posixpath.join(wdir, p))
+            ),
+        ):
+            paths.append(posixpath.normpath(posixpath.join(wdir, rel)))
+        self._component_paths = list(dict.fromkeys(paths))
+        self._copied_paths = list(dict.fromkeys(copied))
+        if write_files and self._loads_calkit:
+            calkit.latex.map_ck_components(document)
+
+    def get_google_figures(
+        self, project_dir: str | None, results: dict[str, str] | None = None
+    ) -> list[calkit.google.Figure]:
+        """The figures its document shows from Google files, e.g., with
+        ``\\ckfigure[google-slides=<URL>]{figures/setup.png}``.
+
+        ``results`` is for stages whose documents can name them.
+        """
+        import calkit.latex
+
+        return calkit.latex.find_google_figures(
+            posixpath.join(self.wdir or "", self.target_path), wdir=project_dir
+        )
+
+    @property
+    def component_copies(self) -> list[str]:
+        """What the document reads its components from, relative to the
+        stage's ``wdir``: ``calkit.sty`` and ``_calkit/values.tex`` beside
+        it, and the copies of figures and tables kept in Git, or nothing if
+        it doesn't load calkit.sty.
+
+        Like cleaned notebooks, they're written before the pipeline runs or
+        is checked, and kept out of Git. A figure a stage makes or DVC
+        stores may only be copied after DVC checks the stage's dependencies
+        are there, so the stage depends on the figure itself instead.
+        """
+        if not self._loads_calkit:
+            return []
+        folder = posixpath.dirname(self.target_path)
+        components_dir = posixpath.join(folder, calkit.latex.COMPONENTS_DIR)
+        return [
+            posixpath.join(folder, calkit.latex.STYLE_FNAME),
+            posixpath.join(components_dir, calkit.latex.VALUES_FNAME),
+        ] + [posixpath.join(components_dir, p) for p in self._copied_paths]
+
+    @property
+    def found_paths(self) -> list[str]:
+        """What the document reads that preprocessing found, relative to the
+        stage's ``wdir``.
+        """
+        return [self.path_from_wdir(p) for p in self._component_paths]
 
     @property
     def dvc_deps(self) -> list[str]:
-        deps = [self.target_path] + super().dvc_deps
+        # The copies the document reads, and what they're copied from, so it
+        # builds after the stages making them, unless in a folder it declares
+        declared = super().dvc_deps
+        folders = tuple(d.rstrip("/") + "/" for d in declared)
+        deps = (
+            [self.target_path]
+            + declared
+            + [p for p in self.found_paths if not p.startswith(folders)]
+            + self.component_copies
+        )
         if self.latexmkrc_path is not None:
             deps.append(self.latexmkrc_path)
-        return deps
+        return _unique_paths(deps)
 
     @property
     def dvc_outs(self) -> list[str | dict]:
@@ -1231,6 +2113,14 @@ class QuartoStage(Stage):
     arbitrary paths. As with other stages, plain string outputs are
     DVC-cached by default; use a ``PathOutput`` to store an output with Git
     instead.
+
+    It renders with ``calkit quarto render``, which checks Quarto comes from
+    the stage's environment, or is a declared requirement, and resolves the
+    values the document shows with the ``ckvalue`` shortcode first. A notebook
+    rendered with ``--execute`` is depended on with its outputs stripped,
+    like a notebook stage's, since rendering writes them back into it.
+    Otherwise Quarto shows the outputs saved in it, so they're depended on
+    too.
     """
 
     kind: Literal["quarto"] = "quarto"
@@ -1246,18 +2136,529 @@ class QuartoStage(Stage):
         default=[], description="Extra arguments passed to 'quarto render'."
     )
 
+    # The results files the document's ckvalue shortcodes read, and the
+    # files its ckfigure, cktable, and ckinclude divs show, relative to the
+    # project, set by
+    # preprocess
+    _value_paths: list[str] = PrivateAttr(default_factory=list)
+    # The documents it embeds cells' outputs from, and outputs of the stages
+    # that execute them, so it renders after them, relative to the project
+    _embedded_paths: list[str] = PrivateAttr(default_factory=list)
+
+    @property
+    def is_notebook(self) -> bool:
+        return self.target_path.endswith(".ipynb")
+
+    @property
+    def allows_machine_quarto(self) -> bool:
+        """Whether Quarto from this machine is expected, as it is if the
+        stage requires it, or the project does, which
+        ``calkit quarto render`` reads itself.
+        """
+        import calkit.environments
+
+        requirements = [
+            r.model_dump(exclude_none=True) if isinstance(r, BaseModel) else r
+            for r in self.requirements
+        ]
+        return calkit.environments.is_app_required(
+            "quarto", {}, stage={"requirements": requirements}
+        )
+
+    @property
+    def executes_notebook(self) -> bool:
+        """Whether rendering executes the notebook, writing its outputs back
+        into it. Execution enabled in its metadata instead isn't seen, so
+        such a notebook is depended on with its outputs, which only means
+        rerunning it after its cells are rerun interactively."""
+        return (
+            self.is_notebook
+            and "--execute" in self.args
+            and "--no-execute" not in self.args
+        )
+
+    @property
+    def project_target_path(self) -> str:
+        """The document's path relative to the project."""
+        return posixpath.normpath(
+            posixpath.join(self.wdir or "", self.target_path)
+        )
+
+    @property
+    def cleaned_notebook_path(self) -> str:
+        """The notebook with its outputs stripped, relative to the project."""
+        from calkit.notebooks import get_cleaned_notebook_path
+
+        return get_cleaned_notebook_path(self.project_target_path)
+
+    def get_google_figures(
+        self, project_dir: str | None, results: dict[str, str] | None = None
+    ) -> list[calkit.google.Figure]:
+        """The figures its document shows from Google files, e.g., with
+        ``::: {.ckfigure src="figures/setup.png" google-slides="<URL>"}``.
+
+        ``results`` is for stages whose documents can name them.
+        """
+        import calkit.quarto
+
+        document = os.path.join(project_dir or "", self.project_target_path)
+
+        def find(record: Callable[[str], None]) -> list[calkit.google.Figure]:
+            record(document)
+            text = calkit.quarto.read_document_text(document)
+            if text is None or not calkit.quarto.has_components(text):
+                return []
+            figures = [
+                calkit.google.get_figure(
+                    c.path,
+                    dict(c.options),
+                    line=c.line,
+                    document=self.project_target_path,
+                )
+                for c in calkit.quarto.extract_components(text)
+                if c.kind == "figure"
+            ]
+            return [f for f in figures if f is not None]
+
+        return calkit.google.get_cached_figures(
+            ("quarto", os.path.abspath(document)), find
+        )
+
+    def preprocess(
+        self,
+        project_dir: str | None,
+        is_output: Callable[[str], bool],
+        write_files: bool = False,
+        is_exact_output: Callable[[str], bool] | None = None,
+    ) -> None:
+        """Find the results files the document's ``ckvalue`` shortcodes read,
+        and the documents it embeds cells' outputs from, since they're as
+        much inputs as its source, and with ``write_files``, write the
+        Quarto extension that shows the values.
+
+        A malformed shortcode is left for ``calkit quarto render`` to report
+        when the stage runs, rather than stopping the pipeline from
+        compiling.
+        """
+        import calkit
+        import calkit.quarto
+        from calkit.markdown import MarkdownParseError, results_by_name
+
+        def exists(p: str) -> bool:
+            return os.path.isfile(os.path.join(project_dir or "", p))
+
+        document = os.path.join(project_dir or "", self.project_target_path)
+        text = calkit.quarto.read_document_text(document)
+        self._value_paths = []
+        self._embedded_paths = []
+        if text is None:
+            return
+        if "embed" in text:
+            self._embedded_paths = [
+                p
+                for p in calkit.quarto.extract_embedded_paths(
+                    text, self.project_target_path, wdir=project_dir
+                )
+                if exists(p) or is_output(p)
+            ]
+        # The files its components show, which it renders after
+        divs = (
+            calkit.quarto.extract_components(text)
+            if calkit.quarto.has_components(text)
+            else []
+        )
+        # Except what it makes itself, e.g., a figure its code draws
+        own_paths = [
+            posixpath.normpath(posixpath.join(self.wdir or "", p))
+            for p in self.dvc_out_paths
+        ]
+        self._value_paths = list(
+            dict.fromkeys(
+                d.path
+                for d in divs
+                if d.path
+                and not any(
+                    d.path == p or d.path.startswith(p.rstrip("/") + "/")
+                    for p in own_paths
+                )
+                and (
+                    exists(d.path)
+                    or exists(d.path + ".dvc")
+                    or is_output(d.path)
+                )
+            )
+        )
+        values = []
+        if "ckvalue" in text or "ckrefval" in text:
+            try:
+                ck_info = calkit.load_calkit_info(
+                    wdir=project_dir, read_only=True
+                )
+                values = calkit.quarto.extract_values(
+                    text,
+                    self.project_target_path,
+                    results=results_by_name(ck_info),
+                )
+            except (MarkdownParseError, ValueError):
+                values = []
+        for value in values:
+            if (
+                exists(value.path)
+                or exists(value.path + ".dvc")
+                or is_output(value.path)
+            ) and value.path not in self._value_paths:
+                self._value_paths.append(value.path)
+        if write_files and (values or divs):
+            calkit.quarto.write_components(
+                self.project_target_path, wdir=project_dir
+            )
+
+    @property
+    def notebook_outputs(self) -> list[PathOutput]:
+        """The stripped notebook it depends on, kept out of Git, as a notebook
+        stage's is by default."""
+        if not self.executes_notebook:
+            return []
+        return [PathOutput(path=self.cleaned_notebook_path, storage=None)]
+
     @property
     def dvc_cmd(self) -> str:
-        cmd = f"{self.xenv_cmd} quarto render {self.target_path}"
+        # Dispatched to a job scheduler or another machine as other stages
+        # are, with 'calkit quarto render' taking the place of the inner
+        # xenv; with no runtime to activate there, it renders as is
+        inner_xenv = f"calkit xenv -n {self.inner_environment} --no-check --"
+        prefix = self.xenv_cmd
+        environment = self.inner_environment
+        if prefix == inner_xenv:
+            prefix = ""
+        elif prefix.endswith(inner_xenv):
+            prefix = prefix[: -len(inner_xenv)].strip()
+        elif prefix:
+            environment = "_system"
+        args = ["-e", environment, "--no-check"]
+        if self.allows_machine_quarto:
+            args.append("--allow-machine-quarto")
+        args.append(self.target_path)
         if self.to is not None:
-            cmd += f" --to {self.to}"
-        for arg in self.args:
-            cmd += f" {arg}"
-        return cmd.strip()
+            args += ["--to", self.to]
+        if self.args:
+            args += ["--"] + self.args
+        # Quoted for cmd.exe too, which DVC runs commands with on Windows
+        cmd = "calkit quarto render " + " ".join(quote_arg(a) for a in args)
+        return f"{prefix} {cmd}".strip()
 
     @property
     def dvc_deps(self) -> list[str]:
-        return [self.target_path] + super().dvc_deps
+        document = (
+            self.path_from_wdir(self.cleaned_notebook_path)
+            if self.executes_notebook
+            else self.target_path
+        )
+        deps = [document] + super().dvc_deps
+        for path in self._value_paths + self._embedded_paths:
+            path = self.path_from_wdir(path)
+            if path not in deps:
+                deps.append(path)
+        return deps
+
+
+class MystStage(Stage):
+    """A stage that builds a MyST project, or one document in it.
+
+    Its target is the project's folder, i.e., where its ``myst.yml`` is,
+    the ``myst.yml`` itself, or a document in the project, which builds
+    only that document's exports, as ``myst build`` does given a file.
+    It builds with ``calkit myst build``, which checks MyST comes from the
+    stage's environment, or is a declared requirement, and works out the
+    values its documents show and where what they show came from first.
+    Its documents, their ``myst.yml``, and the files they show or include
+    are found when the pipeline compiles, so they're inputs without being
+    listed, and Calkit's MyST plugin is written then too.
+
+    Its outputs are what ``myst build`` writes with its arguments, e.g.,
+    ``_build/site`` for a site, and its exports where ``myst.yml`` or a
+    document's front matter puts them, or ``_build/exports``, stored as
+    ``output_storage`` says, unless ``outputs`` lists others.
+    """
+
+    kind: Literal["myst"] = "myst"
+    target_path: str = Field(
+        description="Path to the MyST project's folder, its myst.yml, or a "
+        "document in it to build alone."
+    )
+    args: list[str] = Field(
+        default=[],
+        description="Extra arguments passed to 'myst build', e.g., "
+        "['--site'].",
+    )
+    output_storage: Literal["git", "dvc"] | None = Field(
+        default="dvc",
+        description="Where to store what it builds, unless outputs lists "
+        "what it builds, or nowhere, as no output, if null.",
+    )
+
+    # The documents, their myst.yml, and the files they show or include,
+    # and what it builds, unless outputs says, relative to the project, set
+    # by preprocess
+    _document_paths: list[str] = PrivateAttr(default_factory=list)
+    _built_paths: list[str] = PrivateAttr(default_factory=list)
+    # The project's documents, found with what it builds, and the project
+    # both were just worked out for, which preprocessing then uses once
+    _documents: list[str] | None = PrivateAttr(default=None)
+    _built_for: str | None = PrivateAttr(default=None)
+
+    @property
+    def project_target_path(self) -> str:
+        """The target's path relative to the project."""
+        return posixpath.normpath(
+            posixpath.join(self.wdir or "", self.target_path)
+        )
+
+    @property
+    def allows_machine_myst(self) -> bool:
+        """Whether MyST from this machine is expected, as it is if the stage
+        requires it, or the project does, which ``calkit myst build`` reads
+        itself.
+        """
+        import calkit.environments
+
+        requirements = [
+            r.model_dump(exclude_none=True) if isinstance(r, BaseModel) else r
+            for r in self.requirements
+        ]
+        return calkit.environments.is_app_required(
+            "myst", {}, stage={"requirements": requirements}
+        )
+
+    def set_built_paths(self, project_dir: str | None) -> None:
+        """Set what it builds, from its arguments and its project's
+        ``myst.yml`` and documents, unless ``outputs`` lists it, so other
+        stages see these as outputs before preprocessing.
+        """
+        import calkit.myst
+
+        self._built_for = os.path.abspath(project_dir or ".")
+        self._documents = None
+        self._built_paths = []
+        myst_dir, document = calkit.myst.get_target_paths(
+            self.project_target_path, wdir=project_dir
+        )
+        if myst_dir is None:
+            return
+        if document is None:
+            self._documents = calkit.myst.find_documents(
+                myst_dir, wdir=project_dir
+            )
+        if not self.outputs:
+            self._built_paths = list(
+                calkit.myst.get_build_outputs(
+                    myst_dir,
+                    document,
+                    self.args,
+                    wdir=project_dir,
+                    documents=self._documents,
+                )
+            )
+
+    @property
+    def build_outputs(self) -> list[PathOutput]:
+        """What it builds, so its storage can be respected."""
+        return [
+            PathOutput(path=p, storage=self.output_storage)
+            for p in self._built_paths
+        ]
+
+    def get_google_figures(
+        self, project_dir: str | None, results: dict[str, str] | None = None
+    ) -> list[calkit.google.Figure]:
+        """The figures its documents show from Google files, e.g., with a
+        ``ckfigure`` directive's ``:google-slides: <URL>`` option.
+
+        ``results`` maps declared results' names to their paths, which its
+        values can name. A document that can't be read is left for
+        ``calkit myst build`` to report.
+        """
+        import calkit.myst
+        import calkit.quarto
+        from calkit.markdown import MarkdownParseError
+
+        myst_dir, document = calkit.myst.get_target_paths(
+            self.project_target_path, wdir=project_dir
+        )
+        if myst_dir is None:
+            return []
+        documents = (
+            [document]
+            if document is not None
+            else calkit.myst.find_documents(myst_dir, wdir=project_dir)
+        )
+
+        def find(record: Callable[[str], None]) -> list[calkit.google.Figure]:
+            def read_text(p: str) -> str | None:
+                path = os.path.join(project_dir or "", p)
+                record(path)
+                return calkit.quarto.read_document_text(path)
+
+            figures = []
+            for document in documents:
+                # Even with no components, it may include files with them
+                text = read_text(document)
+                if text is None:
+                    continue
+                try:
+                    components, _, _ = calkit.myst.extract_document(
+                        text, document, read_text=read_text, results=results
+                    )
+                except (MarkdownParseError, ValueError, OSError):
+                    continue
+                for c in components:
+                    if c.kind != "figure":
+                        continue
+                    figure = calkit.google.get_figure(
+                        c.path,
+                        dict(c.options),
+                        line=c.line,
+                        document=c.document or document,
+                    )
+                    if figure is not None:
+                        figures.append(figure)
+            return figures
+
+        return calkit.google.get_cached_figures(
+            (
+                "myst",
+                os.path.abspath(project_dir or "."),
+                tuple(documents),
+                tuple(sorted((results or {}).items())),
+            ),
+            find,
+        )
+
+    def preprocess(
+        self,
+        project_dir: str | None,
+        is_output: Callable[[str], bool],
+        write_files: bool = False,
+        is_exact_output: Callable[[str], bool] | None = None,
+    ) -> None:
+        """Find the documents the project builds and the files they show or
+        include, since they're as much inputs as its ``myst.yml``, and with
+        ``write_files``, write Calkit's MyST plugin that shows them.
+
+        A malformed directive or role is left for ``calkit myst build`` to
+        report when the stage runs, rather than stopping the pipeline from
+        compiling.
+        """
+        import calkit
+        import calkit.myst
+        import calkit.quarto
+        from calkit.markdown import MarkdownParseError, results_by_name
+
+        def exists(p: str) -> bool:
+            return os.path.exists(os.path.join(project_dir or "", p))
+
+        def read_text(p: str) -> str | None:
+            return calkit.quarto.read_document_text(
+                os.path.join(project_dir or "", p)
+            )
+
+        self._document_paths = []
+        # Unless the pipeline just did, before collecting outputs
+        if self._built_for != os.path.abspath(project_dir or "."):
+            self.set_built_paths(project_dir)
+        self._built_for = None
+        myst_dir, document = calkit.myst.get_target_paths(
+            self.project_target_path, wdir=project_dir
+        )
+        if myst_dir is None:
+            return
+        config_path = posixpath.normpath(posixpath.join(myst_dir, "myst.yml"))
+        # Except what it makes itself, e.g., its build folder
+        own_paths = [
+            posixpath.normpath(posixpath.join(self.wdir or "", p))
+            for p in self.dvc_out_paths
+        ]
+        paths = [config_path]
+        shows = False
+        try:
+            documents = (
+                [document] if document is not None else self._documents or []
+            )
+            results = None
+            for document in documents:
+                paths.append(document)
+                text = read_text(document)
+                if text is None:
+                    continue
+                if results is None:
+                    ck_info = calkit.load_calkit_info(
+                        wdir=project_dir, read_only=True
+                    )
+                    results = results_by_name(ck_info)
+                components, roles, included = calkit.myst.extract_document(
+                    text, document, read_text=read_text, results=results
+                )
+                shows = shows or bool(components or roles)
+                paths += [c.path for c in components if c.path]
+                paths += [v.path for _, _, v in roles if not v.ref]
+                paths += included
+        except (MarkdownParseError, ValueError, OSError):
+            pass
+        self._document_paths = [
+            p
+            for p in dict.fromkeys(paths)
+            if not any(
+                p == o or p.startswith(o.rstrip("/") + "/") for o in own_paths
+            )
+            and (exists(p) or exists(p + ".dvc") or is_output(p))
+        ]
+        if write_files and shows:
+            calkit.myst.write_plugin(myst_dir, wdir=project_dir)
+
+    @property
+    def dvc_cmd(self) -> str:
+        # Dispatched to a job scheduler or another machine as other stages
+        # are, with 'calkit myst build' taking the place of the inner xenv;
+        # with no runtime to activate there, it builds as is
+        inner_xenv = f"calkit xenv -n {self.inner_environment} --no-check --"
+        prefix = self.xenv_cmd
+        environment = self.inner_environment
+        if prefix == inner_xenv:
+            prefix = ""
+        elif prefix.endswith(inner_xenv):
+            prefix = prefix[: -len(inner_xenv)].strip()
+        elif prefix:
+            environment = "_system"
+        args = ["-e", environment, "--no-check"]
+        if self.allows_machine_myst:
+            args.append("--allow-machine-myst")
+        args.append(self.target_path)
+        if self.args:
+            args += ["--"] + self.args
+        # Quoted for cmd.exe too, which DVC runs commands with on Windows
+        cmd = "calkit myst build " + " ".join(quote_arg(a) for a in args)
+        return f"{prefix} {cmd}".strip()
+
+    @property
+    def dvc_outs(self) -> list[str | dict]:
+        # Not an output at all without storage, as for a marimo app
+        built: list[str | dict] = [
+            self.path_from_wdir(p)
+            if self.output_storage == "dvc"
+            else {self.path_from_wdir(p): {"cache": False}}
+            for p in self._built_paths
+            if self.output_storage is not None
+        ]
+        return built + super().dvc_outs
+
+    @property
+    def dvc_deps(self) -> list[str]:
+        deps = super().dvc_deps
+        for path in self._document_paths:
+            path = self.path_from_wdir(path)
+            if path not in deps:
+                deps.append(path)
+        return deps
 
 
 class JsonToLatexStage(Stage):
@@ -1285,24 +2686,43 @@ class JsonToLatexStage(Stage):
     @property
     def dvc_cmd(self) -> str:
         cmd = "calkit latex from-json"
-        # dvc_deps rather than inputs, since an input can be an object
-        # carrying a path, which would otherwise interpolate its repr.
-        for input_path in self.dvc_deps:
-            cmd += f" '{input_path}'"
+        # Only the declared paths, since what's generated for the stage, e.g.,
+        # its setup or schedule period file, isn't data
+        for input_path in self.input_paths:
+            cmd += f" {quote_literal_arg(input_path)}"
         for out in self.outputs:
             if isinstance(out, str):
                 out_path = out
             elif isinstance(out, PathOutput):
                 out_path = out.path
-            cmd += f" --output '{out_path}'"
+            cmd += f" --output {quote_literal_arg(out_path)}"
         if self.command_name is not None:
-            cmd += f" --command {self.command_name}"
+            cmd += f" --command {quote_literal_arg(self.command_name)}"
         for key in self.keys:
-            cmd += f" --key {shlex.quote(key)}"
-        if self.format is not None:
-            fmt_json = json.dumps(self.format)
-            cmd += f" --format-json '{fmt_json}'"
+            cmd += f" --key {quote_literal_arg(key)}"
+        # One arg per format rather than JSON, whose quotes neither shell's
+        # quoting can carry unchanged on both
+        for name, fmt in (self.format or {}).items():
+            # Checked alone, so an error names it rather than the whole arg
+            if not name or "=" in name:
+                raise ValueError(
+                    f"Format name {name!r} must be nonempty and without '='"
+                )
+            quote_literal_arg(name)
+            try:
+                cmd += f" --format {quote_literal_arg(f'{name}={fmt}')}"
+            except ValueError:
+                # Encoded, since a shell would change it, e.g., '$' in '$/kWh'
+                encoded = base64.b64encode(fmt.encode()).decode()
+                arg = quote_literal_arg(f"{name}={encoded}")
+                cmd += f" --format-base64 {arg}"
         return cmd
+
+    @model_validator(mode="after")
+    def check_args_quotable(self) -> "JsonToLatexStage":
+        # So calkit.yaml says why, rather than the pipeline failing to compile
+        self.dvc_cmd
+        return self
 
     @property
     def dvc_outs(self) -> list[str | dict]:
@@ -1323,14 +2743,295 @@ class JsonToLatexStage(Stage):
         return outs
 
 
-class MatlabScriptStage(Stage):
+class QuestionsToLatexStage(Stage):
+    """The project's questions and answers, rendered for a LaTeX document.
+
+    Its inputs are the questions from ``calkit.yaml`` and every file they
+    cite as evidence, added when the pipeline is compiled, so the output
+    reruns when an answer or a value it reads changes.
+    """
+
+    kind: Literal["questions-to-latex"] = "questions-to-latex"
+    environment: str = "_system"
+    command_name: str = Field(
+        default="questions",
+        description=(
+            "Name of the LaTeX command the document quotes questions "
+            "through, e.g., 'questions' for \\questions[staging.answer]."
+        ),
+    )
+    wdir: None = Field(
+        default=None,
+        description="Not supported; the stage reads the project's "
+        "calkit.yaml and evidence from the project root.",
+    )
+
+    @property
+    def dvc_cmd(self) -> str:
+        cmd = "calkit latex from-questions"
+        for out in self.outputs:
+            out_path = out if isinstance(out, str) else out.path
+            cmd += f" --output {shlex.quote(out_path)}"
+        return cmd + f" --command {shlex.quote(self.command_name)}"
+
+    def get_file_parts(
+        self, ck_info: dict, project_dir: str | None = None
+    ) -> list[str]:
+        import calkit.file_parts as file_parts
+
+        return [
+            file_parts.get_path(
+                file_parts.CALKIT_YAML,
+                "questions",
+                file_parts.get_question_item(n, q),
+            )
+            for n, q in enumerate(ck_info.get("questions") or [], start=1)
+        ]
+
+    @property
+    def dvc_outs(self) -> list[str | dict]:
+        """Stored with Git by default, like other generated LaTeX."""
+        outs: list[str | dict] = []
+        for out in self.outputs:
+            if isinstance(out, str):
+                outs.append({out: dict(cache=False, persist=False)})
+            elif isinstance(out, PathOutput):
+                outs.append(
+                    {
+                        out.path: dict(
+                            cache=out.storage == "dvc",
+                            persist=not out.delete_before_run,
+                        )
+                    }
+                )
+        return outs
+
+
+class ReferencesCheckStage(Stage):
+    """Whether the references a document cites are real.
+
+    Its inputs are the target document, the files it inputs, and the
+    bibliographies it names, or ``calkit.yaml`` and the collections it
+    declares if it names none, all found when the pipeline is compiled.
+    Its outputs are that document's report, by default under
+    ``.calkit/reference-checks``, and beside it the services' responses
+    the report is based on. The responses are kept between runs and
+    reused, since the services' answers change over time, so a rerun
+    reproduces the report and asks only about what's new. One stage
+    checks one document, so a project with two papers has one of these
+    each and each goes out of date on its own.
+    """
+
+    kind: Literal["references-check"] = "references-check"
+    target_path: str = Field(
+        description="What to check: a .tex or Markdown document, the PDF "
+        "a stage builds from one, or a .bib file, whose every entry is "
+        "checked."
+    )
+    environment: str = Field(
+        default="_system",
+        description="Where to run the check. Defaults to the system, "
+        "which is where the Calkit running the pipeline already is.",
+    )
+    offline: bool = Field(
+        default=False,
+        description=(
+            "Use only the recorded responses instead of calling out to "
+            "Crossref, DataCite, OpenAlex, and arXiv, e.g., where the "
+            "pipeline runs without a network."
+        ),
+    )
+    wdir: None = Field(
+        default=None,
+        description="Not supported; the stage reads the project's "
+        "calkit.yaml and documents from the project root.",
+    )
+
+    # What the check reads besides the document, set by preprocess
+    _found_paths: list[str] = PrivateAttr(default_factory=list)
+
+    def preprocess(
+        self,
+        project_dir: str | None,
+        is_output: Callable[[str], bool],
+        write_files: bool = False,
+        is_exact_output: Callable[[str], bool] | None = None,
+    ) -> None:
+        """Find the files the document inputs and the bibliographies it
+        names, including ones a stage makes that aren't there yet."""
+        import calkit.references
+
+        self._found_paths = calkit.references.get_input_paths(
+            self.target_path, project_dir=project_dir, is_output=is_output
+        )
+
+    @property
+    def report_path(self) -> str:
+        """Where the report is written: the first declared output, or
+        beside other generated files."""
+        import calkit.references
+
+        if not self.outputs:
+            return calkit.references.get_report_path(self.target_path)
+        out = self.outputs[0]
+        return out if isinstance(out, str) else out.path
+
+    @property
+    def check_outputs(self) -> list[PathOutput]:
+        """What the check writes that isn't declared, so its storage can be
+        respected: the report, in Git, and the responses it's based on, in
+        DVC and kept between runs, since they're reused.
+        """
+        import calkit.references
+
+        responses_path = calkit.references.get_responses_path(self.report_path)
+        declared = {
+            out if isinstance(out, str) else out.path for out in self.outputs
+        }
+        outs = []
+        if not self.outputs:
+            outs.append(PathOutput(path=self.report_path, storage="git"))
+        if responses_path not in declared:
+            outs.append(
+                PathOutput(
+                    path=responses_path,
+                    storage="dvc",
+                    delete_before_run=False,
+                )
+            )
+        return outs
+
+    @property
+    def dvc_cmd(self) -> str:
+        import calkit.references
+
+        responses_path = calkit.references.get_responses_path(self.report_path)
+        cmd = (
+            f"calkit check references {shlex.quote(self.target_path)}"
+            f" --output {shlex.quote(self.report_path)}"
+            f" --responses {shlex.quote(responses_path)}"
+        )
+        if self.offline:
+            cmd += " --offline"
+        # Empty for _system, but dispatches to a remote or scheduler env
+        return f"{self.xenv_cmd} {cmd}".strip()
+
+    def get_file_parts(
+        self, ck_info: dict, project_dir: str | None = None
+    ) -> list[str]:
+        import calkit.file_parts as file_parts
+
+        # Only a document naming no bibliography reads calkit.yaml, for the
+        # collections it declares
+        if "calkit.yaml" not in self._found_paths:
+            return []
+        return [
+            file_parts.get_path(
+                file_parts.CALKIT_YAML, "reference-collections"
+            )
+        ]
+
+    @property
+    def dvc_deps(self) -> list[str]:
+        found = [p for p in self._found_paths if p != "calkit.yaml"]
+        return _unique_paths([self.target_path] + super().dvc_deps + found)
+
+    @property
+    def dvc_outs(self) -> list[str | dict]:
+        """Declared outputs, stored with Git by default since a report is
+        small text, then what the check writes that isn't declared."""
+        outs: list[str | dict] = []
+        for out in list(self.outputs) + list(self.check_outputs):
+            if isinstance(out, str):
+                outs.append({out: dict(cache=False, persist=False)})
+            elif isinstance(out, PathOutput):
+                outs.append(
+                    {
+                        out.path: dict(
+                            cache=out.storage == "dvc",
+                            persist=not out.delete_before_run,
+                        )
+                    }
+                )
+        return outs
+
+
+class MatlabStage(Stage):
+    """A stage running MATLAB code, with ``calkit matlab`` in a MATLAB, MATLAB
+    in Docker, or Octave environment, else with the MATLAB found by name
+    where it runs, e.g., in a shell or a Docker image.
+    """
+
+    # Whether its inner environment is a MATLAB, MATLAB in Docker, or Octave
+    # one, or a switch between them, resolved when the pipeline is compiled
+    _in_matlab_env: bool = PrivateAttr(default=True)
+    # Whether it may be a MATLAB in Docker one, the only kind whose check
+    # 'calkit matlab' can skip, since 'calkit run' checked it
+    _in_matlab_docker_env: bool = PrivateAttr(default=False)
+
+    matlab_path: (
+        RelativeChildPathString | list[RelativeChildPathString] | None
+    ) = Field(
+        default=None,
+        description="Folders to put on the MATLAB path, relative to the "
+        "stage's wdir, each with its subfolders, the first listed winning, "
+        "in addition to its environment's, as 'env_add_path' says.",
+    )
+    env_add_path: EnvDefaultsMode = Field(
+        default="merge",
+        description="How to combine 'matlab_path' with the environment's "
+        "'add_path'. "
+        "'merge' (default) puts the stage's first, then the "
+        "environment's; 'replace' uses the environment's only when the "
+        "stage names none of its own; 'ignore' never uses the "
+        "environment's.",
+    )
+
+    @property
+    def matlab_path_list(self) -> list[str]:
+        if self.matlab_path is None:
+            return []
+        if isinstance(self.matlab_path, str):
+            return [self.matlab_path]
+        return list(self.matlab_path)
+
+    @property
+    def finds_matlab(self) -> bool:
+        """Whether it runs the MATLAB found by name where it runs."""
+        return self.runs_in_shell or not self._in_matlab_env
+
+    @property
+    def inner_cmd(self) -> str:
+        if not self._in_matlab_env:
+            return super().inner_cmd
+        cmd = f"calkit matlab -e {self.inner_environment}"
+        if self._in_matlab_docker_env:
+            cmd += " --no-env-check"
+        for path in self.matlab_path_list:
+            cmd += f" -p {quote_literal_arg(path)}"
+        # Only when it isn't the default, as for scheduler options
+        if self.env_add_path != "merge":
+            cmd += f" --env-add-path {self.env_add_path}"
+        return cmd
+
+    def get_shell_cmd(self, matlab_cmd: str) -> str:
+        """Return the command running MATLAB code with the MATLAB found by
+        name, its folders added as ``genpath`` does.
+        """
+        # Reversed, since each goes on top, so the first listed wins, as
+        # with 'calkit matlab'
+        add_cmd = "".join(
+            f"addpath(genpath('{path}')); "
+            for path in reversed(self.matlab_path_list)
+        )
+        cmd = f"{self.xenv_cmd} matlab -noFigureWindows -batch".lstrip()
+        return f'{cmd} "{add_cmd}{matlab_cmd}"'
+
+
+class MatlabScriptStage(MatlabStage):
     kind: Literal["matlab-script"]
     script_path: RelativeChildPathString = Field(
         description="Path to the MATLAB script to run."
-    )
-    matlab_path: RelativeChildPathString | None = Field(
-        default=None,
-        description="Directory added to the MATLAB path, recursively.",
     )
 
     @property
@@ -1339,18 +3040,12 @@ class MatlabScriptStage(Stage):
 
     @property
     def dvc_cmd(self) -> str:
-        cmd = self.xenv_cmd
-        if self.environment == "_system":
-            cmd += "matlab -noFigureWindows -batch"
-        matlab_cmd = ""
-        if self.matlab_path is not None:
-            matlab_cmd += f"addpath(genpath('{self.matlab_path}')); "
-        matlab_cmd += f"run('{self.script_path}');"
-        cmd += f' "{matlab_cmd}"'
-        return cmd
+        if self.finds_matlab:
+            return self.get_shell_cmd(f"run('{self.script_path}');")
+        return f"{self.xenv_cmd} {quote_literal_arg(self.script_path)}"
 
 
-class MatlabCommandStage(Stage):
+class MatlabCommandStage(MatlabStage):
     kind: Literal["matlab-command"] = "matlab-command"
     command: str = Field(description="MATLAB command to run.")
 
@@ -1358,11 +3053,13 @@ class MatlabCommandStage(Stage):
     def dvc_cmd(self) -> str:
         # We need to escape quotes in the command
         matlab_cmd = self.command.replace('"', '\\"')
-        cmd = self.xenv_cmd
-        if self.environment == "_system":
-            cmd += "matlab -noFigureWindows -batch"
-        cmd += f' "{matlab_cmd}"'
-        return cmd
+        if self.finds_matlab:
+            return self.get_shell_cmd(matlab_cmd)
+        return f'{self.xenv_cmd} -c "{matlab_cmd}"'
+
+
+# What a shell takes to skip the user's startup files
+NORC_ARGS = {"bash": " --noprofile --norc", "zsh": " -f", "sh": ""}
 
 
 class ShellCommandStage(Stage):
@@ -1373,14 +3070,60 @@ class ShellCommandStage(Stage):
     )
 
     @property
+    def command_file_path(self) -> str | None:
+        """Where a command the calling shell would expand is written.
+
+        DVC runs a stage's command through a shell, which on POSIX expands
+        ``$VAR`` and backticks before anything the stage runs in, e.g., a
+        container, a job, or the environment's setup. Run from a file, the
+        command is only read by the shell meant to run it. Iterated stages
+        keep the command inline, since their arguments are filled into it.
+        """
+        if self.iterate_over is not None:
+            return None
+        if "$" not in self.command and "`" not in self.command:
+            return None
+        return posixpath.join(
+            ".calkit", "stage-commands", f"{self.file_stem}.sh"
+        )
+
+    def write_command_file(self, wdir: str | None = None) -> str | None:
+        """Write the command to its file, if it has one."""
+        rel_path = self.command_file_path
+        if rel_path is None:
+            return None
+        fpath = os.path.join(wdir, rel_path) if wdir else rel_path
+        os.makedirs(os.path.dirname(fpath), exist_ok=True)
+        content = self.command.rstrip("\n") + "\n"
+        if os.path.isfile(fpath):
+            with open(fpath) as f:
+                if f.read() == content:
+                    return rel_path
+        with open(fpath, "w", newline="\n") as f:
+            f.write(content)
+        return rel_path
+
+    @property
+    def dvc_deps(self) -> list[str]:
+        deps = super().dvc_deps
+        command_file = self.command_file_path
+        if command_file is not None:
+            deps = [self.path_from_wdir(command_file)] + deps
+        return deps
+
+    @property
     def dvc_cmd(self) -> str:
-        shell_cmd = self.command.replace('"', '\\"')
         cmd = self.xenv_cmd
-        if self.shell == "zsh":
-            norc_args = "-f"
-        else:
-            norc_args = "--noprofile --norc"
-        cmd += f' {self.shell} {norc_args} -c "{shell_cmd}"'
+        # Without startup files; a POSIX sh run like this reads none anyway,
+        # and refuses Bash's options for skipping them
+        norc_args = NORC_ARGS[self.shell]
+        command_file = self.command_file_path
+        if command_file is not None:
+            command_file = self.path_from_wdir(command_file)
+            cmd += f" {self.shell}{norc_args} {command_file}"
+            return cmd.strip()
+        shell_cmd = self.command.replace('"', '\\"')
+        cmd += f' {self.shell}{norc_args} -c "{shell_cmd}"'
         return cmd.strip()
 
 
@@ -1390,7 +3133,8 @@ class ShellScriptStage(Stage):
         description="Path to the shell script to run."
     )
     args: list[str] = Field(
-        default=[], description="Arguments passed to the script."
+        default=[],
+        description="Arguments passed to the script, each item one argument.",
     )
     shell: Literal["sh", "bash", "zsh"] = Field(
         default="bash", description="Shell in which to run the script."
@@ -1412,20 +3156,16 @@ class ShellScriptStage(Stage):
             cmd = self.scheduler_cmd
             cmd += f" -- {self.script_path}"
             for arg in self.args:
-                cmd += f" {arg}"
+                cmd += f" {quote_arg(arg)}"
             # Avoid duplicating the script path as both --dep and target.
             dep_txt = f"--dep {self.script_path} "
             if dep_txt in cmd:
                 cmd = cmd.replace(dep_txt, "")
             return cmd
         cmd = self.xenv_cmd
-        if self.shell == "zsh":
-            norc_args = "-f"
-        else:
-            norc_args = "--noprofile --norc"
-        cmd += f" {self.shell} {norc_args} {self.script_path}"
+        cmd += f" {self.shell}{NORC_ARGS[self.shell]} {self.script_path}"
         for arg in self.args:
-            cmd += f" {arg}"
+            cmd += f" {quote_arg(arg)}"
         return cmd.strip()
 
 
@@ -1455,7 +3195,8 @@ class RScriptStage(Stage):
         description="Path to the R script to run."
     )
     args: list[str] = Field(
-        default=[], description="Arguments passed to the script."
+        default=[],
+        description="Arguments passed to the script, each item one argument.",
     )
 
     @property
@@ -1466,7 +3207,7 @@ class RScriptStage(Stage):
     def dvc_cmd(self) -> str:
         cmd = f"{self.xenv_cmd} Rscript {self.script_path}"
         for arg in self.args:
-            cmd += f" {arg}"
+            cmd += f" {quote_arg(arg)}"
         return cmd.strip()
 
 
@@ -1476,14 +3217,15 @@ class JuliaScriptStage(Stage):
         description="Path to the Julia script to run."
     )
     args: list[str] = Field(
-        default=[], description="Arguments passed to the script."
+        default=[],
+        description="Arguments passed to the script, each item one argument.",
     )
 
     @property
     def dvc_cmd(self) -> str:
         cmd = f'{self.xenv_cmd} "{self.script_path}"'
         for arg in self.args:
-            cmd += f" {arg}"
+            cmd += f" {quote_arg(arg)}"
         return cmd
 
     @property
@@ -1514,7 +3256,8 @@ class SBatchStage(Stage):
         description="Path to the script to submit."
     )
     args: list[str] = Field(
-        default=[], description="Arguments passed to the script."
+        default=[],
+        description="Arguments passed to the script, each item one argument.",
     )
     sbatch_options: list[str] = Field(
         default=[], description="Options passed to sbatch."
@@ -1592,12 +3335,205 @@ class SBatchStage(Stage):
         cmd = self.scheduler_cmd
         cmd += f" -- {self.script_path}"
         for arg in self.args:
-            cmd += f" {arg}"
+            cmd += f" {quote_arg(arg)}"
         # Remove the script path from deps for backward compatibility
         dep_txt = f"--dep {self.script_path} "
         if dep_txt in cmd:
             cmd = cmd.replace(dep_txt, "")
         return cmd
+
+
+class NotebookCellOutput(Model):
+    """A value, figure, or table one of a notebook's cells makes, which
+    Calkit saves when the pipeline runs the notebook, so the notebook
+    doesn't have to write it itself.
+    """
+
+    kind: Literal["value", "figure", "table"] = Field(
+        description="What it is: a value, cited by the notebook's path, "
+        "e.g., \\ckvalue{analysis.ipynb}{name}, or a figure or table, "
+        "saved to 'output_path'."
+    )
+    cell_id: str | None = Field(
+        default=None,
+        description="ID of the cell it's saved after, which Jupyter and VS "
+        "Code keep on the cell as it moves. A value with none is saved "
+        "after the last cell.",
+    )
+    variable_name: str | None = Field(
+        default=None,
+        description="Name of the variable it's saved from: a value's name, "
+        "e.g., a number or a dict of them, a figure, e.g., a Matplotlib "
+        "figure, or a table, e.g., a DataFrame. A figure without one is "
+        "the image the cell shows, and a table the result it shows, e.g., "
+        "df.head() on its last line.",
+    )
+    output_path: str | None = Field(
+        default=None,
+        description="Where a figure or table is saved, in the format its "
+        "extension says: a figure as PDF, PNG, SVG, or JPEG, and a table as "
+        "LaTeX (.tex), CSV, Markdown, or JSON.",
+    )
+    format: str | None = Field(
+        default=None,
+        description="Python format spec for a table's numbers, e.g., '.3f'.",
+    )
+    storage: Literal["git", "dvc"] | None = Field(
+        default=None,
+        description="Where to store a figure or table. New figures are set "
+        "to Git when added.",
+    )
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("output_path")
+    @classmethod
+    def normalize_output_path(cls, path: str | None) -> str | None:
+        from calkit.notebooks import get_normalized_output_path
+
+        return None if path is None else get_normalized_output_path(path)
+
+    @model_validator(mode="after")
+    def check_kind(self) -> "NotebookCellOutput":
+        from calkit.notebooks import (
+            CELL_OUTPUT_FIGURE_EXTS,
+            CELL_OUTPUT_TABLE_EXTS,
+        )
+
+        name = self.variable_name
+        if name is not None and not name.isidentifier():
+            raise ValueError(f"'{name}' isn't a variable name")
+        if self.cell_id is not None and not re.fullmatch(
+            r"[A-Za-z0-9_-]+", self.cell_id
+        ):
+            raise ValueError(f"'{self.cell_id}' isn't a cell ID")
+        if self.kind == "value":
+            if name is None:
+                raise ValueError("Name the variable to save as a value")
+            if self.output_path or self.format or self.storage:
+                raise ValueError(
+                    "'output_path', 'format', and 'storage' don't apply to "
+                    "values"
+                )
+            return self
+        if self.output_path is None:
+            raise ValueError(f"A {self.kind} needs an 'output_path'")
+        check_path_relative_and_child_of_cwd(self.output_path)
+        if "," in self.output_path:
+            raise ValueError(f"'{self.output_path}' can't include a comma")
+        # The shell running the stage's command would expand these, and
+        # Windows expands a pair of %s, which a format has only one of
+        for text, chars in ((self.output_path, '"$`%'), (self.format, '"$`')):
+            unsafe = [c for c in chars if c in (text or "")]
+            if unsafe or (text or "").count("%") > 1:
+                raise ValueError(
+                    f"'{text}' can't include {(unsafe or '%')[0]}"
+                )
+        ext = os.path.splitext(self.output_path)[1].lower()
+        if self.kind == "figure":
+            if self.variable_name is None and self.cell_id is None:
+                raise ValueError(
+                    f"Name the cell that shows {self.output_path}, or the variable "
+                    "holding it"
+                )
+            if ext not in CELL_OUTPUT_FIGURE_EXTS:
+                raise ValueError(
+                    f"A figure is saved as one of "
+                    f"{', '.join(CELL_OUTPUT_FIGURE_EXTS)}, not '{ext}'"
+                )
+            if self.format:
+                raise ValueError("'format' only applies to tables")
+            return self
+        if ext not in CELL_OUTPUT_TABLE_EXTS:
+            raise ValueError(
+                f"A table is saved as one of "
+                f"{', '.join(CELL_OUTPUT_TABLE_EXTS)}, not '{ext}'"
+            )
+        if self.variable_name is None and self.cell_id is None:
+            raise ValueError(
+                f"Name the cell that shows {self.output_path}, or the variable "
+                "holding it"
+            )
+        if self.format:
+            # Commas separate the fields of its command line argument
+            if "," in self.format:
+                raise ValueError(
+                    "A table's format can't include a comma; use '_' to "
+                    "group thousands"
+                )
+            try:
+                format(1.5, self.format)
+            except ValueError:
+                raise ValueError(f"'{self.format}' isn't a format for numbers")
+        return self
+
+    @property
+    def stored_with(self) -> Literal["git", "dvc"]:
+        """Where a figure or table is stored, by extension unless set."""
+        from calkit.core import DVC_EXTENSIONS
+
+        if self.storage is not None:
+            return self.storage
+        ext = os.path.splitext(str(self.output_path))[1].lower()
+        # Figures added before they defaulted to Git stay in DVC
+        if self.kind == "figure" and ext != ".svg":
+            return "dvc"
+        return "dvc" if ext in DVC_EXTENSIONS else "git"
+
+    def to_arg(self) -> str:
+        """This output as ``calkit nb execute --output`` takes it."""
+        fields = {
+            "kind": self.kind,
+            "cell_id": self.cell_id,
+            "variable_name": self.variable_name,
+            "output_path": self.output_path,
+            "format": self.format,
+        }
+        return ",".join(f"{k}={v}" for k, v in fields.items() if v is not None)
+
+    @classmethod
+    def from_arg(cls, arg: str) -> "NotebookCellOutput":
+        """Parse what ``to_arg`` writes, e.g.,
+        ``kind=figure,cell_id=8b77d0aa,variable_name=fig,output_path=f.pdf``.
+        """
+        fields: dict[str, Any] = {}
+        for part in arg.split(","):
+            key, sep, val = part.partition("=")
+            key = key.strip()
+            if not sep or not key:
+                raise ValueError(
+                    f"Can't read '{arg}'; give it as, e.g., "
+                    "'kind=value,cell_id=3f9a1c2e,variable_name=k'"
+                )
+            if key in fields:
+                raise ValueError(f"'{key}' is given twice in '{arg}'")
+            fields[key] = val.strip()
+        return cls.model_validate(fields)
+
+
+def get_resolved_notebook_parameters(parameters: dict, params: dict) -> dict:
+    """A notebook stage's parameters as the pipeline runs it with them:
+    ``{name}`` replaced by the project's parameter, and ranges expanded.
+    """
+    updated_params = {}
+    for k, v in parameters.items():
+        # If we have something like {var_name} in v, replace it with the
+        # value from params
+        if isinstance(v, str) and v.startswith("{") and v.endswith("}"):
+            var_name = v[1:-1]
+            if var_name in params:
+                updated_params[k] = params[var_name]
+            else:
+                updated_params[k] = v
+        else:
+            updated_params[k] = v
+        # Try parsing as a RangeIteration and expanding
+        try:
+            updated_params[k] = RangeIteration.model_validate(
+                updated_params[k]
+            ).values
+        except ValidationError:
+            pass
+    return updated_params
 
 
 class JupyterNotebookStage(Stage):
@@ -1631,6 +3567,37 @@ class JupyterNotebookStage(Stage):
         description="The notebook's language. Detected automatically if "
         "unset.",
     )
+    cell_outputs: list[NotebookCellOutput] = Field(
+        default=[],
+        description="Values, figures, and tables the notebook's cells make, "
+        "saved by Calkit when the notebook runs, so it doesn't have to "
+        "write them. Only for Python notebooks.",
+    )
+
+    @model_validator(mode="after")
+    def check_cell_outputs(self) -> "JupyterNotebookStage":
+        values = [
+            o.variable_name for o in self.cell_outputs if o.kind == "value"
+        ]
+        for name in set(values):
+            if values.count(name) > 1:
+                raise ValueError(f"Value '{name}' is saved more than once")
+        paths = [
+            o.output_path
+            for o in self.cell_outputs
+            if o.output_path is not None
+        ]
+        declared = [o if isinstance(o, str) else o.path for o in self.outputs]
+        for path in paths:
+            if paths.count(path) > 1:
+                raise ValueError(f"{path} is saved from more than one cell")
+            if path in declared:
+                raise ValueError(
+                    f"{path} is a cell output, so it can't be in 'outputs' too"
+                )
+        if self.cell_outputs and self.language not in (None, "python"):
+            raise ValueError("Cell outputs are only saved from Python")
+        return self
 
     def update_parameters(self, params: dict) -> None:
         """If we have any templated parameters, update those, e.g., from
@@ -1639,26 +3606,9 @@ class JupyterNotebookStage(Stage):
         This needs to happen before writing a DVC stage, so we can properly
         create JSON for the notebook.
         """
-        updated_params = {}
-        for k, v in self.parameters.items():
-            # If we have something like {var_name} in v, replace it with the
-            # value from params
-            if isinstance(v, str) and v.startswith("{") and v.endswith("}"):
-                var_name = v[1:-1]
-                if var_name in params:
-                    updated_params[k] = params[var_name]
-                else:
-                    updated_params[k] = v
-            else:
-                updated_params[k] = v
-            # Try parsing as a RangeIteration and expanding
-            try:
-                updated_params[k] = RangeIteration.model_validate(
-                    updated_params[k]
-                ).values
-            except ValidationError:
-                pass
-        self.parameters = updated_params
+        self.parameters = get_resolved_notebook_parameters(
+            self.parameters, params
+        )
 
     @property
     def cleaned_notebook_path(self) -> str:
@@ -1711,6 +3661,8 @@ class JupyterNotebookStage(Stage):
                 params_json.encode("utf-8")
             ).decode("utf-8")
             cmd += f' --params-base64 "{params_base64}"'
+        for out in self.cell_outputs:
+            cmd += f' --output "{out.to_arg()}"'
         cmd += f' "{self.notebook_path}"'
         if self.scheduler is not None:
             cmd = self.scheduler_cmd + " --command -- " + cmd
@@ -1729,6 +3681,32 @@ class JupyterNotebookStage(Stage):
             outs.append(
                 {html_path: {"cache": self.html_storage == "dvc"}},
             )
+        for out in self.cell_output_paths:
+            outs.append({out.path: {"cache": out.storage == "dvc"}})
+        return outs
+
+    @property
+    def values_path(self) -> str:
+        """Where the values its cells make are saved."""
+        from calkit.notebooks import get_notebook_values_path
+
+        return get_notebook_values_path(
+            self.notebook_path, parameters=self.parameters
+        )
+
+    @property
+    def cell_output_paths(self) -> list[PathOutput]:
+        """The files its cell outputs are saved to: the values file, if
+        any are values, and each figure and table.
+        """
+        outs = []
+        if any(o.kind == "value" for o in self.cell_outputs):
+            outs.append(PathOutput(path=self.values_path, storage="git"))
+        for o in self.cell_outputs:
+            if o.output_path is not None:
+                outs.append(
+                    PathOutput(path=o.output_path, storage=o.stored_with)
+                )
         return outs
 
     @property
@@ -1746,7 +3724,7 @@ class JupyterNotebookStage(Stage):
                 storage=self.executed_ipynb_storage,
             ),
             PathOutput(path=self.html_path, storage=self.html_storage),
-        ]
+        ] + self.cell_output_paths
 
 
 class WordToPdfStage(Stage):
@@ -1780,6 +3758,652 @@ class WordToPdfStage(Stage):
             f'calkit office word-to-pdf "{self.word_doc_path}" '
             f'-o "{self.out_path}"'
         )
+
+
+class ManualStepOpen(Model):
+    """What a manual step opens.
+
+    The app is always named, since the default app for a file differs
+    between machines, e.g., Illustrator rather than Inkscape for an SVG.
+    """
+
+    app: str = Field(description="App to open, e.g., 'Inkscape'.")
+    path: str | None = Field(
+        default=None,
+        description="File to open in it, e.g., the Inkscape SVG.",
+    )
+
+
+class ManualStepStage(Stage):
+    """A step someone does manually, e.g., exporting a figure from
+    Photoshop, which the pipeline asks for when its inputs change, e.g.,
+    the Photoshop file.
+
+    Its outputs are kept while it runs, since they're what the person
+    replaces, and the step checks that they changed.
+    """
+
+    kind: Literal["manual-step"] = "manual-step"
+    message: str = Field(
+        description=(
+            "What to do, e.g., 'In Photoshop, export "
+            "figures/wake-diagram.png'."
+        )
+    )
+    open: ManualStepOpen | None = Field(
+        default=None,
+        description="App to open for the step, and the file to open in it.",
+    )
+    environment: str = "_system"
+
+    @property
+    def output_paths(self) -> list[str]:
+        return [o if isinstance(o, str) else o.path for o in self.outputs]
+
+    @property
+    def dvc_outs(self) -> list[str | dict]:
+        outs: list[str | dict] = []
+        for out in self.outputs:
+            if isinstance(out, str):
+                outs.append({out: dict(persist=True)})
+            else:
+                outs.append(
+                    {out.path: dict(cache=out.storage == "dvc", persist=True)}
+                )
+        return outs
+
+    @property
+    def dvc_cmd(self) -> str:
+        cmd = f"calkit manual-step --message {shlex.quote(self.message)}"
+        if self.open is not None:
+            cmd += f" --app {shlex.quote(self.open.app)}"
+            if self.open.path is not None:
+                cmd += f" --open {shlex.quote(self.open.path)}"
+        for path in self.output_paths:
+            cmd += f" --output {shlex.quote(path)}"
+        return cmd
+
+
+class AppExportStage(Stage):
+    """A figure an app exports from the file it's drawn in, e.g., a PNG
+    from an Inkscape SVG. Each app is its own kind, since what it takes and
+    what it needs installed differ.
+
+    A source no app can export without a person, e.g., a Photoshop file, is
+    a manual step instead.
+    """
+
+    source_path: RelativeChildPathString = Field(
+        description="The file to export from."
+    )
+    outputs: list[str | PathOutput] = Field(
+        min_length=1,
+        max_length=1,
+        description="The file to export, whose extension says what format, "
+        "e.g., 'figures/setup.png'.",
+    )
+    environment: str = "_system"
+    # The environment its app runs in, rather than from the system, if any,
+    # set when the pipeline is compiled
+    _app_env: str | None = PrivateAttr(default=None)
+
+    @property
+    def output_path(self) -> str:
+        out = self.outputs[0]
+        return out if isinstance(out, str) else out.path
+
+    @model_validator(mode="before")
+    @classmethod
+    def _check_has_output(cls, data: Any) -> Any:
+        # Never implied, e.g., next to the source, since nothing else says
+        # what format to export
+        if isinstance(data, dict) and not data.get("outputs"):
+            raise ValueError(
+                "An export stage needs an output, whose extension says "
+                "what format to export, e.g., 'figures/setup.png'"
+            )
+        return data
+
+    @property
+    def dvc_deps(self) -> list[str]:
+        deps = super().dvc_deps
+        if self.source_path not in deps:
+            deps = [self.source_path] + deps
+        return deps
+
+    def get_app_versions(self) -> dict[str, str | None]:
+        # The app runs from the system, so nothing else says which version
+        # made the output, or else in its environment, which is asked
+        import calkit
+        from calkit.environments import get_stage_app_env_name
+        from calkit.export import exporters
+
+        env_name = None
+        if self.environment != "_system":
+            env_name = get_stage_app_env_name(
+                {"kind": self.kind, "environment": self.environment},
+                calkit.load_calkit_info().get("environments") or {},
+            )
+        return {
+            e.name: e.version(env_name)
+            for e in exporters()
+            if e.kind == self.kind
+        }
+
+
+class InkscapeExportStage(AppExportStage):
+    """A figure Inkscape exports from an SVG, e.g., a PNG or PDF.
+
+    Inkscape runs from the system, unless the stage is in an environment
+    with it, e.g., a Docker one, which it then runs in.
+    """
+
+    kind: Literal["inkscape-export"] = "inkscape-export"
+    source_path: RelativeChildPathString = Field(
+        description="The SVG to export from."
+    )
+    dpi: int | None = Field(
+        default=None, description="Resolution of an exported PNG."
+    )
+
+    @model_validator(mode="after")
+    def _check_paths(self) -> "InkscapeExportStage":
+        from calkit.export import INKSCAPE
+
+        INKSCAPE.check(self.source_path, self.output_path)
+        return self
+
+    @property
+    def dvc_cmd(self) -> str:
+        cmd = (
+            f"calkit export inkscape {quote_path_arg(self.source_path)} "
+            f"-o {quote_path_arg(self.output_path)}"
+        )
+        if self.dpi is not None:
+            cmd += f" --dpi {self.dpi}"
+        if self._app_env is not None:
+            cmd += f" --env {quote_path_arg(self._app_env)}"
+        return cmd
+
+
+class GimpExportStage(AppExportStage):
+    """A figure GIMP exports, flattened, from an XCF file, e.g., a PNG.
+
+    GIMP runs from the system, unless the stage is in an environment with
+    it, e.g., a Docker one, which it then runs in.
+    """
+
+    kind: Literal["gimp-export"] = "gimp-export"
+    source_path: RelativeChildPathString = Field(
+        description="The XCF file to export from."
+    )
+
+    @model_validator(mode="after")
+    def _check_paths(self) -> "GimpExportStage":
+        from calkit.export import GIMP
+
+        GIMP.check(self.source_path, self.output_path)
+        return self
+
+    @property
+    def dvc_cmd(self) -> str:
+        cmd = (
+            f"calkit export gimp {quote_path_arg(self.source_path)} "
+            f"-o {quote_path_arg(self.output_path)}"
+        )
+        if self._app_env is not None:
+            cmd += f" --env {quote_path_arg(self._app_env)}"
+        return cmd
+
+
+class PptxExportStage(AppExportStage):
+    """Figures exported from slides in a PowerPoint file, e.g., PDFs or
+    PNGs, each cropped to what's drawn on it.
+
+    Its environment says which app exports them: LibreOffice in a Docker
+    environment, e.g., one with the ``ghcr.io/calkit/libreoffice`` image,
+    or the app a system environment requires, PowerPoint or LibreOffice.
+    ``_system`` takes whichever is installed, so it can export differently
+    from machine to machine.
+    """
+
+    kind: Literal["pptx-export"] = "pptx-export"
+    source_path: RelativeChildPathString = Field(
+        description="The PowerPoint file to export from."
+    )
+    outputs: list[str | SlideOutput] = Field(  # type: ignore[assignment]
+        min_length=1,
+        description="Files to export, each with the slide it shows, e.g., "
+        "{path: figures/setup.png, slide: 3}. A PDF without one shows "
+        "every slide.",
+    )
+    dpi: int | None = Field(
+        default=None, description="Resolution of an exported PNG."
+    )
+    trim: bool | None = Field(
+        default=None,
+        description="Crop each slide to what's drawn on it, which it does "
+        "unless a PDF shows several.",
+    )
+
+    @property
+    def slide_outputs(self) -> list[tuple[list[int] | None, str]]:
+        """Each output's slides, or ``None`` for every one, and its path."""
+        outs: list[tuple[list[int] | None, str]] = []
+        for out in self.outputs:
+            if isinstance(out, str) or out.slide is None:
+                outs.append((None, out if isinstance(out, str) else out.path))
+            else:
+                slides = (
+                    [out.slide] if isinstance(out.slide, int) else out.slide
+                )
+                outs.append((list(dict.fromkeys(slides)), out.path))
+        return outs
+
+    @model_validator(mode="after")
+    def _check_paths(self) -> "PptxExportStage":
+        from calkit.export import LIBREOFFICE
+
+        for slides, path in self.slide_outputs:
+            LIBREOFFICE.check(self.source_path, path)
+            if slides is not None and (not slides or min(slides) < 1):
+                raise ValueError("Slides are numbered from 1")
+            if (
+                slides is None or len(slides) != 1
+            ) and not path.lower().endswith(".pdf"):
+                raise ValueError(
+                    f"'{path}' can show one slide, so give it a 'slide'"
+                )
+        return self
+
+    @property
+    def dvc_cmd(self) -> str:
+        cmd = ""
+        # A system environment can be another machine, so the command runs
+        # there; any other is where the app runs, which the command reads,
+        # as it does a system one with nothing else for 'xenv' to do
+        if self._system_env is not None and not self._system_env_passive:
+            if self.inner_environment != self.outer_environment:
+                raise ValueError(
+                    "Slides are exported by the app one environment "
+                    f"provides, not '{self.environment}'"
+                )
+            cmd = self.xenv_cmd + " "
+        # Quoted for cmd.exe too, which DVC runs commands with on Windows
+        cmd += f"calkit export pptx {quote_path_arg(self.source_path)}"
+        for slides, path in self.slide_outputs:
+            spec = (
+                path
+                if slides is None
+                else f"{','.join(map(str, slides))}={path}"
+            )
+            cmd += f" -o {quote_path_arg(spec)}"
+        if self.dpi is not None:
+            cmd += f" --dpi {self.dpi}"
+        if self.trim is not None:
+            cmd += " --trim" if self.trim else " --no-trim"
+        if self.environment != "_system":
+            cmd += f" --env {quote_path_arg(self.environment)}"
+        return cmd
+
+    def get_app_versions(self) -> dict[str, str | None]:
+        # Which app exported it, and its version, from the environment
+        import calkit
+        from calkit.export import (
+            get_slide_exporter,
+            get_slide_exporter_version,
+        )
+
+        exporter, docker_env = get_slide_exporter(
+            self.environment,
+            ck_info=None
+            if self.environment == "_system"
+            else calkit.load_calkit_info(),
+        )
+        return {
+            exporter.name: get_slide_exporter_version(exporter, docker_env)
+        }
+
+
+class MermaidExportStage(AppExportStage):
+    """A diagram the Mermaid CLI draws from its text, e.g., a PDF for a
+    paper.
+
+    The CLI comes from its environment, an npm or Bun one with
+    ``@mermaid-js/mermaid-cli`` in its package.json, so its version is
+    locked with the project.
+    """
+
+    kind: Literal["mermaid-export"] = "mermaid-export"
+    source_path: RelativeChildPathString = Field(
+        description="The Mermaid file to draw, e.g., 'figures/setup.mmd'."
+    )
+    environment: str = Field(
+        description="Name of the npm or Bun environment with the Mermaid "
+        "CLI, i.e., '@mermaid-js/mermaid-cli'."
+    )
+    config_path: RelativeChildPathString | None = Field(
+        default=None,
+        description="Mermaid configuration JSON file, e.g., for its theme.",
+    )
+
+    @model_validator(mode="after")
+    def _check_paths(self) -> "MermaidExportStage":
+        from calkit.export import check_mermaid_paths
+
+        check_mermaid_paths(self.source_path, self.output_path)
+        return self
+
+    @property
+    def dvc_deps(self) -> list[str]:
+        deps = super().dvc_deps
+        if self.config_path and self.config_path not in deps:
+            deps.append(self.config_path)
+        return deps
+
+    @property
+    def dvc_cmd(self) -> str:
+        # Dispatched to a job scheduler or another machine as other stages
+        # are, with the export taking the place of the inner xenv
+        inner_xenv = f"calkit xenv -n {self.inner_environment} --no-check --"
+        prefix = self.xenv_cmd
+        if prefix == inner_xenv:
+            prefix = ""
+        elif prefix.endswith(inner_xenv):
+            prefix = prefix[: -len(inner_xenv)].strip()
+        args = [self.source_path, "-o", self.output_path]
+        args += ["--env", self.inner_environment]
+        if self.config_path:
+            args += ["--config", self.config_path]
+        # Quoted for cmd.exe too, which DVC runs commands with on Windows
+        cmd = "calkit export mermaid " + " ".join(
+            quote_path_arg(a) for a in args
+        )
+        return f"{prefix} {cmd}".strip()
+
+    def get_app_versions(self) -> dict[str, str | None]:
+        # The CLI's version is in its environment's lock
+        return {}
+
+
+class GoogleExportStage(Stage):
+    """A Google Workspace file exported to the project, which goes out of
+    date when an input changes, or when the file is edited, which 'calkit
+    status', 'calkit run', and 'calkit pull' check for.
+
+    Each app's files have their own kind, since what they can be exported
+    to, and how, differs.
+    """
+
+    # The kind of Google file it exports, as in ``calkit.google.FILE_KINDS``
+    file_kind: ClassVar[str]
+    url: str = Field(description="URL of the file.")
+    outputs: list[str | PathOutput] = Field(
+        min_length=1,
+        description="Files to export it to, by extension, e.g., a PDF.",
+    )
+    environment: str = "_system"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _check_has_output(cls, data: Any) -> Any:
+        if isinstance(data, dict) and not data.get("outputs"):
+            raise ValueError(
+                "A Google export needs an output, e.g., a PDF, to export to"
+            )
+        return data
+
+    @model_validator(mode="after")
+    def _check_paths(self) -> "GoogleExportStage":
+        from calkit.google import (
+            FILE_KINDS,
+            get_export_mime_type,
+            get_file_kind,
+        )
+
+        kind = get_file_kind(self.url)
+        if kind != self.file_kind:
+            raise ValueError(
+                f"{self.url} is a {FILE_KINDS[kind].app} URL, so it's "
+                f"exported by a '{FILE_KINDS[kind].stage_kind}' stage"
+            )
+        for out in self.outputs:
+            if not self.is_slide_output(out):
+                get_export_mime_type(
+                    kind, out if isinstance(out, str) else out.path
+                )
+        return self
+
+    def is_slide_output(self, out: str | PathOutput) -> bool:
+        return False
+
+    @property
+    def file_id(self) -> str:
+        from calkit.google import get_file_id
+
+        return get_file_id(self.url)
+
+    @property
+    def canonical_url(self) -> str:
+        """Its URL without extras, e.g., '?usp=sharing', so the command
+        doesn't change with how it was copied.
+        """
+        from calkit.google import get_file_url
+
+        return get_file_url(self.file_kind, self.file_id)
+
+    @property
+    def dvc_deps(self) -> list[str]:
+        from calkit.google import get_edit_time_path
+
+        deps = super().dvc_deps
+        edit_time_path = self.path_from_wdir(get_edit_time_path(self.file_id))
+        if edit_time_path not in deps:
+            deps.append(edit_time_path)
+        return deps
+
+    @property
+    def dvc_outs(self) -> list[str | dict]:
+        # Kept while it runs, so an export identical to the last but for its
+        # date can be left alone, rather than rerunning what depends on it
+        outs: list[str | dict] = []
+        for out in super().dvc_outs:
+            if isinstance(out, str):
+                outs.append({out: dict(persist=True)})
+            else:
+                outs.append(
+                    {
+                        path: dict(opts or {}, persist=True)
+                        for path, opts in out.items()
+                    }
+                )
+        return outs
+
+    @property
+    def dvc_cmd(self) -> str:
+        from calkit.google import get_edit_time_path
+
+        cmd = (
+            f"calkit export {self.kind.removesuffix('-export')} "
+            f"{quote_literal_arg(self.canonical_url)}"
+        )
+        for out in self.outputs:
+            path = out if isinstance(out, str) else out.path
+            cmd += f" -o {quote_literal_arg(path)}"
+        # It runs in the wdir, but records the edit under the project
+        if self.wdir is not None:
+            edit_time_path = self.path_from_wdir(
+                get_edit_time_path(self.file_id)
+            )
+            cmd += f" --edit-time-path {quote_literal_arg(edit_time_path)}"
+        return cmd
+
+
+class GoogleSlidesExportStage(GoogleExportStage):
+    """A Google Slides presentation exported to the project, e.g., as a PDF
+    or PowerPoint file, or one slide of it as a figure, a PDF or PNG cropped
+    to what's drawn on it.
+
+    Its images among its inputs, i.e., PNG, JPEG, or GIF figures, are put
+    in first: each replaces the images whose alt text title is 'calkit:'
+    and its path, e.g., 'calkit:figures/rates.png', keeping their place and
+    size, or, if there are none, is added to the first slide with that
+    title.
+
+    Its text boxes and tables can show values and tables from its inputs
+    too, tagged with what they show: a text box whose alt text title is,
+    e.g., 'calkit:results/wake.json#mean_deficit:.2f' shows that value,
+    with the same path, key, and format as '\\ckvalue' in LaTeX, and a
+    table whose alt text title is, e.g., 'calkit:results/cases.csv' shows
+    that CSV's cells.
+    """
+
+    kind: Literal["google-slides-export"] = "google-slides-export"
+    file_kind: ClassVar[str] = "presentation"
+    url: str = Field(description="URL of the presentation.")
+    outputs: list[str | GoogleSlideOutput] = Field(  # type: ignore[assignment]
+        min_length=1,
+        description="Files to export it to, by extension, e.g., a PDF, or a "
+        "figure made from one slide, e.g., "
+        "{path: figures/setup.pdf, slide: g2c3a1b9_0_12}.",
+    )
+
+    @model_validator(mode="after")
+    def _check_slides(self) -> "GoogleSlidesExportStage":
+        from calkit.google import get_slide_export_format
+
+        for path in self.slide_outputs:
+            get_slide_export_format(path)
+            # A figure put in can't also be one exported, or it would
+            # depend on itself
+            if path in self.input_paths:
+                raise ValueError(
+                    f"{path} can't be both put in the presentation and "
+                    "exported from it"
+                )
+        return self
+
+    def is_slide_output(self, out: str | PathOutput) -> bool:
+        return isinstance(out, GoogleSlideOutput) and out.slide is not None
+
+    @property
+    def slide_outputs(self) -> dict[str, str]:
+        """The figures exported from slides, with their slides' IDs."""
+        return {
+            out.path: out.slide
+            for out in self.outputs
+            if isinstance(out, GoogleSlideOutput) and out.slide is not None
+        }
+
+    @property
+    def figure_paths(self) -> list[str]:
+        """The inputs put in the presentation, which are its images."""
+        from calkit.google import FIGURE_MIME_TYPES
+
+        return [
+            path
+            for path in self.input_paths
+            if posixpath.splitext(path)[1].lower() in FIGURE_MIME_TYPES
+        ]
+
+    @property
+    def exports_whole(self) -> bool:
+        """Whether it exports the whole presentation, e.g., to a PDF, rather
+        than only figures from its slides, which records what it shows.
+        """
+        return len(self.slide_outputs) < len(self.outputs)
+
+    @property
+    def dvc_outs(self) -> list[str | dict]:
+        # What it shows, kept in Git for the hub to list, by the stage that
+        # exports it whole, since several may export figures from its slides
+        outs = super().dvc_outs
+        if self.exports_whole:
+            outs.append(
+                {self.components_path: dict(cache=False, persist=True)}
+            )
+        return outs
+
+    @property
+    def components_path(self) -> str:
+        """Where the figures, values, and tables it shows are recorded,
+        relative to the stage's wdir.
+        """
+        from calkit.google import get_components_path
+
+        return self.path_from_wdir(get_components_path(self.file_id))
+
+    @property
+    def dvc_cmd(self) -> str:
+        from calkit.google import get_edit_time_path
+
+        cmd = (
+            f"calkit export {self.kind.removesuffix('-export')} "
+            f"{quote_literal_arg(self.canonical_url)}"
+        )
+        slides = self.slide_outputs
+        for out in self.outputs:
+            path = out if isinstance(out, str) else out.path
+            if path in slides:
+                cmd += (
+                    f" --slide {quote_literal_arg(path + '=' + slides[path])}"
+                )
+            else:
+                cmd += f" -o {quote_literal_arg(path)}"
+        for figure in self.figure_paths:
+            cmd += f" --figure {quote_literal_arg(figure)}"
+        # Others, e.g., results files, whose values it may show
+        for path in self.input_paths:
+            if path not in self.figure_paths:
+                cmd += f" --input {quote_literal_arg(path)}"
+        # It runs in the wdir, but records the edit under the project
+        if self.wdir is not None:
+            edit_time_path = self.path_from_wdir(
+                get_edit_time_path(self.file_id)
+            )
+            cmd += f" --edit-time-path {quote_literal_arg(edit_time_path)}"
+            if self.exports_whole:
+                cmd += f" --components-path {quote_literal_arg(self.components_path)}"
+        return cmd
+
+
+class GoogleDrawingsExportStage(GoogleExportStage):
+    """A Google Drawings file exported to the project as a figure, e.g., a
+    PNG, SVG, or PDF.
+    """
+
+    kind: Literal["google-drawings-export"] = "google-drawings-export"
+    file_kind: ClassVar[str] = "drawing"
+    url: str = Field(description="URL of the drawing.")
+
+
+class GoogleDocsExportStage(GoogleExportStage):
+    """A Google Docs document exported to the project, e.g., as a PDF,
+    Word, or Markdown file.
+    """
+
+    kind: Literal["google-docs-export"] = "google-docs-export"
+    file_kind: ClassVar[str] = "document"
+    url: str = Field(description="URL of the document.")
+
+
+class GoogleSheetsExportStage(GoogleExportStage):
+    """A Google Sheets spreadsheet exported to the project, e.g., as an
+    Excel file, or its first sheet as a CSV.
+    """
+
+    kind: Literal["google-sheets-export"] = "google-sheets-export"
+    file_kind: ClassVar[str] = "spreadsheet"
+    url: str = Field(description="URL of the spreadsheet.")
+
+
+# Each kind of Google file's export stage, by file kind, e.g., 'drawing'
+GOOGLE_EXPORT_STAGES: dict[str, type[GoogleExportStage]] = {
+    "presentation": GoogleSlidesExportStage,
+    "drawing": GoogleDrawingsExportStage,
+    "document": GoogleDocsExportStage,
+    "spreadsheet": GoogleSheetsExportStage,
+}
 
 
 class MarimoHtmlWasmStage(Stage):
@@ -1980,11 +4604,22 @@ class ProcedureStage(Stage):
             cmd += " --no-commit"
         return cmd
 
-    @property
-    def dvc_deps(self) -> list[str]:
+    def get_file_parts(
+        self, ck_info: dict, project_dir: str | None = None
+    ) -> list[str]:
+        import calkit.file_parts as file_parts
+
         # A change to what the person is asked to do means it is a
         # different procedure, and the old run no longer stands for it
-        deps = ["calkit.yaml"]
+        return [
+            file_parts.get_path(
+                file_parts.CALKIT_YAML, "procedures", self.procedure_name
+            )
+        ]
+
+    @property
+    def dvc_deps(self) -> list[str]:
+        deps = []
         if self._procedure_path is not None:
             deps.append(self._procedure_path)
         return deps + super().dvc_deps
@@ -2001,6 +4636,118 @@ class ProcedureStage(Stage):
         return outs
 
 
+class MarkdownPdf(Model):
+    """How a Markdown stage's file is built into a PDF.
+
+    Pandoc turns it into LaTeX and LaTeX builds the PDF, both in one
+    environment, e.g., Calkit's LaTeX image, which includes both, so their
+    versions are pinned with it.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    environment: str = Field(
+        description="Environment that runs pandoc and LaTeX.",
+    )
+    output_path: RelativeChildPathString | None = Field(
+        default=None,
+        description="Where to write the PDF. Defaults to the Markdown "
+        "file's path with a .pdf extension.",
+    )
+    template_path: RelativeChildPathString | None = Field(
+        default=None, description="Pandoc template for the LaTeX."
+    )
+    filters: list[RelativeChildPathString] = Field(
+        default=[], description="Pandoc Lua filters, applied in order."
+    )
+    args: list[str] = Field(
+        default=[],
+        description="Other pandoc arguments, e.g., "
+        "'--shift-heading-level-by=-1'.",
+    )
+    storage: Literal["git", "dvc"] = Field(
+        default="dvc", description="Where to store the PDF."
+    )
+
+
+class _MarkdownPdfStage(Stage):
+    """A Markdown file built into a PDF with pandoc and LaTeX: what a
+    Markdown stage's ``pdf`` compiles to, rather than a kind to write.
+
+    Value markers are filled from their results files, and each is linked
+    to the question on the project's hub whose evidence cites it. The
+    template gets the Calkit version and the project's URL as the
+    ``calkit-version``, ``project-url``, and ``project`` variables.
+    """
+
+    # Left out of the schema and docs, since no one writes it
+    internal: ClassVar[bool] = True
+    kind: Literal["markdown-pdf"] = "markdown-pdf"
+    target_path: RelativeChildPathString = Field(
+        description="Path to the Markdown file."
+    )
+    pdf_path: RelativeChildPathString = Field(
+        description="Where to write the PDF."
+    )
+    template_path: RelativeChildPathString | None = Field(
+        default=None, description="Pandoc template for the LaTeX."
+    )
+    filters: list[RelativeChildPathString] = Field(
+        default=[], description="Pandoc Lua filters, applied in order."
+    )
+    pandoc_args: list[str] = Field(
+        default=[], description="Other pandoc arguments."
+    )
+    pdf_storage: Literal["git", "dvc"] = Field(
+        default="dvc", description="Where to store the PDF."
+    )
+
+    @property
+    def dvc_cmd(self) -> str:
+        # Run by Calkit itself, which fills values and links them before
+        # handing the file to pandoc and LaTeX in the environment
+        q = shlex.quote
+        cmd = (
+            f"calkit latex from-markdown {q(self.target_path)}"
+            f" -o {q(self.pdf_path)} -e {q(self.environment)} --no-check"
+        )
+        if self.template_path is not None:
+            cmd += f" --template {q(self.template_path)}"
+        for path in self.filters:
+            cmd += f" --filter {q(path)}"
+        for arg in self.pandoc_args:
+            cmd += f" --pandoc-arg={q(arg)}"
+        return cmd
+
+    def get_file_parts(
+        self, ck_info: dict, project_dir: str | None = None
+    ) -> list[str]:
+        import calkit.markdown
+
+        # Its inputs are from its wdir, as DVC takes them
+        fpath = os.path.join(
+            project_dir or ".", self.wdir or "", self.target_path
+        )
+        return calkit.markdown.get_pdf_file_parts(
+            fpath,
+            self.target_path,
+            ck_info,
+            project_dir,
+            uses_template=self.template_path is not None,
+        )
+
+    @property
+    def dvc_deps(self) -> list[str]:
+        deps = [self.target_path, *self.filters] + super().dvc_deps
+        if self.template_path is not None:
+            deps.append(self.template_path)
+        return _unique_paths(deps)
+
+    @property
+    def dvc_outs(self) -> list[str | dict]:
+        cache = self.pdf_storage == "dvc"
+        return super().dvc_outs + [{self.pdf_path: {"cache": cache}}]
+
+
 class MarkdownStage(Stage):
     """A stage sourced from a Markdown file's annotated code blocks.
 
@@ -2010,7 +4757,8 @@ class MarkdownStage(Stage):
     know Markdown was involved.
 
     ``inputs``, ``always_run``, ``frozen``, and ``scheduler`` apply to
-    every stage the file declares. A file can't iterate or declare
+    every stage the file's code blocks declare, and ``always_run`` and
+    ``frozen`` to its images' exports too. A file can't iterate or declare
     outputs as a whole, since those belong to the individual stages in
     it, and its stages always run in the project root, where the scripts
     extracted from it are written.
@@ -2027,7 +4775,7 @@ class MarkdownStage(Stage):
         default="_system",
         description="Environment used by blocks that don't name one.",
     )
-    inputs: list[str | PathInput | InputsFromStageOutputs] = Field(
+    inputs: list[StageInput] = Field(
         default=[],
         description="Paths every stage declared in the file depends on, in "
         "addition to any a block declares for itself.",
@@ -2049,6 +4797,11 @@ class MarkdownStage(Stage):
         description="Not supported; a Markdown file's stages run in the "
         "project root.",
     )
+    pdf: MarkdownPdf | None = Field(
+        default=None,
+        description="Also build the file into a PDF with pandoc and LaTeX. "
+        "A file that only builds a PDF needs no code blocks.",
+    )
 
     @field_validator("target_path")
     @classmethod
@@ -2064,8 +4817,13 @@ class MarkdownStage(Stage):
     def markdown_path(self) -> str:
         return Path(self.target_path).as_posix()
 
+    @property
+    def dvc_outs(self) -> list[str | dict]:
+        # The outputs belong to the stages the file expands into
+        return []
 
-class Pipeline(BaseModel):
+
+class Pipeline(Model):
     """The project's reproducible pipeline."""
 
     stages: dict[
@@ -2075,7 +4833,10 @@ class Pipeline(BaseModel):
                 PythonScriptStage
                 | LatexStage
                 | QuartoStage
+                | MystStage
                 | JsonToLatexStage
+                | QuestionsToLatexStage
+                | ReferencesCheckStage
                 | MatlabScriptStage
                 | MatlabCommandStage
                 | ShellCommandStage
@@ -2084,6 +4845,15 @@ class Pipeline(BaseModel):
                 | CommandStage
                 | RScriptStage
                 | WordToPdfStage
+                | ManualStepStage
+                | InkscapeExportStage
+                | GimpExportStage
+                | PptxExportStage
+                | MermaidExportStage
+                | GoogleSlidesExportStage
+                | GoogleDrawingsExportStage
+                | GoogleDocsExportStage
+                | GoogleSheetsExportStage
                 | JupyterNotebookStage
                 | JuliaScriptStage
                 | JuliaCommandStage
@@ -2091,11 +4861,19 @@ class Pipeline(BaseModel):
                 | MapPathsStage
                 | MarimoHtmlWasmStage
                 | MarkdownStage
+                | SkipJsonSchema[_MarkdownPdfStage]
                 | ProcedureStage
             ),
             Discriminator("kind"),
         ],
-    ]
+    ] = Field(
+        default_factory=dict,
+        description=(
+            "Stages to run, keyed by name. A project that has declared a "
+            "pipeline but not yet written a stage has none, which is empty "
+            "rather than invalid."
+        ),
+    )
     # Do not allow extra keys
     model_config = ConfigDict(extra="forbid")
 
@@ -2109,6 +4887,26 @@ class Pipeline(BaseModel):
                     f"'{stage_name}'"
                 )
             stage.name = stage_name
+        return self
+
+    @model_validator(mode="after")
+    def check_google_slides_exports(self) -> Pipeline:
+        """Check only one stage exports each presentation whole, since that
+        stage records what it shows.
+        """
+        whole: dict[str, str] = {}
+        for stage_name, stage in self.stages.items():
+            if not (
+                isinstance(stage, GoogleSlidesExportStage)
+                and stage.exports_whole
+            ):
+                continue
+            other = whole.setdefault(stage.file_id, stage_name)
+            if other != stage_name:
+                raise ValueError(
+                    f"Stages '{other}' and '{stage_name}' both export "
+                    f"{stage.url} whole; export it from one of them"
+                )
         return self
 
     def set_stage_scheduler_options(
@@ -2130,7 +4928,13 @@ class Pipeline(BaseModel):
         such a stage runs, so the merged chain goes into the command DVC
         records. A scheduler env's is still left to the batch CLI.
         """
-        from calkit.environments import merge_setup_commands
+        from calkit.environments import (
+            SWITCH_KIND,
+            env_can_be_outer,
+            merge_setup_commands,
+            switch_is_outer,
+            system_env_locks_anything,
+        )
 
         # Stage kinds that don't require a separate inner runtime, so they
         # can run on a plain (non-composite) scheduler env. Anything else
@@ -2150,14 +4954,53 @@ class Pipeline(BaseModel):
         }
         for stage in self.stages.values():
             env_name = stage.outer_environment
-            if env_name != "_system" and env_name not in environments:
+            # An item's runtime, checked when the pipeline was compiled, which
+            # has nowhere to run setup commands
+            if (
+                stage._item_environments
+                and env_name == stage.inner_environment
+            ):
+                if stage.setup or stage.env_default_setup != "replace":
+                    raise ValueError(
+                        f"Stage '{stage.name}' sets 'setup' commands but "
+                        f"runs in environment '{env_name}', which its items "
+                        "pick among runtimes that have no setup step to run "
+                        "them in; run it inside a 'system', 'slurm', or "
+                        f"'pbs' environment, e.g., 'machine:{env_name}'"
+                    )
+                continue
+            if (
+                env_name not in ("_system", INLINE_ENVIRONMENT_NAME)
+                and env_name not in environments
+            ):
                 raise ValueError(
                     f"Stage '{stage.name}' has outer environment "
                     f"'{stage.outer_environment}' which is not defined in "
                     "environments"
                 )
+            if (
+                env_name == INLINE_ENVIRONMENT_NAME
+                and stage.scheduler is not None
+            ):
+                raise ValueError(
+                    f"Stage '{stage.name}' sets 'scheduler' options but runs "
+                    "in the environment its script declares, which nothing "
+                    "submits as a job; run it in a 'slurm' or 'pbs' "
+                    "environment"
+                )
             env = environments.get(stage.outer_environment, {})
             kind = env.get("kind")
+            # Which option a switch picks is only known where the stage runs
+            is_machine_switch = kind == SWITCH_KIND and switch_is_outer(
+                env_name, environments
+            )
+            if kind == SWITCH_KIND and not is_machine_switch:
+                if stage.inner_environment != stage.outer_environment:
+                    raise ValueError(
+                        f"Stage '{stage.name}' has outer environment "
+                        f"'{env_name}', a switch between runtimes, which "
+                        "can't wrap another environment"
+                    )
             # Setup commands are run by whatever dispatches the stage, and
             # only these kinds dispatch one: the others hand the command to
             # a runtime that has no shell of its own to prepare. Reported
@@ -2167,13 +5010,16 @@ class Pipeline(BaseModel):
             # a bare command with nothing wrapping it, and a project that
             # needs setup is a project that should name its machine.
             if (
-                stage.setup or stage.env_default_setup != "replace"
-            ) and kind not in ("system", "slurm", "pbs"):
-                described = (
-                    "the built-in '_system' environment"
-                    if env_name == "_system"
-                    else f"environment '{env_name}' of kind '{kind}'"
-                )
+                (stage.setup or stage.env_default_setup != "replace")
+                and kind not in ("system", "slurm", "pbs")
+                and not is_machine_switch
+            ):
+                if env_name == "_system":
+                    described = "the built-in '_system' environment"
+                elif env_name == INLINE_ENVIRONMENT_NAME:
+                    described = "the environment its script declares"
+                else:
+                    described = f"environment '{env_name}' of kind '{kind}'"
                 raise ValueError(
                     f"Stage '{stage.name}' sets 'setup' commands but runs "
                     f"in {described}, which has no setup step to run them "
@@ -2194,7 +5040,16 @@ class Pipeline(BaseModel):
                     stage.setup,
                     stage.env_default_setup,
                 )
-                if stage.inner_environment == stage.outer_environment:
+                stage._system_env_passive = not (
+                    env.get("host")
+                    or env.get("machine_id")
+                    or stage._system_env_setup
+                    or system_env_locks_anything(env)
+                )
+                if (
+                    stage.inner_environment == stage.outer_environment
+                    or stage._item_environments
+                ):
                     continue
                 inner_env = environments.get(stage.inner_environment)
                 if inner_env is None:
@@ -2203,7 +5058,7 @@ class Pipeline(BaseModel):
                         f"'{stage.inner_environment}' that is not "
                         "defined in environments"
                     )
-                if inner_env.get("kind") in set(scheduler_kinds) | {"system"}:
+                if env_can_be_outer(stage.inner_environment, environments):
                     raise ValueError(
                         f"Stage '{stage.name}' has system outer environment "
                         f"'{stage.outer_environment}' and inner environment "
@@ -2213,11 +5068,18 @@ class Pipeline(BaseModel):
                         "scheduler"
                     )
                 continue
-            if kind not in scheduler_kinds:
+            if kind not in scheduler_kinds and not is_machine_switch:
                 continue
-            cli_alias = scheduler_kinds[kind]
-            scheduler_label = kind.upper()
-            if stage.kind not in plain_ok_kinds:
+            # A switch of machines dispatches like a scheduler stage, and
+            # 'calkit scheduler batch' runs it on whichever one it picks
+            cli_alias = "scheduler"
+            scheduler_label = (
+                "machine switch" if is_machine_switch else str(kind).upper()
+            )
+            if (
+                stage.kind not in plain_ok_kinds
+                and not stage._item_environments
+            ):
                 if stage.inner_environment == stage.outer_environment:
                     raise ValueError(
                         f"Stage '{stage.name}' has kind '{stage.kind}' but "
@@ -2233,7 +5095,10 @@ class Pipeline(BaseModel):
                         f"'{stage.inner_environment}' that is not "
                         "defined in environments"
                     )
-                if inner_env.get("kind") in scheduler_kinds:
+                if inner_env.get("kind") in scheduler_kinds or (
+                    is_machine_switch
+                    and env_can_be_outer(stage.inner_environment, environments)
+                ):
                     raise ValueError(
                         f"Stage '{stage.name}' has {scheduler_label} outer "
                         f"environment '{stage.outer_environment}' and "
@@ -2245,6 +5110,12 @@ class Pipeline(BaseModel):
                 stage.scheduler = StageSchedulerOptions()
             stage._scheduler_cli_alias = cli_alias
             stage._scheduler_kind = kind
+            # What a switch picks is known only where it runs, so its
+            # defaults are merged then, but the stage's own setup goes in a
+            # file, since a switch can pick this machine, which may run the
+            # command through cmd.exe
+            if is_machine_switch and stage.setup:
+                stage._system_env_setup = list(stage.setup)
 
     def convert_sbatch_stages(self) -> dict[str, dict]:
         """Replace legacy ``sbatch`` stages with ``shell-script`` equivalents.
@@ -2295,6 +5166,7 @@ class Pipeline(BaseModel):
                 else StageSchedulerOptions(),
                 **stage_setup,
             )
+            new_stage._item_environments = stage._item_environments
             self.stages[name] = new_stage
             calkit_yaml_stage: dict = {
                 "kind": "shell-script",
@@ -2330,10 +5202,116 @@ class Pipeline(BaseModel):
                 calkit_yaml_stage["frozen"] = True
             if stage.iterate_over is not None:
                 calkit_yaml_stage["iterate_over"] = [
-                    it.model_dump() for it in stage.iterate_over
+                    it.model_dump(exclude_none=True)
+                    for it in stage.iterate_over
                 ]
             converted[name] = calkit_yaml_stage
         return converted
+
+    def write_date_range_state(self, wdir: str | None = None) -> None:
+        """Write the state of each stage's date-range periods, and remove
+        what's left of those of stages that were renamed, deleted, or no
+        longer keep any.
+        """
+        kept = set()
+        for name, stage in self.stages.items():
+            for iteration in stage.iterate_over or []:
+                state_dir = iteration.write_date_range_state(name, wdir=wdir)
+                if state_dir is not None:
+                    kept.add(
+                        os.path.normpath(os.path.join(wdir or ".", state_dir))
+                    )
+        for root in [".calkit/date-ranges", ".calkit/local/date-ranges"]:
+            root_path = os.path.normpath(os.path.join(wdir or ".", root))
+            for dirpath, dirnames, filenames in os.walk(root_path):
+                if os.path.normpath(dirpath) in kept:
+                    dirnames.clear()
+                elif "period.json" in filenames:
+                    _remove_period_file(dirpath, stop=root_path)
+
+    def preprocess_stages(
+        self, project_dir: str | None, write_files: bool = False
+    ) -> None:
+        """Let each stage work out what it depends on from the project,
+        telling it where the project is and what stages make.
+
+        An iterated stage's outputs are patterns, e.g., ``plot-{n}.png``,
+        which match whatever each iteration makes.
+        """
+        outputs: set[str] = set()
+        patterns: list[re.Pattern[str]] = []
+        for stage in self.stages.values():
+            # What a MyST stage builds is worked out from its project
+            if isinstance(stage, MystStage):
+                stage.set_built_paths(project_dir)
+            try:
+                dvc_outs = stage.dvc_outs
+            except Exception:
+                continue
+            for dvc_out in dvc_outs:
+                path = (
+                    next(iter(dvc_out))
+                    if isinstance(dvc_out, dict)
+                    else dvc_out
+                )
+                if not isinstance(path, str):
+                    continue
+                path = posixpath.normpath(
+                    posixpath.join(stage.wdir or "", path)
+                )
+                if stage.iterate_over and "{" in path:
+                    patterns.append(compile_output_template(path))
+                elif "${" not in path:
+                    outputs.add(path)
+
+        def is_output(path: str) -> bool:
+            return path in outputs or any(p.match(path) for p in patterns)
+
+        for stage in self.stages.values():
+            stage.preprocess(
+                project_dir,
+                is_output,
+                write_files=write_files,
+                is_exact_output=outputs.__contains__,
+            )
+        # A Quarto document embedding a notebook another stage executes waits
+        # for that stage, which writes outputs into it without declaring it
+        # as an output, through one it does declare, and depends on the
+        # notebook without them, since Git can strip them
+        executed: dict[str, list[str]] = {}
+        for stage in self.stages.values():
+            if isinstance(stage, QuartoStage) and stage.executes_notebook:
+                for out in stage.outputs:
+                    path = out if isinstance(out, str) else out.path
+                    executed[stage.project_target_path] = [
+                        stage.cleaned_notebook_path,
+                        posixpath.normpath(
+                            posixpath.join(stage.wdir or "", path)
+                        ),
+                    ]
+                    break
+        for stage in self.stages.values():
+            if isinstance(stage, QuartoStage):
+                stage._embedded_paths = list(
+                    dict.fromkeys(
+                        p
+                        for path in stage._embedded_paths
+                        for p in executed.get(path, [path])
+                    )
+                )
+
+    def set_file_parts(
+        self, ck_info: dict, project_dir: str | None = None
+    ) -> list[str]:
+        """Work out the parts of files each stage reads, returning them
+        all, each once."""
+        parts: list[str] = []
+        for stage in self.stages.values():
+            stage._file_parts = stage.get_file_parts(
+                ck_info, project_dir=project_dir
+            )
+            parts += [p for p in stage._file_parts if p not in parts]
+        return parts
 
     def resolve_procedure_paths(self, procedures: dict) -> None:
         """Tell procedure stages where their procedure is written down.
@@ -2365,13 +5343,48 @@ class Pipeline(BaseModel):
 
         Both the stage's inner and outer environments are considered, so a
         SLURM/PBS env used as the outer half of a composite environment
-        contributes its files as stage dependencies.
+        contributes its files as stage dependencies, as do those its items
+        use, when they depend on their values.
         """
+
+        def get_templated_fpath(
+            fpath: str, env_name: str, template: str
+        ) -> str:
+            # The environment's name put back as it's written, e.g., '{env}'
+            parts = fpath.split("/")
+            for i, part in enumerate(parts):
+                if part == env_name or part.startswith(env_name + "."):
+                    parts[i] = template + part[len(env_name) :]
+            return "/".join(parts)
+
         for _, stage in self.stages.items():
-            for env_name in (
-                stage.inner_environment,
-                stage.outer_environment,
-            ):
-                for fpath in env_lock_fpaths.get(env_name, []):
-                    if fpath not in stage.inputs:
-                        stage.inputs.append(fpath)
+            fpaths = [
+                fpath
+                for env_name in (
+                    stage.inner_environment,
+                    stage.outer_environment,
+                )
+                for fpath in env_lock_fpaths.get(env_name, [])
+            ]
+            # An item only depends on its own environment's files when
+            # they're named after it, as they usually are, so a skipped
+            # item's needn't exist; otherwise on all of them
+            templated = {
+                tuple(
+                    get_templated_fpath(p, n, stage.inner_environment)
+                    for p in env_lock_fpaths.get(n, [])
+                )
+                for n in stage._item_environments
+            }
+            if len(templated) == 1:
+                fpaths += templated.pop()
+            else:
+                fpaths += [
+                    fpath
+                    for env_name in stage._item_environments
+                    for fpath in env_lock_fpaths.get(env_name, [])
+                ]
+            for fpath in fpaths:
+                fpath = stage.path_from_wdir(fpath)
+                if fpath not in stage.inputs:
+                    stage.inputs.append(fpath)

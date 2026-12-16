@@ -1,11 +1,11 @@
 """Tests for the ``releases`` module."""
 
 import os
+import shutil
 import subprocess
 import sys
 import zipfile
 
-import bibtexparser
 import git
 import pytest
 
@@ -17,8 +17,11 @@ from calkit.releases import (
     check_project_release_archive,
     create_bibtex,
     create_citation_cff,
+    create_release_readme,
     ls_files,
+    parse_bibtex,
     read_authors_from_cff,
+    remove_draft,
     set_cff_authors,
     zip_paths,
 )
@@ -143,7 +146,7 @@ def test_create_bibtex():
         doi="10.1234/example",
         record_id="123",
     )
-    entries = bibtexparser.loads(entry).entries
+    entries = parse_bibtex(entry)
     assert len(entries) == 1
     entry = create_bibtex(
         authors=[{"first_name": "A", "last_name": "van der Waals"}],
@@ -152,7 +155,7 @@ def test_create_bibtex():
         doi="10.1234/example",
         record_id="abc-123",
     )
-    entries = bibtexparser.loads(entry).entries
+    entries = parse_bibtex(entry)
     assert len(entries) == 1
     entry = create_bibtex(
         authors=[{"first_name": "A", "last_name": "Smith"}],
@@ -161,8 +164,86 @@ def test_create_bibtex():
         doi=None,
         record_id=None,
     )
-    entries = bibtexparser.loads(entry).entries
+    entries = parse_bibtex(entry)
     assert len(entries) == 1
+
+
+def test_create_release_readme():
+    # An artifact release points back at the project release that built it
+    readme = create_release_readme(
+        release_kind="publication",
+        name="thesis-v1",
+        git_rev="a1b2c3d",
+        title="A Dissertation",
+    )
+    assert readme.startswith("# A Dissertation\n\n")
+    assert "This is the publication from project release thesis-v1" in readme
+    assert "(Git rev: a1b2c3d)" in readme
+    assert f"Calkit v{calkit.__version__}" in readme
+    # A project release says so without repeating itself
+    readme = create_release_readme(
+        release_kind="project", name="v1", git_rev="a1b2c3d", title="Proj"
+    )
+    assert "This is project release v1 (Git rev: a1b2c3d)" in readme
+    assert "from project release" not in readme
+    # With no title, the release name heads it instead
+    readme = create_release_readme(
+        release_kind="project", name="v1", git_rev="a1b2c3d"
+    )
+    assert readme.startswith("# v1\n\n")
+
+
+def test_parse_bibtex(monkeypatch):
+    entry = create_bibtex(
+        authors=[{"first_name": "Jane", "last_name": "Doe"}],
+        release_date="2026-06-03",
+        title="New release",
+        doi="10.5281/zenodo.999",
+        record_id="999",
+    )
+    # Whichever version of bibtexparser is installed, entries come back in
+    # the same shape
+    parsed = parse_bibtex(entry)
+    assert len(parsed) == 1
+    assert parsed[0]["ID"] == "Doe2026_999"
+    assert parsed[0]["ENTRYTYPE"] == "misc"
+    assert parsed[0]["doi"] == "10.5281/zenodo.999"
+    assert parsed[0]["title"] == "New release"
+    # biblatex's types, e.g., what Zenodo and GitHub export for software,
+    # aren't dropped
+    parsed = parse_bibtex("@software{tool, title = {Tool}}")
+    assert [(e["ID"], e["ENTRYTYPE"]) for e in parsed] == [
+        ("tool", "software")
+    ]
+    # Version 2 dropped `loads` in favor of `parse_string` and returns
+    # objects, which is what broke releases before this was normalized
+    import types
+
+    class MockField:
+        def __init__(self, key, value):
+            self.key = key
+            self.value = value
+
+    class MockEntry:
+        key = "Doe2026_999"
+        entry_type = "misc"
+        fields = [
+            MockField("doi", "10.5281/zenodo.999"),
+            MockField("title", "New release"),
+        ]
+
+    v2 = types.ModuleType("bibtexparser")
+    v2.parse_string = lambda text: types.SimpleNamespace(entries=[MockEntry()])
+    monkeypatch.setitem(sys.modules, "bibtexparser", v2)
+    parsed = parse_bibtex(entry)
+    assert parsed == [
+        {
+            "doi": "10.5281/zenodo.999",
+            "title": "New release",
+            "ID": "Doe2026_999",
+            "ENTRYTYPE": "misc",
+        }
+    ]
 
 
 def test_add_bibtex_entry():
@@ -187,7 +268,7 @@ def test_add_bibtex_entry():
     assert appended.startswith(existing)
     assert appended == existing + "\n" + new_entry.strip() + "\n"
     assert appended.count("@misc{Doe2026_999,") == 1
-    assert bibtexparser.loads(appended).entries[0]["doi"] == "10.1/abc"
+    assert parse_bibtex(appended)[0]["doi"] == "10.1/abc"
     # Appending to an empty/nonexistent file yields just the new entry
     from_empty = add_bibtex_entry("", new_entry, replace_ids=[])
     assert from_empty.strip().startswith("@misc{Doe2026_999,")
@@ -381,6 +462,7 @@ def test_zip_paths(tmp_dir):
     sys.platform == "win32",
     reason="TODO: Docker daemon not available on windows-latest GHA runners",
 )
+@pytest.mark.needs("docker")
 def test_archive_docker_images(tmp_dir):
     import calkit
     from calkit.releases import (
@@ -439,3 +521,284 @@ def test_archive_docker_images(tmp_dir):
         assert find_archived_docker_image([]) is None
     finally:
         subprocess.run(["docker", "rmi", "-f", image], capture_output=True)
+
+
+def test_prompt_authors(monkeypatch):
+    import typer
+    from typer.testing import CliRunner
+
+    saved = []
+    settings = calkit.config.Settings(
+        first_name="Ada",
+        last_name="Lovelace",
+        affiliation="Analytical Engines",
+        orcid="0000-0002-1825-0097",
+    )
+    monkeypatch.setattr(calkit.config, "read", lambda: settings)
+    monkeypatch.setattr(
+        calkit.config.Settings, "write", lambda self: saved.append(self)
+    )
+    app = typer.Typer()
+    authors = []
+    save_user = [True]
+
+    @app.command()
+    def main() -> None:
+        authors.clear()
+        authors.extend(calkit.releases.prompt_authors(save_user=save_user[0]))
+
+    runner = CliRunner()
+
+    def run(*answers: str) -> str:
+        result = runner.invoke(app, input="".join(a + "\n" for a in answers))
+        assert result.exit_code == 0, result.output
+        return result.output
+
+    # The user is prefilled as author 1, so Enter accepts each field; a
+    # second author gets no defaults, and can go without an ORCID
+    output = run("", "", "", "", "y", "Charles", "Babbage", "", "", "n")
+    assert authors == [
+        {
+            "first_name": "Ada",
+            "last_name": "Lovelace",
+            "affiliation": "Analytical Engines",
+            "orcid": "0000-0002-1825-0097",
+        },
+        {"first_name": "Charles", "last_name": "Babbage"},
+    ]
+    # Nothing changed, so there's nothing to save or ask about
+    assert not saved
+    assert "Save author 1" not in output
+    # A mistyped ORCID is caught and asked for again
+    output = run("", "", "", "0000-0002-1825-0098", "0000-0002-1825-0097", "n")
+    assert "check digit" in output
+    assert authors[0]["orcid"] == "0000-0002-1825-0097"
+    # A dry run doesn't offer to save a change
+    save_user[0] = False
+    output = run("", "", "Difference Engines", "", "n")
+    assert "Save author 1" not in output
+    assert not saved
+    save_user[0] = True
+    # A changed affiliation (and an ORCID given as a URL) is offered for
+    # saving, and saved when accepted
+    run(
+        "",
+        "",
+        "Difference Engines",
+        "https://orcid.org/0000-0002-1825-0097",
+        "y",
+        "n",
+    )
+    assert authors[0]["orcid"] == "0000-0002-1825-0097"
+    assert len(saved) == 1
+    assert settings.affiliation == "Difference Engines"
+    # A '-' leaves out a prefilled value
+    run("", "", "-", "", "n", "n")
+    assert "affiliation" not in authors[0]
+    assert authors[0]["orcid"] == "0000-0002-1825-0097"
+    # Someone else as author 1 doesn't inherit the user's affiliation or
+    # ORCID, and saving them as the user clears the ones left out
+    output = run("Grace", "Hopper", "", "", "y", "n")
+    assert authors == [{"first_name": "Grace", "last_name": "Hopper"}]
+    assert settings.first_name == "Grace"
+    assert settings.affiliation is None
+    assert settings.orcid is None
+
+
+def test_remove_draft(tmp_dir, monkeypatch, httpserver):
+    monkeypatch.setenv(
+        "CALKIT_INVENIO_BASE_URL_ZENODO", httpserver.url_for("").rstrip("/")
+    )
+    monkeypatch.setenv("ZENODO_TOKEN", "test-token")
+    # A published record is served; a draft's only exists under /draft
+    httpserver.expect_request("/records/pub1", method="GET").respond_with_json(
+        {"id": "pub1"}
+    )
+    for record_id in ["draft2", "draft3", "draft4"]:
+        httpserver.expect_request(
+            f"/records/{record_id}", method="GET"
+        ).respond_with_json({"message": "Not registered"}, status=404)
+    for record_id in ["draft2", "draft4"]:
+        httpserver.expect_request(
+            f"/records/{record_id}/draft", method="DELETE"
+        ).respond_with_data("", status=204)
+    # Already deleted from the service's website
+    httpserver.expect_request(
+        "/records/draft3/draft", method="DELETE"
+    ).respond_with_json({"message": "Not found"}, status=404)
+    authors = [{"first_name": "Jane", "last_name": "Doe"}]
+
+    def write_project(releases: dict, cited: str) -> str:
+        badge_doi = releases[cited]["doi"]
+        ck_info = {
+            "title": "Test project",
+            "releases": releases,
+            "references": [{"path": "references.bib"}],
+        }
+        calkit.save_calkit_info(ck_info)
+        if os.path.isdir(".calkit/releases"):
+            shutil.rmtree(".calkit/releases")
+        references = "@article{smith2020,\n\tdoi = {10.1/abc},\n}\n"
+        for name, release in releases.items():
+            if release.get("doi"):
+                references += "\n" + create_bibtex(
+                    authors=authors,
+                    release_date=release["date"],
+                    title=name,
+                    doi=release["doi"],
+                    record_id=release["record_id"],
+                )
+                references += "\n"
+            os.makedirs(f".calkit/releases/{name}/files")
+            with open(f".calkit/releases/{name}/files/archive.zip", "w") as f:
+                f.write("zip")
+        with open("references.bib", "w") as f:
+            f.write(references)
+        with open("README.md", "w") as f:
+            f.write(
+                "# Test project\n\n"
+                f"[![DOI](https://zenodo.org/badge/DOI/{badge_doi}.svg)]"
+                f"(https://doi.org/{badge_doi})\n\nSome text.\n"
+            )
+        if os.path.isfile("CITATION.cff"):
+            os.remove("CITATION.cff")
+        with open("CITATION.cff", "w") as f:
+            calkit.ryaml.dump(
+                create_citation_cff(
+                    ck_info=ck_info,
+                    release_name=cited,
+                    release_date=releases[cited]["date"],
+                    authors=authors,
+                ),
+                f,
+            )
+        return references
+
+    def get_deleted() -> list[str]:
+        return [
+            request.path
+            for request, _ in httpserver.log
+            if request.method == "DELETE"
+        ]
+
+    releases = {
+        "v1": {
+            "kind": "project",
+            "path": ".",
+            "date": "2026-01-01",
+            "publisher": "zenodo",
+            "record_id": "pub1",
+            "doi": "10.5072/zenodo.1",
+        },
+        "v2": {
+            "kind": "project",
+            "path": ".",
+            "date": "2026-02-01",
+            "publisher": "zenodo",
+            "record_id": "draft2",
+            "doi": "10.5072/zenodo.2",
+        },
+        "fig": {
+            "kind": "figure",
+            "path": "fig.png",
+            "date": "2026-02-02",
+            "publisher": "zenodo",
+            "record_id": "draft3",
+            "doi": "10.5072/zenodo.3",
+        },
+        "snapshot": {"kind": "project", "path": ".", "internal": True},
+    }
+    references = write_project(releases, cited="v2")
+    # Nothing but a draft on an archival service is removed
+    with pytest.raises(ValueError, match="does not exist"):
+        remove_draft("nope")
+    with pytest.raises(ValueError, match="not a draft"):
+        remove_draft("snapshot")
+    with pytest.raises(ValueError, match="published on Zenodo"):
+        remove_draft("v1")
+    assert get_deleted() == []
+    assert set(calkit.load_calkit_info()["releases"]) == set(releases)
+    # A draft goes from the service and from everything that cited it, which
+    # goes back to citing the release before it
+    paths = remove_draft("v2")
+    assert get_deleted() == ["/records/draft2/draft"]
+    assert sorted(paths) == [
+        ".calkit/releases/v2",
+        "CITATION.cff",
+        "README.md",
+        "calkit.yaml",
+        "references.bib",
+    ]
+    assert set(calkit.load_calkit_info()["releases"]) == {
+        "v1",
+        "fig",
+        "snapshot",
+    }
+    v2_entry = create_bibtex(
+        authors=authors,
+        release_date="2026-02-01",
+        title="v2",
+        doi="10.5072/zenodo.2",
+        record_id="draft2",
+    )
+    with open("references.bib") as f:
+        assert f.read() == references.replace(v2_entry + "\n\n", "")
+    with open("README.md") as f:
+        assert f.read() == (
+            "# Test project\n\n"
+            "[![DOI](https://zenodo.org/badge/DOI/10.5072/zenodo.1.svg)]"
+            "(https://doi.org/10.5072/zenodo.1)\n\nSome text.\n"
+        )
+    with open("CITATION.cff") as f:
+        cff = calkit.ryaml.load(f)
+    assert cff["version"] == "v1"
+    assert cff["date-released"] == "2026-01-01"
+    assert [i["value"] for i in cff["identifiers"]] == ["10.5072/zenodo.1"]
+    assert read_authors_from_cff()[0]["last_name"] == "Doe"
+    assert not os.path.exists(".calkit/releases/v2")
+    assert os.path.isfile(".calkit/releases/v1/files/archive.zip")
+    # A draft already deleted from the service is still removed here, and
+    # one that isn't a project's leaves the README and CITATION.cff alone
+    paths = remove_draft("fig")
+    assert get_deleted() == ["/records/draft2/draft", "/records/draft3/draft"]
+    assert sorted(paths) == [
+        ".calkit/releases/fig",
+        "calkit.yaml",
+        "references.bib",
+    ]
+    # The last entry goes without leaving a blank line at the end
+    with open("references.bib") as f:
+        assert f.read().endswith("zenodo.1},\n}\n")
+    assert set(calkit.load_calkit_info()["releases"]) == {"v1", "snapshot"}
+    with open("references.bib") as f:
+        assert [e["doi"] for e in parse_bibtex(f.read())] == [
+            "10.1/abc",
+            "10.5072/zenodo.1",
+        ]
+    # With no release before it, nothing's left to cite
+    write_project(
+        {
+            "v0": {
+                "kind": "project",
+                "path": ".",
+                "date": "2026-02-01",
+                "publisher": "zenodo",
+                "record_id": "draft4",
+                "doi": "10.5072/zenodo.4",
+            },
+            "snapshot": {"kind": "project", "path": ".", "internal": True},
+        },
+        cited="v0",
+    )
+    remove_draft("v0")
+    assert get_deleted()[-1] == "/records/draft4/draft"
+    with open("README.md") as f:
+        assert f.read() == "# Test project\n\nSome text.\n"
+    with open("CITATION.cff") as f:
+        cff = calkit.ryaml.load(f)
+    assert "version" not in cff
+    assert "date-released" not in cff
+    assert "identifiers" not in cff
+    assert cff["authors"][0]["family-names"] == "Doe"
+    with open("references.bib") as f:
+        assert f.read() == "@article{smith2020,\n\tdoi = {10.1/abc},\n}\n"

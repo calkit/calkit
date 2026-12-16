@@ -29,7 +29,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Install Juliaup
-        uses: julia-actions/install-juliaup@1cc1b0ecfb06c04ff09fe24cab1476106460750e # v3.1.5
+        uses: julia-actions/install-juliaup@ac1bed66e8369307bff3d25a4fa3f6b85cdfcfe7 # v3.1.7
         with:
           channel: "1" # Installs the latest v1 Julia version via Juliaup
       # Restore what's already there so a run that changes nothing is cheap,

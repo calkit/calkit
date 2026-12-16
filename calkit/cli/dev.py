@@ -26,7 +26,9 @@ def run_python(
     help: Annotated[bool, typer.Option("-h", "--help")] = False,
 ):
     """Start an Python shell in Calkit's environment."""
-    subprocess.run([sys.executable] + sys.argv[3:])
+    from calkit.cli.main.core import get_passthrough_args
+
+    subprocess.run([sys.executable] + get_passthrough_args(depth=2))
 
 
 @dev_app.command(
@@ -44,4 +46,31 @@ def run_ipython(
     """Start an IPython shell in Calkit's environment."""
     from IPython import start_ipython
 
-    start_ipython(argv=sys.argv[3:], user_ns={"calkit": calkit})
+    from calkit.cli.main.core import get_passthrough_args
+
+    start_ipython(
+        argv=get_passthrough_args(depth=2), user_ns={"calkit": calkit}
+    )
+
+
+@dev_app.command(name="upgrade")
+def upgrade(
+    branch: Annotated[
+        str | None,
+        typer.Argument(
+            help=(
+                "Branch to install from: the worktree that has it checked "
+                "out, or else the install's own, if it has no changes. "
+                "Defaults to the current branch."
+            )
+        ),
+    ] = None,
+) -> None:
+    """Update a dev (editable) install: pull the branch and reinstall."""
+    from calkit.cli.core import raise_error
+    from calkit.upgrade import get_dev_upgrade_cmds, run_upgrade_cmds
+
+    try:
+        run_upgrade_cmds(get_dev_upgrade_cmds(branch))
+    except Exception as e:
+        raise_error(str(e))

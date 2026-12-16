@@ -6,6 +6,7 @@ https://github.com/citation-file-format/citation-file-format
 
 import gzip
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -88,6 +89,56 @@ def create_bibtex(
     )
 
 
+def create_release_readme(
+    release_kind: str, name: str, git_rev: str, title: str | None = None
+) -> str:
+    """Describe a release and what produced it, for whoever opens it later.
+
+    A project's releases and its Git tags are the same thing, so point back
+    at the release by name and let the revision it resolves to ride along
+    for anyone wanting to get to exactly this state.
+    """
+    # "the project from project release x" reads badly, so only name the
+    # artifact separately when the release is of something more specific
+    if release_kind == "project":
+        what = f"This is project release {name}"
+    else:
+        what = f"This is the {release_kind} from project release {name}"
+    return (
+        f"# {title or name}\n\n"
+        f"{what} (Git rev: {git_rev}), "
+        f"generated with Calkit v{calkit.__version__}.\n"
+    )
+
+
+def parse_bibtex(text: str) -> list[dict]:
+    """Parse BibTeX text into a list of entries.
+
+    bibtexparser 2 dropped ``loads`` for ``parse_string`` and returns objects
+    instead of dicts, so normalize whichever version is installed to the
+    shape version 1 produced: a dict of fields per entry, with the citation
+    key under ``ID`` and the entry type under ``ENTRYTYPE``. Entry types
+    BibTeX doesn't define but biblatex does, e.g., ``@software``, are kept,
+    which version 1 drops by default.
+    """
+    import bibtexparser  # type: ignore[import-untyped]
+
+    if hasattr(bibtexparser, "loads"):
+        from bibtexparser.bparser import (  # type: ignore[import-untyped]
+            BibTexParser,
+        )
+
+        parser = BibTexParser(ignore_nonstandard_types=False)
+        return list(bibtexparser.loads(text, parser=parser).entries)
+    entries = []
+    for entry in bibtexparser.parse_string(text).entries:
+        fields = {field.key: field.value for field in entry.fields}
+        fields["ID"] = entry.key
+        fields["ENTRYTYPE"] = entry.entry_type
+        entries.append(fields)
+    return entries
+
+
 def _find_bibtex_entry_span(
     text: str, entry_id: str
 ) -> tuple[int, int] | None:
@@ -118,6 +169,23 @@ def _find_bibtex_entry_span(
     return None
 
 
+def remove_bibtex_entries(text: str, entry_ids: list[str]) -> str:
+    """Remove BibTeX entries by citation key, leaving the rest as written."""
+    # Last-to-first so earlier spans stay valid as we splice. De-duplicate
+    # spans in case a key matched more than once.
+    spans = set()
+    for entry_id in entry_ids:
+        span = _find_bibtex_entry_span(text, entry_id)
+        if span is not None:
+            spans.add(span)
+    for start, end in sorted(spans, reverse=True):
+        # Consume any trailing newlines so we don't leave a gap behind
+        while end < len(text) and text[end] in "\r\n":
+            end += 1
+        text = text[:start] + text[end:]
+    return text
+
+
 def add_bibtex_entry(
     existing_text: str, new_entry: str, replace_ids: list[str] | None = None
 ) -> str:
@@ -127,20 +195,7 @@ def add_bibtex_entry(
     (so a re-released version replaces its prior entry); all other existing
     content is preserved byte-for-byte. ``new_entry`` is appended at the end.
     """
-    text = existing_text
-    # Remove replaced entries from the raw text, last-to-first so earlier spans
-    # stay valid as we splice. De-duplicate spans in case a key matched more
-    # than once.
-    spans = set()
-    for entry_id in replace_ids or []:
-        span = _find_bibtex_entry_span(text, entry_id)
-        if span is not None:
-            spans.add(span)
-    for start, end in sorted(spans, reverse=True):
-        # Consume any trailing newlines so we don't leave a gap behind
-        while end < len(text) and text[end] in "\r\n":
-            end += 1
-        text = text[:start] + text[end:]
+    text = remove_bibtex_entries(existing_text, replace_ids or [])
     # Append the new entry, leaving the existing content untouched and adding
     # only the separator newlines needed for exactly one blank line between the
     # last existing entry and the new one
@@ -153,6 +208,14 @@ def add_bibtex_entry(
     else:
         separator = "\n\n"
     return text + separator + new_entry.strip() + "\n"
+
+
+def create_doi_badge(doi: str, service: str) -> str:
+    """Create the Markdown for a README's DOI badge."""
+    return (
+        f"[![DOI]({SERVICES[service]['url']}/badge/DOI/{doi}.svg)]"
+        f"(https://doi.org/{doi})"
+    )
 
 
 def add_doi_badge_to_readme(
@@ -353,6 +416,145 @@ def read_authors_from_cff(path: str = "CITATION.cff") -> list[dict]:
     return authors
 
 
+def remove_draft(name: str) -> list[str]:
+    """Delete a release that was never published, from its archival service
+    and from the project, returning the paths changed.
+
+    The service is asked whether the record was published, since a draft
+    can be published from its website, and a published record is kept for
+    good.
+    """
+    import shutil
+
+    from requests.exceptions import HTTPError
+
+    import calkit.invenio
+
+    def is_missing(e: HTTPError) -> bool:
+        return e.response is not None and e.response.status_code == 404
+
+    ck_info = calkit.load_calkit_info()
+    releases = ck_info.get("releases") or {}
+    if name not in releases:
+        raise ValueError(f"Release '{name}' does not exist")
+    release = releases[name]
+    publisher = release.get("publisher")
+    record_id = release.get("record_id")
+    if release.get("internal") or publisher is None or record_id is None:
+        raise ValueError(
+            f"Release '{name}' is not a draft on an archival service"
+        )
+    # Only a published record is served without /draft
+    try:
+        calkit.invenio.get(f"/records/{record_id}", service=publisher)
+        is_published = True
+    except HTTPError as e:
+        if not is_missing(e):
+            raise
+        is_published = False
+    if is_published:
+        publisher_name = SERVICES.get(publisher, {}).get("name", publisher)
+        raise ValueError(
+            f"Release '{name}' is published on {publisher_name}, "
+            "which keeps published records"
+        )
+    try:
+        calkit.invenio.delete(
+            f"/records/{record_id}/draft", service=publisher, as_json=False
+        )
+    except HTTPError as e:
+        # Already deleted, e.g., from the service's website
+        if not is_missing(e):
+            raise
+    releases.pop(name)
+    calkit.save_calkit_info(ck_info)
+    paths = ["calkit.yaml"]
+    doi = release.get("doi")
+    # The latest project release left is what the README and CITATION.cff
+    # go back to citing
+    project_releases = [
+        (n, r)
+        for n, r in releases.items()
+        if r.get("kind") == "project"
+        and r.get("doi")
+        and r.get("publisher") in SERVICES
+    ]
+    latest_name, latest = (
+        project_releases[-1] if project_releases else ("", {})
+    )
+    for collection in ck_info.get("references") or []:
+        ref_path = collection.get("path")
+        if not doi or not ref_path or not os.path.isfile(ref_path):
+            continue
+        with open(ref_path) as f:
+            text = f.read()
+        try:
+            entry_ids = [
+                e["ID"] for e in parse_bibtex(text) if e.get("doi") == doi
+            ]
+        except Exception:
+            entry_ids = []
+        if entry_ids:
+            new_text = remove_bibtex_entries(text, entry_ids)
+            # An entry at the end leaves the blank line that was before it
+            if new_text.endswith("\n\n") and not text.endswith("\n\n"):
+                new_text = new_text[:-1]
+            with open(ref_path, "w") as f:
+                f.write(new_text)
+            paths.append(ref_path)
+    if doi and os.path.isfile("README.md"):
+        with open("README.md") as f:
+            lines = f.read().split("\n")
+        badge_lines = [
+            i
+            for i, line in enumerate(lines)
+            if line.startswith("[![DOI") and doi in line
+        ]
+        if badge_lines:
+            i = badge_lines[0]
+            if latest:
+                lines[i] = create_doi_badge(latest["doi"], latest["publisher"])
+            else:
+                lines.pop(i)
+                # One of the blank lines that surrounded the badge
+                if 0 < i < len(lines) and not (
+                    lines[i].strip() or lines[i - 1].strip()
+                ):
+                    lines.pop(i)
+            with open("README.md", "w") as f:
+                f.write("\n".join(lines))
+            paths.append("README.md")
+    if release.get("kind") == "project" and os.path.isfile("CITATION.cff"):
+        with open("CITATION.cff") as f:
+            cff = calkit.ryaml.load(f)
+        if isinstance(cff, dict):
+            ids = [
+                i
+                for i in cff.get("identifiers") or []
+                if i.get("value") != doi
+            ]
+            if ids:
+                cff["identifiers"] = ids
+            else:
+                cff.pop("identifiers", None)
+            if cff.get("version") == name:
+                cff.pop("version")
+                cff.pop("date-released", None)
+                if latest:
+                    cff["version"] = latest_name
+                if latest.get("date"):
+                    cff["date-released"] = str(latest["date"])
+            with open("CITATION.cff", "w") as f:
+                calkit.ryaml.dump(cff, f)
+            paths.append("CITATION.cff")
+    release_dir = get_release_dir(name)
+    if os.path.isdir(release_dir):
+        shutil.rmtree(release_dir)
+        # Paths in a project are written with forward slashes everywhere
+        paths.append(release_dir.replace(os.sep, "/"))
+    return paths
+
+
 def ls_files() -> list[str]:
     """List all files to be released."""
     repo = calkit.git.get_repo()
@@ -473,8 +675,13 @@ def make_dvc_md5s(
     return resp
 
 
-def zip_paths(zip_path: str, paths: list[str]) -> None:
+def zip_paths(
+    zip_path: str, paths: list[str], overrides: dict[str, str] | None = None
+) -> None:
     """Create a compressed ZIP from a list of file or directory paths."""
+    if overrides is None:
+        overrides = {}
+    written = set()
     with zipfile.ZipFile(
         zip_path,
         "w",
@@ -482,12 +689,27 @@ def zip_paths(zip_path: str, paths: list[str]) -> None:
     ) as zipf:
         for path in paths:
             if os.path.isdir(path):
-                for root, _, files in os.walk(path):
-                    for filename in files:
-                        fpath = os.path.join(root, filename)
-                        zipf.write(fpath)
-            elif os.path.isfile(path):
-                zipf.write(path)
+                fpaths = [
+                    os.path.join(root, filename)
+                    for root, _, files in os.walk(path)
+                    for filename in files
+                ]
+            else:
+                fpaths = [path]
+            for fpath in fpaths:
+                posix_path = Path(fpath).as_posix()
+                if posix_path in written:
+                    continue
+                written.add(posix_path)
+                if posix_path in overrides:
+                    zipf.writestr(posix_path, overrides[posix_path])
+                else:
+                    zipf.write(fpath)
+        # Write any overrides for paths that weren't in the list, e.g., a
+        # pruned dvc.lock in a project that doesn't track one
+        for posix_path, content in overrides.items():
+            if posix_path not in written:
+                zipf.writestr(posix_path, content)
 
 
 def populate_dvc_cache():
@@ -569,6 +791,8 @@ def save_docker_images(
     Returns breadcrumbs keyed by image ID, which the environment check reads
     to fetch an image back out of a release when no registry can serve it.
     """
+    from calkit.environments import docker as env_docker
+
     ck_info = calkit.load_calkit_info(wdir=wdir)
     resp = {}
     for env_name, env in (ck_info.get("environments") or {}).items():
@@ -576,8 +800,9 @@ def save_docker_images(
             continue
         if not env.get("path"):
             continue
-        image = calkit.docker.get_image_name(env, env_name)
-        if not image:
+        try:
+            image = env_docker.get_image_name(env_name, env, wdir=wdir)
+        except ValueError:
             continue
         info = calkit.docker.inspect_image(image)
         if info is None:
@@ -585,7 +810,7 @@ def save_docker_images(
 
             warn(
                 f"Docker environment '{env_name}' has no local image "
-                f"({image}) to archive; run the pipeline first"
+                f"({image}) to archive; run pipeline"
             )
             continue
         fname = f"docker-image-{env_name}.tar.gz"
@@ -697,3 +922,223 @@ def fetch_archived_docker_image(
     except (subprocess.CalledProcessError, FileNotFoundError):
         return False
     return True
+
+
+def prune_for_stage(
+    ck_info: dict, stage_name: str
+) -> tuple[dict[str, str], list[str]]:
+    """Prune a project down to what's needed to reproduce one stage.
+
+    Returns ``(overrides, paths)``, where ``paths`` are the files to put in
+    the release archive and ``overrides`` maps a path to replacement content
+    for the project files that describe the pipeline, since those need their
+    dropped stages removed rather than being copied verbatim.
+    """
+    import io
+
+    import calkit.pipeline
+
+    required_stages = calkit.pipeline.get_upstream_stages(stage_name)
+
+    def is_required(name: str) -> bool:
+        # Foreach/matrix stages are keyed by base name in calkit.yaml but
+        # generated as "stage@item" in dvc.yaml and dvc.lock
+        return name in required_stages or name.split("@")[0] in required_stages
+
+    # Drop the stages we don't need, along with any environment that only
+    # those stages used
+    stages = ck_info.get("pipeline", {}).get("stages", {})
+    kept_stages = {k: v for k, v in stages.items() if is_required(k)}
+    if "pipeline" in ck_info:
+        ck_info["pipeline"]["stages"] = kept_stages
+    used_envs = {
+        v.get("environment")
+        for v in kept_stages.values()
+        if isinstance(v, dict)
+    }
+    all_envs = ck_info.get("environments") or {}
+    kept_envs = {k: v for k, v in all_envs.items() if k in used_envs}
+    if "environments" in ck_info:
+        ck_info["environments"] = kept_envs
+    overrides = {}
+    buf = io.StringIO()
+    calkit.ryaml.dump(ck_info, buf)
+    overrides["calkit.yaml"] = buf.getvalue()
+    # Regenerate dvc.yaml from the pruned project so the release ships a
+    # pipeline matching its calkit.yaml
+    buf = io.StringIO()
+    calkit.ryaml.dump({"stages": calkit.pipeline.to_dvc(ck_info=ck_info)}, buf)
+    overrides["dvc.yaml"] = buf.getvalue()
+    # Prune dvc.lock to match, so the released pipeline is already
+    # up-to-date and `calkit run` in the archive is a no-op
+    dir_md5s = set()
+    if os.path.isfile("dvc.lock"):
+        with open("dvc.lock") as f:
+            dvc_lock = calkit.ryaml.load(f)
+        if isinstance(dvc_lock, dict) and "stages" in dvc_lock:
+            dvc_lock["stages"] = {
+                k: v for k, v in dvc_lock["stages"].items() if is_required(k)
+            }
+            for stage in dvc_lock["stages"].values():
+                for key in ["deps", "outs"]:
+                    for item in stage.get(key) or []:
+                        md5 = (
+                            item.get("md5") if isinstance(item, dict) else None
+                        )
+                        if md5 and md5.endswith(".dir"):
+                            dir_md5s.add(md5)
+            buf = io.StringIO()
+            calkit.ryaml.dump(dvc_lock, buf)
+            overrides["dvc.lock"] = buf.getvalue()
+    # Work out which files the kept stages actually touch, on top of the
+    # project-level files any release needs to stand on its own
+    needed = {
+        "calkit.yaml",
+        "dvc.yaml",
+        "dvc.lock",
+        "README.md",
+        "CITATION.cff",
+        "LICENSE",
+        ".gitignore",
+        ".dvcignore",
+        ".dvc",
+        ".calkit",
+    }
+    for env in kept_envs.values():
+        env_path = env.get("path") if isinstance(env, dict) else None
+        if env_path:
+            needed.add(Path(env_path).as_posix())
+    dvc_repo = calkit.dvc.get_dvc_repo()
+    root = dvc_repo.root_dir
+    for stage in dvc_repo.index.stages:
+        name = getattr(stage, "name", None)
+        if not name or not is_required(name):
+            continue
+        for item in list(stage.deps) + list(stage.outs):
+            try:
+                needed.add(Path(item.fs_path).relative_to(root).as_posix())
+            except ValueError:
+                # Outside the repo, so it can't go in the archive anyway
+                pass
+    # Pointer files for what was added with DVC, and the .gitignore files
+    # that keep DVC-tracked files out of Git, or a copy would commit them
+    for n in list(needed):
+        needed.add(n + ".dvc")
+        parent = posixpath.dirname(n)
+        while parent:
+            needed.add(parent + ".dvc")
+            needed.add(posixpath.join(parent, ".gitignore"))
+            parent = posixpath.dirname(parent)
+    # The cache is shared across the whole project, so keep only the objects
+    # backing the files we're shipping; without them DVC can't restore the
+    # outputs on the other end
+    cache_md5s = set(dir_md5s)
+    for dvc_file in calkit.dvc.list_files():
+        fpath = Path(dvc_file["path"]).as_posix()
+        if any(fpath == n or fpath.startswith(n + "/") for n in needed):
+            if dvc_file.get("md5"):
+                cache_md5s.add(dvc_file["md5"])
+    cache_paths = {
+        f".dvc/cache/files/md5/{md5[:2]}/{md5[2:]}" for md5 in cache_md5s
+    }
+    cache_prefix = ".dvc/cache/"
+    paths = []
+    for p in ls_files():
+        p_posix = Path(p).as_posix()
+        if p_posix.startswith(cache_prefix):
+            if p_posix in cache_paths:
+                paths.append(p)
+        elif any(p_posix == n or p_posix.startswith(n + "/") for n in needed):
+            paths.append(p)
+    return overrides, paths
+
+
+def _prompt_optional(text: str, default: str | None) -> str | None:
+    """Prompt for a value that can be left out.
+
+    With no default, a blank answer leaves it out. With one, Enter keeps the
+    default, and a ``-`` leaves it out.
+    """
+    import typer
+
+    if default:
+        answer = typer.prompt(f"{text} ('-' for none)", default=default)
+    else:
+        answer = typer.prompt(
+            f"{text} (blank for none)", default="", show_default=False
+        )
+    answer = answer.strip()
+    return None if answer in ["", "-"] else answer
+
+
+def prompt_authors(save_user: bool = True) -> list[dict]:
+    """Prompt for a release's authors.
+
+    The first author defaults to the user, as recorded in the Calkit config,
+    or failing that their name from Git, since it's usually them releasing
+    their own work. With ``save_user``, what they enter there can be saved to
+    the config, so the next release only needs Enter pressed.
+    """
+    import typer
+
+    from calkit.core import normalize_orcid
+
+    me = calkit.config.get_user_author()
+    authors = []
+    n = 0
+    while True:
+        n += 1
+        author: dict = {}
+        author["first_name"] = typer.prompt(
+            f"Enter the first name of author {n}",
+            default=me["first_name"] if n == 1 else None,
+        )
+        author["last_name"] = typer.prompt(
+            f"Enter the last name of author {n}",
+            default=me["last_name"] if n == 1 else None,
+        )
+        # The user's affiliation and ORCID only prefill when author 1 is
+        # still them, not someone else whose name was typed over theirs
+        is_me = n == 1 and (author["first_name"], author["last_name"]) == (
+            me["first_name"],
+            me["last_name"],
+        )
+        affiliation = _prompt_optional(
+            f"Enter the affiliation of author {n}",
+            default=me["affiliation"] if is_me else None,
+        )
+        if affiliation:
+            author["affiliation"] = affiliation
+        while True:
+            orcid = _prompt_optional(
+                f"Enter the ORCID of author {n}",
+                default=me["orcid"] if is_me else None,
+            )
+            if orcid is None:
+                break
+            try:
+                # Releases want the bare identifier, which CITATION.cff
+                # turns back into a URL
+                author["orcid"] = normalize_orcid(orcid).removeprefix(
+                    "https://orcid.org/"
+                )
+                break
+            except ValueError as e:
+                typer.echo(str(e))
+        authors.append(author)
+        # Author 1 isn't always the person releasing, so ask before saving
+        if (
+            n == 1
+            and save_user
+            and calkit.config.differs_from_user_author(author)
+            and typer.confirm(
+                "Save author 1 as you, to prefill future releases?",
+                default=True,
+            )
+        ):
+            calkit.config.save_user_author(author)
+        if not typer.confirm(
+            "Are there more authors to enter?", default=False
+        ):
+            break
+    return authors

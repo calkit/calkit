@@ -8,6 +8,17 @@ The archived release should then be cited in the article
 so readers can follow the citation back to the project
 files in order to reproduce or reuse the results.
 
+<!-- TODO: needs human review -->
+
+To share one figure or document along the way,
+e.g., in a chat or email,
+a [kit](kits.md) is lighter:
+a copy of the file that carries what made it.
+Each kit is recorded as a Git tag at the commit it came from,
+so it's clear which version of the project made it
+and what's changed since,
+with nothing to archive.
+
 ## Integrating with Zenodo
 
 Calkit can archive whole projects or individual artifacts to
@@ -59,7 +70,16 @@ You can also use the `--description` flag to add more details.
 
 When this is called, Calkit will:
 
-- Compress and upload all files kept in Git and DVC to Zenodo,
+<!-- TODO: needs human review -->
+
+- Check the project's [requirements](requirements.md) are met,
+  offering to install missing apps as `calkit run` does,
+  and that the pipeline is up-to-date,
+  before anything is archived.
+- Compress all files kept in Git and DVC,
+  extract the archive and run its pipeline to check it reproduces on its
+  own,
+  then upload it to an archival service like Zenodo,
   which will produce a DOI,
   ensuring the release can be accessed even if the repo is relocated.
 - Create a Git tag. This can be used to create a release on GitHub if desired.
@@ -74,6 +94,24 @@ When this is called, Calkit will:
 - Archive the images of any Docker environments built from a Dockerfile in
   the project (see [Archiving Docker images](#archiving-docker-images)).
 - Create a GitHub release with a link to the Zenodo record.
+
+Releasing the same path again creates a **new version** of the same Zenodo
+record rather than a separate one,
+so all versions share a concept DOI and cite as one thing.
+Calkit works out which record to add a version to by looking up the previous
+release in the `releases` section of `calkit.yaml`.
+
+<!-- prettier-ignore -->
+!!! warning
+
+    This means the release record has to make it back to the branch you
+    release from.
+    If you skip committing it with `--no-commit`,
+    or commit it to a branch that never gets merged,
+    the next release won't find the earlier record
+    and will mint a brand new Zenodo record instead of a new version of the
+    existing one.
+    Zenodo has no way to merge two records after the fact.
 
 ## Archiving Docker images
 
@@ -161,6 +199,20 @@ When creating a release, Calkit reads the authors from `CITATION.cff`; if
 none are defined yet, it will prompt you to enter them and write them to
 `CITATION.cff` (existing author entries are always preserved).
 
+The first author is prefilled with your own details, so that releasing your
+own work only takes pressing Enter.
+These come from your Calkit config, which you can set ahead of time with:
+
+```sh
+calkit config set first_name Ada
+calkit config set last_name Lovelace
+calkit config set affiliation "Analytical Engines"
+calkit config set orcid 0000-0002-1825-0097
+```
+
+If they aren't set, the name is taken from Git's `user.name`, and whatever
+you enter for the first author can be saved to the config for next time.
+
 ## Releasing other types of artifacts individually
 
 To release only one artifact, e.g., a dataset or publication,
@@ -172,6 +224,49 @@ calkit new release \
     --kind publication \
     path/to/the/publication.pdf
 ```
+
+### Including what reproduces the artifact
+
+By default this releases the artifact on its own.
+In a project that builds more than one thing,
+you may want to ship a single publication together with everything
+needed to rebuild it,
+and nothing else.
+Adding the `--pipeline` option does that:
+
+```sh
+calkit new release \
+    --name my-publication-v1 \
+    --kind publication \
+    --pipeline \
+    path/to/the/publication.pdf
+```
+
+Calkit finds the pipeline stage that produces the path,
+walks back through the stages it depends on,
+and archives the artifact alongside those stages,
+their inputs and environments,
+and a `calkit.yaml`, `dvc.yaml`, and `dvc.lock` pruned to match.
+Stages that have nothing to do with the artifact are left out.
+Before the release goes out,
+the archive is extracted and run to check it reproduces on its own.
+
+<!-- TODO: needs human review -->
+
+Since running it needs the project's requirements met,
+those are checked first, before anything is archived.
+
+<!-- prettier-ignore -->
+!!! note
+
+    The pipeline must be up-to-date before releasing,
+    since the release records the state that produced the artifact.
+
+<!-- TODO: needs human review -->
+
+To release the artifact as a single file that carries what makes it,
+use `--kit` instead, which embeds a [kit](kits.md) in the released
+copy.
 
 ## Releasing to CaltechDATA
 
@@ -189,3 +284,5 @@ calkit config set caltechdata_token {paste CaltechDATA token here}
 
 Then, in the `new release` command, simply add the `--to caltechdata`
 option.
+Large files are uploaded in parts straight to CaltechDATA's storage, since a
+single request that big would be refused by the proxy in front of its API.

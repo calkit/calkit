@@ -3,7 +3,16 @@
   "name": "Calkit",
   "description": "Work with your Calkit projects from GitHub and Overleaf.",
   "version": "0.1.0",
-  "minimum_chrome_version": "114",
+  "minimum_chrome_version": "121",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "browser-ext@calkit.io",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": ["authenticationInfo", "browsingActivity", "websiteContent"]
+      }
+    }
+  },
   "icons": {
     "16": "icons/calkit-16.png",
     "32": "icons/calkit-32.png",
@@ -20,16 +29,21 @@
       "128": "icons/calkit-128.png"
     }
   },
-  "options_page": "options.html",
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
   "background": {
-    "service_worker": "background.js",
+    "service_worker": "worker.js",
     "type": "module"
   },
-  "permissions": ["storage", "tabs", "scripting", "activeTab"],
+  "permissions": ["storage", "tabs", "scripting", "activeTab", "cookies"],
+  "optional_permissions": ["nativeMessaging"],
   "host_permissions": [
     "https://api.calkit.io/*",
     "https://api.staging.calkit.io/*",
     "http://api.localhost/*",
+    "https://www.overleaf.com/*",
     "https://storage.googleapis.com/*",
     "https://s3.amazonaws.com/*",
     "https://*.s3.amazonaws.com/*"
@@ -43,10 +57,21 @@
     {
       "matches": [
         "https://www.overleaf.com/project/*",
-        "https://overleaf.com/project/*"
+        "https://overleaf.com/project/*",
+        "https://www.overleaf.com/user/settings*",
+        "https://overleaf.com/user/settings*"
       ],
       "js": ["content/overleaf.js"],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.overleaf.com/project/*",
+        "https://overleaf.com/project/*"
+      ],
+      "js": ["content/overleaf-editor.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
     },
     {
       "matches": [
@@ -87,6 +112,15 @@
     }
   ],
   "web_accessible_resources": [
+    {
+      "resources": [
+        "review.html",
+        "script-editor.html",
+        "terminal.html",
+        "graph.html"
+      ],
+      "matches": ["https://www.overleaf.com/*", "https://overleaf.com/*"]
+    },
     {
       "resources": ["viewer.html"],
       "matches": ["https://github.com/*"]

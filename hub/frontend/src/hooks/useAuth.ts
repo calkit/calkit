@@ -11,10 +11,12 @@ import {
   type UserRegister,
   UsersService,
 } from "../client"
+import { getAnalyticsConsentToSave } from "../lib/analytics"
 import {
   clearTokens,
   forceRefreshAccessToken,
   getAccessToken,
+  getRefreshToken,
   isAuthenticationError,
   popPostLoginRedirect,
   storeTokens,
@@ -24,6 +26,10 @@ import useCustomToast from "./useCustomToast"
 const isLoggedIn = () => {
   return getAccessToken() !== null
 }
+
+// Set once logging out starts, since an invalid session can ask on every
+// render until the page goes
+let loggingOut = false
 
 const useAuth = () => {
   const [error, setError] = useState<string | null>(null)
@@ -89,7 +95,10 @@ const useAuth = () => {
 
   const login = async (data: AccessToken) => {
     const response = await LoginService.loginAccessToken({
-      bodyLoginLoginAccessToken: data,
+      bodyLoginLoginAccessToken: {
+        ...data,
+        analytics_consent: getAnalyticsConsentToSave(),
+      },
     }).then((response) => response.data)
     storeTokens(response.access_token, response.refresh_token)
   }
@@ -98,6 +107,8 @@ const useAuth = () => {
     mutationFn: login,
     onSuccess: () => {
       const redirectTo = popPostLoginRedirect()
+      // Home shows the start cards to an account with no projects and the
+      // project list to everyone else, so it needs nothing from here.
       navigate({ to: redirectTo || "/" })
     },
     onError: (err: AxiosError) => {
@@ -111,9 +122,10 @@ const useAuth = () => {
 
   const loginGithub = async (data: { code: string; redirectUri: string }) => {
     const response = await LoginService.loginWithGithub({
-      oAuthCodeExchange: {
+      appApiRoutesLoginOAuthCodeExchange: {
         code: data.code,
         redirect_uri: data.redirectUri,
+        analytics_consent: getAnalyticsConsentToSave(),
       },
     }).then((response) => response.data)
     storeTokens(response.access_token, response.refresh_token)
@@ -123,6 +135,8 @@ const useAuth = () => {
     mutationFn: loginGithub,
     onSuccess: () => {
       const redirectTo = popPostLoginRedirect()
+      // Home shows the start cards to an account with no projects and the
+      // project list to everyone else, so it needs nothing from here.
       navigate({ to: redirectTo || "/" })
     },
     onError: (err: AxiosError) => {
@@ -137,9 +151,10 @@ const useAuth = () => {
 
   const loginGoogle = async (data: { code: string; redirectUri: string }) => {
     const response = await LoginService.loginWithGoogle({
-      oAuthCodeExchange: {
+      appApiRoutesLoginOAuthCodeExchange: {
         code: data.code,
         redirect_uri: data.redirectUri,
+        analytics_consent: getAnalyticsConsentToSave(),
       },
     }).then((response) => response.data)
     storeTokens(response.access_token, response.refresh_token)
@@ -149,6 +164,8 @@ const useAuth = () => {
     mutationFn: loginGoogle,
     onSuccess: () => {
       const redirectTo = popPostLoginRedirect()
+      // Home shows the start cards to an account with no projects and the
+      // project list to everyone else, so it needs nothing from here.
       navigate({ to: redirectTo || "/" })
     },
     onError: (err: AxiosError) => {
@@ -161,7 +178,17 @@ const useAuth = () => {
     },
   })
 
-  const logout = () => {
+  const logout = async () => {
+    if (loggingOut) return
+    loggingOut = true
+    // Ends the session on the API too, and clears the second factor's
+    // cookie, as far as it can; signing out here mustn't wait on it
+    try {
+      await LoginService.postLogout(
+        { body: { refresh_token: getRefreshToken() } },
+        { withCredentials: true, timeout: 5000 },
+      )
+    } catch {}
     clearTokens()
     mixpanel.reset()
     localStorage.removeItem("post_login_redirect")

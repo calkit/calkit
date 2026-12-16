@@ -1,6 +1,7 @@
 /**
- * One labeled row in an artifact info panel listing the things that went
- * into it, each a link to where that input lives in the project.
+ * One labeled row in an artifact info panel listing related things, e.g.,
+ * what went into it, each a link to where it lives in the project or one
+ * that opens it in place.
  */
 import { Box, Code, Link, Text } from "@chakra-ui/react"
 import { Link as RouterLink } from "@tanstack/react-router"
@@ -17,14 +18,19 @@ export interface InputLink {
   tooltipPath?: string
   /** Render the label in monospace, for raw paths. */
   code?: boolean
+  /** Opens it in place, e.g., in a viewer, instead of going to `to`. */
+  onClick?: () => void
 }
 
 export default function InputsRow({
   label,
   items,
+  onNavigate,
 }: {
   label: string
   items: InputLink[]
+  /** Called when a link goes to another page, e.g., to close a dialog. */
+  onNavigate?: () => void
 }) {
   if (items.length === 0) return null
   return (
@@ -34,7 +40,12 @@ export default function InputsRow({
       </Text>{" "}
       {items.map((item, i) => {
         const link = (
-          <Link as={RouterLink} to={item.to} search={item.search as any}>
+          <Link
+            as={item.onClick ? undefined : RouterLink}
+            to={item.onClick ? undefined : item.to}
+            search={item.onClick ? undefined : (item.search as any)}
+            onClick={item.onClick ?? onNavigate}
+          >
             {item.code ? (
               <Code fontSize="xs" cursor="pointer">
                 {item.label}

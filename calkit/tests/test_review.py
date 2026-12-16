@@ -64,7 +64,7 @@ def test_plan_and_decide(project: Path) -> None:
         "as shown by \\citet{smith2020}" in Path("paper/main.tex").read_text()
     )
     assert "sampling frequency" in Path("paper/methods.tex").read_text()
-    path = calkit.review.write_record(record)
+    (path,) = calkit.review.write_record(record)
     assert LatexDocxMerge.model_validate_json(Path(path).read_text())
     # The decisions stick on the next pass
     plan = calkit.review.plan("reviews/returned.docx")
@@ -110,7 +110,7 @@ def test_plan_from_outside_the_project(
     record = calkit.review.apply(plan, accept=set(keys))
     assert [c.status for c in record.changes] == ["applied", "applied"]
     assert "as shown by" in (project / "paper/main.tex").read_text()
-    rel = calkit.review.write_record(record, wdir=str(project))
+    (rel,) = calkit.review.write_record(record, wdir=str(project))
     assert not os.path.isabs(rel) and (project / rel).is_file()
     assert not os.path.exists(project.parent / rel)
     plan = calkit.review.plan("reviews/returned.docx", wdir=str(project))

@@ -15,6 +15,12 @@ This runs `npm run generate-client` in the frontend directory, which:
 - Generates TypeScript client SDK files in `frontend/src/client`
 - Formats the output with Biome
 
+The spec is fetched over HTTP, so a dev stack has to be up (`make dev`).
+`frontend/openapi.json` is gitignored, but `frontend/src/client` is
+committed, and the end-to-end CI job regenerates it against the stack it
+already runs and fails if it differs, so a backend change that lands
+without a regenerated client won't merge.
+
 ## Code Formatting
 
 Format all code (frontend and backend) in one command:
@@ -42,6 +48,14 @@ Key points:
 - **Frontend**: React + Vite in `frontend/` directory
 - **Docker**: Services orchestrated with Docker Compose; see `docker-compose.yml`
 - **Development**: Use `make dev` to start all services
+- **Stacks per worktree**: each worktree has its own stack, with its own
+  database and DVC data, named by `COMPOSE_PROJECT_NAME` in `hub/.env`, so
+  plain `docker compose` commands from `hub/` reach this worktree's stack.
+  `make dev` sets the name the first time, from the worktree's directory
+  (the checkout named `calkit` keeps `calkit`), and copies `.env` from the
+  main checkout if there isn't one; `make dotenv` does both without starting
+  the stack. Stacks share ports, so stop another worktree's stack before
+  starting this one; `make dev` says which.
 
 ## Testing
 
@@ -67,6 +81,11 @@ docker compose exec backend bash ./tests-start.sh app/tests/api/routes/test_user
 
 Note the paths are relative to `backend/`, which is the container's working
 directory, not the repo root.
+
+Backend tests go in the module that mirrors the code they exercise, e.g.,
+tests for routes in `app/api/routes/projects/core.py` go in
+`app/tests/api/routes/projects/test_core.py`.
+Don't start a new test module for a feature.
 
 ## Troubleshooting
 
@@ -178,7 +197,7 @@ divergence from that baseline noise.
 ### Modifying API Contracts
 
 1. Update backend route in `backend/app/api/routes/`
-2. Regenerate the client: `make frontend-client`
+2. Regenerate the client: `make frontend-client` (required; CI checks it)
 3. Update frontend code to use new/changed SDK methods
 4. Format both: `make format`
 
@@ -195,19 +214,45 @@ divergence from that baseline noise.
 - Docker frontend build: `docker compose build frontend`
 - Backend tests: `make test-backend`
 
+### Keeping password managers out of forms
+
+<!-- TODO: needs human review -->
+
+Password managers fill fields they think hold personal information,
+so only a person's own name, email, and password should be filled.
+Every other text input, e.g., a connection name, a region, or an API key,
+needs to be kept out of autofill:
+
+- Spread `noAutofill` from `frontend/src/lib/autofill.ts` onto each input.
+  It sets `autoComplete="off"` and the opt-outs for 1Password, LastPass,
+  Bitwarden, and Dashlane (`data-form-type="other"`).
+  A form-level opt-out isn't enough.
+- Dashlane ignores its own opt-out when it's confident about a field,
+  and decides from the label's text and the input's `name` and id.
+  Words like "region", "URL", and "ID" mark fields as an address,
+  a website, or a username, and "name" can too,
+  so a form field holding something's name shouldn't be called `name`.
+  Reword the label, e.g., "Endpoint" rather than "Endpoint URL",
+  or, when the word is the right one, split it with a zero-width space,
+  e.g., `Regi{"\u200b"}on`.
+- Don't use `type="password"` for anything but the user's password.
+  Any password field makes the whole form look like a login or sign-up,
+  so the other fields get filled with a username and name.
+  Mask secrets with `sx={maskedText}` from the same module instead.
+- Check what Dashlane made of a form in the browser's dev tools:
+  it marks inputs it has read with `data-dashlane-classification`,
+  which should be `other`.
+
 ## Misc rules
 
-- Git commits and pushes are for humans, not agents.
 - No blank lines in functions. This only covers blank lines we write, not ones
   the auto-formatter inserts, e.g., ruff-format adds one after an in-function
   import block. Don't delete those; `ruff format` will just put them back.
 - API endpoint functions should start with their REST verbs,
   e.g., `post_something` or `get_something`.
 - Search inputs should always be clearable.
-- Disable browser and password manager autocomplete on most form fields,
-  e.g., with `autoComplete="off"`, `data-form-type="other"`, and
-  `data-lpignore="true"`, since they usually don't hold personal information.
-  Leave it on for genuine personal fields, e.g., login email and password.
+- Disable browser and password manager autofill on form fields;
+  see [Keeping password managers out of forms](#keeping-password-managers-out-of-forms).
 - Changes to the UI state, e.g., a selected tab or a modal open,
   should typically be part of query params so a link will show a similar state.
 - Tooltips should always have the same hover delay site-wide.

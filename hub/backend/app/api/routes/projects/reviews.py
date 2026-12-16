@@ -32,15 +32,10 @@ import calkit.docx
 import calkit.latex
 import calkit.review
 from app.api.deps import CurrentUser, SessionDep
-from app.config import settings
-from app.dvc import get_data_fpath_for_md5, run_dvc_command
+from app.dvc import run_dvc_command
 from app.git import get_repo, record_project_update
 from app.models import Project
-from app.storage import (
-    get_object_fs,
-    make_data_fpath,
-    remove_gcs_content_type,
-)
+from app.storage import get_project_storage, put_project_objects
 from calkit.models.docx import (
     LatexDocxComment,
     LatexDocxEdit,
@@ -161,33 +156,24 @@ def _materialize(project: Project, wdir: str, path: str) -> str:
     md5 = str(out.get("md5") or "")
     if os.path.isfile(full) and _md5(full) == md5:
         return "dvc"
-    fs = get_object_fs()
-    fpath = get_data_fpath_for_md5(
-        owner_name=project.owner_account_name,
-        project_name=project.name,
-        md5=md5,
-        fs=fs,
-    )
-    if fpath is None:
+    found = app.projects.find_out_object(project, out)
+    if found is None:
         raise HTTPException(404, f"{path} has not been pushed to storage")
+    storage, fpath = found
     os.makedirs(os.path.dirname(full), exist_ok=True)
-    with fs.open(fpath, "rb") as src, open(full, "wb") as dst:
+    with storage.fs.open(fpath, "rb") as src, open(full, "wb") as dst:
         dst.write(src.read())
     return "dvc"
 
 
-def _store(project: Project, md5: str, data: bytes) -> None:
-    fs = get_object_fs()
-    fpath = make_data_fpath(
-        owner_name=project.owner_account_name,
-        project_name=project.name,
-        idx=md5[:2],
-        md5=md5[2:],
+def _store(session: Session, project: Project, md5: str, data: bytes) -> None:
+    # New objects go to the project's current storage
+    put_project_objects(
+        get_project_storage(session, project),
+        project.owner_account_name,
+        project.address,
+        [(f"files/md5/{md5[:2]}/{md5[2:]}", data)],
     )
-    with fs.open(fpath, "wb") as f:
-        f.write(data)  # type: ignore[arg-type]
-    if settings.ENVIRONMENT != "local":
-        remove_gcs_content_type(fpath)
 
 
 def _last_merged(wdir: str, export_id: str, docx: str) -> datetime | None:
@@ -196,7 +182,7 @@ def _last_merged(wdir: str, export_id: str, docx: str) -> datetime | None:
         return None
     latest: datetime | None = None
     for name in os.listdir(merges_dir):
-        if not name.startswith(export_id + "-"):
+        if not name.endswith(f"-{export_id}.json"):
             continue
         try:
             record = LatexDocxMerge.model_validate_json(
@@ -258,7 +244,11 @@ def default_review_path(filename: str | None, suffix: str = "") -> str:
 
 
 def stage_review(
-    project: Project, repo: git.Repo, path: str, data: bytes
+    session: Session,
+    project: Project,
+    repo: git.Repo,
+    path: str,
+    data: bytes,
 ) -> tuple[str, str]:
     """Put a reviewed document in the working tree under DVC, staged.
 
@@ -299,7 +289,7 @@ def stage_review(
         to_stage.append(gitignore)
     repo.git.add(to_stage)
     out = _pointer(wdir, path) or {}
-    _store(project, str(out.get("md5") or _md5(full)), data)
+    _store(session, project, str(out.get("md5") or _md5(full)), data)
     return path, wdir
 
 
@@ -388,7 +378,7 @@ def post_project_latex_review(
     repo = get_repo(
         project=project, user=current_user, session=session, ttl=None
     )
-    path, wdir = stage_review(project, repo, path, data)
+    path, wdir = stage_review(session, project, repo, path, data)
     commit_staged(project, repo, session, message or f"Add {path}")
     plan, review = _plan(project, wdir, path, "dvc")
     return LatexReviewPlan(
@@ -481,8 +471,8 @@ def post_project_latex_review_merge(
     if decided:
         # A pass that decided nothing leaves no record, so the history is
         # of decisions rather than of page loads
-        record_path = calkit.review.write_record(record, wdir=wdir)
-        repo.git.add([record_path] + plan.paths)
+        record_paths = calkit.review.write_record(record, wdir=wdir)
+        repo.git.add(record_paths + plan.paths)
     if decided and repo.git.diff(["--staged", "--name-only"]):
         applied = sum(1 for c in record.changes if c.status == "applied")
         comments = record.comments_added + record.comments_updated

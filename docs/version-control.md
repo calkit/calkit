@@ -1,7 +1,10 @@
 # Version control
 
-Version control is one of the pillars of reproducibility.
-However, the current de facto version control system (VCS),
+Keeping a history of all changes to the project
+is one of the pillars of reproducibility,
+and using a real version control system (VCS) instead of, e.g., ad hoc
+file name suffixes is a must to improve efficiency and avoid mistakes.
+However, the current de facto VCS,
 [Git](https://git-scm.com),
 was designed primarily for complex software development projects,
 and thus provides lots of control and flexibility,
@@ -158,6 +161,18 @@ save in version control.
 This provides the most automated and hands of experience
 but gives the least control.
 
+<!-- TODO: needs human review -->
+
+If someone else pushed first, e.g., from another machine or the hub,
+`calkit save` merges their changes in and pushes again,
+leaving stages that ran on both sides to rerun.
+If you both changed the same lines of a file,
+it stops and names the file;
+keep what should stay between the `<<<<<<<` and `>>>>>>>` marks,
+delete the marks, then run `calkit merge --continue`.
+`calkit run --save` merges before running, so the run includes their
+changes.
+
 Options:
 
 - `[PATHS]...`: Specify a list of paths to save. Not required if `--all` is
@@ -198,6 +213,24 @@ which sets it up to be committed.
 Calkit will determine based on its type and size if it should be tracked
 with Git or DVC and act accordingly.
 
+<!-- TODO: needs human review -->
+
+Figures, i.e., PNG, JPEG, PDF, and SVG files, go in Git unless they're over
+1 MB, so a clone has them.
+If a figure stored in Git grows past that,
+`calkit save` asks to move it to DVC.
+
+<!-- TODO: needs human review -->
+
+Office documents, e.g., `.docx`, `.xlsx`, and `.pptx` files, go in DVC,
+since each saved version would stay in Git's history at about full size.
+A directory headed for Git is sorted file by file,
+so a slide deck in a folder of notes still goes to DVC.
+The lock files Office (`~$*`) and LibreOffice (`.~lock.*#`) keep
+beside an open document are ignored rather than added,
+along with other files Calkit ignores automatically,
+unless `--no-auto-ignore` is passed.
+
 Options:
 
 - `--to`, `-t`: Manually specify `git`, `dvc`, or `dvc-zip` as the tracking
@@ -207,6 +240,76 @@ Options:
 - `--auto-commit-message`, `-M`: Commit with an automatically-generated message.
   Only compatible when adding one path.
 - `--push`: Push to the Git or DVC remote after committing.
+
+## Merging branches
+
+Calkit keeps a record of each pipeline stage's last run,
+in `dvc.lock` and `.calkit/stage-runs.json`.
+When you and a collaborator both run the pipeline,
+e.g., on different branches,
+Git can report conflicts in these files when you merge,
+since it merges them line by line,
+or mix lines from two runs into a record neither of you made.
+
+Calkit merges them one stage at a time instead.
+To merge a branch into the current one, run:
+
+```sh
+calkit merge other-branch
+```
+
+A stage that only ran on one side keeps that side's results,
+with no questions asked.
+For a stage that ran on both sides,
+Calkit shows when each side ran it and which inputs differ,
+and asks which to keep:
+
+- **Ours**: the results from the current branch.
+- **Theirs**: the results from the branch being merged in.
+- **Rerun**: neither, so `calkit run` runs the stage again.
+
+The choice applies to everything the stage produced,
+so its outputs and its records always agree.
+If a stage's inputs changed on both sides,
+e.g., you both edited its script,
+the merged inputs match neither run,
+so it will rerun either way.
+
+Choices can also be given up front:
+
+```sh
+calkit merge other-branch --theirs fit-model --rerun make-figures
+calkit merge other-branch --prefer theirs
+```
+
+To combine the branch's changes into a single commit, add `--squash`.
+
+If other files conflict, e.g., a script you both edited,
+Calkit stops so you can resolve them.
+Then run `calkit merge --continue` to finish,
+or `calkit merge --abort` to go back to where you started.
+
+### Conflicts from `git pull` and other tools
+
+A merge started some other way, e.g., by `git pull` or your editor,
+can leave these files in conflict too,
+and `calkit status` and `calkit pull` will say so.
+To resolve them, run:
+
+```sh
+calkit fix merge-conflicts
+```
+
+It takes the same choices as `calkit merge`,
+and says how to finish, e.g., with `calkit merge --continue`.
+
+<!-- prettier-ignore -->
+!!! tip
+
+    Running the pipeline, or cloning or pulling with Calkit, sets Git up
+    to merge these files one stage at a time on its own,
+    so most merges won't conflict in them at all.
+    Only stages that ran on both sides need a choice.
 
 ## Line endings across platforms
 
@@ -223,9 +326,41 @@ whatever `core.autocrlf` is set to. Nothing to do.
 
 Files your project commits itself are a different matter, and worth
 thinking about if you collaborate across platforms---a text file that is
-also a stage dependency has the same problem. DVC's
+also a stage dependency, or an output stored in Git, has the same problem.
+`calkit init` and `calkit new project` pin them, adding rules to the start
+of `.gitattributes` that check text files out with LF on every platform
+(and batch files with CRLF, which `cmd.exe` needs). For a project created
+before that, or another way, `calkit check repro` lists the files whose
+line endings Git doesn't pin, and `calkit run` warns when the checkout it's
+running in has CRLF where Git has LF in any of them, which is what makes
+stages rerun. To pin them:
+
+```sh
+calkit fix line-endings
+git commit -m "Pin line endings" .gitattributes
+```
+
+This adds the same rules, unless `.gitattributes` already sets `eol` for
+every file, and rewrites any file in this checkout whose line endings
+don't match, keeping uncommitted changes. Otherwise a checkout made before
+the rules keeps its CRLF files, and Git shows each as modified, with an
+empty diff, until it's checked out again. No committed file changes:
+`text=auto` leaves binary files alone, and also files committed with CRLF,
+which are checked out the same on every platform already, so there's
+nothing to renormalize.
+
+A [submodule](https://git-scm.com/book/en/v2/Git-Tools-Submodules) is its
+own repo, so the project's `.gitattributes` doesn't reach it, and a stage
+that uses its files has the same problem. `calkit fix line-endings` and
+`calkit clone` turn off `core.autocrlf` in this clone of each submodule
+that doesn't pin its own line endings, so its files have the bytes it
+committed, on every platform, and its own attributes still apply. That's
+for this clone only, so other clones need the same, which `calkit run`
+warns about. To pin it for every clone, and for projects that use it
+without Calkit, commit `* text=auto eol=lf` to the submodule's own
+`.gitattributes`. DVC's
 [guide to running on Windows](https://doc.dvc.org/user-guide/how-to/run-dvc-on-windows)
-covers the options.
+covers the options in more depth.
 
 <!-- prettier-ignore -->
 !!! note
@@ -275,3 +410,23 @@ pipeline:
         - path: results
           storage: dvc-zip
 ```
+
+## Moving files between Git and DVC
+
+If a file is stored in Git and it would be better in DVC,
+e.g., because it's large and its changes are starting to make the
+repo expensive to clone or download,
+its storage location can be changed with:
+
+```sh
+calkit update path-storage
+```
+
+Note that this will not clean out all the previous versions stored in
+Git.
+That can be achieved with
+[git-filter-repo](https://github.com/newren/git-filter-repo).
+Likewise, old versions of files kept in DVC will still live in the local
+and remote caches.
+These can be managed with DVC's garbage collection functionality,
+accessible at `calkit dvc gc`.

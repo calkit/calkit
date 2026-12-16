@@ -54,12 +54,13 @@ import {
 } from "../../lib/tables"
 import ClearableInput from "../Common/ClearableInput"
 import LoadingSpinner from "../Common/LoadingSpinner"
+import Markdown from "../Common/Markdown"
 import TexText from "../Common/TexText"
 
 // Rendering every row of a large table locks the page up for seconds, and
 // nobody reads past the first screenful anyway -- searching and sorting are
 // how you get to a specific row, and both run over the full set.
-const MAX_RENDERED_ROWS = 500
+export const MAX_RENDERED_ROWS = 500
 
 interface TableViewProps {
   table: Table
@@ -75,6 +76,8 @@ interface TableViewProps {
   onSearchChange?: (value: string | undefined) => void
   sort?: string
   onSortChange?: (spec: string | undefined) => void
+  /** The number shown for the first row, for one page of a longer table. */
+  firstRowNumber?: number
   hiddenColumns?: string
   onHiddenColumnsChange?: (spec: string | undefined) => void
 }
@@ -91,6 +94,7 @@ export default function TableView({
   onSortChange,
   hiddenColumns: hiddenColumnsParam,
   onHiddenColumnsChange,
+  firstRowNumber = 1,
 }: TableViewProps) {
   const borderColor = useColorModeValue("gray.200", "gray.600")
   const headBg = useColorModeValue("gray.50", "gray.700")
@@ -245,7 +249,10 @@ export default function TableView({
   }
   if (!parsed) {
     // Nothing tabular in the file: show what's actually there rather than an
-    // empty grid claiming the table has no rows.
+    // empty grid claiming the table has no rows. Markdown is shown as
+    // markdown -- a file written to be read, cited as evidence for an
+    // answer, shouldn't arrive as its own source.
+    const isMarkdown = /\.(md|markdown)$/i.test(table.path)
     return (
       <Box
         borderWidth={1}
@@ -255,15 +262,19 @@ export default function TableView({
         overflow="auto"
         maxHeight={maxHeight}
       >
-        <Code
-          display="block"
-          whiteSpace="pre"
-          bg="transparent"
-          fontSize="xs"
-          p={0}
-        >
-          {text}
-        </Code>
+        {isMarkdown ? (
+          <Markdown>{text}</Markdown>
+        ) : (
+          <Code
+            display="block"
+            whiteSpace="pre"
+            bg="transparent"
+            fontSize="xs"
+            p={0}
+          >
+            {text}
+          </Code>
+        )}
       </Box>
     )
   }
@@ -511,7 +522,7 @@ export default function TableView({
                   onClick={() => selectCell(row.index, null, false)}
                   title="Highlight this row"
                 >
-                  {row.index}
+                  {row.index + firstRowNumber - 1}
                 </Td>
                 {visibleColumns.map((cellIndex) => {
                   const cell = row.cells[cellIndex] ?? ""

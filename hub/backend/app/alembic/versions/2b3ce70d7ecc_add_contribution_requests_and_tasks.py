@@ -1,7 +1,7 @@
 """Add contribution requests and tasks
 
 Revision ID: 2b3ce70d7ecc
-Revises: 97762605447f
+Revises: 5c2e8a7d1f93
 Create Date: 2026-09-09 15:22:52.857210
 
 """
@@ -12,7 +12,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = "2b3ce70d7ecc"
-down_revision = "97762605447f"
+down_revision = "5c2e8a7d1f93"
 branch_labels = None
 depends_on = None
 

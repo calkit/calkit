@@ -6233,7 +6233,8 @@ def test_post_project_in_repo_subfolder(
     assert resp.status_code == 200, resp.text
     assert resp.json()["path"] == "examples/demo"
     assert resp.json()["name"] == "demo"
-    assert resp.json()["title"] == "Project demo"
+    # Keeping the form's title, since its calkit.yaml has none
+    assert resp.json()["title"] == "Project repo"
     assert resp.json()["description"] == "A repo of projects"
     # But only one per folder
     for name, path in [("root-again", "."), ("demo-again", "examples/demo")]:

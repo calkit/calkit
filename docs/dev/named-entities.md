@@ -157,6 +157,40 @@ Where it's kept follows its target:
   so concurrent comments don't conflict,
   replacing the copies in the hub's database.
 
+### Across projects
+
+People who split their work into several projects will want to show
+another project's entity by its name, e.g.:
+
+```typst
+#ckfigure(project: "calkit.io/someone/something", "their-thing")
+```
+
+Imports already do most of this:
+an `imported_from` pinned to a commit,
+a lock recording the hash of what was brought in,
+and the hub telling when the source has changed since.
+A reference to another project's entity could be an import declared
+inline, which compiling turns into the same thing:
+
+- **Run** brings the entity in at the pinned commit,
+  from a local clone or the hub,
+  so the build reads a local copy, as it does an import's.
+- **Status and staleness** say when the other project's entity has
+  changed since the pinned commit,
+  as an import's "update available" does,
+  without rerunning anything until someone takes the update.
+- **Sync** moves the pin forward, and the document reruns as for any
+  changed input.
+- **The name is the other project's,**
+  so a rename there is caught when the pin moves,
+  rather than breaking the build before anyone chose to update.
+
+The PowerPoint links in #2363 already name their project,
+e.g., `calkit://calkit.io/owner/project?kind=value&name=gain`,
+and refuse links to other projects for now;
+reading those would go through the same pinned import.
+
 ## Open questions
 
 - **Required or optional names.**

@@ -289,6 +289,26 @@ def test_write_sync_info_without_calkit_dir(tmp_dir):
     assert written["paper"]["project_id"] == "abc123"
 
 
+def test_ignore_dir_from_inside(tmp_dir):
+    repo = git.Repo.init(tmp_dir)
+    (tmp_dir / "README.md").write_text("x")
+    _commit_all(repo, "Initial commit")
+    overleaf_dir = tmp_dir / ".calkit" / "overleaf"
+    project_dir = overleaf_dir / "abc123"
+    project_dir.mkdir(parents=True)
+    (project_dir / "main.tex").write_text("x")
+    calkit.overleaf.ignore_dir_from_inside(str(overleaf_dir))
+    assert (overleaf_dir / ".gitignore").read_text() == "*\n"
+    # The folder is ignored from inside, so nothing in it shows up as
+    # untracked and the project's own .gitignore is left alone
+    assert not repo.is_dirty(untracked_files=True)
+    assert not (tmp_dir / ".gitignore").exists()
+    # An existing file is not overwritten
+    (overleaf_dir / ".gitignore").write_text("custom\n")
+    calkit.overleaf.ignore_dir_from_inside(str(overleaf_dir))
+    assert (overleaf_dir / ".gitignore").read_text() == "custom\n"
+
+
 def test_pull(tmp_dir):
     # Stand up a repo for the Overleaf project and clone it
     overleaf_dir = tmp_dir / "overleaf"

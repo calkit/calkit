@@ -7,7 +7,7 @@ so they stay current with the results they show.
 The pages in this section cover each tool:
 [LaTeX](../latex.md), with [Overleaf](../overleaf.md) and a
 [round trip through Word](../tutorials/latex-word.md),
-[Quarto](../quarto.md),
+[Quarto](../quarto.md), [Typst](../typst.md),
 and [Office](../tutorials/office.md).
 This page covers what they share, and where they differ.
 
@@ -15,10 +15,11 @@ This page covers what they share, and where they differ.
 
 <!-- TODO: needs human review -->
 
-LaTeX, Quarto, and Markdown documents cite values from results files by
-their path in the project with the same `ckvalue` vocabulary:
+LaTeX, Quarto, Typst, and Markdown documents cite values from results
+files by their path in the project with the same `ckvalue` vocabulary:
 `\ckvalue` in [LaTeX](../latex.md#including-project-components),
 the `ckvalue` shortcode in [Quarto](../quarto.md#values-from-the-pipeline),
+`#ckvalue` in [Typst](../typst.md#values-figures-and-tables-from-the-pipeline),
 and value markers in [Markdown](../pipeline/markdown.md#values),
 with `ckrefval` for values quoted from references.
 LaTeX also includes figures, tables, and other LaTeX by path with
@@ -28,7 +29,7 @@ LaTeX also includes figures, tables, and other LaTeX by path with
 
 <!-- TODO: needs human review -->
 
-A LaTeX or Quarto document's stage depends on what it cites,
+A LaTeX, Quarto, or Typst document's stage depends on what it cites,
 found by reading it,
 so `calkit run` builds it after the stages that produce those,
 and again whenever one changes.
@@ -39,9 +40,9 @@ for it.
 
 <!-- TODO: needs human review -->
 
-LaTeX and Quarto documents build in the project's
+LaTeX, Quarto, and Typst documents build in the project's
 [environments](../environments.md),
-e.g., a TeX Live environment, or one providing Quarto,
+e.g., a TeX Live environment, or one providing Quarto or Typst,
 so every machine builds them the same way.
 Word documents are converted with Word on this machine.
 PowerPoint decks are exported with LibreOffice or PowerPoint,

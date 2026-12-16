@@ -59,6 +59,12 @@ export interface DocumentEngine {
   // The file the preview shows while one is being edited
   getPreviewPath(activePath: string, docPath: string): string
   createPreview(): DocumentPreview
+  // Whether its pages take the next draft in place, without reloading, as
+  // a page that's only a picture of the document can, e.g., Typst's
+  updatesInPlace?: boolean
+  // How long typing pauses before the draft renders, for one that renders
+  // faster or slower than most
+  renderDelayMs?: number
   // What Calkit's extension or plugin needs to render a document, with
   // `sources` the editor's unsaved text and `fetched` files already read
   loadComponents(

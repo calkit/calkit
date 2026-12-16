@@ -584,6 +584,7 @@ class Stage(Model):
         "latex",
         "quarto",
         "myst",
+        "typst",
         "matlab-script",
         "matlab-command",
         "command",
@@ -2360,6 +2361,133 @@ class QuartoStage(Stage):
             if path not in deps:
                 deps.append(path)
         return deps
+
+
+class TypstStage(Stage):
+    """A stage that compiles a Typst document to a PDF.
+
+    It compiles with the project's folder as Typst's root, so the document
+    and Calkit's library, written beside it when the pipeline compiles if
+    it imports it, read the project's files by their paths relative to the
+    project. The files its ``ckvalue``, ``ckfigure``, ``cktable``, and
+    ``ckinclude`` calls read, and the Typst files it imports or includes,
+    are inputs without being listed.
+
+    Typst comes from the stage's environment, e.g., ``typst`` in a Pixi or
+    Conda one, or the machine's with ``_system``.
+    """
+
+    kind: Literal["typst"] = "typst"
+    target_path: str = Field(description="Path to the .typ file to compile.")
+    pdf_path: str | None = Field(
+        default=None,
+        description="Path to write the PDF to. Defaults to the target's, "
+        "with a .pdf extension.",
+    )
+    args: list[str] = Field(
+        default=[],
+        description="Extra arguments passed to 'typst compile', e.g., "
+        "['--input', 'draft=true'].",
+    )
+    pdf_storage: Literal["git", "dvc"] | None = Field(
+        default="dvc", description="Where to store the resulting PDF."
+    )
+
+    # What the document reads, relative to the project, set by preprocess
+    _read_paths: list[str] = PrivateAttr(default_factory=list)
+
+    @property
+    def project_target_path(self) -> str:
+        """The document's path relative to the project."""
+        return posixpath.normpath(
+            posixpath.join(self.wdir or "", self.target_path)
+        )
+
+    @property
+    def output_path(self) -> str:
+        """The PDF's path relative to the stage's ``wdir``."""
+        if self.pdf_path is not None:
+            return self.pdf_path
+        return posixpath.splitext(self.target_path)[0] + ".pdf"
+
+    def preprocess(
+        self,
+        project_dir: str | None,
+        is_output: Callable[[str], bool],
+        write_files: bool = False,
+        is_exact_output: Callable[[str], bool] | None = None,
+    ) -> None:
+        """Find the files the document reads with Calkit's functions and
+        the Typst files it loads, and with ``write_files``, write Calkit's
+        library beside it if it imports it.
+        """
+        import calkit
+        import calkit.typst
+        from calkit.markdown import results_by_name
+
+        def exists(p: str) -> bool:
+            return os.path.isfile(os.path.join(project_dir or "", p))
+
+        self._read_paths = []
+        try:
+            with open(
+                os.path.join(project_dir or "", self.project_target_path),
+                encoding="utf-8",
+            ) as f:
+                text = f.read()
+        except (OSError, UnicodeDecodeError):
+            return
+        components = calkit.typst.extract_components(text)
+        results: dict[str, str] = {}
+        if any(c.kind == "value" for c in components):
+            try:
+                results = results_by_name(
+                    calkit.load_calkit_info(wdir=project_dir, read_only=True)
+                )
+            except ValueError:
+                pass
+        paths = [
+            calkit.typst.get_component_path(c, results) for c in components
+        ] + calkit.typst.extract_loaded_paths(
+            text, self.project_target_path, wdir=project_dir
+        )
+        self._read_paths = [
+            p
+            for p in dict.fromkeys(p for p in paths if p)
+            if exists(p) or exists(p + ".dvc") or is_output(p)
+        ]
+        if write_files and calkit.typst.imports_library(text):
+            calkit.typst.write_library(
+                self.project_target_path, wdir=project_dir
+            )
+
+    @property
+    def dvc_cmd(self) -> str:
+        root = posixpath.relpath(".", posixpath.normpath(self.wdir or "."))
+        args = (
+            ["--root", root] + self.args + [self.target_path, self.output_path]
+        )
+        cmd = "typst compile " + " ".join(quote_arg(a) for a in args)
+        return f"{self.xenv_cmd} {cmd}".strip()
+
+    @property
+    def dvc_deps(self) -> list[str]:
+        return _unique_paths(
+            [self.target_path]
+            + super().dvc_deps
+            + [self.path_from_wdir(p) for p in self._read_paths]
+        )
+
+    @property
+    def dvc_outs(self) -> list[str | dict]:
+        outs = super().dvc_outs
+        listed = [o if isinstance(o, str) else next(iter(o)) for o in outs]
+        if self.output_path not in listed:
+            if self.pdf_storage != "dvc":
+                outs.append({self.output_path: {"cache": False}})
+            else:
+                outs.append(self.output_path)
+        return outs
 
 
 class MystStage(Stage):
@@ -4834,6 +4962,7 @@ class Pipeline(Model):
                 | LatexStage
                 | QuartoStage
                 | MystStage
+                | TypstStage
                 | JsonToLatexStage
                 | QuestionsToLatexStage
                 | ReferencesCheckStage

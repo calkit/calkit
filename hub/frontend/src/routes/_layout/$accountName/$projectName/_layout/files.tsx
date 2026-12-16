@@ -60,6 +60,7 @@ import useProject from "../../../../../hooks/useProject"
 import useRefreshProject from "../../../../../hooks/useRefreshProject"
 import { quartoEngine } from "../../../../../lib/quartoProject"
 import { decodeBase64Utf8 } from "../../../../../lib/strings"
+import { typstEngine } from "../../../../../lib/typstProject"
 
 const fileSearchSchema = z.object({
   path: z.string().catch(""),
@@ -408,11 +409,11 @@ function Files() {
           ? selectedItem.path.replace(/\.pdf$/, ".tex")
           : undefined
       : undefined
-  // A Quarto document gets the Quarto editor and its preview
-  const quartoDocPath: string | undefined =
+  // A Quarto or Typst document gets its editor and preview
+  const documentPath: string | undefined =
     selectedItem?.type === "file" &&
     selectedItem.in_repo &&
-    selectedItem.path.endsWith(".qmd")
+    /\.(qmd|typ)$/.test(selectedItem.path)
       ? selectedItem.path
       : undefined
   // No pipeline deps here (that lives on the Publication object, not a file
@@ -434,7 +435,7 @@ function Files() {
   // LaTeX publication, whose source we derive) gets the LaTeX editor with its
   // preview, everything else textual gets the plain one.
   const canEdit = Boolean(
-    (latexTexPath || quartoDocPath || editableFilePath) &&
+    (latexTexPath || documentPath || editableFilePath) &&
       userHasWriteAccess &&
       !ref,
   )
@@ -684,7 +685,7 @@ function Files() {
                       gitRef={ref}
                       onEditFile={
                         canEdit
-                          ? latexTexPath || quartoDocPath
+                          ? latexTexPath || documentPath
                             ? openEditor
                             : openFileEditor
                           : undefined
@@ -765,14 +766,14 @@ function Files() {
           texPath={latexTexPath}
         />
       )}
-      {editor_open && quartoDocPath && canEdit && (
+      {editor_open && documentPath && canEdit && (
         <DocumentEditor
-          engine={quartoEngine}
+          engine={documentPath.endsWith(".typ") ? typstEngine : quartoEngine}
           isOpen={Boolean(editor_open)}
           onClose={closeEditor}
           ownerName={accountName}
           projectName={projectName}
-          docPath={quartoDocPath}
+          docPath={documentPath}
         />
       )}
     </>

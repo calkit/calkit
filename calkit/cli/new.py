@@ -1032,7 +1032,8 @@ def new_document(
         typer.Argument(
             help=(
                 "Path for the document. Its extension sets the format: "
-                ".tex (LaTeX), .qmd (Quarto), or .md (Markdown or MyST)."
+                ".tex (LaTeX), .qmd (Quarto), .typ (Typst), or .md "
+                "(Markdown or MyST)."
             )
         ),
     ],
@@ -1066,7 +1067,9 @@ def new_document(
 ) -> None:
     """Create a new document."""
     import json
+    import posixpath
 
+    import calkit.typst
     from calkit.latex import escape_tex
 
     # Check inputs
@@ -1075,9 +1078,10 @@ def new_document(
         raise_error("Document path must be inside the project")
     path = posix_path.as_posix()
     ext = posix_path.suffix.lower()
-    if ext not in [".tex", ".qmd", ".md", ".markdown"]:
+    if ext not in [".tex", ".qmd", ".typ", ".md", ".markdown"]:
         raise_error(
-            f"Unknown document format '{ext or path}'; use .tex, .qmd, or .md"
+            f"Unknown document format '{ext or path}'; "
+            "use .tex, .qmd, .typ, or .md"
         )
     if myst and ext not in [".md", ".markdown"]:
         raise_error("--myst only applies to .md documents")
@@ -1100,6 +1104,15 @@ def new_document(
             "Start writing here.\n\n"
             "\\end{document}\n"
         )
+    elif ext == ".typ":
+        # A JSON string is a valid Typst string
+        typst_title = json.dumps(title_line, ensure_ascii=False)
+        content = (
+            f'#import "{calkit.typst.LIBRARY_FNAME}": *\n\n'
+            f"#set document(title: {typst_title})\n\n"
+            f'#align(center, text(17pt, weight: "bold", {typst_title}))\n\n'
+            "Start writing here.\n"
+        )
     elif ext == ".qmd" or myst:
         # A JSON string is a valid YAML double-quoted scalar
         yaml_title = json.dumps(title_line, ensure_ascii=False)
@@ -1109,6 +1122,14 @@ def new_document(
     _check_path_dir(path)
     with open(path, "w") as f:
         f.write(content)
+    added = [path, "calkit.yaml"]
+    # With Calkit's library beside it, so it compiles before the pipeline
+    # has
+    if ext == ".typ":
+        calkit.typst.write_library(path)
+        added.append(
+            posixpath.join(posixpath.dirname(path), calkit.typst.LIBRARY_FNAME)
+        )
     # Declare it in calkit.yaml
     doc = dict(path=path, title=title)
     if description is not None:
@@ -1122,7 +1143,7 @@ def new_document(
         repo = calkit.git.get_repo()
         # Absolute since Git runs from the repo root, which may be above
         # a subproject
-        repo.git.add([os.path.abspath(path), os.path.abspath("calkit.yaml")])
+        repo.git.add([os.path.abspath(p) for p in added])
         if repo.git.diff("--staged"):
             repo.git.commit(["-m", f"Add document {path}"])
 

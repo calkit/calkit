@@ -83,6 +83,7 @@ import calkit.questions
 import calkit.references.values
 import calkit.resources
 import calkit.templates
+import calkit.typst
 from app import (
     arxiv,
     cache,
@@ -205,6 +206,8 @@ from app.models import (
     Result,
     StageStatus,
     Table,
+    TypstComponents,
+    TypstComponentsRequest,
     User,
     UserOrgMembership,
     UserProjectAccess,
@@ -7396,6 +7399,163 @@ def post_project_quarto_components(
     )
 
 
+@router.post("/projects/{owner_name}/{project_name}/typst-components")
+def post_project_typst_components(
+    owner_name: str,
+    project_name: str,
+    req: TypstComponentsRequest,
+    current_user: CurrentUserOptional,
+    session: SessionDep,
+    ref: str | None = None,
+) -> TypstComponents:
+    """What a Typst document needs for Calkit's library when it compiles
+    elsewhere, e.g., in the browser, as the pipeline would write it.
+
+    The document is read from ``sources`` where given, e.g., an editor's
+    unsaved text, and otherwise from the project at ``ref``. The library
+    reads values and files itself, so they're named for the caller to
+    fetch, since one may be large or stored with DVC, and where each came
+    from is worked out here, from the pipeline's status.
+    """
+    from calkit.markdown import results_by_name
+
+    doc_path = _normalize_artifact_file_path(req.path)
+    if not doc_path.endswith(".typ"):
+        raise HTTPException(422, "Only Typst documents are supported")
+    project = app.projects.get_project(
+        owner_name=owner_name,
+        project_name=project_name,
+        session=session,
+        current_user=current_user,
+        min_access_level="read",
+    )
+    repo = get_repo(
+        project=project,
+        user=current_user,
+        session=session,
+        ttl=DEFAULT_REPO_TTL,
+        ref=ref,
+    )
+    tree = get_repo_tree_for_ref(repo, ref, path=project.path)
+    dvc_outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
+    sources = {posixpath.normpath(p): t for p, t in req.sources.items()}
+
+    def is_file(rel: str) -> bool:
+        out = dvc_outs.get(rel)
+        return tree.is_file(rel) or bool(
+            out and out.get("md5") and not str(out["md5"]).endswith(".dir")
+        )
+
+    def read_text(rel: str) -> str | None:
+        if rel in sources:
+            return sources[rel]
+        try:
+            return str(tree.read_bytes(rel).decode("utf-8", errors="replace"))
+        except Exception:
+            return None
+
+    text = read_text(doc_path)
+    if text is None:
+        raise HTTPException(404, f"{doc_path} not found")
+    try:
+        ck_info = ryaml.load(tree.read_bytes("calkit.yaml").decode("utf-8"))
+    except Exception:
+        ck_info = {}
+    ck_info = ck_info if isinstance(ck_info, dict) else {}
+    problems: list[str] = []
+    try:
+        results = results_by_name(ck_info)
+    except ValueError as e:
+        results = {}
+        problems.append(str(e))
+    # Its own and those of the Typst files it loads, which the caller
+    # fetches too
+    loaded = [
+        p
+        for p in calkit.typst.extract_loaded_paths(text, doc_path)
+        if is_file(p) or p in sources
+    ]
+    found = [(doc_path, c) for c in calkit.typst.extract_components(text)]
+    for path in loaded:
+        found += [
+            (path, c)
+            for c in calkit.typst.extract_components(read_text(path) or "")
+        ]
+    written = {
+        posixpath.join(
+            posixpath.dirname(doc_path), calkit.typst.LIBRARY_FNAME
+        ): calkit.typst.get_library_text()
+    }
+    # Values quoted from references, which the pipeline writes before
+    # compiling
+    if any(c.kind == "refval" for _, c in found):
+        for rel, data in calkit.references.values.get_values_data(
+            ck_info
+        ).items():
+            written[rel] = json.dumps(data, indent=2)
+    files = ["calkit.yaml"] if tree.is_file("calkit.yaml") else []
+    files += [p for p in loaded if p not in sources]
+    missing: list[str] = []
+    values = []
+    components = []
+    for document, c in found:
+        path = calkit.typst.get_component_path(c, results)
+        if path is None:
+            continue
+        if c.kind in ("value", "refval"):
+            values.append(
+                calkit.quarto.QuartoValue(
+                    source=c.source,
+                    key=c.key or "",
+                    format=c.format,
+                    path=path,
+                    line=c.line if document == doc_path else 0,
+                    ref=(c.source, c.key or "")
+                    if c.kind == "refval"
+                    else None,
+                )
+            )
+        else:
+            components.append(
+                calkit.quarto.Component(
+                    kind=c.kind,
+                    src=c.source,
+                    path=path,
+                    line=c.line if document == doc_path else 0,
+                    document="" if document == doc_path else document,
+                )
+            )
+        if path in files or path in written or path in missing:
+            continue
+        if is_file(path):
+            files.append(path)
+        else:
+            missing.append(path)
+            problems.append(f"{path} is not in the project yet")
+    provenance = None
+    if components or values:
+        provenance = _get_provenance_records(
+            problems,
+            project=project,
+            repo=repo,
+            ref=ref,
+            tree=tree,
+            is_file=is_file,
+            doc_path=doc_path,
+            text=text,
+            components=components,
+            values=values,
+            stage_kind="typst",
+        )
+    return TypstComponents(
+        written=written,
+        files=files,
+        missing=missing,
+        provenance=provenance,
+        problems=problems,
+    )
+
+
 @router.post("/projects/{owner_name}/{project_name}/myst-components")
 def post_project_myst_components(
     owner_name: str,
@@ -7994,13 +8154,13 @@ def post_project_document(
         logger.warning(f"calkit new document failed: {detail}")
         raise HTTPException(400, detail)
     project_rel_dir = project.path or ""
-    repo.git.add(
-        [
-            "--",
-            posixpath.join(project_rel_dir, path),
-            posixpath.join(project_rel_dir, "calkit.yaml"),
-        ]
-    )
+    added = [path, "calkit.yaml"]
+    # With Calkit's library beside a Typst one, which the CLI writes
+    if path.endswith(".typ"):
+        added.append(
+            posixpath.join(posixpath.dirname(path), calkit.typst.LIBRARY_FNAME)
+        )
+    repo.git.add(["--"] + [posixpath.join(project_rel_dir, p) for p in added])
     repo.git.commit(["-m", f"Add document {path}"])
     push_and_expire(project, repo, in_folder=True)
     return Document(

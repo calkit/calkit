@@ -64,6 +64,10 @@ import {
   getQuartoSourcePath,
   quartoEngine,
 } from "../../../../../lib/quartoProject"
+import {
+  getTypstSourcePath,
+  typstEngine,
+} from "../../../../../lib/typstProject"
 
 const docSearchSchema = z.object({
   path: z.string().optional(),
@@ -80,13 +84,22 @@ export const Route = createFileRoute(
   validateSearch: (search) => docSearchSchema.parse(search),
 })
 
-type Format = "latex" | "myst" | "quarto" | "markdown"
+type Format = "latex" | "myst" | "quarto" | "typst" | "markdown"
 
 const FORMAT_LABELS: Record<Format, string> = {
   latex: "LaTeX",
   myst: "MyST",
   quarto: "Quarto",
+  typst: "Typst",
   markdown: "Markdown",
+}
+
+const FORMAT_EXTENSIONS: Record<Format, string> = {
+  latex: "tex",
+  myst: "md",
+  quarto: "qmd",
+  typst: "typ",
+  markdown: "md",
 }
 
 // Typed against the client, so a kind added on the backend fails to compile
@@ -109,9 +122,12 @@ const PRESENTATION_KINDS: Record<NonNullable<Presentation["kind"]>, string> = {
 
 // The editor a document opens in, from its extension. Markdown previews
 // with MyST, which renders plain Markdown too.
-function getEditorKind(path: string): "latex" | "quarto" | "myst" | null {
+function getEditorKind(
+  path: string,
+): "latex" | "quarto" | "typst" | "myst" | null {
   if (/\.tex$/i.test(path)) return "latex"
   if (/\.qmd$/i.test(path)) return "quarto"
+  if (/\.typ$/i.test(path)) return "typst"
   if (/\.(md|markdown)$/i.test(path)) return "myst"
   return null
 }
@@ -122,6 +138,7 @@ function getFormatName(path: string): string {
   const names: Record<string, string> = {
     tex: "LaTeX",
     qmd: "Quarto",
+    typ: "Typst",
     md: "Markdown",
     markdown: "Markdown",
     pdf: "PDF",
@@ -140,7 +157,7 @@ function getDefaultPath(title: string, format: Format): string {
     .replace(/^-+|-+$/g, "")
   if (!slug) return ""
   if (format === "latex") return `${slug}/main.tex`
-  return `${slug}/${slug}.${format === "quarto" ? "qmd" : "md"}`
+  return `${slug}/${slug}.${FORMAT_EXTENSIONS[format]}`
 }
 
 interface NewDocumentProps {
@@ -204,8 +221,9 @@ function NewDocument({
       return
     }
     // Keep an edited path, with the new format's extension
-    const ext = next === "latex" ? "tex" : next === "quarto" ? "qmd" : "md"
-    setPath((prev) => `${prev.replace(/\.[^/.]*$/, "")}.${ext}`)
+    setPath(
+      (prev) => `${prev.replace(/\.[^/.]*$/, "")}.${FORMAT_EXTENSIONS[next]}`,
+    )
   }
   return (
     <Modal
@@ -516,6 +534,7 @@ function Documents() {
       path: p.path,
       sourcePath:
         getQuartoSourcePath(p) ??
+        getTypstSourcePath(p) ??
         getMystSourcePath(p) ??
         getLatexSourcePath(p) ??
         undefined,
@@ -601,7 +620,7 @@ function Documents() {
         <NoArtifactFound
           icon={FiFileText}
           title="No documents yet"
-          hint="Start one in LaTeX, MyST, Quarto, or Markdown."
+          hint="Start one in LaTeX, MyST, Quarto, Typst, or Markdown."
         >
           {canWrite && (
             <Button
@@ -628,9 +647,17 @@ function Documents() {
       )}
       {userHasWriteAccess &&
         editingDoc &&
-        (editorKind === "quarto" || editorKind === "myst") && (
+        (editorKind === "quarto" ||
+          editorKind === "typst" ||
+          editorKind === "myst") && (
           <DocumentEditor
-            engine={editorKind === "quarto" ? quartoEngine : mystEngine}
+            engine={
+              editorKind === "quarto"
+                ? quartoEngine
+                : editorKind === "typst"
+                  ? typstEngine
+                  : mystEngine
+            }
             isOpen
             onClose={closeEditor}
             ownerName={accountName}

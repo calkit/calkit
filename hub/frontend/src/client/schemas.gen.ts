@@ -14298,6 +14298,79 @@ export const TokenRespSchema = {
   title: "TokenResp",
 } as const
 
+export const TypstComponentsSchema = {
+  properties: {
+    written: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Written",
+      default: {},
+    },
+    files: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Files",
+      default: [],
+    },
+    missing: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Missing",
+      default: [],
+    },
+    provenance: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provenance",
+    },
+    problems: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Problems",
+      default: [],
+    },
+  },
+  type: "object",
+  title: "TypstComponents",
+  description:
+    "What compiling a Typst document elsewhere needs for Calkit's\nlibrary, as the pipeline would write it.",
+} as const
+
+export const TypstComponentsRequestSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    sources: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Sources",
+      default: {},
+    },
+  },
+  type: "object",
+  required: ["path"],
+  title: "TypstComponentsRequest",
+} as const
+
 export const UpdatePasswordSchema = {
   properties: {
     current_password: {

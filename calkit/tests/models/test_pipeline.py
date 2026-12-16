@@ -40,6 +40,7 @@ from calkit.models.pipeline import (
     ReferencesCheckStage,
     ShellScriptStage,
     StageIteration,
+    TypstStage,
     WordToPdfStage,
     quote_arg,
     quote_literal_arg,
@@ -769,6 +770,61 @@ def test_latexstage(tmp_path):
         "paper/_calkit/values.tex",
     ]
     assert all_deps == [expected] * 3
+
+
+def test_typststage(tmp_path):
+    (tmp_path / "calkit.yaml").write_text(
+        "results:\n  - name: metrics\n    path: results/metrics.json\n"
+    )
+    (tmp_path / "paper").mkdir()
+    (tmp_path / "paper" / "paper.typ").write_text(
+        '#import "calkit.typ": *\n'
+        '#include "intro.typ"\n'
+        '#ckvalue("metrics", "rms", format: ".3f")\n'
+        '#ckfigure("figures/fit.png") <fig-fit>\n'
+        '#cktable("results/missing.csv")\n'
+    )
+    (tmp_path / "paper" / "intro.typ").write_text("Hi")
+    (tmp_path / "results").mkdir()
+    (tmp_path / "results" / "metrics.json").write_text('{"rms": 1}')
+    s = TypstStage(
+        name="paper", environment="typst", target_path="paper/paper.typ"
+    )
+    # The figure another stage makes is read, but not a file nothing makes
+    s.preprocess(
+        str(tmp_path),
+        is_output=lambda p: p == "figures/fit.png",
+        write_files=True,
+    )
+    assert (tmp_path / "paper" / "calkit.typ").is_file()
+    sd = s.to_dvc()
+    assert sd["cmd"] == (
+        "calkit xenv -n typst --no-check -- typst compile --root . "
+        "paper/paper.typ paper/paper.pdf"
+    )
+    assert sd["deps"] == [
+        "paper/paper.typ",
+        "results/metrics.json",
+        "figures/fit.png",
+        "paper/intro.typ",
+    ]
+    assert sd["outs"] == ["paper/paper.pdf"]
+    # From a working directory, the root is the project
+    s = TypstStage(
+        name="paper",
+        environment="_system",
+        target_path="paper.typ",
+        wdir="paper",
+        pdf_path="out/paper.pdf",
+        pdf_storage="git",
+        args=["--input", "draft=true"],
+    )
+    s.preprocess(str(tmp_path), is_output=lambda p: False)
+    assert s.dvc_cmd.endswith(
+        "typst compile --root .. --input draft=true paper.typ out/paper.pdf"
+    )
+    assert "../results/metrics.json" in s.dvc_deps
+    assert s.dvc_outs == [{"out/paper.pdf": {"cache": False}}]
 
 
 def test_quartostage(tmp_path):

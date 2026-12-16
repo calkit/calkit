@@ -804,12 +804,23 @@ const DocumentEditor = ({
       if (!next.text.trim()) break
       line = next
     }
-    const before = line.text.trim() ? "\n\n" : ""
-    const after = line.number < doc.lines ? "\n" : ""
-    const insertText = `${before}${text}\n${after}`
+    // Lines of its own, apart from what's around it
+    const prevLine = line.number > 1 ? doc.line(line.number - 1) : null
+    const before = line.text.trim() ? "\n\n" : prevLine?.text.trim() ? "\n" : ""
+    const nextLine = line.number < doc.lines ? doc.line(line.number + 1) : null
+    const after = !nextLine ? "\n" : nextLine.text.trim() ? "\n\n" : ""
+    const others = new Map(
+      git.textPaths
+        .filter((p) => p !== activePath)
+        .map((p) => [p, git.buffersRef.current.get(p) ?? ""]),
+    )
+    const setup = engine.syntax.getSetupChange?.(doc.toString(), others)
+    const changes = [{ from: line.to, insert: `${before}${text}${after}` }]
+    if (setup) changes.unshift(setup)
+    const shift = setup && setup.from <= line.to ? setup.insert.length : 0
     view.dispatch({
-      changes: { from: line.to, insert: insertText },
-      selection: { anchor: line.to + before.length + text.length },
+      changes,
+      selection: { anchor: line.to + shift + before.length + text.length },
       scrollIntoView: true,
     })
     view.focus()

@@ -66,6 +66,13 @@ export interface ComponentSyntax {
   figure(path: string, label: string, caption: string): string
   table(path: string, label: string, caption: string): string
   value(path: string, key: string, format: string): string
+  // What a file needs before it can show a block component, e.g., Quarto's
+  // filter listed in its front matter, given the project's other text
+  // files, or null if nothing
+  getSetupChange?(
+    text: string,
+    others: Map<string, string>,
+  ): { from: number; insert: string } | null
 }
 
 // Words of a file name as an ID, e.g., fig-fit-results for fit_results.png

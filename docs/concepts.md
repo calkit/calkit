@@ -9,6 +9,7 @@ Calkit treats a project as a collection of objects:
 - Documents
   - Publications
   - Presentations
+  - Notes
 - Comments
 - Questions
 

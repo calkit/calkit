@@ -1234,6 +1234,11 @@ def test_get_import_info():
     assert get_import_info({"git_repo_url": "git@github.com:a/b"}) == {
         "git_repo_url": "git@github.com:a/b"
     }
+    # A bare domain is a website, as people write one, but a word isn't
+    assert get_import_info({"url": "example.com/data.csv"}) == {
+        "url": "https://example.com/data.csv"
+    }
+    assert get_import_info({"url": "data"}) == {}
 
 
 def test_get_path_provenance():

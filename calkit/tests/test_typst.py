@@ -22,6 +22,9 @@ def test_extract_components():
         '#ckrefval("smith2020", "g")\n'
         '#ckvalue("fit.ipynb", "k")\n'
         'See https://example.com #ckinclude("a b.txt")\n'
+        # Across lines, and a format only from its own call
+        '#ckfigure(\n  "figures/sine.png",\n  caption: [A (sine).],\n)\n'
+        '#ckvalue("a.json", "x") #ckvalue("b.json", "y", format: ".1f")\n'
     )
     found = calkit.typst.extract_components(text)
     assert [(c.kind, c.source, c.key, c.format, c.line) for c in found] == [
@@ -32,7 +35,11 @@ def test_extract_components():
         ("include", "notes/summary.typ", None, None, 7),
         ("refval", "smith2020", "g", None, 8),
         ("value", "fit.ipynb", "k", None, 9),
+        ("figure", "figures/sine.png", None, None, 11),
+        ("value", "a.json", "x", None, 15),
+        ("value", "b.json", "y", ".1f", 15),
     ]
+    found = found[:7]
     results = {"metrics": "results/metrics.yaml"}
     paths = [calkit.typst.get_component_path(c, results) for c in found]
     assert paths == [

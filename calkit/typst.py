@@ -15,6 +15,7 @@ LIBRARY_FNAME = "calkit.typ"
 COMPONENT_KINDS = ("value", "refval", "figure", "table", "include")
 # A string literal, with Typst's escapes
 _STRING = r'"((?:[^"\\\n]|\\.)*)"'
+_STRING_RE = re.compile(_STRING)
 _CALL_RE = re.compile(
     r"\bck(?P<kind>value|refval|figure|table|include)\(\s*"
     + _STRING
@@ -80,20 +81,43 @@ def _strip_comments(text: str) -> str:
 
 
 def extract_components(text: str) -> list[Component]:
-    """Calls to Calkit's functions whose arguments are written out."""
+    """Calls to Calkit's functions whose arguments are written out, which
+    can span lines.
+    """
+
+    def get_call_end(start: int) -> int:
+        # Where the call's parentheses close, past any in strings
+        depth = 0
+        i = start
+        while i < len(stripped):
+            c = stripped[i]
+            if c == '"':
+                m = _STRING_RE.match(stripped, i)
+                i = m.end() if m else i + 1
+                continue
+            if c in "([{":
+                depth += 1
+            elif c in ")]}":
+                depth -= 1
+                if depth == 0:
+                    return i
+            i += 1
+        return len(stripped)
+
+    stripped = _strip_comments(text)
     found = []
-    for i, line in enumerate(_strip_comments(text).splitlines()):
-        for m in _CALL_RE.finditer(line):
-            fmt = _FORMAT_RE.search(line, m.end())
-            found.append(
-                Component(
-                    kind=m.group("kind"),
-                    source=_unescape(m.group(2)),
-                    key=None if m.group(3) is None else _unescape(m.group(3)),
-                    format=None if fmt is None else _unescape(fmt.group(1)),
-                    line=i + 1,
-                )
+    for m in _CALL_RE.finditer(stripped):
+        end = get_call_end(m.start("kind") + len(m.group("kind")))
+        fmt = _FORMAT_RE.search(stripped, m.end(), end)
+        found.append(
+            Component(
+                kind=m.group("kind"),
+                source=_unescape(m.group(2)),
+                key=None if m.group(3) is None else _unescape(m.group(3)),
+                format=None if fmt is None else _unescape(fmt.group(1)),
+                line=stripped.count("\n", 0, m.start()) + 1,
             )
+        )
     return found
 
 

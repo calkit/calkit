@@ -2215,6 +2215,8 @@ def test_get_policy_blocks(tmp_path, monkeypatch):
 @pytest.mark.skipif(os.name == "nt", reason="No terminals on Windows yet")
 def test_shells(tmp_path, monkeypatch):
     import base64
+    import socket
+    import threading
 
     from calkit.browser_link import get_reply
 
@@ -2325,3 +2327,25 @@ def test_shells(tmp_path, monkeypatch):
             ask("shell.read", shell=shell)
     assert ask("shells.list", project="me/proj") == []
     ask("shell.close", shell=shell)
+    # One asked just as it ends, whose connection is dropped, has closed too
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen()
+    ending = {
+        "id": "0123456789ab",
+        "pid": os.getpid(),
+        "port": server.getsockname()[1],
+        "token": "t",
+    }
+    calkit.browser_link.write_shell_record(ending)
+
+    def end() -> None:
+        time.sleep(0.3)
+        calkit.browser_link.remove_shell_record(ending["id"])
+        server.close()
+
+    thread = threading.Thread(target=end)
+    thread.start()
+    with pytest.raises(ValueError, match="closed"):
+        ask("shell.read", shell=ending["id"])
+    thread.join()

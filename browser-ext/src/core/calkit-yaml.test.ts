@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { hubUrlFromCalkitYaml } from "./calkit-yaml";
+import { getHomes, hubUrlFromCalkitYaml } from "./calkit-yaml";
 import { HUBS } from "./hubs";
 
 describe("hubUrlFromCalkitYaml", () => {
@@ -46,4 +46,27 @@ describe("hubUrlFromCalkitYaml", () => {
       hubUrlFromCalkitYaml("environments:\n  x:\n    hub: http://nope\n"),
     ).toBe(HUBS.production.webUrl);
   });
+});
+
+test("getHomes reads the projects a sync recorded", () => {
+  const text =
+    "# Calkit projects this is in, written by Calkit on sync\n" +
+    "homes:\n" +
+    "- project: calkit://calkit.io/alice/wake\n" +
+    "  path: paper\n" +
+    "- path: tex\n" +
+    '  project: "calkit://Hub.example.org/bob/spectra"\n';
+  expect(getHomes(text)).toEqual([
+    { hub: "calkit.io", owner: "alice", name: "wake" },
+    { hub: "hub.example.org", owner: "bob", name: "spectra" },
+  ]);
+  for (const other of [
+    "",
+    "homes: []\n",
+    "- project: https://calkit.io/alice/wake\n",
+    "- project: calkit://calkit.io/alice\n",
+    "- project: calkit://calkit.io/alice/wake/figures/a.png\n",
+  ]) {
+    expect(getHomes(other)).toEqual([]);
+  }
 });

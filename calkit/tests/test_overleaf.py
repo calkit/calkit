@@ -272,6 +272,84 @@ def test_sync_ck_components(tmp_dir):
     assert deletes == ["_calkit/figures/plot.png"]
 
 
+def test_record_home(tmp_dir):
+    subprocess.run(["calkit", "init"], check=True)
+    repo = git.Repo()
+    tex = "\\documentclass{article}\n\\begin{document}\nHi\n\\end{document}\n"
+    os.makedirs("paper")
+    with open(os.path.join("paper", "main.tex"), "w") as f:
+        f.write(tex)
+    _commit_all(repo, "Add paper")
+    overleaf_dir = tmp_dir / "overleaf"
+    os.makedirs(overleaf_dir)
+    overleaf_repo = git.Repo.init(path=overleaf_dir)
+    with open(overleaf_dir / "main.tex", "w") as f:
+        f.write(tex)
+    _commit_all(overleaf_repo, "Initial commit")
+    record_path = "_calkit/project.yaml"
+    sync_info = {
+        "project_id": "abc123",
+        "last_sync_commit": overleaf_repo.head.commit.hexsha,
+    }
+
+    def sync(**info) -> dict:
+        ck_info = calkit.load_calkit_info() | info
+        with open("calkit.yaml", "w") as f:
+            calkit.ryaml.dump(ck_info, f)
+        res = calkit.overleaf.sync(
+            main_repo=repo,
+            overleaf_repo=overleaf_repo,
+            path_in_project="paper",
+            sync_info_for_path=sync_info,
+            push=lambda _: None,
+        )
+        sync_info.update(calkit.overleaf.get_sync_info()["paper"])
+        return res
+
+    # A project with no owner has no name others could find it by
+    sync()
+    assert calkit.git.ls_files(overleaf_repo) == ["main.tex"]
+    # One with an owner is recorded even if the document uses nothing from it
+    assert sync(owner="alice", name="wake")["committed_overleaf"]
+    home = {"project": "calkit://calkit.io/alice/wake", "path": "paper"}
+    assert calkit.overleaf.get_homes(overleaf_dir) == [home]
+    assert record_path in calkit.git.ls_files(overleaf_repo)
+    # It's only on Overleaf, and neither deleted nor written again
+    assert not os.path.exists(os.path.join("paper", record_path))
+    status = calkit.overleaf.get_sync_status(
+        main_repo=repo,
+        overleaf_repo=overleaf_repo,
+        path_in_project="paper",
+        sync_info_for_path=sync_info,
+    )
+    assert status["in_sync"], status
+    assert not sync()["committed_overleaf"]
+    # Another project's entry is kept, and this one's follows its hub
+    other = {"project": "calkit://calkit.io/bob/spectra", "path": "tex"}
+    with open(overleaf_dir / record_path, "w") as f:
+        calkit.ryaml.dump({"homes": [other, home]}, f)
+    _commit_all(overleaf_repo, "Sync with Calkit project")
+    sync()
+    assert calkit.overleaf.get_homes(overleaf_dir) == [other, home]
+    sync(hub="https://hub.example.org")
+    assert calkit.overleaf.get_homes(overleaf_dir) == [
+        other,
+        home,
+        home | {"project": "calkit://hub.example.org/alice/wake"},
+    ]
+    # One folder for each project, so a moved paper's old one goes
+    ck_info = {"owner": "alice", "name": "wake"}
+    calkit.overleaf.record_home(overleaf_dir, ck_info, "docs/paper")
+    assert calkit.overleaf.get_homes(overleaf_dir)[1] == home | {
+        "path": "docs/paper"
+    }
+    # Something else written there reads as nothing
+    for text in ["homes: [", "homes: alice/wake", "- a", "homes: [1, {}]"]:
+        with open(overleaf_dir / record_path, "w") as f:
+            f.write(text)
+        assert calkit.overleaf.get_homes(overleaf_dir) == []
+
+
 def test_write_sync_info_without_calkit_dir(tmp_dir):
     """A repo that has never used Calkit locally has no ``.calkit`` dir.
 

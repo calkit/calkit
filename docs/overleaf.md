@@ -326,6 +326,21 @@ These are pushed one-way like other generated files,
 so edits made to them on Overleaf are overwritten,
 and they're never committed to the project.
 
+<!-- TODO: needs human review -->
+
+Each sync also writes `_calkit/project.yaml` on Overleaf,
+which names the Calkit projects the document is in,
+so a coauthor with only the Overleaf project can find them:
+
+```yaml
+homes:
+  - project: calkit://calkit.io/alice/wake
+    path: paper
+```
+
+Anyone who can open the Overleaf project can read it.
+It's only written for a project with an `owner` and `name` in `calkit.yaml`.
+
 Everything else is treated as ignored and is never pushed to, pulled from,
 or deleted from Overleaf.
 In particular, this includes:

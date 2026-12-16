@@ -4,6 +4,7 @@
  * draws is in the other modules here; editor.ts runs separately, inside
  * Overleaf's own page.
  */
+import { HOMES_PATH, type OverleafHome, getHomes } from "../core/calkit-yaml";
 import { getOverleafProjectId } from "../core/detect";
 import calkitLogo from "../../public/icons/calkit.svg?raw";
 import {
@@ -2119,6 +2120,24 @@ async function renderPicker(
   overleafProjectId: string,
   reload: () => void,
 ): Promise<void> {
+  /** The projects the paper says it's in, e.g., for a coauthor of it. */
+  const readHomes = async (): Promise<OverleafHome[]> => {
+    const doc = (await getOverleafTree())?.docs.find(
+      (d) => d.path === HOMES_PATH,
+    );
+    if (!doc) {
+      return [];
+    }
+    try {
+      return getHomes(
+        (await getOverleafDoc(overleafProjectId, doc, true)).text,
+      );
+    } catch {
+      return [];
+    }
+  };
+  clear(body).append(loading());
+  const homes = await readHomes();
   clear(body);
   const back = (text: string) =>
     el("div", { class: "actions" }, [
@@ -2129,15 +2148,44 @@ async function renderPicker(
       }),
     ]);
   const attachContainer = el("div");
+  const hubHost = new URL(hubWebUrl).host;
   const start = el("div", {}, [
     el("div", {
       class: "dim small",
-      text: "This paper isn't part of a Calkit project yet.",
+      text: homes.length
+        ? "This paper is in:"
+        : "This paper isn't part of a Calkit project yet.",
     }),
+    ...homes.map((home) =>
+      el("div", { class: "row" }, [
+        el("div", { class: "grow" }, [
+          el("div", { text: `${home.owner}/${home.name}` }),
+          ...(home.hub === hubHost
+            ? []
+            : [el("div", { class: "dim small", text: `On ${home.hub}` })]),
+        ]),
+        ...(home.hub === hubHost
+          ? [
+              el("button", {
+                class: "action",
+                text: "Open",
+                onClick: () =>
+                  void chooseProject({
+                    owner_account_name: home.owner,
+                    name: home.name,
+                    title: "",
+                  }),
+              }),
+            ]
+          : []),
+      ]),
+    ),
     el("div", { class: "actions" }, [
       el("button", {
-        class: "action",
-        text: "Make this paper reproducible",
+        class: homes.length ? "action secondary" : "action",
+        text: homes.length
+          ? "Create another project"
+          : "Make this paper reproducible",
         onClick: () => {
           start.remove();
           existing.remove();
@@ -2165,7 +2213,7 @@ async function renderPicker(
     results,
   ]);
   const chosen = el("div", { class: "stack" });
-  const chooseProject = async (project: ProjectPublic) => {
+  const chooseProject = async (project: ProjectNamed) => {
     start.remove();
     existing.remove();
     const message = el("div", { class: "small" }, [loading("Checking")]);
@@ -2177,7 +2225,7 @@ async function renderPicker(
           style: { borderLeft: "3px solid var(--ck-main)" },
         },
         [
-          el("div", { class: "dim small", text: "Adding this paper to" }),
+          el("div", { class: "dim small", text: "Selected project" }),
           el("div", {
             text: `${project.owner_account_name}/${project.name}`,
           }),
@@ -2261,6 +2309,12 @@ async function renderPicker(
   body.append(start, attachContainer, existing, chosen);
   await runSearch();
 }
+
+/** What it takes to name a project to someone, and ask the hub for it. */
+type ProjectNamed = Pick<
+  ProjectPublic,
+  "owner_account_name" | "name" | "title"
+>;
 
 /** The name Overleaf shows for this project. */
 function overleafProjectTitle(): string {
@@ -2752,7 +2806,7 @@ function documentFields(onChange: () => void = () => {}): {
 }
 
 function renderImportForm(
-  project: ProjectPublic,
+  project: ProjectNamed,
   overleafProjectId: string,
   reload: () => void,
 ): HTMLElement[] {

@@ -1,4 +1,7 @@
-/** Which hub a project belongs to, from its calkit.yaml. */
+/**
+ * Which hub a project belongs to, from its calkit.yaml, and which projects
+ * an Overleaf project is in, from what a sync writes there.
+ */
 import { HUBS, normalizeHubUrl } from "./hubs";
 
 /**
@@ -22,4 +25,24 @@ export function hubUrlFromCalkitYaml(text: string): string {
     return HUBS.production.webUrl;
   }
   return normalizeHubUrl(declared);
+}
+
+/** Where a sync writes which projects an Overleaf project is in. */
+export const HOMES_PATH = "_calkit/project.yaml";
+
+/** A project an Overleaf project is in. */
+export interface OverleafHome {
+  /** Its hub's host, e.g., `calkit.io`. */
+  hub: string;
+  owner: string;
+  name: string;
+}
+
+/** The projects an Overleaf project's `_calkit/project.yaml` names. */
+export function getHomes(text: string): OverleafHome[] {
+  return [
+    ...text.matchAll(
+      /^[ \t]*(?:-[ \t]+)?project:[ \t]*["']?calkit:\/\/([^/\s"']+)\/([^/\s"']+)\/([^/\s"']+)["']?[ \t]*$/gm,
+    ),
+  ].map(([, hub, owner, name]) => ({ hub: hub.toLowerCase(), owner, name }));
 }

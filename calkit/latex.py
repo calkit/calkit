@@ -1137,6 +1137,15 @@ def read_ck_usage(
             )
         elif kind == "value" and second is None:
             component = CkComponent(kind, first, None, option, name=first)
+        elif kind == "value" and first in entities.get("result", {}):
+            # A result's name and a key, which calkit.sty looks up by both
+            component = CkComponent(
+                kind,
+                entities["result"][first].path,
+                (second or "").strip(),
+                option,
+                label=first,
+            )
         elif kind == "value":
             component = CkComponent(
                 kind, first, (second or "").strip(), option
@@ -1755,9 +1764,11 @@ def plan_ck_components(
     # many ways it's formatted
     written: set[tuple[str, str | None]] = set()
     for c in components:
-        if c.kind != "value" or (c.name or c.path, c.key) in written:
+        # Once for each label calkit.sty looks it up by
+        shown = c.label or c.name or c.path
+        if c.kind != "value" or (shown, c.key) in written:
             continue
-        written.add((c.name or c.path, c.key))
+        written.add((shown, c.key))
         if c.key is None:
             problems.append(f"calkit.yaml names no value '{c.path}'")
             continue
@@ -2072,10 +2083,13 @@ def expand_ck_components(
         # A brace group after a name isn't its argument
         rest = ""
         entity = entities.get(kind, {}).get(first.strip())
+        result = entities.get("result", {}).get(first.strip())
         if entity is not None:
             if second is not None:
                 rest = match.string[match.end("first") + 1 : match.end()]
             c = CkComponent(kind, entity.path, entity.key)
+        elif kind == "value" and result is not None and second is not None:
+            c = CkComponent(kind, result.path, second.strip())
         elif kind == "value" and second is None:
             return match.group(0)
         else:

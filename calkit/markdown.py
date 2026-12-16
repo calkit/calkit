@@ -3027,9 +3027,10 @@ def results_by_name(ck_info: dict) -> dict[str, str | tuple[str, str]]:
                 f"'{path}'); names must be unique to refer to one"
             )
         out[name] = Path(str(path)).as_posix()
-    for name, value in (
-        calkit.entities.get_entities(ck_info).get("value", {}).items()
-    ):
+    entities = calkit.entities.get_entities(ck_info)
+    for name, result in entities.get("result", {}).items():
+        out.setdefault(name, result.path)
+    for name, value in entities.get("value", {}).items():
         if name in out:
             raise ValueError(
                 f"'{name}' names both a result and a value; names must be "

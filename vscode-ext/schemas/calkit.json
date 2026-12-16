@@ -3358,7 +3358,7 @@
             }
           ],
           "default": null,
-          "description": "Values in this output file that documents show by name, e.g., [{name: fit-slope, key: fit.slope}].",
+          "description": "Values in this output file that documents show by name, e.g., [{name: fit-slope, key: fit.slope}], which makes it a result.",
           "title": "Values"
         }
       },
@@ -9574,7 +9574,7 @@
             }
           ],
           "default": null,
-          "description": "Values in this output file that documents show by name, e.g., [{name: fit-slope, key: fit.slope}].",
+          "description": "Values in this output file that documents show by name, e.g., [{name: fit-slope, key: fit.slope}], which makes it a result.",
           "title": "Values"
         }
       },
@@ -14696,7 +14696,7 @@
             }
           ],
           "default": null,
-          "description": "Values in this output file that documents show by name, e.g., [{name: fit-slope, key: fit.slope}].",
+          "description": "Values in this output file that documents show by name, e.g., [{name: fit-slope, key: fit.slope}], which makes it a result.",
           "title": "Values"
         }
       },

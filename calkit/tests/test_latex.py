@@ -120,6 +120,8 @@ def test_ck_component_names(tmp_dir):
             "  - path: results/fit.json\n"
             "    key: r2\n"
             "    name: r2\n"
+            "  - path: results/fit.json\n"
+            "    name: fit-results\n"
             "pipeline:\n"
             "  stages:\n"
             "    fit:\n"
@@ -139,6 +141,8 @@ def test_ck_component_names(tmp_dir):
             "\\ckfigure{fit}\n"
             "Slope \\ckvalue[.2f]{slope} {and text}, "
             "r2 \\ckvalue{r2}, by path \\ckvalue{results/fit.json}{r2}, "
+            "by result \\ckvalue{fit-results}{fit.slope} and path "
+            "\\ckvalue{results/fit.json}{fit.slope}, "
             "and \\ckvalue{nobody}.\n"
             "\\end{document}\n"
         )
@@ -150,6 +154,8 @@ def test_ck_component_names(tmp_dir):
         ("value", "results/fit.json", "fit.slope", ".2f", "slope"),
         ("value", "results/fit.json", "r2", "", "r2"),
         ("value", "results/fit.json", "r2", "", None),
+        ("value", "results/fit.json", "fit.slope", "", None),
+        ("value", "results/fit.json", "fit.slope", "", None),
         ("value", "nobody", None, "", "nobody"),
     ]
     # calkit.sty finds a name's file and value by the name
@@ -163,6 +169,8 @@ def test_ck_component_names(tmp_dir):
     )
     assert "\\cksetvalue{slope}{}{n}{2.5}\n" in plan.values
     assert "\\cksetvalue{results/fit.json}{r2}{n}{0.96}\n" in plan.values
+    assert "\\cksetvalue{fit-results}{fit.slope}{n}{2.5}\n" in plan.values
+    assert "\\cksetvalue{results/fit.json}{fit.slope}{n}{2.5}\n" in plan.values
     assert plan.problems == ["calkit.yaml names no value 'nobody'"]
 
 

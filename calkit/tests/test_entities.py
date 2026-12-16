@@ -28,6 +28,7 @@ def test_get_entities():
                         },
                         {
                             "path": "out/fit.json",
+                            "name": "fit-out",
                             "values": [{"name": "slope", "key": "fit.slope"}],
                         },
                     ],
@@ -41,6 +42,8 @@ def test_get_entities():
         "fit": Entity("figure", "fit", "figures/fit.png", None, "figures")
     }
     assert entities["result"]["fit-results"].path == "results/fit.json"
+    # An output naming values is a result without saying so
+    assert entities["result"]["fit-out"].path == "analysis/out/fit.json"
     # A result with a key names a value, and outputs are relative to wdir
     assert {n: (e.path, e.key) for n, e in entities["value"].items()} == {
         "r2": ("results/fit.json", "r2"),

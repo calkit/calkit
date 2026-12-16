@@ -87,8 +87,11 @@
     for o in _list(outputs) {
       if type(o) != dictionary or "path" not in o { continue }
       let path = prefix + o.path
-      if o.at("name", default: none) != none and o.at("kind", default: none) != none {
-        out = add(out, o.kind, o.name, (path: path, key: none))
+      // One naming values is a result, which needn't say so
+      let values = _list(o.at("values", default: none))
+      let kind = o.at("kind", default: if values.len() > 0 { "result" } else { none })
+      if o.at("name", default: none) != none and kind != none {
+        out = add(out, kind, o.name, (path: path, key: none))
       }
       for v in _list(o.at("values", default: none)) {
         if type(v) == dictionary and "name" in v and "key" in v {

@@ -324,7 +324,8 @@ class PathOutput(Model):
     values: list[NamedValue] | None = Field(
         default=None,
         description="Values in this output file that documents show by "
-        "name, e.g., [{name: fit-slope, key: fit.slope}].",
+        "name, e.g., [{name: fit-slope, key: fit.slope}], which makes it a "
+        "result.",
     )
     storage: Literal["git", "dvc", "dvc-zip"] | None = Field(
         default="dvc",
@@ -349,7 +350,10 @@ class PathOutput(Model):
             raise ValueError(
                 "'ignore' only applies to outputs stored with Git or DVC"
             )
-        if self.name is not None and self.kind is None:
+        if self.values and self.kind not in (None, "result"):
+            raise ValueError("Only a result output can name 'values'")
+        # One naming values is a result, which needn't say so
+        if self.name is not None and self.kind is None and not self.values:
             raise ValueError("A named output needs a 'kind'")
         return self
 

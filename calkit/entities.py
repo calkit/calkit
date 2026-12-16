@@ -114,10 +114,14 @@ def get_entities(ck_info: dict) -> dict[str, dict[str, Entity]]:
             path = norm(output.get("path"), stage.get("wdir"))
             if path is None:
                 continue
-            if output.get("name") and output.get("kind"):
+            # One naming values is a result, which needn't say so
+            kind = output.get("kind") or (
+                "result" if output.get("values") else None
+            )
+            if output.get("name") and kind:
                 add(
                     Entity(
-                        str(output["kind"]),
+                        str(kind),
                         str(output["name"]),
                         path,
                         None,

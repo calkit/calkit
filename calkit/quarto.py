@@ -1416,6 +1416,14 @@ local function get_results_path(source, kind)
       end
     end
   end
+  -- Calkit's reading of them, where it wrote one before rendering
+  local data = load_records()
+  for name, v in pairs(data and data.names or {}) do
+    value_names[name] = v
+  end
+  for name, p in pairs(data and data.results or {}) do
+    result_paths[name] = p
+  end
   local path = source
   if kind ~= "path" and result_paths[source] ~= nil then
     path = result_paths[source]
@@ -3213,7 +3221,25 @@ def get_provenance_records(
                     get_value_provenance(value) if wanted_values else None
                 ),
             }
-    return {"components": records, "values": value_records}
+    import calkit.entities
+
+    # As Calkit reads calkit.yaml, since Pandoc's YAML reader takes some
+    # keys for other types, e.g., n for false
+    try:
+        named = calkit.entities.get_entities(ck_info).get("value", {})
+    except ValueError:
+        named = {}
+    names = {n: {"path": e.path, "key": e.key} for n, e in named.items()}
+    try:
+        results = calkit.entities.get_entities(ck_info).get("result", {})
+    except ValueError:
+        results = {}
+    return {
+        "components": records,
+        "values": value_records,
+        "names": names,
+        "results": {n: e.path for n, e in results.items()},
+    }
 
 
 def get_provenance_path(document_path: str) -> str:

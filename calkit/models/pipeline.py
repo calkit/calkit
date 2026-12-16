@@ -1994,8 +1994,13 @@ class LatexStage(Stage):
             if rel is None:
                 continue
             paths.append(rel)
+            # A CSV or TSV table's cells go in values.tex, not a copy
             if (
                 c.kind != "value"
+                and not (
+                    c.kind == "table"
+                    and rel.lower().endswith((".csv", ".tsv"))
+                )
                 and exists(rel)
                 and not exists(rel + ".dvc")
                 and not is_output(rel)

@@ -1330,15 +1330,15 @@ since a stage rewritten back to calkit.yaml (see
 
 #### `PathOutput`
 
-| Parameter           | Type                                                    | Required | Default | Description                                                                                                      |
-| ------------------- | ------------------------------------------------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------- |
-| `path`              | str                                                     | yes      |         | Path to the output file or directory.                                                                            |
-| `kind`              | Literal['figure', 'table', 'dataset', 'result'] \| None | no       | null    | What it is, so it can be named and listed with the project's others of that kind.                                |
-| `name`              | str \| None                                             | no       | null    | What documents and links refer to it by instead of its path, unique among its kind in the project. Needs 'kind'. |
-| `values`            | list[NamedValue] \| None                                | no       | null    | Values in this output file that documents show by name, e.g., [{name: fit-slope, key: fit.slope}].               |
-| `storage`           | Literal['git', 'dvc', 'dvc-zip'] \| None                | no       | 'dvc'   | Where to store this output. Use null to leave it untracked.                                                      |
-| `delete_before_run` | bool                                                    | no       | True    | Delete this output before the stage runs.                                                                        |
-| `ignore`            | list[str] \| None                                       | no       | null    | Files to leave out of this output directory (neither stored nor hashed), as .gitignore patterns relative to it.  |
+| Parameter           | Type                                                    | Required | Default | Description                                                                                                                 |
+| ------------------- | ------------------------------------------------------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `path`              | str                                                     | yes      |         | Path to the output file or directory.                                                                                       |
+| `kind`              | Literal['figure', 'table', 'dataset', 'result'] \| None | no       | null    | What it is, so it can be named and listed with the project's others of that kind.                                           |
+| `name`              | str \| None                                             | no       | null    | What documents and links refer to it by instead of its path, unique among its kind in the project. Needs 'kind'.            |
+| `values`            | list[NamedValue] \| None                                | no       | null    | Values in this output file that documents show by name, e.g., [{name: fit-slope, key: fit.slope}], which makes it a result. |
+| `storage`           | Literal['git', 'dvc', 'dvc-zip'] \| None                | no       | 'dvc'   | Where to store this output. Use null to leave it untracked.                                                                 |
+| `delete_before_run` | bool                                                    | no       | True    | Delete this output before the stage runs.                                                                                   |
+| `ignore`            | list[str] \| None                                       | no       | null    | Files to leave out of this output directory (neither stored nor hashed), as .gitignore patterns relative to it.             |
 
 #### `StageIteration`
 
@@ -1621,7 +1621,7 @@ shows, if only one.
 | `path`              | str                                                     | yes      |         | Path to the output file or directory.                                                                                                     |
 | `kind`              | Literal['figure', 'table', 'dataset', 'result'] \| None | no       | null    | What it is, so it can be named and listed with the project's others of that kind.                                                         |
 | `name`              | str \| None                                             | no       | null    | What documents and links refer to it by instead of its path, unique among its kind in the project. Needs 'kind'.                          |
-| `values`            | list[NamedValue] \| None                                | no       | null    | Values in this output file that documents show by name, e.g., [{name: fit-slope, key: fit.slope}].                                        |
+| `values`            | list[NamedValue] \| None                                | no       | null    | Values in this output file that documents show by name, e.g., [{name: fit-slope, key: fit.slope}], which makes it a result.               |
 | `storage`           | Literal['git', 'dvc', 'dvc-zip'] \| None                | no       | 'dvc'   | Where to store this output. Use null to leave it untracked.                                                                               |
 | `delete_before_run` | bool                                                    | no       | True    | Delete this output before the stage runs.                                                                                                 |
 | `ignore`            | list[str] \| None                                       | no       | null    | Files to leave out of this output directory (neither stored nor hashed), as .gitignore patterns relative to it.                           |
@@ -1731,7 +1731,7 @@ A file exported from slides, and which ones it shows.
 | `path`              | str                                                     | yes      |         | Path to the output file or directory.                                                                                                              |
 | `kind`              | Literal['figure', 'table', 'dataset', 'result'] \| None | no       | null    | What it is, so it can be named and listed with the project's others of that kind.                                                                  |
 | `name`              | str \| None                                             | no       | null    | What documents and links refer to it by instead of its path, unique among its kind in the project. Needs 'kind'.                                   |
-| `values`            | list[NamedValue] \| None                                | no       | null    | Values in this output file that documents show by name, e.g., [{name: fit-slope, key: fit.slope}].                                                 |
+| `values`            | list[NamedValue] \| None                                | no       | null    | Values in this output file that documents show by name, e.g., [{name: fit-slope, key: fit.slope}], which makes it a result.                        |
 | `storage`           | Literal['git', 'dvc', 'dvc-zip'] \| None                | no       | 'dvc'   | Where to store this output. Use null to leave it untracked.                                                                                        |
 | `delete_before_run` | bool                                                    | no       | True    | Delete this output before the stage runs.                                                                                                          |
 | `ignore`            | list[str] \| None                                       | no       | null    | Files to leave out of this output directory (neither stored nor hashed), as .gitignore patterns relative to it.                                    |

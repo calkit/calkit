@@ -1644,6 +1644,18 @@ def test_get_auto_ignore_path():
         calkit.get_auto_ignore_path(".venv/bin/python") == ".venv/bin/python"
     )
     assert calkit.get_auto_ignore_path("notebooks/fade.ipynb") is None
+    # What MyST downloads and works in, but not what it builds
+    assert (
+        calkit.get_auto_ignore_path(
+            "docs/_build/templates/site/myst/book-theme/a.js"
+        )
+        == "docs/_build/templates/"
+    )
+    assert calkit.get_auto_ignore_path("_build/cache/x.json") == (
+        "_build/cache/"
+    )
+    assert calkit.get_auto_ignore_path("docs/_build/site/index.json") is None
+    assert calkit.get_auto_ignore_path("docs/_build/templates") is None
     assert calkit.get_auto_ignore_path("notes/.ipynb_checkpoints.md") is None
     # Office and LibreOffice lock files take one line wherever they are
     assert calkit.get_auto_ignore_path("~$paper.docx") == "~$*"

@@ -766,6 +766,8 @@ end
 
 local project_dir = nil
 local result_paths = nil
+-- Values calkit.yaml names, each as its file and key
+local value_names = nil
 local data_by_path = {}
 
 local function load_data(path)
@@ -791,21 +793,48 @@ local function load_data(path)
   return data_by_path[path]
 end
 
--- A results file by declared name in calkit.yaml, or else as a path
+-- A results file by declared name in calkit.yaml, or a value's, or else
+-- as a path
 local function get_results_path(source, kind)
   if result_paths == nil then
     result_paths = {}
+    value_names = {}
     local content = read_file(pandoc.path.join({project_dir, "calkit.yaml"}))
     local info = content and load_yaml(content) or {}
     for _, result in ipairs(info.results or {}) do
       if type(result) == "table" and result.name and result.path then
         result_paths[result.name] = result.path
+        if result.key then
+          value_names[result.name] = {path = result.path, key = result.key}
+        end
       end
     end
+    local pipeline = type(info.pipeline) == "table" and info.pipeline or {}
+    for _, stage in pairs(pipeline.stages or {}) do
+      local prefix = type(stage) == "table" and stage.wdir
+        and (tostring(stage.wdir):gsub("/+$", "") .. "/") or ""
+      for _, out in ipairs(type(stage) == "table" and stage.outputs or {}) do
+        for _, v in ipairs(type(out) == "table" and out.values or {}) do
+          if type(v) == "table" and v.name and v.key then
+            value_names[v.name] = {path = prefix .. out.path, key = v.key}
+          end
+        end
+      end
+    end
+  end
+  -- Calkit's reading of them, where it wrote one before rendering
+  local data = load_records()
+  for name, v in pairs(data and data.names or {}) do
+    value_names[name] = v
+  end
+  for name, p in pairs(data and data.results or {}) do
+    result_paths[name] = p
   end
   local path = source
   if kind ~= "path" and result_paths[source] ~= nil then
     path = result_paths[source]
+  elseif kind ~= "path" and value_names[source] ~= nil then
+    path = value_names[source].path
   end
   -- A notebook stands for the values the pipeline saves from its cells
   if path:lower():match("%.ipynb$") then
@@ -1130,6 +1159,15 @@ return {
     end
     local source, key, fmt = slots[1], slots[2], slots[3]
     local path = get_results_path(source, kind)
+    -- A value calkit.yaml names takes no key, so a second argument is its
+    -- format
+    local named = kind ~= "path" and value_names[source] or nil
+    if named ~= nil and pandoc.utils.stringify(kwargs.key or "") == "" then
+      if fmt == "" and #args == 2 then
+        fmt = key
+      end
+      key = tostring(named.key)
+    end
     local data = load_data(path)
     if data == nil then
       quarto.log.warning(

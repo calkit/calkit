@@ -267,14 +267,15 @@ function makeComponent(name, kind, options) {
     body: { type: "myst", doc: "The caption." },
     run(data, vfile, ctx) {
       const src = (data.arg || "").trim();
-      // Records are by what's written, the file by a POSIX path
-      const relPath = path.posix.normalize(
-        src.replace(/\\/g, "/").replace(/^\/+/, ""));
       const opts = data.options || {};
       const caption = data.body || [];
       const docPath = vfile.path ? path.resolve(vfile.path) : null;
       const records = docPath ? loadRecords(docPath) : null;
       const record = records ? (records.components || {})[src] : null;
+      // Records are by what's written, the file by a POSIX path, where
+      // Calkit found one the document names
+      const relPath = record && record.path ? record.path
+        : path.posix.normalize(src.replace(/\\/g, "/").replace(/^\/+/, ""));
       const projectDir = docPath
         ? findProjectDir(path.dirname(docPath)) : process.cwd();
       const docDir = docPath ? path.dirname(docPath) : projectDir;

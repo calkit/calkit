@@ -366,7 +366,7 @@ end
 
 -- An image with the div's figure options and classes, e.g., fig-pos or
 -- .lightbox, as Quarto reads them on one
-local function get_image(el, url)
+local function get_image(el, url, path)
   local attributes = {}
   for key, value in pairs(el.attributes) do
     if not OWN_ATTRIBUTES[key] and key ~= "alt" then
@@ -374,8 +374,7 @@ local function get_image(el, url)
     end
   end
   table.sort(attributes, function(a, b) return a[1] < b[1] end)
-  local src = (el.attributes.src or ""):gsub("^/+", "")
-  table.insert(attributes, {"data-ck-path", normpath(src)})
+  table.insert(attributes, {"data-ck-path", path})
   local alt = el.attributes.alt and words(el.attributes.alt)
     or pandoc.Inlines({})
   return pandoc.Image(alt, url, "", pandoc.Attr("", el.classes, attributes))
@@ -594,14 +593,15 @@ end
 
 local function component_div(el, kind)
   local src = el.attributes.src or ""
-  local path = normpath(src:gsub("^/+", ""))
   local data = load_records()
   local record = data and (data.components or {})[src] or nil
+  -- Where Calkit found one the document names, or else as written
+  local path = record and record.path or normpath(src:gsub("^/+", ""))
   local url = record and record.url or get_url(path)
   local out = pandoc.Blocks({})
   if kind == "figure" then
     out:extend(get_figure(
-      el, pandoc.Blocks({pandoc.Plain({get_image(el, url)})})
+      el, pandoc.Blocks({pandoc.Plain({get_image(el, url, path)})})
     ))
   elseif kind == "table" then
     local content = get_table(path, el.attributes.rows)

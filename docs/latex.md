@@ -346,7 +346,10 @@ The check fails if it finds a likely mismatch,
 or, with `--strict`, any number that matches a pipeline value.
 The report separates exact one-to-one matches from ambiguous matches.
 With `--fix` in a terminal, choose a candidate `\ckvalue` for each match,
-mark its line to ignore, or leave it unchanged.
+mark its individual value to ignore, or leave it unchanged.
+Interactive prompts show the number's file, line, and context.
+When a line has multiple values, ignoring one adds a line break
+so the comment applies only to that value.
 Without an interactive terminal, `--fix` replaces only clear matches,
 shown to within 1%, e.g., 0.56 or 868 but not 41.
 The document loads the `calkit` package if it didn't.

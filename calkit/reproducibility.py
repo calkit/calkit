@@ -1577,6 +1577,34 @@ _MATH_DELIMITER_RE = re.compile(
 # Between a value and its uncertainty, e.g., '0.56 $\pm$ 0.05'
 _PM_RE = re.compile(r"(?:\s|~|\$)*(?:\\pm|\\mp|±)(?:\s|~|\$|\{\})*")
 _PERCENT_RE = re.compile(r"(?:\s|~|\$|\\,)*\\(?:%|percent\b)")
+_UNIT_SUFFIXES = {
+    "a",
+    "d",
+    "g",
+    "h",
+    "hz",
+    "j",
+    "kg",
+    "kj",
+    "km",
+    "kw",
+    "kpa",
+    "ma",
+    "min",
+    "mpa",
+    "ms",
+    "mw",
+    "m",
+    "mm",
+    "pa",
+    "s",
+    "tw",
+    "v",
+    "w",
+    "x",
+    "yr",
+    "yrs",
+}
 # A length, e.g., 0.5\linewidth, which is layout
 _LENGTH_RE = re.compile(
     r"\\[a-z]*(?:width|height|skip|sep|length|size)\b|\\(?:em|ex)\b"
@@ -1628,8 +1656,11 @@ def _mask_typed_number_zones(tex_source: str, main: bool) -> str:
         r"fontsize|scalebox|resizebox|raisebox|rule|kern|hskip|vskip|"
         r"renewcommand|newcommand|providecommand|def|sisetup|"
         r"pdfmapline)\*?\s*(?:\{(?:[^{}]|\{[^{}]*\})*\}\s*)*",
+        r"\\def\s*\\?[A-Za-z@]+\s*(?:\{[^{}]*\})?",
         r"\\(?:addressline|orcid|postcode)\b\s*(?:\[[^\]]*\]\s*)?"
         r"\{(?:[^{}]|\{[^{}]*\})*\}",
+        r"(?:\borcid\s*[:=]\s*|(?:\b\d{4}-){3})[^\s,\]}]*",
+        r"\b(?:addressline|postcode)\s*[:=]\s*[^\n,}]+",
         # The base of a power of ten, e.g., in 3.2 \times 10^{15}
         r"(?:\\times|\\cdot|×)\s*10(?=\s*\^)",
         # Superscripts and subscripts, e.g., km^2 or x_1
@@ -1749,6 +1780,9 @@ def find_typed_numbers(
             else None
         )
         suffix_match = re.match(r"[A-Za-z]+", masked[match.end() :])
+        suffix = suffix_match.group() if suffix_match else ""
+        if suffix and suffix not in _UNIT_SUFFIXES:
+            continue
         value = (
             10.0**exponent
             if superscript
@@ -2246,7 +2280,7 @@ def fix_publication(
     Non-interactive fixing replaces only a number shown precisely enough
     that matching by chance is unlikely, i.e., to within 1%, e.g., 0.56 or
     868 but not 41. Interactive fixing lets a person choose any candidate,
-    ignore its line, or leave it unchanged.
+    ignore it, or leave it unchanged.
 
     Parameters
     ----------
@@ -2288,14 +2322,16 @@ def fix_publication(
         )
 
     replaced: list[tuple[TypedNumber, str]] = []
-    ignore_lines: dict[str, set[int]] = {}
+    ignored_spans: dict[str, set[tuple[int, int]]] = {}
     if interactive:
         for number in check.numbers:
             if number.status != "matches" or not number.candidates:
                 continue
-            if number.line in ignore_lines.get(number.file, set()):
-                continue
-            print(f"{number.file}:{number.line}: {number.text}")
+            print(
+                f"{number.file}:{number.line}:{number.column}: "
+                f"{number.context}"
+            )
+            print(f"Number: {number.text}")
             format_spec = (number.suggestion or "").split("[", 1)[-1].split(
                 "]", 1
             )[0]
@@ -2307,12 +2343,17 @@ def fix_publication(
                 )
                 suggestions.append(suggestion)
                 print(f"  {i}) {candidate.value:g} -> {suggestion}")
-            print("  i) Ignore line    s) Leave unchanged")
+            print("  i) Ignore value  s) Leave unchanged")
             choice = input("Choice [s]: ").strip().lower()
             if choice.isdigit() and 1 <= int(choice) <= len(suggestions):
                 replaced.append((number, suggestions[int(choice) - 1]))
             elif choice in ("i", "ignore"):
-                ignore_lines.setdefault(number.file, set()).add(number.line)
+                span_end = number.end + len(number.suffix)
+                if number.percent:
+                    span_end += 1
+                ignored_spans.setdefault(number.file, set()).add(
+                    (number.start, span_end)
+                )
     else:
         for i, number in enumerate(check.numbers):
             if is_clear(number, check.numbers[i - 1] if i else None):
@@ -2320,8 +2361,8 @@ def fix_publication(
                 replaced.append((number, str(number.suggestion)))
     for path in check.sources:
         replacements = [r for r in replaced if r[0].file == path]
-        lines_to_ignore = ignore_lines.get(path, set())
-        if not replacements and not lines_to_ignore and path != check.document:
+        spans_to_ignore = ignored_spans.get(path, set())
+        if not replacements and not spans_to_ignore and path != check.document:
             continue
         full_path = os.path.join(wdir, path)
         with open(full_path, encoding="utf-8", newline="") as f:
@@ -2330,13 +2371,13 @@ def fix_publication(
             (number.start, number.end, suggestion)
             for number, suggestion in replacements
         ]
-        line_start = 0
-        for line_number, line in enumerate(content.splitlines(keepends=True), 1):
-            if line_number in lines_to_ignore:
-                line_end = line_start + len(line.rstrip("\r\n"))
-                if not _IGNORE_RE.search(line):
-                    edits.append((line_end, line_end, " % calkit: ignore"))
-            line_start += len(line)
+        for start, end in spans_to_ignore:
+            next_text = content[end : end + 2]
+            if next_text.startswith("\r\n") or next_text.startswith("\n"):
+                replacement = " % calkit: ignore"
+            else:
+                replacement = " % calkit: ignore\n"
+            edits.append((end, end, replacement))
         new = content
         for start, end, replacement in sorted(
             edits, key=lambda edit: (edit[0], edit[1] == edit[0]), reverse=True
@@ -2353,8 +2394,8 @@ def fix_publication(
             for n, suggestion in replaced
         ],
         [
-            f"{path}:{line}"
-            for path, lines in ignore_lines.items()
-            for line in sorted(lines)
+            f"{path}:{start}:{end}"
+            for path, spans in ignored_spans.items()
+            for start, end in sorted(spans)
         ],
     )

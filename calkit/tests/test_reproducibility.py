@@ -621,6 +621,8 @@ def test_find_typed_numbers() -> None:
         r"\addressline{10 Ocean Road}"
         r"\orcid{0000-0002-1234-5678}"
         r"\postcode{12345}"
+        "\n\\def\\textpagefraction{.001}"
+        "\n orcid=0000-0001-5108-998X"
         "\n200s, 10x, 9pt, and 1990s."
     )
     unit_numbers = find_typed_numbers(metadata, "main.tex")
@@ -657,7 +659,9 @@ def test_find_typed_numbers() -> None:
     ]
 
 
-def test_publication_bounds_and_interactive_fix(tmp_dir, monkeypatch) -> None:
+def test_publication_bounds_and_interactive_fix(
+    tmp_dir, monkeypatch, capsys
+) -> None:
     os.makedirs("results")
     with open("results/values.json", "w") as f:
         json.dump(
@@ -679,9 +683,7 @@ def test_publication_bounds_and_interactive_fix(tmp_dir, monkeypatch) -> None:
             "A value greater than 1 is expected.\n"
             "The factor was 4.\n"
             "The scale is $10^{-300}$.\n"
-            "A 0.42.\n"
-            "B 0.42.\n"
-            "C 0.42.\n"
+            "A 0.42 and B 0.42 and C 0.42.\n"
             "\\end{document}\n"
         )
     ck_info = {
@@ -714,13 +716,17 @@ def test_publication_bounds_and_interactive_fix(tmp_dir, monkeypatch) -> None:
     )
     assert len(replaced) == 1
     assert len(ignored) == 1
+    output = capsys.readouterr().out
+    assert "A 0.42 and B 0.42 and C 0.42." in output
+    assert "Number: 0.42" in output
+    assert "Ignore value" in output
     with open("paper/main.tex") as f:
         text = f.read()
     assert "\\ckvalue[.2f]{results/values.json}{second}" in text
     assert "The factor was 4." in text
     assert "The scale is $10^{-300}$." in text
-    assert "B 0.42. % calkit: ignore" in text
-    assert "C 0.42." in text
+    assert "B 0.42 % calkit: ignore\n" in text
+    assert "and C 0.42." in text
 
 
 def test_find_unattributed_numbers_markdown():

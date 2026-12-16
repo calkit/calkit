@@ -112,7 +112,9 @@ Judgment, done here:
      `\ckvalue` to replace it with. A short number can match by chance,
      e.g., "20 km" and a value of 19.6, so check the `candidates` before
      replacing it. In a terminal, `--fix` prompts to choose a candidate,
-     ignore its line, or leave it unchanged. Without a terminal, it replaces
+     ignore that individual value, or leave it unchanged. The prompt shows
+     context, and a line with several values is split when one is ignored.
+     Without a terminal, it replaces
      only clear matches; review its diff.
    - `mismatch`: a pipeline value nearly rounds to it, e.g., 235 where the
      pipeline says 235.85, so it's likely a typo, truncated, or stale. Tell

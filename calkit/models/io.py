@@ -300,8 +300,32 @@ class DatabaseTableInput(Input):
     table_name: str
 
 
+class NamedValue(Model):
+    """A value in an output file, named so documents can show it by the
+    name alone."""
+
+    name: str = Field(description="Name of the value, e.g., 'fit-slope'.")
+    key: str = Field(description="Where it is in the file, e.g., 'fit.slope'.")
+    model_config = ConfigDict(extra="forbid")
+
+
 class PathOutput(Model):
     path: str = Field(description="Path to the output file or directory.")
+    kind: Literal["figure", "table", "dataset", "result"] | None = Field(
+        default=None,
+        description="What it is, so it can be named and listed with the "
+        "project's others of that kind.",
+    )
+    name: str | None = Field(
+        default=None,
+        description="What documents and links refer to it by instead of "
+        "its path, unique among its kind in the project. Needs 'kind'.",
+    )
+    values: list[NamedValue] | None = Field(
+        default=None,
+        description="Values in this output file that documents show by "
+        "name, e.g., [{name: fit-slope, key: fit.slope}].",
+    )
     storage: Literal["git", "dvc", "dvc-zip"] | None = Field(
         default="dvc",
         description="Where to store this output. Use null to leave it "
@@ -325,6 +349,8 @@ class PathOutput(Model):
             raise ValueError(
                 "'ignore' only applies to outputs stored with Git or DVC"
             )
+        if self.name is not None and self.kind is None:
+            raise ValueError("A named output needs a 'kind'")
         return self
 
     def get_ignore_patterns(self, wdir: str | None = None) -> list[str]:

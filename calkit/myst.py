@@ -316,14 +316,15 @@ function makeComponent(name, kind, options) {
     body: { type: "myst", doc: "The caption." },
     run(data, vfile, ctx) {
       const src = (data.arg || "").trim();
-      // Records are by what's written, the file by a POSIX path
-      const relPath = path.posix.normalize(
-        src.replace(/\\/g, "/").replace(/^\/+/, ""));
       const opts = data.options || {};
       const caption = data.body || [];
       const docPath = vfile.path ? path.resolve(vfile.path) : null;
       const records = docPath ? loadRecords(docPath) : null;
       const record = records ? (records.components || {})[src] : null;
+      // Records are by what's written, the file by a POSIX path, where
+      // Calkit found one the document names
+      const relPath = record && record.path ? record.path
+        : path.posix.normalize(src.replace(/\\/g, "/").replace(/^\/+/, ""));
       const projectDir = docPath
         ? findProjectDir(path.dirname(docPath)) : process.cwd();
       const docDir = docPath ? path.dirname(docPath) : projectDir;
@@ -591,7 +592,8 @@ def extract_document(
     text: str,
     document_path: str,
     read_text: Callable[[str], str | None] | None = None,
-    results: dict[str, str] | None = None,
+    results: dict[str, str | tuple[str, str]] | None = None,
+    entities: dict | None = None,
 ) -> tuple[list[Component], list[tuple[str, str, QuartoValue]], list[str]]:
     """Find the ``ckfigure``, ``cktable``, and ``ckinclude`` directives in a
     MyST document, and the values it shows with ``ckvalue`` and
@@ -723,7 +725,9 @@ def extract_document(
                     chain,
                 )
                 continue
-            component = get_component(name, arg, options, line=i + 1)
+            component = get_component(
+                name, arg, options, line=i + 1, entities=entities
+            )
             if component is not None:
                 component = dataclasses.replace(component, document=chain[-1])
                 components.append(component)

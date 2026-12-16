@@ -10,6 +10,9 @@
 //
 //   #ckfigure("figures/fit.png", caption: [The fit.]) <fig-fit>
 //
+// or by the names calkit.yaml gives them, e.g., #ckvalue("fit-slope") and
+// #ckfigure("fit").
+//
 // Paths start at the project's folder, which must be Typst's root, as
 // Calkit's typst stage sets it, e.g., typst compile --root . paper/paper.typ
 
@@ -49,18 +52,69 @@
   }
 }
 
+// What calkit.yaml names, by kind and name: a figure's, table's, or
+// result's path, and a value's path and key, from its sections and its
+// stages' outputs
+#let _list(v) = if type(v) == array { v } else { () }
+#let _names() = {
+  let info = yaml("/calkit.yaml")
+  let out = (figure: (:), table: (:), result: (:), value: (:))
+  let add(out, kind, name, entry) = {
+    let names = out.at(kind, default: (:))
+    names.insert(name, entry)
+    out.insert(kind, names)
+    out
+  }
+  for (section, kind) in (figures: "figure", tables: "table") {
+    for e in _list(info.at(section, default: none)) {
+      if type(e) == dictionary and e.at("name", default: none) != none {
+        out = add(out, kind, e.name, (path: e.path, key: none))
+      }
+    }
+  }
+  for e in _list(info.at("results", default: none)) {
+    if type(e) == dictionary and e.at("name", default: none) != none {
+      let key = e.at("key", default: none)
+      out = add(out, if key == none { "result" } else { "value" }, e.name, (path: e.path, key: key))
+    }
+  }
+  let stages = info.at("pipeline", default: none)
+  stages = if type(stages) == dictionary { stages.at("stages", default: none) }
+  for (_, stage) in if type(stages) == dictionary { stages } else { (:) } {
+    let wdir = if type(stage) == dictionary { stage.at("wdir", default: none) }
+    let prefix = if wdir == none { "" } else { wdir.trim("/", at: end) + "/" }
+    let outputs = if type(stage) == dictionary { stage.at("outputs", default: none) }
+    for o in _list(outputs) {
+      if type(o) != dictionary or "path" not in o { continue }
+      let path = prefix + o.path
+      if o.at("name", default: none) != none and o.at("kind", default: none) != none {
+        out = add(out, o.kind, o.name, (path: path, key: none))
+      }
+      for v in _list(o.at("values", default: none)) {
+        if type(v) == dictionary and "name" in v and "key" in v {
+          out = add(out, "value", v.name, (path: path, key: v.key))
+        }
+      }
+    }
+  }
+  out
+}
+
+// A figure's or table's path, by the name calkit.yaml declares, or as it
+// is, since a name has no / or .
+#let _src(kind, src) = if "." in src or "/" in src { src } else {
+  _names().at(kind).at(src, default: (path: src)).path
+}
+
 // A results file by the name calkit.yaml declares, or else as a path, and a
 // notebook as the values the pipeline saves from its cells
 #let _results_path(source) = {
   let ext = _extension(source)
   let path = source
   if ext not in ("json", "yaml", "yml", "toml", "ipynb") {
-    let info = yaml("/calkit.yaml")
-    for result in info.at("results", default: ()) {
-      if type(result) == dictionary and result.at("name", default: none) == source {
-        path = result.path
-      }
-    }
+    let names = _names()
+    let named = names.result.at(source, default: names.value.at(source, default: none))
+    if named != none { path = named.path }
   }
   if _extension(path) == "ipynb" {
     path = ".calkit/notebooks/outputs/" + path.trim("./", at: start) + "/values.json"
@@ -373,7 +427,12 @@
 
 // A value from a results file, or the results file calkit.yaml declares by
 // name, at a dotted key, with a Python format spec, e.g., .3f
-#let ckvalue(source, key, format: none) = {
+// A value calkit.yaml names, e.g., ckvalue("fit-slope"), or else from a
+// results file by its path, or a result's name, and key
+#let ckvalue(source, key: none, format: none, ..args) = {
+  let key = if args.pos().len() > 0 { args.pos().at(0) } else if key != none { key } else {
+    _names().value.at(source, default: (key: none)).key
+  }
   let path = _results_path(source)
   if path in _missing { return _mark(path, "??") }
   let value = _lookup(_load(path), key)
@@ -400,6 +459,7 @@
 
 // An image from the project as a numbered figure
 #let ckfigure(src, caption: none, width: auto, height: auto, ..args) = {
+  let src = _src("figure", src)
   let body = if src in _missing {
     _placeholder(src)
   } else {
@@ -416,6 +476,7 @@
 // A CSV or TSV file from the project as a numbered table, up to rows rows
 // after its header
 #let cktable(src, caption: none, rows: 25, header: true, ..args) = {
+  let src = _src("table", src)
   if src in _missing {
     return figure(_mark(src, _placeholder(src)), caption: caption, kind: table, ..args)
   }

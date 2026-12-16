@@ -122,7 +122,7 @@ def extract_components(text: str) -> list[Component]:
 
 
 def get_results_path(
-    source: str, results: dict[str, str] | None = None
+    source: str, results: dict[str, str | tuple[str, str]] | None = None
 ) -> str:
     """The file a value reads, from its source as written, as the library
     finds it.
@@ -130,7 +130,8 @@ def get_results_path(
     path = source
     ext = posixpath.splitext(source)[1].lower()
     if ext not in (".json", ".yaml", ".yml", ".toml", ".ipynb"):
-        path = (results or {}).get(source, source)
+        named = (results or {}).get(source, source)
+        path = named[0] if isinstance(named, tuple) else named
     if path.lower().endswith(".ipynb"):
         path = (
             ".calkit/notebooks/outputs/"
@@ -141,9 +142,14 @@ def get_results_path(
 
 
 def get_component_path(
-    component: Component, results: dict[str, str] | None = None
+    component: Component,
+    results: dict[str, str | tuple[str, str]] | None = None,
+    entities: dict | None = None,
 ) -> str | None:
-    """The project file a component reads, relative to the project."""
+    """The project file a component reads, relative to the project, with
+    a figure or table named as ``entities`` has it, as
+    ``calkit.entities.get_entities`` returns them.
+    """
     from urllib.parse import quote
 
     if component.kind == "value":
@@ -154,6 +160,9 @@ def get_component_path(
             + quote(component.source, safe="")
             + ".json"
         )
+    entity = (entities or {}).get(component.kind, {}).get(component.source)
+    if entity is not None:
+        return entity.path
     return posixpath.normpath(component.source.lstrip("/"))
 
 

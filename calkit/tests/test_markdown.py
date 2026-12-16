@@ -1856,6 +1856,54 @@ def test_compact_value_markers(tmp_path, monkeypatch):
                 ]
             }
         )
+    # A named value is its file and key, shown by name alone, with a second
+    # argument as its format, and a path still takes a key
+    named = results_by_name(
+        {
+            "results": [
+                {"name": "fit", "path": "fit.json"},
+                {"name": "r2", "path": "fit.json", "key": "r2"},
+            ],
+            "pipeline": {
+                "stages": {
+                    "s": {
+                        "outputs": [
+                            {
+                                "path": "fit.json",
+                                "values": [{"name": "slope", "key": "a.b"}],
+                            }
+                        ]
+                    }
+                }
+            },
+        }
+    )
+    assert named == {
+        "fit": "fit.json",
+        "r2": ("fit.json", "r2"),
+        "slope": ("fit.json", "a.b"),
+    }
+    found = extract_values(
+        "<!-- ckvalue slope .2f -->?<!-- /ckvalue -->"
+        " <!-- ckvalue r2 -->?<!-- /ckvalue -->"
+        " <!-- ckvalue fit n -->?<!-- /ckvalue -->",
+        "README.md",
+        results=named,
+    )
+    assert [(v.path, v.key, v.format) for v in found] == [
+        ("fit.json", "a.b", "{:.2f}"),
+        ("fit.json", "r2", None),
+        ("fit.json", "n", None),
+    ]
+    with pytest.raises(ValueError, match="names both a result and a value"):
+        results_by_name(
+            {
+                "results": [
+                    {"name": "x", "path": "a.json"},
+                    {"name": "x", "path": "a.json", "key": "k"},
+                ]
+            }
+        )
 
 
 def test_expand_ck_info_one_stage_per_file(tmp_path, monkeypatch):

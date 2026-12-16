@@ -70,6 +70,7 @@ import app.tasks
 import calkit
 import calkit.core
 import calkit.detect
+import calkit.entities
 import calkit.environments
 import calkit.environments.texlive
 import calkit.git
@@ -7319,7 +7320,9 @@ def post_project_quarto_components(
     except ValueError as e:
         values = []
         problems.append(str(e))
-    components = calkit.quarto.extract_components(text)
+    components = calkit.quarto.extract_components(
+        text, calkit.entities.get_entities(ck_info)
+    )
     # The nearest Quarto project at or above the document, where Quarto
     # looks for the extension
     quarto_dir = folder = posixpath.dirname(doc_path)
@@ -7659,6 +7662,7 @@ def post_project_myst_components(
             doc_path,
             read_text=read_text,
             results=results_by_name(ck_info),
+            entities=calkit.entities.get_entities(ck_info),
         )
     except (MarkdownParseError, ValueError) as e:
         components, roles, included = [], [], []

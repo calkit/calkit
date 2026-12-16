@@ -131,6 +131,11 @@ The slope is #ckvalue("fit-slope").
 
 One argument is a name; a path and a key still work, so nothing written
 today breaks.
+
+<!-- TODO: needs human review -->
+
+A name has no `/` or `.`, so whether an argument is a name or a path is
+plain from the argument itself, in every format.
 Whether new documents may still use paths is open, below.
 
 ### Listing and renaming

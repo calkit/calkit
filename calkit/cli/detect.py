@@ -240,7 +240,8 @@ def detect_stage_inputs(
                 f"{', '.join(missing)}, which no stage made"
             )
         os.makedirs(os.path.dirname(hash_path), exist_ok=True)
-        with open(hash_path, "w", encoding="utf-8") as f:
+        # LF as Git checks it out, so a checkout doesn't change its hash
+        with open(hash_path, "w", encoding="utf-8", newline="\n") as f:
             json.dump(
                 {"md5": {p: get_md5(p) for p in made_inputs}}, f, indent=2
             )
@@ -305,7 +306,8 @@ def detect_stage_inputs(
                 p: get_md5(p) for p in inputs if p not in made_inputs
             }
         os.makedirs(os.path.dirname(json_path), exist_ok=True)
-        with open(json_path, "w", encoding="utf-8") as f:
+        # LF as Git checks it out, so a checkout doesn't change its hash
+        with open(json_path, "w", encoding="utf-8", newline="\n") as f:
             json.dump(found, f, indent=2)
             f.write("\n")
     typer.echo(f"Found {n_found} input(s) of stage '{stage_name}'")

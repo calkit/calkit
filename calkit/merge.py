@@ -433,7 +433,7 @@ def run_driver(
             ),
             1,
         )
-    with open(ours_fpath, "w", encoding="utf-8") as f:
+    with open(ours_fpath, "w", encoding="utf-8", newline="\n") as f:
         f.write(out)
     if conflicts:
         import calkit.pipeline
@@ -727,7 +727,7 @@ def resolve_conflicts(
                     os.remove(full_path)
                 repo.git.rm("-q", "--cached", "--ignore-unmatch", "--", path)
             else:
-                with open(full_path, "w", encoding="utf-8") as f:
+                with open(full_path, "w", encoding="utf-8", newline="\n") as f:
                     json.dump(merge_found(*found), f, indent=2)
                     f.write("\n")
                 repo.git.add("--", path)

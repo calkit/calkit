@@ -431,8 +431,8 @@ stages:
       size: 5103
     - path: scripts/uv.lock
       hash: md5
-      md5: 33ac24fa809e9ad5c555dd654ad3caa3
-      size: 866631
+      md5: 7ca138e659672a61772c9c21e7461e5b
+      size: 866351
     outs:
     - path: results/latex-word-round-trip.json
       hash: md5
@@ -468,8 +468,8 @@ stages:
       size: 5
     - path: scripts/uv.lock
       hash: md5
-      md5: 33ac24fa809e9ad5c555dd654ad3caa3
-      size: 866631
+      md5: 7ca138e659672a61772c9c21e7461e5b
+      size: 866351
     outs:
     - path: images/latex/sizes.json
       hash: md5

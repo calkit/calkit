@@ -1,0 +1,182 @@
+# Design notes: named entities
+
+<!-- prettier-ignore -->
+!!! note
+    This document was drafted by Anthropic's Claude Code from discussions
+    with Pete.
+    It's a proposal, not a description of what's built.
+
+<!-- TODO: needs human review -->
+
+How a project's important things, e.g., its figures, tables, values,
+documents, and comments, could each have a kind and a name,
+so they can be referred to anywhere in the project by name rather than by
+where they're stored.
+Not user-facing.
+
+## Why
+
+A pipeline is a program built from smaller programs.
+Its stages are the functions,
+and Calkit takes the variables they'd keep in memory and puts them on the
+file system,
+so the program's whole trace is exposed:
+every intermediate result can be seen, checked, reused, and commented on.
+
+A path is that variable's address.
+A program refers to its variables by name,
+and so could a project:
+a document shows `fit-slope`,
+a comment is on `figure:fit`,
+and neither cares where the file is.
+Names make references shorter,
+keep them working when files move,
+and say what a project is about:
+a project is understood by its objects,
+its figures, tables, values, documents, and the comments on them,
+more than by its directory tree.
+
+Internal things, e.g., a stage's scratch files, can stay unnamed,
+reached by path as now.
+
+## What's named today
+
+- **By name already:** stages, environments, subprojects, and references,
+  as keys in calkit.yaml.
+- **By path, with an optional name:** results, i.e., entries in `results`
+  with a `name`, a `path`, and an optional `key`.
+  Documents' `ckvalue` calls accept a result's name in place of its path,
+  e.g., `#ckvalue("metrics", "n")`,
+  but still take the key separately, and ignore the entry's own `key`.
+- **By path only:** figures, tables, datasets, and documents, i.e.,
+  publications and presentations.
+- **By kind, without a name:** a notebook's `cell_outputs`,
+  which say each is a `value`, `figure`, or `table`.
+- **Comments:** threads in a document's source, with stable IDs;
+  comments on PDFs with no source, in review files;
+  and comments on figures, notebooks, other files, and the project,
+  only in the hub's database
+  (see the document editor's
+  [notes](document-editor.md#comments-on-everything-else)).
+
+## Proposal
+
+### Identity
+
+An entity is identified by its kind and a name unique among that kind in
+the project, e.g., `figure:fit` and `value:fit-slope` can both exist.
+A path is where an entity is stored, if it's stored on its own:
+
+- **A value** is a path and a key, e.g., `results/fit.json` and
+  `fit.slope`, so it's a first-class entity without a file of its own.
+- **A result** stays the whole file, a collection of values,
+  which a document could show as a table of keys and values.
+- **A comment** is an entity whose target is another entity,
+  with an anchor within it, e.g., a highlight in a document, a region of a
+  PDF, or a notebook cell.
+- **The project** is an entity too, so comments can be on it.
+
+Kinds are the existing ones, plus `value` and `comment`.
+
+### Declaring
+
+Names can be declared where the entity is made or where it's described,
+and compiling the pipeline merges them into one registry per project:
+
+```yaml
+pipeline:
+  stages:
+    fit:
+      kind: python-script
+      script_path: scripts/fit.py
+      outputs:
+        - path: figures/fit.png
+          kind: figure
+          name: fit
+        - path: results/fit.json
+          values:
+            - name: fit-slope
+              key: fit.slope
+figures:
+  # Something no stage makes, or a title for one that a stage does
+  - name: setup-photo
+    path: figures/setup.jpg
+    title: Experimental setup
+    imported_from: ...
+```
+
+Compiling fails on two entities of one kind with the same name,
+as DVC fails on two stages writing one path,
+and on a reference to a name nothing declares.
+A notebook's `cell_outputs` could take a `name` the same way.
+
+### Referring
+
+In YAML and on the command line, an entity is `kind:name`,
+e.g., `calkit list comments --on figure:fit`.
+A subproject's entities are prefixed with its path,
+e.g., `figure:analysis/fit`.
+
+Documents get the kind from the call, so they use the bare name:
+
+```latex
+\ckfigure{fit}
+The slope is \ckvalue{fit-slope}.
+```
+
+```typst
+#ckfigure("fit") <fig-fit>
+The slope is #ckvalue("fit-slope").
+```
+
+One argument is a name; a path and a key still work, so nothing written
+today breaks.
+Whether new documents may still use paths is open, below.
+
+### Listing and renaming
+
+`calkit list figures`, `calkit list values`, and so on list the registry,
+wherever each entity was declared,
+and the hub shows the same list on each kind's page.
+
+Since names are what references and comments hold,
+renaming one is the breaking change, not moving a file.
+`calkit rename figure fit fit-residuals` would update every document and
+comment that refers to it.
+
+### Comments as entities
+
+With entities named, every comment has the same shape:
+an ID, a target, an optional anchor, its messages, whether it's resolved,
+and an optional issue link.
+Where it's kept follows its target:
+
+- **On prose:** in the document's source, as now,
+  so it travels with the text and shows in every editor.
+- **On anything else:** a tracked file per thread in `.calkit/comments`,
+  so concurrent comments don't conflict,
+  replacing the copies in the hub's database.
+
+## Open questions
+
+- **Required or optional names.**
+  Optional with nudges keeps every project working,
+  e.g., `calkit list values` showing values documents reach by path.
+  Requiring names on anything a document or comment refers to makes
+  references and comments survive moves,
+  and few documents use Calkit's macros yet, so now is the time to choose.
+- **One place or two.**
+  Declaring on stage outputs puts a name next to what makes it,
+  and lets compiling catch a stage that stops writing it.
+  Top-level sections are one place to look.
+  Allowing both means `calkit list` and the hub have to merge them.
+- **Sugar on writing.**
+  When the hub editor's picker inserts a value that has no name yet,
+  it could declare one in the same commit,
+  so naming happens without anyone thinking about it.
+  `calkit check latex-figures --fix` (#2427) could do the same when
+  turning `\includegraphics` into `\ckfigure`.
+- **Names across connected projects.**
+  An import could bring an entity's name with it,
+  or take a new one in the importing project.
+- **Migrating comments** from the hub's database into `.calkit/comments`.

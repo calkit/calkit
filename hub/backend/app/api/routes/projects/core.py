@@ -259,7 +259,6 @@ from calkit.models.io import InputsFromStageOutputs
 from calkit.models.pipeline import LatexStage as CkLatexStage
 from calkit.models.pipeline import Pipeline as CkPipeline
 from calkit.models.pipeline import Stage as CkStage
-from calkit.notebooks import get_executed_notebook_path
 from calkit.reproducibility import ReproCheck, check_reproducibility
 
 logging.basicConfig(level=logging.INFO)
@@ -13142,24 +13141,24 @@ def get_project_notebooks(
         if app.projects.item_is_marimo_notebook(notebook["path"], item):
             notebook["output_format"] = "source"
         else:
-            try:
-                # If the notebook has a pre-built HTML output, prefer that
-                html_path = get_executed_notebook_path(
-                    notebook_path=notebook["path"], to="html"
-                )
-                html_item = app.projects.get_contents_from_tree(
-                    project=project,
-                    tree=tree,
-                    path=html_path,
-                    ck_info=ck_info_full,
-                    dvc_lock_outs=dvc_lock_outs,
-                )
-                item = html_item
-                notebook["output_format"] = "html"
-            except HTTPException as e:
-                logger.info(
-                    f"Notebook HTML does not exist at {html_path}: {e}"
-                )
+            # If the notebook has a pre-built HTML output, prefer that
+            for html_path in app.projects.get_notebook_html_paths(
+                notebook, ck_info
+            ):
+                try:
+                    item = app.projects.get_contents_from_tree(
+                        project=project,
+                        tree=tree,
+                        path=html_path,
+                        ck_info=ck_info_full,
+                        dvc_lock_outs=dvc_lock_outs,
+                    )
+                    notebook["output_format"] = "html"
+                    break
+                except HTTPException as e:
+                    logger.info(
+                        f"Notebook HTML does not exist at {html_path}: {e}"
+                    )
         notebook["url"] = item.url
         notebook["content"] = item.content
         notebook["storage"] = item.storage

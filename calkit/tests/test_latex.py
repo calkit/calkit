@@ -1010,6 +1010,52 @@ def test_flatten(tmp_dir):
         ("paper/main.tex", 4, "\\includegraphics{fig}"),
         ("paper/main.tex", 5, ""),
     ]
+    # Typst includes a file on its own line, from the including file's
+    # folder, and its threads are line comments
+    typ = (
+        '#import "calkit.typ": *\n'
+        "= Intro\n"
+        "\n"
+        '#include "sections/more.typ"\n'
+        "\n"
+        '// COMMENT id=abc highlight={text: "two"}\n'
+        "//   Ann (2026-01-01 10:00):\n"
+        "//     Is this right?\n"
+        "//   Bob:\n"
+        "//     Yes.\n"
+        'A *bold* line, with two words and #ckvalue("a.json", "x").\n'
+    )
+    files = {"paper/main.typ": typ, "paper/sections/more.typ": "Included.\n"}
+    lines = calkit.latex.flatten("paper/main.typ", files.get)
+    assert [(ln.path, ln.lineno) for ln in lines][2:5] == [
+        ("paper/main.typ", 3),
+        ("paper/sections/more.typ", 1),
+        ("paper/sections/more.typ", 2),
+    ]
+    tc = calkit.latex.parse_comments(typ.split("\n"))[0]
+    assert (tc.typst, tc.id, tc.highlight, tc.lineno, tc.nlines) == (
+        True,
+        "abc",
+        "two",
+        6,
+        5,
+    )
+    assert tc.messages() == [("Ann", "Is this right?"), ("Bob", "Yes.")]
+    assert tc.render() == typ.split("\n")[5:10]
+    [listed] = calkit.latex.list_comments("paper/main.typ", files.get)
+    assert listed["anchor"]["text"] == "A bold line, with two words and ."
+    # Found by its text as rendered, in whichever file it's in
+    blk = calkit.latex.locate_block(
+        "paper/main.typ", text="Included.", read=files.get
+    )
+    assert blk is not None and blk.path == "paper/sections/more.typ"
+    assert calkit.latex.comment_documents(
+        {
+            "pipeline": {
+                "stages": {"t": {"kind": "typst", "target_path": "a.typ"}}
+            }
+        }
+    ) == ["a.typ"]
 
 
 def test_find_named_tex_files(tmp_dir):

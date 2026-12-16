@@ -94,10 +94,12 @@ interface DocumentStageFields {
   wdir?: string;
   target_path?: string;
   pdf?: { output_path?: string } | null;
+  // A typst stage's, relative to its wdir
+  pdf_path?: string | null;
 }
 
-// Each document a stage builds into a PDF, i.e., a latex stage's or a
-// markdown stage's with `pdf` set
+// Each document a stage builds into a PDF, i.e., a latex or typst stage's,
+// or a markdown stage's with `pdf` set
 function stageDocuments(
   stages: Record<string, unknown>,
 ): { kind: string; source: string; pdf: string }[] {
@@ -113,6 +115,15 @@ function stageDocuments(
         kind: stage.kind,
         source,
         pdf: source.replace(/\.tex$/, ".pdf"),
+      });
+    } else if (stage.kind === "typst") {
+      const source = path.posix.join(stage.wdir ?? "", stage.target_path);
+      out.push({
+        kind: stage.kind,
+        source,
+        pdf: stage.pdf_path
+          ? path.posix.join(stage.wdir ?? "", stage.pdf_path)
+          : source.replace(/\.typ$/, ".pdf"),
       });
     } else if (stage.kind === "markdown" && stage.pdf) {
       const source = path.posix.normalize(stage.target_path);
@@ -202,7 +213,7 @@ export function latexWorkshopBuildsWithCalkit(tools: unknown): boolean {
   );
 }
 
-// The PDF any stage builds from a document, LaTeX or Markdown.
+// The PDF any stage builds from a document, LaTeX, Typst, or Markdown.
 export function documentStagePdf(
   stages: Record<string, unknown>,
   file: string,
@@ -210,7 +221,8 @@ export function documentStagePdf(
   return stageDocuments(stages).find((d) => d.source === file)?.pdf;
 }
 
-// The document, LaTeX or Markdown, any stage builds `pdfFile` from.
+// The document, LaTeX, Typst, or Markdown, any stage builds `pdfFile`
+// from.
 export function documentStageSource(
   stages: Record<string, unknown>,
   pdfFile: string,

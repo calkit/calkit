@@ -292,6 +292,37 @@ def test_latex_comments(
         assert thread["resolved"]
         assert "resolved=true" in origin_file("paper/intro.tex")
         assert "closed on GitHub" in origin.commit(branch).message
+        # A typst stage's PDF, wherever it writes it, keeps its comments in
+        # the Typst source as line comments
+        other.git.pull("origin", branch)
+        notes = tmp_path / "other" / "notes"
+        os.makedirs(notes)
+        (notes / "notes.typ").write_text(
+            '#import "calkit.typ": *\n= Notes\n\nSome text.\n'
+        )
+        ck_path = tmp_path / "other" / "calkit.yaml"
+        ck_info = ryaml.load(ck_path.read_text())
+        ck_info["pipeline"]["stages"]["build-notes"] = {
+            "kind": "typst",
+            "target_path": "notes/notes.typ",
+            "pdf_path": "notes/build/notes.pdf",
+        }
+        with open(ck_path, "w") as f:
+            ryaml.dump(ck_info, f)
+        other.git.add(all=True)
+        other.git.commit("-m", "Add notes")
+        other.git.push("origin", branch)
+        repo.git.fetch("origin")
+        resp = client.post(
+            URL,
+            json={"path": "notes/build/notes.pdf", "comment": "Typst too."},
+            headers=normal_user_token_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["source"] == "notes/notes.typ"
+        notes_lines = origin_file("notes/notes.typ").split("\n")
+        assert notes_lines[1].startswith("// COMMENT id=")
+        assert notes_lines[3:5] == ["//     Typst too.", "= Notes"]
 
 
 def test_post_project_latex_comments_move(

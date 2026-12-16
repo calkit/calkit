@@ -184,16 +184,27 @@ def _open_document(
     ) or {}
     source = None
     for stage in (ck_info.get("pipeline") or {}).get("stages", {}).values():
-        if not isinstance(stage, dict) or stage.get("kind") != "latex":
+        if not isinstance(stage, dict) or stage.get("kind") not in (
+            "latex",
+            "typst",
+        ):
             continue
         target = posixpath.normpath(
             posixpath.join(stage.get("wdir") or "", stage["target_path"])
         )
-        if re.sub(r"\.tex$", ".pdf", target) == path:
+        # A typst stage can write its PDF somewhere else
+        pdf_path = (
+            posixpath.normpath(
+                posixpath.join(stage.get("wdir") or "", stage["pdf_path"])
+            )
+            if stage.get("kind") == "typst" and stage.get("pdf_path")
+            else re.sub(r"\.(tex|typ)$", ".pdf", target)
+        )
+        if pdf_path == path:
             source = target
             break
     if source is None:
-        raise HTTPException(404, f"No LaTeX stage builds '{path}'")
+        raise HTTPException(404, f"No LaTeX or Typst stage builds '{path}'")
     return _Document(project, repo, path, source, rev, branch)
 
 
@@ -582,7 +593,7 @@ def post_project_latex_comment(
         )
         if located is None:
             raise HTTPException(
-                422, "Couldn't find where that is in the LaTeX source"
+                422, "Couldn't find where that is in the source"
             )
         paragraph, highlight_text, occ = located
     tc = calkit.latex.TexComment(
@@ -620,6 +631,7 @@ def post_project_latex_comment(
                 )
             path, lineno = blk.path, blk.lineno
         lines = (read(path) or "").split("\n")
+        tc.typst = calkit.latex.is_typst(path)
         calkit.latex.add_comment(lines, lineno, tc)
         return {path: "\n".join(lines)}
 
@@ -831,6 +843,7 @@ def post_project_latex_comments_move(
         ):
             if path not in files:
                 files[path] = (read(path) or "").split("\n")
+            tc.typst = calkit.latex.is_typst(path)
             calkit.latex.add_comment(files[path], lineno, tc)
         return {path: "\n".join(lines) for path, lines in files.items()}
 

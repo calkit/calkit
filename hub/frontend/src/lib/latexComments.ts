@@ -33,8 +33,10 @@ const AUTHOR_RE =
   /^(?<name>.*?)\s*(?:<(?<email>[^>]*)>)?\s*(?:\((?<date>[^)]*)\))?:$/
 const BLOCK_START =
   /^\s*\\(begin|end|section|subsection|subsubsection|chapter|part|item|caption|maketitle|documentclass)\b/
-// Headings, list items, and code, e.g., #figure(...)
-const TYPST_BLOCK_START = /^\s*(=+\s|[-+]\s|\d+\.\s|#)/
+// Structure, or a call, unless it's one that goes inside a paragraph, as
+// `_TYPST_BLOCK_START_RE` in calkit/latex.py has it
+const TYPST_BLOCK_START =
+  /^\s*(=+\s|[-+]\s|\d+\.\s|#(?!(ckvalue|ckrefval|cite|ref|emph|strong|link|text|footnote|underline|smallcaps|sub|super|highlight|raw|box|h|sym|math)\b))/
 
 // The key=value attributes on a COMMENT line, with each value as written: a
 // bare word, a quoted string, or a flow mapping like {text: "x", occ: 0}
@@ -397,7 +399,9 @@ export function paragraphStart(
     i > 1 &&
     !blockStart.test(lines[i - 1]) &&
     lines[i - 2].trim() &&
-    !lines[i - 2].trim().startsWith(comment)
+    !lines[i - 2].trim().startsWith(comment) &&
+    // A Typst heading is one line
+    !(typst && /^\s*=+\s/.test(lines[i - 2]))
   ) {
     i--
   }

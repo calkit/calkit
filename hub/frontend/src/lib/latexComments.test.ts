@@ -294,6 +294,35 @@ describe("latex comments", () => {
     ])
   })
 
+  it("parses, renders, and adds Typst threads as calkit does", () => {
+    // Rendered by `TexComment.render(typst=True)` in calkit/latex.py
+    const rendered = RENDERED.map((l) =>
+      l.replace(/^% COMMENT/, "// COMMENT").replace(/^%/, "//"),
+    )
+    const [t] = parseComments(["Text before.", "", ...rendered, "A line."])
+    expect([t.lineno, t.nlines, t.typst]).toEqual([3, rendered.length, true])
+    expect(renderComment(t)).toEqual(rendered)
+    // Above the paragraph, not a heading right before it, nor setup
+    const lines = ['#import "calkit.typ": *', "= Intro", "Some text", "here."]
+    const thread = {
+      entries: [{ author: "B", email: null, date: null, text: "Hm." }],
+      highlight: null,
+      occ: 0,
+      resolved: false,
+      id: "n1",
+      issue: null,
+      attrs: [],
+      typst: true,
+    }
+    expect(paragraphStart(lines, 4, true)).toBe(3)
+    expect(addComment(lines, 4, thread).slice(2, 6)).toEqual([
+      "// COMMENT id=n1",
+      "//   B:",
+      "//     Hm.",
+      "Some text",
+    ])
+  })
+
   it("makes IDs and dates as the schema writes them", () => {
     expect(newCommentId()).toMatch(/^[0-9a-f]{8}$/)
     expect(commentDate(new Date("2026-10-09T17:05:59Z"))).toBe(

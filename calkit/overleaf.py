@@ -65,18 +65,6 @@ def get_project_dir(project_id: str) -> str:
     return os.path.join(".calkit", "overleaf", project_id)
 
 
-def ignore_dir_from_inside(dir_path: str) -> None:
-    """Write a ``.gitignore`` in ``dir_path`` that ignores everything in it.
-
-    This keeps the folder out of Git without adding a line to the project's
-    own ``.gitignore``.
-    """
-    gitignore_path = os.path.join(dir_path, ".gitignore")
-    if not os.path.isfile(gitignore_path):
-        with open(gitignore_path, "w") as f:
-            f.write("*\n")
-
-
 class AuthError(RuntimeError):
     """Overleaf rejected the token, e.g., because it expired or was revoked."""
 

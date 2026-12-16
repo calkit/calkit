@@ -351,6 +351,48 @@ their way to turn it off, and one who does loses only the author on
 those edits.
 `--comment-only` still locks, since that one is a deliberate choice.
 
+<!-- TODO: needs human review -->
+
+## The hub side, as built
+
+The first hub version is the stateless design above with a browser on
+the lead's end, and nothing of it lives only in the hub:
+
+- A reviewer with write access uploads the returned `.docx` from the
+  publication page.
+  It's validated as a Calkit export whose source is in the repo, then
+  saved under `reviews/`, `dvc add`ed, pushed to the project's storage,
+  and committed, which is exactly what `calkit save reviews/x.docx`
+  does from a laptop.
+  `reviews/` is a convention rather than a schema; the document
+  identifies its own export, so listing is a scan for `.docx` under
+  that directory.
+- The merge is split into a plan and an apply step in `calkit.docx_merge`,
+  shared by `merge-docx` and the hub.
+  The plan is a list of per-paragraph edits, edits to each piece of
+  inline math and each equation, and per-thread comments,
+  each with a stable key: the paragraph's bookmark name for an edit,
+  prefixed with `math:` or `eq:` for math,
+  and Word's `paraId` for a thread root.
+  Both survive the document's whole life, so a decision can be
+  remembered by key.
+- The hub shows the plan and the lead decides item by item.
+  The CLI's reading of a document, "apply what Word already settled,
+  warn about the rest," is the special case where nothing is passed.
+  A tracked change the reviewer left pending is a decision the hub can
+  take without Word: accepting writes the paragraph's accept-all text,
+  which the parser already produces.
+  Granularity is the paragraph, since that's what the bookmark anchors;
+  two tracked changes in one paragraph are accepted or rejected
+  together, and a lead who wants to split them opens Word.
+- Rejections and dismissals go in the merge record under
+  `.calkit/latex/docx-merges/`, committed with the source edits they
+  accompany, and the next plan reads them back.
+  That's the memory the stateless section said sessions would add,
+  and it turned out to fit in the record that already existed.
+  A pass that decides nothing writes no record, so the history is of
+  decisions rather than page loads.
+
 ## Repo-first reviews with the hub as a view (later)
 
 Everything in this section is the layer that can be added on top of the

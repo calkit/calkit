@@ -27,7 +27,11 @@ hand:
   differently and its stages read as out of date;
 - which numbers in the manuscript duplicate a value the pipeline already
   computes (`retyped_values`), and which result-like numbers have nothing
-  recorded behind them at all (`unattributed_numbers`).
+  recorded behind them at all (`unattributed_numbers`);
+  <!-- TODO: needs human review -->
+- for a LaTeX publication, which pipeline value each typed number rounds
+  to, nearly rounds to, or none does, and the `\ckvalue` that would show
+  it (`calkit check publication --json`).
 
 Judgment, done here:
 
@@ -95,6 +99,26 @@ Judgment, done here:
    Quarto documents and notebooks' Markdown cells, the comment is
    `<!-- calkit: ignore -->`. Add one only for a number the user confirms
    isn't this project's result.
+
+   <!-- TODO: needs human review -->
+
+   For a LaTeX publication, don't trace typed numbers to the pipeline by
+   hand: run `calkit check publication --json`, which matches every number
+   in the text, not only result-like ones, to the values `\ckvalue` could
+   read from the pipeline's outputs, allowing for rounding. Each has a
+   `status`:
+
+   - `matches`: a pipeline value rounds to it, and `suggestion` is the
+     `\ckvalue` to replace it with. A short number can match by chance,
+     e.g., "20 km" and a value of 19.6, so check the `candidates` before
+     replacing it. `--fix` replaces only the clear ones; review its diff.
+   - `mismatch`: a pipeline value nearly rounds to it, e.g., 235 where the
+     pipeline says 235.85, so it's likely a typo, truncated, or stale. Tell
+     the user which value the pipeline has rather than changing either.
+   - `no-source`: the same judgment as `unattributed_numbers` above.
+
+   The command exits non-zero only for a mismatch, or, with `--strict`,
+   for any match.
 
    <!-- TODO: needs human review -->
 

@@ -56,6 +56,14 @@ from this machine by default, or LibreOffice in a Docker environment.
 and `calkit check repro -c numbers` lists numbers typed into a document
 that look like results but have nothing recorded behind them.
 
+<!-- TODO: needs human review -->
+
+`calkit check publication` matches the numbers typed into a LaTeX
+publication to the values its pipeline produces,
+reporting where a `\ckvalue` could show one and where a typed number
+doesn't match;
+see [checking typed numbers](../latex.md#checking-typed-numbers).
+
 ## Building documents
 
 <!-- TODO: needs human review -->

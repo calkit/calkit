@@ -513,6 +513,11 @@ pipeline:
 It runs the notebook in its own process too,
 so a notebook with both kinds of stage runs once for each.
 Set `include_code: false` to leave the code out.
+On the Calkit Hub, the project's notebooks page shows this HTML,
+or the notebook's source without it,
+and **Run notebook** opens the notebook in marimo,
+running in your browser,
+where saving it lets you commit your edits.
 For an app that runs in the browser instead,
 see [apps](apps.md).
 

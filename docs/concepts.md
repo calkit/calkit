@@ -18,6 +18,10 @@ imported or referenced from elsewhere,
 or produced by the project [pipeline](pipeline/index.md).
 The pipeline is a collection of stages, each with inputs and outputs,
 and no two stages can produce the same output.
+You can think of the pipeline as one big program built out of smaller ones
+that runs once to produce the outputs.
+Each stage is a smaller program inside, and each can use a different
+language, passing data to the next one by saving output files.
 
 Objects can have names, though some can be referenced by their path, e.g.,
 figures.

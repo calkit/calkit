@@ -26,6 +26,18 @@ so a document can read any file in the project,
 with a path starting with `/` for one relative to the project,
 e.g., `#image("/figures/fit.png")`.
 
+## Starting one
+
+<!-- TODO: needs human review -->
+
+`calkit new document paper/paper.typ --title "My paper"` writes a starter
+with Calkit's library beside it.
+Add `--template typst/ieee` for an IEEE paper, or `--template typst/arxiv`
+for a preprint in the style of arXiv papers, each a starter for a template
+on [Typst Universe](https://typst.app/universe), and `--kind`, e.g.,
+`journal-article`, to declare it a publication.
+The hub's New document button on the Documents page does the same.
+
 ## Which Typst is used?
 
 <!-- TODO: needs human review -->

@@ -1,5 +1,7 @@
 """Tests for ``calkit.templates``."""
 
+import os
+
 import calkit
 from calkit.templates.latex import GITIGNORE as LATEX_GITIGNORE
 
@@ -12,6 +14,13 @@ def test_use_template(tmp_dir):
     with open("paper/.gitignore") as f:
         txt = f.read()
     assert txt == LATEX_GITIGNORE
+    # A Typst one gets its title as a Typst string, and no .gitignore
+    calkit.templates.use_template("typst/ieee", "ieee", title='A "big"  one')
+    with open("ieee/paper.typ") as f:
+        txt = f.read()
+    assert '  title: "A \\"big\\" one",\n' in txt
+    assert txt.count("title:") == 1
+    assert sorted(os.listdir("ieee")) == ["paper.typ"]
 
 
 def test_get_templates():
@@ -26,10 +35,14 @@ def test_get_templates():
     latex = calkit.templates.get_templates(kind="latex")
     assert "latex/article" in [t.ref for t in latex]
     assert "latex/pnas" in [t.ref for t in latex]
+    typst = calkit.templates.get_templates(kind="typst")
+    assert [t.ref for t in typst] == ["typst/ieee", "typst/arxiv"]
     # No kind is every kind, and nothing is listed twice
     every = calkit.templates.get_templates()
     refs = [t.ref for t in every]
-    assert len(refs) == len(set(refs)) == len(projects) + len(latex)
+    assert (
+        len(refs) == len(set(refs)) == len(projects) + len(latex) + len(typst)
+    )
     with pytest.raises(ValueError):
         calkit.templates.get_templates(kind="not-a-kind")
 

@@ -1052,6 +1052,27 @@ def new_document(
             "plain Markdown.",
         ),
     ] = False,
+    kind: Annotated[
+        str | None,
+        typer.Option(
+            "--kind",
+            help=(
+                "What it is, e.g., 'journal-article' or 'phd-thesis', which "
+                "declares it a publication, or 'slides' or 'poster', a "
+                "presentation."
+            ),
+        ),
+    ] = None,
+    template: Annotated[
+        str | None,
+        typer.Option(
+            "--template",
+            help=(
+                "Template to start from, of the document's format, e.g., "
+                "'latex/jfm' or 'typst/ieee'."
+            ),
+        ),
+    ] = None,
     no_commit: Annotated[
         bool,
         typer.Option(
@@ -1068,9 +1089,13 @@ def new_document(
     """Create a new document."""
     import json
     import posixpath
+    import tempfile
+    from typing import get_args
 
+    import calkit.templates
     import calkit.typst
     from calkit.latex import escape_tex
+    from calkit.models.core import PresentationKind, PublicationKind
 
     # Check inputs
     posix_path = pathlib.PurePosixPath(path.replace("\\", "/"))
@@ -1085,6 +1110,23 @@ def new_document(
         )
     if myst and ext not in [".md", ".markdown"]:
         raise_error("--myst only applies to .md documents")
+    if kind is None:
+        declared_in = "documents"
+    elif kind in get_args(PublicationKind):
+        declared_in = "publications"
+    elif kind in get_args(PresentationKind):
+        declared_in = "presentations"
+    else:
+        kinds = get_args(PublicationKind) + get_args(PresentationKind)
+        raise_error(
+            f"Unknown document kind '{kind}'; use one of: {', '.join(kinds)}"
+        )
+    template_obj = None
+    if template is not None:
+        template_obj = calkit.templates.find_template(template)
+        formats = {".tex": "latex", ".typ": "typst"}
+        if template_obj is None or template_obj.kind != formats.get(ext):
+            raise_error(f"No {ext} template '{template}'")
     ck_info = calkit.load_calkit_info()
     for section in ["documents", "publications", "presentations"]:
         for obj in ck_info.get(section) or []:
@@ -1093,9 +1135,31 @@ def new_document(
                 raise_error(f"{path} is already declared as a {singular}")
     if os.path.exists(path) and not overwrite:
         raise_error(f"{path} already exists")
-    # Write the starter file
+    # Write the starter file, or the template's, with its other files beside
+    # it
     title_line = " ".join(title.split())
-    if ext == ".tex":
+    template_files: dict[str, bytes] = {}
+    if template_obj is not None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            calkit.templates.use_template(
+                name=template,  # type: ignore[arg-type]
+                dest_dir=os.path.join(tmp_dir, "t"),
+                title=escape_tex(title_line) if ext == ".tex" else title_line,
+            )
+            target = getattr(template_obj, "target")
+            for fname in sorted(os.listdir(os.path.join(tmp_dir, "t"))):
+                if fname == ".gitignore":
+                    continue
+                with open(os.path.join(tmp_dir, "t", fname), "rb") as f:
+                    data = f.read()
+                if fname == target:
+                    content = data.decode("utf-8")
+                else:
+                    dest = posixpath.join(posixpath.dirname(path), fname)
+                    if os.path.exists(dest) and not overwrite:
+                        raise_error(f"{dest} already exists")
+                    template_files[dest] = data
+    elif ext == ".tex":
         content = (
             "\\documentclass{article}\n\n"
             f"\\title{{{escape_tex(title_line)}}}\n\n"
@@ -1122,7 +1186,10 @@ def new_document(
     _check_path_dir(path)
     with open(path, "w") as f:
         f.write(content)
-    added = [path, "calkit.yaml"]
+    for dest, data in template_files.items():
+        with open(dest, "wb") as f:
+            f.write(data)
+    added = [path, "calkit.yaml"] + list(template_files)
     # With Calkit's library beside it, so it compiles before the pipeline
     # has
     if ext == ".typ":
@@ -1130,13 +1197,16 @@ def new_document(
         added.append(
             posixpath.join(posixpath.dirname(path), calkit.typst.LIBRARY_FNAME)
         )
-    # Declare it in calkit.yaml
+    # Declare it in calkit.yaml, as a publication or presentation if it's
+    # one
     doc = dict(path=path, title=title)
+    if kind is not None:
+        doc["kind"] = kind
     if description is not None:
         doc["description"] = description
-    docs = ck_info.get("documents") or []
+    docs = ck_info.get(declared_in) or []
     docs.append(doc)
-    ck_info["documents"] = docs
+    ck_info[declared_in] = docs
     with open("calkit.yaml", "w") as f:
         ryaml.dump(ck_info, f)
     if not no_commit:

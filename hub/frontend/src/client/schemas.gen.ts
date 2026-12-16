@@ -2356,6 +2356,42 @@ export const DocumentPostSchema = {
       title: "Myst",
       default: false,
     },
+    kind: {
+      anyOf: [
+        {
+          type: "string",
+          enum: [
+            "journal-article",
+            "conference-paper",
+            "proposal",
+            "report",
+            "blog",
+            "book",
+            "thesis",
+            "phd-thesis",
+          ],
+        },
+        {
+          type: "string",
+          enum: ["slides", "poster"],
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Kind",
+    },
+    template: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Template",
+    },
   },
   type: "object",
   required: ["path", "title"],

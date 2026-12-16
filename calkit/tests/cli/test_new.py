@@ -472,6 +472,61 @@ def test_new_document(tmp_dir):
     res = new_document("slides/slides.qmd", "--title", "T")
     assert res.exit_code != 0
     assert "already declared as a presentation" in res.output
+    # A kind declares it a publication or presentation, and a template of
+    # its format brings its files, with its document at the path given
+    res = new_document(
+        "jfm/main.tex",
+        "--title",
+        "Flow & drag",
+        "--kind",
+        "journal-article",
+        "--template",
+        "latex/jfm",
+    )
+    assert res.exit_code == 0, res.output
+    with open("jfm/main.tex") as f:
+        assert "\\title{Flow \\& drag}" in f.read()
+    assert sorted(os.listdir("jfm")) == sorted(
+        ["main.tex", "jfm.bst", "jfm.cls", "lineno-FLM.sty", "upmath.sty"]
+    )
+    res = new_document(
+        "ieee/paper.typ", "--title", "Drag", "--template", "typst/ieee"
+    )
+    assert res.exit_code == 0, res.output
+    with open("ieee/paper.typ") as f:
+        typ = f.read()
+    assert '  title: "Drag",\n' in typ
+    assert '#import "calkit.typ": *' in typ
+    assert os.path.isfile("ieee/calkit.typ")
+    res = new_document("deck/deck.qmd", "--title", "Talk", "--kind", "slides")
+    assert res.exit_code == 0, res.output
+    ck_info = calkit.load_calkit_info()
+    assert ck_info["publications"][-1] == {
+        "path": "jfm/main.tex",
+        "title": "Flow & drag",
+        "kind": "journal-article",
+    }
+    assert ck_info["presentations"][-1] == {
+        "path": "deck/deck.qmd",
+        "title": "Talk",
+        "kind": "slides",
+    }
+    assert ck_info["documents"][-1]["path"] == "ieee/paper.typ"
+    assert not [
+        p
+        for p in repo.untracked_files
+        if p.startswith(("jfm/", "ieee/", "deck/"))
+    ]
+    for args, message in [
+        (["x/x.tex", "--kind", "novel"], "Unknown document kind"),
+        (["x/x.qmd", "--template", "latex/jfm"], "No .qmd template"),
+        (["x/x.typ", "--template", "latex/jfm"], "No .typ template"),
+        (["x/x.tex", "--template", "latex/nope"], "No .tex template"),
+    ]:
+        res = new_document(*args, "--title", "T")
+        assert res.exit_code != 0
+        assert message in res.output
+    assert not os.path.exists("x")
 
 
 def test_new_publication(tmp_dir):

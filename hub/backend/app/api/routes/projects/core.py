@@ -8103,6 +8103,11 @@ class DocumentPost(BaseModel):
     description: str | None = None
     # Start a .md document as MyST rather than plain Markdown
     myst: bool = False
+    # What it is, e.g., journal-article or slides, which declares it a
+    # publication or presentation
+    kind: PublicationKind | PresentationKind | None = None
+    # A template of its format, e.g., latex/jfm
+    template: str | None = None
 
 
 @router.post("/projects/{owner_name}/{project_name}/documents")
@@ -8139,7 +8144,13 @@ def post_project_document(
         cmd.append(f"--description={req.description}")
     if req.myst:
         cmd.append("--myst")
+    if req.kind:
+        cmd.append(f"--kind={req.kind}")
+    if req.template:
+        cmd.append(f"--template={req.template}")
     cmd += ["--", path]
+    # What the CLI writes is what's new, e.g., a template's files
+    untracked = set(repo.untracked_files)
     result = subprocess.run(
         cmd, cwd=project_dir, capture_output=True, text=True
     )
@@ -8152,14 +8163,9 @@ def post_project_document(
         detail = detail.removeprefix("Error: ")
         logger.warning(f"calkit new document failed: {detail}")
         raise HTTPException(400, detail)
-    project_rel_dir = project.path or ""
-    added = [path, "calkit.yaml"]
-    # With Calkit's library beside a Typst one, which the CLI writes
-    if path.endswith(".typ"):
-        added.append(
-            posixpath.join(posixpath.dirname(path), calkit.typst.LIBRARY_FNAME)
-        )
-    repo.git.add(["--"] + [posixpath.join(project_rel_dir, p) for p in added])
+    added = set(repo.untracked_files) - untracked
+    added.add(posixpath.join(project.path or "", "calkit.yaml"))
+    repo.git.add(["--", *sorted(added)])
     repo.git.commit(["-m", f"Add document {path}"])
     push_and_expire(project, repo, in_folder=True)
     return Document(

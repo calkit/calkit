@@ -1368,6 +1368,25 @@ export type DocumentPost = {
    * Myst
    */
   myst?: boolean
+  /**
+   * Kind
+   */
+  kind?:
+    | "journal-article"
+    | "conference-paper"
+    | "proposal"
+    | "report"
+    | "blog"
+    | "book"
+    | "thesis"
+    | "phd-thesis"
+    | "slides"
+    | "poster"
+    | null
+  /**
+   * Template
+   */
+  template?: string | null
 }
 
 /**

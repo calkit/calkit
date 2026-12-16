@@ -1428,6 +1428,16 @@ def test_link_notebook_to_stage_and_app() -> None:
                     "notebook_path": "notebook.py",
                 },
                 "simulate": {"kind": "python-script", "script_path": "run.py"},
+                "analysis": {
+                    "kind": "quarto",
+                    "target_path": "analysis.ipynb",
+                    "wdir": "paper",
+                    "outputs": [
+                        "analysis.pdf",
+                        {"path": "site/analysis.html", "storage": "git"},
+                    ],
+                },
+                "slides": {"kind": "quarto", "target_path": "slides.qmd"},
             }
         },
         "apps": {"explorer": {"path": "app/index.html", "stage": "build-app"}},
@@ -1456,6 +1466,21 @@ def test_link_notebook_to_stage_and_app() -> None:
     nb = {"path": "notebook.py"}
     app.projects.link_notebook_to_stage_and_app(nb, {})
     assert nb == {"path": "notebook.py"}
+    # A notebook Quarto renders, found from the stage's wdir, is shown as its
+    # HTML output, else the page beside it, else an executed copy
+    nb = {"path": "paper/analysis.ipynb"}
+    app.projects.link_notebook_to_stage_and_app(nb, ck_info)
+    assert nb["stage"] == "analysis"
+    assert app.projects.get_notebook_html_paths(nb, ck_info) == [
+        "paper/site/analysis.html",
+        "paper/analysis.html",
+        ".calkit/notebooks/html/paper/analysis.html",
+    ]
+    # One a notebook stage runs only has its executed copy
+    nb = {"path": "notebooks/report.ipynb", "stage": "report"}
+    assert app.projects.get_notebook_html_paths(nb, {}) == [
+        ".calkit/notebooks/html/notebooks/report.html"
+    ]
 
 
 def test_notebooks_from_ck_info() -> None:

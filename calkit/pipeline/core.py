@@ -548,7 +548,7 @@ def stages_are_similar(stage1: dict, stage2: dict) -> bool:
         if stage1.get("args", []) != stage2.get("args", []):
             return False
     # For notebook stages
-    elif kind in ["jupyter-notebook", "marimo-notebook"]:
+    elif kind in ["jupyter-notebook", "marimo-notebook", "marimo-html"]:
         if stage1.get("notebook_path") != stage2.get("notebook_path"):
             return False
     # For latex, quarto, and myst
@@ -4505,6 +4505,8 @@ def to_dvc(
                 outputs += stage.notebook_outputs
             elif stage.kind == "marimo-notebook":
                 outputs += stage.cell_output_paths
+            elif stage.kind == "marimo-html":
+                outputs += stage.html_outputs
             elif stage.kind == "marimo-html-wasm":
                 outputs += stage.app_outputs
             elif stage.kind == "references-check":

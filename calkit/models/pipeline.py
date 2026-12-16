@@ -592,6 +592,7 @@ class Stage(Model):
         "shell-script",
         "jupyter-notebook",
         "marimo-notebook",
+        "marimo-html",
         "r-script",
         "julia-script",
         "julia-command",
@@ -3732,16 +3733,11 @@ class JupyterNotebookStage(Stage):
         ] + self.cell_output_paths
 
 
-class MarimoNotebookStage(Stage):
-    """A stage that runs a marimo notebook, saving values, figures, and
-    tables it defines, e.g., for a LaTeX document to cite.
-
-    marimo defines each global variable in one cell only, so a cell output
-    is named by its variable alone, and saved after the whole notebook
-    runs.
+class MarimoStage(Stage):
+    """A stage that runs a marimo notebook, by default in the environment
+    its ``# /// script`` block declares.
     """
 
-    kind: Literal["marimo-notebook"] = "marimo-notebook"
     notebook_path: RelativeChildPathString = Field(
         description="Path to the marimo notebook to run."
     )
@@ -3755,13 +3751,6 @@ class MarimoNotebookStage(Stage):
         ),
         json_schema_extra=_allow_null_without_default,
     )
-    cell_outputs: list[NotebookCellOutput] = Field(
-        default=[],
-        description="Values, figures, and tables the notebook defines, by "
-        "variable name, saved by Calkit when the notebook runs, so it "
-        "doesn't have to write them.",
-    )
-
     # The .python-version uv reads for a notebook's own environment, as seen
     # from the stage's wdir, found when it's preprocessed
     _python_version_path: str | None = PrivateAttr(default=None)
@@ -3774,44 +3763,6 @@ class MarimoNotebookStage(Stage):
     @property
     def uses_inline_environment(self) -> bool:
         return self.environment == INLINE_ENVIRONMENT_NAME
-
-    @model_validator(mode="after")
-    def check_cell_outputs(self) -> "MarimoNotebookStage":
-        for o in self.cell_outputs:
-            if o.cell_id is not None:
-                raise ValueError(
-                    "A marimo notebook's outputs are named by variable, "
-                    "not cell"
-                )
-            if o.variable_name is None:
-                raise ValueError(
-                    f"Name the variable holding {o.output_path}, since "
-                    "marimo notebooks are saved by variable"
-                )
-        check_cell_outputs_unique(self.cell_outputs, self.outputs)
-        return self
-
-    @property
-    def values_path(self) -> str:
-        """Where the values it defines are saved."""
-        from calkit.notebooks import get_notebook_values_path
-
-        return get_notebook_values_path(self.notebook_path)
-
-    @property
-    def cell_output_paths(self) -> list[PathOutput]:
-        """The files its cell outputs are saved to: the values file, if
-        any are values, and each figure and table.
-        """
-        outs = []
-        if any(o.kind == "value" for o in self.cell_outputs):
-            outs.append(PathOutput(path=self.values_path, storage="git"))
-        for o in self.cell_outputs:
-            if o.output_path is not None:
-                outs.append(
-                    PathOutput(path=o.output_path, storage=o.stored_with)
-                )
-        return outs
 
     @property
     def dvc_deps(self) -> list[str]:
@@ -3853,6 +3804,62 @@ class MarimoNotebookStage(Stage):
             notebook_path, project_dir=project_dir or ""
         )
 
+
+class MarimoNotebookStage(MarimoStage):
+    """A stage that runs a marimo notebook, saving values, figures, and
+    tables it defines, e.g., for a LaTeX document to cite.
+
+    marimo defines each global variable in one cell only, so a cell output
+    is named by its variable alone, and saved after the whole notebook
+    runs.
+    """
+
+    kind: Literal["marimo-notebook"] = "marimo-notebook"
+    cell_outputs: list[NotebookCellOutput] = Field(
+        default=[],
+        description="Values, figures, and tables the notebook defines, by "
+        "variable name, saved by Calkit when the notebook runs, so it "
+        "doesn't have to write them.",
+    )
+
+    @model_validator(mode="after")
+    def check_cell_outputs(self) -> "MarimoNotebookStage":
+        for o in self.cell_outputs:
+            if o.cell_id is not None:
+                raise ValueError(
+                    "A marimo notebook's outputs are named by variable, "
+                    "not cell"
+                )
+            if o.variable_name is None:
+                raise ValueError(
+                    f"Name the variable holding {o.output_path}, since "
+                    "marimo notebooks are saved by variable"
+                )
+        check_cell_outputs_unique(self.cell_outputs, self.outputs)
+        return self
+
+    @property
+    def values_path(self) -> str:
+        """Where the values it defines are saved."""
+        from calkit.notebooks import get_notebook_values_path
+
+        return get_notebook_values_path(self.notebook_path)
+
+    @property
+    def cell_output_paths(self) -> list[PathOutput]:
+        """The files its cell outputs are saved to: the values file, if
+        any are values, and each figure and table.
+        """
+        outs = []
+        if any(o.kind == "value" for o in self.cell_outputs):
+            outs.append(PathOutput(path=self.values_path, storage="git"))
+        for o in self.cell_outputs:
+            if o.output_path is not None:
+                outs.append(
+                    PathOutput(path=o.output_path, storage=o.stored_with)
+                )
+        return outs
+
     @property
     def dvc_outs(self) -> list[str | dict]:
         outs = super().dvc_outs
@@ -3869,6 +3876,59 @@ class MarimoNotebookStage(Stage):
         for out in self.cell_outputs:
             cmd += f' --output "{out.to_arg()}"'
         cmd += f' "{self.notebook_path}"'
+        if self.scheduler is not None:
+            cmd = self.scheduler_cmd + " --command -- " + cmd
+        return cmd
+
+
+class MarimoHtmlStage(MarimoStage):
+    """A stage that runs a marimo notebook and saves it as static HTML,
+    showing what each cell output in that run.
+
+    It runs the notebook in a process of its own, so a notebook that also
+    has a ``marimo-notebook`` stage runs twice: once per stage.
+    """
+
+    kind: Literal["marimo-html"] = "marimo-html"
+    output_path: str = Field(description="Path to save the HTML to.")
+    output_storage: Literal["git", "dvc"] | None = Field(
+        default="dvc", description="Where to store the HTML."
+    )
+    include_code: bool = Field(
+        default=True, description="Include the notebook's code in the HTML."
+    )
+
+    @field_validator("output_path")
+    @classmethod
+    def check_output_path(cls, value: str) -> str:
+        if not value.endswith(".html"):
+            raise ValueError("Output path must end with .html")
+        return value
+
+    @property
+    def html_outputs(self) -> list[PathOutput]:
+        """Return the HTML so its storage can be respected."""
+        return [PathOutput(path=self.output_path, storage=self.output_storage)]
+
+    @property
+    def dvc_outs(self) -> list[str | dict]:
+        outs = super().dvc_outs
+        if self.output_storage:
+            outs.append(
+                {self.output_path: {"cache": self.output_storage == "dvc"}}
+            )
+        return outs
+
+    @property
+    def dvc_cmd(self) -> str:
+        # Without an environment, it runs in the one its notebook declares
+        cmd = "calkit nb export-marimo-html --no-check"
+        if not self.uses_inline_environment:
+            cmd += f" --environment {self.inner_environment}"
+        if not self.include_code:
+            cmd += " --no-include-code"
+        cmd += f" -o {shlex.quote(self.output_path)}"
+        cmd += f" {shlex.quote(self.notebook_path)}"
         if self.scheduler is not None:
             cmd = self.scheduler_cmd + " --command -- " + cmd
         return cmd
@@ -4616,8 +4676,11 @@ class MarimoHtmlWasmStage(Stage):
     validate_notebook: bool = Field(
         default=True,
         description="Run the notebook before exporting, to catch one that "
-        "would fail in the browser.",
+        "would fail in the browser. Skipped when a 'marimo-notebook' or "
+        "'marimo-html' stage runs it.",
     )
+    # Whether another stage runs the notebook, found when it's preprocessed
+    _notebook_run_elsewhere: bool = PrivateAttr(default=False)
 
     @model_validator(mode="after")
     def check_include_paths_have_a_stable_dep(self) -> MarimoHtmlWasmStage:
@@ -4686,7 +4749,7 @@ class MarimoHtmlWasmStage(Stage):
             cmd += f" --mode {self.mode}"
         if self.show_code:
             cmd += " --show-code"
-        if not self.validate_notebook:
+        if not self.validate_notebook or self._notebook_run_elsewhere:
             cmd += " --no-validate"
         if self.layout_path is not None:
             cmd += f" --layout {shlex.quote(self.layout_path)}"
@@ -5008,6 +5071,7 @@ class Pipeline(Model):
                 | MapPathsStage
                 | MarimoHtmlWasmStage
                 | MarimoNotebookStage
+                | MarimoHtmlStage
                 | MarkdownStage
                 | SkipJsonSchema[_MarkdownPdfStage]
                 | ProcedureStage
@@ -5422,6 +5486,21 @@ class Pipeline(Model):
                 write_files=write_files,
                 is_exact_output=outputs.__contains__,
             )
+        # A WASM export needn't run a notebook to check it when another stage
+        # runs it anyway
+        run_notebook_paths = {
+            posixpath.normpath(posixpath.join(s.wdir or "", s.notebook_path))
+            for s in self.stages.values()
+            if isinstance(s, MarimoStage)
+        }
+        for stage in self.stages.values():
+            if isinstance(stage, MarimoHtmlWasmStage):
+                stage._notebook_run_elsewhere = (
+                    posixpath.normpath(
+                        posixpath.join(stage.wdir or "", stage.notebook_path)
+                    )
+                    in run_notebook_paths
+                )
         # A Quarto document embedding a notebook another stage executes waits
         # for that stage, which writes outputs into it without declaring it
         # as an output, through one it does declare, and depends on the

@@ -128,6 +128,7 @@ def get_stage_script_path(stage: dict) -> str | None:
     path_fields = {
         "python-script": "script_path",
         "marimo-notebook": "notebook_path",
+        "marimo-html": "notebook_path",
     }
     field = path_fields.get(str(stage.get("kind")))
     if field is None:

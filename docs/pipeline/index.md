@@ -932,6 +932,24 @@ Model class: `MapPathsStage`
 | `environment`           | str                                                                       | no       | '\_system' | Name of the environment in which to run this stage. |
 | `paths`                 | list[CopyFileToFile \| CopyFileToDir \| DirToDirMerge \| DirToDirReplace] | yes      |            | Copy operations to perform.                         |
 
+### `marimo-html`
+
+Model class: `MarimoHtmlStage`
+
+A stage that runs a marimo notebook and saves it as static HTML,
+showing what each cell output in that run.
+
+It runs the notebook in a process of its own, so a notebook that also
+has a `marimo-notebook` stage runs twice: once per stage.
+
+| Kind-specific parameter | Type                          | Required | Default    | Description                                                                                                                                                                                                           |
+| ----------------------- | ----------------------------- | -------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `environment`           | str                           | no       | '\_inline' | Name of the environment in which to run this stage. Omit it to run the notebook with uv in the environment its '# /// script' block declares (PEP 723), as marimo's sandbox does, locked in a '.lock' file beside it. |
+| `notebook_path`         | str                           | yes      |            | Path to the marimo notebook to run.                                                                                                                                                                                   |
+| `output_path`           | str                           | yes      |            | Path to save the HTML to.                                                                                                                                                                                             |
+| `output_storage`        | Literal['git', 'dvc'] \| None | no       | 'dvc'      | Where to store the HTML.                                                                                                                                                                                              |
+| `include_code`          | bool                          | no       | True       | Include the notebook's code in the HTML.                                                                                                                                                                              |
+
 ### `marimo-html-wasm`
 
 Model class: `MarimoHtmlWasmStage`
@@ -958,16 +976,16 @@ the same locally as it does in the browser.
 files are published to the web, which should be opt-in per path rather
 than inferred from the dependency graph. They are dependencies too.
 
-| Kind-specific parameter | Type                          | Required | Default | Description                                                                                                  |
-| ----------------------- | ----------------------------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------ |
-| `notebook_path`         | str                           | yes      |         | Path to the marimo notebook to export.                                                                       |
-| `layout_path`           | str \| None                   | no       | null    | Path to the notebook's layout file, if it has one.                                                           |
-| `mode`                  | Literal['run', 'edit']        | no       | 'run'   | Whether the app runs its cells or opens as an editable notebook.                                             |
-| `show_code`             | bool                          | no       | False   | Show the notebook's code in the app.                                                                         |
-| `include_paths`         | list[str]                     | no       |         | Paths published with the app, readable from the notebook at 'public/<path>'. These are dependencies as well. |
-| `output_dir`            | str                           | yes      |         | Directory into which the app is exported.                                                                    |
-| `output_storage`        | Literal['git', 'dvc'] \| None | no       | 'dvc'   | Where to store the exported app.                                                                             |
-| `validate_notebook`     | bool                          | no       | True    | Run the notebook before exporting, to catch one that would fail in the browser.                              |
+| Kind-specific parameter | Type                          | Required | Default | Description                                                                                                                                      |
+| ----------------------- | ----------------------------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `notebook_path`         | str                           | yes      |         | Path to the marimo notebook to export.                                                                                                           |
+| `layout_path`           | str \| None                   | no       | null    | Path to the notebook's layout file, if it has one.                                                                                               |
+| `mode`                  | Literal['run', 'edit']        | no       | 'run'   | Whether the app runs its cells or opens as an editable notebook.                                                                                 |
+| `show_code`             | bool                          | no       | False   | Show the notebook's code in the app.                                                                                                             |
+| `include_paths`         | list[str]                     | no       |         | Paths published with the app, readable from the notebook at 'public/<path>'. These are dependencies as well.                                     |
+| `output_dir`            | str                           | yes      |         | Directory into which the app is exported.                                                                                                        |
+| `output_storage`        | Literal['git', 'dvc'] \| None | no       | 'dvc'   | Where to store the exported app.                                                                                                                 |
+| `validate_notebook`     | bool                          | no       | True    | Run the notebook before exporting, to catch one that would fail in the browser. Skipped when a 'marimo-notebook' or 'marimo-html' stage runs it. |
 
 ### `marimo-notebook`
 

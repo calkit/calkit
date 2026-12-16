@@ -496,6 +496,26 @@ as for a [script that declares its own](environments.md#scripts-that-declare-the
 Otherwise, give the stage an environment that includes marimo.
 Either way, the notebook's environment needs marimo, but not Calkit.
 
+To keep the notebook as HTML showing what each cell output,
+e.g., to read without running it or to link to,
+add a `marimo-html` stage for it:
+
+```yaml
+pipeline:
+  stages:
+    analysis-html:
+      kind: marimo-html
+      notebook_path: analysis.py
+      output_path: html/analysis.html
+      output_storage: git
+```
+
+It runs the notebook in its own process too,
+so a notebook with both kinds of stage runs once for each.
+Set `include_code: false` to leave the code out.
+For an app that runs in the browser instead,
+see [apps](apps.md).
+
 To run the pipeline from the notebook,
 e.g., after changing a calculation,
 add `calkit-marimo` to the notebook's environment,

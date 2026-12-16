@@ -383,6 +383,12 @@ def test_to_dvc_calkit_commands_exist(
             "notebook_path": "app.py",
             "cell_outputs": [{"kind": "value", "variable_name": "k"}],
         },
+        "marimo-html": {
+            "kind": "marimo-html",
+            "environment": "py",
+            "notebook_path": "app.py",
+            "output_path": "app.html",
+        },
         "proc": {"kind": "procedure", "procedure_name": "prep"},
         "google-slides": {
             "kind": "google-slides-export",

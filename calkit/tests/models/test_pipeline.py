@@ -26,6 +26,7 @@ from calkit.models.pipeline import (
     LatexStage,
     ManualStepStage,
     MapPathsStage,
+    MarimoHtmlStage,
     MarimoHtmlWasmStage,
     MarimoNotebookStage,
     MarkdownStage,
@@ -2238,6 +2239,85 @@ def test_marimohtmlwasmstage():
         validate_notebook=False,
     )
     assert " --no-validate" in s.dvc_cmd
+    # It's skipped when another stage runs the notebook anyway, as seen from
+    # each stage's wdir
+    for other in [
+        {"kind": "marimo-notebook", "notebook_path": "nbs/notebook.py"},
+        {"kind": "marimo-html", "notebook_path": "nbs/notebook.py"}
+        | {"output_path": "notebook.html"},
+        {"kind": "marimo-notebook", "notebook_path": "notebook.py"}
+        | {"wdir": "nbs"},
+        {"kind": "marimo-notebook", "notebook_path": "other.py"},
+    ]:
+        pipeline = Pipeline.model_validate(
+            {
+                "stages": {
+                    "build-app": {
+                        "kind": "marimo-html-wasm",
+                        "environment": "py",
+                        "notebook_path": "nbs/notebook.py",
+                        "output_dir": "app",
+                    },
+                    "other": other,
+                }
+            }
+        )
+        pipeline.preprocess_stages(None)
+        skipped = other["notebook_path"] != "other.py"
+        assert (" --no-validate" in pipeline.stages["build-app"].dvc_cmd) is (
+            skipped
+        )
+
+
+def test_marimohtmlstage(tmp_path):
+    s = MarimoHtmlStage(
+        name="html",
+        environment="py",
+        notebook_path="nbs/fit.py",
+        output_path="html/fit.html",
+        include_code=False,
+    )
+    sd = s.to_dvc()
+    assert sd["cmd"] == (
+        "calkit nb export-marimo-html --no-check --environment py "
+        "--no-include-code -o html/fit.html nbs/fit.py"
+    )
+    assert sd["deps"] == ["nbs/fit.py"]
+    assert sd["outs"] == [{"html/fit.html": {"cache": True}}]
+    assert s.html_outputs == [PathOutput(path="html/fit.html", storage="dvc")]
+    # Without an environment, it runs in the one its notebook declares
+    s = MarimoHtmlStage.model_validate(
+        {
+            "name": "html",
+            "notebook_path": "nbs/fit.py",
+            "output_path": "fit.html",
+            "output_storage": "git",
+        }
+    )
+    assert s.uses_inline_environment
+    assert s.dvc_cmd == (
+        "calkit nb export-marimo-html --no-check -o fit.html nbs/fit.py"
+    )
+    assert s.dvc_outs == [{"fit.html": {"cache": False}}]
+    (tmp_path / ".python-version").write_text("3.12\n")
+    s.preprocess(str(tmp_path), is_output=lambda p: False)
+    assert s.dvc_deps == ["nbs/fit.py", "nbs/fit.py.lock", ".python-version"]
+    # Without storage, the HTML isn't an output
+    s = MarimoHtmlStage(
+        name="html",
+        environment="py",
+        notebook_path="fit.py",
+        output_path="fit.html",
+        output_storage=None,
+    )
+    assert s.dvc_outs == []
+    with pytest.raises(ValidationError, match="must end with .html"):
+        MarimoHtmlStage(
+            name="html",
+            environment="py",
+            notebook_path="fit.py",
+            output_path="fit.pdf",
+        )
 
 
 def test_marimonotebookstage(tmp_path):

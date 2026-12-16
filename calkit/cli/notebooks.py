@@ -1204,6 +1204,38 @@ def list_cell_outputs(
             typer.echo(f"  {item['citation']}")
 
 
+def get_inline_python_path(path: str, verbose: bool = False) -> str:
+    """Sync the environment a notebook declares in its ``# /// script``
+    block to its lock, and return its Python.
+    """
+    from calkit.environments.inline import get_lock_path
+
+    sync_cmd = ["uv", "sync", "--locked", "--script", path]
+    find_cmd = ["uv", "python", "find", "--script", path]
+    if not os.path.isfile(get_lock_path(path)):
+        raise_error(
+            f"{path} has no lock for its environment; run "
+            f"'calkit check env -n {path}' or give an environment"
+        )
+    try:
+        res = subprocess.run(sync_cmd, capture_output=not verbose, text=True)
+        if res.returncode != 0:
+            raise_error(
+                f"Failed to set up {path}'s environment:\n"
+                f"{(res.stderr or '').strip()}"
+            )
+        found = subprocess.run(
+            find_cmd, capture_output=True, text=True, check=True
+        )
+    except FileNotFoundError:
+        raise_error(f"uv is needed to run {path} in its own environment")
+        raise
+    except subprocess.CalledProcessError as e:
+        raise_error(f"Can't find {path}'s Python: {e.stderr.strip()}")
+        raise
+    return found.stdout.strip()
+
+
 @notebooks_app.command("execute-marimo")
 def execute_marimo_notebook(
     path: Annotated[str, typer.Argument(help="Path to the marimo notebook.")],
@@ -1249,39 +1281,7 @@ def execute_marimo_notebook(
 
     import calkit.tables
     from calkit.cli.main import run_in_env
-    from calkit.environments.inline import get_lock_path
     from calkit.models.pipeline import NotebookCellOutput
-
-    def get_inline_python_path() -> str:
-        """Sync the environment the notebook declares to its lock, and
-        return its Python.
-        """
-        sync_cmd = ["uv", "sync", "--locked", "--script", path]
-        find_cmd = ["uv", "python", "find", "--script", path]
-        if not os.path.isfile(get_lock_path(path)):
-            raise_error(
-                f"{path} has no lock for its environment; run "
-                f"'calkit check env -n {path}' or give an environment"
-            )
-        try:
-            res = subprocess.run(
-                sync_cmd, capture_output=not verbose, text=True
-            )
-            if res.returncode != 0:
-                raise_error(
-                    f"Failed to set up {path}'s environment:\n"
-                    f"{(res.stderr or '').strip()}"
-                )
-            found = subprocess.run(
-                find_cmd, capture_output=True, text=True, check=True
-            )
-        except FileNotFoundError:
-            raise_error(f"uv is needed to run {path} in its own environment")
-            raise
-        except subprocess.CalledProcessError as e:
-            raise_error(f"Can't find {path}'s Python: {e.stderr.strip()}")
-            raise
-        return found.stdout.strip()
 
     # Check what's asked for before running anything
     if os.path.isabs(path):
@@ -1335,7 +1335,7 @@ def execute_marimo_notebook(
             # The notebook's own, as uv runs it as a script, e.g., in
             # marimo's sandbox
             elif env_name is None:
-                python_path = get_inline_python_path()
+                python_path = get_inline_python_path(path, verbose)
                 subprocess.run(
                     [python_path, runner_path],
                     env=os.environ | date_env_vars,
@@ -1375,6 +1375,95 @@ def execute_marimo_notebook(
             typer.echo("Saved " + ", ".join(dict.fromkeys(saved)))
     finally:
         shutil.rmtree(scratch_dir, ignore_errors=True)
+
+
+@notebooks_app.command("export-marimo-html")
+def export_marimo_html(
+    path: Annotated[str, typer.Argument(help="Path to the marimo notebook.")],
+    output_path: Annotated[
+        str,
+        typer.Option("-o", "--output", help="Path to save the HTML to."),
+    ],
+    env_name: Annotated[
+        str | None,
+        typer.Option(
+            "--environment",
+            "-e",
+            help=(
+                "Environment to run the notebook in, which must include "
+                "marimo; if not given, the one its '# /// script' block "
+                "declares, locked beside it."
+            ),
+        ),
+    ] = None,
+    no_include_code: Annotated[
+        bool,
+        typer.Option(
+            "--no-include-code", help="Leave the notebook's code out."
+        ),
+    ] = False,
+    no_check: Annotated[
+        bool,
+        typer.Option(
+            "--no-check", help="Do not check environment before running."
+        ),
+    ] = False,
+    verbose: Annotated[
+        bool, typer.Option("--verbose", "-v", help="Print verbose output.")
+    ] = False,
+) -> None:
+    """Run a marimo notebook and save it as static HTML."""
+    from calkit.cli.main import run_in_env
+
+    if not os.path.isfile(path):
+        raise_error(f"Notebook does not exist: {path}")
+    with open(path, encoding="utf-8") as f:
+        head = f.read(calkit.notebooks.MARIMO_DETECT_N_BYTES)
+    if not calkit.notebooks.is_marimo_notebook(head):
+        raise_error(f"{path} is not a marimo notebook")
+    if not output_path.endswith(".html"):
+        raise_error("Output path must end with .html")
+    if os.path.dirname(output_path):
+        os.makedirs(os.path.dirname(output_path), exist_ok=True)
+    # A failed run would leave the last one's HTML looking current
+    if os.path.isfile(output_path):
+        os.remove(output_path)
+    date_env_vars = calkit.core.get_output_date_env_vars()
+    # marimo's own flags are spelled out here rather than in the stage, so
+    # a change to them doesn't make every stage stale
+    args = ["--no-sandbox", "-f", "-o", output_path]
+    if no_include_code:
+        args.append("--no-include-code")
+    # The notebook's own environment is set up first, so what's wrong with
+    # it isn't reported as a failed export
+    python_cmd = []
+    if env_name is None:
+        python_cmd = [get_inline_python_path(path, verbose), "-m"]
+    try:
+        if env_name not in (None, "_system"):
+            run_in_env(
+                ["marimo", "export", "html", path] + args,
+                env_name=env_name,
+                env_var=[f"{k}={v}" for k, v in date_env_vars.items()],
+                no_check=no_check,
+                verbose=verbose,
+            )
+        else:
+            # Run here, given an absolute path, marimo writes its session
+            # snapshot under the pycache prefix rather than beside the
+            # notebook
+            cache_dir = os.path.join(calkit.ensure_local_dir(), "marimo")
+            env = os.environ | date_env_vars
+            env["PYTHONPYCACHEPREFIX"] = os.path.abspath(cache_dir)
+            cmd = python_cmd + ["marimo", "export", "html"]
+            subprocess.run(
+                cmd + [os.path.abspath(path)] + args, env=env, check=True
+            )
+    except (typer.Exit, subprocess.CalledProcessError, FileNotFoundError):
+        raise_error(f"Failed to export {path}; is marimo installed?")
+    if not os.path.isfile(output_path):
+        raise_error(f"Export did not produce {output_path}")
+    typer.echo(f"Saved {output_path}")
 
 
 @notebooks_app.command(

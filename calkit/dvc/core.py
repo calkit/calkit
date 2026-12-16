@@ -2030,6 +2030,7 @@ def get_git_output_paths(  # type: ignore[no-any-unimported]
         JsonToLatexStage,
         JupyterNotebookStage,
         LatexStage,
+        MarimoHtmlStage,
         MarimoHtmlWasmStage,
         MarimoNotebookStage,
         PathOutput,
@@ -2057,6 +2058,8 @@ def get_git_output_paths(  # type: ignore[no-any-unimported]
             outs += stage.notebook_outputs
         elif isinstance(stage, MarimoNotebookStage):
             outs += stage.cell_output_paths
+        elif isinstance(stage, MarimoHtmlStage):
+            outs += stage.html_outputs
         elif isinstance(stage, MarimoHtmlWasmStage):
             outs += stage.app_outputs
         elif isinstance(stage, ReferencesCheckStage):

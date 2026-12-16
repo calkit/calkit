@@ -2189,6 +2189,7 @@ Work with computational notebooks.
 | [`remove-output`](#subcommand-notebooks-nb-remove-output)           | Stop saving a value, figure, or table from a notebook's cell.                                             |
 | [`outputs`](#subcommand-notebooks-nb-outputs)                       | List values, figures, and tables saved from a notebook's cells, and how to cite each.                     |
 | [`execute-marimo`](#subcommand-notebooks-nb-execute-marimo)         | Run a marimo notebook, saving values, figures, and tables it defines, e.g., for a LaTeX document to cite. |
+| [`export-marimo-html`](#subcommand-notebooks-nb-export-marimo-html) | Run a marimo notebook and save it as static HTML.                                                         |
 | [`export-marimo-wasm`](#subcommand-notebooks-nb-export-marimo-wasm) | Export a marimo notebook to a WebAssembly app.                                                            |
 
 <a id="subcommand-notebooks-nb-clean"></a>
@@ -2401,6 +2402,34 @@ Options:
 | `--no-check`          | boolean   | no       | False   | Do not check environment before running.                                                                                                                                  |
 | `--output`, `-o`      | list[str] | no       |         | Value, figure, or table the notebook defines to save, e.g., 'kind=value,variable_name=k' or 'kind=figure,variable_name=fig,output_path=figures/fit.pdf'. Can be repeated. |
 | `--verbose`, `-v`     | boolean   | no       | False   | Print verbose output.                                                                                                                                                     |
+
+<a id="subcommand-notebooks-nb-export-marimo-html"></a>
+
+#### `calkit notebooks|nb export-marimo-html`
+
+Run a marimo notebook and save it as static HTML.
+
+Usage:
+
+```text
+calkit notebooks|nb export-marimo-html [OPTIONS] PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                  |
+| -------- | ---- | -------- | ------- | ---------------------------- |
+| `path`   | str  | yes      |         | Path to the marimo notebook. |
+
+Options:
+
+| Option                | Type    | Required | Default | Description                                                                                                                               |
+| --------------------- | ------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `-o`, `--output`      | str     | yes      |         | Path to save the HTML to.                                                                                                                 |
+| `--environment`, `-e` | str     | no       |         | Environment to run the notebook in, which must include marimo; if not given, the one its '# /// script' block declares, locked beside it. |
+| `--no-include-code`   | boolean | no       | False   | Leave the notebook's code out.                                                                                                            |
+| `--no-check`          | boolean | no       | False   | Do not check environment before running.                                                                                                  |
+| `--verbose`, `-v`     | boolean | no       | False   | Print verbose output.                                                                                                                     |
 
 <a id="subcommand-notebooks-nb-export-marimo-wasm"></a>
 

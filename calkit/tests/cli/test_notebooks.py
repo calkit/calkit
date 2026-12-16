@@ -776,6 +776,93 @@ def test_cell_outputs(tmp_dir):
         assert not os.path.isdir(".calkit/notebooks/outputs/fit.ipynb/_saving")
 
 
+def test_export_marimo_html(tmp_dir):
+    from calkit.tests.test_notebooks import FAKE_MARIMO_NOTEBOOK
+
+    # A stand-in for marimo, run from this machine's PATH or, in the
+    # notebook's own environment, as 'python -m marimo' from here
+    os.makedirs("bin")
+    os.makedirs("marimo")
+    stub = (
+        "import sys\n"
+        "args = sys.argv[1:]\n"
+        "if 'fail' in args[2]:\n"
+        "    sys.exit(1)\n"
+        "with open(args[args.index('-o') + 1], 'w') as f:\n"
+        "    f.write(' '.join(args))\n"
+    )
+    with open("marimo/__main__.py", "w") as f:
+        f.write(stub)
+    marimo_path = os.path.join("bin", "marimo")
+    with open(marimo_path, "w") as f:
+        f.write(f"#!{sys.executable}\n" + stub)
+    os.chmod(marimo_path, 0o755)
+    env = os.environ | {
+        "PATH": os.path.abspath("bin") + os.pathsep + os.environ["PATH"]
+    }
+    os.makedirs("nbs")
+    with open("nbs/fit.py", "w") as f:
+        f.write(FAKE_MARIMO_NOTEBOOK)
+    shutil.copy("nbs/fit.py", "nbs/fail.py")
+    with open("script.py", "w") as f:
+        f.write("print('hi')\n")
+
+    def run(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["calkit", "nb", "export-marimo-html", *args],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+    res = run(
+        "-e",
+        "_system",
+        "--no-include-code",
+        "-o",
+        "html/fit.html",
+        "nbs/fit.py",
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    with open("html/fit.html") as f:
+        assert f.read() == (
+            f"export html {os.path.abspath('nbs/fit.py')} --no-sandbox -f "
+            "-o html/fit.html --no-include-code"
+        )
+    # A failed run doesn't leave the last one's HTML
+    shutil.copy("html/fit.html", "html/fail.html")
+    res = run("-e", "_system", "-o", "html/fail.html", "nbs/fail.py")
+    assert res.returncode != 0
+    assert "Failed to export nbs/fail.py" in res.stdout + res.stderr
+    assert not os.path.exists("html/fail.html")
+    # Without an environment, it runs in the one the notebook declares
+    with open("nbs/fit.py") as f:
+        source = f.read()
+    with open("nbs/own.py", "w") as f:
+        f.write(
+            "# /// script\n"
+            f'# requires-python = ">={sys.version_info[0]}.'
+            f'{sys.version_info[1]}"\n'
+            "# dependencies = []\n"
+            "# ///\n" + source
+        )
+    res = run("-o", "own.html", "nbs/own.py")
+    assert "has no lock" in res.stderr
+    assert "Failed to export" not in res.stderr
+    subprocess.check_call(["uv", "lock", "-q", "--script", "nbs/own.py"])
+    res = run("-o", "own.html", "nbs/own.py")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert os.path.isfile("own.html")
+    for args, message in [
+        (["-o", "s.html", "script.py"], "script.py is not a marimo notebook"),
+        (["-o", "m.html", "missing.py"], "Notebook does not exist"),
+        (["-o", "fit.pdf", "nbs/fit.py"], "must end with .html"),
+    ]:
+        res = run("-e", "_system", *args)
+        assert res.returncode != 0
+        assert message in res.stdout + res.stderr
+
+
 def test_execute_marimo_notebook(tmp_dir):
     from calkit.tests.test_notebooks import FAKE_MARIMO_NOTEBOOK
 

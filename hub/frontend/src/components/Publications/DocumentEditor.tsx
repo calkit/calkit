@@ -4,7 +4,8 @@
  * browser, which runs no code, with figures, tables, and values from the
  * pipeline flagged when they're out of date, and comment threads kept in
  * the source. Saving commits to the project. The draft is also shown on
- * its own, without the editor, e.g., on the files page.
+ * its own, without the editor, e.g., on the files page, and in a viewer for
+ * reading and commenting.
  */
 import {
   Badge,
@@ -35,15 +36,20 @@ import { EditorView } from "codemirror"
 import mixpanel from "mixpanel-browser"
 import { useEffect, useMemo, useRef, useState } from "react"
 
-import type { Publication } from "../../client"
+import { ProjectsService, type Publication } from "../../client"
 import useAuth from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import useGitBuffers from "../../hooks/useGitBuffers"
-import type { DocumentEngine, FlaggedComponent } from "../../lib/documentEngine"
+import {
+  type DocumentEngine,
+  type FlaggedComponent,
+  findSelection,
+} from "../../lib/documentEngine"
 import type { DocumentPreview } from "../../lib/documentPreview"
 import { handleError } from "../../lib/errors"
 import { commentDate } from "../../lib/latexComments"
 import { type ProjectFile, ext, loadLatexProject } from "../../lib/latexProject"
+import { decodeBase64Utf8 } from "../../lib/strings"
 import CodeEditorPane from "../Common/CodeEditorPane"
 import CommentsPanel from "../Common/CommentsPanel"
 import DiscardChangesDialog from "../Common/DiscardChangesDialog"
@@ -90,8 +96,14 @@ const MARKS_CSS =
 const PREVIEW_LINKS =
   "addEventListener('click',e=>{const n=e.target.closest&&e.target.closest('a[data-ck-path],code[data-ck-path],code[data-ck-stage],img[data-ck-path]');if(n){e.preventDefault();parent.postMessage({ckPreviewOpen:{path:n.dataset.ckPath,stage:n.dataset.ckStage}},'*');return}const a=e.target.closest&&e.target.closest('a[href]');if(!a)return;const h=a.getAttribute('href');if(/^(https?:|mailto:)/i.test(h)){a.target='_blank';return}e.preventDefault();if(h[0]==='#'){const t=document.getElementById(decodeURIComponent(h.slice(1)));if(t)t.scrollIntoView({behavior:'smooth'})}else parent.postMessage({ckPreviewLink:h},'*')})"
 
+// What's selected in the page, and which occurrence of that text it is, so
+// a comment can go on it in the source, and the page finds text it's asked
+// to, e.g., a comment's highlight
+const PREVIEW_SELECTION =
+  "document.addEventListener('selectionchange',()=>{const s=getSelection();const t=String(s).trim();if(!t||!s.rangeCount)return;const r=document.createRange();r.setStart(document.body,0);r.setEnd(s.getRangeAt(0).startContainer,s.getRangeAt(0).startOffset);const before=r.toString();let n=0,i=-1;while((i=before.indexOf(t,i+1))>=0)n++;parent.postMessage({ckPreviewSelection:{text:t,n}},'*')});addEventListener('message',e=>{if(typeof e.data?.ckPreviewFind==='string'){getSelection().removeAllRanges();window.find(e.data.ckPreviewFind)}})"
+
 function decoratePreview(html: string, y: number): string {
-  const extra = `<style>${MARKS_CSS}</style><script>addEventListener('load',()=>scrollTo(0,${Math.round(y)}));addEventListener('scroll',()=>parent.postMessage({ckPreviewScroll:scrollY},'*'),{passive:true});${PREVIEW_LINKS}</script>`
+  const extra = `<style>${MARKS_CSS}</style><script>addEventListener('load',()=>scrollTo(0,${Math.round(y)}));addEventListener('scroll',()=>parent.postMessage({ckPreviewScroll:scrollY},'*'),{passive:true});${PREVIEW_LINKS};${PREVIEW_SELECTION}</script>`
   // The last one, since an inlined script can hold the text too
   const end = html.lastIndexOf("</body>")
   return end < 0 ? html + extra : html.slice(0, end) + extra + html.slice(end)
@@ -972,6 +984,13 @@ interface DocumentViewProps {
   ownerName: string
   projectName: string
   docPath: string
+  height?: string
+  // Text selected in the page, and which occurrence of it that is
+  onSelection?: (selection: { text: string; n: number }) => void
+  // Text for the page to find and select
+  find?: { text: string } | null
+  // Changed to render it again, e.g., after its source changed
+  reloadKey?: number
 }
 
 // A document as the editor's draft shows it, without the editor, e.g., on
@@ -981,7 +1000,15 @@ export const DocumentView = ({
   ownerName,
   projectName,
   docPath,
+  height = "calc(100vh - 200px)",
+  onSelection,
+  find,
+  reloadKey = 0,
 }: DocumentViewProps) => {
+  const onSelectionRef = useRef(onSelection)
+  onSelectionRef.current = onSelection
+  const scrollRef = useRef(0)
+  const shownPathRef = useRef<string | null>(null)
   const frameRef = useRef<HTMLIFrameElement | null>(null)
   const filesRef = useRef<ProjectFile[]>([])
   const [html, setHtml] = useState<string | null>(null)
@@ -993,7 +1020,13 @@ export const DocumentView = ({
     let cancelled = false
     const preview = engine.createPreview()
     const previewPath = engine.getPreviewPath(docPath, docPath)
-    setHtml(null)
+    // Another document starts from the top, while the same one rendered
+    // again stays where it was, showing the last page until the next
+    if (shownPathRef.current !== docPath) {
+      shownPathRef.current = docPath
+      scrollRef.current = 0
+      setHtml(null)
+    }
     setError(null)
     // The document's files, then what the hub says it reads, which goes
     // last so a committed copy doesn't replace it
@@ -1016,14 +1049,16 @@ export const DocumentView = ({
         filesRef.current = [...found.files, ...projectFiles]
         preview.setFiles(files)
         const page = await drawDiagrams(await preview.render(previewPath))
-        if (!cancelled) setHtml(decoratePreview(page, 0))
+        if (!cancelled) setHtml(decoratePreview(page, scrollRef.current))
       })
       .catch((e) => {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e))
       })
     const onMessage = (event: MessageEvent) => {
       if (event.source !== frameRef.current?.contentWindow) return
-      if (event.data?.ckPreviewOpen) {
+      if (typeof event.data?.ckPreviewScroll === "number") {
+        scrollRef.current = event.data.ckPreviewScroll
+      } else if (event.data?.ckPreviewOpen) {
         const { path, stage } = event.data.ckPreviewOpen
         setTarget({
           path: typeof path === "string" ? path : undefined,
@@ -1033,6 +1068,11 @@ export const DocumentView = ({
         const href = event.data.ckPreviewLink.split(/[?#]/)[0]
         const dir = docPath.slice(0, docPath.lastIndexOf("/") + 1)
         if (href) setTarget({ path: resolvePath(dir, href) })
+      } else if (event.data?.ckPreviewSelection) {
+        const { text, n } = event.data.ckPreviewSelection
+        if (typeof text === "string" && typeof n === "number") {
+          onSelectionRef.current?.({ text, n })
+        }
       }
     }
     window.addEventListener("message", onMessage)
@@ -1041,9 +1081,17 @@ export const DocumentView = ({
       window.removeEventListener("message", onMessage)
       preview.terminate()
     }
-  }, [engine, ownerName, projectName, docPath, version])
+  }, [engine, ownerName, projectName, docPath, version, reloadKey])
+  useEffect(() => {
+    if (find) {
+      frameRef.current?.contentWindow?.postMessage(
+        { ckPreviewFind: find.text },
+        "*",
+      )
+    }
+  }, [find])
   return (
-    <Box height="calc(100vh - 200px)" borderRadius="lg" overflow="hidden">
+    <Box height={height} borderRadius="lg" overflow="hidden">
       {html ? (
         <iframe
           ref={frameRef}
@@ -1083,5 +1131,188 @@ export const DocumentView = ({
         />
       )}
     </Box>
+  )
+}
+
+interface DocumentViewerProps {
+  engine: DocumentEngine
+  isOpen: boolean
+  onClose: () => void
+  ownerName: string
+  projectName: string
+  docPath: string
+  title: string
+  // Whether comments can be added, which commits them to the project
+  canComment: boolean
+  onEdit?: () => void
+}
+
+// A document to read and comment on, not edit, in a modal: comments go on
+// text selected in the page, and each is committed to the source as it's
+// posted
+export const DocumentViewer = ({
+  engine,
+  isOpen,
+  onClose,
+  ownerName,
+  projectName,
+  docPath,
+  title,
+  canComment,
+  onEdit,
+}: DocumentViewerProps) => {
+  const showToast = useCustomToast()
+  const { user } = useAuth()
+  const [source, setSource] = useState<string | null>(null)
+  const [selection, setSelection] = useState<{
+    text: string
+    n: number
+  } | null>(null)
+  const [find, setFind] = useState<{ text: string } | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [showResolved, setShowResolved] = useState(false)
+  // The source as the project has it now, so a comment never replaces what
+  // others pushed
+  const readSource = async (): Promise<string> => {
+    const item = await ProjectsService.getProjectContents({
+      owner_name: ownerName,
+      project_name: projectName,
+      path: docPath,
+      ttl: 0,
+    }).then((response) => response.data)
+    return decodeBase64Utf8(item.content ?? "")
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reads the document it's opened on
+  useEffect(() => {
+    if (!isOpen) return
+    setSource(null)
+    setSelection(null)
+    readSource().then(setSource, (e) => handleError(e, showToast))
+  }, [isOpen, ownerName, projectName, docPath])
+  const threads = useMemo(
+    () =>
+      source === null
+        ? { comments: [], open: 0, positions: new Map<string, number>() }
+        : engine.comments.list(source),
+    [engine, source],
+  )
+  const newEntry = (text: string) => ({
+    author: user?.full_name || user?.github_username || user?.email || "",
+    email: user?.email ?? null,
+    date: commentDate(),
+    text,
+  })
+  // Throws, keeping the draft, when it can't be saved
+  const commit = async (change: (text: string) => string) => {
+    try {
+      const text = await readSource()
+      const next = change(text)
+      if (next === text) return
+      const file = new File([next], docPath.split("/").pop() || docPath, {
+        type: "text/plain",
+      })
+      await ProjectsService.putProjectContents({
+        owner_name: ownerName,
+        project_name: projectName,
+        path: docPath,
+        "content-length": file.size,
+        bodyProjectsPutProjectContents: {
+          file,
+          message: `Comment on ${docPath}`,
+        },
+      })
+      setSource(next)
+      setReloadKey((k) => k + 1)
+    } catch (e) {
+      showToast(
+        "Comment not saved",
+        e instanceof Error ? e.message : String(e),
+        "error",
+      )
+      throw e
+    }
+  }
+  const postComment = (body: string) => {
+    if (!selection) {
+      showToast("Comment not saved", "Select text to comment on", "error")
+      throw new Error("Nothing selected")
+    }
+    const { text: selected, n } = selection
+    return commit((text) => {
+      const range = findSelection(text, selected, n)
+      if (!range) throw new Error("Selected text not found in source")
+      return engine.comments.add(text, range[0], range[1], newEntry(body))
+    }).then(() => setSelection(null))
+  }
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      size="6xl"
+      isCentered
+      motionPreset="none"
+    >
+      <ModalOverlay />
+      <ModalContent h="85vh">
+        <ModalHeader display="flex" alignItems="center" gap={3} pr={14}>
+          <Text noOfLines={1}>{title}</Text>
+          <Badge flexShrink={0}>{engine.name}</Badge>
+          {onEdit && (
+            <Button size="sm" ml="auto" onClick={onEdit}>
+              Edit
+            </Button>
+          )}
+        </ModalHeader>
+        <ModalCloseButton />
+        <ModalBody display="flex" gap={3} pb={4} minH={0}>
+          <Box flex={1} minW={0}>
+            <DocumentView
+              engine={engine}
+              ownerName={ownerName}
+              projectName={projectName}
+              docPath={docPath}
+              height="100%"
+              onSelection={canComment ? setSelection : undefined}
+              find={find}
+              reloadKey={reloadKey}
+            />
+          </Box>
+          <Box w="300px" flexShrink={0} overflowY="auto">
+            {canComment && selection && (
+              <Text fontSize="xs" color="gray.500" mb={2} noOfLines={2}>
+                On “{selection.text}”
+              </Text>
+            )}
+            <CommentsPanel
+              comments={threads.comments}
+              isLoading={source === null}
+              canComment={canComment}
+              canResolve={canComment}
+              showResolved={showResolved}
+              onShowResolvedChange={setShowResolved}
+              emptyText={
+                canComment
+                  ? "Select text in document to comment"
+                  : "No comments"
+              }
+              onHighlightClick={(c) =>
+                c.highlightText && setFind({ text: c.highlightText })
+              }
+              onPostComment={(body) => postComment(body)}
+              onPostReply={(parentId, body) =>
+                commit((text) =>
+                  engine.comments.reply(text, parentId, newEntry(body)),
+                )
+              }
+              onResolve={(id, resolved) => {
+                void commit((text) =>
+                  engine.comments.resolve(text, id, resolved),
+                ).catch(() => {})
+              }}
+            />
+          </Box>
+        </ModalBody>
+      </ModalContent>
+    </Modal>
   )
 }

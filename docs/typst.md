@@ -118,6 +118,15 @@ A value without a format is written as the results file has it, except
 that Typst reads some JSON numbers with 17 significant figures one unit
 off in the last place.
 
+## Editing on your machine
+
+<!-- TODO: needs human review -->
+
+Calkit recommends the [Tinymist](https://marketplace.visualstudio.com/items?itemName=myriad-dreamin.tinymist)
+extension for VS Code, which previews a Typst document as you type.
+Set its root to the project folder, as the stage does, so paths to
+figures and results resolve.
+
 ## Editing on the hub
 
 <!-- TODO: needs human review -->

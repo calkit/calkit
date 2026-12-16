@@ -1159,13 +1159,10 @@ return {
     end
     local source, key, fmt = slots[1], slots[2], slots[3]
     local path = get_results_path(source, kind)
-    -- A value calkit.yaml names takes no key, so a second argument is its
-    -- format
+    -- A value calkit.yaml names needs no key, and with one, is read as
+    -- its file
     local named = kind ~= "path" and value_names[source] or nil
-    if named ~= nil and pandoc.utils.stringify(kwargs.key or "") == "" then
-      if fmt == "" and #args == 2 then
-        fmt = key
-      end
+    if named ~= nil and key == "" then
       key = tostring(named.key)
     end
     local data = load_data(path)

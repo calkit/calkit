@@ -1,6 +1,6 @@
 // The Calkit LaTeX comment schema, as in calkit/latex.py: a thread is a
-// `% COMMENT` block, or in Markdown, a `<!-- COMMENT` one, above the
-// paragraph it's about, so comments made in the
+// `% COMMENT` block, or in Markdown, a `<!-- COMMENT` one, or in Typst, a
+// `// COMMENT` one, above the paragraph it's about, so comments made in the
 // editor are edits to the source like any other, saved with it. It has no
 // dependencies, so the browser extension can use it too.
 
@@ -25,12 +25,16 @@ export interface TexThread {
   nlines: number
   // Whether it's in Markdown, as an HTML comment, rather than LaTeX
   markdown?: boolean
+  // Whether it's in Typst, as line comments
+  typst?: boolean
 }
 
 const AUTHOR_RE =
   /^(?<name>.*?)\s*(?:<(?<email>[^>]*)>)?\s*(?:\((?<date>[^)]*)\))?:$/
 const BLOCK_START =
   /^\s*\\(begin|end|section|subsection|subsubsection|chapter|part|item|caption|maketitle|documentclass)\b/
+// Headings, list items, and code, e.g., #figure(...)
+const TYPST_BLOCK_START = /^\s*(=+\s|[-+]\s|\d+\.\s|#)/
 
 // The key=value attributes on a COMMENT line, with each value as written: a
 // bare word, a quoted string, or a flow mapping like {text: "x", occ: 0}
@@ -216,7 +220,8 @@ export function parseComments(lines: string[]): TexThread[] {
       fence = null
     }
     const markdown = fence === null && /^<!-- COMMENT( |$)/.test(lines[i])
-    if (!markdown && !/^% COMMENT( |$)/.test(lines[i])) {
+    const typst = !markdown && /^\/\/ COMMENT( |$)/.test(lines[i])
+    if (!markdown && !typst && !/^% COMMENT( |$)/.test(lines[i])) {
       i++
       continue
     }
@@ -234,8 +239,13 @@ export function parseComments(lines: string[]): TexThread[] {
       )
       i = last + 1
     } else {
-      while (i < lines.length && /^%( {3}|$)/.test(lines[i])) {
-        body.push(lines[i].slice(1))
+      const prefix = typst ? "//" : "%"
+      while (
+        i < lines.length &&
+        lines[i].startsWith(prefix) &&
+        /^( {3}|$)/.test(lines[i].slice(prefix.length))
+      ) {
+        body.push(lines[i].slice(prefix.length))
         i++
       }
     }
@@ -269,6 +279,7 @@ export function parseComments(lines: string[]): TexThread[] {
       lineno: start + 1,
       nlines: i - start,
       markdown,
+      typst,
     }
     for (const [key, raw] of parseHeader(header)) {
       if (key === "highlight") {
@@ -332,7 +343,9 @@ export function renderComment(t: TexThread): string[] {
   attrs.push(...t.attrs.map(([k, v]) => `${k}=${v}`))
   const [first, indent] = t.markdown
     ? ["<!-- COMMENT", "  "]
-    : ["% COMMENT", "%   "]
+    : t.typst
+      ? ["// COMMENT", "//   "]
+      : ["% COMMENT", "%   "]
   const out = [first]
   // Attributes continue onto their own lines when they don't fit
   for (const attr of attrs.map(safe)) {
@@ -367,17 +380,24 @@ export function commentDate(now = new Date()): string {
 // Where the paragraph at or after a line starts, mirroring `blocks` in
 // calkit/latex.py closely enough to find it: blank lines and structure
 // commands start one, and a comment line before one isn't part of it.
-export function paragraphStart(lines: string[], line: number): number | null {
+// Typst's are found the same way, with its comments and structure.
+export function paragraphStart(
+  lines: string[],
+  line: number,
+  typst = false,
+): number | null {
+  const comment = typst ? "//" : "%"
+  const blockStart = typst ? TYPST_BLOCK_START : BLOCK_START
   let i = Math.max(line, 1)
   const skip = (n: number) =>
-    !lines[n - 1].trim() || lines[n - 1].trim().startsWith("%")
+    !lines[n - 1].trim() || lines[n - 1].trim().startsWith(comment)
   while (i <= lines.length && skip(i)) i++
   if (i > lines.length) return null
   while (
     i > 1 &&
-    !BLOCK_START.test(lines[i - 1]) &&
+    !blockStart.test(lines[i - 1]) &&
     lines[i - 2].trim() &&
-    !lines[i - 2].trim().startsWith("%")
+    !lines[i - 2].trim().startsWith(comment)
   ) {
     i--
   }
@@ -401,7 +421,7 @@ export function addComment(
   }
   const start = thread.markdown
     ? markdownBlockStart(lines, line)
-    : paragraphStart(lines, line)
+    : paragraphStart(lines, line, thread.typst)
   if (start === null) {
     throw new Error(`No paragraph at or after line ${line}`)
   }

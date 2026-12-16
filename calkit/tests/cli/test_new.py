@@ -404,6 +404,19 @@ def test_new_document(tmp_dir):
     assert res.exit_code == 0, res.output
     with open("talk/talk.qmd") as f:
         assert f.read() == '---\ntitle: "Results: a \\"first\\" look"\n---\n\n'
+    # Typst gets Calkit's library beside it, committed with it
+    res = new_document("paper/paper.typ", "--title", 'A "Typst" paper')
+    assert res.exit_code == 0, res.output
+    with open("paper/paper.typ") as f:
+        assert f.read() == (
+            '#import "calkit.typ": *\n\n'
+            '#set document(title: "A \\"Typst\\" paper")\n\n'
+            '#align(center, text(17pt, weight: "bold", '
+            '"A \\"Typst\\" paper"))\n\n'
+            "Start writing here.\n"
+        )
+    assert os.path.isfile("paper/calkit.typ")
+    assert not repo.is_dirty(untracked_files=True)
     # MyST gets front matter, and plain Markdown a heading
     res = new_document("notes/myst.md", "--title", "MyST doc", "--myst")
     assert res.exit_code == 0, res.output
@@ -419,6 +432,7 @@ def test_new_document(tmp_dir):
     assert paths == [
         "drafts/main.tex",
         "talk/talk.qmd",
+        "paper/paper.typ",
         "notes/myst.md",
         "notes/plain.md",
     ]

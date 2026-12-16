@@ -2189,6 +2189,29 @@ class QuartoComponents(BaseModel):
     problems: list[str] = []
 
 
+class TypstComponentsRequest(BaseModel):
+    path: str
+    # Unsaved text, by project path, read instead of what's committed
+    sources: dict[str, str] = {}
+
+
+class TypstComponents(BaseModel):
+    """What compiling a Typst document elsewhere needs for Calkit's
+    library, as the pipeline would write it."""
+
+    # Files written for it, by project path: Calkit's library from this
+    # hub's Calkit, and the values it quotes from references
+    written: dict[str, str] = {}
+    # Project files it reads, for the caller to fetch
+    files: list[str] = []
+    # Files it reads that the project doesn't have yet, e.g., a figure the
+    # pipeline hasn't made, which Typst stops at, so the caller can stand in
+    # for them
+    missing: list[str] = []
+    provenance: dict[str, Any] | None = None
+    problems: list[str] = []
+
+
 class MystComponentsRequest(BaseModel):
     path: str
     # Unsaved text, by project path, read instead of what's committed

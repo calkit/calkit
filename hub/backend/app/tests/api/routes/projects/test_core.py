@@ -7203,6 +7203,7 @@ def test_post_project_document_and_label(
         for body in [
             {"path": "./drafts/main.tex", "title": "R&D", "description": "D"},
             {"path": "talk/talk.qmd", "title": "Talk"},
+            {"path": "paper/doc.typ", "title": "Typst"},
             {"path": "notes/notes.md", "title": "Notes", "myst": True},
         ]:
             resp = client.post(url, json=body, headers=headers)
@@ -7210,6 +7211,8 @@ def test_post_project_document_and_label(
         assert resp.json()["path"] == "notes/notes.md"
         assert "\\title{R\\&D}" in (repo_dir / "drafts/main.tex").read_text()
         assert (repo_dir / "talk/talk.qmd").read_text().startswith("---\n")
+        # Typst's comes with Calkit's library beside it
+        assert (repo_dir / "paper/calkit.typ").is_file()
         assert (
             repo.head.commit.message.strip() == "Add document notes/notes.md"
         )
@@ -7272,7 +7275,8 @@ def test_post_project_document_and_label(
     assert ck_text.startswith("# Kept\n")
     ck_info = ryaml.load(ck_text)
     assert ck_info["documents"] == [
-        {"path": "notes/notes.md", "title": "Notes"}
+        {"path": "paper/doc.typ", "title": "Typst"},
+        {"path": "notes/notes.md", "title": "Notes"},
     ]
     assert ck_info["publications"][1] == {
         "path": "drafts/main.tex",

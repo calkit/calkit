@@ -815,6 +815,124 @@ def test_post_project_quarto_components(
         assert body["files"] == ["calkit.yaml", "site/report.html"]
 
 
+def test_post_project_typst_components(
+    client: TestClient,
+    normal_user_token_headers: dict[str, str],
+    tmp_path: Path,
+) -> None:
+    paper = (
+        '#import "calkit.typ": *\n'
+        '#include "intro.typ"\n'
+        'Fit #ckvalue("fit", "x", format: ".1f").\n'
+        '#ckfigure("figures/plot.png") <fig-plot>\n'
+        '#ckfigure("figures/stored.png") <fig-stored>\n'
+    )
+    files = {
+        "results/m.json": b'{"x": 1.5}',
+        "figures/plot.png": b"png",
+        "paper/paper.typ": paper.encode(),
+        "paper/intro.typ": b'#cktable("results/fits.csv")\n',
+        "results/fits.csv": b"a,b\n1,2\n",
+    }
+    ck_info = {
+        "name": "p",
+        "results": [{"name": "fit", "path": "results/m.json"}],
+        "references": [
+            {
+                "path": "refs.bib",
+                "values": {"liu2025": {"sigma": {"value": 0.25}}},
+            }
+        ],
+    }
+    repo, _ = _make_repo(tmp_path, files, ck_info)
+    fake_project = SimpleNamespace(
+        path=None,
+        owner_account_name="o",
+        address="p",
+        name="p",
+        id=uuid.uuid4(),
+        owner_github_name="o",
+        git_repo_url="https://github.com/o/p",
+    )
+    dvc_outs = {"figures/stored.png": {"md5": "a" * 32, "size": 3}}
+    with (
+        patch(
+            "app.api.routes.projects.core.app.projects.get_project",
+            return_value=fake_project,
+        ),
+        patch("app.api.routes.projects.core.get_repo", return_value=repo),
+        patch(
+            "app.api.routes.projects.core.app.projects.dvc_outputs_from_tree",
+            return_value=dvc_outs,
+        ),
+        patch(
+            "app.api.routes.projects.core.app.projects."
+            "get_storage_locations_for_project",
+            return_value=[],
+        ),
+    ):
+
+        def post(
+            sources: dict[str, str] | None = None,
+            path: str = "paper/paper.typ",
+            status: int = 200,
+        ) -> dict[str, Any]:
+            resp = client.post(
+                "/projects/o/p/typst-components",
+                json={"path": path, "sources": sources or {}},
+                headers=normal_user_token_headers,
+            )
+            assert resp.status_code == status, resp.text
+            return resp.json()
+
+        # Calkit's library goes beside the document, and what it and the
+        # files it includes read is named for the caller to fetch,
+        # including a figure stored with DVC
+        body = post()
+        assert list(body["written"]) == ["paper/calkit.typ"]
+        assert body["written"]["paper/calkit.typ"].startswith(
+            "// Written by Calkit"
+        )
+        assert body["files"] == [
+            "calkit.yaml",
+            "paper/intro.typ",
+            "results/m.json",
+            "figures/plot.png",
+            "figures/stored.png",
+            "results/fits.csv",
+        ]
+        assert body["problems"] == []
+        assert set(body["provenance"]["components"]) == {
+            "figures/plot.png",
+            "figures/stored.png",
+            "results/fits.csv",
+        }
+        assert "results/m.json:x" in body["provenance"]["values"]
+        # The editor's unsaved text is read instead, with values quoted
+        # from references written as the pipeline would
+        text = (
+            '#ckvalue("results/missing.json", "y")\n'
+            '#ckrefval("liu2025", "sigma")\n'
+        )
+        body = post({"paper/paper.typ": text})
+        quoted = (
+            ".calkit/local/file-parts/calkit.yaml/reference-values/"
+            "liu2025.json"
+        )
+        assert json.loads(body["written"][quoted]) == {"sigma": 0.25}
+        assert body["files"] == ["calkit.yaml"]
+        assert body["missing"] == ["results/missing.json"]
+        assert body["problems"] == [
+            "results/missing.json is not in the project yet"
+        ]
+        # A document showing nothing from the project needs only the
+        # library
+        body = post({"paper/paper.typ": "Just text.\n"})
+        assert body["provenance"] is None
+        assert body["files"] == ["calkit.yaml"]
+        post(path="paper/paper.md", status=422)
+
+
 def test_post_project_myst_components(
     client: TestClient,
     normal_user_token_headers: dict[str, str],

@@ -1077,9 +1077,9 @@ calkit new|create document|doc [OPTIONS] PATH
 
 Arguments:
 
-| Argument | Type | Required | Default | Description                                                                                                   |
-| -------- | ---- | -------- | ------- | ------------------------------------------------------------------------------------------------------------- |
-| `path`   | str  | yes      |         | Path for the document. Its extension sets the format: .tex (LaTeX), .qmd (Quarto), or .md (Markdown or MyST). |
+| Argument | Type | Required | Default | Description                                                                                                                 |
+| -------- | ---- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `path`   | str  | yes      |         | Path for the document. Its extension sets the format: .tex (LaTeX), .qmd (Quarto), .typ (Typst), or .md (Markdown or MyST). |
 
 Options:
 

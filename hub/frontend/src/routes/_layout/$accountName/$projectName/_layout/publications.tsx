@@ -78,6 +78,10 @@ import {
   getQuartoSourcePath,
   quartoEngine,
 } from "../../../../../lib/quartoProject"
+import {
+  getTypstSourcePath,
+  typstEngine,
+} from "../../../../../lib/typstProject"
 
 const pubSearchSchema = z.object({
   path: z.string().optional(),
@@ -118,7 +122,7 @@ interface PubInfoProps {
 }
 
 // The document a publication is built from that the document editor can
-// edit, e.g., a Quarto or MyST one, and which kind it is. Without a stage,
+// edit, e.g., a Quarto, Typst, or MyST one, and which kind it is. Without a stage,
 // e.g., a labeled document, it's the publication's own file.
 function getEditableDocument(
   publication: Publication,
@@ -126,11 +130,14 @@ function getEditableDocument(
   if (!publication.calkit_stage) {
     const path = publication.path ?? ""
     if (/\.qmd$/i.test(path)) return { engine: quartoEngine, path }
+    if (/\.typ$/i.test(path)) return { engine: typstEngine, path }
     if (/\.(md|markdown)$/i.test(path)) return { engine: mystEngine, path }
     return null
   }
   const quartoPath = getQuartoSourcePath(publication)
   if (quartoPath) return { engine: quartoEngine, path: quartoPath }
+  const typstPath = getTypstSourcePath(publication)
+  if (typstPath) return { engine: typstEngine, path: typstPath }
   const mystPath = getMystSourcePath(publication)
   return mystPath ? { engine: mystEngine, path: mystPath } : null
 }

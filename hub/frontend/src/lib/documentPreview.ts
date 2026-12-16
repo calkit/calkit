@@ -3,6 +3,10 @@
  * they read, which every document editor's preview worker serves.
  */
 
+// What the project doesn't have yet, as a JSON list of paths, which a
+// worker can show as missing rather than stopping at, e.g., Typst's
+export const MISSING_PATH = ".calkit/local/preview/missing.json"
+
 export type PreviewRequest =
   | {
       type: "files"

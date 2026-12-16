@@ -517,6 +517,8 @@ import type {
   PostProjectStatusResponses,
   PostProjectSyncErrors,
   PostProjectSyncResponses,
+  PostProjectTypstComponentsErrors,
+  PostProjectTypstComponentsResponses,
   PostProjectUploadErrors,
   PostProjectUploadResponses,
   PostProjectZoteroImportErrors,
@@ -661,6 +663,7 @@ import type {
   TokenPut,
   TotpCode,
   TotpConfirm,
+  TypstComponentsRequest,
   UpdateCurrentUserErrors,
   UpdateCurrentUserPasswordErrors,
   UpdateCurrentUserPasswordResponses,
@@ -5932,6 +5935,62 @@ export class ProjectsService {
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
       url: "/projects/{owner_name}/{project_name}/quarto-components",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Project Typst Components
+   *
+   * What a Typst document needs for Calkit's library when it compiles
+   * elsewhere, e.g., in the browser, as the pipeline would write it.
+   *
+   * The document is read from ``sources`` where given, e.g., an editor's
+   * unsaved text, and otherwise from the project at ``ref``. The library
+   * reads values and files itself, so they're named for the caller to
+   * fetch, since one may be large or stored with DVC, and where each came
+   * from is worked out here, from the pipeline's status.
+   */
+  public static postProjectTypstComponents<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      ref?: string | null
+      typstComponentsRequest: TypstComponentsRequest
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectTypstComponentsResponses,
+    PostProjectTypstComponentsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "query", key: "ref" },
+            { key: "typstComponentsRequest", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectTypstComponentsResponses,
+      PostProjectTypstComponentsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/typst-components",
       ...options,
       ...params,
       headers: {

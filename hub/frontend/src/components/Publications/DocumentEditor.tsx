@@ -65,7 +65,10 @@ interface DocumentEditorProps {
   publication?: Publication
 }
 
-const RENDER_DELAY_MS = 800
+// How long typing pauses before the draft renders, unless the engine says,
+// and before asking the hub again what it reads, which takes longer
+const RENDER_DELAY_MS = 400
+const COMPONENTS_DELAY_MS = 1500
 
 // Comments go in the panel rather than the text, and suggested changes look
 // like tracked changes
@@ -165,6 +168,10 @@ const DocumentEditor = ({
   const fetchedRef = useRef<Map<string, ProjectFile | null>>(new Map())
   const scrollRef = useRef(0)
   const renderTimerRef = useRef<number | null>(null)
+  const componentsTimerRef = useRef<number | null>(null)
+  // What the hub last said the draft reads, as a key to tell a change by,
+  // or null before it's said
+  const componentsKeyRef = useRef<string | null>(null)
   const renderingRef = useRef(false)
   const pendingRenderRef = useRef(false)
   const initializedRef = useRef(false)
@@ -174,6 +181,10 @@ const DocumentEditor = ({
   const [ready, setReady] = useState(false)
   const [activePath, setActivePath] = useState(docPath)
   const [html, setHtml] = useState<string | null>(null)
+  // The page the frame has, which an engine updating in place sends the
+  // next one to
+  const htmlRef = useRef(html)
+  htmlRef.current = html
   const [renderError, setRenderError] = useState<string | null>(null)
   const [rendering, setRendering] = useState(false)
   const [loadingEngine, setLoadingEngine] = useState(true)
@@ -267,6 +278,10 @@ const DocumentEditor = ({
     return () => {
       window.removeEventListener("message", onMessage)
       if (renderTimerRef.current) window.clearTimeout(renderTimerRef.current)
+      if (componentsTimerRef.current) {
+        window.clearTimeout(componentsTimerRef.current)
+      }
+      componentsKeyRef.current = null
       preview.terminate()
       previewRef.current = null
     }
@@ -283,26 +298,9 @@ const DocumentEditor = ({
     renderingRef.current = true
     setRendering(true)
     try {
-      const sources: Record<string, string> = {}
-      for (const path of git.dirtyRef.current) {
-        sources[path] = git.buffersRef.current.get(path) ?? ""
-      }
-      try {
-        const found = await engine.loadComponents(
-          ownerName,
-          projectName,
-          previewPath,
-          sources,
-          fetchedRef.current,
-        )
-        componentsRef.current = found
-        setProblems(found.problems)
-        setFlagged(found.flagged)
-      } catch (e) {
-        componentsRef.current = { files: [], written: [] }
-        setFlagged([])
-        setProblems([`Components not loaded: ${String(e)}`])
-      }
+      // Asked for first only, then again in the background as the text
+      // changes, so a draft doesn't wait on the hub
+      if (componentsKeyRef.current === null) await loadComponents()
       // What Calkit writes goes last, so a copy committed to the project
       // doesn't replace it
       const files = new Map<string, string | Uint8Array>()
@@ -318,7 +316,12 @@ const DocumentEditor = ({
       componentsRef.current.written.forEach(add)
       preview.setFiles(files)
       const page = await drawDiagrams(await preview.render(previewPath))
-      setHtml(decoratePreview(page, scrollRef.current))
+      const frame = frameRef.current?.contentWindow
+      if (engine.updatesInPlace && frame && htmlRef.current) {
+        frame.postMessage({ ckPreviewUpdate: page }, "*")
+      } else {
+        setHtml(decoratePreview(page, scrollRef.current))
+      }
       setRenderError(null)
     } catch (e) {
       setRenderError(e instanceof Error ? e.message : String(e))
@@ -335,6 +338,39 @@ const DocumentEditor = ({
   // open now
   const renderRef = useRef(render)
   renderRef.current = render
+  // What the draft reads, from the hub, saying whether that changed
+  const loadComponents = async (): Promise<boolean> => {
+    const sources: Record<string, string> = {}
+    for (const path of git.dirtyRef.current) {
+      sources[path] = git.buffersRef.current.get(path) ?? ""
+    }
+    try {
+      const found = await engine.loadComponents(
+        ownerName,
+        projectName,
+        previewPath,
+        sources,
+        fetchedRef.current,
+      )
+      componentsRef.current = found
+      setProblems(found.problems)
+      setFlagged(found.flagged)
+    } catch (e) {
+      componentsRef.current = { files: [], written: [] }
+      setFlagged([])
+      setProblems([`Components not loaded: ${String(e)}`])
+    }
+    const key = JSON.stringify(
+      [...componentsRef.current.files, ...componentsRef.current.written].map(
+        (f) => [f.path, f.kind === "text" ? f.text : f.bytes?.length],
+      ),
+    )
+    const changed = key !== componentsKeyRef.current
+    componentsKeyRef.current = key
+    return changed
+  }
+  const loadComponentsRef = useRef(loadComponents)
+  loadComponentsRef.current = loadComponents
   // A file the project has that the source names, e.g., a component's
   // src, opens where it came from, by hovering or Cmd/Ctrl-clicking it
   const getNamedPath = (text: string): string | null => {
@@ -396,11 +432,19 @@ const DocumentEditor = ({
     renderTimerRef.current = window.setTimeout(() => {
       renderTimerRef.current = null
       void render()
-    }, RENDER_DELAY_MS)
+    }, engine.renderDelayMs ?? RENDER_DELAY_MS)
+    if (componentsTimerRef.current) {
+      window.clearTimeout(componentsTimerRef.current)
+    }
+    componentsTimerRef.current = window.setTimeout(async () => {
+      componentsTimerRef.current = null
+      if (await loadComponentsRef.current()) void renderRef.current()
+    }, COMPONENTS_DELAY_MS)
   }
   // biome-ignore lint/correctness/useExhaustiveDependencies: renders once, when ready
   useEffect(() => {
     scrollRef.current = 0
+    componentsKeyRef.current = null
     if (ready) void render()
   }, [ready, previewPath])
   // The comment threads in the file being edited, read from it again on

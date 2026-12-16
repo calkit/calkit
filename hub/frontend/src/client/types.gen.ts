@@ -8290,6 +8290,55 @@ export type TokenResp = {
 }
 
 /**
+ * TypstComponents
+ *
+ * What compiling a Typst document elsewhere needs for Calkit's
+ * library, as the pipeline would write it.
+ */
+export type TypstComponents = {
+  /**
+   * Written
+   */
+  written?: {
+    [key: string]: string
+  }
+  /**
+   * Files
+   */
+  files?: Array<string>
+  /**
+   * Missing
+   */
+  missing?: Array<string>
+  /**
+   * Provenance
+   */
+  provenance?: {
+    [key: string]: unknown
+  } | null
+  /**
+   * Problems
+   */
+  problems?: Array<string>
+}
+
+/**
+ * TypstComponentsRequest
+ */
+export type TypstComponentsRequest = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Sources
+   */
+  sources?: {
+    [key: string]: string
+  }
+}
+
+/**
  * UpdatePassword
  */
 export type UpdatePassword = {
@@ -14188,6 +14237,47 @@ export type PostProjectQuartoComponentsResponses = {
 
 export type PostProjectQuartoComponentsResponse =
   PostProjectQuartoComponentsResponses[keyof PostProjectQuartoComponentsResponses]
+
+export type PostProjectTypstComponentsData = {
+  body: TypstComponentsRequest
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: {
+    /**
+     * Ref
+     */
+    ref?: string | null
+  }
+  url: "/projects/{owner_name}/{project_name}/typst-components"
+}
+
+export type PostProjectTypstComponentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectTypstComponentsError =
+  PostProjectTypstComponentsErrors[keyof PostProjectTypstComponentsErrors]
+
+export type PostProjectTypstComponentsResponses = {
+  /**
+   * Successful Response
+   */
+  200: TypstComponents
+}
+
+export type PostProjectTypstComponentsResponse =
+  PostProjectTypstComponentsResponses[keyof PostProjectTypstComponentsResponses]
 
 export type PostProjectMystComponentsData = {
   body: MystComponentsRequest

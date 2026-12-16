@@ -203,8 +203,11 @@ with views and CI that only show that part,
 so neither people nor agents need the whole project in mind at once.
 Subprojects have to be cheap to create and use,
 or people will reach for separate repos instead.
+The goal is to keep what people hold in mind small enough
+that one project, however big, stays manageable,
+so a split is only made for a real separation.
 
-Some separations are real, though,
+These are the real separations,
 and those parts live in separate projects that stay connected:
 
 - **Visibility:**

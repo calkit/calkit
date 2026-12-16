@@ -31,6 +31,7 @@ import {
   Text,
   Tooltip,
   VStack,
+  useColorModeValue,
   useDisclosure,
 } from "@chakra-ui/react"
 import { hoverTooltip, keymap } from "@codemirror/view"
@@ -212,6 +213,7 @@ function InsertComponentModal({
   onInsert: (text: string, block: boolean) => void
   onClose: () => void
 }) {
+  const selectedBg = useColorModeValue("gray.100", "whiteAlpha.200")
   const [query, setQuery] = useState("")
   const [path, setPath] = useState("")
   const [caption, setCaption] = useState("")
@@ -318,8 +320,8 @@ function InsertComponentModal({
                   px={2}
                   py={1}
                   cursor="pointer"
-                  bg={o.path === path ? "ui.secondary" : undefined}
-                  _hover={{ bg: "ui.secondary" }}
+                  bg={o.path === path ? selectedBg : undefined}
+                  _hover={{ bg: selectedBg }}
                   onClick={() => select(o)}
                 >
                   <Text fontSize="sm" noOfLines={1}>
@@ -338,7 +340,13 @@ function InsertComponentModal({
           <VStack align="stretch" spacing={2}>
             <Input
               size="sm"
-              placeholder="Path, e.g., figures/fit.png"
+              placeholder={`Path, e.g., ${
+                kind === "value"
+                  ? "results/fit.json"
+                  : kind === "table"
+                    ? "results/fits.csv"
+                    : "figures/fit.png"
+              }`}
               value={path}
               onChange={(e) => {
                 setPath(e.target.value)
@@ -361,8 +369,8 @@ function InsertComponentModal({
                         py={0.5}
                         fontSize="sm"
                         cursor="pointer"
-                        bg={k === key ? "ui.secondary" : undefined}
-                        _hover={{ bg: "ui.secondary" }}
+                        bg={k === key ? selectedBg : undefined}
+                        _hover={{ bg: selectedBg }}
                         onClick={() => setKey(k)}
                       >
                         <Text flex="1" fontFamily="mono" noOfLines={1}>

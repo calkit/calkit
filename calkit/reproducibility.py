@@ -1654,8 +1654,9 @@ def _mask_typed_number_zones(tex_source: str, main: bool) -> str:
         # Layout and definitions
         r"\\(?:setcounter|addtocounter|setlength|addtolength|linespread|"
         r"fontsize|scalebox|resizebox|raisebox|rule|kern|hskip|vskip|"
-        r"renewcommand|newcommand|providecommand|def|sisetup|"
+        r"renewcommand|newcommand|providecommand|sisetup|"
         r"pdfmapline)\*?\s*(?:\{(?:[^{}]|\{[^{}]*\})*\}\s*)*",
+        r"\\def\b[^\n]*",
         r"\\def\s*\\?[A-Za-z@]+\s*(?:\{[^{}]*\})?",
         r"\\(?:addressline|orcid|postcode)\b\s*(?:\[[^\]]*\]\s*)?"
         r"\{(?:[^{}]|\{[^{}]*\})*\}",

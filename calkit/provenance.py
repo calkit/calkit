@@ -1249,7 +1249,8 @@ def get_import_info(value: object) -> dict | None:
     """Where an ``imported_from`` says something came from, structured, read
     from a bare string the way the calkit.yaml schema does, e.g., a DOI
     link, with any link that isn't safe to show as one dropped, e.g.,
-    ``javascript:``, but SSH clone URLs kept.
+    ``javascript:``, but SSH clone URLs kept, and a bare domain read as a
+    website.
     """
     from urllib.parse import urlparse
 
@@ -1271,6 +1272,13 @@ def get_import_info(value: object) -> dict | None:
             return {"description": value}
     else:
         return None
+    # A bare domain, e.g., example.com/data, is a website, as people write
+    # one
+    url = info.get("url")
+    if isinstance(url, str) and re.fullmatch(
+        r"[\w-]+(\.[\w-]+)*\.[a-zA-Z]{2,}(/\S*)?", url
+    ):
+        info["url"] = f"https://{url}"
     if "url" in info and not is_web_url(info["url"]):
         del info["url"]
     repo_url = info.get("git_repo_url")

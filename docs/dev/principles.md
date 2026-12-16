@@ -32,6 +32,45 @@ Calkit lets each part be worked on in its own tool and context,
 and reused in other documents,
 without breaking the link between a copy and where it came from.
 
+### The copy carries the trail
+
+<!-- TODO: needs human review -->
+
+People rarely keep research in one repo.
+More often it's a distributed monolith:
+an analysis repo, a paper on Overleaf, a deck on someone's laptop,
+a figure in another group's docs,
+each its own piece but all one body of work.
+A composite, e.g., a deck, a paper, or a document,
+gets sent out of orbit, so to speak:
+emailed, copied into another project, opened by someone who has only it.
+So the trail has to travel with the copy,
+and Calkit should be able to do a lot with only the composite:
+find the projects its components came from,
+say which are out of date,
+and run their pipelines to update them.
+
+- **Every component has one origin, and can be used in many places.**
+  A composite records the origin of each component it shows,
+  as hub, owner, project, and path,
+  since one deck or paper can draw from several projects.
+  Each format keeps it where it can,
+  e.g., a hidden tag on a PowerPoint shape;
+  an image sent on its own can carry a kit.
+- **A composite has at most one home,**
+  the project that tracks it, e.g., exports or syncs it,
+  and it records that home too,
+  as a project records the Overleaf project or deck it connects to.
+  The link is kept on both sides.
+- **The pointer in the copy is the record;**
+  an index of where each component is used,
+  e.g., on the hub, is built from those pointers as Calkit sees them,
+  so it can be rebuilt and never decides anything.
+- **An origin is found from what's at hand**:
+  a clone of its project on this machine, then the hub.
+  With neither, the copy still says where it came from and at which
+  version, just not whether that's still current.
+
 ## For people, with agents as helpers
 
 A project is a place where people do research together,

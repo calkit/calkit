@@ -653,14 +653,6 @@ class Stage(Model):
         "iterated stage records.",
         json_schema_extra=_allow_null,
     )
-    detect_inputs: bool | str | list[str] = Field(
-        default=False,
-        description="Detect the files this stage reads, e.g., the functions "
-        "a MATLAB script calls, in a stage of its own that runs first, so "
-        "they needn't be listed in 'inputs'. Paths detect from those files "
-        "in place of what the stage runs. Detection reruns when the stage "
-        "or what it last detected changes.",
-    )
     always_run: bool = Field(
         default=False,
         description="Run this stage every time the pipeline is run, even if "
@@ -727,6 +719,10 @@ class Stage(Model):
     # For a machine switch, only the stage's own, since the pick's defaults
     # are merged where it runs.
     _system_env_setup: list[str] = PrivateAttr(default_factory=list)
+    # Whether its system env leaves 'calkit xenv' nothing to do, with no
+    # machine to reach, setup to run, or lock to check, so a command that
+    # takes the env itself needn't be wrapped in it
+    _system_env_passive: bool = PrivateAttr(default=False)
     # Env vars whose values this stage depends on, from its own inputs and
     # its environments', resolved when the pipeline is compiled
     _env_var_names: list[str] = PrivateAttr(default_factory=list)
@@ -1359,6 +1355,13 @@ class PythonScriptStage(Stage):
     kind: Literal["python-script"] = "python-script"
     script_path: RelativeChildPathString = Field(
         description="Path to the Python script to run."
+    )
+    detect_inputs: bool | str | list[str] = Field(
+        default=False,
+        description="Detect the files the script reads, e.g., local modules it imports, "
+        "in a stage of its own that runs first, so they needn't be listed "
+        "in 'inputs'. Paths detect from those files instead. Detection "
+        "reruns when the script or what it last detected changes.",
     )
     args: list[str] = Field(
         default=[],
@@ -3002,6 +3005,13 @@ class MatlabStage(Stage):
     # 'calkit matlab' can skip, since 'calkit run' checked it
     _in_matlab_docker_env: bool = PrivateAttr(default=False)
 
+    detect_inputs: bool | str | list[str] = Field(
+        default=False,
+        description="Detect the files the code reads, e.g., functions it calls, "
+        "in a stage of its own that runs first, so they needn't be listed "
+        "in 'inputs'. Paths detect from those files instead. Detection "
+        "reruns when the code or what it last detected changes.",
+    )
     matlab_path: (
         RelativeChildPathString | list[RelativeChildPathString] | None
     ) = Field(
@@ -3098,6 +3108,13 @@ NORC_ARGS = {"bash": " --noprofile --norc", "zsh": " -f", "sh": ""}
 class ShellCommandStage(Stage):
     kind: Literal["shell-command"]
     command: str = Field(description="Shell command to run.")
+    detect_inputs: bool | str | list[str] = Field(
+        default=False,
+        description="Detect the files the command reads, e.g., scripts it runs, "
+        "in a stage of its own that runs first, so they needn't be listed "
+        "in 'inputs'. Paths detect from those files instead. Detection "
+        "reruns when the command or what it last detected changes.",
+    )
     shell: Literal["sh", "bash", "zsh"] = Field(
         default="bash", description="Shell in which to run the command."
     )
@@ -3165,6 +3182,13 @@ class ShellScriptStage(Stage):
     script_path: RelativeChildPathString = Field(
         description="Path to the shell script to run."
     )
+    detect_inputs: bool | str | list[str] = Field(
+        default=False,
+        description="Detect the files the script reads, e.g., scripts it sources, "
+        "in a stage of its own that runs first, so they needn't be listed "
+        "in 'inputs'. Paths detect from those files instead. Detection "
+        "reruns when the script or what it last detected changes.",
+    )
     args: list[str] = Field(
         default=[],
         description="Arguments passed to the script, each item one argument.",
@@ -3227,6 +3251,13 @@ class RScriptStage(Stage):
     script_path: RelativeChildPathString = Field(
         description="Path to the R script to run."
     )
+    detect_inputs: bool | str | list[str] = Field(
+        default=False,
+        description="Detect the files the script reads, e.g., files it sources, "
+        "in a stage of its own that runs first, so they needn't be listed "
+        "in 'inputs'. Paths detect from those files instead. Detection "
+        "reruns when the script or what it last detected changes.",
+    )
     args: list[str] = Field(
         default=[],
         description="Arguments passed to the script, each item one argument.",
@@ -3248,6 +3279,13 @@ class JuliaScriptStage(Stage):
     kind: Literal["julia-script"] = "julia-script"
     script_path: RelativeChildPathString = Field(
         description="Path to the Julia script to run."
+    )
+    detect_inputs: bool | str | list[str] = Field(
+        default=False,
+        description="Detect the files the script reads, e.g., files it includes, "
+        "in a stage of its own that runs first, so they needn't be listed "
+        "in 'inputs'. Paths detect from those files instead. Detection "
+        "reruns when the script or what it last detected changes.",
     )
     args: list[str] = Field(
         default=[],
@@ -3579,6 +3617,13 @@ class JupyterNotebookStage(Stage):
 
     kind: Literal["jupyter-notebook"] = "jupyter-notebook"
     notebook_path: str = Field(description="Path to the notebook to execute.")
+    detect_inputs: bool | str | list[str] = Field(
+        default=False,
+        description="Detect the files the notebook reads, e.g., local modules it imports, "
+        "in a stage of its own that runs first, so they needn't be listed "
+        "in 'inputs'. Paths detect from those files instead. Detection "
+        "reruns when the notebook or what it last detected changes.",
+    )
     cleaned_ipynb_storage: Literal["git", "dvc"] | None = Field(
         default=None,
         description="Where to store the output-stripped notebook.",
@@ -3874,6 +3919,12 @@ class AppExportStage(Stage):
     source_path: RelativeChildPathString = Field(
         description="The file to export from."
     )
+    outputs: list[str | PathOutput] = Field(  # type: ignore[assignment]
+        min_length=1,
+        max_length=1,
+        description="The file to export, whose extension says what format, "
+        "e.g., 'figures/setup.png'.",
+    )
     environment: str = "_system"
     # The environment its app runs in, rather than from the system, if any,
     # set when the pipeline is compiled
@@ -3884,11 +3935,17 @@ class AppExportStage(Stage):
         out = self.outputs[0]
         return out if isinstance(out, str) else out.path
 
-    @model_validator(mode="after")
-    def _check_one_output(self) -> "AppExportStage":
-        if len(self.outputs) != 1:
-            raise ValueError("An export stage has exactly one output")
-        return self
+    @model_validator(mode="before")
+    @classmethod
+    def _check_has_output(cls, data: Any) -> Any:
+        # Never implied, e.g., next to the source, since nothing else says
+        # what format to export
+        if isinstance(data, dict) and not data.get("outputs"):
+            raise ValueError(
+                "An export stage needs an output, whose extension says "
+                "what format to export, e.g., 'figures/setup.png'"
+            )
+        return data
 
     @property
     def dvc_deps(self) -> list[str]:
@@ -3998,7 +4055,7 @@ class PptxExportStage(AppExportStage):
         description="The PowerPoint file to export from."
     )
     outputs: list[str | SlideOutput] = Field(  # type: ignore[assignment]
-        default=[],
+        min_length=1,
         description="Files to export, each with the slide it shows, e.g., "
         "{path: figures/setup.png, slide: 3}. A PDF without one shows "
         "every slide.",
@@ -4027,12 +4084,6 @@ class PptxExportStage(AppExportStage):
         return outs
 
     @model_validator(mode="after")
-    def _check_one_output(self) -> "PptxExportStage":
-        if not self.outputs:
-            raise ValueError("A slide export has at least one output")
-        return self
-
-    @model_validator(mode="after")
     def _check_paths(self) -> "PptxExportStage":
         from calkit.export import LIBREOFFICE
 
@@ -4052,8 +4103,9 @@ class PptxExportStage(AppExportStage):
     def dvc_cmd(self) -> str:
         cmd = ""
         # A system environment can be another machine, so the command runs
-        # there; any other is where the app runs, which the command reads
-        if self._system_env is not None:
+        # there; any other is where the app runs, which the command reads,
+        # as it does a system one with nothing else for 'xenv' to do
+        if self._system_env is not None and not self._system_env_passive:
             if self.inner_environment != self.outer_environment:
                 raise ValueError(
                     "Slides are exported by the app one environment "
@@ -4170,10 +4222,19 @@ class GoogleExportStage(Stage):
     file_kind: ClassVar[str]
     url: str = Field(description="URL of the file.")
     outputs: list[str | PathOutput] = Field(  # type: ignore[assignment]
-        default=[],
+        min_length=1,
         description="Files to export it to, by extension, e.g., a PDF.",
     )
     environment: str = "_system"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _check_has_output(cls, data: Any) -> Any:
+        if isinstance(data, dict) and not data.get("outputs"):
+            raise ValueError(
+                "A Google export needs an output, e.g., a PDF, to export to"
+            )
+        return data
 
     @model_validator(mode="after")
     def _check_paths(self) -> "GoogleExportStage":
@@ -4188,10 +4249,6 @@ class GoogleExportStage(Stage):
             raise ValueError(
                 f"{self.url} is a {FILE_KINDS[kind].app} URL, so it's "
                 f"exported by a '{FILE_KINDS[kind].stage_kind}' stage"
-            )
-        if not self.outputs:
-            raise ValueError(
-                "A Google export needs an output, e.g., a PDF, to export to"
             )
         for out in self.outputs:
             if not self.is_slide_output(out):
@@ -4288,7 +4345,7 @@ class GoogleSlidesExportStage(GoogleExportStage):
     file_kind: ClassVar[str] = "presentation"
     url: str = Field(description="URL of the presentation.")
     outputs: list[str | GoogleSlideOutput] = Field(  # type: ignore[assignment]
-        default=[],
+        min_length=1,
         description="Files to export it to, by extension, e.g., a PDF, or a "
         "figure made from one slide, e.g., "
         "{path: figures/setup.pdf, slide: g2c3a1b9_0_12}.",
@@ -4959,6 +5016,7 @@ class Pipeline(Model):
             env_can_be_outer,
             merge_setup_commands,
             switch_is_outer,
+            system_env_locks_anything,
         )
 
         # Stage kinds that don't require a separate inner runtime, so they
@@ -5064,6 +5122,12 @@ class Pipeline(Model):
                     env.get("default_setup"),
                     stage.setup,
                     stage.env_default_setup,
+                )
+                stage._system_env_passive = not (
+                    env.get("host")
+                    or env.get("machine_id")
+                    or stage._system_env_setup
+                    or system_env_locks_anything(env)
                 )
                 if (
                     stage.inner_environment == stage.outer_environment

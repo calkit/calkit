@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   classifyStaleStage,
+  collapseStaleStageDetails,
   countStageIterations,
   dvcStageOutputPaths,
   expandDvcMatrix,
   expandIteratedPath,
+  getParentStageName,
+  getShownStageName,
   getStageIterationItems,
   outputEntryPath,
   toDvcStr,
@@ -313,5 +316,54 @@ test("outputEntryPath normalizes string and object-form deps/outs", () => {
   assert.equal(
     outputEntryPath({ path: "results/out.json", cache: false }),
     "results/out.json",
+  );
+});
+
+test("stages compiling made are folded into the stage they're for", () => {
+  const items = ["run@a", "run@data/b.csv", "other@c"];
+  assert.equal(getParentStageName("run/detect-inputs", items), "run");
+  assert.equal(getParentStageName("run/inputs/a", items), "run@a");
+  // An item's stage is named with characters outside [\w.-] replaced
+  assert.equal(
+    getParentStageName("run/outputs/data-b.csv", items),
+    "run@data/b.csv",
+  );
+  assert.equal(getParentStageName("run/outputs/z"), "run");
+  assert.equal(getParentStageName("sub:run/detect-inputs"), "sub:run");
+  assert.equal(getParentStageName("doc/fig/inputs/a"), "doc/fig");
+  for (const name of [
+    "run",
+    "run@a",
+    "doc/fig",
+    "run/inputs",
+    "run/inputs/",
+    "/detect-inputs",
+    "run/outputs/a@b",
+  ]) {
+    assert.equal(getParentStageName(name, items), undefined);
+  }
+  // The sidebar shows the stage, as status's field says if it's there
+  assert.equal(getShownStageName("run@a"), "run");
+  assert.equal(getShownStageName("run/inputs/a"), "run");
+  // And it's stale for all their reasons
+  assert.deepEqual(
+    collapseStaleStageDetails({
+      "run@a": { modified_inputs: ["x.csv"] },
+      "run/detect-inputs": {
+        modified_inputs: ["src/helper.py", "x.csv"],
+        modified_command: true,
+      },
+      "run/outputs/a": { stale_outputs: ["fig.png"] },
+    }),
+    {
+      run: {
+        stale_outputs: ["fig.png"],
+        modified_inputs: ["x.csv", "src/helper.py"],
+        modified_outputs: [],
+        modified_command: true,
+        always_run: false,
+        is_subproject: false,
+      },
+    },
   );
 });

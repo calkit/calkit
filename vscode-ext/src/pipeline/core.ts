@@ -352,6 +352,100 @@ export function classifyStaleStage(
   };
 }
 
+// What compiling names the stages it makes for a stage that detects its
+// inputs or lists them in files; mirrors the constants by
+// DETECT_INPUTS_SUFFIX in calkit/pipeline/core.py
+const DETECT_INPUTS_SUFFIX = "/detect-inputs";
+const ITEM_STAGE_INFIXES = ["/inputs/", "/outputs/"];
+
+// The name of the stage compiling made a stage for, e.g., "S" for
+// "S/detect-inputs", or undefined if it made none. One made for an item,
+// e.g., "S/outputs/<item>", is the item's "S@<item>" among `stageNames`, or
+// else "S", since its name is the item's with characters outside [\w.-]
+// replaced. Mirrors calkit's `get_generated_stage_parent`.
+export function getParentStageName(
+  name: string,
+  stageNames: Iterable<string> = [],
+): string | undefined {
+  if (name.endsWith(DETECT_INPUTS_SUFFIX)) {
+    return name.slice(0, -DETECT_INPUTS_SUFFIX.length) || undefined;
+  }
+  for (const infix of ITEM_STAGE_INFIXES) {
+    const at = name.lastIndexOf(infix);
+    const parent = name.slice(0, at);
+    const item = name.slice(at + infix.length);
+    if (!parent || at < 0 || !item || /[/@]/.test(item)) {
+      continue;
+    }
+    for (const other of stageNames) {
+      const otherItem = other.slice(parent.length + 1);
+      if (
+        other.startsWith(`${parent}@`) &&
+        otherItem.replace(/[^\p{L}\p{N}_.-]/gu, "-") === item
+      ) {
+        return other;
+      }
+    }
+    return parent;
+  }
+  return undefined;
+}
+
+// The stage the sidebar shows for one `calkit status` reports: an item's
+// stage, or the one compiling made a stage for.
+export function getShownStageName(name: string): string {
+  return (getParentStageName(name) ?? name).split("@")[0];
+}
+
+function unionPaths(
+  a: string[] | undefined,
+  b: string[] | undefined,
+): string[] {
+  return [...new Set([...(a ?? []), ...(b ?? [])])];
+}
+
+// Merge the per-stage staleness detail from `calkit status --json` down to
+// the stages the sidebar shows: an iterated stage's items' ("sim@a"), and
+// those of the stages compiling made for one, e.g., "sim/detect-inputs",
+// so the stage is stale for all their reasons.
+export function collapseStaleStageDetails(
+  raw: Record<string, StaleStageDetail>,
+): Record<string, StaleStageDetail> {
+  const merged: Record<string, StaleStageDetail> = {};
+  for (const [key, detail] of Object.entries(raw)) {
+    const base = getShownStageName(key);
+    const existing = merged[base];
+    if (!existing) {
+      merged[base] = {
+        stale_outputs: [...(detail.stale_outputs ?? [])],
+        modified_inputs: [...(detail.modified_inputs ?? [])],
+        modified_outputs: [...(detail.modified_outputs ?? [])],
+        modified_command: !!detail.modified_command,
+        always_run: !!detail.always_run,
+        is_subproject: !!detail.is_subproject,
+      };
+      continue;
+    }
+    existing.stale_outputs = unionPaths(
+      existing.stale_outputs,
+      detail.stale_outputs,
+    );
+    existing.modified_inputs = unionPaths(
+      existing.modified_inputs,
+      detail.modified_inputs,
+    );
+    existing.modified_outputs = unionPaths(
+      existing.modified_outputs,
+      detail.modified_outputs,
+    );
+    existing.modified_command =
+      existing.modified_command || !!detail.modified_command;
+    existing.always_run = existing.always_run || !!detail.always_run;
+    existing.is_subproject = existing.is_subproject || !!detail.is_subproject;
+  }
+  return merged;
+}
+
 // Normalize a stage dep/out entry to its path string. Calkit writes these
 // as either a plain string or an object carrying a `path` (e.g. an out with
 // `cache: false`); the sidebar routes every input/output row through this

@@ -466,6 +466,52 @@ def test_appexportstage():
     # Every slide into one PDF
     deck = PptxExportStage(source_path="talk.pptx", outputs=["talk.pdf"])
     assert deck.to_dvc()["cmd"] == "calkit export pptx talk.pptx -o talk.pdf"
+    # The command reads a system environment itself, so it's only run
+    # through it when there's another machine to reach, setup to run, or a
+    # lock to check
+    import calkit.pipeline
+
+    envs = {
+        "libreoffice": {"kind": "system", "requirements": ["libreoffice"]},
+        "lab": {
+            "kind": "system",
+            "host": "lab",
+            "requirements": ["powerpoint"],
+        },
+        "prep": {
+            "kind": "system",
+            "requirements": ["libreoffice"],
+            "default_setup": ["echo hi"],
+        },
+        "pinned": {
+            "kind": "system",
+            "requirements": ["libreoffice"],
+            "lock": ["os"],
+        },
+    }
+    stages = {
+        name: {
+            "kind": "pptx-export",
+            "source_path": "setup.pptx",
+            "outputs": ["setup.pdf"],
+            "environment": name,
+        }
+        for name in envs
+    }
+    cmds = {
+        name: stage["cmd"]
+        for name, stage in calkit.pipeline.to_dvc(
+            ck_info={"environments": envs, "pipeline": {"stages": stages}}
+        ).items()
+    }
+    assert cmds["libreoffice"] == (
+        "calkit export pptx setup.pptx -o setup.pdf --env libreoffice"
+    )
+    for name in ["lab", "prep", "pinned"]:
+        assert cmds[name].startswith(f"calkit xenv -n {name} --no-check ")
+        assert cmds[name].endswith(
+            f"-- calkit export pptx setup.pptx -o setup.pdf --env {name}"
+        )
     # A diagram is drawn in its environment, which with its config is an
     # input
     diagram = MermaidExportStage(
@@ -509,7 +555,9 @@ def test_appexportstage():
     for model, bad, error in [
         (InkscapeExportStage, dict(source_path="a.psd"), "from an SVG"),
         (InkscapeExportStage, dict(outputs=["a.jpg"]), "not 'a.jpg'"),
-        (InkscapeExportStage, dict(outputs=[]), "exactly one output"),
+        (InkscapeExportStage, dict(outputs=[]), "needs an output"),
+        (InkscapeExportStage, dict(outputs=None), "needs an output"),
+        (InkscapeExportStage, dict(outputs=["a.png", "b.png"]), "at most 1"),
         (GimpExportStage, dict(source_path="a.svg"), "from an XCF"),
         (
             MermaidExportStage,
@@ -542,11 +590,27 @@ def test_appexportstage():
         (
             PptxExportStage,
             dict(source_path="a.pptx", outputs=[]),
-            "at least one output",
+            "needs an output",
         ),
     ]:
         with pytest.raises(ValidationError, match=error):
             model(**{"source_path": "a.svg", "outputs": ["a.png"], **bad})
+    # The output is never implied, since nothing else says what format,
+    # including for an iterated stage, whose paths are templates
+    iterated = dict(
+        kind="inkscape-export",
+        source_path="{name}.svg",
+        iterate_over=[dict(arg_name="name", values=["figs/a", "b"])],
+    )
+    with pytest.raises(ValidationError, match="needs an output"):
+        Pipeline.model_validate(dict(stages={"svg2pdf": iterated}))
+    pipeline = Pipeline.model_validate(
+        dict(stages={"svg2pdf": iterated | dict(outputs=["{name}.pdf"])})
+    )
+    assert pipeline.stages["svg2pdf"].dvc_outs == ["{name}.pdf"]
+    assert pipeline.stages["svg2pdf"].dvc_cmd == (
+        'calkit export inkscape "{name}.svg" -o "{name}.pdf"'
+    )
 
 
 def test_latexstage(tmp_path):

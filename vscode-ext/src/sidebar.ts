@@ -22,6 +22,8 @@ import {
   countStageIterations,
   dvcStageOutputPaths,
   expandIteratedPath,
+  getParentStageName,
+  getShownStageName,
   getStageIterationItems,
   type StaleClassification,
   outputEntryPath,
@@ -88,6 +90,15 @@ export function parseLines(
 
 // Where scheduler logs go, under a subproject's directory for its stages
 const SCHEDULER_LOG_DIR = /(^|\/)\.calkit\/scheduler\/logs\//;
+
+// Stage kinds whose source is edited in another app, e.g., slides, so it
+// opens in the app this machine opens its kind of file with
+const APP_SOURCE_KINDS = new Set([
+  "pptx-export",
+  "inkscape-export",
+  "gimp-export",
+  "word-to-pdf",
+]);
 
 // Base codicon for each artifact kind (used when the artifact has provenance and
 // isn't stale; imported artifacts use a cloud icon instead).
@@ -1161,7 +1172,7 @@ export class CalkitSidebarProvider
       // dvcStageOutputPaths expands iterate_over (matrix) templates, so the
       // concrete per-iteration files resolve back to their producing stage.
       for (const p of dvcStageOutputPaths(stage)) {
-        map.set(p, stageName);
+        map.set(p, getShownStageName(stageName));
       }
     }
     return map;
@@ -1429,7 +1440,9 @@ export class CalkitSidebarProvider
       children.set(
         name,
         Object.keys(dvcStages)
-          .filter((n) => n.startsWith(prefix))
+          .filter(
+            (n) => n.startsWith(prefix) && getParentStageName(n) === undefined,
+          )
           .sort(),
       );
     }
@@ -1500,8 +1513,9 @@ export class CalkitSidebarProvider
       ...new Set([...Object.keys(calkitStages), ...Object.keys(dvcStages)]),
     ].filter((name) => {
       // Derived stages are shown nested under the Markdown stage they came
-      // from, so they must not also appear at the top level
-      if (childToParent.has(name)) {
+      // from, so they must not also appear at the top level, and those
+      // compiling made for one, e.g., to detect its inputs, are folded into it
+      if (childToParent.has(name) || getParentStageName(name)) {
         return false;
       }
       if (this.matchesFilter(name)) {
@@ -1606,6 +1620,7 @@ export class CalkitSidebarProvider
       icon: string,
       openPath?: string,
       staleKind?: "modified" | "stale",
+      inApp = false,
     ): void => {
       const item = new SidebarItem(
         staleKind ? `${label} (${staleKind})` : label,
@@ -1622,11 +1637,13 @@ export class CalkitSidebarProvider
       if (openPath && this.workspaceRoot) {
         const absPath = path.join(this.workspaceRoot, openPath);
         item.command = {
-          command: "vscode.open",
+          command: inApp ? "calkit-vscode.openInApp" : "vscode.open",
           title: "Open",
           arguments: [vscode.Uri.file(absPath)],
         };
-        item.tooltip = `Open ${openPath}`;
+        item.tooltip = inApp
+          ? `Open ${openPath} in its app`
+          : `Open ${openPath}`;
       }
       // The stale tooltip takes precedence over the plain "Open ..." one.
       if (staleKind) {
@@ -1714,6 +1731,18 @@ export class CalkitSidebarProvider
         "file-code",
         cls?.sourceStale,
       );
+      // What an export stage exports from, e.g., slides
+      const exported = calkitStage.source_path ?? calkitStage.word_doc_path;
+      if (typeof exported === "string") {
+        prop(
+          "Source",
+          exported,
+          "file-media",
+          exported,
+          cls?.modifiedInputs.has(exported) ? "modified" : undefined,
+          APP_SOURCE_KINDS.has(calkitStage.kind ?? ""),
+        );
+      }
       if (typeof calkitStage.environment === "string") {
         items.push(
           this.makeEnvPropItem(calkitStage.environment, cls?.envStale),

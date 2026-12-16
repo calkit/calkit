@@ -27,6 +27,7 @@ from calkit.pipeline import (
     stages_are_similar,
 )
 from calkit.pipeline.core import (
+    _dump_yaml_if_changed,
     _ensure_latex_aux_gitignore,
     _expand_dep_excluding_subprojects,
     _status_target_matches,
@@ -1007,6 +1008,96 @@ def test_to_dvc_skips_no_op_writes(tmp_dir):
     calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
     with open("dvc.yaml") as f:
         assert f.read() != reformatted
+    # While it's being written, the file is still whole for anything reading
+    # it, e.g., a run's DVC during an editor's status check
+    repo = git.Repo()
+    repo.git.add(A=True)
+    repo.index.commit("Add pipeline")
+    with open("dvc.yaml") as f:
+        before = f.read()
+    os.chmod("dvc.yaml", 0o640)
+    seen = []
+    orig_replace = os.replace
+
+    def replace(src, dst):
+        if os.path.basename(dst) == "dvc.yaml":
+            with open(dst) as f:
+                seen.append(f.read())
+            # Where Git ignores it, so it can't be committed
+            assert Path(src).parent == Path(".calkit/local").resolve()
+            assert not repo.untracked_files
+        orig_replace(src, dst)
+
+    ck_info["pipeline"]["stages"]["s1"]["command"] = "echo c > a.txt"
+    with mock.patch("os.replace", replace):
+        calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    assert seen == [before]
+    with open("dvc.yaml") as f:
+        assert "echo c > a.txt" in f.read()
+    assert not list(Path(".calkit/local").glob("*.tmp"))
+    if sys.platform != "win32":
+        assert os.stat("dvc.yaml").st_mode & 0o777 == 0o640
+    # In a project a file can't be added to, it's written in place
+    ck_info["pipeline"]["stages"]["s1"]["command"] = "echo d > a.txt"
+    with mock.patch("tempfile.mkstemp", side_effect=PermissionError):
+        calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    with open("dvc.yaml") as f:
+        assert "echo d > a.txt" in f.read()
+    # Windows refuses to replace a file another process is reading, so it's
+    # tried again
+    with open("dvc.yaml") as f:
+        dvc_yaml = calkit.ryaml.load(f)
+    n_calls = 0
+
+    def replace_when_free(src, dst):
+        nonlocal n_calls
+        n_calls += 1
+        if n_calls < 3:
+            raise PermissionError
+        orig_replace(src, dst)
+
+    dvc_yaml["stages"]["s1"]["cmd"] = "echo w > a.txt"
+    with (
+        mock.patch("sys.platform", "win32"),
+        mock.patch("time.sleep"),
+        mock.patch("os.replace", replace_when_free),
+    ):
+        assert _dump_yaml_if_changed(dvc_yaml, "dvc.yaml")
+    assert n_calls == 3
+    with open("dvc.yaml") as f:
+        assert "echo w > a.txt" in f.read()
+    # Where it can't be moved into place, e.g., from another drive, it's
+    # written in place
+    dvc_yaml["stages"]["s1"]["cmd"] = "echo x > a.txt"
+    with mock.patch("os.replace", side_effect=OSError):
+        assert _dump_yaml_if_changed(dvc_yaml, "dvc.yaml")
+    with open("dvc.yaml") as f:
+        assert "echo x > a.txt" in f.read()
+    assert not list(Path(".calkit/local").glob("*.tmp"))
+    # One that can't be written to is left as it is
+    if sys.platform != "win32" and os.geteuid() != 0:
+        os.chmod("dvc.yaml", 0o440)
+        dvc_yaml["stages"]["s1"]["cmd"] = "echo y > a.txt"
+        with pytest.raises(PermissionError):
+            _dump_yaml_if_changed(dvc_yaml, "dvc.yaml")
+        with open("dvc.yaml") as f:
+            assert "echo x > a.txt" in f.read()
+        os.chmod("dvc.yaml", 0o640)
+    # A link to it stays one, and what replaces the file it leads to is
+    # written in this project
+    os.makedirs("elsewhere")
+    os.rename("dvc.yaml", "elsewhere/real-dvc.yaml")
+    try:
+        os.symlink("elsewhere/real-dvc.yaml", "dvc.yaml")
+    except OSError:
+        # Windows without the privilege to make links
+        return
+    ck_info["pipeline"]["stages"]["s1"]["command"] = "echo e > a.txt"
+    calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    assert os.path.islink("dvc.yaml")
+    with open("elsewhere/real-dvc.yaml") as f:
+        assert "echo e > a.txt" in f.read()
+    assert os.listdir("elsewhere") == ["real-dvc.yaml"]
 
 
 def test_sbatch_stage_to_dvc(tmp_dir):
@@ -5670,6 +5761,7 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
                 "requirements": ["git"],
             },
             "far-free": {"kind": "system", "host": "calkit-test.invalid"},
+            "far-queue": {"kind": "slurm", "host": "calkit-test.invalid"},
             "by-id": {"kind": "system", "machine_id": "ef-01"},
             "needs-app": {
                 "kind": "system",
@@ -5770,6 +5862,11 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
                     "command": "true",
                     "environment": "far-free",
                 },
+                "far-queued": {
+                    "kind": "shell-command",
+                    "command": "true",
+                    "environment": "far-queue",
+                },
                 "by-id": {
                     "kind": "shell-command",
                     "command": "true",
@@ -5830,11 +5927,15 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
     os.makedirs("made")
     by_requirements: dict[str, list] = {}
     blocked_by: dict[str, set[str]] = {}
+    machines: dict[str, tuple[str, dict]] = {}
+    unreachable: set[str] = set()
     gated, errors = calkit.pipeline.get_gated_stages(
         ck_info,
         interactive=False,
         requirements_by_stage=by_requirements,
         blocked_by=blocked_by,
+        machines_by_stage=machines,
+        unreachable=unreachable,
     )
     no_sbatch = shutil.which("sbatch") is None
     assert set(gated) - {"queued"} == {
@@ -5874,6 +5975,18 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
     # A local system env that can't run here could from here with a host
     assert "giving environment 'lab' a 'host'" in gated["in-lab"]
     assert "can't reach host 'calkit-test.invalid'" in errors["far-away"]
+    # Each stage on another machine is said to be, skipped or not, and a
+    # cluster with nothing to check isn't connected to until it's needed
+    assert {k: v[0] for k, v in machines.items()} == {
+        "far-away": "far",
+        "far-free": "far-free",
+        "far-queued": "far-queue",
+    }
+    # Of those, the ones skipped because their machine couldn't be reached
+    # are said to be
+    assert unreachable == {"far-away"}
+    # Which can be found without checking anything
+    assert calkit.pipeline.get_stage_machines(ck_info) == machines
     assert "picks no environment" in gated["no-pick"]
     # Those skipped for requirements are kept with them, to be offered, and
     # say where that's done, unless it's the machine itself that's wrong
@@ -7311,6 +7424,83 @@ def test_get_unmet_run_requirements():
     assert status.stale_stage_names == ["export"]
 
 
+def test_fold_generated_stale_stages(tmp_dir):
+    from calkit.pipeline import StaleStage, fold_generated_stale_stages
+
+    parse = calkit.pipeline.parse_generated_stage_name
+    assert parse("fit") is None
+    assert parse("fit@a") is None
+    assert parse("fit/detect-inputs") == ("fit", "/detect-inputs", None)
+    assert parse("fit/outputs/a-b") == ("fit", "/outputs/", "a-b")
+    assert parse("fit/inputs/a") == ("fit", "/inputs/", "a")
+    stage = {
+        "kind": "python-script",
+        "script_path": "run.py",
+        "detect_inputs": True,
+        "iterate_over": [{"arg_name": "case", "values": ["a b", "c"]}],
+    }
+    ck_infos: dict = {
+        None: {"pipeline": {"stages": {"fit": stage, "one": {}}}},
+        "sub": {"pipeline": {"stages": {"fit": stage}}},
+    }
+    for sp in (".", "sub"):
+        os.makedirs(f"{sp}/.calkit/detected-inputs/fit", exist_ok=True)
+        for name, found in (("a b", ["mod_a.py"]), ("c", ["mod_c.py"])):
+            path = f"{sp}/.calkit/detected-inputs/fit/{name}.json"
+            with open(path, "w") as f:
+                json.dump({"inputs": found}, f)
+
+    def fold(stale: dict) -> dict:
+        folded = fold_generated_stale_stages(
+            {k: StaleStage(**v) for k, v in stale.items()}, ck_infos
+        )
+        return {
+            k: v.model_dump(exclude_defaults=True) for k, v in folded.items()
+        }
+
+    # A detection stage's change goes to the items reading it, without its
+    # own outputs
+    detected = {
+        "modified_inputs": ["mod_c.py"],
+        "stale_outputs": [".calkit/detected-inputs/fit/c.json"],
+    }
+    assert fold({"fit/detect-inputs": detected}) == {
+        "fit@c": {"modified_inputs": ["mod_c.py"]}
+    }
+    # Or every item when none reads it, e.g., the script itself
+    assert fold(
+        {
+            "fit/detect-inputs": {"modified_inputs": ["run.py"]},
+            "fit@c": {"modified_inputs": ["run.py"]},
+        }
+    ) == {
+        "fit@c": {"modified_inputs": ["run.py"]},
+        "fit@a b": {"modified_inputs": ["run.py"]},
+    }
+    # A stage made for an item goes to it, by its name before sanitizing,
+    # and one for a stage not iterated to the stage
+    assert fold(
+        {
+            "fit/outputs/a-b": {"modified_outputs": ["out/a.txt"]},
+            "fit/inputs/c": {
+                "modified_inputs": [
+                    "data.csv",
+                    ".calkit/input-hashes/fit/c.json",
+                ]
+            },
+            "one/detect-inputs": {"modified_inputs": ["lib.py"]},
+        }
+    ) == {
+        "fit@a b": {"modified_outputs": ["out/a.txt"]},
+        "fit@c": {"modified_inputs": ["data.csv"]},
+        "one": {"modified_inputs": ["lib.py"]},
+    }
+    # In a subproject, whose paths are shown from this project
+    assert fold(
+        {"sub:fit/detect-inputs": {"modified_inputs": ["sub/mod_a.py"]}}
+    ) == {"sub:fit@a b": {"modified_inputs": ["sub/mod_a.py"]}}
+
+
 def test_expand_found_paths(tmp_dir):
     expand = calkit.pipeline.expand_found_paths
     ck_info = {
@@ -7753,7 +7943,7 @@ def test_expand_found_paths(tmp_dir):
         "environment": "_system",
         "inputs": [".calkit/detected-inputs/each/a.json", "interim/a.csv"],
         "outputs": [
-            {"path": ".calkit/made-inputs/each/a.json", "storage": "git"}
+            {"path": ".calkit/input-hashes/each/a.json", "storage": "git"}
         ],
         "description": "Hashes the inputs other stages make for item 'a' "
         "of stage 'each'.",
@@ -7764,7 +7954,7 @@ def test_expand_found_paths(tmp_dir):
     assert made_stages["each"]["inputs"] == [
         list_file("cases/{case}/inputs.json"),
         ".calkit/detected-inputs/each/{case}.json",
-        ".calkit/made-inputs/each/{case}.json",
+        ".calkit/input-hashes/each/{case}.json",
         "cases/{case}/outputs.yaml",
     ]
     assert expand(made) == made
@@ -7926,3 +8116,41 @@ def test_expand_found_paths(tmp_dir):
                     }
                 }
             )
+
+
+def test_get_parent_stage_name():
+    get = calkit.pipeline.get_parent_stage_name
+    items = ["run@a", "run@data/b.csv", "other@c"]
+    # Each generated stage is named for the one it was made for, and every
+    # other stage has none, including an iterated stage's own items
+    for name, parent in [
+        ("run/detect-inputs", "run"),
+        ("run/inputs/a", "run@a"),
+        ("run/outputs/a", "run@a"),
+        ("sub:run/detect-inputs", "sub:run"),
+        ("doc/fig/inputs/a", "doc/fig"),
+        ("run", None),
+        ("run@a", None),
+        ("doc/fig", None),
+        ("run/inputs", None),
+        ("run/inputs/", None),
+        ("/detect-inputs", None),
+        ("/outputs/a", None),
+        ("run/outputs/a/b", None),
+        ("run/outputs/a@b", None),
+    ]:
+        assert get(name, items) == parent, name
+    # An item whose name had characters a stage's can't is found among the
+    # stages there are, from the same names the generated stages are given
+    names = ["sim@a b", "sim@x/y", "sim@c", "other@a-b"]
+    for infix in (
+        calkit.pipeline.RECORD_OUTPUTS_INFIX,
+        calkit.pipeline.HASH_INPUTS_INFIX,
+    ):
+        for name in names[:3]:
+            item = name.removeprefix("sim@")
+            generated = calkit.pipeline.get_item_stage_name("sim", infix, item)
+            assert get(generated, names) == name
+    # With no item to match, e.g., in dvc.yaml, it's the stage's
+    assert get("sim/outputs/a-b") == "sim"
+    assert get("sim/outputs/z", names) == "sim"

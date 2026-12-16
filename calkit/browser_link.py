@@ -23,6 +23,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Iterable
 from typing import Any, BinaryIO
@@ -105,10 +106,18 @@ CONCURRENT_REQUEST_TYPES = (
     "publication.source",
     "project.originSuggestions",
     "project.printedNumbers",
+    "project.fileChunk",
+    "draft.run",
+    "draft.cancel",
     "folder.choose",
     "job.get",
     "job.log",
     "jobs.list",
+    "shell.open",
+    "shell.read",
+    "shell.write",
+    "shell.resize",
+    "shell.close",
 )
 # How many of a project's finished jobs are kept
 MAX_JOBS_KEPT = 20
@@ -119,6 +128,20 @@ PDF_CHUNK_BYTES = 600_000
 MAX_VALUE_FILE_BYTES = 10 * 1024 * 1024
 # The most of a LaTeX file read for the extension, which no paper's comes near
 SOURCE_MAX_BYTES = 1_000_000
+# Scripts a stage runs that can be edited beside what they make, and the
+# language each is highlighted as
+DRAFT_LANGUAGES = {
+    ".py": "python",
+    ".r": "r",
+    ".jl": "julia",
+    ".m": "octave",
+    ".sh": "shell",
+}
+# How long a draft's run may take, and how much of what it prints is kept
+DRAFT_RUN_TIMEOUT_SECONDS = 600
+MAX_DRAFT_LOG_CHARS = 20_000
+# What's read from a project a part at a time to be shown, e.g., a figure
+SHOWN_FILE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".pdf"}
 OVERLEAF_AUTH_MISSING = (
     "Calkit on this machine has no Overleaf credentials that work; connect "
     "Overleaf to Calkit, which saves them for every machine you use"
@@ -323,6 +346,9 @@ def get_reply(msg: dict) -> dict:
     - ``publication.source``: a LaTeX file in a folder synced with
       Overleaf, as it is here, to map a line SyncTeX gives for a PDF built
       here to the same line in Overleaf's copy.
+    - ``project.connections``: a checkout's components and the
+      connections between them, as ``calkit describe connections`` gives
+      them.
     - ``project.originSuggestions``: what likely makes a file with no
       origin, e.g., a notebook that writes it, for someone to confirm.
     - ``folder.choose``: a folder chosen in this machine's own dialog,
@@ -422,6 +448,12 @@ def get_result(msg: dict) -> Any:
                 )
             raise ValueError(error)
         result = {}
+    elif kind == "project.openInApp":
+        owner, name = split_project(msg.get("project"))
+        paths = get_checkout_paths(owner, name)
+        if not paths:
+            raise ValueError(f"{owner}/{name} isn't on this machine")
+        result = {"app": open_in_app(paths[0], msg.get("path"))}
     elif kind == "project.status":
         owner, name = split_project(msg.get("project"))
         result = {
@@ -542,12 +574,42 @@ def get_result(msg: dict) -> Any:
         result = get_origin_suggestions(
             path, get_content_paths(paths[0]), wdir=paths[0]
         )
+    elif kind == "shell.open":
+        owner, name = split_project(msg.get("project"))
+        paths = get_checkout_paths(owner, name)
+        if not paths:
+            raise ValueError(f"{owner}/{name} isn't on this machine")
+        result = open_shell(
+            paths[0],
+            msg.get("cols", 80),
+            msg.get("rows", 24),
+            msg.get("command"),
+        )
+    elif kind == "shell.read":
+        result = read_shell(msg.get("shell"))
+    elif kind == "shell.write":
+        write_shell(msg.get("shell"), msg.get("data"))
+        result = {}
+    elif kind == "shell.resize":
+        resize_shell(msg.get("shell"), msg.get("cols"), msg.get("rows"))
+        result = {}
+    elif kind == "shell.close":
+        close_shell(msg.get("shell"))
+        result = {}
     elif kind == "project.printedNumbers":
         owner, name = split_project(msg.get("project"))
         paths = get_checkout_paths(owner, name)
         if not paths:
             raise ValueError(f"{owner}/{name} isn't on this machine")
         result = get_printed_numbers(paths[0])
+    elif kind == "project.connections":
+        from calkit.connections import get_project_graph
+
+        owner, name = split_project(msg.get("project"))
+        paths = get_checkout_paths(owner, name)
+        if not paths:
+            raise ValueError(f"{owner}/{name} isn't on this machine")
+        result = get_project_graph(paths[0])
     elif kind == "project.addCellOutput":
         from calkit.notebooks import add_cell_outputs
 
@@ -582,6 +644,38 @@ def get_result(msg: dict) -> Any:
             offset,
             synctex=kind == "publication.synctex",
         )
+    elif kind in (
+        "draft.open",
+        "draft.run",
+        "draft.cancel",
+        "draft.discard",
+        "draft.end",
+    ):
+        owner, name = split_project(msg.get("project"))
+        paths = get_checkout_paths(owner, name)
+        if not paths:
+            raise ValueError(f"{owner}/{name} isn't on this machine")
+        stage = msg.get("stage")
+        if kind == "draft.open":
+            result = open_draft(paths[0], stage)
+        elif kind == "draft.run":
+            result = run_draft(paths[0], stage, msg.get("text"))
+        elif kind == "draft.cancel":
+            result = {"cancelled": cancel_draft(paths[0], stage)}
+        elif kind == "draft.discard":
+            result = discard_draft(paths[0], stage)
+        else:
+            end_draft(paths[0], stage)
+            result = {}
+    elif kind == "project.fileChunk":
+        owner, name = split_project(msg.get("project"))
+        paths = get_checkout_paths(owner, name)
+        if not paths:
+            raise ValueError(f"{owner}/{name} isn't on this machine")
+        offset = msg.get("offset", 0)
+        if not isinstance(offset, int) or offset < 0:
+            raise ValueError("An offset must be a whole number")
+        result = get_file_chunk(paths[0], msg.get("path"), offset)
     elif kind == "publication.source":
         owner, name = split_project(msg.get("project"))
         paths = get_checkout_paths(owner, name)
@@ -627,6 +721,63 @@ def start_detached(cmd: list[str], **kwargs: Any) -> subprocess.Popen:
         )
     except OSError:
         return subprocess.Popen(cmd, creationflags=flags, **kwargs)
+
+
+def open_in_app(wdir: str, path: Any) -> str | None:
+    """Open a file an export stage reads, e.g., a slide deck, in an app on
+    this machine for someone to edit, returning the app's name if it's
+    known.
+
+    Slides open in PowerPoint when it's installed, since it's what they're
+    made in, and anything else in the app that opens its kind of file here.
+    Only files an app exports from are opened, since opening some files,
+    e.g., a '.command' on macOS, runs them.
+    """
+    import calkit.export
+    import calkit.office
+
+    if not isinstance(path, str) or not path:
+        raise ValueError("A path must be a string")
+    ext = os.path.splitext(path)[1].lower()
+    if not any(ext in e.source_exts for e in calkit.export.exporters()):
+        raise ValueError(f"Can't open {path} to edit it")
+    root = os.path.realpath(wdir)
+    full_path = os.path.realpath(os.path.join(root, *path.split("/")))
+    if os.path.commonpath([full_path, root]) != root:
+        raise ValueError(f"{path} isn't in the project")
+    if not os.path.isfile(full_path):
+        raise ValueError(f"{path} isn't on this machine")
+    app_path = None
+    if ext in calkit.export.POWERPOINT.source_exts:
+        app_path = calkit.office.find_app_path("powerpoint")
+    if sys.platform == "win32":
+        if app_path is None:
+            os.startfile(full_path)
+            return None
+        start_detached(
+            [app_path, full_path],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return "PowerPoint"
+    # Both return once the app has the file
+    if sys.platform == "darwin":
+        cmd = ["open"] + (["-a", app_path] if app_path else []) + [full_path]
+    else:
+        cmd = ["xdg-open", full_path]
+    opened = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        timeout=OPEN_TIMEOUT_SECONDS,
+    )
+    if opened.returncode != 0:
+        raise ValueError(
+            (opened.stderr or opened.stdout).strip() or f"Couldn't open {path}"
+        )
+    return "PowerPoint" if app_path else None
 
 
 def check_clone_location(location: str) -> None:
@@ -743,6 +894,163 @@ def get_editor_info() -> dict[str, Any]:
         if find(editor) is not None:
             return {"editor": editor, "editor_installed": True}
     return {"editor": "vscode", "editor_installed": False}
+
+
+# How long a read of a shell waits for output, which keeps a terminal
+# responsive without a message going back and forth all the time
+SHELL_READ_WAIT_SECONDS = 1.0
+# The most of a shell's output in one reply, well under the browser's limit
+SHELL_READ_MAX_BYTES = 256 * 1024
+# Shells this host started, by ID, each with its terminal's file
+_shells: dict[str, dict[str, int]] = {}
+
+
+def open_shell(
+    wdir: str, cols: Any, rows: Any, command: Any = None
+) -> dict[str, str]:
+    """Start a login shell in a project, in a terminal of its own, typing a
+    command in first, if given, without running it, so it can be read
+    before Enter is pressed.
+    """
+    import atexit
+    import pty
+    import uuid
+
+    if os.name == "nt":
+        raise ValueError("Terminals aren't supported on Windows yet")
+    if command is not None and not isinstance(command, str):
+        raise ValueError("A command must be text")
+    # Everything the child needs is made before forking, since this process
+    # has threads, and the child may only make system calls before exec
+    shell = os.environ.get("SHELL") or "/bin/sh"
+    if not os.path.isfile(shell):
+        shell = "/bin/sh"
+    env = dict(get_login_shell_env() or os.environ, TERM="xterm-256color")
+    argv = [os.fsencode(shell), b"-l"]
+    envb = {os.fsencode(k): os.fsencode(v) for k, v in env.items()}
+    cwd = os.fsencode(wdir)
+    try:
+        max_fd = min(os.sysconf("SC_OPEN_MAX"), 65536)
+    except (OSError, ValueError):
+        max_fd = 4096
+    pid, fd = pty.fork()
+    if pid == 0:
+        try:
+            # Not the host's stdin and stdout, which are Chrome's
+            os.closerange(3, max_fd)
+            os.chdir(cwd)
+            os.execve(argv[0], argv, envb)
+        finally:
+            os._exit(127)
+    os.set_inheritable(fd, False)
+    shell_id = uuid.uuid4().hex[:12]
+    _shells[shell_id] = {"pid": pid, "fd": fd}
+    if len(_shells) == 1:
+        # Closed with the page, which ends this host
+        atexit.register(close_shells)
+    resize_shell(shell_id, cols, rows)
+    if command:
+        os.write(fd, command.encode())
+    return {"id": shell_id}
+
+
+def close_shells() -> None:
+    """End every shell this host started."""
+    for shell_id in list(_shells):
+        close_shell(shell_id)
+
+
+def get_shell_fd(shell_id: Any) -> int:
+    shell = _shells.get(shell_id) if isinstance(shell_id, str) else None
+    if shell is None:
+        raise ValueError("That terminal has closed")
+    return shell["fd"]
+
+
+def get_foreground_program(fd: int) -> str | None:
+    """The name of what's running in front in a shell's terminal, as it was
+    started, e.g., "claude", or the shell itself, e.g., "zsh".
+    """
+    import psutil
+
+    try:
+        cmdline = psutil.Process(os.tcgetpgrp(fd)).cmdline()
+    except (OSError, psutil.Error):
+        return None
+    # A login shell's name starts with a dash
+    return (
+        os.path.basename(cmdline[0]).lstrip("-") or None if cmdline else None
+    )
+
+
+def read_shell(shell_id: Any) -> dict[str, Any]:
+    """What a shell has printed since the last read, base64-encoded, once
+    there's some or a moment has passed, whether it has exited, and what's
+    running in front, e.g., to tell an agent's terminal from a plain one.
+    """
+    import base64
+    import select
+
+    fd = get_shell_fd(shell_id)
+    data = b""
+    ready, _, _ = select.select([fd], [], [], SHELL_READ_WAIT_SECONDS)
+    while ready and len(data) < SHELL_READ_MAX_BYTES:
+        try:
+            chunk = os.read(fd, SHELL_READ_MAX_BYTES - len(data))
+        except OSError:
+            chunk = b""
+        if not chunk:
+            close_shell(shell_id)
+            return {"data": base64.b64encode(data).decode(), "exited": True}
+        data += chunk
+        ready, _, _ = select.select([fd], [], [], 0)
+    return {
+        "data": base64.b64encode(data).decode(),
+        "exited": False,
+        "program": get_foreground_program(fd),
+    }
+
+
+def write_shell(shell_id: Any, data: Any) -> None:
+    """Type into a shell, as text, e.g., keys pressed in its terminal."""
+    if not isinstance(data, str):
+        raise ValueError("Input must be text")
+    fd = get_shell_fd(shell_id)
+    encoded = data.encode()
+    while encoded:
+        encoded = encoded[os.write(fd, encoded) :]
+
+
+def resize_shell(shell_id: Any, cols: Any, rows: Any) -> None:
+    """Tell a shell its terminal's new size, in characters."""
+    import fcntl
+    import termios
+
+    fd = get_shell_fd(shell_id)
+    if not all(isinstance(n, int) and 0 < n < 10_000 for n in (cols, rows)):
+        raise ValueError("A terminal's size must be a number of characters")
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+
+def close_shell(shell_id: Any) -> None:
+    """End a shell, and what it's running, if it hasn't exited."""
+    import signal
+
+    shell = _shells.pop(shell_id, None) if isinstance(shell_id, str) else None
+    if shell is None:
+        return
+    try:
+        os.killpg(shell["pid"], signal.SIGHUP)
+    except (ProcessLookupError, PermissionError):
+        pass
+    try:
+        os.close(shell["fd"])
+    except OSError:
+        pass
+    try:
+        os.waitpid(shell["pid"], os.WNOHANG)
+    except ChildProcessError:
+        pass
 
 
 @functools.cache
@@ -1238,6 +1546,338 @@ def get_source_text(wdir: str, folder: str, path: str) -> dict:
         raise ValueError(f"{rel_path} is too big to read")
     with open(full_path, encoding="utf-8", errors="replace") as f:
         return {"path": rel_path, "text": f.read()}
+
+
+def get_full_path(wdir: str, path: Any) -> str:
+    """Where a path in a checkout, as the project writes it, is here,
+    refusing one outside it, e.g., through '..' or a symlinked folder. The
+    file itself may be a symlink, e.g., to DVC's cache.
+    """
+    if not isinstance(path, str) or not path:
+        raise ValueError("A path must be a string")
+    root = os.path.realpath(wdir)
+    joined = os.path.normpath(os.path.join(root, *path.split("/")))
+    parent = os.path.realpath(os.path.dirname(joined))
+    if os.path.commonpath([parent, root]) != root or joined == root:
+        raise ValueError(f"{path} isn't in the project")
+    return os.path.join(parent, os.path.basename(joined))
+
+
+def get_file_chunk(wdir: str, path: Any, offset: int) -> dict:
+    """Part of a file in a checkout that's shown, e.g., a figure, as base64
+    ``data``, from ``offset``, with its ``size`` and when it last changed.
+    """
+    import base64
+
+    full_path = get_full_path(wdir, path)
+    if os.path.splitext(full_path)[1].lower() not in SHOWN_FILE_EXTS:
+        raise ValueError(f"Can't show {path}")
+    if not os.path.isfile(full_path):
+        raise ValueError(f"{path} isn't on this machine")
+    stat = os.stat(full_path)
+    with open(full_path, "rb") as f:
+        f.seek(offset)
+        data = f.read(PDF_CHUNK_BYTES)
+    return {
+        "path": path,
+        "size": stat.st_size,
+        "offset": offset,
+        "modified": stat.st_mtime,
+        "data": base64.b64encode(data).decode("ascii"),
+    }
+
+
+def get_draft_stage(wdir: str, stage: Any) -> dict:
+    """A stage whose script can be edited as a draft: the script's path in
+    the project, the language it's in, what the stage runs, where, and what
+    it makes, as DVC has it.
+    """
+    import posixpath
+
+    import calkit.dvc
+
+    if not isinstance(stage, str) or not stage:
+        raise ValueError("A stage must be a string")
+    ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
+    ck_stage = ((ck_info.get("pipeline") or {}).get("stages") or {}).get(stage)
+    dvc_stage = calkit.dvc.read_pipeline(wdir).get("stages", {}).get(stage)
+    if not isinstance(ck_stage, dict) or not isinstance(dvc_stage, dict):
+        raise ValueError(f"There's no stage named '{stage}' here")
+    script = ck_stage.get("script_path")
+    ext = os.path.splitext(str(script))[1].lower()
+    if not isinstance(script, str) or ext not in DRAFT_LANGUAGES:
+        raise ValueError(f"Stage '{stage}' doesn't run a script to edit here")
+    cmd = dvc_stage.get("cmd")
+    if isinstance(cmd, list):
+        cmd = " && ".join(str(c) for c in cmd)
+    if not isinstance(cmd, str):
+        raise ValueError(f"Stage '{stage}' doesn't run a command")
+    stage_dir = str(dvc_stage.get("wdir") or ".")
+    outputs = [
+        posixpath.normpath(
+            posixpath.join(
+                stage_dir, out if isinstance(out, str) else next(iter(out))
+            )
+        )
+        for out in dvc_stage.get("outs") or []
+    ]
+    return {
+        "script_path": posixpath.normpath(
+            posixpath.join(ck_stage.get("wdir") or "", script)
+        ),
+        "language": DRAFT_LANGUAGES[ext],
+        "cmd": cmd,
+        "dir": stage_dir,
+        "outputs": outputs,
+    }
+
+
+def get_draft_dir(wdir: str, stage: str) -> str:
+    """Where what a draft changes is kept as it was, outside the project, so
+    it doesn't show as a change there.
+    """
+    import hashlib
+
+    key = f"{os.path.realpath(wdir)}\0{stage}".encode()
+    return os.path.join(
+        get_host_dir(), "drafts", hashlib.sha256(key).hexdigest()[:16]
+    )
+
+
+def open_draft(wdir: str, stage: Any) -> dict:
+    """Start editing a stage's script beside what it makes, keeping the
+    script and outputs as they are to go back to, or carry on with one
+    started before and not saved or discarded.
+    """
+    import shutil
+
+    info = get_draft_stage(wdir, stage)
+    script_path = get_full_path(wdir, info["script_path"])
+    if os.path.getsize(script_path) > SOURCE_MAX_BYTES:
+        raise ValueError(f"{info['script_path']} is too big to edit here")
+    draft_dir = get_draft_dir(wdir, stage)
+    manifest_path = os.path.join(draft_dir, "draft.json")
+    resumed = os.path.isfile(manifest_path)
+    if not resumed:
+        shutil.rmtree(draft_dir, ignore_errors=True)
+        os.makedirs(draft_dir)
+        kept: dict[str, str | None] = {}
+        for i, path in enumerate([info["script_path"]] + info["outputs"]):
+            full_path = get_full_path(wdir, path)
+            backup = os.path.join(draft_dir, str(i))
+            if os.path.isdir(full_path):
+                shutil.copytree(full_path, backup)
+            elif os.path.isfile(full_path):
+                shutil.copyfile(full_path, backup)
+            else:
+                kept[path] = None
+                continue
+            kept[path] = str(i)
+        # Last, so a backup that stopped partway isn't taken for one
+        with open(manifest_path, "w") as f:
+            json.dump({"files": kept}, f)
+    with open(script_path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    return {
+        "script_path": info["script_path"],
+        "language": info["language"],
+        "outputs": info["outputs"],
+        "text": text,
+        "resumed": resumed,
+    }
+
+
+def run_draft(wdir: str, stage: Any, text: Any) -> dict:
+    """Write a draft of a stage's script and run what the stage runs, so its
+    outputs show the draft, without recording a run of the pipeline.
+    """
+    import shutil
+
+    if not isinstance(text, str):
+        raise ValueError("A script's text must be a string")
+    if len(text.encode()) > SOURCE_MAX_BYTES:
+        raise ValueError("That script is too big to edit here")
+    info = get_draft_stage(wdir, stage)
+    if not os.path.isfile(
+        os.path.join(get_draft_dir(wdir, stage), "draft.json")
+    ):
+        open_draft(wdir, stage)
+    script_path = get_full_path(wdir, info["script_path"])
+    if os.path.islink(script_path):
+        raise ValueError(f"{info['script_path']} is a link to another file")
+    cancelled: dict = {"ok": False, "cancelled": True, "log": ""}
+    # The latest draft is the one wanted, so one still running stops
+    token = object()
+    with _draft_runs_lock:
+        _draft_runs[script_path] = (
+            token,
+            _draft_runs.get(script_path, (None, None))[1],
+        )
+    stop_draft_process(script_path)
+    with get_draft_lock(script_path):
+        with _draft_runs_lock:
+            if _draft_runs[script_path][0] is not token:
+                return cancelled
+        with open(script_path, encoding="utf-8", newline="") as f:
+            current = f.read()
+        if "\r\n" in current:
+            text = text.replace("\r\n", "\n").replace("\n", "\r\n")
+        if text != current:
+            with open(script_path, "w", encoding="utf-8", newline="") as f:
+                f.write(text)
+        # An output linked to DVC's cache becomes a copy of its own, so the
+        # run doesn't write into the cache
+        for output in info["outputs"]:
+            full_path = get_full_path(wdir, output)
+            files = (
+                [
+                    os.path.join(d, n)
+                    for d, _, ns in os.walk(full_path)
+                    for n in ns
+                ]
+                if os.path.isdir(full_path)
+                else [full_path]
+            )
+            for file_path in files:
+                if os.path.islink(file_path) or (
+                    os.path.isfile(file_path)
+                    and not os.access(file_path, os.W_OK)
+                ):
+                    copy_path = file_path + ".calkit-draft"
+                    shutil.copyfile(file_path, copy_path)
+                    os.replace(copy_path, file_path)
+                    os.chmod(file_path, 0o644)
+        # In a process group of its own, so stopping it stops what it
+        # starts, e.g., Python under 'calkit xenv'
+        group: dict[str, Any] = {"start_new_session": True}
+        if sys.platform == "win32":
+            group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+        with _draft_runs_lock:
+            if _draft_runs[script_path][0] is not token:
+                return cancelled
+            proc = subprocess.Popen(
+                info["cmd"],
+                shell=True,
+                cwd=os.path.join(wdir, info["dir"]),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                stdin=subprocess.DEVNULL,
+                env=get_login_shell_env(),
+                **group,
+            )
+            _draft_runs[script_path] = (token, proc)
+        timed_out = False
+        try:
+            out, _ = proc.communicate(timeout=DRAFT_RUN_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            stop_draft_process(script_path)
+            out, _ = proc.communicate()
+        with _draft_runs_lock:
+            if _draft_runs[script_path][0] is not token:
+                return cancelled
+            _draft_runs[script_path] = (token, None)
+    if timed_out:
+        return {
+            "ok": False,
+            "log": f"Stopped after {DRAFT_RUN_TIMEOUT_SECONDS // 60} minutes",
+        }
+    log = ANSI_ESCAPE_RE.sub("", out or "")
+    return {"ok": proc.returncode == 0, "log": log[-MAX_DRAFT_LOG_CHARS:]}
+
+
+# For each script, by its path here, the latest draft run asked for and the
+# process running a draft, if one is, so a newer draft, or cancelling, stops
+# it, and a run that isn't the latest knows it was cancelled
+_draft_runs: dict[str, tuple[object, subprocess.Popen | None]] = {}
+_draft_runs_lock = threading.Lock()
+
+
+def stop_draft_process(script_path: str) -> None:
+    """Stop the process running a draft of a script, and what it started."""
+    import signal
+
+    with _draft_runs_lock:
+        proc = _draft_runs.get(script_path, (None, None))[1]
+    if proc is None or proc.poll() is not None:
+        return
+    if sys.platform == "win32":
+        subprocess.run(
+            ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+            capture_output=True,
+        )
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+
+
+def cancel_draft(wdir: str, stage: Any) -> bool:
+    """Stop a draft of a stage's script that's running, if one is, leaving
+    the script as written, and say whether one was.
+    """
+    info = get_draft_stage(wdir, stage)
+    script_path = get_full_path(wdir, info["script_path"])
+    with _draft_runs_lock:
+        proc = _draft_runs.get(script_path, (None, None))[1]
+        running = proc is not None and proc.poll() is None
+        _draft_runs[script_path] = (object(), proc)
+    stop_draft_process(script_path)
+    return running
+
+
+@functools.cache
+def get_draft_lock(script_path: str) -> threading.Lock:
+    """One run of a draft of a script at a time."""
+    return threading.Lock()
+
+
+def discard_draft(wdir: str, stage: Any) -> dict:
+    """Put a stage's script and outputs back as they were when its draft
+    started, and return the script's text.
+    """
+    import shutil
+
+    info = get_draft_stage(wdir, stage)
+    draft_dir = get_draft_dir(wdir, stage)
+    try:
+        with open(os.path.join(draft_dir, "draft.json")) as f:
+            kept = json.load(f)["files"]
+    except FileNotFoundError:
+        raise ValueError(f"There's no draft of stage '{stage}' to discard")
+    script_path = get_full_path(wdir, info["script_path"])
+    with get_draft_lock(script_path):
+        for path, backup in kept.items():
+            full_path = get_full_path(wdir, path)
+            if os.path.isdir(full_path) and not os.path.islink(full_path):
+                shutil.rmtree(full_path)
+            elif os.path.lexists(full_path):
+                os.remove(full_path)
+            if backup is None:
+                continue
+            backup_path = os.path.join(draft_dir, backup)
+            if os.path.isdir(backup_path):
+                shutil.copytree(backup_path, full_path)
+            else:
+                os.makedirs(os.path.dirname(full_path), exist_ok=True)
+                shutil.copyfile(backup_path, full_path)
+        shutil.rmtree(draft_dir)
+    with open(script_path, encoding="utf-8", errors="replace") as f:
+        return {"text": f.read()}
+
+
+def end_draft(wdir: str, stage: Any) -> None:
+    """Keep a draft, e.g., once the pipeline's run to save it, forgetting
+    what the script and outputs were before it.
+    """
+    import shutil
+
+    get_draft_stage(wdir, stage)
+    shutil.rmtree(get_draft_dir(wdir, stage), ignore_errors=True)
 
 
 def get_pdf_chunk(
@@ -2586,6 +3226,10 @@ def get_pipeline(wdir: str) -> dict:
     import calkit.dvc
     import calkit.pipeline
 
+    def get_parent(name: str) -> str | None:
+        # The stage compiling made one for, e.g., to detect its inputs
+        return calkit.pipeline.get_parent_stage_name(name, lock_stages)
+
     ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
     ck_stages = list((ck_info.get("pipeline") or {}).get("stages") or {})
     prev_wdir = os.getcwd()
@@ -2607,13 +3251,14 @@ def get_pipeline(wdir: str) -> dict:
         os.chdir(prev_wdir)
     stage_statuses = {}
     # One run per iteration is recorded as 'name@item', so each is counted
-    # toward its stage
+    # toward its stage, as are those of stages compiling made for it, e.g.,
+    # to detect its inputs
     locked_bases = {n.split("@")[0] for n in lock_stages}
     for name in ck_stages:
         stale = [
             s
             for key, s in status.stale_stages.items()
-            if key.split("@")[0] == name
+            if (get_parent(key) or key).split("@")[0] == name
         ]
         stage_statuses[name] = get_stage_status(
             stale, has_run=name in locked_bases
@@ -2627,13 +3272,20 @@ def get_pipeline(wdir: str) -> dict:
     lock_stage_statuses = {
         name: get_stage_status([], has_run=False)
         for name in dvc_stages
-        if not name.startswith("_") and name not in locked_bases
+        if not name.startswith("_")
+        and name not in locked_bases
+        and get_parent(name) is None
     }
     for name in live_lock_stages:
-        stale_stage = status.stale_stages.get(name)
-        lock_stage_statuses[name] = get_stage_status(
-            [stale_stage] if stale_stage is not None else [], has_run=True
-        )
+        if get_parent(name) is not None:
+            continue
+        # One detecting an iterated stage's inputs is for all its items
+        stale = [
+            s
+            for key, s in status.stale_stages.items()
+            if key == name or get_parent(key) in (name, name.split("@")[0])
+        ]
+        lock_stage_statuses[name] = get_stage_status(stale, has_run=True)
     return {
         "ck_stages": ck_stages,
         "stage_statuses": stage_statuses,

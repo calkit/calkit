@@ -51,7 +51,6 @@
 | [`check`](#command-group-check)                  | Check things.                                                                                                |
 | [`fix`](#command-group-fix)                      | Fix things.                                                                                                  |
 | [`latex\|tex`](#command-group-latex-tex)         | Work with LaTeX.                                                                                             |
-| [`detect`](#command-group-detect)                | Detect what stages use.                                                                                      |
 | [`overleaf\|ol`](#command-group-overleaf-ol)     | Interact with Overleaf.                                                                                      |
 | [`hub\|cloud`](#command-group-hub-cloud)         | Interact with a Calkit hub.                                                                                  |
 | [`scheduler\|sch`](#command-group-scheduler-sch) | Work with a job scheduler (SLURM or PBS).                                                                    |
@@ -1511,6 +1510,7 @@ Options:
 | `--description`         | str       | no       |           | Description.                                                                                                                                                                                                            |
 | `--overwrite`, `-f`     | boolean   | no       | False     | Overwrite any existing environment with this name.                                                                                                                                                                      |
 | `--no-commit`           | boolean   | no       | False     | Do not commit changes.                                                                                                                                                                                                  |
+| `--no-check-host`       | boolean   | no       | False     | Don't check the host can be reached over SSH.                                                                                                                                                                           |
 
 <a id="subcommand-new-create-pbs-env"></a>
 
@@ -1536,6 +1536,7 @@ Options:
 | `--description`         | str       | no       |           | Description.                                                                                                                                                                                                            |
 | `--overwrite`, `-f`     | boolean   | no       | False     | Overwrite any existing environment with this name.                                                                                                                                                                      |
 | `--no-commit`           | boolean   | no       | False     | Do not commit changes.                                                                                                                                                                                                  |
+| `--no-check-host`       | boolean   | no       | False     | Don't check the host can be reached over SSH.                                                                                                                                                                           |
 
 <a id="subcommand-new-create-uv-venv"></a>
 
@@ -3619,7 +3620,7 @@ Options:
 
 | Option         | Type    | Required | Default | Description                                                                                                                         |
 | -------------- | ------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `--path`, `-p` | str     | no       |         | File in the project to open too, e.g., a notebook.                                                                                  |
+| `--path`, `-p` | str     | no       |         | File in the project to open too, e.g., a notebook; a folder opens the project alone.                                                |
 | `--yes`, `-y`  | boolean | no       | False   | Clone into ~/calkit without asking if it isn't here.                                                                                |
 | `--with`, `-w` | str     | no       |         | Editor to open it with instead of the default, e.g., 'jupyterlab', or a command that takes the folder.                              |
 | `--checkout`   | str     | no       |         | Checkout to open, e.g., one of its Git worktrees, rather than finding one.                                                          |
@@ -4761,7 +4762,7 @@ Options:
 | `--arg`, `-a`      | list[str] | no       |         | Declare an explicit run argument for the container.                                                                                                               |
 | `--platform-build` | list[str] | no       |         | Platform to build the image for, as opposed to --platform, which is the one it's pulled and run as. Repeat for a multi-platform image, which requires a registry. |
 | `--registry`       | str       | no       |         | Registry prefix to push built images to and pull them from, e.g., 'ghcr.io/someone/some-project', or 'none' to disable.                                           |
-| `--lock-arch`      | list[str] | no       |         | Architecture to write an additional lock file for, alongside this machine's, e.g., 'amd64'.                                                                       |
+| `--lock-arch`      | list[str] | no       |         | Architecture to write an additional lock file for, alongside this machine's, or with --platform, the platform's, e.g., 'amd64'.                                   |
 | `--quiet`, `-q`    | boolean   | no       | False   | Be quiet.                                                                                                                                                         |
 | `--rebuild`        | boolean   | no       | False   | Build the image from scratch, pulling its base image, rather than reusing a cached or locked one.                                                                 |
 
@@ -4847,21 +4848,30 @@ Options:
 
 Check that this machine meets the project's requirements.
 
-That's the project's own, and those of every stage and environment, including the app each environment is built with, e.g., Conda, and the one a stage's kind runs, e.g., Word, so this says whether the whole project can run here. Subprojects' are checked too. On a terminal, what's missing is offered, as by 'calkit run', and with '--install' it's installed or set up without asking. Those of an environment on another machine are checked there, by 'calkit run'.
+That's the project's own, and those of every stage and environment, including the app each environment is built with, e.g., Conda, and the one a stage's kind runs, e.g., Word, so this says whether the whole project can run here. One that runs in its stage's environment, e.g., Inkscape in a Docker one, is asked for there, which checks the environment first. Subprojects' are checked too. On a terminal, what's missing is offered, as by 'calkit run', and with '--install' it's installed or set up without asking. Those of an environment on another machine are checked there, by 'calkit run'.
+
+With names, only requirements with those names are checked, e.g., 'calkit check reqs inkscape docker', to debug them. With '--env' too, each is an app looked for in that environment, by asking its version there, whether or not anything requires it, e.g., 'calkit check reqs soffice --env libreoffice'.
 
 Usage:
 
 ```text
-calkit check reqs|requirements [OPTIONS]
+calkit check reqs|requirements [OPTIONS] [NAMES...]
 ```
+
+Arguments:
+
+| Argument | Type      | Required | Default | Description                                                                          |
+| -------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------ |
+| `names`  | list[str] | no       |         | Only check requirements with these names, e.g., an app's, wherever they're declared. |
 
 Options:
 
-| Option       | Type    | Required | Default | Description                                                                                                                 |
-| ------------ | ------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `--no-cache` | boolean | no       | False   | Re-probe every setup requirement, ignoring (and clearing) the cache at .calkit/local/dep-checks.sqlite.                     |
-| `--stale`    | boolean | no       | False   | Only check what 'calkit run' needs now: the project's requirements, and those of out-of-date stages and their environments. |
-| `--install`  | boolean | no       | False   | Install or set up what's missing without asking, e.g., in CI: apps Calkit can install, fonts, and setup commands.           |
+| Option        | Type    | Required | Default | Description                                                                                                                 |
+| ------------- | ------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `--env`, `-e` | str     | no       |         | Look for the apps named in this environment (rather than checking the project's requirements).                              |
+| `--no-cache`  | boolean | no       | False   | Re-probe every setup requirement, ignoring (and clearing) the cache at .calkit/local/dep-checks.sqlite.                     |
+| `--stale`     | boolean | no       | False   | Only check what 'calkit run' needs now: the project's requirements, and those of out-of-date stages and their environments. |
+| `--install`   | boolean | no       | False   | Install or set up what's missing without asking, e.g., in CI: apps Calkit can install, fonts, and setup commands.           |
 
 <a id="subcommand-check-stage-runs"></a>
 
@@ -5394,72 +5404,6 @@ Options:
 | --------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------- |
 | `--no-comments` | boolean | no       | False   | Don't write comments to the .tex.                                                                             |
 | `--log`, `-l`   | boolean | no       | False   | Also keep the merge record in the project, under .calkit/latex/docx-merges, rather than only on this machine. |
-
-<a id="command-group-detect"></a>
-
-### `calkit detect`
-
-Detect what stages use.
-
-| Command                                             | Description                                           |
-| --------------------------------------------------- | ----------------------------------------------------- |
-| [`stage-inputs`](#subcommand-detect-stage-inputs)   | Find the files a stage reads.                         |
-| [`stage-outputs`](#subcommand-detect-stage-outputs) | Find the outputs listed for an iterated stage's item. |
-
-<a id="subcommand-detect-stage-inputs"></a>
-
-#### `calkit detect stage-inputs`
-
-Find the files a stage reads.
-
-Those it detects, and those listed for it, are written where compiling the pipeline reads them, for a stage with 'detect_inputs', or an iterated one with a 'list-file' input.
-
-With an item, those already found for it that other stages make are hashed instead, by a stage that runs after them and before the item.
-
-Usage:
-
-```text
-calkit detect stage-inputs [OPTIONS] STAGE-NAME
-```
-
-Arguments:
-
-| Argument     | Type | Required | Default | Description      |
-| ------------ | ---- | -------- | ------- | ---------------- |
-| `stage_name` | str  | yes      |         | Stage to detect. |
-
-Options:
-
-| Option   | Type | Required | Default | Description                                                              |
-| -------- | ---- | -------- | ------- | ------------------------------------------------------------------------ |
-| `--key`  | str  | no       |         | What the stage runs, by content, which reruns detection when it changes. |
-| `--item` | str  | no       |         | Iterated stage's item, to hash its found inputs that other stages make.  |
-
-<a id="subcommand-detect-stage-outputs"></a>
-
-#### `calkit detect stage-outputs`
-
-Find the outputs listed for an iterated stage's item.
-
-The stage running this records them, since the item's own can't differ from the other items', so it fails if the item didn't make one.
-
-Usage:
-
-```text
-calkit detect stage-outputs [OPTIONS] STAGE-NAME
-```
-
-Arguments:
-
-| Argument     | Type | Required | Default | Description     |
-| ------------ | ---- | -------- | ------- | --------------- |
-| `stage_name` | str  | yes      |         | Iterated stage. |
-
-Options:
-
-| Option   | Type | Required | Default | Description                 |
-| -------- | ---- | -------- | ------- | --------------------------- |
-| `--item` | str  | yes      |         | Item whose outputs to find. |
 
 <a id="command-group-overleaf-ol"></a>
 

@@ -2573,6 +2573,36 @@ def new_bun_env(
     )
 
 
+def _check_scheduler_host(env_name: str, env: dict) -> None:
+    """Check a scheduler env's host can be reached over SSH, offering to set
+    it up on a terminal, and warn with what to do if it can't.
+
+    Parameters
+    ----------
+    env_name : str
+        The environment's name.
+    env : dict
+        The environment, whose ``host`` is checked unless it's this machine.
+    """
+    import calkit.environments
+    import calkit.workspace as workspace
+    from calkit.core import is_tty
+
+    if calkit.environments.host_is_local(env.get("host")):
+        return
+    try:
+        # Only connecting is checked, so where the workspace goes doesn't
+        # matter yet
+        ws = workspace.Workspace.from_env(
+            env=env | {"wdir": env.get("wdir") or "~"}, env_name=env_name
+        )
+        workspace.ensure_ssh_host(ws, interactive=is_tty())
+    except (ValueError, subprocess.CalledProcessError) as e:
+        warn(f"Can't reach host '{env.get('host')}' yet: {e}")
+        return
+    typer.echo(f"Connected to '{ws.host}'")
+
+
 @new_app.command("slurm-env")
 def new_slurm_env(
     name: Annotated[
@@ -2629,6 +2659,13 @@ def new_slurm_env(
     no_commit: Annotated[
         bool, typer.Option("--no-commit", help="Do not commit changes.")
     ] = False,
+    no_check_host: Annotated[
+        bool,
+        typer.Option(
+            "--no-check-host",
+            help="Don't check the host can be reached over SSH.",
+        ),
+    ] = False,
 ):
     """Create a new SLURM environment."""
     host = host.strip()
@@ -2677,6 +2714,8 @@ def new_slurm_env(
             repo.git.add(str(env_lock_fpath))
         if repo.git.diff("--staged"):
             repo.git.commit(["-m", f"Add SLURM environment {name}"])
+    if not no_check_host:
+        _check_scheduler_host(name, env)
 
 
 @new_app.command("pbs-env")
@@ -2736,6 +2775,13 @@ def new_pbs_env(
     no_commit: Annotated[
         bool, typer.Option("--no-commit", help="Do not commit changes.")
     ] = False,
+    no_check_host: Annotated[
+        bool,
+        typer.Option(
+            "--no-check-host",
+            help="Don't check the host can be reached over SSH.",
+        ),
+    ] = False,
 ):
     """Create a new PBS environment."""
     from calkit.cli.check import check_environment
@@ -2784,6 +2830,8 @@ def new_pbs_env(
             repo.git.add(str(env_lock_fpath))
         if repo.git.diff("--staged"):
             repo.git.commit(["-m", f"Add PBS environment {name}"])
+    if not no_check_host:
+        _check_scheduler_host(name, env)
 
 
 @new_app.command("uv-venv")

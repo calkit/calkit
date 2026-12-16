@@ -8,6 +8,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 from unittest.mock import Mock
 
 import pytest
@@ -131,6 +132,13 @@ def test_get_reply(tmp_path, monkeypatch):
     ]:
         reply = get_reply({"type": "projects.find", "project": project})
         assert not reply["ok"] and "owner/name" in reply["error"]
+    # Its components and their connections, as 'calkit describe
+    # connections' gives them
+    reply = get_reply({"type": "project.connections", "project": "me/near"})
+    assert reply["ok"], reply
+    assert {"nodes", "edges"} <= set(reply["result"])
+    reply = get_reply({"type": "project.connections", "project": "me/gone"})
+    assert reply["error"] == "me/gone isn't on this machine"
     # Opening one runs 'calkit open project', which says what went wrong,
     # and never clones
     reply = get_reply({"type": "project.open", "project": "me/gone", "id": 3})
@@ -1291,6 +1299,26 @@ def test_get_pipeline(tmp_path):
     assert status["make-a"]["status"] == "stale"
     assert status["make-a"]["modified_command"]
     assert status["make-b"]["status"] == "up-to-date"
+    # A stage detecting its inputs is stale when detecting them is, and the
+    # stage detecting them isn't listed
+    (project / "helper.py").write_text("VALUE = 1\n")
+    (project / "use.py").write_text("import helper\n")
+    stages["use"] = {
+        "kind": "python-script",
+        "script_path": "use.py",
+        "environment": "_system",
+        "detect_inputs": True,
+        "iterate_over": [{"arg_name": "n", "values": ["x"]}],
+    }
+    with open(project / "calkit.yaml", "w") as f:
+        calkit.ryaml.dump({"pipeline": {"stages": stages}}, f)
+    subprocess.check_call(["calkit", "run"], cwd=project)
+    (project / "helper.py").write_text("VALUE = 2\n")
+    res = get_pipeline(str(project))
+    assert res["stage_statuses"]["use"]["status"] == "stale"
+    assert "helper.py" in res["stage_statuses"]["use"]["modified_inputs"]
+    assert res["lock_stage_statuses"]["use@x"]["status"] == "stale"
+    assert not any("/" in name for name in res["lock_stage_statuses"])
 
 
 def test_get_provenance(tmp_path, monkeypatch):
@@ -1837,6 +1865,246 @@ def test_choose_folder(tmp_path, monkeypatch):
         choose_folder("Select")
 
 
+def test_open_in_app(tmp_path, monkeypatch):
+    from calkit.browser_link import open_in_app
+
+    proj = tmp_path / "proj"
+    (proj / "figures").mkdir(parents=True)
+    deck = proj / "figures" / "setup.pptx"
+    deck.write_bytes(b"")
+    (proj / "figures" / "logo.svg").write_text("<svg/>")
+    (proj / "run.command").write_text("echo hi")
+    (tmp_path / "out.pptx").write_bytes(b"")
+    calls = []
+    returncode = 0
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, returncode, "", "no app")
+
+    monkeypatch.setattr("subprocess.run", run)
+    powerpoint: list[str | None] = [None]
+    monkeypatch.setattr(
+        "calkit.office.find_app_path", lambda app: powerpoint[0]
+    )
+    # Slides open in PowerPoint when it's here, else in whatever opens them
+    monkeypatch.setattr(sys, "platform", "darwin")
+    powerpoint[0] = "/Applications/Microsoft PowerPoint.app"
+    assert open_in_app(str(proj), "figures/setup.pptx") == "PowerPoint"
+    assert calls[-1] == ["open", "-a", powerpoint[0], os.path.realpath(deck)]
+    powerpoint[0] = None
+    assert open_in_app(str(proj), "figures/setup.pptx") is None
+    assert calls[-1] == ["open", os.path.realpath(deck)]
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert open_in_app(str(proj), "figures/logo.svg") is None
+    assert calls[-1] == [
+        "xdg-open",
+        os.path.realpath(proj / "figures" / "logo.svg"),
+    ]
+    # Only what an app exports from, in the project, and here
+    n_calls = len(calls)
+    for path, error in [
+        ("run.command", "Can't open run.command"),
+        ("../out.pptx", "isn't in the project"),
+        ("figures/gone.pptx", "isn't on this machine"),
+        (None, "must be a string"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            open_in_app(str(proj), path)
+    assert len(calls) == n_calls
+    # Says why when it couldn't be opened
+    returncode = 1
+    with pytest.raises(ValueError, match="no app"):
+        open_in_app(str(proj), "figures/setup.pptx")
+    # A project that isn't here can't be opened
+    monkeypatch.setattr(
+        "calkit.browser_link.get_checkout_paths", lambda owner, name: []
+    )
+    reply = get_reply(
+        {"type": "project.openInApp", "project": "me/gone", "path": "a.pptx"}
+    )
+    assert reply["error"] == "me/gone isn't on this machine"
+    monkeypatch.setattr(
+        "calkit.browser_link.get_checkout_paths",
+        lambda owner, name: [str(proj)],
+    )
+    returncode = 0
+    reply = get_reply(
+        {
+            "type": "project.openInApp",
+            "project": "me/proj",
+            "path": "figures/setup.pptx",
+        }
+    )
+    assert reply["result"] == {"app": None}
+
+
+def test_drafts(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    import calkit.browser_link
+    from calkit.browser_link import (
+        cancel_draft,
+        discard_draft,
+        end_draft,
+        get_draft_dir,
+        get_file_chunk,
+        open_draft,
+        run_draft,
+    )
+
+    home = tmp_path / "home"
+    os.makedirs(home)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("CALKIT_USER_HOME", str(home))
+    monkeypatch.setattr(
+        calkit.browser_link, "get_login_shell_env", lambda: None
+    )
+    proj = tmp_path / "proj"
+    make_project(proj, "me", "proj")
+    with open(proj / "calkit.yaml", "a") as f:
+        f.write(
+            "pipeline:\n  stages:\n"
+            "    plot:\n      kind: python-script\n"
+            "      script_path: scripts/plot.py\n"
+            "    export:\n      kind: pptx-export\n"
+            "      source_path: setup.pptx\n      output_path: setup.pdf\n"
+        )
+    python = sys.executable.replace("\\", "/")
+    with open(proj / "dvc.yaml", "w") as f:
+        f.write(
+            "stages:\n  plot:\n"
+            f"    cmd: '\"{python}\" scripts/plot.py'\n"
+            "    deps: [scripts/plot.py]\n"
+            "    outs: [figures/plot.txt, {figures/new.txt: {cache: false}}]\n"
+            "  export:\n    cmd: echo\n"
+        )
+    (proj / "scripts").mkdir()
+    (proj / "figures").mkdir()
+    script = proj / "scripts" / "plot.py"
+    original = "open('figures/plot.txt', 'w').write('one')\r\n"
+    script.write_bytes(original.encode())
+    # An output DVC links to its cache, which a run mustn't write into
+    cache = tmp_path / "cache"
+    cache.write_text("one")
+    if os.name != "nt":
+        os.symlink(cache, proj / "figures" / "plot.txt")
+    else:
+        (proj / "figures" / "plot.txt").write_text("one")
+    opened = open_draft(str(proj), "plot")
+    assert opened == {
+        "script_path": "scripts/plot.py",
+        "language": "python",
+        "outputs": ["figures/plot.txt", "figures/new.txt"],
+        "text": original.replace("\r\n", "\n"),
+        "resumed": False,
+    }
+    # A run writes the script, keeping its line endings, and runs the stage
+    draft = (
+        "open('figures/plot.txt', 'w').write('two')\n"
+        "open('figures/new.txt', 'w').write('new')\n"
+    )
+    assert run_draft(str(proj), "plot", draft) == {"ok": True, "log": ""}
+    assert script.read_bytes() == draft.replace("\n", "\r\n").encode()
+    assert (proj / "figures" / "plot.txt").read_text() == "two"
+    assert cache.read_text() == "one"
+    assert not os.path.islink(proj / "figures" / "plot.txt")
+    # A failing one says why
+    ran = run_draft(str(proj), "plot", "raise ValueError('nope')\n")
+    assert not ran["ok"] and "ValueError: nope" in ran["log"]
+    # A newer draft stops one still running, as cancelling does, and
+    # nothing's running to cancel after
+    slow = "import time\ntime.sleep(60)\n"
+    started = time.time()
+    with ThreadPoolExecutor() as pool:
+        first = pool.submit(run_draft, str(proj), "plot", slow)
+        while not script.read_bytes().startswith(b"import time"):
+            time.sleep(0.05)
+        time.sleep(0.5)
+        second = pool.submit(run_draft, str(proj), "plot", slow)
+        time.sleep(0.5)
+        assert cancel_draft(str(proj), "plot")
+        assert (
+            first.result()
+            == second.result()
+            == {
+                "ok": False,
+                "cancelled": True,
+                "log": "",
+            }
+        )
+    assert time.time() - started < 30
+    assert not cancel_draft(str(proj), "plot")
+    ran = run_draft(str(proj), "plot", "raise ValueError('nope')\n")
+    assert not ran["ok"] and "ValueError: nope" in ran["log"]
+    # Opened again, it's the draft, still to save or discard
+    assert open_draft(str(proj), "plot")["resumed"]
+    assert (
+        open_draft(str(proj), "plot")["text"] == "raise ValueError('nope')\n"
+    )
+    # Discarding puts everything back, removing what wasn't there
+    assert discard_draft(str(proj), "plot") == {
+        "text": original.replace("\r\n", "\n")
+    }
+    assert script.read_bytes() == original.encode()
+    assert (proj / "figures" / "plot.txt").read_text() == "one"
+    assert not (proj / "figures" / "new.txt").exists()
+    assert not os.path.exists(get_draft_dir(str(proj), "plot"))
+    with pytest.raises(ValueError, match="no draft"):
+        discard_draft(str(proj), "plot")
+    # Saved, it's kept, and there's nothing to go back to
+    run_draft(str(proj), "plot", draft)
+    end_draft(str(proj), "plot")
+    assert (proj / "figures" / "new.txt").read_text() == "new"
+    assert not os.path.exists(get_draft_dir(str(proj), "plot"))
+    # Only a stage running a script
+    for stage, error in [
+        ("export", "doesn't run a script"),
+        ("gone", "no stage named"),
+        (None, "must be a string"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            open_draft(str(proj), stage)
+    # Figures are read a part at a time, only those that can be shown
+    (proj / "figures" / "fig.png").write_bytes(b"png")
+    chunk = get_file_chunk(str(proj), "figures/fig.png", 1)
+    assert (chunk["size"], chunk["offset"], chunk["data"]) == (3, 1, "bmc=")
+    for path, error in [
+        ("scripts/plot.py", "Can't show"),
+        ("../cache.png", "isn't in the project"),
+        ("figures/gone.png", "isn't on this machine"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            get_file_chunk(str(proj), path, 0)
+    # Through the host, for a project here
+    monkeypatch.setattr(
+        calkit.browser_link,
+        "get_checkout_paths",
+        lambda owner, name: [str(proj)] if name == "proj" else [],
+    )
+    reply = get_reply(
+        {"type": "draft.open", "project": "me/proj", "stage": "plot"}
+    )
+    assert reply["result"]["script_path"] == "scripts/plot.py"
+    reply = get_reply(
+        {"type": "draft.end", "project": "me/proj", "stage": "plot"}
+    )
+    assert reply["result"] == {}
+    reply = get_reply(
+        {"type": "draft.run", "project": "me/gone", "stage": "x"}
+    )
+    assert reply["error"] == "me/gone isn't on this machine"
+    reply = get_reply(
+        {
+            "type": "project.fileChunk",
+            "project": "me/proj",
+            "path": "figures/fig.png",
+        }
+    )
+    assert reply["result"]["data"] == "cG5n"
+
+
 def test_get_printed_numbers(tmp_path):
     from calkit.browser_link import get_printed_numbers
 
@@ -1932,3 +2200,88 @@ def test_get_policy_blocks(tmp_path, monkeypatch):
     assert get_policy_blocks() == {
         "edge": "only hosts installed for all users allowed"
     }
+
+
+@pytest.mark.skipif(os.name == "nt", reason="No terminals on Windows yet")
+def test_shells(tmp_path, monkeypatch):
+    import base64
+
+    from calkit.browser_link import get_reply
+
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    monkeypatch.setattr(
+        calkit.browser_link, "get_login_shell_env", lambda: None
+    )
+    monkeypatch.setattr(
+        calkit.browser_link,
+        "get_checkout_paths",
+        lambda owner, name: [str(tmp_path)],
+    )
+    n_asked = 0
+
+    def ask(kind: str, **fields) -> dict:
+        # Through the messages the browser sends, each numbered by its id,
+        # as the extension numbers them
+        nonlocal n_asked
+        n_asked += 1
+        reply = get_reply({"type": kind, "id": n_asked, **fields})
+        assert reply["id"] == n_asked
+        if not reply["ok"]:
+            raise ValueError(reply["error"])
+        return reply["result"]
+
+    # Started in the project, with a command typed in but not run
+    shell = ask(
+        "shell.open",
+        project="me/proj",
+        cols=80,
+        rows=24,
+        command="echo typed",
+    )["id"]
+    output = ""
+
+    def read_until(text: str) -> None:
+        nonlocal output
+        for _ in range(50):
+            read = ask("shell.read", shell=shell)
+            output += base64.b64decode(read["data"]).decode(errors="replace")
+            if text in output or read["exited"]:
+                return
+
+    ask("shell.write", shell=shell, data="-$((40 + 2))\n")
+    read_until("typed-42")
+    assert "typed-42" in output
+    ask("shell.write", shell=shell, data="pwd; stty size\n")
+    # The size, printed after the folder, since its name is in the prompt
+    read_until("24 80")
+    assert str(tmp_path.resolve()) in output or str(tmp_path) in output
+
+    # What's in front is told apart, e.g., an agent from the shell, once
+    # the shell has the terminal back from the last command
+    def read_program(name: str) -> str | None:
+        for _ in range(10):
+            program = ask("shell.read", shell=shell)["program"]
+            if program == name:
+                break
+        return program
+
+    assert read_program("sh") == "sh"
+    ask("shell.write", shell=shell, data="sleep 3\n")
+    assert read_program("sleep") == "sleep"
+    ask("shell.write", shell=shell, data="\x03")
+    assert read_program("sh") == "sh"
+    ask("shell.resize", shell=shell, cols=100, rows=30)
+    output = ""
+    ask("shell.write", shell=shell, data="stty size\n")
+    read_until("30 100")
+    assert "30 100" in output
+    with pytest.raises(ValueError):
+        ask("shell.resize", shell=shell, cols=0, rows=30)
+    # Exiting ends it, and it's gone after
+    ask("shell.write", shell=shell, data="exit\n")
+    for _ in range(50):
+        if ask("shell.read", shell=shell).get("exited"):
+            break
+    with pytest.raises(ValueError, match="closed"):
+        ask("shell.read", shell=shell)
+    ask("shell.close", shell=shell)

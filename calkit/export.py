@@ -72,6 +72,9 @@ class Exporter:
                 )
             except (OSError, subprocess.TimeoutExpired):
                 return None
+            # One that fails may still print something with a number in it
+            if result.returncode != 0:
+                return None
             return extract_version(result.stdout or "")
         exe = self.find_executable()
         if exe is None:

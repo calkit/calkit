@@ -190,6 +190,57 @@ def test_get_lock_archs():
         {"build_platforms": ["linux/amd64", "linux/arm/v7"]}
     )
     assert archs == ["amd64", "arm64", "arm-v7"]
+    # A pinned platform runs the same image everywhere, so it's all that's
+    # locked, whatever else the image is built for
+    pinned = {
+        "platform": "linux/arm64/v8",
+        "build_platforms": ["linux/amd64", "linux/arm64"],
+    }
+    assert get_lock_archs(pinned) == ["arm64"]
+    assert get_lock_archs({"platform": "linux/arm/v7"}) == ["arm-v7"]
+    # One that isn't Linux pins nothing a lock is kept for
+    assert get_lock_archs({"platform": "windows/amd64"}) == ["amd64", "arm64"]
+
+
+def test_get_docker_platform_arch() -> None:
+    from calkit.environments import get_docker_platform_arch
+
+    assert get_docker_platform_arch(None) is None
+    assert get_docker_platform_arch("linux/amd64") == "amd64"
+    assert get_docker_platform_arch("linux/x86_64") == "amd64"
+    assert get_docker_platform_arch("linux/arm64") == "arm64"
+    assert get_docker_platform_arch("linux/arm64/v8") == "arm64"
+    assert get_docker_platform_arch("linux/aarch64") == "arm64"
+    assert get_docker_platform_arch("linux/arm/v7") == "arm-v7"
+    assert get_docker_platform_arch("windows/amd64") is None
+
+
+def test_image_matches_arch() -> None:
+    from calkit.environments.docker import image_matches_arch
+
+    assert image_matches_arch({"Architecture": "amd64"}, "amd64")
+    assert not image_matches_arch({"Architecture": "arm64"}, "amd64")
+    assert image_matches_arch({"Architecture": "aarch64"}, "arm64")
+    # The variant isn't inspected, so it can't count against an image
+    assert image_matches_arch({"Architecture": "arm"}, "arm-v7")
+    assert image_matches_arch({"Architecture": None}, "amd64")
+
+
+def test_is_lock_file(tmp_dir: str) -> None:
+    import json
+
+    from calkit.environments.docker import is_lock_file
+
+    with open("arm64-v8.json", "w") as f:
+        json.dump({"Architecture": "arm64", "RootFS": {"Layers": []}}, f)
+    with open("info.json", "w") as f:
+        json.dump({"kind": "slurm"}, f)
+    with open("bad.json", "w") as f:
+        f.write("{")
+    assert is_lock_file("arm64-v8.json")
+    assert not is_lock_file("info.json")
+    assert not is_lock_file("bad.json")
+    assert not is_lock_file("missing.json")
 
 
 def test_lock_digest_refs_stay_with_their_repo() -> None:

@@ -202,8 +202,12 @@ so the next `calkit run` finds it, and runs the stage only once.
 
 Anything detection misses, e.g., a file whose name is built at run time,
 can still be listed under `inputs`.
-Outside MATLAB, only the script itself is read,
-so what a module it imports goes on to import or open isn't found.
+
+<!-- TODO: needs human review -->
+
+Outside MATLAB, the project's modules a script imports are read too,
+and those they import in turn, along with the files they open,
+as are the scripts an R, Julia, or shell script sources or includes.
 
 <!-- TODO: needs human review -->
 
@@ -848,7 +852,6 @@ Common stage parameters:
 | `wdir`              | str \| None                                                                                                                                                                                                   | no       | null      | Working directory in which to run, relative to the project root. Note that all other paths in the stage are relative to this.                                                                                                                                                                                                                               |
 | `inputs`            | list[str \| EnvVarInput \| ScheduleInput \| ListFile \| PathInput \| InputsFromStageOutputs]                                                                                                                  | no       |           | Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them. |
 | `outputs`           | list[str \| PathOutput \| ListFile]                                                                                                                                                                           | no       |           | Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.                                                                                                                                                                                                               |
-| `detect_inputs`     | bool \| str \| list[str]                                                                                                                                                                                      | no       | False     | Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.                                                                |
 | `always_run`        | bool                                                                                                                                                                                                          | no       | False     | Run this stage every time the pipeline is run, even if nothing has changed.                                                                                                                                                                                                                                                                                 |
 | `iterate_over`      | list[StageIteration] \| None                                                                                                                                                                                  | no       | null      | Arguments over which to run this stage multiple times.                                                                                                                                                                                                                                                                                                      |
 | `description`       | str \| None                                                                                                                                                                                                   | no       | null      | A description of what this stage does.                                                                                                                                                                                                                                                                                                                      |
@@ -886,10 +889,11 @@ A figure GIMP exports, flattened, from an XCF file, e.g., a PNG.
 GIMP runs from the system, unless the stage is in an environment with
 it, e.g., a Docker one, which it then runs in.
 
-| Kind-specific parameter | Type | Required | Default    | Description                                         |
-| ----------------------- | ---- | -------- | ---------- | --------------------------------------------------- |
-| `environment`           | str  | no       | '\_system' | Name of the environment in which to run this stage. |
-| `source_path`           | str  | yes      |            | The XCF file to export from.                        |
+| Kind-specific parameter | Type                    | Required | Default    | Description                                                                      |
+| ----------------------- | ----------------------- | -------- | ---------- | -------------------------------------------------------------------------------- |
+| `environment`           | str                     | no       | '\_system' | Name of the environment in which to run this stage.                              |
+| `outputs`               | list[str \| PathOutput] | yes      |            | The file to export, whose extension says what format, e.g., 'figures/setup.png'. |
+| `source_path`           | str                     | yes      |            | The XCF file to export from.                                                     |
 
 ### `google-docs-export`
 
@@ -901,7 +905,7 @@ Word, or Markdown file.
 | Kind-specific parameter | Type                    | Required | Default    | Description                                         |
 | ----------------------- | ----------------------- | -------- | ---------- | --------------------------------------------------- |
 | `environment`           | str                     | no       | '\_system' | Name of the environment in which to run this stage. |
-| `outputs`               | list[str \| PathOutput] | no       |            | Files to export it to, by extension, e.g., a PDF.   |
+| `outputs`               | list[str \| PathOutput] | yes      |            | Files to export it to, by extension, e.g., a PDF.   |
 | `url`                   | str                     | yes      |            | URL of the document.                                |
 
 ### `google-drawings-export`
@@ -914,7 +918,7 @@ PNG, SVG, or PDF.
 | Kind-specific parameter | Type                    | Required | Default    | Description                                         |
 | ----------------------- | ----------------------- | -------- | ---------- | --------------------------------------------------- |
 | `environment`           | str                     | no       | '\_system' | Name of the environment in which to run this stage. |
-| `outputs`               | list[str \| PathOutput] | no       |            | Files to export it to, by extension, e.g., a PDF.   |
+| `outputs`               | list[str \| PathOutput] | yes      |            | Files to export it to, by extension, e.g., a PDF.   |
 | `url`                   | str                     | yes      |            | URL of the drawing.                                 |
 
 ### `google-sheets-export`
@@ -927,7 +931,7 @@ Excel file, or its first sheet as a CSV.
 | Kind-specific parameter | Type                    | Required | Default    | Description                                         |
 | ----------------------- | ----------------------- | -------- | ---------- | --------------------------------------------------- |
 | `environment`           | str                     | no       | '\_system' | Name of the environment in which to run this stage. |
-| `outputs`               | list[str \| PathOutput] | no       |            | Files to export it to, by extension, e.g., a PDF.   |
+| `outputs`               | list[str \| PathOutput] | yes      |            | Files to export it to, by extension, e.g., a PDF.   |
 | `url`                   | str                     | yes      |            | URL of the spreadsheet.                             |
 
 ### `google-slides-export`
@@ -954,7 +958,7 @@ that CSV's cells.
 | Kind-specific parameter | Type                           | Required | Default    | Description                                                                                                                               |
 | ----------------------- | ------------------------------ | -------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | `environment`           | str                            | no       | '\_system' | Name of the environment in which to run this stage.                                                                                       |
-| `outputs`               | list[str \| GoogleSlideOutput] | no       |            | Files to export it to, by extension, e.g., a PDF, or a figure made from one slide, e.g., {path: figures/setup.pdf, slide: g2c3a1b9_0_12}. |
+| `outputs`               | list[str \| GoogleSlideOutput] | yes      |            | Files to export it to, by extension, e.g., a PDF, or a figure made from one slide, e.g., {path: figures/setup.pdf, slide: g2c3a1b9_0_12}. |
 | `url`                   | str                            | yes      |            | URL of the presentation.                                                                                                                  |
 
 ### `inkscape-export`
@@ -966,11 +970,12 @@ A figure Inkscape exports from an SVG, e.g., a PNG or PDF.
 Inkscape runs from the system, unless the stage is in an environment
 with it, e.g., a Docker one, which it then runs in.
 
-| Kind-specific parameter | Type        | Required | Default    | Description                                         |
-| ----------------------- | ----------- | -------- | ---------- | --------------------------------------------------- |
-| `environment`           | str         | no       | '\_system' | Name of the environment in which to run this stage. |
-| `source_path`           | str         | yes      |            | The SVG to export from.                             |
-| `dpi`                   | int \| None | no       | null       | Resolution of an exported PNG.                      |
+| Kind-specific parameter | Type                    | Required | Default    | Description                                                                      |
+| ----------------------- | ----------------------- | -------- | ---------- | -------------------------------------------------------------------------------- |
+| `environment`           | str                     | no       | '\_system' | Name of the environment in which to run this stage.                              |
+| `outputs`               | list[str \| PathOutput] | yes      |            | The file to export, whose extension says what format, e.g., 'figures/setup.png'. |
+| `source_path`           | str                     | yes      |            | The SVG to export from.                                                          |
+| `dpi`                   | int \| None             | no       | null       | Resolution of an exported PNG.                                                   |
 
 ### `json-to-latex`
 
@@ -996,10 +1001,11 @@ Model class: `JuliaCommandStage`
 
 Model class: `JuliaScriptStage`
 
-| Kind-specific parameter | Type      | Required | Default | Description                                             |
-| ----------------------- | --------- | -------- | ------- | ------------------------------------------------------- |
-| `script_path`           | str       | yes      |         | Path to the Julia script to run.                        |
-| `args`                  | list[str] | no       |         | Arguments passed to the script, each item one argument. |
+| Kind-specific parameter | Type                     | Required | Default | Description                                                                                                                                                                                                                                         |
+| ----------------------- | ------------------------ | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `script_path`           | str                      | yes      |         | Path to the Julia script to run.                                                                                                                                                                                                                    |
+| `detect_inputs`         | bool \| str \| list[str] | no       | False   | Detect the files the script reads, e.g., files it includes, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files instead. Detection reruns when the script or what it last detected changes. |
+| `args`                  | list[str]                | no       |         | Arguments passed to the script, each item one argument.                                                                                                                                                                                             |
 
 ### `jupyter-notebook`
 
@@ -1011,15 +1017,16 @@ Notebooks need to be cleaned of outputs so they can be used as DVC
 dependencies. The `status` and `run` commands handle this
 automatically.
 
-| Kind-specific parameter  | Type                                         | Required | Default | Description                                                                                                                                                 |
-| ------------------------ | -------------------------------------------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `notebook_path`          | str                                          | yes      |         | Path to the notebook to execute.                                                                                                                            |
-| `cleaned_ipynb_storage`  | Literal['git', 'dvc'] \| None                | no       | null    | Where to store the output-stripped notebook.                                                                                                                |
-| `executed_ipynb_storage` | Literal['git', 'dvc'] \| None                | no       | 'dvc'   | Where to store the executed notebook.                                                                                                                       |
-| `html_storage`           | Literal['git', 'dvc'] \| None                | no       | 'dvc'   | Where to store the executed notebook as HTML.                                                                                                               |
-| `parameters`             | dict[str, Any]                               | no       |         | Parameters injected into the notebook. A value like '{name}' is filled in from the project-level parameters.                                                |
-| `language`               | Literal['python', 'matlab', 'julia'] \| None | no       | null    | The notebook's language. Detected automatically if unset.                                                                                                   |
-| `cell_outputs`           | list[NotebookCellOutput]                     | no       |         | Values, figures, and tables the notebook's cells make, saved by Calkit when the notebook runs, so it doesn't have to write them. Only for Python notebooks. |
+| Kind-specific parameter  | Type                                         | Required | Default | Description                                                                                                                                                                                                                                                    |
+| ------------------------ | -------------------------------------------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `notebook_path`          | str                                          | yes      |         | Path to the notebook to execute.                                                                                                                                                                                                                               |
+| `detect_inputs`          | bool \| str \| list[str]                     | no       | False   | Detect the files the notebook reads, e.g., local modules it imports, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files instead. Detection reruns when the notebook or what it last detected changes. |
+| `cleaned_ipynb_storage`  | Literal['git', 'dvc'] \| None                | no       | null    | Where to store the output-stripped notebook.                                                                                                                                                                                                                   |
+| `executed_ipynb_storage` | Literal['git', 'dvc'] \| None                | no       | 'dvc'   | Where to store the executed notebook.                                                                                                                                                                                                                          |
+| `html_storage`           | Literal['git', 'dvc'] \| None                | no       | 'dvc'   | Where to store the executed notebook as HTML.                                                                                                                                                                                                                  |
+| `parameters`             | dict[str, Any]                               | no       |         | Parameters injected into the notebook. A value like '{name}' is filled in from the project-level parameters.                                                                                                                                                   |
+| `language`               | Literal['python', 'matlab', 'julia'] \| None | no       | null    | The notebook's language. Detected automatically if unset.                                                                                                                                                                                                      |
+| `cell_outputs`           | list[NotebookCellOutput]                     | no       |         | Values, figures, and tables the notebook's cells make, saved by Calkit when the notebook runs, so it doesn't have to write them. Only for Python notebooks.                                                                                                    |
 
 ### `latex`
 
@@ -1139,6 +1146,7 @@ Model class: `MatlabCommandStage`
 
 | Kind-specific parameter | Type                                  | Required | Default | Description                                                                                                                                                                                                                                          |
 | ----------------------- | ------------------------------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `detect_inputs`         | bool \| str \| list[str]              | no       | False   | Detect the files the code reads, e.g., functions it calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files instead. Detection reruns when the code or what it last detected changes.     |
 | `matlab_path`           | str \| list[str] \| None              | no       | null    | Folders to put on the MATLAB path, relative to the stage's wdir, each with its subfolders, the first listed winning, in addition to its environment's, as 'env_add_path' says.                                                                       |
 | `env_add_path`          | Literal['ignore', 'replace', 'merge'] | no       | 'merge' | How to combine 'matlab_path' with the environment's 'add_path'. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's. |
 | `command`               | str                                   | yes      |         | MATLAB command to run.                                                                                                                                                                                                                               |
@@ -1149,6 +1157,7 @@ Model class: `MatlabScriptStage`
 
 | Kind-specific parameter | Type                                  | Required | Default | Description                                                                                                                                                                                                                                          |
 | ----------------------- | ------------------------------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `detect_inputs`         | bool \| str \| list[str]              | no       | False   | Detect the files the code reads, e.g., functions it calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files instead. Detection reruns when the code or what it last detected changes.     |
 | `matlab_path`           | str \| list[str] \| None              | no       | null    | Folders to put on the MATLAB path, relative to the stage's wdir, each with its subfolders, the first listed winning, in addition to its environment's, as 'env_add_path' says.                                                                       |
 | `env_add_path`          | Literal['ignore', 'replace', 'merge'] | no       | 'merge' | How to combine 'matlab_path' with the environment's 'add_path'. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's. |
 | `script_path`           | str                                   | yes      |         | Path to the MATLAB script to run.                                                                                                                                                                                                                    |
@@ -1164,10 +1173,11 @@ The CLI comes from its environment, an npm or Bun one with
 `@mermaid-js/mermaid-cli` in its package.json, so its version is
 locked with the project.
 
-| Kind-specific parameter | Type        | Required | Default | Description                                           |
-| ----------------------- | ----------- | -------- | ------- | ----------------------------------------------------- |
-| `source_path`           | str         | yes      |         | The Mermaid file to draw, e.g., 'figures/setup.mmd'.  |
-| `config_path`           | str \| None | no       | null    | Mermaid configuration JSON file, e.g., for its theme. |
+| Kind-specific parameter | Type                    | Required | Default | Description                                                                      |
+| ----------------------- | ----------------------- | -------- | ------- | -------------------------------------------------------------------------------- |
+| `outputs`               | list[str \| PathOutput] | yes      |         | The file to export, whose extension says what format, e.g., 'figures/setup.png'. |
+| `source_path`           | str                     | yes      |         | The Mermaid file to draw, e.g., 'figures/setup.mmd'.                             |
+| `config_path`           | str \| None             | no       | null    | Mermaid configuration JSON file, e.g., for its theme.                            |
 
 ### `myst`
 
@@ -1212,7 +1222,7 @@ from machine to machine.
 | Kind-specific parameter | Type                     | Required | Default    | Description                                                                                                                    |
 | ----------------------- | ------------------------ | -------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `environment`           | str                      | no       | '\_system' | Name of the environment in which to run this stage.                                                                            |
-| `outputs`               | list[str \| SlideOutput] | no       |            | Files to export, each with the slide it shows, e.g., {path: figures/setup.png, slide: 3}. A PDF without one shows every slide. |
+| `outputs`               | list[str \| SlideOutput] | yes      |            | Files to export, each with the slide it shows, e.g., {path: figures/setup.png, slide: 3}. A PDF without one shows every slide. |
 | `source_path`           | str                      | yes      |            | The PowerPoint file to export from.                                                                                            |
 | `dpi`                   | int \| None              | no       | null       | Resolution of an exported PNG.                                                                                                 |
 | `trim`                  | bool \| None             | no       | null       | Crop each slide to what's drawn on it, which it does unless a PDF shows several.                                               |
@@ -1247,11 +1257,12 @@ writes something else too, e.g., a file the instrument saves.
 
 Model class: `PythonScriptStage`
 
-| Kind-specific parameter | Type      | Required | Default    | Description                                                                                                                                                                               |
-| ----------------------- | --------- | -------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `environment`           | str       | no       | '\_inline' | Name of the environment in which to run this stage. Omit it to run the script with uv in the environment its '# /// script' block declares (PEP 723), locked in a '.lock' file beside it. |
-| `script_path`           | str       | yes      |            | Path to the Python script to run.                                                                                                                                                         |
-| `args`                  | list[str] | no       |            | Arguments passed to the script, each item one argument.                                                                                                                                   |
+| Kind-specific parameter | Type                     | Required | Default    | Description                                                                                                                                                                                                                                                |
+| ----------------------- | ------------------------ | -------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `environment`           | str                      | no       | '\_inline' | Name of the environment in which to run this stage. Omit it to run the script with uv in the environment its '# /// script' block declares (PEP 723), locked in a '.lock' file beside it.                                                                  |
+| `script_path`           | str                      | yes      |            | Path to the Python script to run.                                                                                                                                                                                                                          |
+| `detect_inputs`         | bool \| str \| list[str] | no       | False      | Detect the files the script reads, e.g., local modules it imports, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files instead. Detection reruns when the script or what it last detected changes. |
+| `args`                  | list[str]                | no       |            | Arguments passed to the script, each item one argument.                                                                                                                                                                                                    |
 
 ### `quarto`
 
@@ -1306,10 +1317,11 @@ reruns when an answer or a value it reads changes.
 
 Model class: `RScriptStage`
 
-| Kind-specific parameter | Type      | Required | Default | Description                                             |
-| ----------------------- | --------- | -------- | ------- | ------------------------------------------------------- |
-| `script_path`           | str       | yes      |         | Path to the R script to run.                            |
-| `args`                  | list[str] | no       |         | Arguments passed to the script, each item one argument. |
+| Kind-specific parameter | Type                     | Required | Default | Description                                                                                                                                                                                                                                        |
+| ----------------------- | ------------------------ | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `script_path`           | str                      | yes      |         | Path to the R script to run.                                                                                                                                                                                                                       |
+| `detect_inputs`         | bool \| str \| list[str] | no       | False   | Detect the files the script reads, e.g., files it sources, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files instead. Detection reruns when the script or what it last detected changes. |
+| `args`                  | list[str]                | no       |         | Arguments passed to the script, each item one argument.                                                                                                                                                                                            |
 
 ### `references-check`
 
@@ -1352,20 +1364,22 @@ Model class: `SBatchStage`
 
 Model class: `ShellCommandStage`
 
-| Kind-specific parameter | Type                         | Required | Default | Description                        |
-| ----------------------- | ---------------------------- | -------- | ------- | ---------------------------------- |
-| `command`               | str                          | yes      |         | Shell command to run.              |
-| `shell`                 | Literal['sh', 'bash', 'zsh'] | no       | 'bash'  | Shell in which to run the command. |
+| Kind-specific parameter | Type                         | Required | Default | Description                                                                                                                                                                                                                                         |
+| ----------------------- | ---------------------------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `command`               | str                          | yes      |         | Shell command to run.                                                                                                                                                                                                                               |
+| `detect_inputs`         | bool \| str \| list[str]     | no       | False   | Detect the files the command reads, e.g., scripts it runs, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files instead. Detection reruns when the command or what it last detected changes. |
+| `shell`                 | Literal['sh', 'bash', 'zsh'] | no       | 'bash'  | Shell in which to run the command.                                                                                                                                                                                                                  |
 
 ### `shell-script`
 
 Model class: `ShellScriptStage`
 
-| Kind-specific parameter | Type                         | Required | Default | Description                                             |
-| ----------------------- | ---------------------------- | -------- | ------- | ------------------------------------------------------- |
-| `script_path`           | str                          | yes      |         | Path to the shell script to run.                        |
-| `args`                  | list[str]                    | no       |         | Arguments passed to the script, each item one argument. |
-| `shell`                 | Literal['sh', 'bash', 'zsh'] | no       | 'bash'  | Shell in which to run the script.                       |
+| Kind-specific parameter | Type                         | Required | Default | Description                                                                                                                                                                                                                                          |
+| ----------------------- | ---------------------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `script_path`           | str                          | yes      |         | Path to the shell script to run.                                                                                                                                                                                                                     |
+| `detect_inputs`         | bool \| str \| list[str]     | no       | False   | Detect the files the script reads, e.g., scripts it sources, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files instead. Detection reruns when the script or what it last detected changes. |
+| `args`                  | list[str]                    | no       |         | Arguments passed to the script, each item one argument.                                                                                                                                                                                              |
+| `shell`                 | Literal['sh', 'bash', 'zsh'] | no       | 'bash'  | Shell in which to run the script.                                                                                                                                                                                                                    |
 
 ### `word-to-pdf`
 

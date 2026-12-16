@@ -1,9 +1,14 @@
 """Pipeline-related functionality."""
 
+import contextlib
 import itertools
 import os
 import posixpath
 import re
+import shutil
+import sys
+import tempfile
+import time
 import warnings
 from collections.abc import Callable, Collection, Iterable, Mapping
 from pathlib import Path
@@ -1399,6 +1404,133 @@ def get_implied_font_requirements(stage: dict, declared: list) -> list:
     return [{"kind": "font", "name": family}]
 
 
+def _get_stage_env_names(stage: dict) -> list[str]:
+    """The names of the environments a stage runs in, outer first."""
+    import calkit.environments as envs_mod
+    import calkit.environments.inline
+
+    # A script's own environment is named by its path
+    script_path = calkit.environments.inline.get_stage_script_path(stage)
+    if script_path is not None:
+        return [script_path]
+    return str(stage.get("environment") or "_system").split(
+        envs_mod.COMPOSITE_ENV_SEP
+    )
+
+
+def _resolve_stage_envs(
+    stage: dict,
+    env_names: list[str],
+    envs: dict,
+    picks: dict[str, str | None],
+) -> tuple[
+    list[tuple[str, dict]],
+    list[tuple[str, dict, str, dict]],
+    str | None,
+    bool,
+]:
+    """The environments a stage runs in, with what their switches pick.
+
+    Returns them, the machine locks of their switches, as the switch, its
+    lock environment, and what it picks, why they can't be resolved, if
+    they can't, and whether that's an error. ``picks`` keeps what each
+    switch picks, so it's resolved once.
+    """
+    import calkit.environments as envs_mod
+
+    resolved: list[tuple[str, dict]] = []
+    reason = None
+    is_error = False
+    switch_locks: list[tuple[str, dict, str, dict]] = []
+    for env_name in dict.fromkeys(env_names):
+        env = envs.get(env_name)
+        if env is None:
+            continue
+        resolved.append((env_name, env))
+        if env.get("kind") != envs_mod.SWITCH_KIND:
+            continue
+        try:
+            if env_name not in picks:
+                picks[env_name] = envs_mod.resolve_switch(env_name, envs)
+            picked = picks[env_name]
+        except ValueError as e:
+            reason, is_error = str(e), True
+            break
+        if picked is None:
+            reason = envs_mod.describe_switch_no_match(env_name, env)
+            break
+        resolved.append((picked, (envs_mod.get_env(picked, envs) or {})))
+        if env.get("lock"):
+            switch_locks.append(
+                (
+                    env_name,
+                    envs_mod.switch_machine_lock_env(env),
+                    picked,
+                    (envs_mod.get_env(picked, envs) or {}),
+                )
+            )
+    # A kind that runs an app here does so whatever machine it names
+    if stage.get("kind") in envs_mod.STAGE_KIND_APPS:
+        resolved = [
+            (n, env) for n, env in resolved if not envs_mod.runs_elsewhere(env)
+        ]
+    return resolved, switch_locks, reason, is_error
+
+
+def _get_stage_machine(
+    resolved: list[tuple[str, dict]],
+) -> tuple[str | None, dict, str | None]:
+    """The other machine a stage runs on, which a remote outer environment
+    names, if any, as its environment name and definition, and why it
+    can't be reached, if it can't."""
+    import calkit.environments as envs_mod
+
+    machine_name = None
+    machine: dict = {}
+    for env_name, env in resolved:
+        if not envs_mod.runs_elsewhere(env):
+            continue
+        if env.get("kind") == "system" and not env.get("host"):
+            # Named by its ID alone, so there's no reaching it
+            return (
+                machine_name,
+                machine,
+                (
+                    f"environment '{env_name}' is the machine with ID "
+                    f"{env.get('machine_id')!r}, which isn't this one, "
+                    "and has no 'host' to reach it from here"
+                ),
+            )
+        machine_name, machine = env_name, env
+    return machine_name, machine, None
+
+
+def get_stage_machines(ck_info: dict) -> dict[str, tuple[str, dict]]:
+    """The other machine each stage runs on, where that's another one, as
+    its environment name and definition, keyed by stage, or by item of an
+    iterated one, as DVC names them. Frozen stages are left out."""
+    envs = ck_info.get("environments", {})
+    stages = ck_info.get("pipeline", {}).get("stages", {})
+    picks: dict[str, str | None] = {}
+    machines: dict[str, tuple[str, dict]] = {}
+    for stage_name, stage in stages.items():
+        if not isinstance(stage, dict):
+            continue
+        items = get_stage_items(
+            stage_name, stage, params=ck_info.get("parameters")
+        )
+        for name, item in items.items():
+            if item.get("frozen"):
+                continue
+            resolved, _, _, _ = _resolve_stage_envs(
+                item, _get_stage_env_names(item), envs, picks
+            )
+            machine_name, machine, _ = _get_stage_machine(resolved)
+            if machine_name is not None:
+                machines[name] = (machine_name, machine)
+    return machines
+
+
 def get_gated_stages(
     ck_info: dict,
     stage_names: list[str] | set[str] | None = None,
@@ -1410,6 +1542,8 @@ def get_gated_stages(
     blocked_by: dict[str, set[str]] | None = None,
     failed_environments: dict[str, str] | None = None,
     checked: dict[str, str | None] | None = None,
+    machines_by_stage: dict[str, tuple[str, dict]] | None = None,
+    unreachable: set[str] | None = None,
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Stages that can't run on this machine, with the reason for each.
 
@@ -1444,14 +1578,16 @@ def get_gated_stages(
     ``checked`` keeps what each requirement checked here came to, as for
     :func:`calkit.check_requirements`, so another call with it, e.g., to
     retry reaching machines, doesn't check or print them again.
+
+    Each stage that runs on another machine is added to
+    ``machines_by_stage`` with that machine's environment name and
+    definition, whether or not it's skipped, and each skipped because that
+    machine can't be reached is added to ``unreachable``.
     """
-    import contextlib
     import json
     import subprocess
-    import sys
 
     import calkit.environments as envs_mod
-    import calkit.environments.inline
 
     if interactive is None:
         from calkit.core import is_tty
@@ -1507,6 +1643,10 @@ def get_gated_stages(
         ws = workspace.Workspace.from_env(
             env=machine, env_name=machine_name, ck_info=ck_info
         )
+        # A cluster's login node may ask for a second factor, which a shared
+        # connection gets past rather than a key
+        if machine.get("kind") in ("slurm", "pbs"):
+            return workspace.ensure_ssh_host(ws, interactive=interactive)
         return workspace.ensure_reachable(ws, interactive=interactive)
 
     def machine_requirements(env: dict) -> list:
@@ -1691,71 +1831,18 @@ def get_gated_stages(
                     f"installed to export {source}"
                 )
                 continue
-        env_names = str(stage.get("environment") or "_system").split(
-            envs_mod.COMPOSITE_ENV_SEP
-        )
-        # A script's own environment is checked by its path
-        script_path = calkit.environments.inline.get_stage_script_path(stage)
-        if script_path is not None:
-            env_names = [script_path]
+        env_names = _get_stage_env_names(stage)
         failed = [e for e in env_names if e in (failed_environments or {})]
         if failed:
             gated[name] = (failed_environments or {})[failed[0]]
             continue
-        resolved: list[tuple[str, dict]] = []
-        reason = None
-        is_error = False
-        switch_locks: list[tuple[str, dict, str, dict]] = []
-        for env_name in dict.fromkeys(env_names):
-            env = envs.get(env_name)
-            if env is None:
-                continue
-            resolved.append((env_name, env))
-            if env.get("kind") != envs_mod.SWITCH_KIND:
-                continue
-            try:
-                if env_name not in picks:
-                    picks[env_name] = envs_mod.resolve_switch(env_name, envs)
-                picked = picks[env_name]
-            except ValueError as e:
-                reason, is_error = str(e), True
-                break
-            if picked is None:
-                reason = envs_mod.describe_switch_no_match(env_name, env)
-                break
-            resolved.append((picked, (envs_mod.get_env(picked, envs) or {})))
-            if env.get("lock"):
-                switch_locks.append(
-                    (
-                        env_name,
-                        envs_mod.switch_machine_lock_env(env),
-                        picked,
-                        (envs_mod.get_env(picked, envs) or {}),
-                    )
-                )
-        # A kind that runs an app here does so whatever machine it names
-        if stage.get("kind") in envs_mod.STAGE_KIND_APPS:
-            resolved = [
-                (n, env)
-                for n, env in resolved
-                if not envs_mod.runs_elsewhere(env)
-            ]
-        # Checked on the machine the stage runs on, which a remote outer
-        # env names
-        machine_name = None
-        machine: dict = {}
-        for env_name, env in resolved:
-            if not envs_mod.runs_elsewhere(env):
-                continue
-            if env.get("kind") == "system" and not env.get("host"):
-                # Named by its ID alone, so there's no reaching it
-                reason = reason or (
-                    f"environment '{env_name}' is the machine with ID "
-                    f"{env.get('machine_id')!r}, which isn't this one, "
-                    "and has no 'host' to reach it from here"
-                )
-                break
-            machine_name, machine = env_name, env
+        resolved, switch_locks, reason, is_error = _resolve_stage_envs(
+            stage, env_names, envs, picks
+        )
+        machine_name, machine, machine_reason = _get_stage_machine(resolved)
+        reason = reason or machine_reason
+        if machine_name is not None and machines_by_stage is not None:
+            machines_by_stage[name] = (machine_name, machine)
         if machine_name is not None and not remote and reason is None:
             continue
         # Requirements that, once met here, would let the stage run
@@ -1775,6 +1862,14 @@ def get_gated_stages(
                     requirements, machine_name, machine
                 ),
             )
+            # Only connecting to another machine fails rather than finding
+            # what it lacks
+            if (
+                is_error
+                and machine_name is not None
+                and unreachable is not None
+            ):
+                unreachable.add(name)
             if reason is not None and not is_error and machine_name is None:
                 unmet = requirements
             # A machine that is only described here could run its stages
@@ -1990,6 +2085,9 @@ def get_status(
         # become ordinary ones before either runs.
         try:
             ck_info = calkit.markdown.expand_ck_info(ck_info).ck_info
+        except FoundPathsError as e:
+            result["errors"].append(str(e))
+            return PipelineStatus.model_validate(result)
         except Exception as e:
             result["errors"].append(
                 f"Failed to read document stages: {e.__class__.__name__}: {e}"
@@ -2315,12 +2413,14 @@ def get_status(
         root_stages_config = ck_info.get("pipeline", {}).get("stages", {})
         # Lazily load subproject ck_info for configured_outputs lookup
         sp_stages_config: dict[str, dict] = {}
+        ck_infos: dict[str | None, dict] = {None: ck_info}
         for subproject in ck_info.get("subprojects", []):
             if not isinstance(subproject, dict) or not subproject.get("path"):
                 continue
             sp = Path(subproject["path"]).as_posix()
             try:
                 sp_ck = calkit.load_calkit_info(wdir=sp)
+                ck_infos[sp] = sp_ck
                 sp_stages_config[sp] = sp_ck.get("pipeline", {}).get(
                     "stages", {}
                 )
@@ -2420,6 +2520,19 @@ def get_status(
                 if isinstance(stage_cfg, dict)
                 else False,
             )
+        # Stages generated for a stage, e.g., detecting its inputs, show as
+        # the stage
+        ordered_stale_stages = fold_generated_stale_stages(
+            ordered_stale_stages, ck_infos
+        )
+        for display_name in ordered_stale_stages:
+            if display_name not in raw_stale_stages:
+                sp_name, sep, bare = display_name.rpartition(":")
+                raw_stale_stages[display_name] = (
+                    bare,
+                    sp_name if sep else None,
+                    [],
+                )
         if targets:
             ordered_stale_stages = {
                 display_name: stale_stage
@@ -3188,6 +3301,12 @@ def _dump_yaml_if_changed(data, fpath: str, verbose: bool = False) -> bool:
     trivial reformatting is not treated as a change. DVC keys stage staleness on
     ``dvc.lock`` (not on ``dvc.yaml``'s mtime), so skipping a no-op write is
     safe. Returns whether the file was written.
+
+    A file that exists is replaced all at once, so nothing reading it, e.g.,
+    a run's DVC while an editor checks status with a version of Calkit that
+    compiles the pipeline differently, finds it empty or half written. What
+    replaces it is written in the ``.calkit/local`` beside it, which Git
+    ignores, and is on the same drive, as moving it into place needs.
     """
     if os.path.isfile(fpath):
         try:
@@ -3199,7 +3318,42 @@ def _dump_yaml_if_changed(data, fpath: str, verbose: bool = False) -> bool:
             pass
     if verbose:
         typer.echo(f"Writing to {os.path.basename(fpath)}")
-    with open(fpath, "w", newline=calkit.git.get_checkout_newline(fpath)) as f:
+    newline = calkit.git.get_checkout_newline(fpath)
+    # Through a symlink, the file it leads to is what's replaced
+    real_fpath = os.path.realpath(fpath)
+    # One that can't be written to isn't replaced either
+    if os.path.isfile(real_fpath) and os.access(real_fpath, os.W_OK):
+        tmp_fpath = None
+        try:
+            fd, tmp_fpath = tempfile.mkstemp(
+                dir=calkit.ensure_local_dir(
+                    os.path.dirname(os.path.abspath(fpath))
+                ),
+                prefix=os.path.basename(real_fpath) + ".",
+                suffix=".tmp",
+            )
+            with os.fdopen(fd, "w", newline=newline) as f:
+                calkit.ryaml.dump(data, f)
+            shutil.copymode(real_fpath, tmp_fpath)
+            # Windows refuses to replace a file while another process reads it
+            n_retries = 40 if sys.platform == "win32" else 0
+            for n_retries_left in range(n_retries, -1, -1):
+                try:
+                    os.replace(tmp_fpath, real_fpath)
+                    return True
+                except PermissionError:
+                    if n_retries_left == 0:
+                        raise
+                    time.sleep(0.05)
+        except OSError:
+            # Written in place instead, e.g., in a project that can't be
+            # added to
+            pass
+        finally:
+            if tmp_fpath is not None:
+                with contextlib.suppress(OSError):
+                    os.remove(tmp_fpath)
+    with open(fpath, "w", newline=newline) as f:
         calkit.ryaml.dump(data, f)
     return True
 
@@ -3663,14 +3817,14 @@ def _warn_on_system_env(stage_name: str, stage) -> None:
 
 
 # Where a stage's detected inputs are written, by its name
-DETECTED_INPUTS_DIR = ".calkit/detected-inputs"
+DETECTED_INPUTS_DIR = calkit.core.DETECTED_INPUTS_DIR
 # What the stage detecting a stage's inputs is named after it
 DETECT_INPUTS_SUFFIX = "/detect-inputs"
 # What the stage recording an item's listed outputs is named, between the
 # iterated stage's name and the item's
 RECORD_OUTPUTS_INFIX = "/outputs/"
 # Where the hashes of an item's inputs that other stages make are written
-MADE_INPUTS_DIR = ".calkit/made-inputs"
+INPUT_HASHES_DIR = calkit.core.INPUT_HASHES_DIR
 # What the stage hashing them is named, as for outputs
 HASH_INPUTS_INFIX = "/inputs/"
 # The kinds whose inputs Calkit can detect
@@ -3697,12 +3851,172 @@ DETECT_FROM_KINDS = {
 }
 
 
+class FoundPathsError(ValueError):
+    """A stage's inputs or outputs it finds for itself can't be filled in,
+    e.g., a file listing them is missing.
+    """
+
+
 def get_item_stage_name(stage_name: str, infix: str, item_name: str) -> str:
     """Return the name of the stage made for an iterated stage's item, e.g.,
     the one recording its listed outputs.
     """
     # DVC keeps '@' for the items of its own iterated stages
     return stage_name + infix + re.sub(r"[^\w.-]", "-", item_name)
+
+
+def parse_generated_stage_name(
+    name: str,
+) -> tuple[str, str, str | None] | None:
+    """Return the stage a generated stage was made for, what it does, i.e.,
+    ``DETECT_INPUTS_SUFFIX``, ``HASH_INPUTS_INFIX``, or
+    ``RECORD_OUTPUTS_INFIX``, and its item's name as it appears in the
+    generated stage's name, or None for a stage that isn't generated.
+    """
+    if name.endswith(DETECT_INPUTS_SUFFIX):
+        stage_name = name.removesuffix(DETECT_INPUTS_SUFFIX)
+        return (stage_name, DETECT_INPUTS_SUFFIX, None) if stage_name else None
+    for infix in (HASH_INPUTS_INFIX, RECORD_OUTPUTS_INFIX):
+        stage_name, found, item_name = name.rpartition(infix)
+        # An item's name in one is as ``get_item_stage_name`` writes it
+        if found and stage_name and re.fullmatch(r"[\w.-]+", item_name):
+            return stage_name, infix, item_name
+    return None
+
+
+def fold_generated_stale_stages(
+    stale_stages: dict[str, "StaleStage"],
+    ck_infos: dict[str | None, dict],
+    wdir: str | None = None,
+) -> dict[str, "StaleStage"]:
+    """Return stale stages with those generated for a stage, e.g., the one
+    detecting its inputs, folded into the stage, or the items they're for.
+
+    ``stale_stages`` is keyed as ``get_status`` shows them, i.e., with a
+    subproject's prefixed like ``sub:stage``, and ``ck_infos`` holds each
+    project's info by its subproject path, None for this one. A detection
+    stage's modified inputs make stale only the items that read them.
+    """
+    import json
+
+    internal_dirs = (DETECTED_INPUTS_DIR, INPUT_HASHES_DIR)
+
+    def is_internal(path: str) -> bool:
+        return any(f"/{path}/".find(f"/{d}/") >= 0 for d in internal_dirs)
+
+    def get_parents(display_name: str) -> list[str] | None:
+        # The stages or items a generated stage's state belongs to
+        prefix, sep, bare = display_name.rpartition(":")
+        parsed = parse_generated_stage_name(bare)
+        if parsed is None or display_name.endswith(" (subproject)"):
+            return None
+        stage_name, kind, item_part = parsed
+        subproject = prefix if sep else None
+        info = ck_infos.get(subproject) or {}
+        stage = ((info.get("pipeline") or {}).get("stages") or {}).get(
+            stage_name
+        )
+        if not isinstance(stage, dict) or not stage.get("iterate_over"):
+            return [prefix + sep + stage_name]
+        items = get_iteration_items(stage, params=info.get("parameters"))
+        if kind != DETECT_INPUTS_SUFFIX:
+            names = [
+                n for n in items if get_item_stage_name("", "", n) == item_part
+            ]
+            return [prefix + sep + f"{stage_name}@{n}" for n in names] or [
+                prefix + sep + stage_name
+            ]
+        # Detection covers every item, so only those reading a modified
+        # input are stale, or all of them if none does, e.g., its command
+        # changed
+        modified = set(stale_stages[display_name].modified_inputs)
+        stage_wdir = stage.get("wdir") or "."
+        hit = []
+        units = get_detect_units(
+            stage_name, stage, params=info.get("parameters")
+        )
+        for item_name, json_path in zip(items, units):
+            path = os.path.join(
+                wdir or ".", subproject or ".", stage_wdir, json_path
+            )
+            try:
+                with open(path, encoding="utf-8") as f:
+                    found = json.load(f).get("inputs") or []
+            except (OSError, ValueError, AttributeError):
+                found = []
+            in_project = {
+                posixpath.normpath(
+                    posixpath.join(subproject or ".", stage_wdir, p)
+                )
+                for p in found
+                if isinstance(p, str)
+            }
+            if modified & in_project:
+                hit.append(item_name)
+        return [
+            prefix + sep + f"{stage_name}@{n}" for n in (hit or list(items))
+        ]
+
+    folded: dict[str, StaleStage] = {}
+    generated: list[tuple[list[str], StaleStage]] = []
+    for display_name, stale_stage in stale_stages.items():
+        parents = get_parents(display_name)
+        if parents is None:
+            folded[display_name] = stale_stage
+        else:
+            generated.append((parents, stale_stage))
+    for parents, stale_stage in generated:
+        for parent in parents:
+            target = folded.setdefault(parent, StaleStage())
+            for field in (
+                "modified_inputs",
+                "modified_outputs",
+                "stale_outputs",
+                "unmet_requirements",
+            ):
+                values = getattr(target, field)
+                values += [
+                    p
+                    for p in getattr(stale_stage, field)
+                    if p not in values and not is_internal(p)
+                ]
+            for path, files in stale_stage.ignored_files_in_inputs.items():
+                target.ignored_files_in_inputs.setdefault(path, files)
+            target.is_subproject = target.is_subproject or (
+                stale_stage.is_subproject
+            )
+            target.cannot_run_here = (
+                target.cannot_run_here or stale_stage.cannot_run_here
+            )
+    return folded
+
+
+def get_parent_stage_name(
+    stage_name: str, stage_names: Iterable[str] = ()
+) -> str | None:
+    """Return the name of the stage a generated stage was made for, e.g.,
+    ``S`` for ``S/detect-inputs``, or None if it isn't one.
+
+    One made for an item, e.g., ``S/outputs/<item>``, is the item's
+    ``S@<item>`` among ``stage_names``, e.g., those in ``dvc.lock``, or
+    else ``S``, since its name is made from the item's with some characters
+    replaced.
+    """
+    parsed = parse_generated_stage_name(stage_name)
+    if parsed is None:
+        return None
+    parent, infix, item_name = parsed
+    if item_name is None:
+        return parent
+    for name in stage_names:
+        base, at, item = name.partition("@")
+        if (
+            at
+            and base == parent
+            and get_item_stage_name(parent, infix, item) == stage_name
+        ):
+            return name
+    return parent
 
 
 def get_detected_inputs_path(stage_name: str) -> str:
@@ -3968,6 +4282,14 @@ def get_list_file_parts(
     """
     parts: dict[str, list | None] = {}
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    if not isinstance(stages, dict) or not any(
+        isinstance(stage, dict)
+        and (
+            get_list_files(stage, "inputs") or get_list_files(stage, "outputs")
+        )
+        for stage in stages.values()
+    ):
+        return parts
     made = get_made_paths(ck_info, wdir=wdir)
     for stage in stages.values() if isinstance(stages, dict) else []:
         if not isinstance(stage, dict):
@@ -4262,7 +4584,7 @@ def expand_found_paths(ck_info: dict, wdir: str | None = None) -> dict:
             # own, after that one, so no item waits on what another reads
             if iterated and made_inputs:
                 hash_path = posixpath.join(
-                    MADE_INPUTS_DIR,
+                    INPUT_HASHES_DIR,
                     name,
                     get_item_name_template(stage) + ".json",
                 )
@@ -5396,7 +5718,6 @@ def reproduce_targets_concurrently(
     ``{target: returncode}``. ``run_one`` is injectable for testing.
     """
     import subprocess
-    import sys
     from concurrent.futures import ThreadPoolExecutor
 
     args = extra_args or []
@@ -5706,6 +6027,49 @@ def get_stages_that_would_run(
         return set()
     stale = set(repo.status(targets=list(upstream), with_deps=not single_item))
     return {name for name, found in upstream.items() if found & stale}
+
+
+def get_stages_in_repro(
+    targets: list[str] | None = None,
+    recursive: bool = False,
+    pipeline: bool = False,
+    all_pipelines: bool = False,
+    downstream: bool = False,
+    single_item: bool = False,
+    glob: bool = False,
+) -> set[str]:
+    """The stages ``dvc repro`` would reach with these arguments, whether or
+    not they're out of date, by address, e.g., ``sub/dvc.yaml:fit``.
+
+    They're planned as DVC plans them, so a selector, e.g., ``downstream``,
+    reaches what it does there.
+    """
+    from dvc.dvcfile import PROJECT_FILE
+    from dvc.repo.reproduce import (
+        collect_stages,
+        get_active_graph,
+        plan_repro,
+    )
+
+    import calkit.dvc
+
+    repo = calkit.dvc.get_dvc_repo()
+    if all_pipelines or pipeline:
+        single_item = False
+        downstream = False
+    stages = []
+    if not all_pipelines:
+        stages = collect_stages(
+            repo, targets or [PROJECT_FILE], recursive=recursive, glob=glob
+        )
+    if not single_item:
+        stages = plan_repro(
+            get_active_graph(repo.index.graph),
+            stages,
+            pipeline=pipeline,
+            downstream=downstream,
+        )
+    return {stage.addressing for stage in stages}
 
 
 def stages_by_output(

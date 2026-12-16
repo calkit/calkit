@@ -175,6 +175,54 @@ test("markdown stages nest the stages their blocks declare", () => {
   assert.equal(provider.getParent(children[0])?.nodeId, "README.md");
 });
 
+test("stages compiling made for one are folded into it", () => {
+  const provider = new CalkitSidebarProvider();
+  provider.refresh(
+    "/workspace",
+    {
+      pipeline: {
+        stages: {
+          sim: { kind: "python-script", script_path: "sim.py" },
+          "README.md": { kind: "markdown" },
+        },
+      },
+    } as never,
+    {
+      stages: {
+        "sim/detect-inputs": { cmd: "calkit detect stage-inputs sim" },
+        "sim/inputs/a": { cmd: "calkit detect stage-inputs sim --item a" },
+        sim: { cmd: "python sim.py", matrix: { case: ["a"] } },
+        "sim/outputs/a": {
+          cmd: "calkit detect stage-outputs sim --item a",
+          outs: ["listed/a.csv"],
+        },
+        "README.md/fig": { cmd: "python f.py" },
+        "README.md/fig/detect-inputs": { cmd: "calkit detect" },
+      },
+    } as never,
+    new Set(["sim"]),
+  );
+  const top = provider.getChildren(
+    new SidebarItem("Pipeline", 1, "section-pipeline", "pipeline"),
+  ) as InstanceType<typeof SidebarItem>[];
+  assert.deepEqual(top.map((i) => String(i.label)).sort(), [
+    "README.md",
+    "sim",
+  ]);
+  assert.match(
+    String(top.find((i) => i.label === "sim")?.description),
+    /stale/,
+  );
+  const md = top.find((i) => String(i.label) === "README.md");
+  const children = provider.getChildren(md) as InstanceType<
+    typeof SidebarItem
+  >[];
+  assert.deepEqual(
+    children.map((i) => i.nodeId),
+    ["README.md/fig"],
+  );
+});
+
 test("a stage with no markdown parent still shows its properties", () => {
   const provider = new CalkitSidebarProvider();
   provider.refresh(
@@ -365,4 +413,44 @@ test("an artifact someone created has an origin, wherever it's recorded", () => 
         i.description === "data/other.csv",
     );
   assert.equal(other.tooltip, "data/other.csv — no source defined");
+});
+
+test("an export stage shows its source, opening slides in their app", () => {
+  const provider = new CalkitSidebarProvider();
+  provider.refresh(
+    "/workspace",
+    {
+      pipeline: {
+        stages: {
+          slides: {
+            kind: "pptx-export",
+            source_path: "figures/setup.pptx",
+            outputs: [{ path: "figures/setup.png", slide: 1 }],
+          },
+          chart: {
+            kind: "mermaid-export",
+            source_path: "figures/flow.mmd",
+            outputs: ["figures/flow.png"],
+          },
+        },
+      },
+    } as never,
+    undefined,
+    new Set(),
+  );
+  const getSource = (name: string) =>
+    (
+      provider.getChildren(
+        new SidebarItem(name, 1, "stage", name),
+      ) as InstanceType<typeof SidebarItem>[]
+    ).find((c) => c.label === "Source");
+  const slides = getSource("slides");
+  assert.equal(slides?.description, "figures/setup.pptx");
+  assert.equal(slides?.command?.command, "calkit-vscode.openInApp");
+  assert.equal(
+    slides?.command?.arguments?.[0].fsPath,
+    "/workspace/figures/setup.pptx",
+  );
+  // Text, edited here
+  assert.equal(getSource("chart")?.command?.command, "vscode.open");
 });

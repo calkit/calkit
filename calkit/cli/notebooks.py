@@ -1413,6 +1413,8 @@ def export_marimo_html(
     ] = False,
 ) -> None:
     """Run a marimo notebook and save it as static HTML."""
+    import shutil
+
     from calkit.cli.main import run_in_env
 
     if not os.path.isfile(path):
@@ -1436,9 +1438,11 @@ def export_marimo_html(
         args.append("--no-include-code")
     # The notebook's own environment is set up first, so what's wrong with
     # it isn't reported as a failed export
-    python_cmd = []
+    # Resolved here, since a bare name doesn't find '.bat' or '.cmd' shims
+    # on Windows
+    marimo_cmd = [shutil.which("marimo") or "marimo"]
     if env_name is None:
-        python_cmd = [get_inline_python_path(path, verbose), "-m"]
+        marimo_cmd = [get_inline_python_path(path, verbose), "-m", "marimo"]
     try:
         if env_name not in (None, "_system"):
             run_in_env(
@@ -1455,10 +1459,8 @@ def export_marimo_html(
             cache_dir = os.path.join(calkit.ensure_local_dir(), "marimo")
             env = os.environ | date_env_vars
             env["PYTHONPYCACHEPREFIX"] = os.path.abspath(cache_dir)
-            cmd = python_cmd + ["marimo", "export", "html"]
-            subprocess.run(
-                cmd + [os.path.abspath(path)] + args, env=env, check=True
-            )
+            cmd = marimo_cmd + ["export", "html", os.path.abspath(path)]
+            subprocess.run(cmd + args, env=env, check=True)
     except (typer.Exit, subprocess.CalledProcessError, FileNotFoundError):
         raise_error(f"Failed to export {path}; is marimo installed?")
     if not os.path.isfile(output_path):

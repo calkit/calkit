@@ -793,10 +793,14 @@ def test_export_marimo_html(tmp_dir):
     )
     with open("marimo/__main__.py", "w") as f:
         f.write(stub)
-    marimo_path = os.path.join("bin", "marimo")
-    with open(marimo_path, "w") as f:
-        f.write(f"#!{sys.executable}\n" + stub)
-    os.chmod(marimo_path, 0o755)
+    if sys.platform == "win32":
+        with open(os.path.join("bin", "marimo.bat"), "w") as f:
+            f.write(f'@"{sys.executable}" "%~dp0..\\marimo" %*\n')
+    else:
+        marimo_path = os.path.join("bin", "marimo")
+        with open(marimo_path, "w") as f:
+            f.write(f"#!{sys.executable}\n" + stub)
+        os.chmod(marimo_path, 0o755)
     env = os.environ | {
         "PATH": os.path.abspath("bin") + os.pathsep + os.environ["PATH"]
     }

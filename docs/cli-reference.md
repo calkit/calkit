@@ -2128,6 +2128,7 @@ Delete a Calkit object.
 | Command                                      | Description                                                                                                           |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | [`question`](#subcommand-delete-rm-question) | Remove a question by its 1-based index.                                                                               |
+| [`release`](#subcommand-delete-rm-release)   | Delete a draft release, from its archival service too.                                                                |
 | [`comment`](#subcommand-delete-rm-comment)   | Delete a review comment thread and its replies, or for a PDF, the numbered comment in its review file with this --id. |
 
 <a id="subcommand-delete-rm-question"></a>
@@ -2147,6 +2148,30 @@ Arguments:
 | Argument | Type | Required | Default | Description                                                            |
 | -------- | ---- | -------- | ------- | ---------------------------------------------------------------------- |
 | `index`  | int  | yes      |         | 1-based index of the question to remove (see `calkit list questions`). |
+
+<a id="subcommand-delete-rm-release"></a>
+
+#### `calkit delete|rm release`
+
+Delete a draft release, from its archival service too.
+
+Usage:
+
+```text
+calkit delete|rm release [OPTIONS] NAME
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description   |
+| -------- | ---- | -------- | ------- | ------------- |
+| `name`   | str  | yes      |         | Release name. |
+
+Options:
+
+| Option        | Type    | Required | Default | Description                        |
+| ------------- | ------- | -------- | ------- | ---------------------------------- |
+| `--no-commit` | boolean | no       | False   | Do not commit changes to Git repo. |
 
 <a id="subcommand-delete-rm-comment"></a>
 

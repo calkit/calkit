@@ -1559,6 +1559,7 @@ def test_new_release(tmp_dir, monkeypatch, httpserver):
     version_record_id = "test-record-def456"
     any_record_id = f"(?:{record_id}|{version_record_id})"
     doi = "10.5072/zenodo.test123"
+    version_doi = "10.5072/zenodo.test456"
     # Point the Zenodo base URL at the local mock server and provide a dummy
     # token so no real credentials are needed.  Both env vars are inherited
     # by every subprocess started by this test.
@@ -1586,10 +1587,10 @@ def test_new_release(tmp_dir, monkeypatch, httpserver):
         method="POST",
     ).respond_with_json({"key": "file", "status": "completed"})
     # POST /records/{id}/draft/pids/doi – reserve a DOI for a draft
-    httpserver.expect_request(
-        re.compile(rf"^/records/{any_record_id}/draft/pids/doi$"),
-        method="POST",
-    ).respond_with_json({"pids": {"doi": {"identifier": doi}}})
+    for rid, reserved in [(record_id, doi), (version_record_id, version_doi)]:
+        httpserver.expect_request(
+            re.compile(rf"^/records/{rid}/draft/pids/doi$"), method="POST"
+        ).respond_with_json({"pids": {"doi": {"identifier": reserved}}})
     # GET /records/{id}/draft/files – list files already in the draft
     # (used by --reupload to decide which files to delete first)
     httpserver.expect_request(
@@ -1625,6 +1626,14 @@ def test_new_release(tmp_dir, monkeypatch, httpserver):
             }
         }
     )
+    # GET /records/{new_id} – a draft isn't served as a published record, and
+    # DELETE /records/{new_id}/draft – delete it
+    httpserver.expect_request(
+        re.compile(rf"^/records/{version_record_id}$"), method="GET"
+    ).respond_with_json({"message": "Not registered"}, status=404)
+    httpserver.expect_request(
+        re.compile(rf"^/records/{version_record_id}/draft$"), method="DELETE"
+    ).respond_with_data("", status=204)
     subprocess.check_call(
         [
             "calkit",
@@ -1773,11 +1782,26 @@ def test_new_release(tmp_dir, monkeypatch, httpserver):
     expected_rights = [{"id": "mit"}, {"id": "cc-by-4.0"}]
     assert len(rights_sent) >= 2
     assert rights_sent == [expected_rights] * len(rights_sent)
-    # TODO: Test that we can delete the release
-    # This will fail if it's not a draft
-    # subprocess.check_call(
-    #     ["calkit", "update", "release", "--name", "v0.1.0", "--delete"]
-    # )
+    # The draft can be deleted, which leaves the project citing the release
+    # before it; the published one can't
+    assert version_doi in (tmp_dir / "README.md").read_text()
+    subprocess.check_call(["calkit", "rm", "release", "v0.2.0"])
+    assert list(calkit.load_calkit_info()["releases"]) == ["v0.1.0"]
+    references = (tmp_dir / "references.bib").read_text()
+    assert doi in references
+    assert version_doi not in references
+    readme = (tmp_dir / "README.md").read_text()
+    assert badge_link in readme
+    assert version_doi not in readme
+    with open("CITATION.cff") as f:
+        cff = calkit.ryaml.load(f)
+    assert cff["version"] == "v0.1.0"
+    assert [i["value"] for i in cff["identifiers"]] == [doi]
+    assert not os.path.exists(".calkit/releases/v0.2.0")
+    assert not repo.git.status(["--porcelain"])
+    result = subprocess.run(["calkit", "rm", "release", "v0.1.0"])
+    assert result.returncode != 0
+    assert list(calkit.load_calkit_info()["releases"]) == ["v0.1.0"]
 
 
 def test_new_internal_release(tmp_dir):
@@ -2153,6 +2177,8 @@ def test_new_release_zenodo_sandbox(tmp_dir, monkeypatch):
     publishes, because a published sandbox record cannot be removed via the
     API and would litter the account.
     """
+    from requests.exceptions import HTTPError
+
     _setup_zenodo_sandbox_project(monkeypatch)
     record_id = None
     try:
@@ -2202,6 +2228,13 @@ def test_new_release_zenodo_sandbox(tmp_dir, monkeypatch):
         subprocess.check_call(
             ["calkit", "update", "release", "--name", "v0.1.0", "--reupload"]
         )
+        # So should deleting it, which asks the real API whether the record
+        # was published
+        subprocess.check_call(["calkit", "rm", "release", "v0.1.0"])
+        assert "v0.1.0" not in calkit.load_calkit_info().get("releases", {})
+        with pytest.raises(HTTPError):
+            calkit.invenio.get(f"/records/{record_id}/draft")
+        record_id = None
     finally:
         # Always clean up the draft so we don't accumulate records on the
         # sandbox, even if an assertion above failed.

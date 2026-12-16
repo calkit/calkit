@@ -516,7 +516,7 @@ def import_publication(
     os.makedirs(overleaf_dir, exist_ok=True)
     # Ignore the folder from inside it, so the project's .gitignore doesn't
     # need a line for it
-    calkit.overleaf.ignore_dir_from_inside(overleaf_dir)
+    calkit.git.ignore_dir_from_inside(overleaf_dir)
     overleaf_project_dir = calkit.overleaf.get_project_dir(overleaf_project_id)
     if os.path.isdir(overleaf_project_dir):
         warn("This Overleaf project has already been cloned; removing")

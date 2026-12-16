@@ -159,3 +159,24 @@ export async function collectComponents(
     flagged: getFlagged(body.provenance),
   }
 }
+
+/**
+ * Where text selected in a rendered document is in its source, as the start
+ * and end of the `n`th match, or the last if there are fewer, e.g., to
+ * comment on it. Rendered text loses line breaks and inline markup, so
+ * words may be separated by whitespace or emphasis and code marks.
+ */
+export function findSelection(
+  source: string,
+  text: string,
+  n: number,
+): [number, number] | null {
+  const words = text.split(/\s+/).filter(Boolean)
+  if (!words.length) return null
+  const quote = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const re = new RegExp(words.map(quote).join("[\\s*_`~]+"), "g")
+  const matches = [...source.matchAll(re)]
+  if (!matches.length) return null
+  const m = matches[Math.min(n, matches.length - 1)]
+  return [m.index, m.index + m[0].length]
+}

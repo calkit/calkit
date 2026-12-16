@@ -6,7 +6,6 @@ import {
   Badge,
   Box,
   Button,
-  Code,
   Flex,
   FormControl,
   FormHelperText,
@@ -51,7 +50,9 @@ import type {
 import { MiscService, ProjectsService } from "../../../../../client"
 import LoadingSpinner from "../../../../../components/Common/LoadingSpinner"
 import NoArtifactFound from "../../../../../components/Common/NoArtifactFound"
-import DocumentEditor from "../../../../../components/Publications/DocumentEditor"
+import DocumentEditor, {
+  DocumentViewer,
+} from "../../../../../components/Publications/DocumentEditor"
 import LatexEditor from "../../../../../components/Publications/LatexEditor"
 import useCustomToast from "../../../../../hooks/useCustomToast"
 import useProject, {
@@ -74,6 +75,8 @@ import {
 const docSearchSchema = z.object({
   path: z.string().optional(),
   editor_open: z.boolean().optional(),
+  // Whether the document at path is open to read and comment on
+  view_open: z.boolean().optional(),
   // Whether the editor is showing the comment threads in the source
   editor_comments: z.boolean().optional(),
   new_open: z.boolean().optional(),
@@ -131,6 +134,15 @@ function getEditorKind(
   if (/\.qmd$/i.test(path)) return "quarto"
   if (/\.typ$/i.test(path)) return "typst"
   if (/\.(md|markdown)$/i.test(path)) return "myst"
+  return null
+}
+
+// What renders a document to read, from its extension, if anything can
+function getViewEngine(path: string) {
+  const kind = getEditorKind(path)
+  if (kind === "quarto") return quartoEngine
+  if (kind === "typst") return typstEngine
+  if (kind === "myst") return mystEngine
   return null
 }
 
@@ -382,6 +394,7 @@ interface DocRowProps {
   doc: ListedDoc
   canWrite: boolean
   isLabeling: boolean
+  onView?: () => void
   onEdit: () => void
   onOpen: () => void
   onLabel: (category: "publication" | "presentation", kind: string) => void
@@ -391,6 +404,7 @@ function DocRow({
   doc,
   canWrite,
   isLabeling,
+  onView,
   onEdit,
   onOpen,
   onLabel,
@@ -406,68 +420,70 @@ function DocRow({
     ? (label.kind && kindNames[label.kind]) ||
       (label.category === "publication" ? "Publication" : "Presentation")
     : null
+  const canEdit =
+    canWrite &&
+    Boolean(editorKind) &&
+    (!label || label.category === "publication")
+  const open = onView ?? (canEdit ? onEdit : label ? onOpen : undefined)
   return (
     <Flex bg={bg} borderRadius="lg" direction="column" overflow="hidden">
       <Flex
-        h="120px"
+        h="96px"
         align="center"
         justify="center"
-        direction="column"
-        gap={2}
+        position="relative"
         bg={thumbBg}
-        cursor={canWrite && editorKind ? "pointer" : undefined}
-        onClick={canWrite && editorKind ? onEdit : label ? onOpen : undefined}
+        cursor={open ? "pointer" : undefined}
+        onClick={open}
       >
-        <Icon as={FiFileText} boxSize={10} color="gray.500" />
-        <Text fontSize="xs" color="gray.500">
+        <Icon as={FiFileText} boxSize={8} color="gray.500" />
+        <Badge position="absolute" top={2} left={2} fontSize="2xs">
           {getFormatName(sourcePath)}
-        </Text>
-      </Flex>
-      <Box p={3} flex={1}>
-        <Text fontWeight="semibold" fontSize="sm" noOfLines={2}>
-          {doc.title}
-        </Text>
-        <Code fontSize="xs" noOfLines={1}>
-          {sourcePath}
-        </Code>
+        </Badge>
         {labelText && (
           <Badge
-            mt={1}
-            display="block"
-            w="fit-content"
+            position="absolute"
+            top={2}
+            right={2}
             fontSize="2xs"
             colorScheme={label?.category === "publication" ? "blue" : "purple"}
           >
             {labelText}
           </Badge>
         )}
+      </Flex>
+      <Box p={3} flex={1}>
+        <Text fontWeight="semibold" fontSize="sm" noOfLines={2}>
+          {doc.title}
+        </Text>
+        <Text fontSize="xs" color="gray.500" noOfLines={1} title={sourcePath}>
+          {sourcePath}
+        </Text>
         {doc.description && (
           <Text fontSize="sm" color="gray.500" noOfLines={2} mt={1}>
             {doc.description}
           </Text>
         )}
       </Box>
-      {label ? (
-        <HStack spacing={2} px={3} pb={3}>
-          {canWrite && editorKind && label.category === "publication" && (
-            <Button size="sm" leftIcon={<MdEdit />} onClick={onEdit}>
-              Edit
-            </Button>
-          )}
+      <HStack spacing={2} px={3} pb={3}>
+        {onView && (
+          <Button size="sm" onClick={onView}>
+            View
+          </Button>
+        )}
+        {canEdit && (
+          <Button size="sm" leftIcon={<MdEdit />} onClick={onEdit}>
+            Edit
+          </Button>
+        )}
+        {label ? (
           <Button size="sm" variant="ghost" onClick={onOpen}>
             {label.category === "publication"
               ? "Publications"
               : "Presentations"}
           </Button>
-        </HStack>
-      ) : (
-        canWrite && (
-          <HStack spacing={2} px={3} pb={3}>
-            {editorKind && (
-              <Button size="sm" leftIcon={<MdEdit />} onClick={onEdit}>
-                Edit
-              </Button>
-            )}
+        ) : (
+          canWrite && (
             <Menu>
               <MenuButton
                 as={Button}
@@ -502,9 +518,9 @@ function DocRow({
                 </MenuList>
               </Portal>
             </Menu>
-          </HStack>
-        )
-      )}
+          )
+        )}
+      </HStack>
     </Flex>
   )
 }
@@ -523,6 +539,7 @@ function Documents() {
     path: selectedPath,
     editor_open: editorOpen,
     editor_comments: editorComments,
+    view_open: viewOpen,
     new_open: newOpen,
   } = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
@@ -562,7 +579,18 @@ function Documents() {
     onError: (err: AxiosError) => handleError(err, showToast),
   })
   const openEditor = (path: string) =>
-    navigate({ search: (prev) => ({ ...prev, path, editor_open: true }) })
+    navigate({
+      search: (prev) => ({
+        ...prev,
+        path,
+        editor_open: true,
+        view_open: undefined,
+      }),
+    })
+  const openViewer = (path: string) =>
+    navigate({ search: (prev) => ({ ...prev, path, view_open: true }) })
+  const closeViewer = () =>
+    navigate({ search: (prev) => ({ ...prev, view_open: undefined }) })
   const closeEditor = () =>
     navigate({
       search: (prev) => ({
@@ -619,6 +647,13 @@ function Documents() {
   const editingDoc = editorOpen
     ? unlabeled.find((d) => d.path === selectedPath)
     : undefined
+  const viewingDoc = viewOpen
+    ? docs.find((d) => d.path === selectedPath)
+    : undefined
+  const viewingPath = viewingDoc
+    ? viewingDoc.sourcePath ?? viewingDoc.path
+    : null
+  const viewEngine = viewingPath ? getViewEngine(viewingPath) : null
   const editorKind = editingDoc ? getEditorKind(editingDoc.path) : null
   return (
     <Box>
@@ -668,6 +703,11 @@ function Documents() {
                 labelMutation.isPending &&
                 labelMutation.variables?.path === doc.path
               }
+              onView={
+                getViewEngine(doc.sourcePath ?? doc.path)
+                  ? () => openViewer(doc.path)
+                  : undefined
+              }
               onEdit={() =>
                 doc.label ? openLabeled(doc, true) : openEditor(doc.path)
               }
@@ -695,6 +735,27 @@ function Documents() {
             </Button>
           )}
         </NoArtifactFound>
+      )}
+      {viewingDoc && viewingPath && viewEngine && (
+        <DocumentViewer
+          engine={viewEngine}
+          isOpen
+          onClose={closeViewer}
+          ownerName={accountName}
+          projectName={projectName}
+          docPath={viewingPath}
+          title={viewingDoc.title}
+          canComment={canWrite}
+          onEdit={
+            canWrite &&
+            (!viewingDoc.label || viewingDoc.label.category === "publication")
+              ? () =>
+                  viewingDoc.label
+                    ? openLabeled(viewingDoc, true)
+                    : openEditor(viewingDoc.path)
+              : undefined
+          }
+        />
       )}
       {userHasWriteAccess && editingDoc && editorKind === "latex" && (
         <LatexEditor

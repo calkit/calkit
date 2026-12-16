@@ -54,6 +54,7 @@ def install(
         "The browser extension can now work with projects on this machine "
         f"from {', '.join(browsers)}"
     )
+    calkit.usage.ask()
 
 
 @browser_link_app.command(name="uninstall")

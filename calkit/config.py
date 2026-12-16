@@ -6,7 +6,7 @@ import os
 import platform
 import subprocess
 import warnings
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any, Literal
 from typing import get_args as get_type_args
@@ -703,6 +703,9 @@ class Settings(BaseSettings):
     # the check only notifies, and 'no-check' turns the check off
     auto_upgrade: bool | Literal["no-check"] = True
     run_history_length: int = 10
+    # Whether to share which commands are used, as calkit.usage describes;
+    # unset until answered, which counts as no
+    share_usage: bool | None = None
     # What 'calkit open project' opens a project in: 'vscode', 'jupyterlab',
     # or a command that takes the project's folder, e.g., 'cursor'
     default_editor: str = "vscode"
@@ -803,10 +806,20 @@ class Settings(BaseSettings):
         dotenv_settings: PydanticBaseSettingsSource,
         file_secret_settings: PydanticBaseSettingsSource,
     ) -> tuple[PydanticBaseSettingsSource]:
+        def without_share_usage(
+            source: PydanticBaseSettingsSource,
+        ) -> Callable[[], dict[str, Any]]:
+            """Leave the user's consent out of a source a project can set,
+            e.g., its .env, which would otherwise be saved as their answer.
+            """
+            return lambda: {
+                k: v for k, v in source().items() if k != "share_usage"
+            }
+
         return (
             init_settings,
-            env_settings,
-            dotenv_settings,
+            without_share_usage(env_settings),
+            without_share_usage(dotenv_settings),
             CalkitYamlSource(settings_cls),
         )  # type: ignore
 

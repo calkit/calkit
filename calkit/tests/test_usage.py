@@ -1,0 +1,181 @@
+"""Tests for ``calkit.usage``."""
+
+import json
+import sys
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+import requests
+
+import calkit
+from calkit import cli, config, upgrade, usage
+
+
+def test_record_and_send(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CALKIT_USER_HOME", str(tmp_path))
+    project_dir = tmp_path / "project"
+    project_dir.mkdir()
+    monkeypatch.chdir(project_dir)
+    for name in (
+        "CI",
+        "DO_NOT_TRACK",
+        usage.SHARE_ENV_VAR,
+        usage.CLIENT_ENV_VAR,
+        *usage.AGENT_ENV_VARS,
+    ):
+        monkeypatch.delenv(name, raising=False)
+    spawned = []
+    monkeypatch.setattr(
+        upgrade, "_popen_detached", lambda cmd, **kws: spawned.append(cmd)
+    )
+    post = Mock()
+    monkeypatch.setattr(requests, "post", post)
+    events_path = tmp_path / ".calkit" / "usage-test.jsonl"
+
+    def run(*args: str) -> None:
+        monkeypatch.setattr(sys, "argv", ["calkit", *args])
+        with pytest.raises(SystemExit):
+            cli.run()
+
+    def get_events() -> list[dict]:
+        if not events_path.exists():
+            return []
+        return [json.loads(x) for x in events_path.read_text().splitlines()]
+
+    # Nothing is noted until it's turned on, which a project can't do, even
+    # by way of another setting being saved
+    env_name = "CALKIT_TEST_SHARE_USAGE"
+    (project_dir / ".env").write_text(f"{env_name}=true\n")
+    monkeypatch.setenv(env_name, "true")
+    run("config", "set", "first_name", "Alice")
+    assert config.read().first_name == "Alice"
+    assert config.read().share_usage is None
+    assert usage.get_choice() is None
+    run("config", "list")
+    assert get_events() == []
+    run("config", "set", "share_usage", "true")
+    assert usage.get_choice() is True
+    # Commands are noted by Calkit's own names for them, never their
+    # arguments, with how they ended
+    run("config", "get", "first_name")
+    monkeypatch.setenv(usage.CLIENT_ENV_VAR, "vscode")
+    run("ls", "envs")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    run("config", "get", "secret-thing")
+    events = get_events()[1:]
+    assert [(e["command"], e["outcome"], e["source"]) for e in events] == [
+        ("config get", "ok", "other"),
+        ("list environments", "ok", "vscode"),
+        ("config get", "error", "agent"),
+    ]
+    assert "secret" not in events_path.read_text()
+    # What isn't a use of a command isn't noted, nor is a pipeline's own
+    n_events = len(get_events())
+    run("--version")
+    run("secret-typo")
+    run("config", "get", "--help")
+    monkeypatch.setenv("CALKIT_PIPELINE_RUNNING", "1")
+    run("config", "get", "first_name")
+    monkeypatch.delenv("CALKIT_PIPELINE_RUNNING")
+    # Nor anything when turned off in the environment
+    for name, value in [(usage.SHARE_ENV_VAR, "false"), ("DO_NOT_TRACK", "1")]:
+        monkeypatch.setenv(name, value)
+        run("config", "get", "first_name")
+        monkeypatch.delenv(name)
+    assert len(get_events()) == n_events
+    # Sending starts with the first, and not again the same day
+    assert [cmd[1:] for cmd in spawned] == [["-m", "calkit.usage"]]
+    # Kinds of stages are sent only if Calkit has them
+    usage.note_stage_kinds(
+        {
+            "pipeline": {
+                "stages": {
+                    "secret-stage": {"kind": "python-script"},
+                    "other": {"kind": "secret-kind"},
+                }
+            }
+        }
+    )
+    for _ in range(2):
+        usage.record("run", outcome="ok", seconds=1.26, source="terminal")
+    usage._stage_kinds.clear()
+    # One that fails is kept for the next try, with what came since
+    post.side_effect = requests.ConnectionError
+    with pytest.raises(requests.ConnectionError):
+        usage.send()
+    assert get_events() == []
+    post.side_effect = None
+    usage.record("status", outcome="ok", seconds=0, source="terminal")
+    usage.send()
+    assert post.call_args.args == ("https://api.calkit.io/cli-usage",)
+    sent = post.call_args.kwargs["json"]
+    assert set(sent) == {"install_id", "version", "platform", "rows"}
+    assert sent["version"] == calkit.__version__
+    assert "secret" not in json.dumps(sent)
+    rows = {(r["command"], r["source"]): r for r in sent["rows"]}
+    assert rows["run", "terminal"] == {
+        "day": rows["run", "terminal"]["day"],
+        "command": "run",
+        "outcome": "ok",
+        "source": "terminal",
+        "count": 2,
+        "seconds": 2.6,
+        "stage_kinds": ["python-script"],
+    }
+    assert rows["status", "terminal"]["count"] == 1
+    # With nothing new there's nothing to send, and the ID stays the same
+    n_posts = post.call_count
+    usage.send()
+    assert post.call_count == n_posts
+    usage.record("status", outcome="ok", seconds=0, source="terminal")
+    usage.send()
+    again = post.call_args.kwargs["json"]
+    assert again["install_id"] == sent["install_id"]
+    assert len(again["rows"]) == 1
+    # Turning it off deletes what's waiting and the ID
+    usage.record("status", outcome="ok", seconds=0, source="terminal")
+    run("config", "set", "share_usage", "false")
+    assert get_events() == []
+    assert usage.read_state() == {}
+    n_posts = post.call_count
+    usage.send()
+    assert post.call_count == n_posts
+
+
+def test_ask(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import typer
+
+    monkeypatch.setenv("CALKIT_USER_HOME", str(tmp_path))
+    monkeypatch.setattr(usage, "get_source", lambda: "terminal")
+    answers: list[bool] = []
+
+    def confirm(text: str, default: bool) -> bool:
+        assert default is False
+        return answers.pop()
+
+    monkeypatch.setattr(typer, "confirm", confirm)
+    # Not without someone there to answer, or where something else runs it
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: False)
+    usage.ask()
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: True)
+    monkeypatch.setattr(usage, "get_source", lambda: "agent")
+    usage.ask()
+    assert usage.get_choice() is None
+    assert not capsys.readouterr().out
+    # Either answer is kept, so it's only asked once
+    monkeypatch.setattr(usage, "get_source", lambda: "terminal")
+    for answer in [False, True]:
+        answers.append(answer)
+        usage.ask()
+        assert usage.get_choice() is answer
+        usage.ask()
+        cfg = config.read()
+        cfg.share_usage = None
+        cfg.write()

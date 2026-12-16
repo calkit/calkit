@@ -324,6 +324,20 @@ export function activate(context: vscode.ExtensionContext): {
   extensionContextRef = context;
   outputChannel = vscode.window.createOutputChannel("Calkit");
   context.subscriptions.push(outputChannel);
+  // Tell Calkit what runs it, for those who share usage, which it does only
+  // if turned on there and not turned off here
+  process.env.CALKIT_CLIENT = "vscode";
+  const applyTelemetrySetting = () => {
+    if (vscode.env.isTelemetryEnabled) {
+      delete process.env.CALKIT_SHARE_USAGE;
+    } else {
+      process.env.CALKIT_SHARE_USAGE = "false";
+    }
+  };
+  applyTelemetrySetting();
+  context.subscriptions.push(
+    vscode.env.onDidChangeTelemetryEnabled(applyTelemetrySetting),
+  );
   // Before anything runs calkit, which VS Code may not have on PATH
   const addedDirs = missingInstallDirs(
     process.env,

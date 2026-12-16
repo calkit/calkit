@@ -197,8 +197,9 @@ def test_list_templates():
         ["calkit", "list", "templates", "--json"], text=True
     )
     groups = json.loads(out)
-    assert set(groups) == {"latex", "project"}
+    assert set(groups) == {"latex", "typst", "project"}
     assert "latex/article" in [t["name"] for t in groups["latex"]]
+    assert "typst/ieee" in [t["name"] for t in groups["typst"]]
     assert all(t["title"] for t in groups["project"])
     # One kind at a time, for a picker that only wants one
     out = subprocess.check_output(

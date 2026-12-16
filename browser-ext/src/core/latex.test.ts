@@ -460,6 +460,18 @@ describe("getShownValue", () => {
     expect(getShownValue(1, "m")).toBe("1.000000 × 10⁰");
     expect(getShownValue(1.5e17, ".1m")).toBe("1.5 × 10¹⁷");
     expect(getShownValue(-Infinity, ".2m")).toBe("-inf");
+    // A percentage written as LaTeX needs it, and a sign for positive
+    // numbers, as calkit.sty prints them
+    expect(getShownValue(0.30868, ".0\\%")).toBe("31%");
+    expect(getShownValue(0.30868, "+.0\\%")).toBe("+31%");
+    expect(getShownValue(-0.141, "+.3f")).toBe("-0.141");
+    expect(getShownValue(0.13, "+.3f")).toBe("+0.130");
+    expect(getShownValue(868.37, "+.2m")).toBe("+8.68 × 10²");
+    expect(getShownValue(1.5, "+")).toBe("+1.5");
+    expect(getShownValue(0.13, "-.2f")).toBe("0.13");
+    // A negative number that rounds to zero keeps its minus, as in Python
+    expect(getShownValue(-0.0004, "+.2f")).toBe("-0.00");
+    expect(getShownValue(-0.001, "+.0\\%")).toBe("-0%");
   });
   test("falls back to six significant figures", () => {
     expect(getShownValue(0.4075738095238095, "")).toBe("0.407574");

@@ -330,12 +330,32 @@ export function citationProblems(
  * `.2f`, `.2r` for significant figures without exponents, or `.2m` for
  * scientific notation as math, e.g., 1.23 × 10⁴, as far as that's simple
  * to follow, else to 6 significant figures.
+ *
+ * A percentage may be written `\%`, as LaTeX needs, and a leading `+`
+ * gives positive numbers a sign too, as in Python.
  */
 export function getShownValue(value: unknown, format: string): string {
   if (typeof value !== "number") {
     return typeof value === "string" ? value : JSON.stringify(value);
   }
-  const spec = /^(,)?(?:\.(\d+))?([fFeEgGmr%d])?$/.exec(format.trim());
+  const [, sign, rest] = /^([+-]?)(.*)$/s.exec(
+    format.trim().replace(/\\%/g, "%"),
+  ) ?? ["", "", ""];
+  const shown =
+    getUnsignedShownValue(value, rest) ?? String(Number(value.toPrecision(6)));
+  // A negative number, or zero rounded from one, has its minus already
+  return sign === "+" && !/^[-\u2212]/.test(shown) ? `+${shown}` : shown;
+}
+
+/**
+ * A value by a Python format spec without a sign, or `undefined` for one
+ * that isn't followed.
+ */
+function getUnsignedShownValue(
+  value: number,
+  format: string,
+): string | undefined {
+  const spec = /^(,)?(?:\.(\d+))?([fFeEgGmr%d])?$/.exec(format);
   const digits = spec?.[2] === undefined ? undefined : Number(spec[2]);
   const kind = spec?.[3];
   if (spec && (kind || spec[1])) {
@@ -428,7 +448,7 @@ export function getShownValue(value: unknown, format: string): string {
       maximumFractionDigits: digits ?? (kind ? 6 : 20),
     });
   }
-  return String(Number(value.toPrecision(6)));
+  return undefined;
 }
 
 /** A number typed into a document's text that looks like a result. */

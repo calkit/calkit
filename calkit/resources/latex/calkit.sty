@@ -88,13 +88,18 @@
                   { \seq_item:Nn \l__calkit_spec_seq { 3 } }
                 \tl_set:Nx \l__calkit_number_tl {#2}
                 \tl_clear:N \l__calkit_suffix_tl
-                % A sign for positive numbers too, as in Python
+                % A sign for positive numbers too, as in Python, but not
+                % on an exponent, and a minus kept on a negative number
+                % that rounds to zero, e.g., -0.001 as -0%
                 \tl_set:Nx \l__calkit_sign_tl
                   { \seq_item:Nn \l__calkit_spec_seq { 2 } }
                 \str_if_eq:VnT \l__calkit_sign_tl { + }
                   {
                     \tl_put_right:Nn \l__calkit_opts_tl
-                      { print-implicit-plus = true , }
+                      {
+                        print-mantissa-implicit-plus = true ,
+                        round-zero-positive = false ,
+                      }
                   }
                 % A percentage is the number times 100, to fixed places
                 \str_if_eq:VVT \l__calkit_type_tl \c_percent_str

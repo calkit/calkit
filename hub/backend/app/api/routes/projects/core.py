@@ -3693,7 +3693,7 @@ def post_project_question(
 def _apply_question_update(
     existing: str | dict,
     req: "QuestionPut",
-    rendered_answer: str | None = None,
+    rendered: dict[str, str | None] | None = None,
 ) -> str | dict:
     """Apply a QuestionPut to a calkit.yaml question entry.
 
@@ -3701,10 +3701,12 @@ def _apply_question_update(
     empty hypothesis/answer/evidence so calkit.yaml stays clean), and collapses
     back to a bare string when only the question text remains.
 
-    ``rendered_answer`` is what the editor was shown for a conditional
-    answer; sending it back unchanged keeps the conditional rather than
-    freezing it to the branch that currently holds.
+    ``rendered`` maps a templated field, e.g., ``answer`` or ``rationale``,
+    to the text the editor was shown for it. Sending that back unchanged
+    keeps the template, e.g., ``{beta:.2f}`` or a conditional answer, rather
+    than freezing it to the values or branch that hold today.
     """
+    rendered = rendered or {}
     if isinstance(existing, str):
         question: dict = {"question": existing}
     elif isinstance(existing, dict):
@@ -3713,22 +3715,19 @@ def _apply_question_update(
         raise HTTPException(422, "Invalid question entry")
     if req.question:
         question["question"] = req.question
-    if req.hypothesis:
-        question["hypothesis"] = req.hypothesis
-    else:
+    if not req.hypothesis:
         question.pop("hypothesis", None)
+    elif req.hypothesis != rendered.get("hypothesis"):
+        question["hypothesis"] = req.hypothesis
     for field in ("approach", "rationale"):
         if field in req.model_fields_set:
-            if getattr(req, field):
-                question[field] = getattr(req, field)
-            else:
+            if not getattr(req, field):
                 question.pop(field, None)
-    unchanged = calkit.questions.is_conditional(question.get("answer")) and (
-        req.answer == rendered_answer
-    )
+            elif getattr(req, field) != rendered.get(field):
+                question[field] = getattr(req, field)
     if not req.answer:
         question.pop("answer", None)
-    elif not unchanged:
+    elif req.answer != rendered.get("answer"):
         question["answer"] = req.answer
     evidence = []
     for ev in req.evidence:
@@ -3797,22 +3796,36 @@ def put_project_question(
         raise HTTPException(404, "Question not found")
     idx = number - 1
     existing = ck_questions[idx]
-    rendered_answer = None
-    if isinstance(existing, dict) and calkit.questions.is_conditional(
-        existing.get("answer")
-    ):
-        rendered_answer = _render_template(
-            existing["answer"],
-            _evidence_values(
-                project=project,
-                repo=repo,
-                ref=None,
-                evidence_ck=existing.get("evidence") or [],
-                cache={},
-            ),
+    # What the editor was shown for each templated field, so one sent back
+    # unchanged keeps its template
+    templated = (
+        {
+            field: existing[field]
+            for field in ("hypothesis", "approach", "rationale", "answer")
+            if isinstance(existing.get(field), dict)
+            or "{" in str(existing.get(field) or "")
+        }
+        if isinstance(existing, dict)
+        else {}
+    )
+    values = (
+        _evidence_values(
+            project=project,
+            repo=repo,
+            ref=None,
+            evidence_ck=existing.get("evidence") or [],
+            cache={},
         )
+        if templated
+        else {}
+    )
     ck_questions[idx] = _apply_question_update(
-        existing, req, rendered_answer=rendered_answer
+        existing,
+        req,
+        rendered={
+            field: _render_template(text, values)
+            for field, text in templated.items()
+        },
     )
     ck_info["questions"] = ck_questions
     ryaml.dump(ck_info, Path(repo.working_dir, "calkit.yaml"))

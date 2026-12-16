@@ -325,7 +325,8 @@ characters.
 <!-- TODO: needs human review -->
 
 A percentage is written `\%` in the format, e.g.,
-`\ckvalue[.0\%]{results/shares.json}{pacific}`, since `%` starts a comment in LaTeX.
+`\ckvalue[.0\%]{results/shares.json}{pacific}`, since `%` starts a comment
+in LaTeX.
 As in Python, the value is multiplied by 100 and written to fixed places
 with a percent sign, e.g., 0.3087 → 31% with `.0\%`,
 so a share the pipeline writes as a fraction needn't be converted.

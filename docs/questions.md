@@ -137,8 +137,8 @@ A `result` takes either `values` or the older `key`, not both.
 
 The value behind a `value` entry is never copied into `calkit.yaml`.
 To use it in the `answer`, `hypothesis`, `approach`, `rationale`, `notes`,
-or an evidence `explanation`, write its name in braces, optionally with a Python format
-spec, `r` for
+or an evidence `explanation`, write its name in braces, optionally with a
+Python format spec, `r` for
 [significant figures in full](latex.md#formatting-values), e.g.,
 `{rate:.2r}`, or `m` for
 [scientific notation as math](latex.md#formatting-values), e.g.,

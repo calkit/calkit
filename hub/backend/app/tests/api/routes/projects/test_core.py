@@ -2547,11 +2547,11 @@ def test_apply_question_update_builds_object() -> None:
     conditional = {"if p < 0.05": "yes", "else": "no"}
     existing = {"question": "q?", "answer": conditional}
     out = _apply_question_update(
-        existing, QuestionPut(answer="no"), rendered_answer="no"
+        existing, QuestionPut(answer="no"), rendered={"answer": "no"}
     )
     assert isinstance(out, dict) and out["answer"] == conditional
     out = _apply_question_update(
-        existing, QuestionPut(answer="maybe"), rendered_answer="no"
+        existing, QuestionPut(answer="maybe"), rendered={"answer": "no"}
     )
     assert isinstance(out, dict) and out["answer"] == "maybe"
     # The approach is kept when not sent, so an older client can't clear
@@ -2577,6 +2577,32 @@ def test_apply_question_update_builds_object() -> None:
     assert isinstance(out, dict) and out["rationale"] == "Faster."
     out = _apply_question_update(reasoned, QuestionPut(rationale=""))
     assert isinstance(out, dict) and "rationale" not in out
+    # A templated rationale sent back as it rendered keeps its template,
+    # e.g., after an unrelated edit, while an edited one replaces it, as do
+    # the other templated fields
+    templated = {
+        "question": "q?",
+        "hypothesis": "Above {beta:.1f}",
+        "rationale": "Detrending gives {beta:.2f}",
+        "answer": "Yes, {beta:.2f}",
+    }
+    shown = {
+        "hypothesis": "Above 1.0",
+        "rationale": "Detrending gives 1.05",
+        "answer": "Yes, 1.05",
+    }
+    out = _apply_question_update(
+        templated, QuestionPut(question="q, fixed?", **shown), rendered=shown
+    )
+    assert isinstance(out, dict) and out["question"] == "q, fixed?"
+    for field in ("hypothesis", "rationale", "answer"):
+        assert out[field] == templated[field]
+    edited = {**shown, "rationale": "Detrending gives 1.1"}
+    out = _apply_question_update(
+        templated, QuestionPut(**edited), rendered=shown
+    )
+    assert isinstance(out, dict) and out["rationale"] == "Detrending gives 1.1"
+    assert out["answer"] == templated["answer"]
 
 
 def test_apply_question_update_figure_evidence_drops_key() -> None:

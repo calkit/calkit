@@ -8346,6 +8346,39 @@ export type TypstComponents = {
 }
 
 /**
+ * NamedEntity
+ *
+ * Something calkit.yaml names, which documents refer to by the name
+ * instead of its path, as ``calkit.entities.get_entities`` finds them.
+ */
+export type NamedEntity = {
+  /**
+   * Kind
+   */
+  kind: string
+  /**
+   * Name
+   */
+  name: string
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Key
+   */
+  key?: string | null
+  /**
+   * Title
+   */
+  title?: string | null
+  /**
+   * Description
+   */
+  description?: string | null
+}
+
+/**
  * TypstComponentsRequest
  */
 export type TypstComponentsRequest = {
@@ -13629,6 +13662,49 @@ export type GetProjectResultsResponses = {
 
 export type GetProjectResultsResponse =
   GetProjectResultsResponses[keyof GetProjectResultsResponses]
+
+export type GetProjectEntitiesData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: {
+    /**
+     * Ref
+     */
+    ref?: string | null
+  }
+  url: "/projects/{owner_name}/{project_name}/entities"
+}
+
+export type GetProjectEntitiesErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectEntitiesError =
+  GetProjectEntitiesErrors[keyof GetProjectEntitiesErrors]
+
+export type GetProjectEntitiesResponses = {
+  /**
+   * Response Projects-Get Project Entities
+   *
+   * Successful Response
+   */
+  200: Array<NamedEntity>
+}
+
+export type GetProjectEntitiesResponse =
+  GetProjectEntitiesResponses[keyof GetProjectEntitiesResponses]
 
 export type GetProjectFigureData = {
   body?: never

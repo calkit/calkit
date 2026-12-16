@@ -2191,6 +2191,20 @@ class QuartoComponents(BaseModel):
     problems: list[str] = []
 
 
+class NamedEntity(BaseModel):
+    """Something calkit.yaml names, which documents refer to by the name
+    instead of its path, as ``calkit.entities.get_entities`` finds them.
+    """
+
+    kind: str
+    name: str
+    path: str
+    # Where a value is in its file
+    key: str | None = None
+    title: str | None = None
+    description: str | None = None
+
+
 class TypstComponentsRequest(BaseModel):
     path: str
     # Unsaved text, by project path, read instead of what's committed

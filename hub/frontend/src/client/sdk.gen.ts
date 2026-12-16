@@ -244,6 +244,8 @@ import type {
   GetProjectResponses,
   GetProjectResultsErrors,
   GetProjectResultsResponses,
+  GetProjectEntitiesErrors,
+  GetProjectEntitiesResponses,
   GetProjectsErrors,
   GetProjectShowcaseErrors,
   GetProjectShowcaseResponses,
@@ -5209,6 +5211,49 @@ export class ProjectsService {
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
       url: "/projects/{owner_name}/{project_name}/results",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Get Project Entities
+   *
+   * What calkit.yaml names, e.g., figures, tables, results, and values,
+   * which documents can refer to by name.
+   */
+  public static getProjectEntities<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      ref?: string | null
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectEntitiesResponses,
+    GetProjectEntitiesErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "query", key: "ref" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectEntitiesResponses,
+      GetProjectEntitiesErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/entities",
       ...options,
       ...params,
     })

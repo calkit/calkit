@@ -218,6 +218,7 @@ from app.models.core import (
     ROLE_NAMES,
     SUBPROJECT_SEP,
     ArtifactComponent,
+    NamedEntity,
 )
 from app.models.projects import (
     Showcase,
@@ -7404,6 +7405,53 @@ def post_project_quarto_components(
     )
 
 
+@router.get("/projects/{owner_name}/{project_name}/entities")
+def get_project_entities(
+    owner_name: str,
+    project_name: str,
+    current_user: CurrentUserOptional,
+    session: SessionDep,
+    ref: str | None = None,
+) -> list[NamedEntity]:
+    """What calkit.yaml names, e.g., figures, tables, results, and values,
+    which documents can refer to by name.
+    """
+    project = app.projects.get_project(
+        session=session,
+        owner_name=owner_name,
+        project_name=project_name,
+        current_user=current_user,
+        min_access_level="read",
+    )
+    repo = get_repo(
+        project=project,
+        user=current_user,
+        session=session,
+        ttl=DEFAULT_REPO_TTL,
+        ref=ref,
+        read_only=True,
+    )
+    ck_info = app.projects.get_ck_info_for_ref(
+        project=project, repo=repo, ref=ref
+    )
+    try:
+        entities = calkit.entities.get_entities(ck_info)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    return [
+        NamedEntity(
+            kind=e.kind,
+            name=e.name,
+            path=e.path,
+            key=e.key,
+            title=e.title,
+            description=e.description,
+        )
+        for names in entities.values()
+        for e in names.values()
+    ]
+
+
 @router.post("/projects/{owner_name}/{project_name}/typst-components")
 def post_project_typst_components(
     owner_name: str,
@@ -7473,6 +7521,11 @@ def post_project_typst_components(
     except ValueError as e:
         results = {}
         problems.append(str(e))
+    try:
+        entities = calkit.entities.get_entities(ck_info)
+    except Exception:
+        # Already reported by results_by_name, which reads them too
+        entities = {}
     # Its own and those of the Typst files it loads, which the caller
     # fetches too
     loaded = [
@@ -7504,14 +7557,16 @@ def post_project_typst_components(
     values = []
     components = []
     for document, c in found:
-        path = calkit.typst.get_component_path(c, results)
+        path = calkit.typst.get_component_path(c, results, entities)
         if path is None:
             continue
         if c.kind in ("value", "refval"):
+            # A value shown by name is at the key calkit.yaml names
+            named = entities.get("value", {}).get(c.source)
             values.append(
                 calkit.quarto.QuartoValue(
                     source=c.source,
-                    key=c.key or "",
+                    key=c.key or (named.key if named else None) or "",
                     format=c.format,
                     path=path,
                     line=c.line if document == doc_path else 0,

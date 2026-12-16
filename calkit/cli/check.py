@@ -9,6 +9,7 @@ import platform as _platform
 import re
 import shutil
 import subprocess
+import sys
 from typing import Annotated, Any, Callable
 
 import dotenv
@@ -2887,9 +2888,22 @@ def check_publication(
         bool,
         typer.Option(
             "--fix",
-            help="Replace each number that clearly matches one pipeline "
-            "value, i.e., is shown to within 1%, with the \\ckvalue "
-            "suggested.",
+            help="Interactively choose \\ckvalue replacements in a terminal; "
+            "replace clear matches automatically otherwise.",
+        ),
+    ] = False,
+    ignore_small_integers: Annotated[
+        bool,
+        typer.Option(
+            "--ignore-small-integers",
+            help="Skip integers from 1 to 9.",
+        ),
+    ] = False,
+    ignore_math_integers: Annotated[
+        bool,
+        typer.Option(
+            "--ignore-math-integers",
+            help="Skip integers in LaTeX math mode.",
         ),
     ] = False,
 ) -> None:
@@ -2900,15 +2914,15 @@ def check_publication(
     YAML, and TOML files the pipeline writes, including the values
     notebook stages save from their cells. A number matches a value that
     rounds to it at the precision shown, and is reported with the
-    \\ckvalue that would show it. One a value only nearly rounds to, e.g.,
-    235 where the pipeline says 235.85, is a likely mismatch. The rest
-    have no source in the pipeline, which is fine for a number from a
-    reference or a setting, but not for a result.
+    \\ckvalue that would show it. A value that only nearly rounds to, e.g.,
+    235 where the pipeline says 235.85, is a likely mismatch. Use
+    ``\\ckrefval`` for reference values, ``\\ckval`` for settings, and
+    ``\\ckvalue`` for pipeline results.
 
     Comments, the preamble but for an abstract, citations,
     cross-references, options, years, days of a month, numbers naming,
-    e.g., a figure or section, and integers under 10 are skipped, as are
-    lines with a '% calkit: ignore' comment.
+    e.g., a figure or section, and lines with a '% calkit: ignore' comment
+    are skipped. Use --ignore-small-integers to skip integers from 1 to 9.
 
     Exits with an error for any likely mismatch, and, with --strict, for
     any number that matches a pipeline value.
@@ -2945,19 +2959,38 @@ def check_publication(
             raise_error(f"{document} doesn't exist")
         documents = [document]
     checks = [
-        _check_publication(d, wdir=wdir, ck_info=ck_info) for d in documents
+        _check_publication(
+            d,
+            wdir=wdir,
+            ck_info=ck_info,
+            ignore_small_integers=ignore_small_integers,
+            ignore_math_integers=ignore_math_integers,
+        )
+        for d in documents
     ]
     fixed: list[str] = []
+    ignored: list[str] = []
     if fix:
+        interactive = not json_output and sys.stdin.isatty()
         for check in checks:
-            fixed += fix_publication(check, wdir=wdir)
-        if fixed:
+            replacements, marked_ignored = fix_publication(
+                check, wdir=wdir, interactive=interactive
+            )
+            fixed += replacements
+            ignored += marked_ignored
+        if fixed or ignored:
             checks = [
-                _check_publication(d, wdir=wdir, ck_info=ck_info)
+                _check_publication(
+                    d,
+                    wdir=wdir,
+                    ck_info=ck_info,
+                    ignore_small_integers=ignore_small_integers,
+                    ignore_math_integers=ignore_math_integers,
+                )
                 for d in documents
             ]
     numbers = [n for check in checks for n in check.numbers]
-    failed = any(n.status == "mismatch" for n in numbers) or (
+    failed = any(n.status in ("mismatch", "bound-fail") for n in numbers) or (
         strict and any(n.status == "matches" for n in numbers)
     )
     if json_output:
@@ -2972,10 +3005,17 @@ def check_publication(
         for line in fixed:
             calkit.echo(f"  {line}")
         calkit.echo("")
+    if ignored:
+        calkit.echo(f"Marked {len(ignored)} lines to ignore:")
+        for line in ignored:
+            calkit.echo(f"  {line}")
+        calkit.echo("")
     statuses = {
         "mismatch": ("Mismatch", "red"),
         "matches": ("Matches", "yellow"),
         "no-source": ("No source", "dim"),
+        "bound-pass": ("Within bound", "green"),
+        "bound-fail": ("Bound violated", "red"),
     }
     console = Console()
     for check in checks:
@@ -2996,8 +3036,15 @@ def check_publication(
         table.add_column("Context")
         for n in check.numbers:
             label, style = statuses[n.status]
-            typed = n.text + ("%" if n.percent else "")
-            if n.candidates:
+            typed = (
+                (f"{n.constraint} " if n.constraint else "")
+                + n.text
+                + n.suffix
+                + ("%" if n.percent else "")
+            )
+            if n.constraint and n.candidates:
+                value = ", ".join(f"{v.value:g}" for v in n.candidates)
+            elif n.candidates:
                 best = n.candidates[0]
                 value = f"{best.value:g} -> {n.shown}"
                 if n.status == "mismatch":
@@ -3021,11 +3068,34 @@ def check_publication(
                 + ", ".join(check.unbuilt)
             )
     n_matches = sum(n.status == "matches" for n in numbers)
-    n_mismatches = sum(n.status == "mismatch" for n in numbers)
+    n_mismatches = sum(
+        n.status in ("mismatch", "bound-fail") for n in numbers
+    )
+    match_degrees: dict[tuple[str, str], int] = {}
+    for number in numbers:
+        if number.status == "matches":
+            for candidate in {
+                (candidate.path, candidate.key)
+                for candidate in number.candidates
+            }:
+                match_degrees[candidate] = match_degrees.get(candidate, 0) + 1
+    n_exact_matches = 0
+    for number in numbers:
+        if number.status != "matches":
+            continue
+        candidates = {(c.path, c.key) for c in number.candidates}
+        if len(candidates) == 1 and match_degrees[next(iter(candidates))] == 1:
+            n_exact_matches += 1
+    n_ambiguous_matches = n_matches - n_exact_matches
+    n_bound_pass = sum(n.status == "bound-pass" for n in numbers)
     n_no_source = sum(n.status == "no-source" for n in numbers)
     calkit.echo(
-        f"\n{n_mismatches} likely mismatches, {n_matches} matching pipeline "
-        f"values, and {n_no_source} with no source in the pipeline."
+        f"\n{n_mismatches} likely mismatches, {n_exact_matches} exact "
+        f"{'match' if n_exact_matches == 1 else 'matches'}, "
+        f"{n_ambiguous_matches} ambiguous "
+        f"{'match' if n_ambiguous_matches == 1 else 'matches'}, "
+        f"{n_bound_pass} threshold checks within bounds, and {n_no_source} "
+        f"with no source in the pipeline."
     )
     if n_mismatches:
         calkit.echo(
@@ -3037,7 +3107,7 @@ def check_publication(
         calkit.echo(
             "Read each match with the \\ckvalue shown, so it follows the "
             "pipeline, after checking it's the value meant, or run with "
-            "--fix to replace the clear ones."
+            "--fix to choose a candidate interactively."
         )
     if failed:
         raise typer.Exit(1)

@@ -8,7 +8,9 @@ import calkit
 from calkit.dvc import run_dvc_command
 from calkit.reproducibility import (
     ReproCheck,
+    check_publication,
     check_reproducibility,
+    fix_publication,
     find_literals_in_project,
     find_retyped_values,
     find_scripts_not_in_pipeline,
@@ -566,10 +568,12 @@ def test_find_unattributed_numbers():
 
 
 def test_find_typed_numbers() -> None:
-    def texts(tex: str, main: bool = True) -> list[tuple]:
+    def texts(tex: str, main: bool = True, **options: bool) -> list[tuple]:
         return [
             (f["text"], f["line"], f["percent"], f["pair"])
-            for f in find_typed_numbers(tex, "main.tex", main=main)
+            for f in find_typed_numbers(
+                tex, "main.tex", main=main, **options
+            )
         ]
 
     tex = (
@@ -598,6 +602,7 @@ def test_find_typed_numbers() -> None:
         ("3.2", 7, False, None),
         ("12.5", 8, True, None),
         ("248", 8, False, None),
+        ("3", 11, False, None),
     ]
     # A sign is part of a number, and of its span, and an integer ending in
     # zeros may be rounded to its last nonzero digit
@@ -612,6 +617,110 @@ def test_find_typed_numbers() -> None:
         ("0.25", 1, False, None),
         ("870", 1, False, None),
     ]
+    metadata = (
+        r"\addressline{10 Ocean Road}"
+        r"\orcid{0000-0002-1234-5678}"
+        r"\postcode{12345}"
+        "\n200s, 10x, 9pt, and 1990s."
+    )
+    unit_numbers = find_typed_numbers(metadata, "main.tex")
+    assert [n["text"] for n in unit_numbers] == ["200", "10"]
+    assert [n["suffix"] for n in unit_numbers] == ["s", "x"]
+    exponent = find_typed_numbers(r"$10^{-300}$", "main.tex")[0]
+    assert exponent["text"] == "10^{-300}"
+    assert exponent["value"] == 1e-300
+    assert r"$10^{-300}$"[exponent["start"] : exponent["end"]] == (
+        "10^{-300}"
+    )
+    assert [
+        n["text"]
+        for n in find_typed_numbers(
+            "under 1\\%, greater than 10x, and <5.", "main.tex",
+        )
+    ] == ["1", "10", "5"]
+    assert [
+        n["constraint"]
+        for n in find_typed_numbers(
+            "under 1\\%, greater than 10x, and <5.",
+            "main.tex",
+        )
+    ] == ["under", "greater than", "<"]
+    assert texts("factor of 4 and 12") == [
+        ("4", 1, False, None),
+        ("12", 1, False, None),
+    ]
+    assert texts("factor of 4 and 12", ignore_small_integers=True) == [
+        ("12", 1, False, None)
+    ]
+    assert texts("$12$ and 12", ignore_math_integers=True) == [
+        ("12", 1, False, None)
+    ]
+
+
+def test_publication_bounds_and_interactive_fix(tmp_dir, monkeypatch) -> None:
+    os.makedirs("results")
+    with open("results/values.json", "w") as f:
+        json.dump(
+            {
+                "value": 1.01,
+                "first": 0.42,
+                "second": 0.42,
+                "factor": 4,
+                "scale": 1e-300,
+            },
+            f,
+        )
+    os.makedirs("paper")
+    with open("paper/main.tex", "w") as f:
+        f.write(
+            "\\documentclass{article}\n"
+            "\\begin{document}\n"
+            "A value under 1 is expected.\n"
+            "A value greater than 1 is expected.\n"
+            "The factor was 4.\n"
+            "The scale is $10^{-300}$.\n"
+            "A 0.42.\n"
+            "B 0.42.\n"
+            "C 0.42.\n"
+            "\\end{document}\n"
+        )
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                "calculate": {
+                    "kind": "python-script",
+                    "script_path": "calculate.py",
+                    "outputs": ["results/values.json"],
+                }
+            }
+        }
+    }
+    check = check_publication("paper/main.tex", ck_info=ck_info)
+    assert [n.status for n in check.numbers[:2]] == [
+        "bound-fail",
+        "bound-pass",
+    ]
+    assert check.numbers[0].suggestion is None
+    assert check.numbers[1].suggestion is None
+    assert check.numbers[2].status == "matches"
+    assert check.numbers[2].candidates[0].key == "factor"
+    assert check.numbers[3].status == "matches"
+    assert check.numbers[3].candidates[0].key == "scale"
+    replace_check = check_publication("paper/main.tex", ck_info=ck_info)
+    choices = iter(["s", "s", "2", "i", "s"])
+    monkeypatch.setattr("builtins.input", lambda _: next(choices))
+    replaced, ignored = fix_publication(
+        replace_check, interactive=True
+    )
+    assert len(replaced) == 1
+    assert len(ignored) == 1
+    with open("paper/main.tex") as f:
+        text = f.read()
+    assert "\\ckvalue[.2f]{results/values.json}{second}" in text
+    assert "The factor was 4." in text
+    assert "The scale is $10^{-300}$." in text
+    assert "B 0.42. % calkit: ignore" in text
+    assert "C 0.42." in text
 
 
 def test_find_unattributed_numbers_markdown():

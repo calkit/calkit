@@ -2647,7 +2647,15 @@ def test_check_references(tmp_dir):
 def test_check_publication(tmp_dir: Path) -> None:
     os.makedirs(".calkit/notebooks/outputs/fit.ipynb")
     with open(".calkit/notebooks/outputs/fit.ipynb/values.json", "w") as f:
-        json.dump({"slope": 0.5609, "serr": 0.0543, "n": 41}, f)
+        json.dump(
+            {
+                "slope": 0.5609,
+                "serr": 0.0543,
+                "n": 41,
+                "other_slope": 0.5609,
+            },
+            f,
+        )
     os.makedirs("results")
     with open("results/summary.json", "w") as f:
         json.dump(
@@ -2709,6 +2717,7 @@ def test_check_publication(tmp_dir: Path) -> None:
     assert result.returncode == 1
     assert "Mismatch" in result.stdout
     assert "235.85, which rounds to 236" in result.stdout
+    assert "4 exact matches, 1 ambiguous match" in result.stdout
     assert "\\ckvalue[.2f]{fit.ipynb}{slope}" in result.stdout
     assert "paper/results.tex:1:14" in result.stdout
     assert "Not built yet, so not matched against: results/b.json" in (
@@ -2751,8 +2760,7 @@ def test_check_publication(tmp_dir: Path) -> None:
         tex = f.read()
     assert "\\usepackage{calkit}\n\\begin{document}" in tex
     assert (
-        "The slope is \\ckvalue[.2f]{fit.ipynb}{slope} $\\pm$ "
-        "\\ckvalue[.2f]{fit.ipynb}{serr}, from 41 windows."
+        "The slope is 0.56 $\\pm$ 0.05, from 41 windows."
     ) in tex
     assert "\\ckvalue[.0f]{results/summary.json}{peak.unc} in 2026" in tex
     with open("paper/results.tex") as f:
@@ -2764,7 +2772,44 @@ def test_check_publication(tmp_dir: Path) -> None:
             ["calkit", "check", "pub", "--json"], text=True
         )
     )
-    assert [n["text"] for n in check["numbers"]] == ["41", "47"]
+    assert [n["text"] for n in check["numbers"]] == [
+        "0.56",
+        "0.05",
+        "41",
+        "47",
+    ]
+    with open("paper/main.tex") as f:
+        tex = f.read()
+    with open("paper/main.tex", "w") as f:
+        f.write(
+            tex.replace(
+                "\\end{document}",
+                "A factor of 4 and denominator $12$.\n\\end{document}",
+            )
+        )
+    included = json.loads(
+        subprocess.check_output(
+            ["calkit", "check", "pub", "--json"],
+            text=True,
+        )
+    )[0]
+    assert "4" in [n["text"] for n in included["numbers"]]
+    assert "12" in [n["text"] for n in included["numbers"]]
+    ignored_math = json.loads(
+        subprocess.check_output(
+            [
+                "calkit",
+                "check",
+                "pub",
+                "--json",
+                "--ignore-math-integers",
+                "--ignore-small-integers",
+            ],
+            text=True,
+        )
+    )[0]
+    assert "4" not in [n["text"] for n in ignored_math["numbers"]]
+    assert "12" not in [n["text"] for n in ignored_math["numbers"]]
     # Only LaTeX can be checked, and without a path there must be a
     # publication to check
     with open("notes.md", "w") as f:

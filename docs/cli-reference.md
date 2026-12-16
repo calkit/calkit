@@ -5027,9 +5027,11 @@ Options:
 
 Check the numbers typed into a publication against the pipeline.
 
-Finds the numbers in a LaTeX document's text, and the files it inputs, and matches each to the values \ckvalue could read from the JSON, YAML, and TOML files the pipeline writes, including the values notebook stages save from their cells. A number matches a value that rounds to it at the precision shown, and is reported with the \ckvalue that would show it. One a value only nearly rounds to, e.g., 235 where the pipeline says 235.85, is a likely mismatch. The rest have no source in the pipeline, which is fine for a number from a reference or a setting, but not for a result.
+Finds numbers in a LaTeX document's text and the files it inputs, then matches them to values \ckvalue could read from JSON, YAML, and TOML outputs, including notebook values. A value that rounds to the number at the precision shown is a match. One that nearly rounds to it, e.g., 235 where the pipeline says 235.85, is a likely mismatch. References use \ckrefval, settings use \ckval, and pipeline results use \ckvalue.
 
-Comments, the preamble but for an abstract, citations, cross-references, options, years, days of a month, numbers naming, e.g., a figure or section, and integers under 10 are skipped, as are lines with a '% calkit: ignore' comment.
+Inequalities such as under 1\%, greater than 10x, or <5 are checked against nearby pipeline values; a violated threshold is a mismatch. Exact one-to-one matches and ambiguous matches are reported separately.
+
+Comments, journal metadata, the preamble but for an abstract, citations, cross-references, options, years, days of a month, and numbers naming, e.g., a figure or section, are skipped. Integers 1–9 are included by default; use --ignore-small-integers to skip them. Lines with a '% calkit: ignore' comment are skipped. Scientific powers such as $10^{-300}$ and values with unit suffixes such as 200s and 10x are detected.
 
 Exits with an error for any likely mismatch, and, with --strict, for any number that matches a pipeline value.
 
@@ -5052,7 +5054,9 @@ Options:
 | `--wdir`   | str     | no       | .       | Project working directory.                                                                                             |
 | `--json`   | boolean | no       | False   | Output the report as JSON.                                                                                             |
 | `--strict` | boolean | no       | False   | Also fail for numbers typed out that match a pipeline value, rather than read with \ckvalue.                           |
-| `--fix`    | boolean | no       | False   | Replace each number that clearly matches one pipeline value, i.e., is shown to within 1%, with the \ckvalue suggested. |
+| `--fix`    | boolean | no       | False   | Interactively choose \ckvalue replacements in a terminal; replace clear matches automatically otherwise. |
+| `--ignore-small-integers` | boolean | no | False | Skip integers from 1 to 9. |
+| `--ignore-math-integers` | boolean | no | False | Skip integers in LaTeX math mode. |
 
 <a id="subcommand-check-kit"></a>
 

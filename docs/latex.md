@@ -326,21 +326,30 @@ Each number is reported as one of:
   It's likely a typo, a value truncated rather than rounded,
   or one copied before the pipeline last ran.
 - **No source**: nothing in the pipeline comes close.
-  That's fine for a number from a reference, which the report notes when
-  its sentence cites one, or a setting, e.g., a threshold,
-  but a result should come from the pipeline.
+  Use `\ckrefval` for a reference value, `\ckval` for a setting,
+  and `\ckvalue` for a pipeline result.
+- **Threshold**: an inequality such as `under 1\%`, `greater than 10x`,
+  or `<5` is checked when a nearby pipeline value is found.
+  A violated threshold is reported as a mismatch; thresholds aren't
+  replaced.
 
 Comments, the preamble other than an abstract, citations, cross-references,
 options, years, days of a month, numbers naming, e.g., a figure or section,
-and whole numbers under 10 are skipped,
-as are lines ending in a `% calkit: ignore` comment.
+are skipped, as are lines ending in a `% calkit: ignore` comment.
+Journal metadata such as `\addressline`, `\orcid`, and `\postcode` is skipped.
+Integers 1–9 are included by default; use `--ignore-small-integers` to skip
+them, or `--ignore-math-integers` to skip integers in math mode.
+Scientific powers such as `$10^{-300}$` and values with unit suffixes
+such as `200s` and `10x` are read as numbers.
 
 The check fails if it finds a likely mismatch,
 or, with `--strict`, any number that matches a pipeline value.
-With `--fix`, each number matching one pipeline value,
-and shown to within 1%, e.g., 0.56 or 868 but not 41,
-is replaced with its `\ckvalue`,
-and the document loads the `calkit` package if it didn't.
+The report separates exact one-to-one matches from ambiguous matches.
+With `--fix` in a terminal, choose a candidate `\ckvalue` for each match,
+mark its line to ignore, or leave it unchanged.
+Without an interactive terminal, `--fix` replaces only clear matches,
+shown to within 1%, e.g., 0.56 or 868 but not 41.
+The document loads the `calkit` package if it didn't.
 Add `--json` for the full report.
 
 ## Build dates

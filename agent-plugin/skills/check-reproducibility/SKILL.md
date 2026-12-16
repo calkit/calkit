@@ -111,10 +111,15 @@ Judgment, done here:
    - `matches`: a pipeline value rounds to it, and `suggestion` is the
      `\ckvalue` to replace it with. A short number can match by chance,
      e.g., "20 km" and a value of 19.6, so check the `candidates` before
-     replacing it. `--fix` replaces only the clear ones; review its diff.
+     replacing it. In a terminal, `--fix` prompts to choose a candidate,
+     ignore its line, or leave it unchanged. Without a terminal, it replaces
+     only clear matches; review its diff.
    - `mismatch`: a pipeline value nearly rounds to it, e.g., 235 where the
      pipeline says 235.85, so it's likely a typo, truncated, or stale. Tell
      the user which value the pipeline has rather than changing either.
+   - `bound-pass` and `bound-fail`: a nearby pipeline value satisfies or
+     violates an inequality. A violation is a mismatch; don't replace the
+     threshold.
    - `no-source`: the same judgment as `unattributed_numbers` above.
 
    The command exits non-zero only for a mismatch, or, with `--strict`,

@@ -1523,6 +1523,9 @@ class TypedNumber(BaseModel):
     status: str
     context: str
     percent: bool = False
+    suffix: str = ""
+    constraint: str | None = None
+    value: float = Field(default=0.0, exclude=True)
     # The value and uncertainty it's part of, e.g., '0.56 ± 0.05'
     pair: str | None = None
     # Whether its sentence cites a reference, so it's likely quoted
@@ -1554,12 +1557,22 @@ class PublicationCheck(BaseModel):
 
 
 # A number as typed: grouped by commas or not, with an exponent or not.
-# Not part of a word, e.g., NO2 or 9pt, a version, e.g., 3.1.2, or a key.
+# Not part of a word on its left, e.g., NO2, a version, or a key.
 _NUMBER_RE = re.compile(
     r"(?<![\w.\\@])"
     r"(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)"
-    r"(?P<exp>[eE][+-]?\d+)?"
-    r"(?![\w]|\.\d|,\d{3})"
+    r"(?P<exp>[eE][+-]?\d+|\s*\^\s*\{[+-]?\d+\})?"
+    r"(?![\d]|\.\d|,\d{3}|(?:pt|in|cm|mm|em|ex)\b)"
+)
+_CONSTRAINT_RE = re.compile(
+    r"(?P<operator><=|>=|<|>|≤|≥|"
+    r"\b(?:under|below|less than|at most|no more than|up to|"
+    r"greater than|above|more than|at least|over)\b)\s*$",
+    re.IGNORECASE,
+)
+_MATH_DELIMITER_RE = re.compile(
+    r"(?<!\\)\${1,2}|\\[\(\[]|\\[\)\]]|"
+    r"\\(?:begin|end)\{(?:math|displaymath|equation|align|gather)\*?\}"
 )
 # Between a value and its uncertainty, e.g., '0.56 $\pm$ 0.05'
 _PM_RE = re.compile(r"(?:\s|~|\$)*(?:\\pm|\\mp|±)(?:\s|~|\$|\{\})*")
@@ -1615,10 +1628,13 @@ def _mask_typed_number_zones(tex_source: str, main: bool) -> str:
         r"fontsize|scalebox|resizebox|raisebox|rule|kern|hskip|vskip|"
         r"renewcommand|newcommand|providecommand|def|sisetup|"
         r"pdfmapline)\*?\s*(?:\{(?:[^{}]|\{[^{}]*\})*\}\s*)*",
+        r"\\(?:addressline|orcid|postcode)\b\s*(?:\[[^\]]*\]\s*)?"
+        r"\{(?:[^{}]|\{[^{}]*\})*\}",
         # The base of a power of ten, e.g., in 3.2 \times 10^{15}
         r"(?:\\times|\\cdot|×)\s*10(?=\s*\^)",
         # Superscripts and subscripts, e.g., km^2 or x_1
-        r"[\^_]\s*(?:\{[^{}]*\}|\\?[A-Za-z]+|-?\d)",
+        r"(?:(?<!10)\^\s*(?:\{[^{}]*\}|\\?[A-Za-z]+|-?\d)|"
+        r"_\s*(?:\{[^{}]*\}|\\?[A-Za-z]+|-?\d))",
     ]
     for pattern in patterns:
         masked = re.sub(pattern, _mask_match, masked, flags=re.DOTALL)
@@ -1647,7 +1663,11 @@ def _mask_typed_number_zones(tex_source: str, main: bool) -> str:
 
 
 def find_typed_numbers(
-    tex_source: str, filepath: str, main: bool = True
+    tex_source: str,
+    filepath: str,
+    main: bool = True,
+    ignore_small_integers: bool = False,
+    ignore_math_integers: bool = False,
 ) -> list[dict[str, Any]]:
     """Numbers typed into the text of a LaTeX file.
 
@@ -1656,8 +1676,9 @@ def find_typed_numbers(
     cross-references, labels, options and lengths, values read with
     ``\\ckvalue``, super- and subscripts, years, days of a month, numbers
     naming a figure, section, equation, reference, or the like, and
-    integers under 10, unless part of a percentage or an uncertainty. So
-    are lines with a ``% calkit: ignore`` comment.
+    integers under 10 when requested, unless part of a percentage,
+    uncertainty, or threshold. So are lines with a
+    ``% calkit: ignore`` comment.
 
     Parameters
     ----------
@@ -1668,6 +1689,10 @@ def find_typed_numbers(
     main : bool
         Whether the file is the document itself, rather than one it
         inputs, so it has a preamble.
+    ignore_small_integers : bool
+        Whether to skip integers from 1 to 9.
+    ignore_math_integers : bool
+        Whether to skip integers inside math mode.
 
     Returns
     -------
@@ -1680,6 +1705,9 @@ def find_typed_numbers(
         - figures_unit: for an integer ending in zeros, e.g., 1,300, the
           step of its last nonzero digit, since it may be rounded to it
         - percent: whether it's a percentage
+        - suffix: any letters directly after the number, e.g., ``s`` in
+          ``200s``
+        - constraint: an inequality or preposition, if one precedes it
         - pair: the value and uncertainty it's part of, if any
         - uncertainty: whether it's the uncertainty in a pair
         - file, line, column: where it is, 1-indexed
@@ -1692,7 +1720,13 @@ def find_typed_numbers(
     for match in _NUMBER_RE.finditer(masked):
         num, exp = match.group("num"), match.group("exp") or ""
         digits = num.replace(",", "")
-        exponent = int(exp[1:]) if exp else 0
+        superscript = bool(exp and "^" in exp)
+        exponent_match = re.search(r"[+-]?\d+", exp) if superscript else None
+        exponent = (
+            int(exponent_match.group())
+            if exponent_match is not None
+            else int(exp[1:]) if exp else 0
+        )
         decimals = len(digits.partition(".")[2])
         unit = 10.0 ** (exponent - decimals)
         figures_unit = unit
@@ -1707,15 +1741,33 @@ def find_typed_numbers(
             and before[:1] != "-"
             and not (before[:1].isalnum() or before[:1] in ")}]")
         )
+        preceding = masked[max(0, start - 32) : start]
+        constraint_match = _CONSTRAINT_RE.search(preceding)
+        constraint = (
+            constraint_match.group("operator").lower()
+            if constraint_match is not None
+            else None
+        )
+        suffix_match = re.match(r"[A-Za-z]+", masked[match.end() :])
+        value = (
+            10.0**exponent
+            if superscript
+            else float(digits + exp)
+            if exp
+            else float(digits)
+        )
         found.append(
             {
-                "text": num + exp,
-                "value": (-1 if negative else 1) * float(digits + exp),
+                "text": num + exp.strip(),
+                "value": (-1 if negative else 1) * value,
                 "negative": negative,
                 "unit": unit,
                 "figures_unit": figures_unit,
                 "integer": "." not in digits and not exp,
                 "percent": bool(_PERCENT_RE.match(masked, match.end())),
+                "suffix": suffix_match.group() if suffix_match else "",
+                "constraint": constraint,
+                "superscript": superscript,
                 "pair": None,
                 "start": start - 1 if negative else start,
                 "end": match.end(),
@@ -1736,10 +1788,29 @@ def find_typed_numbers(
         line = lines[line_idx] if line_idx < len(lines) else ""
         if _IGNORE_RE.search(line):
             continue
+        if number["integer"] and ignore_math_integers:
+            delimiters = list(
+                _MATH_DELIMITER_RE.finditer(masked, 0, start)
+            )
+            in_math = False
+            for delimiter in delimiters:
+                token = delimiter.group()
+                if token.startswith(r"\begin{"):
+                    in_math = True
+                elif token.startswith(r"\end{"):
+                    in_math = False
+                else:
+                    in_math = not in_math
+            if in_math:
+                continue
         text = number["text"].replace(",", "")
-        exempt = number["percent"] or number["pair"]
+        exempt = (
+            number["percent"] or number["pair"] or number["constraint"]
+        )
         if number["integer"] and not exempt:
-            if abs(number["value"]) < 10 or text.startswith("0"):
+            if number["value"] == 0 or (
+                abs(number["value"]) < 10 and ignore_small_integers
+            ) or text.startswith("0"):
                 continue
             # A year, or a day of a month
             if len(number["text"]) == 4 and 1800 <= int(text) <= 2100:
@@ -1892,7 +1963,11 @@ def get_publication_documents(wdir: str, ck_info: dict) -> list[str]:
 
 
 def check_publication(
-    document: str, wdir: str = ".", ck_info: dict | None = None
+    document: str,
+    wdir: str = ".",
+    ck_info: dict | None = None,
+    ignore_small_integers: bool = False,
+    ignore_math_integers: bool = False,
 ) -> PublicationCheck:
     """Find the numbers typed into a LaTeX document, and match each to the
     pipeline values that could be what it shows.
@@ -1901,7 +1976,9 @@ def check_publication(
     with, e.g., 0.56 matches 0.5609, and 1,250 matches 1,246, since its
     last zero may be rounding. One that only rounds to a
     step away, e.g., 235 for 235.85, and is within 1% of it, is a likely
-    mistake. A number shown too coarsely to say, e.g., 3, isn't matched.
+    mistake. A number shown too coarsely to say, e.g., 3, isn't matched. A
+    threshold is checked against nearby pipeline values, without replacing
+    it.
 
     Parameters
     ----------
@@ -1928,6 +2005,8 @@ def check_publication(
         """The ``\\ckvalue`` format that shows a value as typed."""
         text = number["text"]
         group = "," if "," in text else ""
+        if number.get("superscript"):
+            return "round-mode=figures,round-precision=1"
         if by_figures:
             n_figures = len(text.replace(",", "").rstrip("0"))
             return f"round-mode=figures,round-precision={n_figures}"
@@ -1942,8 +2021,29 @@ def check_publication(
         """A value rounded to the step a number is shown with, with its
         sign only if the number is typed with one.
         """
+        if number.get("superscript"):
+            return number["text"]
         decimals = max(0, -round(math.log10(number["unit"])))
         return f"{value if number['negative'] else abs(value):.{decimals}f}"
+
+    def satisfies_bound(value: float, operator: str, bound: float) -> bool:
+        if operator in (
+            "<",
+            "<=",
+            "≤",
+            "under",
+            "below",
+            "less than",
+            "at most",
+            "no more than",
+            "up to",
+        ):
+            if operator in ("<=", "≤", "at most", "no more than", "up to"):
+                return value <= bound
+            return value < bound
+        if operator in (">=", "≥", "at least"):
+            return value >= bound
+        return value > bound
 
     def find_near(number: dict, tolerance: float) -> list[PipelineValue]:
         """Values within a tolerance of a number, closest first, which
@@ -2014,7 +2114,13 @@ def check_publication(
             newline="",
         ) as f:
             content = f.read()
-        found = find_typed_numbers(content, path, main=path == document)
+        found = find_typed_numbers(
+            content,
+            path,
+            main=path == document,
+            ignore_small_integers=ignore_small_integers,
+            ignore_math_integers=ignore_math_integers,
+        )
         _with_cited_keys(found, content, False)
         for number in found:
             target = abs(number["value"])
@@ -2025,7 +2131,24 @@ def check_publication(
             # or 220, which is too coarse to match on its own, but not
             # beside its value, from the same file
             partner = numbers[-1] if numbers else None
-            if (
+            if number["constraint"]:
+                tolerance = max(
+                    number["unit"] / 2,
+                    target * MAX_MATCH_TOLERANCE,
+                )
+                candidates = find_near(number, tolerance)
+                operator = number["constraint"]
+                if candidates and not number["constraint"]:
+                    status = (
+                        "bound-pass"
+                        if all(
+                            satisfies_bound(v.value, operator, number["value"])
+                            for v in candidates
+                        )
+                        else "bound-fail"
+                    )
+                    shown = number["text"]
+            elif (
                 number.get("uncertainty")
                 and partner is not None
                 and partner.status == "matches"
@@ -2042,9 +2165,15 @@ def check_publication(
                         status = "matches"
                         by_figures = unit != number["unit"]
                         break
-            if target > 0 and not candidates:
+            elif target > 0 and not candidates:
+                if number["superscript"] or (
+                    number["integer"] and target < 10
+                ):
+                    candidates = find_near(number, max(target, 1) * 1e-12)
+                    if candidates:
+                        status = "matches"
                 tolerance = number["unit"] / 2 * (1 + 1e-9)
-                if tolerance / target <= MAX_MATCH_TOLERANCE:
+                if not candidates and tolerance / target <= MAX_MATCH_TOLERANCE:
                     candidates = find_near(number, tolerance)
                 # Zeros ending an integer may be rounding, which is more of
                 # a guess, so it has to be shown more precisely
@@ -2055,7 +2184,7 @@ def check_publication(
                 ):
                     candidates = find_near(number, figures_tolerance)
                     by_figures = bool(candidates)
-                if candidates:
+                if candidates and not number["constraint"]:
                     status = "matches"
                 elif tolerance / target <= MAX_MATCH_TOLERANCE:
                     candidates = [
@@ -2066,7 +2195,7 @@ def check_publication(
                     ]
                     if candidates:
                         status = "mismatch"
-            if candidates:
+            if candidates and not number["constraint"]:
                 best = candidates[0]
                 shown = (
                     number["text"]
@@ -2088,6 +2217,9 @@ def check_publication(
                     percent=number["percent"],
                     pair=number["pair"],
                     cited=number.get("cited", False),
+                    suffix=number["suffix"],
+                    constraint=number["constraint"],
+                    value=number["value"],
                     candidates=candidates,
                     shown=shown,
                     suggestion=suggestion,
@@ -2106,16 +2238,15 @@ def check_publication(
     )
 
 
-def fix_publication(check: PublicationCheck, wdir: str = ".") -> list[str]:
-    """Replace the numbers a check matched to one pipeline value with
-    ``\\ckvalue``, loading calkit.sty in the document if it doesn't yet.
+def fix_publication(
+    check: PublicationCheck, wdir: str = ".", interactive: bool = False
+) -> tuple[list[str], list[str]]:
+    """Replace clear matches with ``\\ckvalue`` or prompt for each match.
 
-    Only a number shown precisely enough that matching by chance is
-    unlikely, i.e., to within 1%, e.g., 0.56 or 868 but not 41, is
-    replaced, along with its uncertainty, if it has one. A number matching
-    more than one value is left, unless the document already reads only
-    the first, and so is a mismatch, since which is right is for a person
-    to say.
+    Non-interactive fixing replaces only a number shown precisely enough
+    that matching by chance is unlikely, i.e., to within 1%, e.g., 0.56 or
+    868 but not 41. Interactive fixing lets a person choose any candidate,
+    ignore its line, or leave it unchanged.
 
     Parameters
     ----------
@@ -2126,10 +2257,12 @@ def fix_publication(check: PublicationCheck, wdir: str = ".") -> list[str]:
 
     Returns
     -------
-    list[str]
-        What was replaced, as ``file:line: text -> suggestion``.
+    tuple[list[str], list[str]]
+        What was replaced and marked to ignore.
     """
     from calkit.latex import add_package_load
+
+    replaced_numbers: list[TypedNumber] = []
 
     def is_clear(number: TypedNumber, previous: TypedNumber | None) -> bool:
         if number.status != "matches" or not number.suggestion:
@@ -2146,34 +2279,82 @@ def fix_publication(check: PublicationCheck, wdir: str = ".") -> list[str]:
             return (
                 previous is not None
                 and previous.pair == number.pair
-                and any(previous is r for r in replaced)
+                and any(previous is r for r in replaced_numbers)
             )
-        target = abs(float(number.text.replace(",", "")))
-        return number.unit / 2 / target <= MAX_MISMATCH_ERROR
+        target = abs(number.value)
+        return (
+            target > 0
+            and number.unit / 2 / target <= MAX_MISMATCH_ERROR
+        )
 
-    replaced: list[TypedNumber] = []
-    by_file: dict[str, list[TypedNumber]] = {}
-    for i, number in enumerate(check.numbers):
-        if is_clear(number, check.numbers[i - 1] if i else None):
-            replaced.append(number)
-            by_file.setdefault(number.file, []).append(number)
+    replaced: list[tuple[TypedNumber, str]] = []
+    ignore_lines: dict[str, set[int]] = {}
+    if interactive:
+        for number in check.numbers:
+            if number.status != "matches" or not number.candidates:
+                continue
+            if number.line in ignore_lines.get(number.file, set()):
+                continue
+            print(f"{number.file}:{number.line}: {number.text}")
+            format_spec = (number.suggestion or "").split("[", 1)[-1].split(
+                "]", 1
+            )[0]
+            suggestions = []
+            for i, candidate in enumerate(number.candidates, 1):
+                suggestion = (
+                    f"\\ckvalue[{format_spec}]"
+                    f"{{{candidate.path}}}{{{candidate.key}}}"
+                )
+                suggestions.append(suggestion)
+                print(f"  {i}) {candidate.value:g} -> {suggestion}")
+            print("  i) Ignore line    s) Leave unchanged")
+            choice = input("Choice [s]: ").strip().lower()
+            if choice.isdigit() and 1 <= int(choice) <= len(suggestions):
+                replaced.append((number, suggestions[int(choice) - 1]))
+            elif choice in ("i", "ignore"):
+                ignore_lines.setdefault(number.file, set()).add(number.line)
+    else:
+        for i, number in enumerate(check.numbers):
+            if is_clear(number, check.numbers[i - 1] if i else None):
+                replaced_numbers.append(number)
+                replaced.append((number, str(number.suggestion)))
     for path in check.sources:
-        numbers = by_file.get(path, [])
-        if not numbers and path != check.document:
+        replacements = [r for r in replaced if r[0].file == path]
+        lines_to_ignore = ignore_lines.get(path, set())
+        if not replacements and not lines_to_ignore and path != check.document:
             continue
         full_path = os.path.join(wdir, path)
         with open(full_path, encoding="utf-8", newline="") as f:
             content = f.read()
+        edits: list[tuple[int, int, str]] = [
+            (number.start, number.end, suggestion)
+            for number, suggestion in replacements
+        ]
+        line_start = 0
+        for line_number, line in enumerate(content.splitlines(keepends=True), 1):
+            if line_number in lines_to_ignore:
+                line_end = line_start + len(line.rstrip("\r\n"))
+                if not _IGNORE_RE.search(line):
+                    edits.append((line_end, line_end, " % calkit: ignore"))
+            line_start += len(line)
         new = content
-        for number in sorted(numbers, key=lambda n: n.start, reverse=True):
-            new = (
-                new[: number.start]
-                + str(number.suggestion)
-                + new[number.end :]
-            )
-        if path == check.document and by_file:
+        for start, end, replacement in sorted(
+            edits, key=lambda edit: (edit[0], edit[1] == edit[0]), reverse=True
+        ):
+            new = new[:start] + replacement + new[end:]
+        if path == check.document and replacements:
             new = add_package_load(new)
         if new != content:
             with open(full_path, "w", encoding="utf-8", newline="") as f:
                 f.write(new)
-    return [f"{n.file}:{n.line}: {n.text} -> {n.suggestion}" for n in replaced]
+    return (
+        [
+            f"{n.file}:{n.line}: {n.text} -> {suggestion}"
+            for n, suggestion in replaced
+        ],
+        [
+            f"{path}:{line}"
+            for path, lines in ignore_lines.items()
+            for line in sorted(lines)
+        ],
+    )

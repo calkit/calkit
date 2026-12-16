@@ -157,6 +157,77 @@ Where it's kept follows its target:
   so concurrent comments don't conflict,
   replacing the copies in the hub's database.
 
+### Self-contained formats
+
+PowerPoint, Word, Google Slides, and Google Docs files get emailed,
+copied, and moved away from the project,
+so what's in them has to name its component on its own.
+They use one URI grammar, the one #2363 introduced for decks,
+so one parser reads every carrier:
+
+```text
+calkit://calkit.io/owner/project?kind=figure&name=fit
+calkit://calkit.io/owner/project?kind=value&name=fit-slope&format=.2f
+calkit://calkit.io/owner/project/results/fit.json?kind=value&key=r2
+calkit:figures/fit.png?kind=figure
+```
+
+- **A name or a path, never both,**
+  since two identities in one link disagree the first time something is
+  renamed.
+  A component with a name is linked by it.
+- **The kind is always given,**
+  with the text commands' names, so a figure is a figure in every format.
+- **Names and paths are normalized the same way,**
+  and anything leaving the project is refused.
+- **Names resolve in the project holding the file,**
+  so a fork or a renamed project still reads its own,
+  as #2363 does with the project a deck records.
+
+The carrier differs by format,
+some of which are still to check:
+
+- **Images:** the alt text title, in PowerPoint, Google Slides, Word
+  (`wp:docPr`), and Google Docs (an inline object's title).
+- **Values in running text:** a PowerPoint field whose type is the link;
+  in Word, a content control (`w:sdt`) with the link as its tag, since
+  bookmarks' names are too short and restricted;
+  in Google Docs, a named range named by the link.
+
+### Across projects
+
+People who split their work into several projects will want to show
+another project's entity by its name, e.g.:
+
+```typst
+#ckfigure(project: "calkit.io/someone/something", "their-thing")
+```
+
+Imports already do most of this:
+an `imported_from` pinned to a commit,
+a lock recording the hash of what was brought in,
+and the hub telling when the source has changed since.
+A reference to another project's entity could be an import declared
+inline, which compiling turns into the same thing:
+
+- **Run** brings the entity in at the pinned commit,
+  from a local clone or the hub,
+  so the build reads a local copy, as it does an import's.
+- **Status and staleness** say when the other project's entity has
+  changed since the pinned commit,
+  as an import's "update available" does,
+  without rerunning anything until someone takes the update.
+- **Sync** moves the pin forward, and the document reruns as for any
+  changed input.
+- **The name is the other project's,**
+  so a rename there is caught when the pin moves,
+  rather than breaking the build before anyone chose to update.
+
+The PowerPoint links in #2363 already name their project,
+e.g., `calkit://calkit.io/owner/project?kind=value&name=gain`,
+and refuse links to other projects for now;
+reading those would go through the same pinned import.
+
 ## Open questions
 
 - **Required or optional names.**
@@ -179,4 +250,12 @@ Where it's kept follows its target:
 - **Names across connected projects.**
   An import could bring an entity's name with it,
   or take a new one in the importing project.
+- **A result's name with a key.**
+  Today a name in a value link or `ckvalue` is a result's,
+  i.e., a file, and the key is given beside it,
+  e.g., `?kind=value&name=wake&key=deficit`.
+  With named values, `name` could mean a value's name alone,
+  with a name and a key read as a result and a key for compatibility,
+  or results could become their own kind, e.g., `kind=result`,
+  which would also be how a document shows a whole result as a table.
 - **Migrating comments** from the hub's database into `.calkit/comments`.

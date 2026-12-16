@@ -12767,6 +12767,17 @@ export const ResultSchema = {
       ],
       title: "Key",
     },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+    },
     stage_status: {
       anyOf: [
         {

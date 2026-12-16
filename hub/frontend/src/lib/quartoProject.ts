@@ -4,7 +4,12 @@
  * hub works out, and comment threads as Quarto 2's editorial marks.
  */
 import { ProjectsService, type Publication } from "../client"
-import { type DocumentEngine, collectComponents } from "./documentEngine"
+import {
+  type ComponentRef,
+  type DocumentEngine,
+  collectComponents,
+  getValueArgs,
+} from "./documentEngine"
 import { DocumentPreview } from "./documentPreview"
 import { type FileKinds, ext } from "./latexProject"
 import {
@@ -70,6 +75,43 @@ function changeThread(
   const thread = parseComments(text).find((t) => threadKey(t) === key)
   return thread ? editComment(text, thread, change) : text
 }
+
+// Calkit's divs and value shortcodes, outside code blocks
+export function findQuartoComponents(text: string): ComponentRef[] {
+  const out: ComponentRef[] = []
+  let fence: string | null = null
+  let offset = 0
+  for (const line of text.split("\n")) {
+    const f = /^\s*(`{3,}|~{3,})/.exec(line)
+    if (f) {
+      if (fence === null) fence = f[1]
+      else if (line.trim().startsWith(fence)) fence = null
+    } else if (fence === null) {
+      const div = /^\s*:::+\s*\{([^}]*)\}/.exec(line)
+      const cls = div && /(?:^|\s)\.ck(figure|table|include)\b/.exec(div[1])
+      if (div && cls) {
+        const src = /\bsrc=(?:"([^"]*)"|'([^']*)'|(\S+))/.exec(div[1])
+        out.push({
+          kind: cls[1] as ComponentRef["kind"],
+          path: src ? src[1] ?? src[2] ?? src[3] : "",
+          from: offset,
+        })
+      }
+      for (const m of line.matchAll(/\{\{<\s*ckvalue\s+(.*?)\s*>\}\}/g)) {
+        out.push({
+          kind: "value",
+          ...getValueArgs(m[1]),
+          from: offset + (m.index ?? 0),
+        })
+      }
+    }
+    offset += line.length + 1
+  }
+  return out
+}
+
+// A shortcode argument, quoted if it has to be
+const arg = (s: string) => (/^[^\s"'=]+$/.test(s) ? s : JSON.stringify(s))
 
 export const quartoEngine: DocumentEngine = {
   name: "Quarto",
@@ -180,5 +222,14 @@ export const quartoEngine: DocumentEngine = {
       })),
     resolve: (text, key, resolved) =>
       changeThread(text, key, (t) => ({ ...t, resolved })),
+  },
+  syntax: {
+    find: findQuartoComponents,
+    figure: (path, label, caption) =>
+      `::: {#${label} .ckfigure src=${JSON.stringify(path)}}\n${caption}\n:::`,
+    table: (path, label, caption) =>
+      `::: {#${label} .cktable src=${JSON.stringify(path)}}\n${caption}\n:::`,
+    value: (path, key, format) =>
+      `{{< ckvalue ${[path, key, format].filter(Boolean).map(arg).join(" ")} >}}`,
   },
 }

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest"
 
-import { findSelection } from "./documentEngine"
+import {
+  findSelection,
+  flattenValues,
+  getLabel,
+  getValueArgs,
+} from "./documentEngine"
 
 describe("findSelection", () => {
   it("finds rendered text in the source", () => {
@@ -21,5 +26,32 @@ describe("findSelection", () => {
     expect(findSelection(source, "  \n", 0)).toBeNull()
     // Regex characters are taken literally
     expect(findSelection("a (b) c", "(b)", 0)).toEqual([2, 5])
+  })
+
+  it("labels files, reads value arguments, and lists results' values", () => {
+    expect(getLabel("fig", "figures/Fit_Results v2.png")).toBe(
+      "fig-fit-results-v2",
+    )
+    expect(getLabel("tbl", "_.csv")).toBe("tbl-1")
+    expect(getValueArgs('"my results.json" fit.slope .2f')).toEqual({
+      path: "my results.json",
+      key: "fit.slope",
+    })
+    expect(getValueArgs('key=rmse src="m.json"')).toEqual({
+      path: "m.json",
+      key: "rmse",
+    })
+    expect(
+      flattenValues({
+        n: 400,
+        fit: { slope: 2.5, ok: true },
+        xs: [1],
+        z: null,
+      }),
+    ).toEqual([
+      ["n", 400],
+      ["fit.slope", 2.5],
+      ["fit.ok", true],
+    ])
   })
 })

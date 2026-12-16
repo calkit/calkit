@@ -5,7 +5,11 @@
  * comment threads as Typst line comments in Calkit's comment schema.
  */
 import { ProjectsService, type Publication } from "../client"
-import { type DocumentEngine, collectComponents } from "./documentEngine"
+import {
+  type ComponentRef,
+  type DocumentEngine,
+  collectComponents,
+} from "./documentEngine"
 import { DocumentPreview, MISSING_PATH } from "./documentPreview"
 import {
   type TexThread,
@@ -61,6 +65,26 @@ function changeThread(
   const lines = text.split("\n")
   const thread = parseComments(lines).find((t) => threadKey(t) === key)
   return thread ? editComment(lines, thread, change).join("\n") : text
+}
+
+// A call to one of Calkit's functions with its file, and key, written out,
+// as `extract_components` in calkit/typst.py finds them
+const CALL_RE =
+  /#?\bck(value|figure|table|include)\(\s*"((?:[^"\\\n]|\\.)*)"(?:\s*,\s*"((?:[^"\\\n]|\\.)*)")?/g
+// Text as a Typst string
+const quote = (s: string) => JSON.stringify(s)
+
+export function findTypstComponents(text: string): ComponentRef[] {
+  // Without comments, keeping offsets
+  const code = text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m) =>
+    m.replace(/[^\n]/g, " "),
+  )
+  return [...code.matchAll(CALL_RE)].map((m) => ({
+    kind: m[1] as ComponentRef["kind"],
+    path: JSON.parse(`"${m[2]}"`),
+    ...(m[1] === "value" && m[3] ? { key: JSON.parse(`"${m[3]}"`) } : {}),
+    from: m.index ?? 0,
+  }))
 }
 
 export const typstEngine: DocumentEngine = {
@@ -168,5 +192,14 @@ export const typstEngine: DocumentEngine = {
       })),
     resolve: (text, key, resolved) =>
       changeThread(text, key, (t) => ({ ...t, resolved })),
+  },
+  syntax: {
+    find: findTypstComponents,
+    figure: (path, label, caption) =>
+      `#ckfigure(${quote(path)}, caption: [${caption}]) <${label}>`,
+    table: (path, label, caption) =>
+      `#cktable(${quote(path)}, caption: [${caption}]) <${label}>`,
+    value: (path, key, format) =>
+      `#ckvalue(${quote(path)}, ${quote(key)}${format ? `, format: ${quote(format)}` : ""})`,
   },
 }

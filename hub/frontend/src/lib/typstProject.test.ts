@@ -64,4 +64,32 @@ describe("Typst engine", () => {
       0,
     )
   })
+
+  it("finds and writes Calkit's components", () => {
+    const { syntax } = typstEngine
+    const text = [
+      '// #ckfigure("old.png")',
+      syntax.figure("figures/fit.png", "fig-fit", "The fit."),
+      `R² is ${syntax.value("results/fit.json", "r2", ".3f")} and`,
+      "#ckvalue(",
+      '  "results/fit.json",',
+      '  "rmse",',
+      ")",
+      syntax.table("data/cal.csv", "tbl-cal", "Offsets."),
+    ].join("\n")
+    expect(text.split("\n").slice(1, 3)).toEqual([
+      '#ckfigure("figures/fit.png", caption: [The fit.]) <fig-fit>',
+      'R² is #ckvalue("results/fit.json", "r2", format: ".3f") and',
+    ])
+    expect(
+      syntax
+        .find(text)
+        .map((c) => [c.kind, c.path, c.key, text.slice(c.from, c.from + 3)]),
+    ).toEqual([
+      ["figure", "figures/fit.png", undefined, "#ck"],
+      ["value", "results/fit.json", "r2", "#ck"],
+      ["value", "results/fit.json", "rmse", "#ck"],
+      ["table", "data/cal.csv", undefined, "#ck"],
+    ])
+  })
 })

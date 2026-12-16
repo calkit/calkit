@@ -16,6 +16,10 @@ import {
   Input,
   Kbd,
   Link,
+  Menu,
+  MenuButton,
+  MenuItem,
+  MenuList,
   Modal,
   ModalBody,
   ModalCloseButton,
@@ -29,21 +33,26 @@ import {
   VStack,
   useDisclosure,
 } from "@chakra-ui/react"
-import { hoverTooltip } from "@codemirror/view"
+import { hoverTooltip, keymap } from "@codemirror/view"
 import { useQuery } from "@tanstack/react-query"
 import type { AxiosError } from "axios"
 import { EditorView } from "codemirror"
+import { load as yamlLoad } from "js-yaml"
 import mixpanel from "mixpanel-browser"
 import { useEffect, useMemo, useRef, useState } from "react"
+import { FiFile, FiGrid, FiHash, FiImage } from "react-icons/fi"
 
 import { ProjectsService, type Publication } from "../../client"
 import useAuth from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import useGitBuffers from "../../hooks/useGitBuffers"
 import {
+  type ComponentRef,
   type DocumentEngine,
   type FlaggedComponent,
   findSelection,
+  flattenValues,
+  getLabel,
 } from "../../lib/documentEngine"
 import type { DocumentPreview } from "../../lib/documentPreview"
 import { handleError } from "../../lib/errors"
@@ -157,6 +166,267 @@ async function drawDiagrams(html: string): Promise<string> {
   return html.replace(re, (tag) => diagrams.get(sources[i++]) || tag)
 }
 
+type InsertKind = "figure" | "table" | "value"
+
+// What a project declares or Calkit finds, to insert into a document
+interface ProjectObjects {
+  figures: { path: string; title: string; description?: string | null }[]
+  tables: { path: string; title: string; description?: string | null }[]
+  results: {
+    path: string
+    title: string
+    key?: string | null
+    name?: string | null
+  }[]
+}
+
+const KIND_ICONS = {
+  figure: FiImage,
+  table: FiGrid,
+  value: FiHash,
+  include: FiFile,
+}
+
+const INSERT_KEYS: Record<InsertKind, string> = {
+  figure: "F",
+  table: "T",
+  value: "V",
+}
+
+// A figure, table, or value picked from the project, written into the
+// document as Calkit's component, so it stays tied to where it came from
+function InsertComponentModal({
+  kind,
+  engine,
+  objects,
+  ownerName,
+  projectName,
+  onInsert,
+  onClose,
+}: {
+  kind: InsertKind
+  engine: DocumentEngine
+  objects: ProjectObjects | undefined
+  ownerName: string
+  projectName: string
+  onInsert: (text: string, block: boolean) => void
+  onClose: () => void
+}) {
+  const [query, setQuery] = useState("")
+  const [path, setPath] = useState("")
+  const [caption, setCaption] = useState("")
+  const [label, setLabel] = useState("")
+  const [key, setKey] = useState("")
+  const [format, setFormat] = useState("")
+  // A declared value's name, which the document refers to it by
+  const [name, setName] = useState<string | null>(null)
+  const options =
+    kind === "figure"
+      ? objects?.figures ?? []
+      : kind === "table"
+        ? objects?.tables ?? []
+        : objects?.results ?? []
+  const q = query.toLowerCase()
+  const shown = options.filter(
+    (o) =>
+      !q ||
+      o.title.toLowerCase().includes(q) ||
+      o.path.toLowerCase().includes(q),
+  )
+  // A results file's values, to select a key from
+  const valuesQuery = useQuery({
+    queryKey: ["projects", ownerName, projectName, "values", path],
+    queryFn: async () => {
+      const item = await ProjectsService.getProjectContents({
+        owner_name: ownerName,
+        project_name: projectName,
+        path,
+      }).then((response) => response.data)
+      const text = item.content
+        ? decodeBase64Utf8(item.content)
+        : item.url
+          ? await fetch(item.url).then((r) => r.text())
+          : ""
+      return flattenValues(
+        /\.json$/i.test(path) ? JSON.parse(text) : yamlLoad(text),
+      )
+    },
+    enabled: kind === "value" && /\.(json|ya?ml)$/i.test(path),
+    retry: false,
+  })
+  const select = (o: (typeof options)[number]) => {
+    setPath(o.path)
+    if (kind === "value") {
+      const r = o as ProjectObjects["results"][number]
+      setKey(r.key ?? "")
+      setName(r.name ?? null)
+    } else {
+      setCaption(
+        (o as ProjectObjects["figures"][number]).description || o.title,
+      )
+      setLabel(getLabel(kind === "figure" ? "fig" : "tbl", o.path))
+    }
+  }
+  const ready = !!path && (kind !== "value" || !!key)
+  const insert = () => {
+    if (kind === "value") {
+      // A name stands for its file, so the key still says which value
+      onInsert(engine.syntax.value(name ?? path, key, format), false)
+    } else {
+      const write =
+        kind === "figure" ? engine.syntax.figure : engine.syntax.table
+      onInsert(
+        write(path, label || getLabel(kind.slice(0, 3), path), caption),
+        true,
+      )
+    }
+  }
+  return (
+    <Modal isOpen onClose={onClose} size="xl" isCentered>
+      <ModalOverlay />
+      <ModalContent>
+        <ModalHeader fontSize="md">Insert {kind}</ModalHeader>
+        <ModalCloseButton />
+        <ModalBody>
+          <Input
+            size="sm"
+            placeholder={`Search ${kind === "value" ? "results" : `${kind}s`}`}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            autoFocus
+            mb={2}
+          />
+          <Box
+            maxH="200px"
+            overflowY="auto"
+            borderWidth="1px"
+            borderRadius="md"
+            mb={3}
+          >
+            {!objects ? (
+              <Flex justify="center" p={3}>
+                <Spinner size="sm" />
+              </Flex>
+            ) : shown.length === 0 ? (
+              <Text fontSize="sm" color="ui.dim" p={2}>
+                None found; enter a path below
+              </Text>
+            ) : (
+              shown.map((o) => (
+                <Box
+                  key={`${o.path}:${(o as { key?: string | null }).key ?? ""}`}
+                  px={2}
+                  py={1}
+                  cursor="pointer"
+                  bg={o.path === path ? "ui.secondary" : undefined}
+                  _hover={{ bg: "ui.secondary" }}
+                  onClick={() => select(o)}
+                >
+                  <Text fontSize="sm" noOfLines={1}>
+                    {o.title}
+                  </Text>
+                  <Text fontSize="xs" color="ui.dim" noOfLines={1}>
+                    {o.path}
+                    {(o as { key?: string | null }).key
+                      ? ` · ${(o as { key?: string | null }).key}`
+                      : ""}
+                  </Text>
+                </Box>
+              ))
+            )}
+          </Box>
+          <VStack align="stretch" spacing={2}>
+            <Input
+              size="sm"
+              placeholder="Path, e.g., figures/fit.png"
+              value={path}
+              onChange={(e) => {
+                setPath(e.target.value)
+                setName(null)
+              }}
+            />
+            {kind === "value" ? (
+              <>
+                {valuesQuery.data && valuesQuery.data.length > 0 && (
+                  <Box
+                    maxH="140px"
+                    overflowY="auto"
+                    borderWidth="1px"
+                    borderRadius="md"
+                  >
+                    {valuesQuery.data.map(([k, v]) => (
+                      <Flex
+                        key={k}
+                        px={2}
+                        py={0.5}
+                        fontSize="sm"
+                        cursor="pointer"
+                        bg={k === key ? "ui.secondary" : undefined}
+                        _hover={{ bg: "ui.secondary" }}
+                        onClick={() => setKey(k)}
+                      >
+                        <Text flex="1" fontFamily="mono" noOfLines={1}>
+                          {k}
+                        </Text>
+                        <Text color="ui.dim" noOfLines={1}>
+                          {String(v)}
+                        </Text>
+                      </Flex>
+                    ))}
+                  </Box>
+                )}
+                <Flex gap={2}>
+                  <Input
+                    size="sm"
+                    placeholder="Key, e.g., fit.slope"
+                    value={key}
+                    onChange={(e) => setKey(e.target.value)}
+                  />
+                  <Input
+                    size="sm"
+                    width="140px"
+                    placeholder="Format, e.g., .3f"
+                    value={format}
+                    onChange={(e) => setFormat(e.target.value)}
+                  />
+                </Flex>
+              </>
+            ) : (
+              <>
+                <Input
+                  size="sm"
+                  placeholder="Caption"
+                  value={caption}
+                  onChange={(e) => setCaption(e.target.value)}
+                />
+                <Input
+                  size="sm"
+                  placeholder={`Label, e.g., ${kind === "figure" ? "fig" : "tbl"}-fit`}
+                  value={label}
+                  onChange={(e) => setLabel(e.target.value)}
+                />
+              </>
+            )}
+          </VStack>
+        </ModalBody>
+        <ModalFooter>
+          <Button size="sm" variant="ghost" mr={2} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            isDisabled={!ready}
+            onClick={insert}
+          >
+            Insert
+          </Button>
+        </ModalFooter>
+      </ModalContent>
+    </Modal>
+  )
+}
+
 const DocumentEditor = ({
   engine,
   isOpen,
@@ -208,6 +478,8 @@ const DocumentEditor = ({
   const [view, setView] = useState<"draft" | "pipeline">("draft")
   // What's open over the editor to see where it came from
   const [target, setTarget] = useState<ComponentTarget | null>(null)
+  // What's being picked to insert at the cursor
+  const [inserting, setInserting] = useState<InsertKind | null>(null)
   const docDir = docPath.includes("/")
     ? docPath.slice(0, docPath.lastIndexOf("/") + 1)
     : ""
@@ -438,8 +710,110 @@ const DocumentEditor = ({
           return true
         },
       }),
+      // Inserting Calkit's components, without knowing their syntax
+      keymap.of(
+        (Object.keys(INSERT_KEYS) as InsertKind[]).map((kind) => ({
+          key: `Mod-Alt-${INSERT_KEYS[kind].toLowerCase()}`,
+          run: () => {
+            setInserting(kind)
+            return true
+          },
+        })),
+      ),
     ]
   }, [])
+  // The project's figures, tables, and results, by title, to insert and
+  // to name what the document shows
+  const { data: objects } = useQuery({
+    queryKey: ["projects", ownerName, projectName, "document-objects"],
+    queryFn: async (): Promise<ProjectObjects> => {
+      const ids = { owner_name: ownerName, project_name: projectName }
+      const [figures, tables, results] = await Promise.all([
+        ProjectsService.getProjectFigures({ ...ids, limit: 100 }).then(
+          (r) => r.data.items,
+          () => [],
+        ),
+        ProjectsService.getProjectTables(ids).then(
+          (r) => r.data,
+          () => [],
+        ),
+        ProjectsService.getProjectResults(ids).then(
+          (r) => r.data,
+          () => [],
+        ),
+      ])
+      return { figures, tables, results }
+    },
+    enabled: isOpen,
+  })
+  // What the document's files show, once each
+  // biome-ignore lint/correctness/useExhaustiveDependencies: docVersion says the buffers changed
+  const referenced = useMemo(() => {
+    const seen = new Set<string>()
+    const out: ComponentRef[] = []
+    for (const p of git.textPaths) {
+      if (!engine.isProse(p)) continue
+      for (const c of engine.syntax.find(git.buffersRef.current.get(p) ?? "")) {
+        const id = `${c.kind}:${c.path}:${c.key ?? ""}`
+        if (seen.has(id)) continue
+        seen.add(id)
+        out.push(c)
+      }
+    }
+    return out
+  }, [engine, git.textPaths, docVersion, ready])
+  // A value can name its results file
+  const getResultsPath = (source: string) =>
+    objects?.results.find((r) => r.name === source)?.path ?? source
+  const getTitle = (c: ComponentRef): string => {
+    if (c.kind === "value") {
+      const path = getResultsPath(c.path)
+      return (
+        objects?.results.find((r) => r.path === path && r.key === c.key)
+          ?.title ??
+        c.key ??
+        c.path
+      )
+    }
+    const list = c.kind === "table" ? objects?.tables : objects?.figures
+    return (
+      list?.find((o) => o.path === c.path)?.title ??
+      c.path.split("/").pop() ??
+      c.path
+    )
+  }
+  // A component written at the cursor: a block on lines of its own, after
+  // the paragraph the cursor's in, and a value right where it is
+  const insert = (text: string, block: boolean) => {
+    const view = viewRef.current
+    setInserting(null)
+    if (!view) return
+    const { from, to } = view.state.selection.main
+    if (!block) {
+      view.dispatch({
+        changes: { from, to, insert: text },
+        selection: { anchor: from + text.length },
+      })
+      view.focus()
+      return
+    }
+    const doc = view.state.doc
+    let line = doc.lineAt(to)
+    while (line.text.trim() && line.number < doc.lines) {
+      const next = doc.line(line.number + 1)
+      if (!next.text.trim()) break
+      line = next
+    }
+    const before = line.text.trim() ? "\n\n" : ""
+    const after = line.number < doc.lines ? "\n" : ""
+    const insertText = `${before}${text}\n${after}`
+    view.dispatch({
+      changes: { from: line.to, insert: insertText },
+      selection: { anchor: line.to + before.length + text.length },
+      scrollIntoView: true,
+    })
+    view.focus()
+  }
   const scheduleRender = () => {
     if (renderTimerRef.current) window.clearTimeout(renderTimerRef.current)
     renderTimerRef.current = window.setTimeout(() => {
@@ -606,7 +980,11 @@ const DocumentEditor = ({
     ...git.readOnlyRef.current,
     ...git.binariesRef.current.keys(),
   ]
-    .filter((p) => !git.textPaths.includes(p))
+    .filter(
+      (p) =>
+        !git.textPaths.includes(p) &&
+        !referenced.some((c) => c.kind !== "value" && c.path === p),
+    )
     .sort()
   return (
     <>
@@ -726,19 +1104,103 @@ const DocumentEditor = ({
                       </Button>
                     ))}
                     {readOnly.map((p) => (
-                      <Text
+                      <Button
                         key={p}
-                        fontSize="xs"
+                        size="xs"
+                        variant="ghost"
+                        justifyContent="flex-start"
+                        fontWeight="normal"
                         color="ui.dim"
-                        px={3}
-                        py={1}
-                        isTruncated
-                        title="Read only here"
+                        title="Read only here; select to see where it came from"
+                        onClick={() => setTarget({ path: p })}
                       >
-                        {p}
-                      </Text>
+                        <Text isTruncated>{p}</Text>
+                      </Button>
                     ))}
                   </VStack>
+                  <Flex align="center" mt={4} mb={1} px={1}>
+                    <Text fontSize="xs" color="ui.dim" flex="1">
+                      Components
+                    </Text>
+                    <Menu placement="bottom-end" isLazy>
+                      <MenuButton
+                        as={Button}
+                        size="xs"
+                        variant="ghost"
+                        isDisabled={!engine.isProse(activePath)}
+                        title="Insert figure, table, or value"
+                      >
+                        + Insert
+                      </MenuButton>
+                      <MenuList fontSize="sm" zIndex="popover">
+                        {(Object.keys(INSERT_KEYS) as InsertKind[]).map(
+                          (kind) => (
+                            <MenuItem
+                              key={kind}
+                              icon={<Box as={KIND_ICONS[kind]} />}
+                              command={`⌘⌥${INSERT_KEYS[kind]}`}
+                              onClick={() => setInserting(kind)}
+                            >
+                              {kind[0].toUpperCase() + kind.slice(1)}
+                            </MenuItem>
+                          ),
+                        )}
+                      </MenuList>
+                    </Menu>
+                  </Flex>
+                  {referenced.length === 0 ? (
+                    <Text fontSize="xs" color="ui.dim" px={1}>
+                      None yet
+                    </Text>
+                  ) : (
+                    <VStack align="stretch" spacing={0}>
+                      {referenced.map((c) => {
+                        const path =
+                          c.kind === "value" ? getResultsPath(c.path) : c.path
+                        const issue = flagged.find(
+                          (f) =>
+                            f.key ===
+                            (c.kind === "value" ? `${path}:${c.key}` : path),
+                        )
+                        return (
+                          <Tooltip
+                            key={`${c.kind}:${c.path}:${c.key ?? ""}`}
+                            label={
+                              (c.kind === "value"
+                                ? `${path} · ${c.key ?? ""}`
+                                : path) + (issue ? `\n${issue.summary}` : "")
+                            }
+                            placement="right"
+                            whiteSpace="pre-line"
+                            openDelay={400}
+                          >
+                            <Button
+                              size="xs"
+                              variant="ghost"
+                              justifyContent="flex-start"
+                              fontWeight="normal"
+                              leftIcon={<Box as={KIND_ICONS[c.kind]} />}
+                              onClick={() => setTarget({ path })}
+                            >
+                              <Text isTruncated flex="1" textAlign="left">
+                                {getTitle(c)}
+                              </Text>
+                              {issue && (
+                                <Box
+                                  w="6px"
+                                  h="6px"
+                                  borderRadius="full"
+                                  bg="orange.400"
+                                  ml={1}
+                                  flexShrink={0}
+                                />
+                              )}
+                            </Button>
+                          </Tooltip>
+                        )
+                      })}
+                    </VStack>
+                  )}
                 </Box>
                 <Box flex="1" borderRightWidth="1px" minW={0}>
                   <CodeEditorPane
@@ -945,6 +1407,17 @@ const DocumentEditor = ({
           onClose()
         }}
       />
+      {inserting && (
+        <InsertComponentModal
+          kind={inserting}
+          engine={engine}
+          objects={objects}
+          ownerName={ownerName}
+          projectName={projectName}
+          onInsert={insert}
+          onClose={() => setInserting(null)}
+        />
+      )}
       {target && (
         <ComponentModal
           isOpen

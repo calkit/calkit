@@ -30,6 +30,7 @@ from calkit.models.pipeline import (
     ShellCommandStage,
     Stage,
     StageIteration,
+    TypstStage,
     compile_output_template,
     is_flag_and_value,
 )
@@ -2986,8 +2987,8 @@ def find_document_stages(
     """Find the project a document is in and the stages that build it.
 
     A stage builds a document if it's the stage's source, e.g., a latex
-    stage's ``target_path``, under its ``wdir``, or for a latex stage, the
-    PDF it writes. With ``inside``, ``path`` is a folder, and a stage builds
+    stage's ``target_path``, under its ``wdir``, or for a latex or typst
+    stage, the PDF it writes. With ``inside``, ``path`` is a folder, and a stage builds
     it if its source is in it. Paths are compared as real paths, so ``path``
     can be relative to anywhere in the project, and the project is the
     nearest folder at or above it with a ``calkit.yaml``.
@@ -3001,6 +3002,7 @@ def find_document_stages(
         "latex": (LatexStage, "target_path"),
         "quarto": (QuartoStage, "target_path"),
         "jupyter-notebook": (JupyterNotebookStage, "notebook_path"),
+        "typst": (TypstStage, "target_path"),
     }
     real_path = os.path.realpath(path)
     target = os.path.normcase(real_path)
@@ -3025,6 +3027,8 @@ def find_document_stages(
         paths = [getattr(s, field)]
         if isinstance(s, LatexStage) and not inside:
             paths.append(s.pdf_path)
+        elif isinstance(s, TypstStage) and not inside:
+            paths.append(s.output_path)
         for p in paths:
             built = os.path.normcase(
                 os.path.realpath(os.path.join(project_dir, s.wdir or "", p))
@@ -4631,7 +4635,7 @@ def to_dvc(
                             stage_output_paths.append(out)
                             dvc_stages[stage_name]["deps"].append(out)
         # What a document reads from a folder those stages make is covered
-        if stage_output_paths and isinstance(stage, LatexStage):
+        if stage_output_paths and isinstance(stage, (LatexStage, TypstStage)):
             folders = tuple(p.rstrip("/") + "/" for p in stage_output_paths)
             found = set(stage.found_paths)
             dvc_stages[stage_name]["deps"] = [

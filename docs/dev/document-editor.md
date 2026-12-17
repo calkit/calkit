@@ -7,7 +7,8 @@
     This document was drafted by Anthropic's Claude Code from a design
     discussion with Pete.
 
-The hub's document editor, for Quarto and MyST, is for coauthors who work
+The hub's document editor, for Quarto, MyST, and Typst, is for coauthors
+who work
 on the writing, not the calculations:
 Overleaf's experience for people who don't use Git,
 while the leads doing the computational work keep the Git repo and their
@@ -17,8 +18,8 @@ so nothing is locked in the hub.
 It shows what only a Calkit project has:
 figures, tables, and values from the pipeline with whether they're out of
 date,
-numbers typed in by hand flagged,
 and comments that travel with the source to VS Code, Positron, and Overleaf.
+Flagging numbers typed in by hand could come later.
 
 Each format is an engine, in `hub/frontend/src/lib/`,
 saying how to preview it, what Calkit shows in it, and how its comments are
@@ -35,11 +36,10 @@ as busytex is for LaTeX,
 so the hub runs no render servers.
 
 Nothing executes.
-A code cell shows the output saved when the pipeline last rendered the
-document, if its code hasn't changed since,
-and is marked out of date if it has.
+A code cell shows the output from the page the pipeline last rendered,
+even if its code has changed since, which isn't marked yet.
 Cells written for WebAssembly engines, e.g., webR or Pyodide,
-still run in the reader's browser.
+don't run either.
 Documents that do heavy work in stages, shown with `ckvalue`, `ckfigure`,
 and `cktable`, preview fully,
 which is one more reason to move computation out of documents.
@@ -61,13 +61,20 @@ along with where components came from.
 The preview follows the page being edited,
 since a MyST project's documents are pages.
 
+<!-- TODO: needs human review -->
+
+A Typst document compiles in the browser with typst.ts,
+Typst's compiler built for WebAssembly,
+and anything the pipeline hasn't made yet shows as missing.
+
 ## Saving
 
 Saving commits and pushes, as the LaTeX editor does,
 with other people's pushes merged in the browser.
 Real-time editing can come later, for both editors at once.
 
-A session has a mode, as Google Docs does:
+A session could have a mode, as Google Docs does,
+though none of these is built yet:
 
 - **Editing** commits to the branch being edited.
 - **Suggesting** commits to the session's own branch,
@@ -79,9 +86,10 @@ A session has a mode, as Google Docs does:
   so merging one never leaves markup behind.
 - **Commenting** adds comments only.
 
-Coauthors without accounts join with a link,
+Coauthors without accounts could join with a link,
 optionally verifying an email address,
-and commits are attributed to the name and email they give.
+with commits attributed to the name and email they give;
+that isn't built yet either.
 
 ## Comments
 
@@ -89,6 +97,12 @@ In MyST, as in any Markdown, comments use the
 [LaTeX schema](../latex.md#comments) in HTML comments,
 `<!-- COMMENT ... -->` blocks above the paragraph they're about.
 Front matter can't hold one.
+
+<!-- TODO: needs human review -->
+
+In Typst, comments use the same schema in line comments,
+`// COMMENT` blocks above the paragraph they're about,
+and never inside raw text, e.g., a fenced code block.
 
 In Quarto, comments use Quarto 2's editorial marks,
 so Quarto 2 and Quarto Hub show them natively,

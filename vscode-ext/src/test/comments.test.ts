@@ -231,8 +231,10 @@ test(
       const shown = textAt(after, getThreadRange(listed, after));
       if (format === "quarto") {
         assert.match(shown, /^\[!! wake\]\[>> Hm\.\]/);
+        // Below the front matter Calkit adds to list its filter
+        const marked = after.find((l) => l.includes("[!! wake]")) ?? "";
         assert.equal(
-          after[0].slice(0, listed.column),
+          marked.slice(0, listed.column),
           "Use `wake` and wake, or ",
         );
       } else {

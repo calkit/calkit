@@ -343,7 +343,7 @@ or `presentations`.
 | `path`        | str         | yes      |         | Path to the file, relative to the project root.                                                                 |
 | `title`       | str \| None | no       | null    | A human-readable title.                                                                                         |
 | `description` | str \| None | no       | null    | A longer description.                                                                                           |
-| `stage`       | str \| None | no       | null    | Name of the pipeline stage that produces this.                                                                  |
+| `stage`       | str \| None | no       | null    | Name of the pipeline stage that builds it, e.g., a source file into a PDF, or that produces it.                 |
 | `name`        | str \| None | no       | null    | What documents and links refer to it by instead of its path, unique among its kind in the project, e.g., 'fit'. |
 
 #### `Publication`

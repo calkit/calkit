@@ -1145,13 +1145,127 @@ def test_flatten(tmp_dir):
         "paper/main.typ", text="Included.", read=files.get
     )
     assert blk is not None and blk.path == "paper/sections/more.typ"
-    assert calkit.latex.comment_documents(
-        {
-            "pipeline": {
-                "stages": {"t": {"kind": "typst", "target_path": "a.typ"}}
+    # Also from the project's folder, with a leading / or ckinclude, and
+    # not from inside a raw block
+    files = {
+        "paper/main.typ": (
+            '#include "/shared/abs.typ"\n'
+            '#ckinclude("shared/ck.typ")\n'
+            '#ckinclude("data/table.csv")\n'
+            "```typ\n"
+            '#include "sections/more.typ"\n'
+            "```\n"
+        ),
+        "shared/abs.typ": "Absolute.",
+        "shared/ck.typ": "Calkit's.",
+        "paper/sections/more.typ": "Never.",
+    }
+    lines = calkit.latex.flatten("paper/main.typ", files.get)
+    assert [(ln.path, ln.text) for ln in lines] == [
+        ("shared/abs.typ", "Absolute."),
+        ("shared/ck.typ", "Calkit's."),
+        ("paper/main.typ", '#ckinclude("data/table.csv")'),
+        ("paper/main.typ", "```typ"),
+        ("paper/main.typ", '#include "sections/more.typ"'),
+        ("paper/main.typ", "```"),
+        ("paper/main.typ", ""),
+    ]
+    # A raw block is one with what's around it, and holds no threads, or
+    # comments or headings, even across blank lines
+    raw_typ = (
+        "Before:\n"
+        "````md\n"
+        "// COMMENT id=fake\n"
+        "//   Ann:\n"
+        "//     Shown, not a thread.\n"
+        "\n"
+        "= Not a heading ```\n"
+        "````\n"
+        "after.\n"
+        "\n"
+        "// COMMENT id=real\n"
+        "//   Bob:\n"
+        "//     A thread.\n"
+        "Last `inline ``` and `` paragraph.\n"
+    )
+    raw_lines = raw_typ.split("\n")
+    assert calkit.latex.get_typst_raw_flags(raw_lines)[:9] == [
+        False,
+        False,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        False,
+    ]
+    blks = calkit.latex.file_blocks("doc.typ", raw_lines)
+    assert [(b.lineno, b.lines[-1].lineno) for b in blks] == [(1, 9), (14, 14)]
+    assert [
+        tc.id for tc in calkit.latex.parse_comments(raw_lines, "a.typ")
+    ] == ["real"]
+    # Each format's threads only, given the file's path, and any of them
+    # without one, as before
+    mixed = [
+        "% COMMENT id=tex",
+        "%   Ann:",
+        "%     LaTeX.",
+        "// COMMENT id=typ",
+        "//   Ann:",
+        "//     Typst.",
+        "<!-- COMMENT id=md",
+        "  Ann:",
+        "    Markdown.",
+        "-->",
+    ]
+    for path, expected in [
+        ("a.tex", ["tex"]),
+        ("a.typ", ["typ"]),
+        ("a.md", ["md"]),
+        ("a.markdown", ["md"]),
+        (None, ["tex", "typ", "md"]),
+    ]:
+        assert [tc.id for tc in calkit.latex.parse_comments(mixed, path)] == (
+            expected
+        )
+    assert calkit.latex.find_comment(mixed, id="typ", path="a.tex") is None
+    assert calkit.latex.find_comment(mixed, id="typ") is not None
+    # The project's documents: what stages build, including a MyST
+    # project's Markdown, and what's declared with a source path
+    os.makedirs("site/chapters/_build", exist_ok=True)
+    for path in [
+        "site/myst.yml",
+        "site/index.md",
+        "site/chapters/one.md",
+        "site/chapters/_build/out.md",
+        "solo/myst.yml",
+        "solo/a.md",
+    ]:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write("")
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                "t": {"kind": "typst", "target_path": "a.typ"},
+                "s": {"kind": "myst", "target_path": "site"},
+                "o": {"kind": "myst", "target_path": "solo/a.md"},
             }
-        }
-    ) == ["a.typ"]
+        },
+        "documents": [{"path": "notes/n.typ"}, {"path": "q.qmd"}],
+        "publications": [{"path": "paper/paper.pdf"}, {"path": "p/p.tex"}],
+        "presentations": [{"path": "talk/talk.markdown"}],
+    }
+    assert calkit.latex.comment_documents(ck_info) == [
+        "a.typ",
+        "site/index.md",
+        "site/chapters/one.md",
+        "solo/a.md",
+        "notes/n.typ",
+        "p/p.tex",
+        "talk/talk.markdown",
+    ]
 
 
 def test_find_named_tex_files(tmp_dir):

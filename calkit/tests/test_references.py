@@ -1067,6 +1067,38 @@ def test_a_pdf_with_no_source_is_checked_against_its_list(
     assert refs.get_input_paths("paper/review.pdf") == ["paper/review.pdf"]
 
 
+def test_typst_citations_are_found(tmp_dir: Path) -> None:
+    (tmp_dir / "paper").mkdir()
+    (tmp_dir / "paper" / "main.typ").write_text(
+        "= Intro <intro>\n"
+        "As @real2020thing and #cite(<thin2021venue>) show, see @intro.\n"
+        '#cite(label("tool2024software")) // @commented\n'
+        "Mail someone@example.com.\n"
+        '#bibliography("references.bib")\n'
+    )
+    (tmp_dir / "paper" / "references.bib").write_text(BIB)
+    (tmp_dir / "calkit.yaml").write_text(
+        "pipeline:\n"
+        "  stages:\n"
+        "    paper:\n"
+        "      kind: typst\n"
+        "      target_path: paper/main.typ\n"
+        "      environment: _system\n"
+        "      pdf_path: out/paper.pdf\n"
+    )
+    from calkit.latex import flatten
+
+    keys = refs.find_cited_keys(flatten("paper/main.typ"))
+    assert set(keys) == {"real2020thing", "thin2021venue", "tool2024software"}
+    # Read from the document, given it or the PDF its stage compiles
+    for path in ["paper/main.typ", "out/paper.pdf"]:
+        assert refs.get_source_path(path) == "paper/main.typ"
+        document = refs.check_references(path, offline=True)
+        assert document.collections == ["paper/references.bib"]
+        assert set(document.references) == set(keys)
+        assert document.ok
+
+
 def test_markdown_citations_are_found(tmp_dir: Path) -> None:
     (tmp_dir / "paper").mkdir()
     (tmp_dir / "paper" / "main.md").write_text(

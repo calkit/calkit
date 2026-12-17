@@ -268,14 +268,20 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert id.startswith("c-") and added["highlight"]["text"] == (
         "recovers quickly"
     )
-    assert (
-        Path("doc.qmd")
-        .read_text()
-        .split("\n")[4]
-        .startswith(
-            f'The wake [!! recovers quickly][>> How quickly?]{{#{id} author="A B"'
-        )
+    # With Calkit's filter listed, so Quarto 1 doesn't render it as text
+    doc_lines = Path("doc.qmd").read_text().split("\n")
+    assert doc_lines[:6] == [
+        "---",
+        "filters:",
+        "  - at: pre-ast",
+        "    path: calkit",
+        "title: T",
+        "---",
+    ]
+    assert doc_lines[7].startswith(
+        f'The wake [!! recovers quickly][>> How quickly?]{{#{id} author="A B"'
     )
+    assert added["line"] == 8
     # Found by ID alone among the project's documents
     assert (
         ck("update", "comment", "--id", id, "-r", "Fast.", "--author", "C")
@@ -306,7 +312,7 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert new_id.startswith("c-") and new_id in Path("part.qmd").read_text()
     ck("delete", "comment", "--id", id)
     ck("quarto", "comments", "delete", "part.qmd", "--id", new_id)
-    assert Path("doc.qmd").read_text().split("\n")[4] == (
+    assert Path("doc.qmd").read_text().split("\n")[7] == (
         "The wake recovers quickly,"
     )
     assert Path("part.qmd").read_text() == "Included text.\n"

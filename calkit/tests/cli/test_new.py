@@ -523,6 +523,18 @@ def test_new_document(tmp_dir):
         (["x/x.qmd", "--template", "latex/jfm"], "No .qmd template"),
         (["x/x.typ", "--template", "latex/jfm"], "No .typ template"),
         (["x/x.tex", "--template", "latex/nope"], "No .tex template"),
+        (
+            ["x/x.tex", "--kind", "slides", "--template", "latex/article"],
+            "is for journal-article",
+        ),
+        (
+            ["x/x.typ", "--kind", "poster", "--template", "typst/slides"],
+            "not poster",
+        ),
+        (["x/calkit.typ"], "Calkit's Typst library"),
+        (["x/x.md", "--stage", "x"], "Plain Markdown has no stage"),
+        (["x/x.md", "--myst", "--stage", "x"], "needs a myst.yml"),
+        (["x/x.typ", "--stage", "x", "-e", "nope"], "'nope' does not exist"),
     ]:
         res = new_document(*args, "--title", "T")
         assert res.exit_code != 0
@@ -548,6 +560,68 @@ def test_new_document(tmp_dir):
         assert message in res.output
     assert os.listdir(outside) == []
     assert not os.path.exists("tpl/main.tex")
+    # Slides and posters start from their format's starter, and a title
+    # that isn't ASCII is written as UTF-8 everywhere
+    res = new_document("beam/talk.tex", "--title", "Café", "--kind", "slides")
+    assert res.exit_code == 0, res.output
+    with open("beam/talk.tex", encoding="utf-8") as f:
+        tex = f.read()
+    assert "\\documentclass{beamer}" in tex and "\\title{Café}" in tex
+    res = new_document("tslides/s.typ", "--title", "Café", "--kind", "slides")
+    assert res.exit_code == 0, res.output
+    with open("tslides/s.typ", encoding="utf-8") as f:
+        typ = f.read()
+    assert 'paper: "presentation-16-9"' in typ and '"Café"' in typ
+    assert os.path.isfile("tslides/calkit.typ")
+    with open("deck/deck.qmd", encoding="utf-8") as f:
+        assert "format: revealjs\n" in f.read()
+    res = new_document(
+        "poster/poster.tex",
+        "--title",
+        "P",
+        "--kind",
+        "poster",
+        "--template",
+        "latex/beamerposter",
+    )
+    assert res.exit_code == 0, res.output
+    with open("calkit.yaml", encoding="utf-8") as f:
+        assert "title: Café" in f.read()
+    # With a stage that builds it, in this machine's environment by
+    # default, which the document's entry names
+    res = new_document(
+        "built/paper.typ", "--title", "Built", "--stage", "built-paper"
+    )
+    assert res.exit_code == 0, res.output
+    ck_info = calkit.load_calkit_info()
+    assert ck_info["pipeline"]["stages"]["built-paper"] == {
+        "kind": "typst",
+        "environment": "_system",
+        "target_path": "built/paper.typ",
+    }
+    assert ck_info["documents"][-1]["stage"] == "built-paper"
+    res = new_document(
+        "built/talk.qmd", "--title", "T", "--stage", "built-paper"
+    )
+    assert res.exit_code != 0
+    assert "already exists" in res.output
+    os.makedirs("site", exist_ok=True)
+    with open("site/myst.yml", "w") as f:
+        f.write("version: 1\n")
+    res = new_document(
+        "site/index.md", "--title", "Site", "--myst", "--stage", "site"
+    )
+    assert res.exit_code == 0, res.output
+    assert calkit.load_calkit_info()["pipeline"]["stages"]["site"] == {
+        "kind": "myst",
+        "environment": "_system",
+        "target_path": "site/index.md",
+    }
+    # .markdown is Markdown too
+    res = new_document("notes/other.markdown", "--title", "Other")
+    assert res.exit_code == 0, res.output
+    with open("notes/other.markdown") as f:
+        assert f.read() == "# Other\n"
 
 
 def test_new_publication(tmp_dir):
@@ -1460,6 +1534,90 @@ def test_new_python_script_stage(tmp_dir):
         "joe",
         "sally",
     ]
+
+
+def test_new_document_stages(tmp_dir):
+    def new(*args: str):
+        return runner.invoke(app, ["new", *args, "--no-commit"])
+
+    repo = git.Repo.init()
+    repo.git.config(["user.email", "test@example.com"])
+    repo.git.config(["user.name", "Calkit Test"])
+    with open("calkit.yaml", "w") as f:
+        f.write(
+            "environments:\n  py:\n    kind: uv\n    path: pyproject.toml\n"
+        )
+    os.makedirs("site", exist_ok=True)
+    with open("site/myst.yml", "w") as f:
+        f.write("version: 1\n")
+    # This machine's environment needs no definition
+    res = new(
+        "typst-stage",
+        "-n",
+        "paper",
+        "-e",
+        "_system",
+        "--target",
+        "paper/paper.typ",
+        "--pdf",
+        "build/paper.pdf",
+        "--typst-arg",
+        "--input",
+        "--typst-arg",
+        "draft=true",
+    )
+    assert res.exit_code == 0, res.output
+    res = new(
+        "quarto-stage",
+        "-n",
+        "report",
+        "-e",
+        "py",
+        "--target",
+        "report.qmd",
+        "--to",
+        "pdf",
+    )
+    assert res.exit_code == 0, res.output
+    res = new(
+        "myst-stage",
+        "-n",
+        "site",
+        "-e",
+        "_system",
+        "--target",
+        "site",
+        "--myst-arg",
+        "--html",
+    )
+    assert res.exit_code == 0, res.output
+    stages = calkit.load_calkit_info()["pipeline"]["stages"]
+    assert stages == {
+        "paper": {
+            "kind": "typst",
+            "environment": "_system",
+            "target_path": "paper/paper.typ",
+            "pdf_path": "build/paper.pdf",
+            "args": ["--input", "draft=true"],
+        },
+        "report": {
+            "kind": "quarto",
+            "environment": "py",
+            "target_path": "report.qmd",
+            "to": "pdf",
+        },
+        "site": {
+            "kind": "myst",
+            "environment": "_system",
+            "target_path": "site",
+            "args": ["--html"],
+        },
+    }
+    # Refused without a myst.yml, or an environment that isn't defined
+    res = new("myst-stage", "-n", "x", "-e", "_system", "--target", "notes")
+    assert res.exit_code != 0 and "no myst.yml" in res.output
+    res = new("typst-stage", "-n", "x", "-e", "nope", "--target", "x.typ")
+    assert res.exit_code != 0 and "nope does not exist" in res.output
 
 
 def test_new_latex_stage(tmp_dir):
@@ -3412,15 +3570,19 @@ def test_new_comment(tmp_dir):
             assert f.read().split("\n")[2].startswith(comment), name
     # In Quarto, among the places on the line a highlight can go, and
     # dropped where it can't, e.g., in code
+    # Listing Calkit's filter already, so a comment doesn't add front matter
     with open("col.qmd", "w") as f:
-        f.write("Use `wake` and wake, or wake.\n\n```\nwake\n```\n")
+        f.write(
+            "---\nfilters:\n  - calkit\n---\n"
+            "Use `wake` and wake, or wake.\n\n```\nwake\n```\n"
+        )
     added = json.loads(
         ck(
             "new",
             "comment",
             "col.qmd",
             "-l",
-            "1",
+            "5",
             "--column",
             "24",
             "-m",
@@ -3434,8 +3596,8 @@ def test_new_comment(tmp_dir):
     )
     with open("col.qmd") as f:
         text = f.read()
-    assert text.split("\n")[0].startswith("Use `wake` and wake, or [!! wake]")
-    line = text.split("\n")[0]
+    assert text.split("\n")[4].startswith("Use `wake` and wake, or [!! wake]")
+    line = text.split("\n")[4]
     assert line[added["column"] : added["end_column"]].startswith("[!! wake]")
     assert line[added["end_column"] :] == "."
     added = json.loads(
@@ -3444,7 +3606,7 @@ def test_new_comment(tmp_dir):
             "comment",
             "col.qmd",
             "-l",
-            "1",
+            "5",
             "--column",
             "5",
             "-m",

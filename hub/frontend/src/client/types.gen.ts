@@ -8169,6 +8169,10 @@ export type TemplatePublic = {
    * Description
    */
   description?: string | null
+  /**
+   * Document Kinds
+   */
+  document_kinds?: Array<string> | null
 }
 
 /**

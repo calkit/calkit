@@ -1348,6 +1348,30 @@ def test_sign_offs_and_stages(tmp_dir):
             Question.model_validate(
                 {"question": "Q?", field: [{"by": {"name": "Ada"}}]}
             )
+    # A Typst stage's PDF is its output without being listed
+    typst_info = {
+        "pipeline": {
+            "stages": {
+                "a": {
+                    "kind": "typst",
+                    "environment": "_system",
+                    "target_path": "t/a.typ",
+                },
+                "b": {
+                    "kind": "typst",
+                    "environment": "_system",
+                    "target_path": "t/b.typ",
+                    "pdf_path": "out/b.pdf",
+                },
+            }
+        }
+    }
+    for path, expected in [
+        ("t/a.pdf", "a"),
+        ("out/b.pdf", "b"),
+        ("t/b.pdf", None),
+    ]:
+        assert calkit.questions.stage_for_path(path, typst_info) == expected
 
 
 def test_format_summary():

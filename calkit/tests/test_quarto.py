@@ -1459,9 +1459,11 @@ def test_provenance_filter(tmp_path: Path) -> None:
 
 def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from calkit.quarto import (
+        FILTER_CONFIG,
         CommentEntry,
         QuartoComment,
         add_comment,
+        add_filter,
         comment_documents,
         delete_comment,
         find_comment,
@@ -1627,6 +1629,46 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
                 line,
                 QuartoComment([CommentEntry("Me", "x")], highlight=highlight),
             )
+    # Never in front matter, which is YAML, but in the paragraph after it
+    fm_doc = "---\ntitle: T\n---\nText.\n"
+    for line in (1, 2, 3):
+        with pytest.raises(ValueError, match="Front matter"):
+            add_comment(fm_doc, line, QuartoComment([CommentEntry("Me", "x")]))
+    out, _ = add_comment(fm_doc, 4, QuartoComment([CommentEntry("Me", "x")]))
+    assert out == '---\ntitle: T\n---\nText.[>> x]{author="Me"}\n'
+    # Calkit's filter is listed as the hub's editor lists it, unless it's
+    # listed already, or the filters are written where it can't go
+    for text, expected, problem in [
+        ("Text.\n", f"---\n{FILTER_CONFIG}---\n\nText.\n", False),
+        (
+            "---\ntitle: T\n---\n",
+            f"---\n{FILTER_CONFIG}title: T\n---\n",
+            False,
+        ),
+        (
+            "---\nfilters:\n  - other\n---\n",
+            "---\nfilters:\n  - at: pre-ast\n    path: calkit\n  - other\n---\n",
+            False,
+        ),
+        ("---\nfilters: [calkit]\n---\n", None, False),
+        ("---\nfilters: [other]\n---\n", None, True),
+        (
+            "---\nformat:\n  html:\n    filters:\n      - path: calkit\n---\n",
+            None,
+            False,
+        ),
+    ]:
+        out, why = add_filter(text, "doc.qmd", wdir=str(tmp_path))
+        assert out == (text if expected is None else expected)
+        assert (why is not None) == problem
+    (tmp_path / "proj").mkdir()
+    (tmp_path / "proj" / "_quarto.yml").write_text(
+        "project:\n  type: default\nfilters:\n  - calkit\n"
+    )
+    assert add_filter("Text.\n", "proj/doc.qmd", wdir=str(tmp_path)) == (
+        "Text.\n",
+        None,
+    )
     # Listed through includes, in order, and found by ID in the project
     (tmp_path / "doc.qmd").write_text(
         "One [>> a]{#c-00000001}.\n\n{{< include parts/b.qmd >}}\n\n"
@@ -1649,6 +1691,16 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         }
     }
     assert comment_documents(ck_info) == ["doc.qmd"]
+    # And those declared, which may have no stage yet
+    declared = ck_info | {
+        "documents": [{"path": "notes/n.qmd"}, {"path": "notes/n.tex"}],
+        "presentations": [{"path": "./talk.qmd"}, {"path": "doc.qmd"}],
+    }
+    assert comment_documents(declared) == [
+        "doc.qmd",
+        "notes/n.qmd",
+        "talk.qmd",
+    ]
     assert find_comment_path(ck_info, "00000002") == "parts/b.qmd"
     assert find_comment_path(ck_info, "00000003") is None
 

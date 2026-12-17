@@ -2381,11 +2381,15 @@ class TypstStage(Stage):
     """A stage that compiles a Typst document to a PDF.
 
     It compiles with the project's folder as Typst's root, so the document
-    and Calkit's library, written beside it when the pipeline compiles if
-    it imports it, read the project's files by their paths relative to the
-    project. The files its ``ckvalue``, ``ckfigure``, ``cktable``, and
-    ``ckinclude`` calls read, and the Typst files it imports or includes,
-    are inputs without being listed.
+    and Calkit's library, written where each of its Typst files imports it
+    from when the pipeline compiles, read the project's files by their
+    paths relative to the project. Its inputs, without being listed, are
+    the Typst files it imports or includes, the library, and the files
+    they read with ``ckvalue``, ``ckfigure``, ``cktable``, and
+    ``ckinclude``, or with Typst's own functions, e.g., ``image``, given
+    the path as written. A file Calkit's functions read that isn't there
+    and nothing makes shows as ``??``, or a placeholder, rather than
+    stopping the compile.
 
     Typst comes from the stage's environment, e.g., ``typst`` in a Pixi or
     Conda one, or the machine's with ``_system``.
@@ -2407,8 +2411,10 @@ class TypstStage(Stage):
         default="dvc", description="Where to store the resulting PDF."
     )
 
-    # What the document reads, relative to the project, set by preprocess
+    # What the document reads, relative to the project, and what its
+    # Calkit functions read that isn't there, set by preprocess
     _read_paths: list[str] = PrivateAttr(default_factory=list)
+    _missing_paths: list[str] = PrivateAttr(default_factory=list)
 
     @property
     def project_target_path(self) -> str:
@@ -2431,9 +2437,14 @@ class TypstStage(Stage):
         write_files: bool = False,
         is_exact_output: Callable[[str], bool] | None = None,
     ) -> None:
-        """Find the files the document reads with Calkit's functions and
-        the Typst files it loads, and with ``write_files``, write Calkit's
-        library beside it if it imports it.
+        """Find the files the document and the Typst files it loads read,
+        and with ``write_files``, write Calkit's library where they import
+        it from, and the PDF's folder, since Typst doesn't make it.
+
+        Each is depended on where it's kept: the file, if it's there,
+        stored with DVC, or a stage output, or the folder holding it, if
+        that's stored with DVC or a stage output, so the pipeline is the
+        same on every clone.
         """
         import calkit
         import calkit.entities
@@ -2443,16 +2454,39 @@ class TypstStage(Stage):
         def exists(p: str) -> bool:
             return os.path.isfile(os.path.join(project_dir or "", p))
 
+        def folder_kept_elsewhere(p: str) -> str | None:
+            parts = p.split("/")
+            for i in range(1, len(parts)):
+                folder = "/".join(parts[:i])
+                if is_output(folder) or exists(folder + ".dvc"):
+                    return folder
+            return None
+
+        def read(p: str) -> str | None:
+            try:
+                with open(
+                    os.path.join(project_dir or "", p), encoding="utf-8"
+                ) as f:
+                    return f.read()
+            except (OSError, UnicodeDecodeError):
+                return None
+
         self._read_paths = []
-        try:
-            with open(
-                os.path.join(project_dir or "", self.project_target_path),
-                encoding="utf-8",
-            ) as f:
-                text = f.read()
-        except (OSError, UnicodeDecodeError):
+        self._missing_paths = []
+        text = read(self.project_target_path)
+        if text is None:
             return
-        components = calkit.typst.extract_components(text)
+        loaded = calkit.typst.extract_loaded_paths(
+            text, self.project_target_path, wdir=project_dir
+        )
+        texts = {self.project_target_path: text}
+        for p in loaded:
+            texts[p] = read(p) or ""
+        components = [
+            c
+            for t in texts.values()
+            for c in calkit.typst.extract_components(t)
+        ]
         results: dict[str, str | tuple[str, str]] = {}
         entities: dict = {}
         if components:
@@ -2464,37 +2498,79 @@ class TypstStage(Stage):
                 entities = calkit.entities.get_entities(ck_info)
             except ValueError:
                 pass
-        paths = [
-            calkit.typst.get_component_path(c, results, entities)
-            for c in components
-        ] + calkit.typst.extract_loaded_paths(
-            text, self.project_target_path, wdir=project_dir
-        )
-        self._read_paths = [
+        component_paths = [
             p
-            for p in dict.fromkeys(p for p in paths if p)
-            if exists(p) or exists(p + ".dvc") or is_output(p)
-        ]
-        if write_files and calkit.typst.imports_library(text):
-            calkit.typst.write_library(
-                self.project_target_path, wdir=project_dir
+            for p in (
+                calkit.typst.get_component_path(c, results, entities)
+                for c in components
             )
+            if p
+        ]
+        libraries = [
+            lib
+            for p, t in texts.items()
+            for lib in calkit.typst.get_library_paths(t, p)
+        ]
+        read_paths = [
+            r
+            for p, t in texts.items()
+            for r in calkit.typst.extract_read_paths(t, p)
+        ]
+        paths = []
+        for p in dict.fromkeys(component_paths + read_paths + loaded):
+            folder = folder_kept_elsewhere(p)
+            if folder is not None:
+                paths.append(folder)
+            elif exists(p) or exists(p + ".dvc") or is_output(p):
+                paths.append(p)
+            elif p in component_paths:
+                self._missing_paths.append(p)
+        self._read_paths = list(dict.fromkeys(paths + libraries))
+        if write_files:
+            for lib in dict.fromkeys(libraries):
+                calkit.typst.write_library(lib, wdir=project_dir)
+            pdf_dir = posixpath.dirname(
+                posixpath.join(self.wdir or "", self.output_path)
+            )
+            if pdf_dir:
+                os.makedirs(
+                    os.path.join(project_dir or "", pdf_dir), exist_ok=True
+                )
+
+    @property
+    def found_paths(self) -> list[str]:
+        """What the document reads that preprocessing found, relative to the
+        stage's ``wdir``.
+        """
+        return [self.path_from_wdir(p) for p in self._read_paths]
 
     @property
     def dvc_cmd(self) -> str:
         root = posixpath.relpath(".", posixpath.normpath(self.wdir or "."))
-        args = (
-            ["--root", root] + self.args + [self.target_path, self.output_path]
-        )
-        cmd = "typst compile " + " ".join(quote_arg(a) for a in args)
-        return f"{self.xenv_cmd} {cmd}".strip()
+        words = [quote_arg(a) for a in ["--root", root] + self.args]
+        # Only when something's missing, so the command is the same on every
+        # clone that has what the document reads, separated by colons, which
+        # Windows doesn't allow in names, and quoted for any shell, so paths
+        # a shell would change even when quoted are left out
+        missing = [
+            p for p in self._missing_paths if not re.search(r'["$`:\\]', p)
+        ]
+        if missing:
+            value = "calkit-missing=" + ":".join(sorted(missing))
+            if re.search(r"[^\w./=:-]", value):
+                value = f'"{value}"'
+            words += ["--input", value]
+        words += [quote_arg(self.target_path), quote_arg(self.output_path)]
+        return f"{self.xenv_cmd} typst compile {' '.join(words)}".strip()
 
     @property
     def dvc_deps(self) -> list[str]:
+        declared = super().dvc_deps
+        folders = tuple(d.rstrip("/") + "/" for d in declared)
         return _unique_paths(
             [self.target_path]
-            + super().dvc_deps
-            + [self.path_from_wdir(p) for p in self._read_paths]
+            + declared
+            + [p for p in self.found_paths if not p.startswith(folders)]
         )
 
     @property

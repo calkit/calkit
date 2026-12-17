@@ -1236,11 +1236,15 @@ Model class: `TypstStage`
 A stage that compiles a Typst document to a PDF.
 
 It compiles with the project's folder as Typst's root, so the document
-and Calkit's library, written beside it when the pipeline compiles if
-it imports it, read the project's files by their paths relative to the
-project. The files its `ckvalue`, `ckfigure`, `cktable`, and
-`ckinclude` calls read, and the Typst files it imports or includes,
-are inputs without being listed.
+and Calkit's library, written where each of its Typst files imports it
+from when the pipeline compiles, read the project's files by their
+paths relative to the project. Its inputs, without being listed, are
+the Typst files it imports or includes, the library, and the files
+they read with `ckvalue`, `ckfigure`, `cktable`, and
+`ckinclude`, or with Typst's own functions, e.g., `image`, given
+the path as written. A file Calkit's functions read that isn't there
+and nothing makes shows as `??`, or a placeholder, rather than
+stopping the compile.
 
 Typst comes from the stage's environment, e.g., `typst` in a Pixi or
 Conda one, or the machine's with `_system`.

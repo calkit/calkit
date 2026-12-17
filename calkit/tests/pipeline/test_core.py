@@ -6052,6 +6052,62 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
         "token-after": {"lab-maker"},
         "late": {"lab-maker"},
     }
+    # An iterated stage skipped as a whole, since its requirements don't
+    # depend on its items' values, would make each item's outputs
+    cases = {"iterate_over": [{"arg_name": "case", "values": ["a", "b"]}]}
+    blocked_by = {}
+    os.makedirs("raw/a")
+    gated, errors = calkit.pipeline.get_gated_stages(
+        {
+            "environments": ck_info["environments"],
+            "pipeline": {
+                "stages": {
+                    "sims": make_stage(
+                        "lab",
+                        outputs=["raw/{case}", {"path": "made/{case}"}],
+                        **cases,
+                    ),
+                    "all-of-it": make_stage(
+                        "here", inputs=[{"from_stage_outputs": "sims"}]
+                    ),
+                    "one-case": make_stage("here", inputs=["raw/b/u.csv"]),
+                    "each-case": make_stage(
+                        "here",
+                        inputs=["raw/{case}"],
+                        outputs=["out/{case}"],
+                        **cases,
+                    ),
+                    "each-case-after": make_stage(
+                        "here",
+                        inputs=["out/{case}"],
+                        outputs=["after/{case}"],
+                        **cases,
+                    ),
+                    "no-case": make_stage("here", inputs=["raw/c"]),
+                }
+            },
+        },
+        interactive=False,
+        blocked_by=blocked_by,
+    )
+    # Each item of one after it waits only on what that item needs, so one
+    # whose input is already here can run
+    assert set(gated) == {
+        "sims",
+        "all-of-it",
+        "one-case",
+        "each-case@b",
+        "each-case-after@b",
+    }
+    assert "'raw/b' from stage 'sims'" in gated["one-case"]
+    assert "'out/b' from stage 'each-case@b'" in gated["each-case-after@b"]
+    assert blocked_by == {
+        "all-of-it": {"sims"},
+        "one-case": {"sims"},
+        "each-case@b": {"sims"},
+        "each-case-after@b": {"each-case@b"},
+    }
+    assert errors == {}
     # Meeting the requirement lets the stages run
     monkeypatch.setenv("CK_TEST_TOKEN", "x")
     monkeypatch.setenv("CALKIT_MOCK_SCHEDULER", "1")

@@ -1761,6 +1761,16 @@ def get_gated_stages(
             ).get(item_name)
             if values is not None:
                 outputs = fill_item_values(outputs, values)
+        elif stages[stage_name].get("iterate_over"):
+            # Skipped as a whole, so every item's outputs are missing
+            items = get_iteration_items(
+                stages[stage_name], params=ck_info.get("parameters")
+            )
+            return [
+                path
+                for values in items.values()
+                for path in paths(fill_item_values(outputs, values))
+            ]
         return paths(outputs)
 
     def get_missing_outputs(stage: dict) -> list[tuple[str, str]]:
@@ -1966,40 +1976,54 @@ def get_gated_stages(
             (errors if is_error else gated)[name] = reason
     # A stage that needs an output a skipped stage hasn't made can't run
     # either, and nor can the stages after it
-    waiting: set[str] = set()
-    added = True
+    waiting: dict[str, dict] = {}
+    added = bool(gated or errors)
     while added:
         added = False
-        for name, stage in stages.items():
+        for stage_name, stage in stages.items():
             if (
-                (stage_names is not None and name not in stage_names)
-                or name in gated
-                or name in errors
+                (stage_names is not None and stage_name not in stage_names)
+                or stage_name in gated
+                or stage_name in errors
                 or stage.get("frozen")
             ):
                 continue
-            found = get_missing_outputs(stage)
-            if not found:
-                continue
-            upstream, output = found[0]
-            waiting.add(name)
-            (errors if upstream in errors else gated)[name] = (
-                f"it needs '{output}' from stage '{upstream}', which "
-                "can't run here and hasn't made it; if it was made "
-                "elsewhere, 'calkit pull' gets it"
-            )
-            added = True
+            waiters = {stage_name: stage}
+            # An iterated stage's items can each need a different one
+            if stage.get("iterate_over") and not get_missing_outputs(stage):
+                inputs = stage.get("inputs") or []
+                waiters = {
+                    f"{stage_name}@{item_name}": stage
+                    | {"inputs": fill_item_values(inputs, values)}
+                    for item_name, values in get_iteration_items(
+                        stage, params=ck_info.get("parameters")
+                    ).items()
+                }
+            for name, waiter in waiters.items():
+                if name in gated or name in errors:
+                    continue
+                found = get_missing_outputs(waiter)
+                if not found:
+                    continue
+                upstream, output = found[0]
+                waiting[name] = waiter
+                (errors if upstream in errors else gated)[name] = (
+                    f"it needs '{output}' from stage '{upstream}', which "
+                    "can't run here and hasn't made it; if it was made "
+                    "elsewhere, 'calkit pull' gets it"
+                )
+                added = True
     # What each is waiting on, once every skipped stage is known, including
     # those offered their requirements, which need these too
     if blocked_by is not None:
         offered = {
             n for n in requirements_by_stage or {} if n in gated or n in errors
         }
-        for name in waiting | offered:
+        for name in set(waiting) | offered:
             upstream_names = {
                 u
                 for u, _ in get_missing_outputs(
-                    targets.get(name) or stages[name]
+                    waiting.get(name) or targets.get(name) or stages[name]
                 )
                 if u != name
             }

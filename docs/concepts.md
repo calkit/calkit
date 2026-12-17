@@ -42,3 +42,9 @@ as a whole.
 All objects are checked and brought into alignment with each other.
 Calkit also provides a way to filter and inspect relationships between
 each.
+
+When an entity or object is sent out into the world as its own standalone
+product, it should have a pointer back to its project of origin.
+This allows it to have proper attribution, to be checked for staleness,
+brought back up to date, and so it can be put back into context
+to be fully understood.

@@ -397,12 +397,12 @@ def test_update_components(tmp_path: Path) -> None:
     pres.save(str(edited))
     linked = Presentation(str(edited)).get_linked_shapes()[1]
     assert linked.component.path == "results/stats.json"
-    # A table shows values, each key beside its value, with a named result
+    # A table shows a result, each key beside its value, with its name
     # looked up in calkit.yaml
     shapes = pres.get_linked_shapes()
     table_props = shapes[3].element.find(f"./*/{{{P}}}cNvPr")
     assert table_props is not None
-    table_props.set("title", "calkit:?kind=values&name=stats")
+    table_props.set("title", "calkit:?kind=result&name=stats")
     pres.save(str(edited))
     (tmp_path / "calkit.yaml").write_text(
         "results:\n  - path: results/stats.json\n    name: stats\n"
@@ -411,11 +411,11 @@ def test_update_components(tmp_path: Path) -> None:
     assert done[3][0].component.path == "results/stats.json"
     assert table_text(read(edited)[1]) == [["gain", "1.3333"]]
     pres = Presentation(str(edited))
-    names = {"values": {"stats": ("results/stats.json", None)}}
+    names = {"result": {"stats": ("results/stats.json", None)}}
     table = pres.get_linked_shapes(names)[3].element
     table_props = table.find(f"./*/{{{P}}}cNvPr")
     assert table_props is not None
-    table_props.set("title", "calkit:results/stats.json?kind=values&key=gain")
+    table_props.set("title", "calkit:results/stats.json?kind=result&key=gain")
     pres.save(str(edited))
     with pytest.raises(ValueError, match="link it as a value"):
         update_components(str(edited), project_dir=str(tmp_path))

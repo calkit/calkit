@@ -38,8 +38,8 @@ values), and optionally a `format`: a Python format spec, `.2r` for
 significant figures, `.2m` for scientific notation, or a template, e.g.,
 `{value:.1f} m/s`. Values show each key of a results file beside its value,
 or of the values nested at their `key`. A result declared in `calkit.yaml`
-with a `name` is linked by name instead of path, never both, e.g.,
-`calkit:?kind=values&name=gain`.
+with a `name` is linked by name instead of path, never both, as a result,
+e.g., `calkit:?kind=result&name=gain`.
 Build links with `urllib.parse.urlencode`, as below, rather than by hand.
 Leave the alt text description for a description of the shape for people.
 

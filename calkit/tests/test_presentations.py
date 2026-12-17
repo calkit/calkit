@@ -49,20 +49,23 @@ def test_tags(tmp_path, monkeypatch):
     # A named component is linked by its name rather than its path, and a
     # named value needs no key
     names = {
-        "values": {"wake": ("results/wake.json", None)},
+        "result": {"wake": ("results/wake.json", None)},
         "value": {"u": ("results/wake.json", "case.u")},
     }
-    named = "calkit:?kind=values&name=wake"
+    named = "calkit:?kind=result&name=wake"
     c = pr.get_component(named, names)
     assert (c.kind, c.path, c.key, c.name, c.tag) == (
-        "values",
+        "result",
         "results/wake.json",
         None,
         "wake",
         named,
     )
-    with pytest.raises(ValueError, match="no values is named"):
+    with pytest.raises(ValueError, match="no result is named"):
         pr.get_component(named)
+    # Names are unique within a kind, so a result's isn't values'
+    with pytest.raises(ValueError, match="no values is named"):
+        pr.get_component("calkit:?kind=values&name=wake", names)
     c = pr.get_component("calkit:?kind=value&name=u&format=.1f", names)
     assert (c.path, c.key, c.format) == ("results/wake.json", "case.u", ".1f")
     assert c.tag == "calkit:?kind=value&name=u&format=.1f"
@@ -94,7 +97,7 @@ def test_tags(tmp_path, monkeypatch):
         pr.get_component(
             absolute, local=[pr.ProjectRef("calkit.io", "bob", "wake")]
         )
-    named = "calkit://calkit.io/alice/wake?kind=values&name=wake"
+    named = "calkit://calkit.io/alice/wake?kind=result&name=wake"
     c = pr.get_component(named, names, [here])
     assert (c.path, c.name, c.project, c.tag) == (
         "results/wake.json",
@@ -128,7 +131,8 @@ def test_tags(tmp_path, monkeypatch):
         "calkit:?kind=values",
         "calkit:?kind=figure&key=x",
         "calkit:r.json?kind=values&format=.2f",
-        "calkit:?kind=result&name=wake",
+        "calkit:?kind=result",
+        "calkit:r.json?kind=result&name=wake",
         "calkit:?kind=parameters",
     ]:
         with pytest.raises(ValueError):
@@ -181,6 +185,8 @@ def test_tags(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="link it as a value"):
         pr.get_values_rows("results/wake.json", "case.n")
     c = pr.get_component("calkit:results/wake.json?kind=values&key=case")
+    assert pr.get_rows(c) == [["name", "A"], ["n", "3"]]
+    c = pr.get_component("calkit:results/wake.json?kind=result&key=case")
     assert pr.get_rows(c) == [["name", "A"], ["n", "3"]]
     c = pr.get_component("calkit:results/wake.json?kind=value&key=case.n")
     assert pr.get_text(c) == "3"

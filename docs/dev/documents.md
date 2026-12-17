@@ -229,7 +229,7 @@ and each setting named as the text commands name it:
   on a table,
 - `calkit://calkit.io/alice/wake/results/wake.json?kind=value&key=deficit`
   on text,
-- `calkit://calkit.io/alice/wake?kind=values&name=wake`
+- `calkit://calkit.io/alice/wake?kind=result&name=wake`
   on a table, for a named result, with no path.
 
 The first form was `calkit:path#key:fmt`,

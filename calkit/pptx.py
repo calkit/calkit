@@ -279,8 +279,8 @@ class Presentation:
     def fill(
         self, project_dir: str = ".", dpi: int = 300
     ) -> list[tuple[LinkedShape, bool]]:
-        """Put the figures, tables, values, and named values linked shapes
-        show in them,
+        """Put the figures, tables, values, and results linked shapes show
+        in them,
         from the project in ``project_dir``, keeping each shape's style,
         position, and width.
 

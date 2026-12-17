@@ -1,8 +1,8 @@
 """What presentations show from a project, whichever app they're edited in,
 e.g., PowerPoint or Google Slides.
 
-A shape shows a project's figure, table, value, or values when its alt text
-title is a Calkit link: a URI naming the project, the component by its name
+A shape shows a project's figure, table, value, values, or result when its
+alt text title is a Calkit link: a URI naming the project, the component by its name
 or its file's path, and settings, starting with its kind, as the text
 commands name them, e.g.,
 ``calkit://calkit.io/alice/wake/figures/rates.png?kind=figure`` on a
@@ -10,12 +10,14 @@ picture, or
 ``calkit://calkit.io/alice/wake/results/wake.json?kind=value&key=deficit``
 on a text box, with the same settings as the ``ckvalue`` shortcode takes by
 name.
-Values are named values together, e.g., a results file, shown as a table
-of each key beside its value.
+Values are named values together, e.g., a JSON file, shown as a table of
+each key beside its value, and a result is values a stage outputs, named as
+one in calkit.yaml, shown the same way.
 A component with a name is linked by it rather than by its path, never
-both, e.g., ``calkit://calkit.io/alice/wake?kind=values&name=wake``.
+both, e.g., ``calkit://calkit.io/alice/wake?kind=result&name=wake``.
 A value is linked by its own name, or by its file's path and a key, and
-values' key, if any, picks values nested in its file.
+the key of values or a result, if any, picks values nested in its file.
+Names are unique within a kind, so a value and a result can share one.
 
 Presentations are often kept, sent, and copied outside their project's
 repo, so a link names its project's hub, owner, and name when the project
@@ -43,9 +45,11 @@ TABLE_EXTENSIONS = (".csv", ".tsv")
 SETTINGS = ("kind", "name", "key", "format")
 # What shapes show components as: text for one value, and a table for rows
 TEXT_KINDS = ("value",)
-TABLE_KINDS = ("table", "values")
+# Values and results are structured alike, so they show alike
+VALUES_KINDS = ("values", "result")
+TABLE_KINDS = ("table",) + VALUES_KINDS
 
-ComponentKind = Literal["figure", "table", "value", "values"]
+ComponentKind = Literal["figure", "table", "value", "values", "result"]
 # Names by kind, each standing for a path and, for a value, its key
 Names = Mapping[str, Mapping[str, tuple[str, str | None]]]
 
@@ -67,7 +71,7 @@ class ProjectRef:
 
 @dataclasses.dataclass(frozen=True)
 class Component:
-    """A figure, table, value, or values a Calkit link names.
+    """A figure, table, value, values, or result a Calkit link names.
 
     ``path`` is the file's, which for a named component is the one its name
     stands for, ``options`` are settings this version doesn't know, and
@@ -199,7 +203,7 @@ def parse_tag(tag: str | None) -> Component:
     if kind not in get_args(ComponentKind):
         raise ValueError(
             f"{tag!r} has kind {kind!r}, but a presentation shows a figure, "
-            "table, value, or values"
+            "table, value, values, or result"
         )
     kind_ = cast(ComponentKind, kind)
     name = known.get("name") or None
@@ -212,6 +216,7 @@ def parse_tag(tag: str | None) -> Component:
         "table": ("name",),
         "value": ("name", "key", "format"),
         "values": ("name", "key"),
+        "result": ("name", "key"),
     }[kind]
     given = {"name": name, "key": key, "format": fmt}
     extra = [s for s, v in given.items() if v is not None and s not in allowed]
@@ -305,7 +310,7 @@ def get_names(
     """A project's named components' paths and keys, by kind and name, or
     none if its calkit.yaml can't be read.
 
-    Only results, which are values, have names so far.
+    Only results have names so far.
     """
     import calkit
     from calkit.markdown import results_by_name
@@ -316,7 +321,7 @@ def get_names(
         )
     except Exception:
         return {}
-    return {"values": {name: (path, None) for name, path in results.items()}}
+    return {"result": {name: (path, None) for name, path in results.items()}}
 
 
 def _get_text(value: Any, fmt: str | None = None) -> str:
@@ -396,11 +401,11 @@ def get_text(component: Component, project_dir: str = ".") -> str:
 
 
 def get_rows(component: Component, project_dir: str = ".") -> list[list[str]]:
-    """What a table showing a table or values shows: a table's cells,
-    header first, or each key beside its value.
+    """What a table showing a table, values, or a result shows: a table's
+    cells, header first, or each key beside its value.
     """
     path = _get_full_path(component, project_dir)
-    if component.kind == "values":
+    if component.kind in VALUES_KINDS:
         return get_values_rows(path, component.key)
     return get_table_rows(path)
 

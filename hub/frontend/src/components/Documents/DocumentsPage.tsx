@@ -230,7 +230,14 @@ function DocCard({ doc, isActive, onOpen, onEdit }: DocCardProps) {
             )}
           </Flex>
         )}
-        <Badge position="absolute" top={2} left={2} fontSize="2xs">
+        <Badge
+          position="absolute"
+          top={2}
+          left={2}
+          fontSize="2xs"
+          variant="solid"
+          colorScheme="gray"
+        >
           {getFormatName(doc.sourcePath ?? doc.path)}
         </Badge>
         {doc.publication?.overleaf?.project_id && (

@@ -7346,23 +7346,37 @@ def test_post_project_document_and_label(
     ck_text = (repo_dir / "calkit.yaml").read_text()
     assert ck_text.startswith("# Kept\n")
     ck_info = ryaml.load(ck_text)
+    # Each with a stage that builds it, but MyST without a myst.yml
     assert ck_info["documents"] == [
-        {"path": "paper/doc.typ", "title": "Typst"},
+        {"path": "paper/doc.typ", "title": "Typst", "stage": "paper"},
         {"path": "notes/notes.md", "title": "Notes"},
     ]
     assert ck_info["publications"][1] == {
         "path": "jfm/main.tex",
         "title": "Flows",
         "kind": "journal-article",
+        "stage": "jfm",
     }
     assert ck_info["publications"][2] == {
         "path": "drafts/main.tex",
         "title": "R&D",
         "kind": "journal-article",
         "description": "D",
+        "stage": "drafts",
     }
     assert ck_info["presentations"] == [
-        {"path": "talk/talk.qmd", "title": "Talk", "kind": "slides"}
+        {
+            "path": "talk/talk.qmd",
+            "title": "Talk",
+            "kind": "slides",
+            "stage": "talk",
+        }
+    ]
+    assert sorted(ck_info["pipeline"]["stages"]) == [
+        "drafts",
+        "jfm",
+        "paper",
+        "talk",
     ]
     assert repo.head.commit.message.strip() == (
         "Label talk/talk.qmd as presentation (slides)"
@@ -7445,7 +7459,12 @@ def test_project_documents_access_and_repo_folder(
         assert resp.status_code == 200, resp.text
         ck_info = ryaml.load((repo_dir / "sub/calkit.yaml").read_text())
         assert ck_info["publications"] == [
-            {"path": "drafts/doc.typ", "title": "Doc", "kind": "report"}
+            {
+                "path": "drafts/doc.typ",
+                "title": "Doc",
+                "kind": "report",
+                "stage": "drafts",
+            }
         ]
         # As are files saved from the editor
         resp = client.put(

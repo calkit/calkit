@@ -244,8 +244,7 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "{{< include part.qmd >}}\n"
     )
     Path("part.qmd").write_text("Included [>> old note] text.\n")
-    # Started after its highlight, by the project's commands and by
-    # 'calkit quarto comments', which say the same thing
+    # Started after its highlight
     added = json.loads(
         ck(
             "new",
@@ -287,7 +286,7 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         ck("update", "comment", "--id", id, "-r", "Fast.", "--author", "C")
         == id
     )
-    assert ck("quarto", "comments", "resolve", "doc.qmd", "--id", id) == id
+    assert ck("update", "comment", "doc.qmd", "--id", id, "--resolve") == id
     listed = json.loads(ck("list", "comments", "--json"))
     assert [
         (c["path"], c["resolved"], len(c["messages"])) for c in listed
@@ -298,9 +297,9 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert json.loads(ck("list", "comments", "--unresolved", "--json"))[0][
         "path"
     ] == ("part.qmd")
-    assert json.loads(ck("quarto", "comments", "list", "doc.qmd", "--json"))[
-        0
-    ]["messages"][1] == {
+    assert json.loads(ck("list", "comments", "doc.qmd", "--json"))[0][
+        "messages"
+    ][1] == {
         "author": "C",
         "email": None,
         "date": listed[0]["messages"][1]["date"],
@@ -308,10 +307,10 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     }
     # A thread without an ID gets one when edited by its line, and deleting
     # keeps the text it highlighted
-    new_id = ck("quarto", "comments", "reopen", "part.qmd", "-l", "1")
+    new_id = ck("update", "comment", "part.qmd", "-l", "1", "--reopen")
     assert new_id.startswith("c-") and new_id in Path("part.qmd").read_text()
     ck("delete", "comment", "--id", id)
-    ck("quarto", "comments", "delete", "part.qmd", "--id", new_id)
+    ck("delete", "comment", "part.qmd", "--id", new_id)
     assert Path("doc.qmd").read_text().split("\n")[7] == (
         "The wake recovers quickly,"
     )

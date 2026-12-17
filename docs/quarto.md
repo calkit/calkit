@@ -32,10 +32,9 @@ starter with the title in its front matter and declares it in
 `calkit.yaml`.
 Add `--kind`, e.g., `report`, to declare it a publication,
 or `--kind slides` for a Reveal.js presentation.
-It has no stage until one is added:
-add `--stage report` to add one when creating it,
-or add one later with, e.g.,
-`calkit new quarto-stage -n report -e main --target report/report.qmd`.
+It gets a stage that renders it, named for its folder, e.g., `report`,
+unless `--stage` names another or `--no-stage` leaves it out,
+in which case add one later with, e.g., `calkit xr report/report.qmd`.
 The hub's New document button on the Documents page does the same.
 
 ## Which Quarto is used?

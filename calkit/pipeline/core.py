@@ -1256,6 +1256,175 @@ def get_stage_requirements(
     return list(reqs.values())
 
 
+def get_recorded_run(
+    stage_name: str, lock_stages: dict, stage_runs: dict
+) -> dict | None:
+    """The record of what made what ``dvc.lock`` has for a stage, or ``None``
+    if it got there some other way."""
+    import calkit.dvc
+
+    run = stage_runs.get(stage_name)
+    if (
+        isinstance(run, dict)
+        and isinstance(lock_stages.get(stage_name), dict)
+        and run.get("dvc_lock_hash")
+        == calkit.dvc.stage_lock_hash(lock_stages[stage_name])
+    ):
+        return run
+    return None
+
+
+def mark_stages_reproduced(
+    names: list[str], attestation: dict, ck_info: dict | None = None
+) -> tuple[dict[str, dict], dict[str, list[str]]]:
+    """Record stages' outputs as what their current definitions and inputs
+    make, on someone's word rather than by running them.
+
+    A name can be one item of an iterated stage, e.g., ``stage@item``, and
+    otherwise covers all of its items. ``attestation`` says who vouches for
+    them, when, and why. It's recorded where each stage's run would be, with
+    what was out of date when they did, and the last run that made its
+    outputs, if known. Running a stage again replaces it.
+
+    Returns the record for each stage or item marked, and the outputs
+    missing for each one left out, since there's nothing to vouch for.
+    Raises ``ValueError``, marking nothing, if one isn't there or is missing
+    inputs, or if none could be marked.
+    """
+    import json
+
+    import calkit.dvc
+
+    if ck_info is None:
+        ck_info = calkit.load_calkit_info()
+    stages = ck_info.get("pipeline", {}).get("stages", {})
+    base_names = list(dict.fromkeys(n.split("@")[0] for n in names))
+    for base_name in base_names:
+        if base_name not in stages:
+            raise ValueError(f"Stage '{base_name}' not found in calkit.yaml")
+        for field, why in [
+            ("always_run", "always runs"),
+            ("frozen", "is frozen, so is never out of date"),
+        ]:
+            if stages[base_name].get(field):
+                raise ValueError(f"Stage '{base_name}' {why}")
+    # Compiles the pipeline and checks environments, whose locks stages
+    # depend on, as a run would
+    status = get_status(ck_info=ck_info, targets=base_names)
+    if status.errors:
+        raise ValueError("; ".join(status.errors))
+    paths: dict[str, tuple[list[str], list[str]]] = {}
+    with calkit.dvc.get_dvc_repo() as dvc_repo:
+        for stage in dvc_repo.index.stages:
+            stage_name = getattr(stage, "name", None) or ""
+            if stage.path_in_repo == "dvc.yaml" and (
+                stage_name in names or stage_name.split("@")[0] in names
+            ):
+                paths[stage_name] = (
+                    [os.path.relpath(d.fs_path) for d in stage.deps],
+                    [os.path.relpath(o.fs_path) for o in stage.outs],
+                )
+    for name in names:
+        if name not in paths and name not in {n.split("@")[0] for n in paths}:
+            base_name, _, item_name = name.partition("@")
+            raise ValueError(f"Stage '{base_name}' has no item '{item_name}'")
+    locked = calkit.dvc.read_lock_stages()
+    runs = calkit.read_stage_runs()
+    current = {n: get_recorded_run(n, locked, runs) for n in paths}
+    to_mark = [
+        n for n in paths if n in status.stale_stages or current[n] is None
+    ]
+    if not to_mark:
+        raise ValueError(f"{', '.join(names)} already up to date")
+    for stage_name in to_mark:
+        stage = stages[stage_name.split("@")[0]]
+        if stage.get("kind") == "jupyter-notebook":
+            calkit.notebooks.save_executed_copies(
+                stage["notebook_path"],
+                [Path(p).as_posix() for p in paths[stage_name][1]],
+            )
+    missing = {
+        n: gone
+        for n in to_mark
+        if (gone := [p for p in paths[n][1] if not os.path.exists(p)])
+    }
+    to_mark = [n for n in to_mark if n not in missing]
+    if not to_mark:
+        raise ValueError(
+            f"No outputs here to vouch for from {', '.join(names)}; missing "
+            + ", ".join(p for gone in missing.values() for p in gone)
+        )
+    missing_inputs = [
+        f"{n} is missing {', '.join(calkit.file_parts.describe(gone))}"
+        for n in to_mark
+        if (gone := [p for p in paths[n][0] if not os.path.exists(p)])
+    ]
+    if missing_inputs:
+        raise ValueError("; ".join(missing_inputs))
+    git_rev, git_dirty = None, None
+    try:
+        repo = calkit.git.get_repo()
+        git_rev, git_dirty = repo.head.commit.hexsha, repo.is_dirty()
+    except Exception:
+        pass
+    if calkit.dvc.run_dvc_command(["commit", "-f", "-q", *to_mark]) != 0:
+        raise ValueError("Couldn't record the stages in dvc.lock")
+    marked = {}
+    new_locked = calkit.dvc.read_lock_stages()
+    for stage_name in to_mark:
+        stale = status.stale_stages.get(stage_name)
+        overrode: dict[str, Any] = {}
+        if stage_name not in locked:
+            overrode["never_run"] = True
+        elif stale is not None:
+            if stale.modified_command:
+                overrode["modified_command"] = True
+            for field in ["modified_inputs", "modified_outputs"]:
+                if values := getattr(stale, field):
+                    overrode[field] = values
+            if stale.unmet_requirements:
+                overrode["unmet_requirements"] = stale.unmet_requirements
+        record: dict[str, Any] = {"attestation": dict(attestation)}
+        if overrode:
+            record["attestation"]["overrode"] = overrode
+        record |= {
+            "git_rev": git_rev,
+            "git_dirty": git_dirty,
+            "dvc_lock_hash": calkit.dvc.stage_lock_hash(
+                new_locked[stage_name]
+            ),
+            "calkit_version": calkit.__version__,
+        }
+        previous = current[stage_name] or {}
+        if previous.get("attestation"):
+            previous = previous.get("last_run") or {}
+        if previous:
+            record["last_run"] = previous
+        runs[stage_name] = marked[stage_name] = record
+    os.makedirs(os.path.dirname(calkit.STAGE_RUNS_FPATH), exist_ok=True)
+    with open(calkit.STAGE_RUNS_FPATH, "w") as f:
+        json.dump(dict(sorted(runs.items())), f, indent=2)
+        f.write("\n")
+    calkit.environments.stage_calkit_files()
+    return marked, missing
+
+
+def describe_attestation(run: dict) -> str | None:
+    """Who marked a stage up to date without running it, when, and why, from
+    the record kept where its run would be, or ``None`` if it was run."""
+    attestation = run.get("attestation")
+    if not isinstance(attestation, dict):
+        return None
+    by = attestation.get("by") or {}
+    text = "Marked up to date without being run, by "
+    text += str(by.get("name") or by.get("email") or "someone")
+    if attestation.get("date"):
+        text += f" on {str(attestation['date'])[:10]}"
+    if attestation.get("notes"):
+        text += f": {attestation['notes']}"
+    return text
+
+
 def get_unmet_run_requirements(
     ck_info: dict, stage_runs: dict | None = None
 ) -> dict[str, list[str]]:

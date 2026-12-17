@@ -7,7 +7,7 @@ import os
 import shutil
 from datetime import datetime
 from importlib import resources
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import typer
 from typing_extensions import Annotated
@@ -1495,9 +1495,47 @@ def update_environment(
     typer.echo(f"Updated environment '{env_name}'")
 
 
+def _make_sign_off(notes: str | None, with_ai: list[str] | None = None) -> Any:
+    """A record of someone vouching for something, by their Git name and
+    email, now."""
+    import git
+    from ruamel.yaml.comments import CommentedMap
+
+    def git_config(key: str) -> str | None:
+        try:
+            return git.Git().config("--get", key).strip() or None
+        except git.GitCommandError:
+            return None
+
+    email = git_config("user.email")
+    if email is None:
+        raise_error(
+            "A sign-off is recorded with your Git email; set it with "
+            "'git config user.email'."
+        )
+    by = CommentedMap()
+    if name := git_config("user.name"):
+        by["name"] = name
+    by["email"] = email
+    if with_ai:
+        by["with_ai"] = with_ai[0] if len(with_ai) == 1 else with_ai
+    now = datetime.now().astimezone().replace(microsecond=0)
+    sign_off = CommentedMap(by=by, date=now)
+    if notes:
+        sign_off["notes"] = notes
+    return sign_off
+
+
 @update_app.command(name="stage")
 def update_stage(
-    name: Annotated[str, typer.Argument(help="Stage name.")],
+    names: Annotated[
+        list[str],
+        typer.Argument(
+            help="Stage name. With --mark-repro, can be several, or items "
+            "of an iterated stage, e.g., 'stage@item'.",
+            metavar="NAME...",
+        ),
+    ],
     environment: Annotated[
         str | None,
         typer.Option("--environment", "-e", help="Set environment."),
@@ -1536,13 +1574,49 @@ def update_stage(
         list[str],
         typer.Option("--rm-output", help="Remove an output path."),
     ] = [],
+    mark_repro: Annotated[
+        str | None,
+        typer.Option(
+            "--mark-repro",
+            help=(
+                "Vouch that running the stage now would reproduce the outputs "
+                "that are here, so it's up to date without a run, and say "
+                "why, e.g., 'Only renamed a variable.'"
+            ),
+        ),
+    ] = None,
 ) -> None:
-    """Update a pipeline stage in calkit.yaml."""
+    """Update a pipeline stage in calkit.yaml, or mark it up to date.
+
+    Marking a stage up to date is recorded with your Git name and email, the
+    time, and what was out of date, in .calkit/stage-runs.json, until the
+    stage is next run. Use it for outputs made before the stage was added to
+    the pipeline, or for a change that can't affect them.
+    """
+    if mark_repro is not None and not mark_repro.strip():
+        raise_error("Say why running the stage would change nothing.")
     with open("calkit.yaml") as f:
         ck_info = calkit.ryaml.load(f)
     if ck_info is None:
         ck_info = {}
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    has_updates = environment is not None or any(
+        [
+            add_input,
+            rm_input,
+            set_inputs,
+            set_outputs,
+            set_outputs_git,
+            add_output,
+            rm_output,
+        ]
+    )
+    if mark_repro is not None and not has_updates:
+        _mark_stages_reproduced(names, mark_repro)
+        return
+    if len(names) > 1:
+        raise_error("Only --mark-repro can be used with several stages.")
+    name = names[0]
     if name not in stages:
         raise_error(f"Stage '{name}' not found in calkit.yaml.")
     stage = stages[name]
@@ -1586,6 +1660,43 @@ def update_stage(
     elif "outputs" in stage:
         del stage["outputs"]
     calkit.save_calkit_info(ck_info)
+    if mark_repro is not None:
+        _mark_stages_reproduced([name], mark_repro)
+
+
+def _mark_stages_reproduced(names: list[str], reason: str) -> None:
+    """Mark stages up to date without running them, saying what was."""
+    import calkit.file_parts
+
+    sign_off = _make_sign_off(reason.strip())
+    sign_off["by"] = dict(sign_off["by"])
+    sign_off["date"] = sign_off["date"].isoformat()
+    try:
+        marked, missing = calkit.pipeline.mark_stages_reproduced(
+            names, sign_off
+        )
+    except ValueError as e:
+        raise_error(str(e))
+    for stage_name, record in marked.items():
+        overrode = record["attestation"].get("overrode") or {}
+        changed = calkit.file_parts.describe(
+            overrode.get("modified_inputs", [])
+            + overrode.get("modified_outputs", [])
+        )
+        if overrode.get("modified_command"):
+            changed.insert(0, "its command")
+        detail = "never run here" if overrode.get("never_run") else ""
+        if changed:
+            detail = "despite changes to " + ", ".join(changed)
+        typer.echo(
+            f"Marked '{stage_name}' up to date"
+            + (f", {detail}" * bool(detail))
+        )
+    for stage_name, paths in missing.items():
+        warn(
+            f"Left '{stage_name}' as it was, since it's missing "
+            + ", ".join(paths)
+        )
 
 
 def _resolve_imported_from(source: str, date: str | None = None) -> dict:
@@ -1802,16 +1913,9 @@ def update_question(
     replaces any earlier one of yours of the same kind, and applies to the
     question as updated by this command.
     """
-    import git
     from ruamel.yaml.comments import CommentedMap
 
     from calkit.questions import question_index
-
-    def git_config(key: str) -> str | None:
-        try:
-            return git.Git().config("--get", key).strip() or None
-        except git.GitCommandError:
-            return None
 
     sign_offs = {
         k: v
@@ -1865,28 +1969,13 @@ def update_question(
         )
     if "validations" in sign_offs and not entry.get("answer"):
         raise_error("A validation checks the answer; add one with --answer.")
-    email = git_config("user.email") if sign_offs else None
-    if sign_offs and email is None:
-        raise_error(
-            "A sign-off is recorded with your Git email; set it with "
-            "'git config user.email'."
-        )
     for field, sign_off_notes in sign_offs.items():
-        by = CommentedMap()
-        if name := git_config("user.name"):
-            by["name"] = name
-        by["email"] = email
-        if with_ai:
-            by["with_ai"] = with_ai[0] if len(with_ai) == 1 else with_ai
-        now = datetime.now().astimezone().replace(microsecond=0)
-        new = CommentedMap(by=by, date=now)
-        if sign_off_notes:
-            new["notes"] = sign_off_notes
+        new = _make_sign_off(sign_off_notes, with_ai=with_ai)
         # One per person: signing off again replaces their earlier one
         entry[field] = [
             r
             for r in entry.get(field) or []
-            if (r.get("by") or {}).get("email") != email
+            if (r.get("by") or {}).get("email") != new["by"]["email"]
         ] + [new]
     ck_info["questions"] = questions
     calkit.save_calkit_info(ck_info)

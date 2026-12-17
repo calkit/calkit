@@ -78,3 +78,32 @@ duckdb.sql(
 │ 138587250590302 │ 0.26.0         │ 00:00:08.676203 │ success │
 └─────────────────┴────────────────┴─────────────────┴─────────┘
 ```
+
+<!-- TODO: needs human review -->
+
+### Marking stages up to date without running them
+
+Sometimes you know that running a stage again would change nothing,
+e.g., after renaming a variable,
+or when adding a stage to the pipeline for results it has already made.
+To say so rather than wait for an expensive run:
+
+```sh
+calkit update stage simulate --mark-repro "Only renamed a variable"
+```
+
+This can take several stages,
+and items of an iterated stage, e.g., `simulate@baseline`.
+Items whose outputs aren't on this machine are left as they were.
+A notebook that was run outside the pipeline, e.g., in Jupyter,
+must have been saved with its outputs.
+
+Your Git name and email, the time, your reason,
+and what was out of date are recorded in `.calkit/stage-runs.json`,
+along with the run that last made the outputs, if there is one.
+`calkit check stage-runs` lists each stage that rests on someone's word,
+as does `calkit describe file` for what it made.
+Running the stage again replaces this with a record of the run.
+
+Prefer this to `dvc commit`,
+which leaves no record of who decided the outputs were current or why.

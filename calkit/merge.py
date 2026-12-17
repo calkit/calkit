@@ -118,7 +118,15 @@ def merge_runs(
     lock_sides = lock_sides or {}
 
     def later(a: dict, b: dict) -> dict:
-        return a if str(a.get("end_time")) >= str(b.get("end_time")) else b
+        # Running a stage says more than marking it up to date does
+        if bool(a.get("attestation")) != bool(b.get("attestation")):
+            return b if a.get("attestation") else a
+
+        def get_time(run: dict) -> str:
+            date = (run.get("attestation") or {}).get("date")
+            return str(date or run.get("end_time"))
+
+        return a if get_time(a) >= get_time(b) else b
 
     merged = {}
     conflicts = []

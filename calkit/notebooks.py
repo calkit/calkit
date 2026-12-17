@@ -6,6 +6,9 @@ import hashlib
 import json
 import os
 import posixpath
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -62,6 +65,55 @@ def get_executed_notebook_path(
     if as_posix:
         p = Path(p).as_posix()
     return p
+
+
+def export_executed_notebook(path: str, output_path: str, to: str) -> bool:
+    """Export a notebook that has been run, without running it again or
+    checking its environment."""
+    folder = os.path.dirname(output_path)
+    os.makedirs(folder, exist_ok=True)
+    cmd = [
+        sys.executable,
+        "-m",
+        "jupyter",
+        "nbconvert",
+        path,
+        "--to",
+        to,
+        "--output-dir",
+        Path(folder).as_posix(),
+        "--output",
+        os.path.basename(output_path),
+    ]
+    return subprocess.run(cmd).returncode == 0
+
+
+def save_executed_copies(path: str, output_paths: list[str]) -> None:
+    """Make the executed copies a stage keeps of its notebook from the
+    outputs saved in the notebook itself, if it has been run in full.
+
+    This is for one run outside the pipeline, e.g., in Jupyter. Copies that
+    exist are left alone, as are ones for parameters, since the notebook
+    doesn't say which it was run with.
+    """
+    executed_path = get_executed_notebook_path(path, to="notebook")
+    html_path = get_executed_notebook_path(path, to="html")
+    try:
+        with open(path, encoding="utf-8") as f:
+            nb = json.load(f)
+    except (OSError, ValueError):
+        return
+    if any(
+        cell.get("execution_count") is None
+        for cell in nb.get("cells", [])
+        if cell.get("cell_type") == "code" and "".join(cell["source"]).strip()
+    ):
+        return
+    if executed_path in output_paths and not os.path.exists(executed_path):
+        os.makedirs(os.path.dirname(executed_path), exist_ok=True)
+        shutil.copyfile(path, executed_path)
+    if html_path in output_paths and not os.path.exists(html_path):
+        export_executed_notebook(path, html_path, to="html")
 
 
 CELL_OUTPUT_FIGURE_EXTS = (".png", ".pdf", ".svg", ".jpg", ".jpeg")

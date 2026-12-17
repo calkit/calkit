@@ -317,6 +317,13 @@ reading those would go through the same pinned import.
   A stage's JSON of outputs might be declared `kind: results`,
   leaving `result` for one output value.
   Renaming the link kind is a line in each parser.
+- **A value in a named result, linked by the result's name.**
+  <!-- TODO: needs human review -->
+  Text documents write `\ckvalue[.2f]{fit-results}{rmse}`,
+  but `kind=value&name=fit-results&key=rmse` is refused,
+  since a named value takes no key.
+  With names unique within a kind, a link would have to say which kind
+  the name is, e.g., `kind=value&result=fit-results&key=rmse`.
 - **A value and a result with one name.**
   <!-- TODO: needs human review -->
   Names are meant to be unique within a kind,

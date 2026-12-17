@@ -790,7 +790,7 @@ def test_components(tmp_path, monkeypatch):
                     },
                     {
                         "objectId": "res",
-                        "title": "calkit:?kind=values&name=wake",
+                        "title": "calkit:?kind=result&name=wake",
                         "table": {
                             "tableRows": [
                                 {"tableCells": [cell(["n\n"]), cell(["2\n"])]}
@@ -847,7 +847,7 @@ def test_components(tmp_path, monkeypatch):
         "text": "0.11",
     }
     found = {
-        c["element_id"]: c for c in client.get_components(pid, ["values"])
+        c["element_id"]: c for c in client.get_components(pid, ["result"])
     }
     assert set(found) == {"res"}
     assert (found["res"]["name"], found["res"]["path"]) == ("wake", "")
@@ -871,10 +871,10 @@ def test_components(tmp_path, monkeypatch):
         },
         tables={
             "calkit:t.csv?kind=table": [["a", "b"], ["1", "2"]],
-            "calkit:?kind=values&name=wake": [["n", "2"]],
+            "calkit:?kind=result&name=wake": [["n", "2"]],
         },
     )
-    # Named values are put in too, here unchanged
+    # Results are put in too, here unchanged
     assert resp == {"values": 2, "tables": 1, "modified_time": "t2"}
     batch = http.calls[-2][2]["json"]["requests"]
     assert batch[:2] == [
@@ -1709,7 +1709,7 @@ def test_cli_files(tmp_dir, monkeypatch):
         in res.output
     )
     # Names are looked up here, since the hub doesn't hold the project, and
-    # values are filled in too
+    # results and values are filled in too
     components[1] = dict(components[1], tag=value_tag, key="mean_deficit")
     with open("results/fit.json", "w") as f:
         json.dump({"slope": 2.5, "case": {"n": 3}}, f)
@@ -1718,7 +1718,7 @@ def test_cli_files(tmp_dir, monkeypatch):
     with open("calkit.yaml", "w") as f:
         calkit.ryaml.dump(ck_info, f)
     linked = {
-        "res": "calkit:?kind=values&name=fit",
+        "res": "calkit:?kind=result&name=fit",
         "nested": "calkit:results/fit.json?kind=values&key=case",
         "unnamed": "calkit:?kind=value&name=missing",
     }

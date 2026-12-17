@@ -71,9 +71,11 @@ The examples below are written that way for short:
   with nested keys joined to their parent's with dots.
   A key picks values nested in the file, e.g., `key=farm`,
   but not a single value, which is linked as a value.
-  A result declared in `calkit.yaml` with a name is linked by its name
-  instead of its path, e.g., `calkit:?kind=values&name=gain`.
   A list shows its items separated by commas.
+- **A result**, i.e., values a stage outputs,
+  declared in `calkit.yaml` with a name,
+  is shown the same way and linked by its name instead of its path,
+  e.g., `calkit:?kind=result&name=gain`.
 - **A table** is a table linked to a CSV or TSV file,
   e.g., `calkit:results/monthly.csv?kind=table`.
   Its cells are filled with the file's, header first,

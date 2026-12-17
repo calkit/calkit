@@ -2389,7 +2389,7 @@ export type GoogleComponent = {
   /**
    * Kind
    */
-  kind: "figure" | "table" | "value" | "values"
+  kind: "figure" | "table" | "value" | "values" | "result"
   /**
    * Path
    */
@@ -11099,7 +11099,7 @@ export type GetUserGooglePresentationComponentsData = {
     /**
      * Kinds
      */
-    kinds?: Array<"figure" | "table" | "value" | "values"> | null
+    kinds?: Array<"figure" | "table" | "value" | "values" | "result"> | null
   }
   url: "/user/google/files/{file_id}/components"
 }
@@ -14422,7 +14422,7 @@ export type GetProjectGoogleFileComponentsData = {
     /**
      * Kinds
      */
-    kinds?: Array<"figure" | "table" | "value" | "values"> | null
+    kinds?: Array<"figure" | "table" | "value" | "values" | "result"> | null
   }
   url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/components"
 }

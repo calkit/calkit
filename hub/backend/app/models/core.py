@@ -2371,7 +2371,7 @@ class GoogleSlideTagsResponse(BaseModel):
     tagged: int
 
 
-GoogleComponentKind = Literal["figure", "table", "value", "values"]
+GoogleComponentKind = Literal["figure", "table", "value", "values", "result"]
 
 
 class GoogleComponent(BaseModel):

@@ -4008,7 +4008,7 @@ export const GoogleComponentSchema = {
   properties: {
     kind: {
       type: "string",
-      enum: ["figure", "table", "value", "values"],
+      enum: ["figure", "table", "value", "values", "result"],
       title: "Kind",
     },
     path: {

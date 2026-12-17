@@ -2114,8 +2114,8 @@ def export_file(
             )
         else:
             typer.echo(f"Updated {figure} in {resp['replaced']} place(s)")
-    # Values, tables, and named values shown in text boxes and tables whose
-    # alt text titles link to them, e.g.,
+    # Values, tables, and results shown in text boxes and tables whose alt
+    # text titles link to them, e.g.,
     # 'calkit:results/wake.json?kind=value&key=mean_deficit&format=.2f',
     # with names looked up here, since the hub doesn't hold the project
     found = ask_hub(

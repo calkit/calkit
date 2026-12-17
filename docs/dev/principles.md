@@ -50,6 +50,12 @@ find the projects its components came from,
 say which are out of date,
 and run their pipelines to update them.
 
+- **Anything taken out of context keeps a reference to where it was made,**
+  whether a composite or one figure or value sent out on its own,
+  so it can be synced,
+  a fix made at its origin can be traced to every copy it hasn't reached,
+  and someone holding only the copy can find the context behind what it
+  means.
 - **Every component has one origin, and can be used in many places.**
   A composite records the origin of each component it shows,
   as hub, owner, project, and path,

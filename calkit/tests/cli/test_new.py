@@ -381,7 +381,8 @@ def test_new_document(tmp_dir):
         )
     repo.git.add(["-A"])
     repo.git.commit(["-m", "Start"])
-    # LaTeX, with the title escaped, folders created, and committed
+    # LaTeX, with the title escaped, folders created, a stage named for its
+    # folder, and committed
     res = new_document(
         "drafts/main.tex", "--title", "50% of R&D", "--description", "Notes"
     )
@@ -397,8 +398,14 @@ def test_new_document(tmp_dir):
             "path": "drafts/main.tex",
             "title": "50% of R&D",
             "description": "Notes",
+            "stage": "drafts",
         }
     ]
+    assert calkit.load_calkit_info()["pipeline"]["stages"]["drafts"] == {
+        "kind": "latex",
+        "environment": "_system",
+        "target_path": "drafts/main.tex",
+    }
     assert repo.head.commit.message.strip() == "Add document drafts/main.tex"
     assert not repo.is_dirty(untracked_files=True)
     # Quarto gets YAML front matter with the title quoted
@@ -430,13 +437,17 @@ def test_new_document(tmp_dir):
         assert f.read() == "# Plain\n"
     assert repo.is_dirty(untracked_files=True)
     assert repo.head.commit.message.strip() == "Add document notes/myst.md"
-    paths = [d["path"] for d in calkit.load_calkit_info()["documents"]]
+    # Neither Markdown document gets a stage, MyST having no myst.yml
+    paths = [
+        (d["path"], d.get("stage"))
+        for d in calkit.load_calkit_info()["documents"]
+    ]
     assert paths == [
-        "drafts/main.tex",
-        "talk/talk.qmd",
-        "paper/paper.typ",
-        "notes/myst.md",
-        "notes/plain.md",
+        ("drafts/main.tex", "drafts"),
+        ("talk/talk.qmd", "talk"),
+        ("paper/paper.typ", "paper"),
+        ("notes/myst.md", None),
+        ("notes/plain.md", None),
     ]
     # Refusals: unknown extension, --myst on a non-Markdown file, a path
     # already declared anywhere, an existing file, and a path outside
@@ -463,6 +474,8 @@ def test_new_document(tmp_dir):
     assert res.exit_code == 0, res.output
     with open("paper/paper.tex") as f:
         assert "\\title{T}" in f.read()
+    # Its folder's name taken, its stage's is numbered
+    assert calkit.load_calkit_info()["documents"][-1]["stage"] == "paper-2"
     # So is a path declared as a publication or presentation
     with open("calkit.yaml") as f:
         ck_yaml = f.read()
@@ -507,11 +520,13 @@ def test_new_document(tmp_dir):
         "path": "jfm/main.tex",
         "title": "Flow & drag",
         "kind": "journal-article",
+        "stage": "jfm",
     }
     assert ck_info["presentations"][-1] == {
         "path": "deck/deck.qmd",
         "title": "Talk",
         "kind": "slides",
+        "stage": "deck",
     }
     assert ck_info["documents"][-1]["path"] == "ieee/paper.typ"
     assert not [
@@ -536,6 +551,8 @@ def test_new_document(tmp_dir):
         (["x/x.md", "--stage", "x"], "Plain Markdown has no stage"),
         (["x/x.md", "--myst", "--stage", "x"], "needs a myst.yml"),
         (["x/x.typ", "--stage", "x", "-e", "nope"], "'nope' does not exist"),
+        (["x/x.typ", "-e", "nope"], "'nope' does not exist"),
+        (["x/x.typ", "--stage", "x", "--no-stage"], "only one of"),
     ]:
         res = new_document(*args, "--title", "T")
         assert res.exit_code != 0

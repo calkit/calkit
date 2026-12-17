@@ -719,9 +719,9 @@ calkit xr [OPTIONS] CMD...
 
 Arguments:
 
-| Argument | Type      | Required | Default | Description                                                                                                                                                                                           |
-| -------- | --------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cmd`    | list[str] | yes      |         | Command to execute and record. If the first argument is a script, notebook or LaTeX file, it will be treated as a stage with that file as the target. Any command, including arguments, is supported. |
+| Argument | Type      | Required | Default | Description                                                                                                                                                                                          |
+| -------- | --------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cmd`    | list[str] | yes      |         | Command to execute and record. If the first argument is a script, notebook, or document, it will be treated as a stage with that file as the target. Any command, including arguments, is supported. |
 
 Options:
 
@@ -897,7 +897,7 @@ Create a new Calkit object.
 | [`figure\|fig`](#subcommand-new-create-figure-fig)                        | Create a new figure.                                                                                                                                         |
 | [`result`](#subcommand-new-create-result)                                 | Declare a new result.                                                                                                                                        |
 | [`presentation\|pres`](#subcommand-new-create-presentation-pres)          | Declare a new presentation.                                                                                                                                  |
-| [`document\|doc`](#subcommand-new-create-document-doc)                    | Create a new document, and with --stage, a stage that builds it.                                                                                             |
+| [`document\|doc`](#subcommand-new-create-document-doc)                    | Create a new document and a stage that builds it.                                                                                                            |
 | [`google-slides`](#subcommand-new-create-google-slides)                   | Create a Google Slides presentation and add it to the project, with a stage that exports it.                                                                 |
 | [`question`](#subcommand-new-create-question)                             | Add a new question.                                                                                                                                          |
 | [`subproject`](#subcommand-new-create-subproject)                         | Create a subproject in a folder of this project.                                                                                                             |
@@ -1070,7 +1070,7 @@ Options:
 
 #### `calkit new|create document|doc`
 
-Create a new document, and with --stage, a stage that builds it.
+Create a new document and a stage that builds it.
 
 Usage:
 
@@ -1093,7 +1093,8 @@ Options:
 | `--myst`              | boolean | no       | False   | Start a .md document as MyST (front matter) rather than plain Markdown.                                                                                   |
 | `--kind`              | str     | no       |         | What it is, e.g., 'journal-article' or 'phd-thesis', which declares it a publication, or 'slides' or 'poster', a presentation.                            |
 | `--template`          | str     | no       |         | Template to start from, of the document's format, e.g., 'latex/jfm' or 'typst/ieee'. Slides and posters start from their format's starter, if it has one. |
-| `--stage`             | str     | no       |         | Name of a pipeline stage to add that builds it, e.g., 'paper'.                                                                                            |
+| `--stage`             | str     | no       |         | Name of the pipeline stage to add that builds it, e.g., 'paper'; its folder's name, or with none, its own, by default.                                    |
+| `--no-stage`          | boolean | no       | False   | Don't add a stage that builds it.                                                                                                                         |
 | `--environment`, `-e` | str     | no       |         | Environment for its stage, which should provide its format's tool; this machine's (`_system`) by default.                                                 |
 | `--no-commit`         | boolean | no       | False   | Do not commit resulting changes to the repo.                                                                                                              |
 | `--overwrite`, `-f`   | boolean | no       | False   | Overwrite the file if it exists.                                                                                                                          |

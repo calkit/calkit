@@ -1,8 +1,10 @@
-import { Badge, Box, Button, Code, HStack, Icon, Text } from "@chakra-ui/react"
+import { Badge, Box, Code, HStack, IconButton, Text } from "@chakra-ui/react"
+import { useNavigate } from "@tanstack/react-router"
+import { FiMaximize2 } from "react-icons/fi"
 import { MdEdit } from "react-icons/md"
 
 import useProject from "../../hooks/useProject"
-import { getLatexSourcePath } from "../../lib/latexProject"
+import { getEditorKind, getSourcePath } from "../../lib/documents"
 import LoadingSpinner from "../Common/LoadingSpinner"
 import Markdown from "../Common/Markdown"
 import Tooltip from "../Common/Tooltip"
@@ -14,18 +16,31 @@ interface ProjectShowcaseProps {
   ownerName: string
   projectName: string
   gitRef?: string
-  // Provided (with write access, on the live view) to let members open a
-  // publication's LaTeX source in the in-browser editor.
-  onEditLatex?: (texPath: string, deps?: string[] | null) => void
+  // Whether a publication links to the Documents page, to view it there,
+  // or to edit it, with write access on the live view
+  docLinks?: boolean
+  canEdit?: boolean
 }
 
 function ProjectShowcase({
   ownerName,
   projectName,
   gitRef,
-  onEditLatex,
+  docLinks = false,
+  canEdit = false,
 }: ProjectShowcaseProps) {
   const { showcaseRequest } = useProject(ownerName, projectName, gitRef)
+  const navigate = useNavigate()
+  const openDocument = (path: string, edit: boolean) =>
+    navigate({
+      to: "/$accountName/$projectName/documents",
+      params: { accountName: ownerName, projectName },
+      search: {
+        path,
+        ...(edit ? { editor_open: true } : {}),
+        ...(gitRef ? { ref: gitRef } : {}),
+      },
+    } as any)
   return (
     <>
       {showcaseRequest.isPending ? (
@@ -33,10 +48,9 @@ function ProjectShowcase({
       ) : showcaseRequest.data ? (
         <>
           {showcaseRequest.data.elements.map((item, index) => {
-            const texPath =
-              "publication" in item
-                ? getLatexSourcePath(item.publication)
-                : null
+            const sourcePath =
+              "publication" in item ? getSourcePath(item.publication) : null
+            const editable = canEdit && sourcePath && getEditorKind(sourcePath)
             return (
               // eslint-disable-next-line react/no-array-index-key
               <Box mt={3} key={index}>
@@ -48,7 +62,7 @@ function ProjectShowcase({
                       publication={item.publication}
                       toolbarAction={
                         item.publication.stage_status?.status === "stale" ||
-                        (onEditLatex && texPath) ? (
+                        docLinks ? (
                           <HStack spacing={2}>
                             {item.publication.stage_status?.status ===
                               "stale" && (
@@ -56,20 +70,31 @@ function ProjectShowcase({
                                 <Badge colorScheme="orange">Stale</Badge>
                               </Tooltip>
                             )}
-                            {onEditLatex && texPath && (
-                              <Button
-                                size="xs"
-                                variant="ghost"
-                                onClick={() =>
-                                  onEditLatex(
-                                    texPath,
-                                    item.publication.stage_info?.deps,
-                                  )
-                                }
-                              >
-                                <Icon as={MdEdit} mr={1} />
-                                Edit LaTeX
-                              </Button>
+                            {docLinks && (
+                              <Tooltip label="Open in viewer">
+                                <IconButton
+                                  size="xs"
+                                  variant="ghost"
+                                  aria-label="Open in viewer"
+                                  icon={<FiMaximize2 />}
+                                  onClick={() =>
+                                    openDocument(item.publication.path, false)
+                                  }
+                                />
+                              </Tooltip>
+                            )}
+                            {docLinks && editable && (
+                              <Tooltip label="Edit">
+                                <IconButton
+                                  size="xs"
+                                  variant="ghost"
+                                  aria-label="Edit"
+                                  icon={<MdEdit />}
+                                  onClick={() =>
+                                    openDocument(item.publication.path, true)
+                                  }
+                                />
+                              </Tooltip>
                             )}
                           </HStack>
                         ) : null

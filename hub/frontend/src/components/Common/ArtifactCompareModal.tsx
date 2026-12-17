@@ -9,6 +9,7 @@ import {
   Box,
   Button,
   ButtonGroup,
+  Checkbox,
   Code,
   Divider,
   Flex,
@@ -34,6 +35,7 @@ import {
   Tabs,
   Text,
   VStack,
+  useColorMode,
   useColorModeValue,
 } from "@chakra-ui/react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
@@ -65,6 +67,7 @@ import useAuth from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import useProject from "../../hooks/useProject"
 import { httpStatus } from "../../lib/api"
+import { getSourcePath } from "../../lib/documents"
 import { handleError } from "../../lib/errors"
 import {
   canBeCreatedByPerson,
@@ -72,7 +75,7 @@ import {
   getCalkitStageName,
   matchDepsToDatasets,
 } from "../../lib/provenance"
-import { safeHref } from "../../lib/strings"
+import { decodeBase64Utf8, safeHref } from "../../lib/strings"
 import DatasetViewer, { type ViewedData } from "../Datasets/DatasetViewer"
 import {
   IMPORTED_FROM_DEFAULTS,
@@ -108,7 +111,7 @@ const IpynbRenderer = lazy(() =>
 export type ArtifactKind = "figure" | "publication" | "notebook" | "file"
 
 /** How two versions of a publication are compared. */
-export type CompareView = "side-by-side" | "latex-diff"
+export type CompareView = "side-by-side" | "latex-diff" | "source"
 
 interface CommitHistory {
   hash: string
@@ -1307,6 +1310,7 @@ export function ArtifactCompareModal({
   onCompareViewChange,
 }: ArtifactCompareModalProps) {
   const borderColor = useColorModeValue("gray.200", "gray.600")
+  const { colorMode } = useColorMode()
   const hoverBg = useColorModeValue("gray.50", "gray.700")
   const selectedBg = useColorModeValue("blue.50", "blue.900")
 
@@ -1442,6 +1446,59 @@ export function ArtifactCompareModal({
   // being compared are where to look for one between them
   const pub1 = displayData1 as Publication | undefined
   const pub2 = artifact2Query.data as Publication | undefined
+  // What a publication's built from, to diff as text, when that's a file
+  // other than the publication itself
+  const pubSource =
+    kind === "publication" && (pub1 ?? initialArtifact)
+      ? getSourcePath((pub1 ?? initialArtifact) as Publication)
+      : null
+  const sourcePath = pubSource && pubSource !== path ? pubSource : null
+  const showSource =
+    isComparing && Boolean(sourcePath) && compareView === "source"
+  const readSource = (ref: string | undefined) => ({
+    queryKey: ["projects", ownerName, projectName, "contents", sourcePath, ref],
+    queryFn: () =>
+      ProjectsService.getProjectContents({
+        owner_name: ownerName,
+        project_name: projectName,
+        path: sourcePath!,
+        ref,
+      }).then((response) =>
+        response.data.content ? decodeBase64Utf8(response.data.content) : "",
+      ),
+    enabled: isOpen && showSource,
+    staleTime: Number.POSITIVE_INFINITY,
+  })
+  const source1Query = useQuery(readSource(ref1))
+  const source2Query = useQuery(readSource(ref2))
+  // Scrolling one side of a side-by-side comparison scrolls the other to
+  // the same fraction of the way through
+  const [syncScroll, setSyncScroll] = useState(true)
+  const side1Ref = useRef<HTMLDivElement>(null)
+  const side2Ref = useRef<HTMLDivElement>(null)
+  const syncingRef = useRef(false)
+  const onSideScroll =
+    (other: React.RefObject<HTMLDivElement>) =>
+    (e: React.UIEvent<HTMLElement>) => {
+      if (!syncScroll || syncingRef.current) return
+      const from = e.target as HTMLElement
+      const to = Array.from(
+        other.current?.querySelectorAll<HTMLElement>("*") ?? [],
+      ).find(
+        (el) =>
+          el.scrollHeight > el.clientHeight + 1 &&
+          ["auto", "scroll"].includes(getComputedStyle(el).overflowY),
+      )
+      if (!to || from.scrollHeight <= from.clientHeight) return
+      const fraction =
+        from.scrollTop / Math.max(1, from.scrollHeight - from.clientHeight)
+      syncingRef.current = true
+      to.scrollTop = fraction * (to.scrollHeight - to.clientHeight)
+      to.scrollLeft = from.scrollLeft
+      requestAnimationFrame(() => {
+        syncingRef.current = false
+      })
+    }
   const hasLatexDiffs =
     kind === "publication" &&
     isComparing &&
@@ -1492,7 +1549,10 @@ export function ArtifactCompareModal({
     hasLatexDiffs && ref1 && ref2
       ? findLatexDiff(pub2, ref1, ref2) ?? findLatexDiff(pub1, ref2, ref1)
       : undefined
-  const showLatexDiff = Boolean(latexDiff) && compareView !== "side-by-side"
+  const showLatexDiff =
+    Boolean(latexDiff) &&
+    compareView !== "side-by-side" &&
+    !(compareView === "source" && sourcePath)
 
   // Figure metadata (title/description/stage) for the info panel, sourced from
   // the figure at the displayed ref, falling back to the one we opened with.
@@ -1738,27 +1798,50 @@ export function ArtifactCompareModal({
               display="flex"
               flexDirection="column"
             >
-              {isComparing && latexDiff && onCompareViewChange && (
-                <ButtonGroup
-                  size="xs"
-                  isAttached
-                  variant="outline"
-                  mb={2}
-                  flexShrink={0}
-                >
-                  <Button
-                    onClick={() => onCompareViewChange("side-by-side")}
-                    isActive={!showLatexDiff}
-                  >
-                    Side by side
-                  </Button>
-                  <Button
-                    onClick={() => onCompareViewChange("latex-diff")}
-                    isActive={showLatexDiff}
-                  >
-                    LaTeX diff
-                  </Button>
-                </ButtonGroup>
+              {isComparing && kind !== "file" && (
+                <Flex align="center" gap={4} mb={2} flexShrink={0}>
+                  {(latexDiff || sourcePath) && onCompareViewChange && (
+                    <ButtonGroup size="xs" isAttached variant="outline">
+                      <Button
+                        onClick={() => onCompareViewChange("side-by-side")}
+                        isActive={!showLatexDiff && !showSource}
+                      >
+                        Side by side
+                      </Button>
+                      {latexDiff && (
+                        <Tooltip
+                          label={`Built by the project: ${latexDiff.path}`}
+                        >
+                          <Button
+                            onClick={() => onCompareViewChange("latex-diff")}
+                            isActive={showLatexDiff}
+                          >
+                            Built diff
+                          </Button>
+                        </Tooltip>
+                      )}
+                      {sourcePath && (
+                        <Tooltip label={sourcePath}>
+                          <Button
+                            onClick={() => onCompareViewChange("source")}
+                            isActive={showSource}
+                          >
+                            Source diff
+                          </Button>
+                        </Tooltip>
+                      )}
+                    </ButtonGroup>
+                  )}
+                  {!showLatexDiff && !showSource && (
+                    <Checkbox
+                      size="sm"
+                      isChecked={syncScroll}
+                      onChange={(e) => setSyncScroll(e.target.checked)}
+                    >
+                      Sync scrolling
+                    </Checkbox>
+                  )}
+                </Flex>
               )}
               {isComparing ? (
                 <Box
@@ -1766,7 +1849,36 @@ export function ArtifactCompareModal({
                   minH={0}
                   overflow={kind === "figure" ? "hidden" : "auto"}
                 >
-                  {showLatexDiff && latexDiff ? (
+                  {showSource ? (
+                    source1Query.isPending || source2Query.isPending ? (
+                      <Spinner color="ui.main" />
+                    ) : (
+                      <ReactDiffViewer
+                        oldValue={source1Query.data ?? ""}
+                        newValue={source2Query.data ?? ""}
+                        leftTitle={
+                          <Flex align="center" gap={1}>
+                            <Badge colorScheme="blue">A</Badge>
+                            <Code fontSize="xs">{ref1}</Code>
+                            <Text fontSize="xs">{sourcePath}</Text>
+                          </Flex>
+                        }
+                        rightTitle={
+                          <Flex align="center" gap={1}>
+                            <Badge colorScheme="purple">B</Badge>
+                            <Code fontSize="xs">{ref2}</Code>
+                          </Flex>
+                        }
+                        compareMethod={DiffMethod.WORDS}
+                        useDarkTheme={colorMode === "dark"}
+                        styles={{
+                          variables: {
+                            dark: { gutterBackground: "#1a202c" },
+                          },
+                        }}
+                      />
+                    )
+                  ) : showLatexDiff && latexDiff ? (
                     <Box height="75vh" width="100%">
                       <PdfDocumentViewer
                         url={
@@ -1814,7 +1926,12 @@ export function ArtifactCompareModal({
                     })()
                   ) : (
                     <Flex gap={4} align="flex-start" height="100%">
-                      <Box flex={1} minH={0}>
+                      <Box
+                        flex={1}
+                        minH={0}
+                        ref={side1Ref}
+                        onScrollCapture={onSideScroll(side2Ref)}
+                      >
                         <Flex align="center" gap={2} mb={2}>
                           <Badge colorScheme="blue">A</Badge>
                           <Code fontSize="sm">{ref1}</Code>
@@ -1832,7 +1949,12 @@ export function ArtifactCompareModal({
                         )}
                       </Box>
                       <Divider orientation="vertical" />
-                      <Box flex={1} minH={0}>
+                      <Box
+                        flex={1}
+                        minH={0}
+                        ref={side2Ref}
+                        onScrollCapture={onSideScroll(side1Ref)}
+                      >
                         <Flex align="center" gap={2} mb={2}>
                           <Badge colorScheme="purple">B</Badge>
                           <Code fontSize="sm">{ref2}</Code>

@@ -453,7 +453,12 @@ def dvc_outputs_from_tree(project: Project, tree: RepoTree) -> dict[str, dict]:
 
     def walk(dirname: str) -> list[str]:
         found = []
-        for name in tree.listdir(dirname or None):
+        try:
+            names = tree.listdir(dirname or None)
+        except HTTPException:
+            # A symlink out of the project, which the tree won't list
+            return found
+        for name in names:
             path = os.path.join(dirname, name) if dirname else name
             if path in [".git", ".dvc"]:
                 continue

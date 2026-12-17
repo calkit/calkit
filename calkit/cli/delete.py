@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import typer
 from typing_extensions import Annotated
 
@@ -32,6 +34,34 @@ def delete_question(
     with open("calkit.yaml", "w") as f:
         ryaml.dump(ck_info, f)
     typer.echo(f"Removed question: {removed}")
+
+
+@delete_app.command(name="release")
+def delete_release(
+    name: Annotated[str, typer.Argument(help="Release name.")],
+    no_commit: Annotated[
+        bool,
+        typer.Option("--no-commit", help="Do not commit changes to Git repo."),
+    ] = False,
+) -> None:
+    """Delete a draft release, from its archival service too."""
+    import calkit.git
+    import calkit.releases
+
+    try:
+        paths = calkit.releases.remove_draft(name)
+    except Exception as e:
+        raise_error(str(e))
+    if not no_commit:
+        repo = calkit.git.get_repo()
+        # A deleted folder only matches if something in it was committed
+        paths = [
+            p for p in paths if os.path.exists(p) or repo.git.ls_files("--", p)
+        ]
+        repo.git.add(["-A", "--", *paths])
+        if repo.git.diff(["--cached", "--name-only", "--", *paths]):
+            repo.git.commit(["-m", f"Delete release {name}", "--", *paths])
+    typer.echo(f"Deleted release '{name}'")
 
 
 @delete_app.command(name="comment")

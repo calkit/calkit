@@ -306,7 +306,8 @@ def test_document(tmp_path):
     (tmp_path / "results" / "metrics.yaml").write_text("speed: 3.4567\n")
     # Ragged, with a quoted field across lines
     (tmp_path / "results" / "fits.csv").write_text(
-        '\ufeffrun,k\na,1,extra\n"b\nc",2\nc\n'
+        '\ufeffrun,k\na,1,extra\n"b\nc",2\nc\n',
+        encoding="utf-8",
     )
     (tmp_path / "figures").mkdir()
     (tmp_path / "figures" / "fit.svg").write_text(

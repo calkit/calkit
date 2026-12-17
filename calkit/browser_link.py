@@ -1273,6 +1273,9 @@ def ask_shell(shell_id: Any, op: str, **fields: Any) -> dict:
         # Ending, with its record about to go
         raise ValueError(SHELL_CLOSED)
     except (OSError, ValueError, TypeError):
+        # Dropped as it ended, which takes its record first
+        if not os.path.isfile(get_shell_path(shell_id)):
+            raise ValueError(SHELL_CLOSED)
         raise ValueError("The terminal's shell didn't answer")
     return reply
 

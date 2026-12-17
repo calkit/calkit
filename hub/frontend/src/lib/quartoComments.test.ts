@@ -92,7 +92,10 @@ describe("quarto comments", () => {
       id: null,
       entries: [{ ...entry, text: "Hm." }],
     })
-    expect(two.text.split("\n")[4]).toBe('and more text.[>> Hm.]{author="Me"}')
+    expect(two.text.split("\n").slice(4, 6)).toEqual([
+      "and more text.",
+      '[>> Hm.]{author="Me"}',
+    ])
     const three = addComment(
       doc,
       3,
@@ -152,22 +155,22 @@ describe("quarto comments", () => {
         1,
         null,
         "x",
-        '| 1 | 2 |\n\nText.[>> x]{author="Me"}',
+        '| 1 | 2 |\n\nText.\n[>> x]{author="Me"}',
       ],
       [
         "$$\nE = mc^2\n$$\n\nText.",
         2,
         null,
         "x",
-        '$$\nE = mc^2\n$$\n\nText.[>> x]{author="Me"}',
+        '$$\nE = mc^2\n$$\n\nText.\n[>> x]{author="Me"}',
       ],
-      ["- one\n- two", 1, null, "x", '- one[>> x]{author="Me"}\n- two'],
+      ["- one\n- two", 1, null, "x", '- one\n  [>> x]{author="Me"}\n- two'],
       [
         "Run `ls` now.",
         1,
         null,
         "Not ` here",
-        'Run `ls` now.[>> Not \\` here]{author="Me"}',
+        'Run `ls` now.\n[>> Not \\` here]{author="Me"}',
       ],
       // Markup in the text is escaped, so it can't break the document
       [
@@ -175,7 +178,7 @@ describe("quarto comments", () => {
         1,
         null,
         'Is $x$ {a} **b** "c" <i> @fig-a ~d~ ^e^ | f_g?',
-        'Text.[>> Is \\$x\\$ \\{a\\} \\*\\*b\\*\\* \\"c\\" \\<i\\> \\@fig-a \\~d\\~ \\^e\\^ \\| f\\_g?]{author="Me"}',
+        'Text.\n[>> Is \\$x\\$ \\{a\\} \\*\\*b\\*\\* \\"c\\" \\<i\\> \\@fig-a \\~d\\~ \\^e\\^ \\| f\\_g?]{author="Me"}',
       ],
       // A figure stays one, with the thread in a paragraph of its own
       [

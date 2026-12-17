@@ -7607,6 +7607,16 @@ export const PresentationSchema = {
       ],
       title: "Content",
     },
+    stage_info: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/DvcPipelineStage",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     calkit_stage: {
       anyOf: [
         {
@@ -7623,16 +7633,6 @@ export const PresentationSchema = {
       anyOf: [
         {
           $ref: "#/components/schemas/StageStatus",
-        },
-        {
-          type: "null",
-        },
-      ],
-    },
-    stage_info: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/DvcPipelineStage",
         },
         {
           type: "null",

@@ -25,7 +25,6 @@ import {
   Portal,
   SimpleGrid,
   Text,
-  Tooltip,
   useColorModeValue,
   useDisclosure,
 } from "@chakra-ui/react"
@@ -47,6 +46,7 @@ import {
 import { MdEdit } from "react-icons/md"
 import { SiOverleaf } from "react-icons/si"
 import { z } from "zod"
+import Tooltip from "../Common/Tooltip"
 
 import { ProjectsService } from "../../client"
 import useCustomToast from "../../hooks/useCustomToast"
@@ -93,7 +93,7 @@ export const documentsSearchSchema = z.object({
   compare_open: z.boolean().optional(),
   base_ref: z.string().optional(),
   compare_ref: z.string().optional(),
-  compare_view: z.enum(["side-by-side", "latex-diff"]).optional(),
+  compare_view: z.enum(["side-by-side", "latex-diff", "source"]).optional(),
   // Commit of the open document's history shown
   at: z.string().optional(),
   components_open: z.boolean().optional(),

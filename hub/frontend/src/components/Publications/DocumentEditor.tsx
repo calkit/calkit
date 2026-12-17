@@ -29,7 +29,6 @@ import {
   ModalOverlay,
   Spinner,
   Text,
-  Tooltip,
   VStack,
   useColorModeValue,
   useDisclosure,
@@ -44,6 +43,7 @@ import { load as yamlLoad } from "js-yaml"
 import mixpanel from "mixpanel-browser"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { FiFile, FiGrid, FiHash, FiImage } from "react-icons/fi"
+import Tooltip from "../Common/Tooltip"
 
 import { ProjectsService, type Publication } from "../../client"
 import useAuth from "../../hooks/useAuth"
@@ -110,9 +110,10 @@ const PREVIEW_LINKS =
 
 // What's selected in the page, and which occurrence of that text it is, so
 // a comment can go on it in the source, and the page finds text it's asked
-// to, e.g., a comment's highlight
+// to, e.g., a comment's highlight. Cmd/Ctrl+S in the page saves, since the
+// frame keeps its key events.
 const PREVIEW_SELECTION =
-  "document.addEventListener('selectionchange',()=>{const s=getSelection();const t=String(s).trim();if(!t||!s.rangeCount)return;const r=document.createRange();r.setStart(document.body,0);r.setEnd(s.getRangeAt(0).startContainer,s.getRangeAt(0).startOffset);const before=r.toString();let n=0,i=-1;while((i=before.indexOf(t,i+1))>=0)n++;parent.postMessage({ckPreviewSelection:{text:t,n}},'*')});addEventListener('message',e=>{if(typeof e.data?.ckPreviewFind==='string'){getSelection().removeAllRanges();window.find(e.data.ckPreviewFind)}})"
+  "document.addEventListener('selectionchange',()=>{const s=getSelection();const t=String(s).trim();if(!t||!s.rangeCount)return;const r=document.createRange();r.setStart(document.body,0);r.setEnd(s.getRangeAt(0).startContainer,s.getRangeAt(0).startOffset);const before=r.toString();let n=0,i=-1;while((i=before.indexOf(t,i+1))>=0)n++;parent.postMessage({ckPreviewSelection:{text:t,n}},'*')});addEventListener('message',e=>{if(typeof e.data?.ckPreviewFind==='string'){getSelection().removeAllRanges();window.find(e.data.ckPreviewFind)}});addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='s'){e.preventDefault();parent.postMessage({ckPreviewSave:true},'*')}})"
 
 function decoratePreview(html: string, y: number): string {
   // The style in the head, which a page updating in place keeps, e.g.,
@@ -617,6 +618,21 @@ const DocumentEditor = ({
         const href = event.data.ckPreviewLink.split(/[?#]/)[0]
         const dir = docPath.slice(0, docPath.lastIndexOf("/") + 1)
         if (href) openTargetRef.current({ path: resolvePath(dir, href) })
+      } else if (event.data?.ckPreviewSave) {
+        requestSaveRef.current()
+      } else if (event.data?.ckPreviewSelection) {
+        // Selected in the page: selected in the source too, so a comment
+        // goes on it
+        const { text, n } = event.data.ckPreviewSelection
+        const view = viewRef.current
+        if (!view || typeof text !== "string" || typeof n !== "number") return
+        const range = findSelection(view.state.doc.toString(), text, n)
+        if (range) {
+          view.dispatch({
+            selection: { anchor: range[0], head: range[1] },
+            scrollIntoView: true,
+          })
+        }
       }
     }
     window.addEventListener("message", onMessage)
@@ -1055,6 +1071,7 @@ const DocumentEditor = ({
     publication?.stage_status?.status === "stale" ||
     savedHere ||
     git.dirty.size > 0
+  const requestSaveRef = useRef(() => {})
   const requestSave = () => {
     if (git.saving || !ready) return
     const unresolved = git.unresolved()
@@ -1104,6 +1121,7 @@ const DocumentEditor = ({
       else showToast("Not saved", String((e as Error).message ?? e), "error")
     }
   }
+  requestSaveRef.current = requestSave
   // Cmd/Ctrl+S here, not in an editor opened over this one, which saves
   // its own file
   // biome-ignore lint/correctness/useExhaustiveDependencies: requestSave reads refs

@@ -423,13 +423,28 @@ export function addComment(
       thread: { ...thread, line: last + 2, start: 0, end: rendered.length },
     }
   }
-  const stripped = lines[last - 1].trimEnd()
+  const src = lines[last - 1]
+  const stripped = src.trimEnd()
+  // Before a heading's attributes, or a line's hard break
   const m = /\s*(\{[^{}]*\}|\\)$/.exec(stripped)
-  const pos =
-    m && (stripped.trimStart().startsWith("#") || m[1] === "\\")
-      ? m.index
-      : stripped.length
-  return place(last, pos, pos)
+  if (stripped.trimStart().startsWith("#") || m?.[1] === "\\") {
+    const pos = m ? m.index : stripped.length
+    return place(last, pos, pos)
+  }
+  // On a line of its own after the paragraph's, still in it, indented to
+  // stay in a list item or quote, as calkit/quarto.py does
+  const lead = /^(\s*>\s?)*\s*(([-*+]|\d+[.)])\s+)?/.exec(src)?.[0] ?? ""
+  const prefix = lead.replace(/[^>\s]/g, " ")
+  lines.splice(last, 0, prefix + rendered)
+  return {
+    text: lines.join("\n"),
+    thread: {
+      ...thread,
+      line: last + 1,
+      start: prefix.length,
+      end: prefix.length + rendered.length,
+    },
+  }
 }
 
 // A thread changed, giving it an ID if it had none, or removed with no

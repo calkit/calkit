@@ -1776,6 +1776,11 @@ def new_comment(
             )
         except ValueError as e:
             raise_error(str(e))
+        # With Calkit's filter, so Quarto 1 doesn't render it as text
+        content, problem = calkit.quarto.add_filter(content, path)
+        if problem is not None:
+            warn(problem)
+        thread = calkit.quarto.find_comment(content, id=thread.id) or thread
         calkit.write_text(path, content)
         if as_json:
             typer.echo(

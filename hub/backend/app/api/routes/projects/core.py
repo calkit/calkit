@@ -5126,10 +5126,27 @@ def post_project_comment(
             "",
             comment_in.comment,
         ]
+        page = None
         if comment_in.highlight:
             highlighted_text = comment_in.highlight.content.get("text", "")
             if highlighted_text:
                 body_lines += ["", f"> {highlighted_text}"]
+            position = comment_in.highlight.position or {}
+            page = (
+                position.get("pageNumber")
+                if isinstance(position, dict)
+                else None
+            )
+        body_lines += [
+            "",
+            make_comment_issue_footer(
+                project,
+                comment_in.artifact_path,
+                git_rev,
+                page=page if isinstance(page, int) else None,
+                comment_id=str(comment.id),
+            ),
+        ]
         issue_url = _try_create_github_issue(
             session=session,
             current_user=current_user,
@@ -5470,6 +5487,88 @@ def _try_create_github_issue(
         )
         return None
     return resp.json().get("html_url")
+
+
+def make_comment_issue_footer(
+    project: Project,
+    path: str,
+    rev: str | None,
+    source_path: str | None = None,
+    line: int | None = None,
+    page: int | None = None,
+    comment_id: str | None = None,
+) -> str:
+    """The end of an issue made from a comment, saying where the comment is,
+    as a link to the file at the commit it was made on and as fields in an
+    HTML comment that tooling can read, so the issue leads back to it.
+    """
+    target = source_path or path
+    # Paths are the project's, which may be in a folder of its repo
+    repo_target = (
+        posixpath.join(project.path, target) if project.path else target
+    )
+    lines = []
+    if project.github_repo and rev:
+        url = f"https://github.com/{project.github_repo}/blob/{rev}/{repo_target}"
+        where = f"`{target}`"
+        if line:
+            url += f"#L{line}"
+            where += f" line {line}"
+        if page:
+            where += f", page {page}"
+        lines.append(f"At [{where}]({url}) in `{rev[:7]}`.")
+    fields = {
+        "project": f"{project.owner_account_name}/{project.name}",
+        "path": path,
+        "rev": rev,
+        "source": source_path,
+        "line": line,
+        "page": page,
+        "comment-id": comment_id,
+    }
+    lines.append(
+        "<!-- calkit-comment\n"
+        + "".join(f"{k}: {v}\n" for k, v in fields.items() if v)
+        + "-->"
+    )
+    return "\n\n".join(lines)
+
+
+def _try_edit_github_issue_body(
+    session: Session,
+    current_user: User,
+    external_url: str,
+    body: str,
+) -> None:
+    """Replace a linked GitHub issue's body, keeping who wrote it."""
+    try:
+        parts = external_url.rstrip("/").split("/")
+        issue_number = int(parts[-1])
+        repo = f"{parts[-4]}/{parts[-3]}"
+    except Exception:
+        return
+    token = _github_token_for_repo(session, current_user, repo)
+    if token is None:
+        return
+    try:
+        resp = requests.patch(
+            f"https://api.github.com/repos/{repo}/issues/{issue_number}",
+            json={
+                "body": f"{_make_github_authorship_prefix(current_user)}{body}"
+            },
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json",
+            },
+            timeout=10,
+        )
+        if not resp.ok:
+            logger.warning(
+                f"GitHub issue edit failed for {external_url}: "
+                f"{resp.status_code} {resp.text}"
+            )
+    except Exception as exc:
+        logger.debug(f"GitHub issue edit failed for {external_url}: {exc}")
 
 
 def _try_post_github_issue_comment(

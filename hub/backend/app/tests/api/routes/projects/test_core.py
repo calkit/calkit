@@ -23,6 +23,7 @@ from app.api.routes.projects.core import (
     _normalize_artifact_file_path,
     get_project_comments,
     get_project_issues,
+    make_comment_issue_footer,
 )
 from app.config import settings
 from app.core import ryaml
@@ -7645,3 +7646,53 @@ def test_project_storage_follows_project(
         )
         assert response.status_code == 200
         delete_objects.assert_not_called()
+
+
+def test_make_comment_issue_footer() -> None:
+    project = SimpleNamespace(
+        github_repo="someone/repo",
+        path="paper-project",
+        owner_account_name="someone",
+        name="paper",
+    )
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    # A thread in a LaTeX source links to its line at the commit
+    footer = make_comment_issue_footer(
+        project,  # type: ignore[arg-type]
+        "paper/main.pdf",
+        sha,
+        source_path="paper/main.tex",
+        line=42,
+        comment_id="abc",
+    )
+    assert (
+        "At [`paper/main.tex` line 42](https://github.com/someone/repo/blob/"
+        f"{sha}/paper-project/paper/main.tex#L42) in `0123456`." in footer
+    )
+    assert "<!-- calkit-comment\n" in footer
+    assert "project: someone/paper\n" in footer
+    assert "path: paper/main.pdf\n" in footer
+    assert f"rev: {sha}\n" in footer
+    assert "source: paper/main.tex\nline: 42\n" in footer
+    assert "comment-id: abc\n-->" in footer
+    # A comment on a PDF page, in a project at the root of its repo
+    project.path = None
+    footer = make_comment_issue_footer(
+        project,  # type: ignore[arg-type]
+        "paper/main.pdf",
+        sha,
+        page=3,
+    )
+    assert f"/blob/{sha}/paper/main.pdf) in" in footer
+    assert "`paper/main.pdf`, page 3" in footer
+    assert "page: 3\n" in footer
+    assert "source:" not in footer
+    # Without GitHub or a commit, only the fields
+    project.github_repo = None
+    footer = make_comment_issue_footer(
+        project,  # type: ignore[arg-type]
+        "paper/main.pdf",
+        None,
+    )
+    assert footer.startswith("<!-- calkit-comment\n")
+    assert "rev:" not in footer

@@ -35,9 +35,12 @@ from app.api.routes.projects.core import (
     _make_comment_title,
     _try_close_github_issue,
     _try_create_github_issue,
+    _try_edit_github_issue_body,
     _try_post_github_issue_comment,
     _try_reopen_github_issue,
+    make_comment_issue_footer,
 )
+from app.config import settings
 from app.core import ryaml
 from app.git import (
     commit_to_branch,
@@ -602,8 +605,11 @@ def post_project_latex_comment(
         highlight_occ=occ,
         id=calkit.latex.new_comment_id(),
     )
+    body = ""
     if req.create_github_issue:
-        link = _make_comment_artifact_link(
+        link = settings.frontend_host.rstrip(
+            "/"
+        ) + _make_comment_artifact_link(
             owner_name, project_name, "publication", req.path
         )
         body = f"Comment on [{req.path}]({link}):\n\n{req.comment}"
@@ -616,6 +622,8 @@ def post_project_latex_comment(
             _make_comment_title(req.comment),
             body,
         )
+    # The file the thread goes in, set by the edit
+    where: dict[str, str] = {}
 
     def edit(read: Read) -> dict[str, str]:
         if paragraph is None:
@@ -633,11 +641,25 @@ def post_project_latex_comment(
         lines = (read(path) or "").split("\n")
         tc.typst = calkit.latex.is_typst(path)
         calkit.latex.add_comment(lines, lineno, tc)
+        where["path"] = path
         return {path: "\n".join(lines)}
 
     commit = _commit(
         doc, current_user, session, edit, f"Comment on {req.path}"
     )
+    # Where the thread landed is only known once committed
+    if tc.issue and where:
+        footer = make_comment_issue_footer(
+            doc.project,
+            req.path,
+            commit,
+            source_path=where["path"],
+            line=tc.lineno,
+            comment_id=tc.id,
+        )
+        _try_edit_github_issue_body(
+            session, current_user, tc.issue, f"{body}\n\n{footer}"
+        )
     return _read_comments(doc, commit, session, current_user)
 
 

@@ -399,8 +399,8 @@ stages:
       size: 96885
     - path: calkit/latex.py
       hash: md5
-      md5: f2a697ad558853ee4b0efbdd9ea02b5c
-      size: 171768
+      md5: 27c9ba081b02360711393cc40691c8d0
+      size: 173459
     - path: examples/latex-word/calkit.yaml
       hash: md5
       md5: 5418b6db6baa797bf324104ac1103b3a
@@ -460,8 +460,8 @@ stages:
       size: 1955
     - path: calkit/latex.py
       hash: md5
-      md5: f2a697ad558853ee4b0efbdd9ea02b5c
-      size: 171768
+      md5: 27c9ba081b02360711393cc40691c8d0
+      size: 173459
     - path: scripts/.python-version
       hash: md5
       md5: 61939823fbcc7e8de3b61ab105331baf

@@ -12296,6 +12296,7 @@ def get_project_notebooks(
         # A marimo notebook shows the HTML a stage saves it as, if any, or
         # else its source, since running it otherwise makes no copy of itself
         if app.projects.item_is_marimo_notebook(notebook["path"], item):
+            notebook["marimo"] = True
             notebook["output_format"] = "source"
             marimo_html_path = app.projects.get_marimo_html_path(
                 notebook["path"], ck_info

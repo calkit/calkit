@@ -6100,6 +6100,11 @@ export const NotebookSchema = {
       ],
       title: "Output Format",
     },
+    marimo: {
+      type: "boolean",
+      title: "Marimo",
+      default: false,
+    },
     url: {
       anyOf: [
         {

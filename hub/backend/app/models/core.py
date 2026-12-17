@@ -2409,6 +2409,8 @@ class Notebook(BaseModel):
     # a marimo notebook: it's a Python module, and what running it produces
     # is an app rather than an executed copy of itself.
     output_format: Literal["html", "notebook", "source"] | None = None
+    # Whether it's a marimo notebook, which can be edited in the browser
+    marimo: bool = False
     url: str | None = None
     content: str | None = None
     storage: Literal["git", "dvc", "dvc-zip"] | None = None

@@ -3634,6 +3634,10 @@ export type Notebook = {
    */
   output_format?: "html" | "notebook" | "source" | null
   /**
+   * Marimo
+   */
+  marimo?: boolean
+  /**
    * Url
    */
   url?: string | null

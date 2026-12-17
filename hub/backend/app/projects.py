@@ -2535,6 +2535,7 @@ def get_notebook_from_repo(
     # A marimo notebook shows the HTML a stage saves it as, if any, or else
     # its source, since running it otherwise makes no copy of itself
     if item_is_marimo_notebook(path, item):
+        notebook["marimo"] = True
         notebook["output_format"] = "source"
         marimo_html_path = get_marimo_html_path(path, ck_info)
         if marimo_html_path is not None:

@@ -22,11 +22,12 @@ repos:
       # a stage writes them, and a formatted copy is a changed output that
       # makes the stage stale, so they are left exactly as written. Likewise
       # .calkit/env-locks, which calkit writes and compares byte for byte, and
-      # the values notebooks save to .calkit/notebooks/outputs.
+      # the values notebooks save to .calkit/notebooks/outputs, and the hub's
+      # marimo editor, which a script makes.
       - id: end-of-file-fixer
-        exclude: ^hub/frontend/src/client/|(^|/)renv/activate\.R$|^examples/.*/(results|figures|tables)/|(^|/)\.calkit/(env-locks|notebooks/outputs)/
+        exclude: ^hub/frontend/src/client/|(^|/)renv/activate\.R$|^examples/.*/(results|figures|tables)/|(^|/)\.calkit/(env-locks|notebooks/outputs)/|^hub/backend/app/resources/marimo-editor\.html$
       - id: trailing-whitespace
-        exclude: ^hub/frontend/src/client/|(^|/)renv/activate\.R$|^examples/.*/(results|figures|tables)/|(^|/)\.calkit/(env-locks|notebooks/outputs)/
+        exclude: ^hub/frontend/src/client/|(^|/)renv/activate\.R$|^examples/.*/(results|figures|tables)/|(^|/)\.calkit/(env-locks|notebooks/outputs)/|^hub/backend/app/resources/marimo-editor\.html$
       - id: check-yaml
         args: ["--unsafe"]
       - id: check-json

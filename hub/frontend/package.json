@@ -39,6 +39,7 @@
     "framer-motion": "11.3.28",
     "js-yaml": "^4.3.1",
     "katex": "^0.16.22",
+    "lz-string": "1.5.0",
     "mermaid": "^10.9.1",
     "mixpanel-browser": "^2.55.1",
     "node-diff3": "^3.2.1",

@@ -2417,6 +2417,9 @@ class Presentation(_DeclaredArtifact):
     stage: str | None = None
     content: str | None = None
     stage_info: DvcPipelineStage | None = None
+    # Its stage as calkit.yaml declares it, and whether it's out of date
+    calkit_stage: dict | None = None
+    stage_status: StageStatus | None = None
     url: str | None = None
     storage: Literal["git", "dvc", "dvc-zip"] | None = None
     # Where it's edited, when that's somewhere else, e.g., Google Slides

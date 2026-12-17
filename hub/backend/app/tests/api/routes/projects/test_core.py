@@ -1125,11 +1125,13 @@ def _get_declared_at_ref(
         working_dir="/tmp/nonexistent",
         commit=lambda _ref: SimpleNamespace(tree=_EmptyTree()),
         head=SimpleNamespace(commit=SimpleNamespace(tree=_EmptyTree())),
+        # Listed at the ref, which the test reads at
         git=SimpleNamespace(
-            ls_files=lambda *args: "\n".join(
+            ls_tree=lambda *args: "\n".join(
                 f
                 for f in tracked or []
-                if f == args[-1] or f.startswith(f"{args[-1]}/")
+                if args[2] == "some-branch"
+                and (f == args[-1] or f.startswith(f"{args[-1]}/"))
             )
         ),
     )

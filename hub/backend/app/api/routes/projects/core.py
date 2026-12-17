@@ -8195,7 +8195,12 @@ def get_project_documents(
 
     def list_folder_documents(folder: str) -> list[str]:
         folder = folder.strip("/")
-        tracked = repo.git.ls_files("--", prefix + folder).splitlines()
+        # At the ref, or else in the checkout
+        tracked = (
+            repo.git.ls_tree("-r", "--name-only", ref, "--", prefix + folder)
+            if ref
+            else repo.git.ls_files("--", prefix + folder)
+        ).splitlines()
         return sorted(
             f.removeprefix(prefix)
             for f in tracked
@@ -8495,7 +8500,7 @@ def get_project_presentations(
         ck_info_full,
         dvc_lock_outs,
         zip_path_map,
-        _,
+        dvc_lock,
     ) = app.projects.get_ck_info_and_dvc_outs_from_tree(project, tree)
     # Also auto-detect presentations from DVC lock outs
     for dvc_path, dvc_out in dvc_lock_outs.items():
@@ -8557,6 +8562,28 @@ def get_project_presentations(
     _register_outs(pipeline.get("stages") or {}, "outs", out_path_to_stage)
 
     ck_stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    # Staleness is best-effort, as for publications
+    stage_statuses = {}
+    if any(
+        "stage" in p or p.get("path") in out_path_to_stage
+        for p in presentations
+    ):
+        try:
+            stage_statuses = compute_stage_statuses(
+                dvc_yaml=pipeline,
+                dvc_lock=dvc_lock,
+                tree=tree,
+                owner_name=project.owner_account_name,
+                project_name=project.address,
+                storage_locations=app.projects.get_storage_locations_for_project(
+                    project
+                ),
+                cache_token=resolve_commit_sha(repo, ref),
+            )
+        except Exception as e:
+            logger.warning(
+                f"Failed to compute pipeline status for presentations: {e}"
+            )
     resp = []
     for pres in presentations:
         if "stage" not in pres and "path" in pres:
@@ -8574,6 +8601,12 @@ def get_project_presentations(
         if "stage" in pres:
             pres["stage_info"] = pipeline.get("stages", {}).get(pres["stage"])
             ck_stage = ck_stages.get(pres["stage"])
+            if isinstance(ck_stage, dict):
+                pres["calkit_stage"] = ck_stage
+            if pres["stage"] in stage_statuses:
+                pres["stage_status"] = stage_statuses[
+                    pres["stage"]
+                ].model_dump()
             if (
                 isinstance(ck_stage, dict)
                 and ck_stage.get("kind") == "google-slides-export"

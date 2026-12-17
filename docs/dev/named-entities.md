@@ -67,6 +67,7 @@ as keys in calkit.yaml.
 
 An entity is identified by its kind and a name unique among that kind in
 the project, e.g., `figure:fit` and `value:fit-slope` can both exist.
+The kinds are the objects in [Concepts](../concepts.md).
 A path is where an entity is stored, if it's stored on its own:
 
 - **A result**
@@ -78,6 +79,13 @@ A path is where an entity is stored, if it's stored on its own:
 - **A table** is rows and columns, like a DataFrame.
 - **A value** is one key into a result, e.g., `results/fit.json` and
   `fit.slope`, so it's a first-class entity without a file of its own.
+- **Parameters**
+  <!-- TODO: needs human review -->
+  are the project's inputs, shaped like a result,
+  in calkit.yaml's `parameters`,
+  and **a parameter** is one of them, by name.
+  A notebook stage's own `parameters` are scoped to it,
+  and may be templates over the project's, e.g., `'{name}'`.
 - **A comment** is an entity whose target is another entity,
   with an anchor within it, e.g., a highlight in a document, a region of a
   PDF, or a notebook cell.
@@ -213,6 +221,13 @@ calkit:figures/fit.png?kind=figure
   before values had names,
   so there a result's name with a key still reads as the value at that
   key.
+- **Parameters are inputs, so they get their own kinds:**
+  <!-- TODO: needs human review -->
+  `kind=parameters` is the group and `kind=parameter&name=x` is one,
+  with `stage=y` for one scoped to a notebook stage.
+  `kind=result` never points at parameters.
+  How a parameter given as a list or range, for iterating a stage,
+  shows as one value is still open.
 - **Names and paths are normalized the same way,**
   and anything leaving the project is refused.
 - **Names resolve in the project holding the file,**

@@ -196,6 +196,7 @@ calkit://calkit.io/owner/project?kind=value&name=fit-slope&format=.2f
 calkit://calkit.io/owner/project/results/fit.json?kind=value&key=r2
 calkit://calkit.io/owner/project?kind=result&name=fit-results
 calkit://calkit.io/owner/project/results/fit.json?kind=result&key=fit
+calkit://calkit.io/owner/project/data/params.json?kind=values
 calkit:figures/fit.png?kind=figure
 ```
 
@@ -205,8 +206,12 @@ calkit:figures/fit.png?kind=figure
   A component with a name is linked by it.
 - **The kind is always given,**
   with the text commands' names, so a figure is a figure in every format.
+- **The kinds are `figure`, `table`, `value`, `values`, and `result`.**
+  <!-- TODO: needs human review -->
+  Others wait until a format needs to treat one differently.
 - **A result is its own kind,**
   <!-- TODO: needs human review -->
+  shown like a set of values but not a kind of `values`,
   alongside `kind=value` rather than replacing it,
   and inserting one inserts all its values.
   Like every kind, it's linked by a name or a path,
@@ -221,11 +226,17 @@ calkit:figures/fit.png?kind=figure
   before values had names,
   so there a result's name with a key still reads as the value at that
   key.
-- **Parameters are inputs, so they get their own kinds:**
+- **Any other set of named values is `kind=values`,**
   <!-- TODO: needs human review -->
-  `kind=parameters` is the group and `kind=parameter&name=x` is one,
-  with `stage=y` for one scoped to a notebook stage.
-  `kind=result` never points at parameters.
+  e.g., a JSON file a stage reads, linked by a name or a path,
+  with a key picking values nested inside, and shown as rows of keys and
+  values.
+  A name finds only an entity of the link's kind,
+  so `kind=values&name=wake` doesn't find a result named `wake`.
+- **Parameters have no link kind yet.**
+  <!-- TODO: needs human review -->
+  Documents reach them with `ckparam`, giving the stage for one scoped to
+  a notebook stage.
   How a parameter given as a list or range, for iterating a stage,
   shows as one value is still open.
 - **Names and paths are normalized the same way,**
@@ -301,3 +312,13 @@ reading those would go through the same pinned import.
   An import could bring an entity's name with it,
   or take a new one in the importing project.
 - **Migrating comments** from the hub's database into `.calkit/comments`.
+- **`result` or `results`.**
+  <!-- TODO: needs human review -->
+  A stage's JSON of outputs might be declared `kind: results`,
+  leaving `result` for one output value.
+  Renaming the link kind is a line in each parser.
+- **A value and a result with one name.**
+  <!-- TODO: needs human review -->
+  Names are meant to be unique within a kind,
+  but compiling still refuses a value and a result sharing one,
+  since a document's `ckvalue` with a key could mean either.

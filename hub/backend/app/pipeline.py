@@ -417,7 +417,17 @@ def _file_part_md5(
         return None
     source, section, item = parsed
     if posixpath.basename(source) != calkit.file_parts.CALKIT_YAML:
-        return None
+        if not tree.is_file(source):
+            return None
+        try:
+            data = calkit.file_parts.get_source_data(
+                tree.read_bytes(source), source, section
+            )
+        except ValueError as e:
+            logger.warning(f"Could not read part of a file: {e}")
+            return None
+        text = calkit.file_parts.dump(data)
+        return hashlib.md5(text.encode("utf-8")).hexdigest()
     if source not in sources:
         sources[source] = (
             _safe_yaml_load(tree.read_bytes(source))

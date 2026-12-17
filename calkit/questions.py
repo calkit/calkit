@@ -1846,11 +1846,15 @@ def check_sign_offs(
         # Every sign-off is written into calkit.yaml, and what a stage reads
         # from it, its definition and the approach, is compared above, so
         # neither it nor the parts of it stages read, which Git doesn't
-        # carry, are compared as evidence
+        # carry, are compared as evidence, and a part of another file is
+        # compared as that file
         deps = {
-            posixpath.normpath(p): None
+            source: None
             for p in deps
-            if calkit.file_parts.parse_path(p) is None
+            if calkit.file_parts.parse_path(
+                source := calkit.file_parts.to_source(posixpath.normpath(p))
+            )
+            is None
         }
         deps.pop(CALKIT_YAML, None)
         for path in deps:

@@ -2925,7 +2925,8 @@ def get_current_expansions(
 def get_stage_inputs_and_outputs(
     dvc_yaml: dict, dvc_lock: dict
 ) -> dict[str, tuple[list[str], list[str]]]:
-    """Each stage's inputs and outputs, relative to the project.
+    """Each stage's inputs and outputs, relative to the project, with a
+    file for any of its parts.
 
     Stages are read from ``dvc.lock`` where they've run, and from
     ``dvc.yaml`` where they haven't, except for matrix stages, whose
@@ -2938,7 +2939,10 @@ def get_stage_inputs_and_outputs(
             if isinstance(item, dict):
                 item = item.get("path") or next(iter(item), None)
             if isinstance(item, str) and "${" not in item:
-                out.append(posixpath.normpath(posixpath.join(wdir, item)))
+                path = posixpath.normpath(posixpath.join(wdir, item))
+                path = calkit.file_parts.to_source(path)
+                if path not in out:
+                    out.append(path)
         return out
 
     yaml_stages = dvc_yaml.get("stages") or {}
@@ -3767,7 +3771,8 @@ def _stage_revision_key(
     wdir: str | None, stage: Stage
 ) -> Callable[[str], str] | None:
     """A revision key over what this stage reads."""
-    paths = [p for p in stage.dvc_deps if not p.startswith(".calkit/")]
+    paths = [calkit.file_parts.to_source(p) for p in stage.dvc_deps]
+    paths = [p for p in paths if not p.startswith(".calkit/")]
     return _revision_key(wdir, paths)
 
 
@@ -4289,21 +4294,26 @@ def to_dvc(
         # which are written above for documents to read, then any left from
         # stages that no longer read them
         written: set[str] = set()
+        from_sources = []
         for part in parts_read:
             parsed = calkit.file_parts.parse_path(part)
-            if (
-                parsed is None
-                or parsed[1] == calkit.file_parts.REFERENCE_VALUES
-            ):
+            if parsed is None:
                 continue
-            calkit.file_parts.write(
-                part,
-                calkit.file_parts.get_calkit_yaml_data(
-                    ck_info, parsed[1], parsed[2]
-                ),
-                wdir=wdir,
-            )
+            source, section, part_item = parsed
+            if source != calkit.file_parts.CALKIT_YAML:
+                from_sources.append(part)
+            elif section == calkit.file_parts.REFERENCE_VALUES:
+                continue
+            else:
+                calkit.file_parts.write(
+                    part,
+                    calkit.file_parts.get_calkit_yaml_data(
+                        ck_info, section, part_item
+                    ),
+                    wdir=wdir,
+                )
             written.add(part)
+        calkit.file_parts.write_from_sources(from_sources, wdir=wdir)
         calkit.file_parts.remove_unused(written, wdir=wdir)
         # The current period of each schedule a stage runs on, so the stage
         # goes out of date when the next period starts

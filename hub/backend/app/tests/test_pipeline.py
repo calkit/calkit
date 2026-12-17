@@ -213,6 +213,52 @@ def test_compile_time_inputs(tmp_path):
     sub_info["pipeline"]["stages"]["s"]["command"] = "true"
     _commit(repo, {"sub/calkit.yaml": json.dumps(sub_info)}, "edit sub")
     assert statuses()["sub"].modified_inputs == [f"../{pipeline}"]
+    # Parts of other files a stage names as inputs are worked out the same
+    # way
+    config = file_parts.get_path("config.yaml", "tilt")
+    helper = file_parts.get_path("lib/helpers.py", "f")
+    files = {
+        "config.yaml": "tilt: 6\nplot: 1\n",
+        "lib/helpers.py": "def f():\n    return 1\n",
+    }
+    _commit(repo, files, "add sources")
+    dvc_yaml["stages"] = {
+        "sim": {"cmd": "x", "deps": [config, helper], "outs": ["qa.tex"]}
+    }
+    dvc_lock["stages"] = {
+        "sim": {
+            "cmd": "x",
+            "deps": [
+                {
+                    "path": path,
+                    "md5": _md5(
+                        file_parts.dump(
+                            file_parts.get_source_data(
+                                files[source].encode(), source, key
+                            )
+                        )
+                    ),
+                }
+                for path, source, key in [
+                    (config, "config.yaml", "tilt"),
+                    (helper, "lib/helpers.py", "f"),
+                ]
+            ],
+            "outs": [{"path": "qa.tex", "md5": _md5("qa\n")}],
+        }
+    }
+    assert statuses()["sim"].status == "up-to-date"
+    _commit(
+        repo,
+        {
+            "config.yaml": "# Deg\ntilt: 6\nplot: 2\n",
+            "lib/helpers.py": "def f():  # One\n    return 1\n",
+        },
+        "edit what doesn't matter",
+    )
+    assert statuses()["sim"].status == "up-to-date"
+    _commit(repo, {"config.yaml": "tilt: 0\n"}, "edit tilt")
+    assert statuses()["sim"].modified_inputs == [config]
 
 
 def test_modified_command(tmp_path):

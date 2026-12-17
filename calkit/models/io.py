@@ -248,6 +248,60 @@ class ScheduleInput(Model):
         return self.period_file_path
 
 
+class FilePartInput(Model):
+    """Part of a file a stage depends on, rather than all of it.
+
+    The part is compared by what it means rather than as text, so comments,
+    formatting, and changes elsewhere in the file don't rerun the stage. In
+    a YAML, JSON, or TOML file, it's the value under a key. In a Python file,
+    it's a function, class, or variable, with whatever it uses from the rest
+    of the file. Imports are compared as written, so a module of the project's
+    own that it imports needs to be an input too. With no ``key``, it's all
+    of the file, still ignoring comments and formatting.
+
+    If another stage makes the file, this stage depends on all of it, since
+    it has to run after that one.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["file-part"] = Field(description="Always 'file-part'.")
+    path: str = Field(
+        description="Path to the YAML, JSON, TOML, or Python file. An "
+        "iterated stage can name one for each item, e.g., "
+        "'cases/{case}.yaml'."
+    )
+    key: str | list[str] | None = Field(
+        default=None,
+        description="What the stage uses from the file: a key, with nested "
+        "ones joined by dots, e.g., 'turbine.tilt', or the name of a Python "
+        "function, class, or variable. Can be a list, and can use an "
+        "iterated stage's values. Defaults to all of the file.",
+    )
+
+    @model_validator(mode="after")
+    def _readable(self) -> "FilePartInput":
+        from calkit.file_parts import DATA_SUFFIXES, PYTHON_SUFFIX
+
+        suffixes = (*DATA_SUFFIXES, PYTHON_SUFFIX)
+        name = self.path.lower()
+        if not name.endswith(suffixes) and not name.endswith("}"):
+            raise ValueError(
+                f"can't take part of {self.path}; only "
+                f"{', '.join(suffixes)} files can be"
+            )
+        if not all(self.keys):
+            raise ValueError("a file part's key can't be empty")
+        return self
+
+    @property
+    def keys(self) -> list[str]:
+        from calkit.file_parts import WHOLE_FILE
+
+        if self.key is None:
+            return [WHOLE_FILE]
+        return self.key if isinstance(self.key, list) else [self.key]
+
+
 class PathInput(Model):
     """An input written as an object carrying a path.
 
@@ -270,9 +324,12 @@ class PathInput(Model):
     @model_validator(mode="before")
     @classmethod
     def _not_env_var(cls, data: Any) -> Any:
-        # A malformed env-var input would otherwise be read as a path
-        if isinstance(data, dict) and data.get("kind") == "env-var":
-            raise ValueError("an 'env-var' input is not a path")
+        # A malformed input of another kind would otherwise be read as a path
+        if isinstance(data, dict) and data.get("kind") in (
+            "env-var",
+            "file-part",
+        ):
+            raise ValueError(f"a '{data['kind']}' input is not a path")
         return data
 
 

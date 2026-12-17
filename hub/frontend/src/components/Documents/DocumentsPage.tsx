@@ -94,6 +94,8 @@ export const documentsSearchSchema = z.object({
   base_ref: z.string().optional(),
   compare_ref: z.string().optional(),
   compare_view: z.enum(["side-by-side", "latex-diff"]).optional(),
+  // Commit of the open document's history shown
+  at: z.string().optional(),
   components_open: z.boolean().optional(),
   // Which file of unknown origin is being resolved, and how
   resolve_path: z.string().optional(),
@@ -436,6 +438,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
       view: undefined,
       file: undefined,
       diff: undefined,
+      at: undefined,
     })
   const edit = (doc: ListedDoc) =>
     navigate({ path: doc.path, editor_open: true })
@@ -445,6 +448,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
       view: undefined,
       file: undefined,
       diff: undefined,
+      at: undefined,
       view_open: undefined,
       components_open: undefined,
       resolve_path: undefined,

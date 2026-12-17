@@ -1,6 +1,6 @@
 import { Flex, Spinner, Text } from "@chakra-ui/react"
 import { useQuery } from "@tanstack/react-query"
-import { useParams, useSearch } from "@tanstack/react-router"
+import { useRouter } from "@tanstack/react-router"
 
 import { ProjectsService } from "../../client"
 import { hasRelativeAssets, inlineRelativeAssets } from "../../lib/htmlAssets"
@@ -72,11 +72,12 @@ function SandboxedHtml({
   height = "100%",
   path,
 }: SandboxedHtmlProps) {
-  const { accountName, projectName } = useParams({ strict: false }) as {
-    accountName?: string
-    projectName?: string
-  }
-  const { ref } = useSearch({ strict: false }) as { ref?: string }
+  // The project page it's on, if any: it's also shown outside a router
+  const router = useRouter({ warn: false })
+  const { accountName, projectName } = (router?.state.matches.at(-1)?.params ??
+    {}) as { accountName?: string; projectName?: string }
+  const ref = (router?.state.location.search as { ref?: string } | undefined)
+    ?.ref
   const inline = html ?? (content ? decodeBase64Utf8(content) : null)
   const fetched = useQuery({
     queryKey: ["sandboxed-html", url],

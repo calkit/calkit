@@ -4574,16 +4574,16 @@ def test_get_project_notebooks_finds_marimo_notebook(
     # Nothing saves a copy of the notebook, so its source is shown
     assert nb["output_format"] == "source"
     assert "marimo.App()" in base64.b64decode(nb["content"]).decode()
-    # Once a marimo-html stage saves one, that's shown instead
+    # Once a stage saves one, that's shown instead
     ck_yaml_path = repo_dir / "calkit.yaml"
     ck_yaml_path.write_text(
         ck_yaml_path.read_text().replace(
             "apps:\n",
             "    html:\n"
-            "      kind: marimo-html\n"
+            "      kind: marimo-notebook\n"
             "      notebook_path: notebook.py\n"
-            "      output_path: notebook.html\n"
-            "      output_storage: git\n"
+            "      html_path: notebook.html\n"
+            "      html_storage: git\n"
             "apps:\n",
         )
     )

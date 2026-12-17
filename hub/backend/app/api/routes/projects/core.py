@@ -12302,7 +12302,7 @@ def get_project_notebooks(
             )
             if marimo_html_path is not None:
                 try:
-                    item = app.projects.get_contents_from_tree(
+                    html_item = app.projects.get_contents_from_tree(
                         project=project,
                         tree=tree,
                         path=marimo_html_path,
@@ -12310,7 +12310,13 @@ def get_project_notebooks(
                         dvc_lock_outs=dvc_lock_outs,
                         zip_path_map=zip_path_map,
                     )
-                    notebook["output_format"] = "html"
+                    # HTML in DVC that was never pushed has nothing to show
+                    if (
+                        html_item.content is not None
+                        or html_item.url is not None
+                    ):
+                        item = html_item
+                        notebook["output_format"] = "html"
                 except HTTPException:
                     pass
         else:

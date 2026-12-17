@@ -96,10 +96,10 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 RETURN_CONTENT_SIZE_LIMIT = 1_000_000
-# How many .py files listing notebooks reads to find marimo ones, and the
-# biggest it reads
+# How many .py files listing notebooks reads the start of to find marimo ones
 MARIMO_SCAN_MAX_FILES = 200
-MARIMO_SCAN_MAX_BYTES = 1_000_000
+# Folders of installed packages, which hold no notebooks
+PACKAGE_DIR_NAMES = {"__pycache__", "node_modules", "site-packages"}
 
 
 class CkInfoAndOuts(NamedTuple):
@@ -2412,9 +2412,9 @@ def find_notebook_paths_in_tree(tree: RepoTree) -> list[str]:
     coincidentally the one being browsed.
 
     A marimo notebook is a ``.py`` file, so telling one from any other
-    module means reading it. Only so many are read, and none too big to
-    be a notebook, so a large package doesn't turn listing into reading
-    the repo.
+    module means reading its start. Only so many are read, and folders of
+    installed packages, e.g., a virtual environment, are skipped, so a
+    large package doesn't turn listing into reading the repo.
     """
     found: list[str] = []
     n_py_read = 0
@@ -2431,16 +2431,15 @@ def find_notebook_paths_in_tree(tree: RepoTree) -> list[str]:
             if tree.is_symlink(path):
                 continue
             if tree.is_dir(path):
-                walk(path)
+                if name not in PACKAGE_DIR_NAMES and not tree.exists(
+                    posixpath.join(path, "pyvenv.cfg")
+                ):
+                    walk(path)
             elif name.endswith(".ipynb"):
                 found.append(path)
-            elif (
-                name.endswith(".py")
-                and n_py_read < MARIMO_SCAN_MAX_FILES
-                and tree.size(path) <= MARIMO_SCAN_MAX_BYTES
-            ):
+            elif name.endswith(".py") and n_py_read < MARIMO_SCAN_MAX_FILES:
                 n_py_read += 1
-                head = tree.read_bytes(path)[:MARIMO_DETECT_N_BYTES]
+                head = tree.read_head(path, MARIMO_DETECT_N_BYTES)
                 if is_marimo_notebook(head.decode("utf-8", errors="replace")):
                     found.append(path)
 
@@ -2451,22 +2450,25 @@ def find_notebook_paths_in_tree(tree: RepoTree) -> list[str]:
 def get_marimo_html_path(
     notebook_path: str, ck_info: dict[str, Any]
 ) -> str | None:
-    """The HTML a ``marimo-html`` stage saves a notebook as, if one does,
-    so it can be shown rather than the notebook's source.
+    """The HTML a ``marimo-notebook`` stage saves a notebook as, if one
+    does, so it can be shown rather than the notebook's source.
     """
     stages = (ck_info.get("pipeline") or {}).get("stages", {}) or {}
+    notebook_path = posixpath.normpath(notebook_path)
     for stage in stages.values():
-        if (
+        if not (
             isinstance(stage, dict)
-            and stage.get("kind") == "marimo-html"
-            and stage.get("notebook_path") == notebook_path
-            and stage.get("output_storage", "dvc") is not None
-            and isinstance(stage.get("output_path"), str)
+            and stage.get("kind") == "marimo-notebook"
+            and isinstance(stage.get("notebook_path"), str)
+            and isinstance(stage.get("html_path"), str)
+            and stage.get("html_storage", "dvc") is not None
         ):
-            wdir = stage.get("wdir") or ""
-            return posixpath.normpath(
-                posixpath.join(wdir, stage["output_path"])
-            )
+            continue
+        # Paths in a stage are relative to its wdir
+        wdir = stage.get("wdir") or ""
+        path = posixpath.join(wdir, stage["notebook_path"])
+        if posixpath.normpath(path) == notebook_path:
+            return posixpath.normpath(posixpath.join(wdir, stage["html_path"]))
     return None
 
 
@@ -2537,10 +2539,13 @@ def get_notebook_from_repo(
         marimo_html_path = get_marimo_html_path(path, ck_info)
         if marimo_html_path is not None:
             try:
-                item = get_contents_from_repo(
+                html_item = get_contents_from_repo(
                     project=project, repo=repo, path=marimo_html_path, ref=ref
                 )
-                notebook["output_format"] = "html"
+                # HTML in DVC that was never pushed has nothing to show
+                if html_item.content is not None or html_item.url is not None:
+                    item = html_item
+                    notebook["output_format"] = "html"
             except HTTPException:
                 pass
     else:

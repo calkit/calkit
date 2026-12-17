@@ -12,7 +12,7 @@ from typing import Annotated, Any, Literal
 
 import requests
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from pydantic.networks import EmailStr
 from sqlalchemy import exists, func
@@ -21,7 +21,6 @@ from sqlalchemy.orm import aliased
 from sqlmodel import Session, and_, col, or_, select
 from starlette.requests import Request
 
-import app.notebooks
 import app.projects
 import app.tasks
 from app import arxiv, mixpanel, version
@@ -103,18 +102,6 @@ class TemplatePublic(BaseModel):
     kind: str
     title: str
     description: str | None = None
-
-
-# Loaded in a frame by the web app, which puts the notebook in the URL
-# fragment, rather than called by a client, so it's left out of the schema.
-# Served from here so the notebook runs on another origin than the web app.
-@router.get("/marimo/editor", include_in_schema=False)
-def get_marimo_editor() -> HTMLResponse:
-    """Serve a page that edits and runs a marimo notebook in the browser."""
-    return HTMLResponse(
-        app.notebooks.get_marimo_editor_html(),
-        headers={"Cache-Control": "public, max-age=3600"},
-    )
 
 
 @router.get("/templates")

@@ -147,8 +147,6 @@ function NotebookInfo({
           projectName={projectName}
           path={notebook.path}
           stage={notebook.stage}
-          // Only notebooks are listed, so a .py here is a marimo one
-          marimo={notebook.path.endsWith(".py")}
           source="notebooks-page"
           isOpen={Boolean(runOpen)}
           onOpenChange={onRunOpenChange}

@@ -2,29 +2,26 @@ import { Box, Button, Text, useDisclosure } from "@chakra-ui/react"
 import { useQuery } from "@tanstack/react-query"
 import mixpanel from "mixpanel-browser"
 
-import { load as yamlLoad } from "js-yaml"
 import { ProjectsService } from "../../client"
+import { load as yamlLoad } from "js-yaml"
 
 import { browserRunnable } from "../../lib/notebook"
-import { declaredInputs } from "../../lib/provenance"
 import FeatureVoteButton from "../Common/FeatureVoteButton"
-import MarimoEditor from "./MarimoEditor"
+import { declaredInputs } from "../../lib/provenance"
 import NotebookRunner from "./NotebookRunner"
 
 /**
- * The "Run notebook" button, wherever a Jupyter or marimo notebook is
- * shown.
+ * The "Run notebook" button, wherever a Jupyter notebook is shown.
  *
- * The stage's inputs come from calkit.yaml so the Jupyter runner can put
- * the files the notebook reads into place. A marimo notebook opens in
- * marimo's own editor instead, run in the browser.
+ * The stage's inputs come from calkit.yaml so the runner can put the
+ * files the notebook reads into place. A marimo notebook (a .py) is a
+ * different runtime and isn't offered here yet.
  */
 const NotebookRunLauncher = ({
   ownerName,
   projectName,
   path,
   stage,
-  marimo,
   source,
   isOpen,
   onOpenChange,
@@ -33,8 +30,6 @@ const NotebookRunLauncher = ({
   projectName: string
   path: string
   stage?: string | null
-  /** Whether the notebook is a marimo one, a .py found to be a notebook. */
-  marimo?: boolean
   /** Where the button lives, for telemetry. */
   source: string
   /** Controlled open state, when the page keeps it in the URL. */
@@ -86,8 +81,7 @@ const NotebookRunLauncher = ({
       }).then((response) => response.data),
     enabled: Boolean(stage),
   })
-  const isMarimo = Boolean(marimo) && path.toLowerCase().endsWith(".py")
-  if (!isMarimo && !path.toLowerCase().endsWith(".ipynb")) return null
+  if (!path.toLowerCase().endsWith(".ipynb")) return null
   let envName: string | undefined
   try {
     envName = (yamlLoad(stageQuery.data?.yaml ?? "") as any)?.environment
@@ -108,37 +102,6 @@ const NotebookRunLauncher = ({
           size="xs"
           showCount={false}
         />
-      </Box>
-    )
-  }
-  if (isMarimo) {
-    return (
-      <Box mt={3} pt={3} borderTopWidth={1}>
-        <Button
-          size="sm"
-          variant="primary"
-          width="100%"
-          onClick={() => {
-            mixpanel.track("Opened marimo editor", { source })
-            runner.onOpen()
-          }}
-        >
-          Run notebook
-        </Button>
-        <Text fontSize="xs" color="ui.dim" mt={1}>
-          Runs in your browser with marimo.
-        </Text>
-        {runner.isOpen ? (
-          <MarimoEditor
-            isOpen={runner.isOpen}
-            onClose={runner.onClose}
-            ownerName={ownerName}
-            projectName={projectName}
-            path={path}
-            stage={stage}
-            envName={envName}
-          />
-        ) : null}
       </Box>
     )
   }

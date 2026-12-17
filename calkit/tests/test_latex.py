@@ -1362,3 +1362,42 @@ def test_get_log_excerpt() -> None:
     # Without errors, the end says what happened
     lines = [f"line {n}" for n in range(30)]
     assert calkit.latex.get_log_excerpt("\n".join(lines)) == lines[-20:]
+
+
+def test_add_document_comment() -> None:
+    def thread(text: str) -> calkit.latex.TexComment:
+        return calkit.latex.TexComment(
+            [calkit.latex.Entry("A", text, None, "2026-01-01 00:00")],
+            id=calkit.latex.new_comment_id(),
+        )
+
+    # A new block goes at the top, in each format's comment syntax, below
+    # front matter in Markdown
+    for path, body, heading in [
+        ("a.tex", ["\\section{A}", "Text."], "% "),
+        ("a.typ", ["= A", "Text."], "// "),
+        ("a.md", ["---", "title: A", "---", "Text."], "<!-- "),
+    ]:
+        lines = list(body)
+        tc = thread("First")
+        calkit.latex.add_document_comment(path, lines, tc)
+        heading_line = calkit.latex.get_document_comments_heading(path)
+        assert heading_line.startswith(heading)
+        start = 3 if path.endswith(".md") else 0
+        assert lines[start] == heading_line
+        assert lines[:start] == body[:start]
+        assert lines[-len(body) + start :] == body[start:]
+        found = calkit.latex.parse_comments(lines, path=path)
+        assert [t.entries[0].text for t in found] == ["First"]
+        assert found[0].highlight is None
+        assert tc.lineno == start + 2
+        # The next goes below it, in the same block, even once the block's
+        # been moved to the end
+        moved = [ln for ln in lines if ln not in [heading_line, ""]]
+        moved = [ln for ln in moved if ln not in tc.render()]
+        moved += ["", heading_line] + tc.render()
+        calkit.latex.add_document_comment(path, moved, thread("Second"))
+        found = calkit.latex.parse_comments(moved, path=path)
+        assert [t.entries[0].text for t in found] == ["First", "Second"]
+        assert moved.count(heading_line) == 1
+        assert found[1].lineno == found[0].lineno + found[0].nlines

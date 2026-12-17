@@ -15,7 +15,6 @@ import {
   Input,
   InputGroup,
   InputLeftElement,
-  Kbd,
   LinkBox,
   LinkOverlay,
   Menu,
@@ -417,21 +416,6 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
         )
       : filtered
   useEffect(() => setActive(query ? 0 : -1), [query])
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null
-      if (
-        e.key !== "/" ||
-        target?.closest("input, textarea, [contenteditable=true]") ||
-        document.querySelector("[role=dialog]")
-      )
-        return
-      e.preventDefault()
-      searchRef.current?.focus()
-    }
-    document.addEventListener("keydown", onKeyDown)
-    return () => document.removeEventListener("keydown", onKeyDown)
-  }, [])
   const onSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault()
@@ -599,17 +583,6 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
             borderRadius="md"
             autoComplete="off"
           />
-          {!query && (
-            <Kbd
-              position="absolute"
-              right={2}
-              top="5px"
-              fontSize="2xs"
-              zIndex={1}
-            >
-              /
-            </Kbd>
-          )}
         </InputGroup>
       </Flex>
       {isPending ? (

@@ -110,7 +110,12 @@ function inline(html: string, docPath: string): string {
     )
     .replace(/(<img\b[^>]*\bsrc=")([^"]+)(")/g, (tag, pre, src, post) => {
       if (/^(?:[a-z]+:|\/\/|#)/i.test(src)) return tag
-      const path = (dir + decodeURI(src)).replace(/^\.\//, "")
+      // A % that isn't an escape, e.g., in a file's name, is itself
+      let name = src
+      try {
+        name = decodeURI(src)
+      } catch {}
+      const path = (dir + name).replace(/^\.\//, "")
       const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase()
       const data = readBase64(path)
       if (data === null || !MIME[ext]) return tag
@@ -289,25 +294,34 @@ self.onmessage = async (event: MessageEvent<PreviewRequest>) => {
     return
   }
   if (msg.type === "files") {
-    for (const path of msg.remove ?? []) {
-      vfs_remove_file(path)
+    // One file that can't be added, e.g., one Quarto can't read, doesn't
+    // stop the rest
+    const tryEach = <T>(items: T[], add: (item: T) => void) => {
+      for (const item of items) {
+        try {
+          add(item)
+        } catch (e) {
+          console.warn("Preview file not added", e)
+        }
+      }
     }
+    tryEach(msg.remove ?? [], (path) => vfs_remove_file(path))
     // Documents last, since one can embed outputs from a notebook
     const isDoc = (path: string) => /\.(qmd|md|markdown)$/.test(path)
     const entries = Object.entries(msg.files)
-    for (const [path, content] of entries) {
-      if (isDoc(path)) continue
+    tryEach(entries, ([path, content]) => {
+      if (isDoc(path)) return
       if (typeof content === "string") {
         vfs_add_file(path, content)
       } else {
         vfs_add_binary_file(path, content)
       }
-    }
-    for (const [path, content] of entries) {
+    })
+    tryEach(entries, ([path, content]) => {
       if (isDoc(path) && typeof content === "string") {
         vfs_add_file(path, prepare(content, path))
       }
-    }
+    })
     return
   }
   try {

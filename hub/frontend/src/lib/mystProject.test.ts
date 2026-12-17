@@ -91,5 +91,43 @@ describe("MyST engine", () => {
       ["value", "results/fit.json", "r2"],
       ["table", "data/cal.csv", undefined],
     ])
+    // Arguments quoted as Calkit reads them
+    const value = syntax.value("my fit.json", "a", "{value:.1f} m/s")
+    expect(value).toBe('{ckvalue}`"my fit.json" a "{value:.1f} m/s"`')
+    expect(syntax.find(value)[0]).toMatchObject({
+      path: "my fit.json",
+      key: "a",
+    })
+  })
+
+  it("lists Calkit's plugin in the nearest myst.yml", () => {
+    const apply = (yml: string, path = "paper/myst.yml") => {
+      const texts = new Map([
+        ["paper/ch/a.md", "Text.\n"],
+        [path, yml],
+      ])
+      const change = mystEngine.syntax.getSetupChange?.(
+        "paper/ch/a.md",
+        "paper/index.md",
+        texts,
+      )
+      if (!change) return yml
+      if ("problem" in change) return change.problem
+      expect(change.path).toBe(path)
+      return yml.slice(0, change.from) + change.insert + yml.slice(change.from)
+    }
+    expect(apply("version: 1\nproject:\n  title: T\n")).toBe(
+      "version: 1\nproject:\n  plugins:\n    - _plugins/calkit.mjs\n  title: T\n",
+    )
+    expect(apply("project:\n  plugins:\n    - other.mjs\n")).toBe(
+      "project:\n  plugins:\n    - _plugins/calkit.mjs\n    - other.mjs\n",
+    )
+    expect(apply("version: 1\n", "myst.yml")).toBe(
+      "project:\n  plugins:\n    - _plugins/calkit.mjs\nversion: 1\n",
+    )
+    const listed = "project:\n  plugins: [_plugins/calkit.mjs]\n"
+    expect(apply(listed)).toBe(listed)
+    expect(apply("project:\n  plugins: [other.mjs]\n")).toMatch(/^Builds need/)
+    expect(apply("version: 1\n", "other/myst.yml")).toBe("version: 1\n")
   })
 })

@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest"
 
 import type { Publication } from "../client"
-import { getTypstSourcePath, typstEngine } from "./typstProject"
+import {
+  escapeTypstMarkup,
+  getTypstSetupChange,
+  getTypstSourcePath,
+  typstEngine,
+  unescapeTypst,
+} from "./typstProject"
 
 const entry = (text: string) => ({
   author: "A",
@@ -91,5 +97,45 @@ describe("Typst engine", () => {
       ["value", "results/fit.json", "rmse", "#ck"],
       ["table", "data/cal.csv", undefined, "#ck"],
     ])
+    // Strings with Typst's escapes, an unknown one read as calkit/typst.py
+    // does, and a // in one that isn't a comment
+    const tricky = [
+      '#link("https://x.org")[site] #ckvalue("caf\\u{e9}.json", "C:\\Users")',
+      '#ckvalue("a\\qb.json", "k") // #ckvalue("gone.json", "k")',
+    ].join("\n")
+    expect(syntax.find(tricky).map((c) => [c.path, c.key])).toEqual([
+      ["café.json", "C:Users"],
+      ["aqb.json", "k"],
+    ])
+    expect(unescapeTypst("\\u{110000}")).toBe("\\u{110000}")
+    // Captions and strings written so Typst reads them as text
+    expect(
+      syntax.figure("a\\b.png", "fig-a", "Cost in $ for #1 @ <5> [x] *y*"),
+    ).toBe(
+      '#ckfigure("a\\\\b.png", caption: [Cost in \\$ for \\#1 \\@ \\<5\\> \\[x\\] \\*y\\*]) <fig-a>',
+    )
+    expect(escapeTypstMarkup("= not a heading // nor a comment")).toBe(
+      "\\= not a heading \\// nor a comment",
+    )
+  })
+
+  it("imports Calkit's library where a component goes", () => {
+    const apply = (text: string) => {
+      const change = getTypstSetupChange(
+        "a.typ",
+        "a.typ",
+        new Map([["a.typ", text]]),
+      )
+      return change
+        ? text.slice(0, change.from) + change.insert + text.slice(change.from)
+        : text
+    }
+    expect(apply("= Intro\n")).toBe('#import "calkit.typ": *\n= Intro\n')
+    expect(apply('#import "@preview/x:0.1.0": y\n= Intro\n')).toBe(
+      '#import "@preview/x:0.1.0": y\n#import "calkit.typ": *\n= Intro\n',
+    )
+    const imported = '#import "calkit.typ": ckvalue\n'
+    expect(apply(imported)).toBe(imported)
+    expect(apply('// #import "calkit.typ": *\n')).toMatch(/^#import "calkit/)
   })
 })

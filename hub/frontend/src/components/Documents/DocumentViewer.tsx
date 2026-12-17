@@ -438,6 +438,44 @@ function DocInfo({
     },
     onError: (err: AxiosError) => handleError(err, showToast),
   })
+  // A Markdown document without a stage, e.g., the README, gets one that
+  // exports it to PDF
+  const canAddPdf =
+    canWrite &&
+    !doc.stage &&
+    !doc.category &&
+    /\.(md|markdown)$/i.test(doc.sourcePath ?? "")
+  const addPdf = useMutation({
+    mutationFn: () => {
+      const source = doc.sourcePath ?? doc.path
+      const parts = source.split("/")
+      const base = (parts.length > 1 ? parts[parts.length - 2] : source)
+        .replace(/\.[^.]+$/, "")
+        .toLowerCase()
+        .replace(/[^\w-]+/g, "-")
+      return ProjectsService.postProjectPipelineStage({
+        owner_name: ownerName,
+        project_name: projectName,
+        stagePost: {
+          name: base,
+          stage: {
+            kind: "markdown",
+            target_path: source,
+            environment: "_system",
+            pdf: { environment: "_system" },
+          },
+          message: `Add PDF export for ${source}`,
+        },
+      })
+    },
+    onSuccess: () => {
+      showToast("Success!", "PDF export added to pipeline.", "success")
+      queryClient.invalidateQueries({
+        queryKey: ["projects", ownerName, projectName],
+      })
+    },
+    onError: (err: AxiosError) => handleError(err, showToast),
+  })
   const row = (label: string, value: React.ReactNode) => (
     <Text fontSize="sm" mb={1}>
       <Text as="span" fontWeight="semibold">
@@ -530,6 +568,14 @@ function DocInfo({
             >
               <Code fontSize="xs">{doc.stage}</Code>
             </Link>
+          ) : canAddPdf ? (
+            <Button
+              size="xs"
+              isLoading={addPdf.isPending}
+              onClick={() => addPdf.mutate()}
+            >
+              Add PDF export
+            </Button>
           ) : (
             <Text as="span" color="red.500">
               Not in pipeline

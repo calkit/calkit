@@ -8285,6 +8285,14 @@ def get_project_documents(
             and not any(p.startswith((".", "_")) for p in f.split("/"))
         )[:MAX_FOLDER_DOCUMENTS]
 
+    # A document without a stage gets the one building it, e.g., one added
+    # to export a README to PDF
+    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    stage_names = {
+        str(s.get("target_path")): name
+        for name, s in (stages.items() if isinstance(stages, dict) else [])
+        if isinstance(s, dict) and s.get("target_path")
+    }
     # calkit.yaml is hand-written, so skip entries that can't be documents
     # rather than failing the whole listing
     resp = []
@@ -8298,6 +8306,7 @@ def get_project_documents(
             continue
         if not posixpath.splitext(document.path)[1]:
             document.files = list_folder_documents(document.path) or None
+        document.stage = document.stage or stage_names.get(document.path)
         resp.append(document)
     # Folders of documents by their usual names, shown until declared
     declared = [d.path.strip("/") for d in resp]
@@ -8314,6 +8323,34 @@ def get_project_documents(
                     detected=True,
                 )
             )
+    # The README, which can be commented on and exported like any document
+    labeled = [
+        str(d.get("path"))
+        for section in ["publications", "presentations"]
+        for d in (ck_info.get(section) or [])
+        if isinstance(d, dict)
+    ]
+    readme = next(
+        (
+            f.removeprefix(prefix)
+            for f in (
+                repo.git.ls_tree("--name-only", ref, "--", prefix)
+                if ref
+                else repo.git.ls_files("--", f":(icase){prefix}readme.md")
+            ).splitlines()
+            if f.removeprefix(prefix).lower() == "readme.md"
+        ),
+        None,
+    )
+    if readme and readme not in declared + labeled:
+        resp.append(
+            Document(
+                path=readme,
+                title="README",
+                stage=stage_names.get(readme),
+                detected=True,
+            )
+        )
     return resp
 
 

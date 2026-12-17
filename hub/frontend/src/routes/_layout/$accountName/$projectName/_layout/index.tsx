@@ -285,7 +285,14 @@ function ProjectView() {
                       ml={1.5}
                       icon={<MdEdit />}
                       size={"xs"}
-                      onClick={() => setEditFile("README.md")}
+                      onClick={() =>
+                        // With preview and comments, like any document
+                        navigate({
+                          to: "/$accountName/$projectName/documents",
+                          params: { accountName, projectName },
+                          search: { path: "README.md", editor_open: true },
+                        } as any)
+                      }
                     />
                   ) : (
                     ""

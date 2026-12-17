@@ -7494,6 +7494,31 @@ def test_project_documents_access_and_repo_folder(
             headers=headers,
         )
         assert resp.status_code == 400, resp.text
+        # The project's README is listed, not the repo's, with the stage
+        # that exports it
+        url = f"{base}/documents"
+        listed = client.get(url, headers=reader_headers).json()
+        assert "README.md" not in [d["path"] for d in listed]
+        (repo_dir / "sub/README.md").write_text("# P\n")
+        ck_info = ryaml.load((repo_dir / "sub/calkit.yaml").read_text())
+        ck_info["pipeline"] = {
+            "stages": {
+                "readme": {
+                    "kind": "markdown",
+                    "target_path": "README.md",
+                    "pdf": {"environment": "_system"},
+                }
+            }
+        }
+        with open(repo_dir / "sub/calkit.yaml", "w") as f:
+            ryaml.dump(ck_info, f)
+        repo.git.add(["-A"])
+        repo.git.commit(["-m", "Export README"])
+        listed = client.get(url, headers=reader_headers).json()
+        readme = [d for d in listed if d["path"] == "README.md"]
+        assert [(d["title"], d["stage"], d["detected"]) for d in readme] == [
+            ("README", "readme", True)
+        ]
     assert list(outside.iterdir()) == []
     assert not repo.is_dirty()
 

@@ -3928,6 +3928,26 @@ def find_highlightable(src: str, text: str) -> list[int]:
     return out
 
 
+def get_highlight_occ(
+    text: str, line: int, column: int, highlight: str
+) -> int | None:
+    """Which time a highlight starting at a column of a line appears where
+    ``add_comment`` counts them, or None if one can't go there, e.g., in
+    code or across marks."""
+    lines = text.split("\n")
+    if (
+        not 1 <= line <= len(lines)
+        or line in _get_code_lines(text)
+        or _NOT_PROSE_RE.match(lines[line - 1]) is not None
+        or "\n" in highlight
+        or re.search(r"[\[\]]", highlight)
+        or highlight.endswith("\\")
+    ):
+        return None
+    places = find_highlightable(lines[line - 1], highlight)
+    return places.index(column) if column in places else None
+
+
 def add_comment(
     text: str, line: int, comment: QuartoComment, occ: int = 0
 ) -> tuple[str, QuartoComment]:
@@ -4012,6 +4032,7 @@ def comment_to_dict(path: str, comment: QuartoComment, text: str) -> dict:
         "line": comment.line,
         "nlines": 1,
         "column": comment.start,
+        "end_column": comment.end,
         "resolved": comment.resolved,
         "issue": comment.attrs.get("issue"),
         "highlight": (

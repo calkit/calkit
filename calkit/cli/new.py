@@ -1594,6 +1594,14 @@ def new_comment(
             "--occ", help="Which occurrence of the highlight text, from 0."
         ),
     ] = 0,
+    column: Annotated[
+        int | None,
+        typer.Option(
+            "--column",
+            help="Where the highlight starts on --line, from 0, to set --occ "
+            "from; it's dropped where it can't go, e.g., in Quarto code.",
+        ),
+    ] = None,
     author: Annotated[
         str | None,
         typer.Option("--author", help="Defaults to Git's user.name."),
@@ -1659,6 +1667,15 @@ def new_comment(
     if path.lower().endswith(".qmd"):
         import calkit.quarto
 
+        content = pathlib.Path(path).read_text(encoding="utf-8")
+        if highlight and column is not None:
+            found = calkit.quarto.get_highlight_occ(
+                content, line, column, highlight
+            )
+            if found is None:
+                highlight = None
+            else:
+                occ = found
         entry = comment_entry(text, author, email)
         thread = calkit.quarto.QuartoComment(
             [
@@ -1669,7 +1686,6 @@ def new_comment(
             highlight=highlight or None,
             id=calkit.quarto.new_comment_id(),
         )
-        content = pathlib.Path(path).read_text(encoding="utf-8")
         try:
             content, thread = calkit.quarto.add_comment(
                 content, line, thread, occ=occ
@@ -1688,6 +1704,10 @@ def new_comment(
             typer.echo(thread.id)
         return
     lines = pathlib.Path(path).read_text(encoding="utf-8").split("\n")
+    if highlight and column is not None:
+        occ = calkit.latex.get_highlight_occ(
+            path, lines, line, column, highlight
+        )
     tc = calkit.latex.TexComment(
         [comment_entry(text, author, email)],
         highlight=highlight or None,

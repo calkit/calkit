@@ -54,6 +54,7 @@ import DocumentEditor, {
   DocumentViewer,
 } from "../../../../../components/Publications/DocumentEditor"
 import LatexEditor from "../../../../../components/Publications/LatexEditor"
+import PdfAnnotator from "../../../../../components/Publications/PdfAnnotator"
 import useCustomToast from "../../../../../hooks/useCustomToast"
 import useProject, {
   useProjectPresentations,
@@ -388,6 +389,75 @@ interface ListedDoc {
   title: string
   description?: string | null
   label?: { category: "publication" | "presentation"; kind?: string | null }
+  // The PDF it's built to, to read when nothing renders its source here
+  pdfUrl?: string
+  // The kind of stage that builds it, e.g., latex
+  stageKind?: string
+}
+
+// The PDF an artifact is built to, if it's built and stored
+function getPdfUrl(artifact: Publication | Presentation): string | undefined {
+  if (!artifact.path.toLowerCase().endsWith(".pdf")) return undefined
+  if (artifact.url) return String(artifact.url)
+  if (artifact.content) return `data:application/pdf;base64,${artifact.content}`
+  return undefined
+}
+
+interface PdfViewerProps {
+  doc: ListedDoc & { pdfUrl: string }
+  onClose: () => void
+  ownerName: string
+  projectName: string
+  gitRef?: string
+  onEdit?: () => void
+}
+
+// A built PDF to read and comment on, in a modal
+function PdfViewer({
+  doc,
+  onClose,
+  ownerName,
+  projectName,
+  gitRef,
+  onEdit,
+}: PdfViewerProps) {
+  const isPresentation = doc.label?.category === "presentation"
+  return (
+    <Modal isOpen onClose={onClose} size="6xl" isCentered motionPreset="none">
+      <ModalOverlay />
+      <ModalContent h="85vh">
+        <ModalHeader display="flex" alignItems="center" gap={3} pr={14}>
+          <Text noOfLines={1}>{doc.title}</Text>
+          <Badge flexShrink={0}>
+            {getFormatName(doc.sourcePath ?? doc.path)}
+          </Badge>
+          {onEdit && (
+            <Button size="sm" ml="auto" onClick={onEdit}>
+              Edit
+            </Button>
+          )}
+        </ModalHeader>
+        <ModalCloseButton />
+        <ModalBody pb={4} minH={0}>
+          <Box h="100%">
+            <PdfAnnotator
+              url={doc.pdfUrl}
+              ownerName={ownerName}
+              projectName={projectName}
+              publicationPath={doc.path}
+              artifactType={isPresentation ? "presentation" : "publication"}
+              gitRef={gitRef}
+              pagedNav={isPresentation}
+              latex={
+                !isPresentation &&
+                ["latex", "typst"].includes(doc.stageKind ?? "")
+              }
+            />
+          </Box>
+        </ModalBody>
+      </ModalContent>
+    </Modal>
+  )
 }
 
 interface DocRowProps {
@@ -631,12 +701,15 @@ function Documents() {
       title: p.title,
       description: p.description,
       label: { category: "publication" as const, kind: p.kind },
+      pdfUrl: getPdfUrl(p),
+      stageKind: (p.calkit_stage as { kind?: string } | null | undefined)?.kind,
     })),
     ...(presentationsRequest.data ?? []).map((p: Presentation) => ({
       path: p.path,
       title: p.title,
       description: p.description,
       label: { category: "presentation" as const, kind: p.kind },
+      pdfUrl: getPdfUrl(p),
     })),
   ]
   const openLabeled = (doc: ListedDoc, edit: boolean) =>
@@ -704,7 +777,7 @@ function Documents() {
                 labelMutation.variables?.path === doc.path
               }
               onView={
-                getViewEngine(doc.sourcePath ?? doc.path)
+                getViewEngine(doc.sourcePath ?? doc.path) || doc.pdfUrl
                   ? () => openViewer(doc.path)
                   : undefined
               }
@@ -753,6 +826,22 @@ function Documents() {
                   viewingDoc.label
                     ? openLabeled(viewingDoc, true)
                     : openEditor(viewingDoc.path)
+              : undefined
+          }
+        />
+      )}
+      {viewingDoc?.pdfUrl && !viewEngine && (
+        <PdfViewer
+          doc={{ ...viewingDoc, pdfUrl: viewingDoc.pdfUrl }}
+          onClose={closeViewer}
+          ownerName={accountName}
+          projectName={projectName}
+          gitRef={ref}
+          onEdit={
+            canWrite &&
+            viewingDoc.label?.category === "publication" &&
+            getEditorKind(viewingDoc.sourcePath ?? viewingDoc.path)
+              ? () => openLabeled(viewingDoc, true)
               : undefined
           }
         />

@@ -7208,11 +7208,17 @@ def test_find_document_stages(
                         "environment": "py",
                         "script_path": "plot.py",
                     },
+                    "typ": {
+                        "kind": "typst",
+                        "environment": "_system",
+                        "target_path": "notes/notes.typ",
+                        "pdf_path": "build/notes.pdf",
+                    },
                 }
             }
         }
     )
-    for d in ["paper", "thesis", "site", "build", "elsewhere"]:
+    for d in ["paper", "thesis", "site", "build", "elsewhere", "notes"]:
         os.makedirs(d)
     # A document or a latex stage's PDF, from anywhere in the project,
     # under the stage's wdir
@@ -7229,6 +7235,9 @@ def test_find_document_stages(
         (".", "build", ["latex"], True, []),
         (".", ".", ["quarto", "latex"], True, ["paper", "thesis", "pub"]),
         (".", "plot.py", None, False, []),
+        (".", "notes/notes.typ", ["typst"], False, ["typ"]),
+        ("build", "notes.pdf", ["typst"], False, ["typ"]),
+        (".", "notes", ["typst"], True, ["typ"]),
     ]:
         monkeypatch.chdir(os.path.join(tmp_path, cwd))
         project_dir, ck_info, found = find_document_stages(

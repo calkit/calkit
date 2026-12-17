@@ -5962,11 +5962,7 @@ def new_release(
         doi_md = None
         if release_kind == "project" and doi is not None:
             typer.echo("Adding DOI badge to README.md")
-            doi_base_url = calkit.releases.SERVICES[to]["url"]
-            doi_md = (
-                f"[![DOI]({doi_base_url}/badge/DOI/{doi}.svg)]"
-                f"(https://doi.org/{doi})"
-            )
+            doi_md = calkit.releases.create_doi_badge(doi, to)
             if os.path.isfile("README.md"):
                 with open("README.md", encoding="utf-8") as f:
                     readme_txt = f.read()

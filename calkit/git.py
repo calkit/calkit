@@ -412,6 +412,24 @@ def _get_matching_gitignore_details(
     return gitignore_path, pattern
 
 
+def ignore_dir_from_inside(dir_path: str | PathLike) -> None:
+    """Ignore everything in ``dir_path`` with a ``.gitignore`` inside it.
+
+    This keeps the folder out of Git without adding a line to the project's
+    own ``.gitignore``. A ``.gitignore`` that is already there is kept, and
+    gets a line that ignores everything if it doesn't have one.
+    """
+    gitignore_path = Path(dir_path) / ".gitignore"
+    content = ""
+    if gitignore_path.is_file():
+        content = gitignore_path.read_text()
+        if any(line.strip() in ("*", "/*") for line in content.splitlines()):
+            return
+    if content and not content.endswith("\n"):
+        content += "\n"
+    gitignore_path.write_text(content + "*\n")
+
+
 def ensure_path_is_ignored(
     repo: git.Repo, path: str | PathLike
 ) -> None | bool:

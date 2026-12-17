@@ -479,6 +479,7 @@ export const DOCUMENT_COMMENTS_HEADING = "Comments on the whole document"
 
 // A thread on the whole document, below the others in its block, wherever
 // that's been moved, or in a new block at the top, below any front matter
+// or, in LaTeX, at the start of the body
 export function addDocumentComment(
   lines: string[],
   thread: Omit<TexThread, "lineno" | "nlines">,
@@ -502,6 +503,8 @@ export function addDocumentComment(
   if (thread.markdown && lines[0]?.trimEnd() === "---") {
     const end = lines.findIndex((l, i) => i > 0 && l.trimEnd() === "---")
     if (end > 0) pos = end + 1
+  } else if (!thread.markdown && !thread.typst) {
+    pos = lines.findIndex((l) => l.trim().startsWith("\\begin{document}")) + 1
   }
   return [...lines.slice(0, pos), heading, ...rendered, "", ...lines.slice(pos)]
 }

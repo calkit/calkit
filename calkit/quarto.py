@@ -4137,14 +4137,20 @@ def add_comment(
     stripped = src.rstrip()
     # Before a heading's attributes, or a line's hard break
     m = re.search(r"\s*(\{[^{}]*\}|\\)$", stripped)
-    if m is not None and (
-        stripped.lstrip().startswith("#") or m.group(1) == "\\"
-    ):
-        pos = m.start()
-    else:
-        pos = len(stripped)
-    lines[last - 1] = src[:pos] + rendered + src[pos:]
-    comment.line, comment.start, comment.end = last, pos, pos + len(rendered)
+    heading = stripped.lstrip().startswith("#")
+    if heading or (m is not None and m.group(1) == "\\"):
+        pos = m.start() if m is not None else len(stripped)
+        lines[last - 1] = src[:pos] + rendered + src[pos:]
+        comment.line, comment.start = last, pos
+        comment.end = pos + len(rendered)
+        return "\n".join(lines), comment
+    # On a line of its own after the paragraph's, still in it, indented to
+    # stay in a list item or quote
+    lead = re.match(r"(\s*>\s?)*\s*(([-*+]|\d+[.)])\s+)?", src)
+    prefix = re.sub(r"[^>\s]", " ", lead.group(0)) if lead else ""
+    lines.insert(last, prefix + rendered)
+    comment.line, comment.start = last + 1, len(prefix)
+    comment.end = len(prefix) + len(rendered)
     return "\n".join(lines), comment
 
 

@@ -399,6 +399,13 @@ describe("latex comments", () => {
     })
     for (const [ext, flags, body, start, prefix] of [
       [".tex", {}, ["\\section{A}", "Text."], 0, "% "],
+      [
+        ".tex",
+        {},
+        ["\\documentclass{article}", "\\begin{document}", "A."],
+        2,
+        "% ",
+      ],
       [".typ", { typst: true }, ["= A", "Text."], 0, "// "],
       [
         ".md",

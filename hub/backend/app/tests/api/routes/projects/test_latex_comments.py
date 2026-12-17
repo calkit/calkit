@@ -188,8 +188,8 @@ def test_latex_comments(
         ]
         assert origin_file("paper/main.tex").endswith("% An unrelated edit\n")
         assert "resolved=true" in origin_file("paper/intro.tex")
-        # A comment without a selection is on the whole document, at the
-        # top of its body
+        # A comment without a selection is on the whole document, under a
+        # heading at the top of its body
         resp = client.post(
             URL,
             json={"path": "paper/main.pdf", "comment": "Nice paper."},
@@ -199,7 +199,11 @@ def test_latex_comments(
         main = origin_file("paper/main.tex").split("\n")
         tc = calkit.latex.parse_comments(main)[0]
         assert tc.text == "Nice paper." and tc.highlight is None
-        assert main[tc.lineno - 1 + tc.nlines] == "\\section{Introduction}"
+        assert main[tc.lineno - 3 : tc.lineno - 1] == [
+            "\\begin{document}",
+            calkit.latex.get_document_comments_heading("paper/main.tex"),
+        ]
+        assert main[tc.lineno + tc.nlines] == "\\section{Introduction}"
         # An equation, which has no words to find it by, is found by its
         # symbols
         hits = layout.find("\u0394u = \u03b1mc2")

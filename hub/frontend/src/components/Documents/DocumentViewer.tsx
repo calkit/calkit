@@ -30,7 +30,6 @@ import {
   Portal,
   Spinner,
   Text,
-  Tooltip,
   VStack,
   useColorModeValue,
 } from "@chakra-ui/react"
@@ -53,6 +52,7 @@ import {
 } from "react-icons/fi"
 import { MdEdit } from "react-icons/md"
 import { SiOverleaf } from "react-icons/si"
+import Tooltip from "../Common/Tooltip"
 
 import {
   type ProjectComment,
@@ -108,7 +108,7 @@ export interface ViewerSearch {
   compare_open?: boolean
   base_ref?: string
   compare_ref?: string
-  compare_view?: "side-by-side" | "latex-diff"
+  compare_view?: "side-by-side" | "latex-diff" | "source"
   // Commit of the document's history shown rather than the latest
   at?: string
 }

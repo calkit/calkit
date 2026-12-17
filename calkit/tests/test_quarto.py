@@ -1535,7 +1535,7 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     out, added = add_comment(
         doc, 2, QuartoComment([CommentEntry("Me", "Hm.")])
     )
-    assert out.split("\n")[4] == 'and more text.[>> Hm.]{author="Me"}'
+    assert out.split("\n")[4:6] == ["and more text.", '[>> Hm.]{author="Me"}']
     out, added = add_comment(
         doc,
         3,
@@ -1573,22 +1573,22 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             1,
             None,
             "x",
-            '| 1 | 2 |\n\nText.[>> x]{author="Me"}',
+            '| 1 | 2 |\n\nText.\n[>> x]{author="Me"}',
         ),
         (
             "$$\nE = mc^2\n$$\n\nText.",
             2,
             None,
             "x",
-            '$$\nE = mc^2\n$$\n\nText.[>> x]{author="Me"}',
+            '$$\nE = mc^2\n$$\n\nText.\n[>> x]{author="Me"}',
         ),
-        ("- one\n- two", 1, None, "x", '- one[>> x]{author="Me"}\n- two'),
+        ("- one\n- two", 1, None, "x", '- one\n  [>> x]{author="Me"}\n- two'),
         (
             "Run `ls` now.",
             1,
             None,
             "Not ` here",
-            'Run `ls` now.[>> Not \\` here]{author="Me"}',
+            'Run `ls` now.\n[>> Not \\` here]{author="Me"}',
         ),
         # Markup in the text is escaped, so it can't break the document
         (
@@ -1596,7 +1596,7 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             1,
             None,
             'Is $x$ {a} **b** "c" <i> @fig-a ~d~ ^e^ | f_g?',
-            'Text.[>> Is \\$x\\$ \\{a\\} \\*\\*b\\*\\* \\"c\\" \\<i\\> '
+            'Text.\n[>> Is \\$x\\$ \\{a\\} \\*\\*b\\*\\* \\"c\\" \\<i\\> '
             '\\@fig-a \\~d\\~ \\^e\\^ \\| f\\_g?]{author="Me"}',
         ),
         # A figure stays one, with the thread in a paragraph of its own
@@ -1635,7 +1635,7 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         with pytest.raises(ValueError, match="Front matter"):
             add_comment(fm_doc, line, QuartoComment([CommentEntry("Me", "x")]))
     out, _ = add_comment(fm_doc, 4, QuartoComment([CommentEntry("Me", "x")]))
-    assert out == '---\ntitle: T\n---\nText.[>> x]{author="Me"}\n'
+    assert out == '---\ntitle: T\n---\nText.\n[>> x]{author="Me"}\n'
     # Calkit's filter is listed as the hub's editor lists it, unless it's
     # listed already, or the filters are written where it can't go
     for text, expected, problem in [

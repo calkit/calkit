@@ -64,7 +64,7 @@ describe("Quarto engine", () => {
     expect(() => quartoEngine.comments.resolve(text, key, true)).toThrow()
     const code = "Use `alpha` here."
     expect(quartoEngine.comments.add(code, 5, 10, entry("c"))).toMatch(
-      /^Use `alpha` here\.\[>> c\]\{/,
+      /^Use `alpha` here\.\n\[>> c\]\{/,
     )
   })
 
@@ -155,7 +155,7 @@ describe("Quarto engine", () => {
     const text = "This is *very important* work.\n"
     const from = text.indexOf("is *")
     const added = quartoEngine.comments.add(text, from, from + 8, entry("Hm."))
-    expect(added).toMatch(/^This is \*very important\* work\.\[>> Hm\.\]/)
+    expect(added).toMatch(/^This is \*very important\* work\.\n\[>> Hm\.\]/)
   })
 
   it("writes values Calkit can read back", () => {

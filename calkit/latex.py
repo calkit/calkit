@@ -4513,7 +4513,8 @@ def get_document_comments_heading(path: str) -> str:
 def add_document_comment(path: str, lines: list[str], tc: TexComment) -> None:
     """Put a thread on the whole document, below the others in its block,
     wherever that's been moved, or in a new block at the top, below any
-    front matter, editing the lines in place."""
+    front matter or, in LaTeX, at the start of the body, editing the lines
+    in place."""
     tc.markdown, tc.typst = is_markdown(path), is_typst(path)
     heading = get_document_comments_heading(path)
     at = next(
@@ -4539,6 +4540,15 @@ def add_document_comment(path: str, lines: list[str], tc: TexComment) -> None:
         )
         if end is not None:
             pos = end + 1
+    elif not tc.markdown and not tc.typst:
+        pos = next(
+            (
+                i + 1
+                for i, line in enumerate(lines)
+                if line.strip().startswith("\\begin{document}")
+            ),
+            0,
+        )
     lines[pos:pos] = [heading] + rendered + [""]
     tc.lineno, tc.nlines = pos + 2, len(rendered)
 

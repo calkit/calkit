@@ -142,7 +142,7 @@ def _request(
                 f"{service} may have carried it out despite the error. "
                 "Check for a leftover draft record before trying again."
             )
-        raise HTTPError(msg)
+        raise HTTPError(msg, response=resp)
     resp.raise_for_status()
     if as_json:
         return resp.json()

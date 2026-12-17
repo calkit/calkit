@@ -34,8 +34,10 @@ import {
   useColorModeValue,
   useDisclosure,
 } from "@chakra-ui/react"
+import { Transaction } from "@codemirror/state"
 import { hoverTooltip, keymap } from "@codemirror/view"
 import { useQuery } from "@tanstack/react-query"
+import { useBlocker } from "@tanstack/react-router"
 import type { AxiosError } from "axios"
 import { EditorView } from "codemirror"
 import { load as yamlLoad } from "js-yaml"
@@ -113,10 +115,21 @@ const PREVIEW_SELECTION =
   "document.addEventListener('selectionchange',()=>{const s=getSelection();const t=String(s).trim();if(!t||!s.rangeCount)return;const r=document.createRange();r.setStart(document.body,0);r.setEnd(s.getRangeAt(0).startContainer,s.getRangeAt(0).startOffset);const before=r.toString();let n=0,i=-1;while((i=before.indexOf(t,i+1))>=0)n++;parent.postMessage({ckPreviewSelection:{text:t,n}},'*')});addEventListener('message',e=>{if(typeof e.data?.ckPreviewFind==='string'){getSelection().removeAllRanges();window.find(e.data.ckPreviewFind)}})"
 
 function decoratePreview(html: string, y: number): string {
-  const extra = `<style>${MARKS_CSS}</style><script>addEventListener('load',()=>scrollTo(0,${Math.round(y)}));addEventListener('scroll',()=>parent.postMessage({ckPreviewScroll:scrollY},'*'),{passive:true});${PREVIEW_LINKS};${PREVIEW_SELECTION}</script>`
+  // The style in the head, which a page updating in place keeps, e.g.,
+  // Typst's, and the script at the end of the body
+  const style = `<style>${MARKS_CSS}</style>`
+  const head = /<head\b[^>]*>/i.exec(html)
+  const styled = head
+    ? html.slice(0, head.index + head[0].length) +
+      style +
+      html.slice(head.index + head[0].length)
+    : style + html
+  const extra = `<script>addEventListener('load',()=>scrollTo(0,${Math.round(y)}));addEventListener('scroll',()=>parent.postMessage({ckPreviewScroll:scrollY},'*'),{passive:true});${PREVIEW_LINKS};${PREVIEW_SELECTION}</script>`
   // The last one, since an inlined script can hold the text too
-  const end = html.lastIndexOf("</body>")
-  return end < 0 ? html + extra : html.slice(0, end) + extra + html.slice(end)
+  const end = styled.lastIndexOf("</body>")
+  return end < 0
+    ? styled + extra
+    : styled.slice(0, end) + extra + styled.slice(end)
 }
 
 // A path in the project, from one relative to the document's folder, or to
@@ -124,7 +137,12 @@ function decoratePreview(html: string, y: number): string {
 function resolvePath(dir: string, href: string): string {
   const parts: string[] = []
   const joined = href.startsWith("/") ? href.slice(1) : dir + href
-  for (const part of decodeURI(joined).split("/")) {
+  // A % that isn't an escape, e.g., in a file's name, is itself
+  let decoded = joined
+  try {
+    decoded = decodeURI(joined)
+  } catch {}
+  for (const part of decoded.split("/")) {
     if (part === "..") parts.pop()
     else if (part && part !== ".") parts.push(part)
   }
@@ -168,6 +186,10 @@ async function drawDiagrams(html: string): Promise<string> {
 }
 
 type InsertKind = "figure" | "table" | "value"
+
+const IS_MAC =
+  typeof navigator !== "undefined" &&
+  /Mac|iPhone|iPad|iPod/.test(navigator.platform)
 
 // What a project declares or Calkit finds, to insert into a document
 interface ProjectObjects {
@@ -278,7 +300,11 @@ function InsertComponentModal({
       const write =
         kind === "figure" ? engine.syntax.figure : engine.syntax.table
       onInsert(
-        write(path, label || getLabel(kind.slice(0, 3), path), caption),
+        write(
+          path,
+          label || getLabel(kind === "figure" ? "fig" : "tbl", path),
+          caption,
+        ),
         true,
       )
     }
@@ -443,13 +469,20 @@ const DocumentEditor = ({
   projectName,
   docPath,
   deps,
-  commentsOpen = false,
-  onCommentsOpenChange,
+  commentsOpen: commentsOpenProp,
+  onCommentsOpenChange: onCommentsOpenChangeProp,
   publication,
 }: DocumentEditorProps) => {
   const showToast = useCustomToast()
+  // Kept here when the page doesn't keep it, e.g., in its address
+  const [ownCommentsOpen, setOwnCommentsOpen] = useState(false)
+  const commentsOpen = onCommentsOpenChangeProp
+    ? Boolean(commentsOpenProp)
+    : ownCommentsOpen
+  const onCommentsOpenChange = onCommentsOpenChangeProp ?? setOwnCommentsOpen
   const { user } = useAuth()
   const viewRef = useRef<EditorView | null>(null)
+  const contentRef = useRef<HTMLElement | null>(null)
   const frameRef = useRef<HTMLIFrameElement | null>(null)
   const previewRef = useRef<DocumentPreview | null>(null)
   const componentsRef = useRef<{
@@ -463,6 +496,11 @@ const DocumentEditor = ({
   // What the hub last said the draft reads, as a key to tell a change by,
   // or null before it's said
   const componentsKeyRef = useRef<string | null>(null)
+  // The latest request for what the draft reads, so an older answer arriving
+  // later doesn't replace a newer one
+  const componentsSeqRef = useRef(0)
+  // Set when closing on purpose, so leaving isn't asked about again
+  const leavingRef = useRef(false)
   const renderingRef = useRef(false)
   const pendingRenderRef = useRef(false)
   const initializedRef = useRef(false)
@@ -471,6 +509,8 @@ const DocumentEditor = ({
   const discardDialog = useDisclosure()
   const [ready, setReady] = useState(false)
   const [activePath, setActivePath] = useState(docPath)
+  const activePathRef = useRef(activePath)
+  activePathRef.current = activePath
   const [html, setHtml] = useState<string | null>(null)
   // The page the frame has, which an engine updating in place sends the
   // next one to
@@ -508,7 +548,12 @@ const DocumentEditor = ({
       fresh,
       kinds: engine.kinds,
     })
-  const { data: projectFiles } = useQuery({
+  const {
+    data: projectFiles,
+    error: loadError,
+    refetch: retryLoad,
+    isFetching: loadingFiles,
+  } = useQuery({
     queryKey: [
       "projects",
       ownerName,
@@ -518,13 +563,19 @@ const DocumentEditor = ({
       docPath,
     ],
     // Fresh, at least as new as the commit read first, which is what saving
-    // checks against
+    // checks against. Without the document itself, nothing opens to edit,
+    // since saving would replace it with what's shown.
     queryFn: async () => {
       const commitSha = await git.fetchRemoteHead()
-      return { commitSha, files: await loadFiles(true) }
+      const files = await loadFiles(true)
+      if (!files.some((f) => f.path === docPath && f.kind === "text")) {
+        throw new Error(`${docPath} not loaded`)
+      }
+      return { commitSha, files }
     },
     enabled: isOpen,
     staleTime: 0,
+    retry: 1,
   })
   // Files and the preview's engine, once
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once, when the files arrive
@@ -537,6 +588,7 @@ const DocumentEditor = ({
   }, [projectFiles, docPath])
   useEffect(() => {
     if (!isOpen) return
+    leavingRef.current = false
     mixpanel.track(`Opened ${engine.name} editor`, {
       project: `${ownerName}/${projectName}`,
       doc_path: docPath,
@@ -556,7 +608,7 @@ const DocumentEditor = ({
         scrollRef.current = event.data.ckPreviewScroll
       } else if (event.data?.ckPreviewOpen) {
         const { path, stage } = event.data.ckPreviewOpen
-        setTarget({
+        openTargetRef.current({
           path: typeof path === "string" ? path : undefined,
           stage: typeof stage === "string" ? stage : undefined,
         })
@@ -564,7 +616,7 @@ const DocumentEditor = ({
         // Relative to the document, without its fragment or query
         const href = event.data.ckPreviewLink.split(/[?#]/)[0]
         const dir = docPath.slice(0, docPath.lastIndexOf("/") + 1)
-        if (href) setTarget({ path: resolvePath(dir, href) })
+        if (href) openTargetRef.current({ path: resolvePath(dir, href) })
       }
     }
     window.addEventListener("message", onMessage)
@@ -633,6 +685,7 @@ const DocumentEditor = ({
   renderRef.current = render
   // What the draft reads, from the hub, saying whether that changed
   const loadComponents = async (): Promise<boolean> => {
+    const seq = ++componentsSeqRef.current
     const sources: Record<string, string> = {}
     for (const path of git.dirtyRef.current) {
       sources[path] = git.buffersRef.current.get(path) ?? ""
@@ -645,10 +698,12 @@ const DocumentEditor = ({
         sources,
         fetchedRef.current,
       )
+      if (seq !== componentsSeqRef.current) return false
       componentsRef.current = found
       setProblems(found.problems)
       setFlagged(found.flagged)
     } catch (e) {
+      if (seq !== componentsSeqRef.current) return false
       componentsRef.current = { files: [], written: [] }
       setFlagged([])
       setProblems([`Components not loaded: ${String(e)}`])
@@ -679,6 +734,19 @@ const DocumentEditor = ({
   }
   const getNamedPathRef = useRef(getNamedPath)
   getNamedPathRef.current = getNamedPath
+  // What a click names: a file open here is shown in the editor, since one
+  // edited elsewhere would be saved separately, and anything else opens
+  // where it came from
+  const openTarget = (t: ComponentTarget) => {
+    if (t.path && !t.stage && git.textPaths.includes(t.path)) {
+      setTarget(null)
+      setActivePath(t.path)
+    } else {
+      setTarget(t)
+    }
+  }
+  const openTargetRef = useRef(openTarget)
+  openTargetRef.current = openTarget
   const sourceLinks = useMemo(() => {
     const find = (view: EditorView, pos: number) => {
       const line = view.state.doc.lineAt(pos)
@@ -703,7 +771,7 @@ const DocumentEditor = ({
             const dom = document.createElement("button")
             dom.textContent = "Where it came from"
             dom.style.cssText = "padding:2px 8px;font-size:12px;cursor:pointer"
-            dom.onclick = () => setTarget({ path: found.path })
+            dom.onclick = () => openTargetRef.current({ path: found.path })
             return { dom }
           },
         }
@@ -714,22 +782,24 @@ const DocumentEditor = ({
           const pos = view.posAtCoords({ x: event.clientX, y: event.clientY })
           const found = pos === null ? null : find(view, pos)
           if (!found) return false
-          setTarget({ path: found.path })
+          openTargetRef.current({ path: found.path })
           return true
         },
       }),
-      // Inserting Calkit's components, without knowing their syntax
+      // Inserting Calkit's components, without knowing their syntax, into
+      // prose, as the menu does
       keymap.of(
         (Object.keys(INSERT_KEYS) as InsertKind[]).map((kind) => ({
           key: `Mod-Alt-${INSERT_KEYS[kind].toLowerCase()}`,
           run: () => {
+            if (!engine.isProse(activePathRef.current)) return false
             setInserting(kind)
             return true
           },
         })),
       ),
     ]
-  }, [])
+  }, [engine])
   // The project's figures, tables, and results, by title, to insert and
   // to name what the document shows
   const { data: objects } = useQuery({
@@ -817,15 +887,42 @@ const DocumentEditor = ({
     const before = line.text.trim() ? "\n\n" : prevLine?.text.trim() ? "\n" : ""
     const nextLine = line.number < doc.lines ? doc.line(line.number + 1) : null
     const after = !nextLine ? "\n" : nextLine.text.trim() ? "\n\n" : ""
-    const others = new Map(
-      git.textPaths
-        .filter((p) => p !== activePath)
-        .map((p) => [p, git.buffersRef.current.get(p) ?? ""]),
+    // What the project needs for it first, e.g., Quarto's filter in the
+    // document's front matter, which may be another file
+    const texts = new Map(
+      git.textPaths.map((p) => [p, git.buffersRef.current.get(p) ?? ""]),
     )
-    const setup = engine.syntax.getSetupChange?.(doc.toString(), others)
-    const changes = [{ from: line.to, insert: `${before}${text}${after}` }]
-    if (setup) changes.unshift(setup)
-    const shift = setup && setup.from <= line.to ? setup.insert.length : 0
+    texts.set(activePath, doc.toString())
+    const found = engine.syntax.getSetupChange?.(activePath, previewPath, texts)
+    if (found && "problem" in found) {
+      showToast("Setup needed", found.problem, "error")
+    }
+    const setup = found && !("problem" in found) ? found : null
+    if (setup && setup.path !== activePath) {
+      const other = texts.get(setup.path) ?? ""
+      git.edit(
+        setup.path,
+        other.slice(0, setup.from) +
+          setup.insert +
+          other.slice(setup.to ?? setup.from),
+      )
+      setDocVersion((v) => v + 1)
+    }
+    const here = setup?.path === activePath ? setup : null
+    const changes: { from: number; to?: number; insert: string }[] = [
+      { from: line.to, insert: `${before}${text}${after}` },
+    ]
+    if (here) {
+      changes.unshift({
+        from: here.from,
+        to: here.to ?? here.from,
+        insert: here.insert,
+      })
+    }
+    const shift =
+      here && here.from <= line.to
+        ? here.insert.length - ((here.to ?? here.from) - here.from)
+        : 0
     view.dispatch({
       changes,
       selection: { anchor: line.to + shift + before.length + text.length },
@@ -866,7 +963,7 @@ const DocumentEditor = ({
   // A comment is an edit to the source like any other: it can be undone,
   // and it's committed when the source is saved. Only what changed is
   // replaced, so the undo history stays tidy.
-  const applyText = (b: string) => {
+  const applyText = (b: string, external = false) => {
     const view = viewRef.current
     if (!view) return
     const a = view.state.doc.toString()
@@ -888,28 +985,51 @@ const DocumentEditor = ({
         to: a.length - end,
         insert: b.slice(start, b.length - end),
       },
+      // Others' changes, or tidying, aren't for undoing here
+      annotations: external ? Transaction.addToHistory.of(false) : undefined,
     })
   }
+  // Text changed under the editor, e.g., merged from others, shown in
+  // place, keeping the cursor, scroll, and undo history
+  // biome-ignore lint/correctness/useExhaustiveDependencies: mergeNonce says the buffers changed
+  useEffect(() => {
+    const view = viewRef.current
+    const text = git.buffersRef.current.get(activePathRef.current)
+    if (view && text !== undefined && view.state.doc.toString() !== text) {
+      applyText(text, true)
+    }
+  }, [git.mergeNonce])
   const newEntry = (text: string) => ({
     author: user?.full_name || user?.github_username || user?.email || "",
     email: user?.email ?? null,
     date: commentDate(),
     text,
   })
-  // Applies a change to the text being edited
+  // Applies a change to the text being edited, saying why one can't be
+  // made, e.g., the thread it's on is gone
   const editText = (change: (text: string) => string) => {
     const view = viewRef.current
-    if (view) applyText(change(view.state.doc.toString()))
+    if (!view) return
+    try {
+      applyText(change(view.state.doc.toString()))
+    } catch (e) {
+      showToast(
+        "Comment not changed",
+        e instanceof Error ? e.message : String(e),
+        "error",
+      )
+      throw e
+    }
   }
   // Throws, keeping the draft, when it can't go where the cursor is
   const postComment = (body: string) => {
     const view = viewRef.current
     if (!view) return
     const sel = view.state.selection.main
+    const text = view.state.doc.toString()
+    let next: string
     try {
-      editText((text) =>
-        engine.comments.add(text, sel.from, sel.to, newEntry(body)),
-      )
+      next = engine.comments.add(text, sel.from, sel.to, newEntry(body))
     } catch (e) {
       showToast(
         "Comment not added",
@@ -918,6 +1038,7 @@ const DocumentEditor = ({
       )
       throw e
     }
+    applyText(next)
   }
   // Show where a thread is in the source
   const goToThread = (id: string) => {
@@ -935,7 +1056,7 @@ const DocumentEditor = ({
     savedHere ||
     git.dirty.size > 0
   const requestSave = () => {
-    if (git.saving) return
+    if (git.saving || !ready) return
     const unresolved = git.unresolved()
     if (unresolved.length > 0) {
       showToast(
@@ -953,47 +1074,81 @@ const DocumentEditor = ({
     if (clean) scheduleRender()
     return clean
   }
-  // Others' pushes are merged in first, so saving never replaces them
+  // Others' pushes are merged in first, so saving never replaces them, and
+  // again if more land while saving
   const save = async () => {
+    if (git.pulling) {
+      showToast("Not saved yet", "Pulling updates; save after", "error")
+      return
+    }
     try {
-      if ((await git.behind()) && !(await pull())) {
-        commitModal.onClose()
-        return
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if ((await git.behind()) && !(await pull())) {
+          commitModal.onClose()
+          return
+        }
+        const result = await git.save(commitMessage)
+        if (result === "busy") return
+        if (result === "saved") {
+          setSavedHere(true)
+          setCommitMessage(defaultMessage)
+          commitModal.onClose()
+          showToast("Saved", "Changes committed", "success")
+          return
+        }
       }
-      if (!(await git.save(commitMessage))) return
-      setSavedHere(true)
-      setCommitMessage(defaultMessage)
-      commitModal.onClose()
-      showToast("Saved", "Changes committed", "success")
+      showToast("Not saved", "Others keep pushing; save again", "error")
     } catch (e) {
-      handleError(e as AxiosError, showToast)
+      if ((e as AxiosError).isAxiosError)
+        handleError(e as AxiosError, showToast)
+      else showToast("Not saved", String((e as Error).message ?? e), "error")
     }
   }
+  // Cmd/Ctrl+S here, not in an editor opened over this one, which saves
+  // its own file
   // biome-ignore lint/correctness/useExhaustiveDependencies: requestSave reads refs
   useEffect(() => {
     if (!isOpen) return
     const handler = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
-        e.preventDefault()
-        requestSave()
+      if (!((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s")) return
+      const target = e.target as Node | null
+      if (target !== document.body && !contentRef.current?.contains(target)) {
+        return
       }
+      e.preventDefault()
+      requestSave()
     }
     document.addEventListener("keydown", handler, true)
     return () => document.removeEventListener("keydown", handler, true)
   }, [isOpen])
-  // Leaving the page, or reloading it, asks first too
-  useEffect(() => {
-    if (!isOpen || git.dirty.size === 0) return
-    const handler = (e: BeforeUnloadEvent) => e.preventDefault()
-    window.addEventListener("beforeunload", handler)
-    return () => window.removeEventListener("beforeunload", handler)
-  }, [isOpen, git.dirty.size])
+  // Leaving by the browser's back button, or reloading the page, asks
+  // first too, unless the editor stays open, e.g., comments toggled
+  const blocker = useBlocker({
+    shouldBlockFn: ({ current, next }) =>
+      !leavingRef.current &&
+      git.dirtyRef.current.size > 0 &&
+      (next.pathname !== current.pathname ||
+        !(next.search as { editor_open?: boolean }).editor_open),
+    enableBeforeUnload: () =>
+      !leavingRef.current && git.dirtyRef.current.size > 0,
+    disabled: !isOpen,
+    withResolver: true,
+  })
+  const close = () => {
+    leavingRef.current = true
+    onClose()
+  }
   const handleClose = () => {
+    // What's being committed can't be stopped
+    if (git.saving) {
+      showToast("Saving", "Close after it's saved", "error")
+      return
+    }
     if (git.dirty.size > 0) {
       discardDialog.onOpen()
       return
     }
-    onClose()
+    close()
   }
   const readOnly = [
     ...git.readOnlyRef.current,
@@ -1015,9 +1170,19 @@ const DocumentEditor = ({
         // Chakra's lock lets only this modal's content scroll, which
         // freezes modals opened over it; covering the page, it needs none
         blockScrollOnMount={false}
+        // Esc closes it only when the source didn't use it, e.g., to close
+        // its search
+        closeOnEsc={false}
       >
         <ModalOverlay />
-        <ModalContent>
+        <ModalContent
+          ref={contentRef}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && !e.nativeEvent.defaultPrevented) {
+              handleClose()
+            }
+          }}
+        >
           <Flex align="center" gap={3} px={4} py={2} borderBottomWidth="1px">
             <Text fontWeight="bold">{activePath}</Text>
             {git.dirty.size > 0 && (
@@ -1056,12 +1221,12 @@ const DocumentEditor = ({
               size="sm"
               onClick={requestSave}
               isLoading={git.saving}
-              isDisabled={git.dirty.size === 0}
+              isDisabled={git.dirty.size === 0 || git.pulling}
             >
               Save
             </Button>
             <Text fontSize="xs" color="ui.dim" whiteSpace="nowrap">
-              <Kbd>⌘</Kbd>+<Kbd>S</Kbd> to save
+              <Kbd>{IS_MAC ? "⌘" : "Ctrl"}</Kbd>+<Kbd>S</Kbd> to save
             </Text>
             <Button
               size="sm"
@@ -1088,8 +1253,27 @@ const DocumentEditor = ({
           </Flex>
           <ModalBody p={0} overflow="hidden">
             {!ready ? (
-              <Flex height="calc(100vh - 49px)" align="center" justify="center">
-                <Spinner />
+              <Flex
+                height="calc(100vh - 49px)"
+                align="center"
+                justify="center"
+                direction="column"
+                gap={3}
+              >
+                {loadError && !loadingFiles ? (
+                  <>
+                    <Text color="red.500" fontSize="sm">
+                      {loadError instanceof Error
+                        ? loadError.message
+                        : String(loadError)}
+                    </Text>
+                    <Button size="sm" onClick={() => void retryLoad()}>
+                      Retry
+                    </Button>
+                  </>
+                ) : (
+                  <Spinner />
+                )}
               </Flex>
             ) : (
               <Flex height="calc(100vh - 49px)">
@@ -1131,7 +1315,7 @@ const DocumentEditor = ({
                         fontWeight="normal"
                         color="ui.dim"
                         title="Read only here; select to see where it came from"
-                        onClick={() => setTarget({ path: p })}
+                        onClick={() => openTarget({ path: p })}
                       >
                         <Text isTruncated>{p}</Text>
                       </Button>
@@ -1157,7 +1341,11 @@ const DocumentEditor = ({
                             <MenuItem
                               key={kind}
                               icon={<Box as={KIND_ICONS[kind]} />}
-                              command={`⌘⌥${INSERT_KEYS[kind]}`}
+                              command={
+                                IS_MAC
+                                  ? `⌘⌥${INSERT_KEYS[kind]}`
+                                  : `Ctrl+Alt+${INSERT_KEYS[kind]}`
+                              }
                               onClick={() => setInserting(kind)}
                             >
                               {kind[0].toUpperCase() + kind.slice(1)}
@@ -1199,7 +1387,7 @@ const DocumentEditor = ({
                               justifyContent="flex-start"
                               fontWeight="normal"
                               leftIcon={<Box as={KIND_ICONS[c.kind]} />}
-                              onClick={() => setTarget({ path })}
+                              onClick={() => openTarget({ path })}
                             >
                               <Text isTruncated flex="1" textAlign="left">
                                 {getTitle(c)}
@@ -1223,7 +1411,7 @@ const DocumentEditor = ({
                 </Box>
                 <Box flex="1" borderRightWidth="1px" minW={0}>
                   <CodeEditorPane
-                    key={`${activePath}:${git.mergeNonce}`}
+                    key={activePath}
                     initialDoc={git.buffersRef.current.get(activePath) ?? ""}
                     path={activePath}
                     viewRef={viewRef}
@@ -1370,11 +1558,13 @@ const DocumentEditor = ({
                           engine.comments.reply(text, parentId, newEntry(body)),
                         )
                       }
-                      onResolve={(id, resolved) =>
-                        editText((text) =>
-                          engine.comments.resolve(text, id, resolved),
-                        )
-                      }
+                      onResolve={(id, resolved) => {
+                        try {
+                          editText((text) =>
+                            engine.comments.resolve(text, id, resolved),
+                          )
+                        } catch {}
+                      }}
                     />
                   </Box>
                 )}
@@ -1411,19 +1601,36 @@ const DocumentEditor = ({
             />
           </ModalBody>
           <ModalFooter gap={3}>
-            <Button variant="primary" type="submit" isLoading={git.saving}>
+            <Button
+              variant="primary"
+              type="submit"
+              isLoading={git.saving}
+              isDisabled={git.pulling}
+            >
               Save
             </Button>
-            <Button onClick={commitModal.onClose}>Cancel</Button>
+            <Button onClick={commitModal.onClose} isDisabled={git.saving}>
+              Cancel
+            </Button>
           </ModalFooter>
         </ModalContent>
       </Modal>
       <DiscardChangesDialog
-        isOpen={discardDialog.isOpen}
-        onKeepEditing={discardDialog.onClose}
+        isOpen={discardDialog.isOpen || blocker.status === "blocked"}
+        onKeepEditing={() => {
+          discardDialog.onClose()
+          blocker.reset?.()
+        }}
         onDiscard={() => {
           discardDialog.onClose()
-          onClose()
+          if (git.saving) {
+            showToast("Saving", "Close after it's saved", "error")
+            blocker.reset?.()
+            return
+          }
+          leavingRef.current = true
+          if (blocker.status === "blocked") blocker.proceed()
+          else close()
         }}
       />
       {inserting && (
@@ -1444,6 +1651,11 @@ const DocumentEditor = ({
           ownerName={ownerName}
           projectName={projectName}
           target={target}
+          editorPaths={git.textPaths}
+          onOpenInEditor={(path) => {
+            setTarget(null)
+            setActivePath(path)
+          }}
           bytes={(() => {
             const file = target.path
               ? componentsRef.current.files.find((f) => f.path === target.path)
@@ -1483,6 +1695,8 @@ interface DocumentViewProps {
   find?: { text: string } | null
   // Changed to render it again, e.g., after its source changed
   reloadKey?: number
+  // A branch, tag, or commit to show it at, rather than the project's head
+  gitRef?: string
 }
 
 // A document as the editor's draft shows it, without the editor, e.g., on
@@ -1496,6 +1710,7 @@ export const DocumentView = ({
   onSelection,
   find,
   reloadKey = 0,
+  gitRef,
 }: DocumentViewProps) => {
   const onSelectionRef = useRef(onSelection)
   onSelectionRef.current = onSelection
@@ -1525,9 +1740,17 @@ export const DocumentView = ({
     Promise.all([
       loadLatexProject(ownerName, projectName, docPath, null, {
         kinds: engine.kinds,
+        ref: gitRef,
       }),
       engine
-        .loadComponents(ownerName, projectName, previewPath, {}, new Map())
+        .loadComponents(
+          ownerName,
+          projectName,
+          previewPath,
+          {},
+          new Map(),
+          gitRef,
+        )
         .catch(() => ({ files: [], written: [] })),
       preview.ready,
     ])
@@ -1573,7 +1796,7 @@ export const DocumentView = ({
       window.removeEventListener("message", onMessage)
       preview.terminate()
     }
-  }, [engine, ownerName, projectName, docPath, version, reloadKey])
+  }, [engine, ownerName, projectName, docPath, version, reloadKey, gitRef])
   useEffect(() => {
     if (find) {
       frameRef.current?.contentWindow?.postMessage(

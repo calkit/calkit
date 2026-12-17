@@ -6249,6 +6249,61 @@ export const MystComponentsRequestSchema = {
   title: "MystComponentsRequest",
 } as const
 
+export const NamedEntitySchema = {
+  properties: {
+    kind: {
+      type: "string",
+      title: "Kind",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    key: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Key",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+  },
+  type: "object",
+  required: ["kind", "name", "path"],
+  title: "NamedEntity",
+  description:
+    "Something calkit.yaml names, which documents refer to by the name\ninstead of its path, as ``calkit.entities.get_entities`` finds them.",
+} as const
+
 export const NativeCollaboratorPostSchema = {
   properties: {
     email: {

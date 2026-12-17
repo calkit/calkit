@@ -404,7 +404,7 @@ def new_project(
             calkit_fpath = os.path.join(abs_path, "calkit.yaml")
             if not os.path.isfile(calkit_fpath):
                 typer.echo("Creating calkit.yaml file")
-                with open(calkit_fpath, "w") as f:
+                with open(calkit_fpath, "w", encoding="utf-8") as f:
                     ryaml.dump(
                         dict(
                             owner=resp["owner_account_name"],
@@ -434,7 +434,7 @@ def new_project(
                     )
                     | ck_info
                 )
-                with open(calkit_fpath, "w") as f:
+                with open(calkit_fpath, "w", encoding="utf-8") as f:
                     ryaml.dump(ck_info, f)
                 repo.git.add("calkit.yaml")
                 if not no_commit and repo.git.diff("--staged"):
@@ -573,7 +573,9 @@ def new_project(
         # hub is its own step, e.g., 'calkit update hub'.
         _ = ck_info.pop("hub", None)
         # Write Calkit info
-        with open(os.path.join(abs_path, "calkit.yaml"), "w") as f:
+        with open(
+            os.path.join(abs_path, "calkit.yaml"), "w", encoding="utf-8"
+        ) as f:
             ryaml.dump(ck_info, f)
         calkit.schema.ensure_modeline(os.path.join(abs_path, "calkit.yaml"))
         # Update the README rather than replacing it: a template's README
@@ -652,7 +654,9 @@ def new_project(
     # Create calkit.yaml file
     ck_info = calkit.load_calkit_info(wdir=abs_path)
     ck_info = dict(name=name, title=title, description=description) | ck_info
-    with open(os.path.join(abs_path, "calkit.yaml"), "w") as f:
+    with open(
+        os.path.join(abs_path, "calkit.yaml"), "w", encoding="utf-8"
+    ) as f:
         ryaml.dump(ck_info, f)
     calkit.schema.ensure_modeline(os.path.join(abs_path, "calkit.yaml"))
     repo.git.add("calkit.yaml")
@@ -670,7 +674,7 @@ def new_project(
             project_title=title,  # type: ignore
             project_description=description,
         )
-        with open(readme_fpath, "w") as f:
+        with open(readme_fpath, "w", encoding="utf-8") as f:
             f.write(readme_txt)
         repo.git.add("README.md")
     if git_repo_url and not repo.remotes:
@@ -859,7 +863,7 @@ def new_figure(
             raise_error(f"Failed to add figure {obj}")
     figures.append(obj)
     ck_info["figures"] = figures
-    with open("calkit.yaml", "w") as f:
+    with open("calkit.yaml", "w", encoding="utf-8") as f:
         ryaml.dump(ck_info, f)
     if not no_commit:
         repo = calkit.git.get_repo()
@@ -916,7 +920,7 @@ def _new_simple_artifact(
         obj["stage"] = stage_name
     objects.append(obj)
     ck_info[kind] = objects
-    with open("calkit.yaml", "w") as f:
+    with open("calkit.yaml", "w", encoding="utf-8") as f:
         ryaml.dump(ck_info, f)
     if not no_commit:
         repo = calkit.git.get_repo()
@@ -1069,8 +1073,26 @@ def new_document(
             "--template",
             help=(
                 "Template to start from, of the document's format, e.g., "
-                "'latex/jfm' or 'typst/ieee'."
+                "'latex/jfm' or 'typst/ieee'. Slides and posters start from "
+                "their format's starter, if it has one."
             ),
+        ),
+    ] = None,
+    stage_name: Annotated[
+        str | None,
+        typer.Option(
+            "--stage",
+            help="Name of a pipeline stage to add that builds it, e.g., "
+            "'paper'.",
+        ),
+    ] = None,
+    environment: Annotated[
+        str | None,
+        typer.Option(
+            "--environment",
+            "-e",
+            help="Environment for its stage, which should provide its "
+            "format's tool; this machine's (`_system`) by default.",
         ),
     ] = None,
     no_commit: Annotated[
@@ -1086,7 +1108,7 @@ def new_document(
         ),
     ] = False,
 ) -> None:
-    """Create a new document."""
+    """Create a new document, and with --stage, a stage that builds it."""
     import json
     import posixpath
     import tempfile
@@ -1140,13 +1162,59 @@ def new_document(
         raise_error(
             f"Unknown document kind '{kind}'; use one of: {', '.join(kinds)}"
         )
+    if posix_path.name == calkit.typst.LIBRARY_FNAME:
+        raise_error(
+            f"{calkit.typst.LIBRARY_FNAME} is Calkit's Typst library; "
+            "name the document something else"
+        )
+    # Slides and posters start from their format's starter, if it has one
+    if template is None and kind is not None:
+        template = {
+            (".tex", "slides"): "latex/beamer",
+            (".tex", "poster"): "latex/beamerposter",
+            (".typ", "slides"): "typst/slides",
+            (".typ", "poster"): "typst/poster",
+        }.get((ext, kind))
     template_obj = None
     if template is not None:
         template_obj = calkit.templates.find_template(template)
         formats = {".tex": "latex", ".typ": "typst"}
         if template_obj is None or template_obj.kind != formats.get(ext):
             raise_error(f"No {ext} template '{template}'")
+        suited = template_obj.get_document_kinds()
+        if kind is not None and kind not in suited:
+            raise_error(
+                f"Template '{template}' is for {', '.join(suited)}, not {kind}"
+            )
+    stage_kind = None
+    stage_env = environment or "_system"
+    if stage_name is not None:
+        stage_kind = {".tex": "latex", ".typ": "typst", ".qmd": "quarto"}.get(
+            ext, "myst" if myst else None
+        )
+        if stage_kind is None:
+            raise_error(
+                "Plain Markdown has no stage to build it; use --myst for MyST"
+            )
+        if stage_kind == "myst":
+            import calkit.myst
+
+            if calkit.myst.get_target_paths(path)[0] is None:
+                raise_error(
+                    "A MyST stage needs a myst.yml in the document's folder "
+                    "or one above it, e.g., from 'myst init'"
+                )
     ck_info = calkit.load_calkit_info()
+    if stage_name is not None:
+        import calkit.environments
+
+        stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+        if stage_name in stages:
+            raise_error(f"Stage '{stage_name}' already exists")
+        envs = ck_info.get("environments") or {}
+        for env_name in stage_env.split(calkit.environments.COMPOSITE_ENV_SEP):
+            if env_name != "_system" and env_name not in envs:
+                raise_error(f"Environment '{env_name}' does not exist")
     for section in ["documents", "publications", "presentations"]:
         for obj in ck_info.get(section) or []:
             if isinstance(obj, dict) and obj.get("path") == path:
@@ -1197,37 +1265,69 @@ def new_document(
             f'#align(center, text(17pt, weight: "bold", {typst_title}))\n\n'
             "Start writing here.\n"
         )
-    elif ext == ".qmd" or myst:
+    elif ext == ".qmd" and kind == "slides":
         # A JSON string is a valid YAML double-quoted scalar
+        yaml_title = json.dumps(title_line, ensure_ascii=False)
+        content = (
+            f"---\ntitle: {yaml_title}\nformat: revealjs\n---\n\n"
+            "## First slide\n\n- Start writing here.\n"
+        )
+    elif ext == ".qmd" or myst:
         yaml_title = json.dumps(title_line, ensure_ascii=False)
         content = f"---\ntitle: {yaml_title}\n---\n\n"
     else:
         content = f"# {title_line}\n"
     _check_path_dir(path)
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         f.write(content)
     for dest, data in template_files.items():
         with open(dest, "wb") as f:
             f.write(data)
     added = [path, "calkit.yaml"] + list(template_files)
-    # With Calkit's library beside it, so it compiles before the pipeline
-    # has
+    # With Calkit's library where it imports it, so it compiles before the
+    # pipeline has
     if ext == ".typ":
-        calkit.typst.write_library(path)
-        added.append(
-            posixpath.join(posixpath.dirname(path), calkit.typst.LIBRARY_FNAME)
-        )
+        for lib in calkit.typst.get_library_paths(content, path):
+            if calkit.typst.write_library(lib):
+                added.append(lib)
     # Declare it in calkit.yaml, as a publication or presentation if it's
-    # one
+    # one, with the stage building it
     doc = dict(path=path, title=title)
     if kind is not None:
         doc["kind"] = kind
     if description is not None:
         doc["description"] = description
+    if stage_name is not None:
+        import calkit.models.pipeline as pipeline_models
+
+        doc["stage"] = stage_name
+        stage: pipeline_models.Stage
+        if stage_kind == "latex":
+            stage = pipeline_models.LatexStage(
+                environment=stage_env,
+                target_path=path,
+                inputs=_add_detected_latex_inputs(path, []),  # type: ignore
+            )
+        elif stage_kind == "typst":
+            stage = pipeline_models.TypstStage(
+                environment=stage_env, target_path=path
+            )
+        elif stage_kind == "quarto":
+            stage = pipeline_models.QuartoStage(
+                environment=stage_env, target_path=path
+            )
+        else:
+            stage = pipeline_models.MystStage(
+                environment=stage_env, target_path=path
+            )
+        pipeline = ck_info.setdefault("pipeline", {})
+        if not isinstance(pipeline.get("stages"), dict):
+            pipeline["stages"] = {}
+        pipeline["stages"][stage_name] = stage.to_ck_dict()
     docs = ck_info.get(declared_in) or []
     docs.append(doc)
     ck_info[declared_in] = docs
-    with open("calkit.yaml", "w") as f:
+    with open("calkit.yaml", "w", encoding="utf-8") as f:
         ryaml.dump(ck_info, f)
     if not no_commit:
         repo = calkit.git.get_repo()
@@ -1333,7 +1433,7 @@ def new_question(
         raise ValueError("Questions must end with a question mark")
     questions.append(question)
     ck_info["questions"] = questions
-    with open("calkit.yaml", "w") as f:
+    with open("calkit.yaml", "w", encoding="utf-8") as f:
         ryaml.dump(ck_info, f)
     if commit:
         repo = calkit.git.get_repo()
@@ -1427,7 +1527,7 @@ def new_subproject(
     if not exists:
         os.makedirs(path, exist_ok=True)
     if not exists or name or title or description is not None:
-        with open(sub_ck_fpath, "w") as f:
+        with open(sub_ck_fpath, "w", encoding="utf-8") as f:
             ryaml.dump(sub_info, f)
         calkit.schema.ensure_modeline(sub_ck_fpath)
     entry = {"path": path}
@@ -1435,7 +1535,7 @@ def new_subproject(
         entry["description"] = description
     subprojects.append(entry)
     ck_info["subprojects"] = subprojects
-    with open("calkit.yaml", "w") as f:
+    with open("calkit.yaml", "w", encoding="utf-8") as f:
         ryaml.dump(ck_info, f)
     if not no_commit:
         repo = calkit.git.get_repo()
@@ -1634,9 +1734,9 @@ def new_comment(
         bool, typer.Option("--json", help="Output the thread as JSON.")
     ] = False,
 ) -> None:
-    """Start a review comment thread above a paragraph of a LaTeX or
-    Markdown document, or after the text it's about in a Quarto document,
-    printing its ID.
+    """Start a review comment thread above a paragraph of a LaTeX, Typst,
+    or Markdown document, or after the text it's about in a Quarto
+    document, printing its ID.
 
     A comment on a PDF is added to the publication's review file instead,
     as a numbered item saying where it's about, e.g., Page 3, line 120
@@ -1712,6 +1812,11 @@ def new_comment(
             )
         except ValueError as e:
             raise_error(str(e))
+        # With Calkit's filter, so Quarto 1 doesn't render it as text
+        content, problem = calkit.quarto.add_filter(content, path)
+        if problem is not None:
+            warn(problem)
+        thread = calkit.quarto.find_comment(content, id=thread.id) or thread
         calkit.write_text(path, content)
         if as_json:
             typer.echo(
@@ -1788,7 +1893,7 @@ def new_notebook(
         obj["stage"] = stage_name
     notebooks.append(obj)
     ck_info["notebooks"] = notebooks
-    with open("calkit.yaml", "w") as f:
+    with open("calkit.yaml", "w", encoding="utf-8") as f:
         ryaml.dump(ck_info, f)
     if commit:
         repo = calkit.git.get_repo()
@@ -1969,7 +2074,7 @@ def new_docker_env(
             txt += LAYERS[layer] + "\n\n"
         txt += f"RUN mkdir {wdir}\n"
         txt += f"WORKDIR {wdir}\n"
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             f.write(txt)
     # Add environment to Calkit info
     ck_info = calkit.load_calkit_info()
@@ -2024,7 +2129,7 @@ def new_docker_env(
         env["ports"] = ports  # type: ignore
     calkit.set_yaml_item(envs, name, env)
     ck_info["environments"] = envs
-    with open("calkit.yaml", "w") as f:
+    with open("calkit.yaml", "w", encoding="utf-8") as f:
         ryaml.dump(ck_info, f)
     repo.git.add("calkit.yaml")
     if not no_check:
@@ -2080,7 +2185,7 @@ def new_foreach_stage(
             deps=[dep.replace("{var}", "${item}") for dep in deps],
         ),
     )
-    with open("dvc.yaml", "w") as f:
+    with open("dvc.yaml", "w", encoding="utf-8") as f:
         calkit.ryaml.dump(pipeline, f)
     repo = calkit.git.get_repo()
     repo.git.add("dvc.yaml")
@@ -2234,7 +2339,7 @@ def new_dataset(
             raise_error(f"Failed to add dataset {obj}")
     datasets.append(obj)
     ck_info["datasets"] = datasets
-    with open("calkit.yaml", "w") as f:
+    with open("calkit.yaml", "w", encoding="utf-8") as f:
         ryaml.dump(ck_info, f)
     if not no_commit:
         repo = calkit.git.get_repo()
@@ -2426,7 +2531,7 @@ def new_publication(
         if "stages" not in ck_info["pipeline"]:
             ck_info["pipeline"]["stages"] = {}
         ck_info["pipeline"]["stages"][stage_name] = stage
-    with open("calkit.yaml", "w") as f:
+    with open("calkit.yaml", "w", encoding="utf-8") as f:
         calkit.ryaml.dump(ck_info, f)
     repo.git.add("calkit.yaml")
     if not no_commit and repo.git.diff("--staged"):
@@ -2524,10 +2629,10 @@ def new_conda_env(
             repo.git.add(".gitignore")
         if pip_packages:
             conda_env["dependencies"].append(dict(pip=pip_packages))
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             ryaml.dump(conda_env, f)
     elif packages is None and os.path.isfile(path):
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             conda_env = ryaml.load(f)
         # Remove prefix
         conda_env.pop("prefix", None)
@@ -2535,7 +2640,7 @@ def new_conda_env(
             conda_env["prefix"] = prefix
         # Rename so we can track it more uniquely
         conda_env["name"] = conda_name
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             ryaml.dump(conda_env, f)
     repo.git.add(path)
     typer.echo("Adding environment to calkit.yaml")
@@ -2546,7 +2651,7 @@ def new_conda_env(
         env["description"] = description
     calkit.set_yaml_item(envs, name, env)
     ck_info["environments"] = envs
-    with open("calkit.yaml", "w") as f:
+    with open("calkit.yaml", "w", encoding="utf-8") as f:
         ryaml.dump(ck_info, f)
     repo.git.add("calkit.yaml")
     if not no_check:
@@ -2661,7 +2766,7 @@ def new_uv_env(
         env["description"] = description
     calkit.set_yaml_item(envs, name, env)
     ck_info["environments"] = envs
-    with open("calkit.yaml", "w") as f:
+    with open("calkit.yaml", "w", encoding="utf-8") as f:
         ryaml.dump(ck_info, f)
     if not no_commit:
         repo = calkit.git.get_repo()
@@ -2733,7 +2838,7 @@ def _new_js_env(
         env["description"] = description
     calkit.set_yaml_item(envs, name, env)
     ck_info["environments"] = envs
-    with open("calkit.yaml", "w") as f:
+    with open("calkit.yaml", "w", encoding="utf-8") as f:
         ryaml.dump(ck_info, f)
     lock_fpath = javascript.get_lock_fpath(env)
     if not no_check:
@@ -2969,7 +3074,7 @@ def new_slurm_env(
         env["description"] = description
     calkit.set_yaml_item(envs, name, env)
     ck_info["environments"] = envs
-    with open("calkit.yaml", "w") as f:
+    with open("calkit.yaml", "w", encoding="utf-8") as f:
         ryaml.dump(ck_info, f)
     from calkit.cli.check import check_environment
 
@@ -3087,7 +3192,7 @@ def new_pbs_env(
         env["description"] = description
     calkit.set_yaml_item(envs, name, env)
     ck_info["environments"] = envs
-    with open("calkit.yaml", "w") as f:
+    with open("calkit.yaml", "w", encoding="utf-8") as f:
         ryaml.dump(ck_info, f)
     env_lock_fpath = check_environment(env_name=name)
     if not no_commit:
@@ -3184,7 +3289,7 @@ def new_uv_venv(
         packages_txt = "\n".join(packages)
         # Write environment to path
         _check_path_dir(path)
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             f.write(packages_txt)
     typer.echo("Adding environment to calkit.yaml")
     env = dict(path=path, kind="uv-venv")
@@ -3196,7 +3301,7 @@ def new_uv_venv(
         env["description"] = description
     calkit.set_yaml_item(envs, name, env)
     ck_info["environments"] = envs
-    with open("calkit.yaml", "w") as f:
+    with open("calkit.yaml", "w", encoding="utf-8") as f:
         ryaml.dump(ck_info, f)
     if not no_commit:
         repo = calkit.git.get_repo()
@@ -3284,7 +3389,7 @@ def new_venv(
     packages_txt = "\n".join(packages)
     # Write environment to path
     _check_path_dir(path)
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         f.write(packages_txt)
     repo.git.add(path)
     typer.echo("Adding environment to calkit.yaml")
@@ -3295,7 +3400,7 @@ def new_venv(
         env["description"] = description
     calkit.set_yaml_item(envs, name, env)
     ck_info["environments"] = envs
-    with open("calkit.yaml", "w") as f:
+    with open("calkit.yaml", "w", encoding="utf-8") as f:
         ryaml.dump(ck_info, f)
     repo.git.add("calkit.yaml")
     if not no_check:
@@ -3398,7 +3503,7 @@ def new_pixi_env(
         env["description"] = description
     calkit.set_yaml_item(envs, name, env)
     ck_info["environments"] = envs
-    with open("calkit.yaml", "w") as f:
+    with open("calkit.yaml", "w", encoding="utf-8") as f:
         ryaml.dump(ck_info, f)
     repo.git.add("pixi.toml")
     repo.git.add("calkit.yaml")
@@ -3532,7 +3637,7 @@ def new_julia_env(
     elif not project_exists:
         # Allow creating a Julia environment scaffold without requiring Julia
         # tooling at creation time. IJulia or other packages can be added later.
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             f.write("[deps]\n")
         created_project_file = True
     typer.echo("Adding environment to calkit.yaml")
@@ -3541,7 +3646,7 @@ def new_julia_env(
         env["description"] = description
     calkit.set_yaml_item(envs, name, env)
     ck_info["environments"] = envs
-    with open("calkit.yaml", "w") as f:
+    with open("calkit.yaml", "w", encoding="utf-8") as f:
         ryaml.dump(ck_info, f)
     if not no_commit:
         repo.git.add("calkit.yaml")
@@ -3636,12 +3741,12 @@ def new_renv(
         if packages is None:
             packages = []
         desc_content = create_r_description_content(packages)
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             f.write(desc_content)
     # If packages provided and overwrite, update DESCRIPTION
     if packages and overwrite and os.path.isfile(path):
         desc_content = create_r_description_content(packages)
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             f.write(desc_content)
     # Check if renv is already initialized
     lock_path = os.path.join(envdir, "renv.lock")
@@ -3696,7 +3801,7 @@ def new_renv(
         env_info["description"] = description
     calkit.set_yaml_item(envs, name, env_info)
     ck_info["environments"] = envs
-    with open("calkit.yaml", "w") as f:
+    with open("calkit.yaml", "w", encoding="utf-8") as f:
         ryaml.dump(ck_info, f)
     if not no_commit:
         repo = calkit.git.get_repo()
@@ -4055,7 +4160,7 @@ def new_nix_env(
         description=description,
         nixpkgs_url=nixpkgs_url,
     )
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         f.write(content)
     # ``nix flake lock`` refuses to see files that aren't tracked by Git
     # when run inside a Git repo. Stage the new flake before locking so
@@ -4104,7 +4209,7 @@ def new_nix_env(
         env_info["description"] = description
     calkit.set_yaml_item(envs, name, env_info)
     ck_info["environments"] = envs
-    with open("calkit.yaml", "w") as f:
+    with open("calkit.yaml", "w", encoding="utf-8") as f:
         ryaml.dump(ck_info, f)
     if not no_commit and _flake_repo is not None:
         # ``path`` was already staged earlier so ``nix flake lock`` could
@@ -4150,7 +4255,7 @@ def new_status(
     now = calkit.utcnow(remove_tz=False)
     # Append to end of CSV
     write_header = not os.path.isfile(fpath)
-    with open(fpath, "a", newline="") as f:
+    with open(fpath, "a", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         if write_header:
             writer.writerow(["timestamp", "status", "message"])
@@ -4286,16 +4391,17 @@ def _save_stage(
         raise_error(
             f"Stage '{name}' already exists; consider using --overwrite"
         )
-    # Check its environments exist, each of a composed one, e.g., 'box:py'
+    # Check its environments exist, each of a composed one, e.g., 'box:py',
+    # other than this machine's
     if not no_check:
         env_names = ck_info.get("environments", {})
         for env_name in dict.fromkeys(
             [stage.outer_environment, stage.inner_environment]
         ):
-            if env_name not in env_names:
+            if env_name != "_system" and env_name not in env_names:
                 raise_error(f"Environment {env_name} does not exist")
     stages[name] = stage.to_ck_dict()
-    with open("calkit.yaml", "w") as f:
+    with open("calkit.yaml", "w", encoding="utf-8") as f:
         ryaml.dump(ck_info, f)
     if not no_commit:
         try:
@@ -4644,6 +4750,197 @@ def new_latex_stage(
             latexmk_args=latexmk_args,
             inputs=inputs,  # type: ignore
             outputs=ck_outs,
+        )
+    except Exception as e:
+        raise_error(f"Invalid stage specification: {e}")
+    _save_stage(
+        stage=stage,
+        name=name,
+        overwrite=overwrite,
+        no_check=no_check,
+        no_commit=no_commit,
+    )
+
+
+@new_app.command(name="typst-stage")
+def new_typst_stage(
+    name: StageArgs.name,
+    environment: StageArgs.environment,
+    target_path: Annotated[
+        str, typer.Option("--target", help="Target .typ file path.")
+    ],
+    pdf_path: Annotated[
+        str | None,
+        typer.Option(
+            "--pdf", help="Path to write the PDF to, beside it by default."
+        ),
+    ] = None,
+    typst_args: Annotated[
+        list[str],
+        typer.Option(
+            "--typst-arg",
+            help="Extra argument for 'typst compile'. Repeat the option to "
+            "pass more than one.",
+        ),
+    ] = [],
+    inputs: StageArgs.inputs = [],
+    outputs: StageArgs.outputs = [],
+    outs_git: StageArgs.outs_git = [],
+    outs_git_no_delete: StageArgs.outs_git_no_delete = [],
+    outs_no_delete: StageArgs.outs_no_delete = [],
+    outs_no_store: StageArgs.outs_no_store = [],
+    outs_no_store_no_delete: StageArgs.outs_no_store_no_delete = [],
+    overwrite: StageArgs.overwrite = False,
+    no_check: StageArgs.no_check = False,
+    no_commit: StageArgs.no_commit = False,
+) -> None:
+    """Add a stage to the pipeline that compiles a Typst document.
+
+    What it reads with Calkit's library, or with Typst's own functions
+    given a path, and the Typst files it loads, are inputs without being
+    listed.
+    """
+    try:
+        stage = calkit.models.pipeline.TypstStage(
+            environment=environment,
+            target_path=target_path,
+            pdf_path=pdf_path,
+            args=typst_args,
+            inputs=inputs,  # type: ignore
+            outputs=_to_ck_outs(
+                outputs=outputs,
+                outs_git=outs_git,
+                outs_git_no_delete=outs_git_no_delete,
+                outs_no_delete=outs_no_delete,
+                outs_no_store=outs_no_store,
+                outs_no_store_no_delete=outs_no_store_no_delete,
+            ),
+        )
+    except Exception as e:
+        raise_error(f"Invalid stage specification: {e}")
+    _save_stage(
+        stage=stage,
+        name=name,
+        overwrite=overwrite,
+        no_check=no_check,
+        no_commit=no_commit,
+    )
+
+
+@new_app.command(name="quarto-stage")
+def new_quarto_stage(
+    name: StageArgs.name,
+    environment: StageArgs.environment,
+    target_path: Annotated[
+        str, typer.Option("--target", help="Target .qmd file path.")
+    ],
+    to: Annotated[
+        str | None,
+        typer.Option(
+            "--to",
+            help="Output format, e.g., 'pdf', or what its front matter says "
+            "by default.",
+        ),
+    ] = None,
+    quarto_args: Annotated[
+        list[str],
+        typer.Option(
+            "--quarto-arg",
+            help="Extra argument for 'quarto render'. Repeat the option to "
+            "pass more than one.",
+        ),
+    ] = [],
+    inputs: StageArgs.inputs = [],
+    outputs: StageArgs.outputs = [],
+    outs_git: StageArgs.outs_git = [],
+    outs_git_no_delete: StageArgs.outs_git_no_delete = [],
+    outs_no_delete: StageArgs.outs_no_delete = [],
+    outs_no_store: StageArgs.outs_no_store = [],
+    outs_no_store_no_delete: StageArgs.outs_no_store_no_delete = [],
+    overwrite: StageArgs.overwrite = False,
+    no_check: StageArgs.no_check = False,
+    no_commit: StageArgs.no_commit = False,
+) -> None:
+    """Add a stage to the pipeline that renders a Quarto document."""
+    try:
+        stage = calkit.models.pipeline.QuartoStage(
+            environment=environment,
+            target_path=target_path,
+            to=to,
+            args=quarto_args,
+            inputs=inputs,  # type: ignore
+            outputs=_to_ck_outs(
+                outputs=outputs,
+                outs_git=outs_git,
+                outs_git_no_delete=outs_git_no_delete,
+                outs_no_delete=outs_no_delete,
+                outs_no_store=outs_no_store,
+                outs_no_store_no_delete=outs_no_store_no_delete,
+            ),
+        )
+    except Exception as e:
+        raise_error(f"Invalid stage specification: {e}")
+    _save_stage(
+        stage=stage,
+        name=name,
+        overwrite=overwrite,
+        no_check=no_check,
+        no_commit=no_commit,
+    )
+
+
+@new_app.command(name="myst-stage")
+def new_myst_stage(
+    name: StageArgs.name,
+    environment: StageArgs.environment,
+    target_path: Annotated[
+        str,
+        typer.Option(
+            "--target",
+            help="The MyST project's folder, its myst.yml, or a document in "
+            "it to build alone.",
+        ),
+    ],
+    myst_args: Annotated[
+        list[str],
+        typer.Option(
+            "--myst-arg",
+            help="Extra argument for 'myst build', e.g., '--pdf'. Repeat the "
+            "option to pass more than one.",
+        ),
+    ] = [],
+    inputs: StageArgs.inputs = [],
+    outputs: StageArgs.outputs = [],
+    outs_git: StageArgs.outs_git = [],
+    outs_git_no_delete: StageArgs.outs_git_no_delete = [],
+    outs_no_delete: StageArgs.outs_no_delete = [],
+    outs_no_store: StageArgs.outs_no_store = [],
+    outs_no_store_no_delete: StageArgs.outs_no_store_no_delete = [],
+    overwrite: StageArgs.overwrite = False,
+    no_check: StageArgs.no_check = False,
+    no_commit: StageArgs.no_commit = False,
+) -> None:
+    """Add a stage to the pipeline that builds a MyST project, or one
+    document in it.
+    """
+    import calkit.myst
+
+    if calkit.myst.get_target_paths(target_path)[0] is None:
+        raise_error(f"There's no myst.yml for {target_path}")
+    try:
+        stage = calkit.models.pipeline.MystStage(
+            environment=environment,
+            target_path=target_path,
+            args=myst_args,
+            inputs=inputs,  # type: ignore
+            outputs=_to_ck_outs(
+                outputs=outputs,
+                outs_git=outs_git,
+                outs_git_no_delete=outs_git_no_delete,
+                outs_no_delete=outs_no_delete,
+                outs_no_store=outs_no_store,
+                outs_no_store_no_delete=outs_no_store_no_delete,
+            ),
         )
     except Exception as e:
         raise_error(f"Invalid stage specification: {e}")
@@ -5233,7 +5530,7 @@ def new_release(
         # upload only and are not committed to the repo.
         typer.echo(f"Ignoring {release_files_dir}")
         gitignore_path = release_dir + "/.gitignore"
-        with open(gitignore_path, "w") as f:
+        with open(gitignore_path, "w", encoding="utf-8") as f:
             f.write("/files\n")
         if not dry_run:
             repo.git.add(gitignore_path)
@@ -5250,7 +5547,7 @@ def new_release(
                 title = typer.prompt("Enter a title for the project")
                 ck_info["title"] = title
                 if not dry_run:
-                    with open("calkit.yaml", "w") as f:
+                    with open("calkit.yaml", "w", encoding="utf-8") as f:
                         calkit.ryaml.dump(ck_info, f)
             release_readme = calkit.releases.create_release_readme(
                 release_kind=release_kind,
@@ -5358,7 +5655,7 @@ def new_release(
         )
         dvc_md5s_path = release_dir + "/dvc-md5s.yaml"
         typer.echo(f"Saving DVC MD5 info to {dvc_md5s_path}")
-        with open(dvc_md5s_path, "w") as f:
+        with open(dvc_md5s_path, "w", encoding="utf-8") as f:
             calkit.ryaml.dump(dvc_md5s, f)
         if not dry_run:
             repo.git.add(dvc_md5s_path)
@@ -5375,14 +5672,14 @@ def new_release(
                     release_dir, calkit.releases.DOCKER_IMAGES_FNAME
                 )
                 typer.echo(f"Saving Docker image info to {docker_images_path}")
-                with open(docker_images_path, "w") as f:
+                with open(docker_images_path, "w", encoding="utf-8") as f:
                     calkit.ryaml.dump(docker_images, f)
                 if not dry_run:
                     repo.git.add(docker_images_path)
         # Write the same README beside the archive, since this is the copy
         # the archival service renders on the record page
         readme_path = release_files_dir + "/README.md"
-        with open(readme_path, "w") as f:
+        with open(readme_path, "w", encoding="utf-8") as f:
             f.write(release_readme)
         # Check size of files dir
         size = calkit.get_size(release_files_dir)
@@ -5428,13 +5725,13 @@ def new_release(
                     year=calkit.utcnow().year,
                     copyright_holder=copyright_holder,
                 )
-                with open("LICENSE", "w") as f:
+                with open("LICENSE", "w", encoding="utf-8") as f:
                     f.write(license_txt)
                 repo.git.add("LICENSE")
                 license_ids = ["mit", "cc-by-4.0"]
             else:
                 typer.echo(f"Detecting license(s) from {license_file}")
-                with open(license_file) as f:
+                with open(license_file, encoding="utf-8") as f:
                     license_txt = f.read()
                 license_ids = calkit.licenses.detect_license_ids(license_txt)
                 if license_ids:
@@ -5651,7 +5948,7 @@ def new_release(
                 f"(https://doi.org/{doi})"
             )
             if os.path.isfile("README.md"):
-                with open("README.md") as f:
+                with open("README.md", encoding="utf-8") as f:
                     readme_txt = f.read()
             else:
                 readme_txt = ""
@@ -5659,7 +5956,7 @@ def new_release(
                 readme_txt, badge=doi_md, title=title
             )
             if not dry_run:
-                with open("README.md", "w") as f:
+                with open("README.md", "w", encoding="utf-8") as f:
                     f.write(readme_txt)
                 # Stage only after the file is closed; otherwise the buffered
                 # contents may not be flushed to disk yet and Git would stage an
@@ -5710,7 +6007,7 @@ def new_release(
             typer.echo(f"Would write CITATION.cff:\n{cff}")
         else:
             typer.echo("Writing CITATION.cff")
-            with open("CITATION.cff", "w") as f:
+            with open("CITATION.cff", "w", encoding="utf-8") as f:
                 calkit.ryaml.dump(cff, f)
             repo.git.add("CITATION.cff")
     if not internal_release:
@@ -5729,7 +6026,7 @@ def new_release(
             # Read the existing references as raw text so we can append the new
             # entry without reformatting the user's existing entries
             if os.path.isfile(ref_path):
-                with open(ref_path) as f:
+                with open(ref_path, encoding="utf-8") as f:
                     existing_text = f.read()
             else:
                 existing_text = ""
@@ -5784,7 +6081,7 @@ def new_release(
             if dry_run:
                 typer.echo(f"Would write updated references to {ref_path}")
             else:
-                with open(ref_path, "w") as f:
+                with open(ref_path, "w", encoding="utf-8") as f:
                     f.write(new_text)
                 repo.git.add(ref_path)
         except Exception as e:
@@ -5792,7 +6089,7 @@ def new_release(
     # Write out Calkit metadata
     if not dry_run:
         typer.echo("Writing to calkit.yaml")
-        with open("calkit.yaml", "w") as f:
+        with open("calkit.yaml", "w", encoding="utf-8") as f:
             calkit.ryaml.dump(ck_info, f)
         repo.git.add("calkit.yaml")
     else:

@@ -776,39 +776,83 @@ def test_typststage(tmp_path):
     (tmp_path / "calkit.yaml").write_text(
         "results:\n  - name: metrics\n    path: results/metrics.json\n"
     )
-    (tmp_path / "paper").mkdir()
+    (tmp_path / "paper" / "chapters").mkdir(parents=True)
     (tmp_path / "paper" / "paper.typ").write_text(
         '#import "calkit.typ": *\n'
-        '#include "intro.typ"\n'
+        '#include "chapters/intro.typ"\n'
         '#ckvalue("metrics", "rms", format: ".3f")\n'
         '#ckfigure("figures/fit.png") <fig-fit>\n'
         '#cktable("results/missing.csv")\n'
+        '#ckfigure("sweeps/a.png")\n'
+        '#image("logo.png")\n'
+        '#bibliography("refs.bib")\n'
     )
-    (tmp_path / "paper" / "intro.typ").write_text("Hi")
+    # A chapter importing the library from its own folder, with what it
+    # shows, and what it reads itself
+    (tmp_path / "paper" / "chapters" / "intro.typ").write_text(
+        '#import "calkit.typ": ckfigure\n'
+        '#ckfigure("figures/intro.png")\n'
+        '#let d = csv("/data/raw.csv")\n'
+    )
+    (tmp_path / "paper" / "logo.png").write_bytes(b"")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "raw.csv").write_text("a\n1\n")
+    (tmp_path / "data" / "raw.csv.dvc").write_text("")
     (tmp_path / "results").mkdir()
     (tmp_path / "results" / "metrics.json").write_text('{"rms": 1}')
+    # Someone's own calkit.typ is theirs, so it's read, not replaced
+    (tmp_path / "paper" / "chapters" / "calkit.typ").write_text("#let x = 1")
     s = TypstStage(
-        name="paper", environment="typst", target_path="paper/paper.typ"
+        name="paper",
+        environment="typst",
+        target_path="paper/paper.typ",
+        pdf_path="build/paper.pdf",
     )
-    # The figure another stage makes is read, but not a file nothing makes
+    # A figure another stage makes, or in a folder it makes that isn't
+    # there yet, is read, but a file nothing makes is missing
     s.preprocess(
         str(tmp_path),
-        is_output=lambda p: p == "figures/fit.png",
+        is_output=lambda p: (
+            p in ("figures/fit.png", "figures/intro.png") or p == "sweeps"
+        ),
         write_files=True,
     )
     assert (tmp_path / "paper" / "calkit.typ").is_file()
+    assert (tmp_path / "paper" / "chapters" / "calkit.typ").read_text() == (
+        "#let x = 1"
+    )
+    # Typst doesn't make the PDF's folder
+    assert (tmp_path / "build").is_dir()
     sd = s.to_dvc()
     assert sd["cmd"] == (
         "calkit xenv -n typst --no-check -- typst compile --root . "
-        "paper/paper.typ paper/paper.pdf"
+        "--input calkit-missing=results/missing.csv "
+        "paper/paper.typ build/paper.pdf"
     )
     assert sd["deps"] == [
         "paper/paper.typ",
         "results/metrics.json",
         "figures/fit.png",
-        "paper/intro.typ",
+        "sweeps",
+        "figures/intro.png",
+        "paper/logo.png",
+        "data/raw.csv",
+        "paper/chapters/intro.typ",
+        "paper/calkit.typ",
+        "paper/chapters/calkit.typ",
     ]
-    assert sd["outs"] == ["paper/paper.pdf"]
+    assert sd["outs"] == ["build/paper.pdf"]
+    # The same on a clone without what's kept elsewhere, and without the
+    # library written
+    (tmp_path / "paper" / "calkit.typ").unlink()
+    (tmp_path / "data" / "raw.csv").unlink()
+    s.preprocess(
+        str(tmp_path),
+        is_output=lambda p: (
+            p in ("figures/fit.png", "figures/intro.png") or p == "sweeps"
+        ),
+    )
+    assert s.to_dvc() == sd
     # From a working directory, the root is the project
     s = TypstStage(
         name="paper",
@@ -819,12 +863,17 @@ def test_typststage(tmp_path):
         pdf_storage="git",
         args=["--input", "draft=true"],
     )
-    s.preprocess(str(tmp_path), is_output=lambda p: False)
+    (tmp_path / "results" / "missing.csv").write_text("a\n")
+    s.preprocess(str(tmp_path), is_output=lambda p: p in ("figures", "sweeps"))
     assert s.dvc_cmd.endswith(
         "typst compile --root .. --input draft=true paper.typ out/paper.pdf"
     )
     assert "../results/metrics.json" in s.dvc_deps
+    assert "calkit.typ" in s.dvc_deps
     assert s.dvc_outs == [{"out/paper.pdf": {"cache": False}}]
+    # A path with spaces is quoted, and one a shell would change is left out
+    s._missing_paths = ["a b.png", "c$d.png"]
+    assert '--input "calkit-missing=a b.png" paper.typ' in s.dvc_cmd
 
 
 def test_quartostage(tmp_path):

@@ -35,6 +35,8 @@ def test_extract_components():
         ("include", "notes/summary.typ", None, None, 7),
         ("refval", "smith2020", "g", None, 8),
         ("value", "fit.ipynb", "k", None, 9),
+        # Not a comment, but a URL, which Typst links
+        ("include", "a b.txt", None, None, 10),
         ("figure", "figures/sine.png", None, None, 11),
         ("value", "a.json", "x", None, 15),
         ("value", "b.json", "y", ".1f", 15),
@@ -54,6 +56,32 @@ def test_extract_components():
     assert calkit.typst.imports_library(text)
     assert not calkit.typst.imports_library('#import "other.typ": *')
     assert calkit.typst.imports_library('#import "../calkit.typ": ckvalue')
+    assert not calkit.typst.imports_library('#import "@preview/x/calkit.typ"')
+    # Where each file importing the library looks for it
+    assert calkit.typst.get_library_paths(text, "paper/paper.typ") == [
+        "paper/calkit.typ"
+    ]
+    assert calkit.typst.get_library_paths(
+        '#import "../calkit.typ": *\n#import "/lib/calkit.typ": ckvalue\n'
+        '// #import "old/calkit.typ": *\n',
+        "paper/ch/one.typ",
+    ) == ["paper/calkit.typ", "lib/calkit.typ"]
+    # Typst's own reads, where the path is written out
+    assert calkit.typst.extract_read_paths(
+        '#image("fig.png", width: 50%)\n'
+        '#let data = csv("/results/fits.csv")\n'
+        '#json("../shared/m.json") #yaml(name) #myimage("no.png")\n'
+        '// #image("old.png")\n'
+        '#bibliography(("refs.bib", "/more.yml"))\n'
+        '#read("../../outside.txt")\n',
+        "paper/paper.typ",
+    ) == [
+        "paper/fig.png",
+        "results/fits.csv",
+        "shared/m.json",
+        "paper/refs.bib",
+        "more.yml",
+    ]
 
 
 def test_extract_loaded_paths(tmp_path):
@@ -82,18 +110,35 @@ def test_extract_loaded_paths(tmp_path):
 
 
 def test_write_library(tmp_path):
-    calkit.typst.write_library("paper/paper.typ", wdir=str(tmp_path))
+    assert calkit.typst.write_library("paper/calkit.typ", wdir=str(tmp_path))
     fpath = tmp_path / "paper" / "calkit.typ"
     assert fpath.read_text() == calkit.typst.get_library_text()
     # Left alone when it's already right
     mtime = fpath.stat().st_mtime_ns
-    calkit.typst.write_library("paper/paper.typ", wdir=str(tmp_path))
+    assert calkit.typst.write_library("paper/calkit.typ", wdir=str(tmp_path))
     assert fpath.stat().st_mtime_ns == mtime
+    # An older one Calkit wrote is brought up to date
+    fpath.write_text("// Written by Calkit; old\n")
+    assert calkit.typst.write_library("paper/calkit.typ", wdir=str(tmp_path))
+    assert fpath.read_text() == calkit.typst.get_library_text()
+    # Someone's own isn't replaced, nor is anything through a link
+    fpath.write_text("#let mine = 1\n")
+    assert not calkit.typst.write_library(
+        "paper/calkit.typ", wdir=str(tmp_path)
+    )
+    assert fpath.read_text() == "#let mine = 1\n"
+    (tmp_path / "target.typ").write_text("x")
+    (tmp_path / "linked").mkdir()
+    (tmp_path / "linked" / "calkit.typ").symlink_to(tmp_path / "target.typ")
+    assert not calkit.typst.write_library(
+        "linked/calkit.typ", wdir=str(tmp_path)
+    )
+    assert (tmp_path / "target.typ").read_text() == "x"
 
 
 def test_library(tmp_path):
     typst = pytest.importorskip("typst")
-    calkit.typst.write_library("test.typ", wdir=str(tmp_path))
+    calkit.typst.write_library("calkit.typ", wdir=str(tmp_path))
     # Values formatted as Python formats them, for the specs Calkit takes
     rng = random.Random(0)
     values: list = [
@@ -163,6 +208,47 @@ def test_library(tmp_path):
         ("text", "s"),
         (True, ""),
         (3.14159, "{value:.1f} m/s"),
+        # The rest of Python's mini-language
+        (1.5, "10.2f"),
+        (1.5, "<8"),
+        (1.5, "*^9.1f"),
+        (-1.5, "=+10.2f"),
+        (1.5, "08.3f"),
+        (-1234.5, "012,.1f"),
+        (1.5, " .2f"),
+        (-0.0001, "z.2f"),
+        (255, "x"),
+        (255, "#010X"),
+        (1234567, "_b"),
+        (12345678, "n"),
+        (3.5, "n"),
+        (100.0, ".2"),
+        (1.0, ".2"),
+        (0.5, ".1"),
+        (1.0, "#.0f"),
+        (1.0, "#g"),
+        ("ab", ">5"),
+        ("ab", "05"),
+        ("abcdef", ".3s"),
+        (True, ">6"),
+        (True, ".2f"),
+        (False, "d"),
+        (1234.5, "010,.2r"),
+        (1234.5, ">10.2r"),
+        (1.0, "{{x}} {value:.1f}"),
+        (1.5, "{0:.2f} and {value!s:>6}"),
+        ("ab", "{value!r}"),
+        (None, "{value}"),
+        ([1, 2], ""),
+        # What Python can't format
+        (1.5, "d"),
+        (1e300, "d"),
+        (1, ".2d"),
+        (1.5, "x"),
+        ("ab", "+"),
+        (1.5, "{} and {}"),
+        (1.5, "{x}"),
+        (1.5, "a } b"),
     ]
     # As Typst literals, since Typst reads some JSON numbers off by one in
     # the last place
@@ -172,6 +258,10 @@ def test_library(tmp_path):
             return "true" if v else "false"
         if isinstance(v, str):
             return json.dumps(v)
+        if v is None:
+            return "none"
+        if isinstance(v, list):
+            return "(" + ", ".join(to_typst(x) for x in v) + ",)"
         return repr(v)
 
     items = ", ".join(f"({to_typst(v)}, {json.dumps(s)})" for v, s in cases)
@@ -188,22 +278,36 @@ def test_library(tmp_path):
     )
     got = json.loads(got)
     for (v, spec), text in zip(cases, got):
-        fmt = spec if "{" in spec else ("{:" + spec + "}" if spec else None)
-        assert text == format_value(v, fmt), (v, spec)
+        fmt = (
+            spec
+            if "{" in spec or "}" in spec
+            else ("{:" + spec + "}" if spec else None)
+        )
+        # What Python can't format shows as ?? in the document
+        try:
+            expected = format_value(v, fmt)
+        except (ValueError, TypeError, KeyError, IndexError):
+            expected = None
+        assert text == expected, (v, spec)
 
 
 def test_document(tmp_path):
     typst = pytest.importorskip("typst")
-    calkit.typst.write_library("paper/paper.typ", wdir=str(tmp_path))
+    calkit.typst.write_library("paper/calkit.typ", wdir=str(tmp_path))
     (tmp_path / "calkit.yaml").write_text(
         "results:\n  - name: metrics\n    path: results/metrics.yaml\n"
     )
     (tmp_path / "results").mkdir()
     (tmp_path / "results" / "m.json").write_text(
-        '{"fit": {"rms": 0.012345, "coeffs": [1.5, 2.25]}, "n": 1200}'
+        '{"fit": {"rms": 0.012345, "coeffs": [1.5, 2.25]}, "n": 1200, '
+        '"x": -943.3050469559873, "sweep": {"back_off_1.50_k": {"n": 3}}, '
+        '"none": null}'
     )
     (tmp_path / "results" / "metrics.yaml").write_text("speed: 3.4567\n")
-    (tmp_path / "results" / "fits.csv").write_text("run,k\na,1\nb,2\nc,3\n")
+    # Ragged, with a quoted field across lines
+    (tmp_path / "results" / "fits.csv").write_text(
+        '\ufeffrun,k\na,1,extra\n"b\nc",2\nc\n'
+    )
     (tmp_path / "figures").mkdir()
     (tmp_path / "figures" / "fit.svg").write_text(
         '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>'
@@ -218,6 +322,11 @@ def test_document(tmp_path):
         '  ckvalue("results/m.json", "n", format: ",d"),\n'
         '  ckvalue("metrics", "speed", format: ".2r"),\n'
         '  ckvalue("results/m.json", "missing"),\n'
+        # Exactly as JSON has it, which Typst's own JSON reader gets wrong
+        '  ckvalue("results/m.json", "x"),\n'
+        # A key with dots, as resolve_key finds it
+        '  ckvalue("results/m.json", "sweep.back_off_1.50_k.n"),\n'
+        '  ckvalue("results/m.json", "none"),\n'
         ")) <out>\n"
         "@fig-fit and @tbl-fits\n"
     )
@@ -230,7 +339,24 @@ def test_document(tmp_path):
             root=str(tmp_path),
         )
     )
-    assert got == ["0.012", "2.25", "1,200", "3.5", "??"]
+    assert got == [
+        "0.012",
+        "2.25",
+        "1,200",
+        "3.5",
+        "??",
+        "-943.3050469559873",
+        "3",
+        "null",
+    ]
+    # The ragged table's header and 2 rows, filled out to its widest
+    tables = json.loads(
+        typst.query(
+            str(tmp_path / "paper" / "paper.typ"), "table", root=str(tmp_path)
+        )
+    )
+    assert len(tables[0]["columns"]) == 3
+    assert len(tables[0]["children"]) == 1 + 2 * 3
     figures = typst.query(
         str(tmp_path / "paper" / "paper.typ"), "figure", root=str(tmp_path)
     )
@@ -261,4 +387,16 @@ def test_document(tmp_path):
             },
         )
     )
-    assert got == ["??", "??", "??", "3.5", "??"]
+    assert got == ["??", "??", "??", "3.5", "??", "??", "??", "??"]
+    # As the typst stage says it
+    got = json.loads(
+        typst.query(
+            str(tmp_path / "paper" / "paper.typ"),
+            "<out>",
+            field="value",
+            one=True,
+            root=str(tmp_path),
+            sys_inputs={"calkit-missing": "figures/fit.svg:results/m.json"},
+        )
+    )
+    assert got == ["??", "??", "??", "3.5", "??", "??", "??", "??"]

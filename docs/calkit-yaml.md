@@ -337,12 +337,12 @@ Its format is read from its extension, e.g., `.tex` for LaTeX or
 `.qmd` for Quarto. Labeling it moves its entry into `publications`
 or `presentations`.
 
-| Parameter     | Type        | Required | Default | Description                                     |
-| ------------- | ----------- | -------- | ------- | ----------------------------------------------- |
-| `path`        | str         | yes      |         | Path to the file, relative to the project root. |
-| `title`       | str \| None | no       | null    | A human-readable title.                         |
-| `description` | str \| None | no       | null    | A longer description.                           |
-| `stage`       | str \| None | no       | null    | Name of the pipeline stage that produces this.  |
+| Parameter     | Type        | Required | Default | Description                                                                                     |
+| ------------- | ----------- | -------- | ------- | ----------------------------------------------------------------------------------------------- |
+| `path`        | str         | yes      |         | Path to the file, relative to the project root.                                                 |
+| `title`       | str \| None | no       | null    | A human-readable title.                                                                         |
+| `description` | str \| None | no       | null    | A longer description.                                                                           |
+| `stage`       | str \| None | no       | null    | Name of the pipeline stage that builds it, e.g., a source file into a PDF, or that produces it. |
 
 #### `Publication`
 

@@ -82,7 +82,7 @@ function changeThread(
   change: (t: TexThread) => TexThread,
 ): string {
   const lines = text.split("\n")
-  const threads = parseComments(lines)
+  const threads = parseComments(lines, ".md")
   const thread = threads[getKeys(threads).indexOf(key)]
   if (!thread) throw new Error("Comment not found; it may have changed")
   return editComment(lines, thread, change).join("\n")
@@ -236,7 +236,7 @@ export const mystEngine: DocumentEngine = {
   comments: {
     list(text) {
       const lines = text.split("\n")
-      const threads = parseComments(lines)
+      const threads = parseComments(lines, ".md")
       const keys = getKeys(threads)
       const lineStarts = [0]
       for (let i = 0; i < text.length; i++) {

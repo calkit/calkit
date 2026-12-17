@@ -5,6 +5,7 @@ from __future__ import annotations
 import bisect
 import difflib
 import hashlib
+import itertools
 import os
 import posixpath
 import re
@@ -2125,8 +2126,14 @@ _FLOAT_RE = re.compile(
 )
 # Markdown, where review comments can be kept too, in HTML comments
 _MARKDOWN_EXTS = (".md", ".markdown")
-# A Typst file included on its own line, e.g., #include "intro.typ"
-_TYPST_INCLUDE_RE = re.compile(r'^\s*#include\s+"([^"\n]+)"\s*$')
+# A Typst file included on its own line, e.g., #include "intro.typ", or
+# with Calkit's library, whose path is from the project's folder
+_TYPST_INCLUDE_RE = re.compile(
+    r'^\s*#(?:include\s+"(?P<include>[^"\n]+)"'
+    r'|ckinclude\(\s*"(?P<ckinclude>[^"\n]+\.typ)"\s*\))\s*$'
+)
+# What opens or closes Typst's raw text
+_TYPST_RAW_FENCE_RE = re.compile(r"`+")
 # What starts a Typst paragraph, as the hub's editor finds them: structure,
 # or a call, unless it's one that goes inside a paragraph
 _TYPST_BLOCK_START_RE = re.compile(
@@ -2416,6 +2423,26 @@ def is_typst(path: str) -> bool:
     return path.lower().endswith(".typ")
 
 
+def get_typst_raw_flags(texts: list[str]) -> list[bool]:
+    """Whether each of a Typst file's lines starts inside raw text, e.g., a
+    code block fenced with three backticks, where nothing is markup, as
+    ``getTypstRawFlags`` in the hub's latexComments.ts has it."""
+    out = []
+    fence = 0
+    for text in texts:
+        out.append(fence > 0)
+        if not fence and text.lstrip().startswith("//"):
+            continue
+        for m in _TYPST_RAW_FENCE_RE.finditer(text):
+            n = len(m.group())
+            # Two backticks are empty raw text
+            if not fence and n != 2:
+                fence = n
+            elif fence and n >= fence:
+                fence = 0
+    return out
+
+
 def flatten(
     main_path: str, read: Callable[[str], str | None] = read_file
 ) -> list[SourceLine]:
@@ -2423,7 +2450,8 @@ def flatten(
 
     Files are read with ``read``, e.g., to read them at a Git revision.
     Markdown inputs nothing, and Typst a file on its own line with
-    ``#include``, from the including file's folder.
+    ``#include``, from the including file's folder, or the project's for a
+    path starting with ``/``, or with ``ckinclude``, from the project's.
     """
     main = Path(main_path)
     markdown = is_markdown(main_path)
@@ -2438,13 +2466,18 @@ def flatten(
         if text is None:
             return
         seen.add(key)
-        for i, line in enumerate(text.split("\n"), 1):
+        texts = text.split("\n")
+        raw = get_typst_raw_flags(texts) if typst else []
+        for i, line in enumerate(texts, 1):
             if typst:
-                m = _TYPST_INCLUDE_RE.match(line)
-                if m is None or m.group(1).startswith("/"):
+                m = None if raw[i - 1] else _TYPST_INCLUDE_RE.match(line)
+                target = m and (m["include"] or m["ckinclude"])
+                if m is None or not target:
                     out.append(SourceLine(rel, i, line))
+                elif m["ckinclude"] or target.startswith("/"):
+                    visit(Path(posixpath.normpath(target.lstrip("/"))), base)
                 else:
-                    visit(path.parent / m.group(1), base)
+                    visit(path.parent / target, base)
                 continue
             matches = (
                 []
@@ -3087,11 +3120,21 @@ def typst_blocks(lines: list[SourceLine]) -> list[Block]:
     """Split Typst into paragraph-sized blocks, as the hub's editor finds
     them: blank lines and structure, e.g., headings, list items, and
     function calls, start one, a heading is one of its own, and a comment
-    line before one isn't part of it."""
+    line before one isn't part of it. A raw block is in the one it starts
+    in, whatever its lines hold."""
     out: list[Block] = []
     cur: list[SourceLine] = []
-    for ln in lines:
+    # Raw blocks, by each file's lines, since inputs are inlined
+    raw = [
+        flag
+        for _, group in itertools.groupby(lines, key=lambda ln: ln.path)
+        for flag in get_typst_raw_flags([ln.text for ln in group])
+    ]
+    for ln, in_raw in zip(lines, raw):
         stripped = ln.text.strip()
+        if in_raw:
+            cur.append(ln)
+            continue
         if not stripped:
             if cur:
                 out.append(Block(cur, typst=True))
@@ -3901,10 +3944,30 @@ class TexComment:
         return out
 
 
-def parse_comments(lines: list[str]) -> list[TexComment]:
+def parse_comments(
+    lines: list[str], path: str | None = None
+) -> list[TexComment]:
     """Comment blocks in a file's lines, with their position and extent,
-    in LaTeX, Markdown, or Typst."""
+    in LaTeX, Markdown, or Typst.
+
+    With the file's path, only its format's are found, and Typst's outside
+    raw blocks; without it, any of them.
+    """
     out: list[TexComment] = []
+    kinds = (
+        {"latex", "markdown", "typst"}
+        if path is None
+        else {"typst"}
+        if is_typst(path)
+        else {"markdown"}
+        if is_markdown(path)
+        else {"latex"}
+    )
+    raw = (
+        get_typst_raw_flags(lines)
+        if path is not None and is_typst(path)
+        else [False] * len(lines)
+    )
     # The fence of the Markdown code being read, if any, where a thread is
     # only shown, e.g., as an example. LaTeX's are found regardless, so a
     # stray line of backticks can't hide them.
@@ -3919,15 +3982,20 @@ def parse_comments(lines: list[str]) -> list[TexComment]:
         ):
             fence = None
         markdown = (
-            fence is None
+            "markdown" in kinds
+            and fence is None
             and re.match(r"<!-- COMMENT( |$)", lines[i]) is not None
         )
-        typst = not markdown and bool(re.match(r"// COMMENT( |$)", lines[i]))
-        if (
-            not markdown
-            and not typst
-            and not re.match(r"% COMMENT( |$)", lines[i])
-        ):
+        typst = (
+            "typst" in kinds
+            and not markdown
+            and not raw[i]
+            and bool(re.match(r"// COMMENT( |$)", lines[i]))
+        )
+        latex = "latex" in kinds and bool(
+            re.match(r"% COMMENT( |$)", lines[i])
+        )
+        if not markdown and not typst and not latex:
             i += 1
             continue
         start = i
@@ -4002,10 +4070,14 @@ def new_comment_id() -> str:
 
 
 def find_comment(
-    lines: list[str], id: str | None = None, lineno: int | None = None
+    lines: list[str],
+    id: str | None = None,
+    lineno: int | None = None,
+    path: str | None = None,
 ) -> TexComment | None:
-    """A thread by its ID or by the number of any line in it."""
-    for tc in parse_comments(lines):
+    """A thread by its ID or by the number of any line in it, in a file of
+    the format its path says, if given."""
+    for tc in parse_comments(lines, path):
         if (id is not None and tc.id == id) or (
             lineno is not None and tc.lineno <= lineno < tc.lineno + tc.nlines
         ):
@@ -4157,16 +4229,20 @@ def list_comments(
         lines = (read(path) or "").split("\n")
         blks = file_blocks(path, lines)
         out += [
-            comment_to_dict(path, tc, blks) for tc in parse_comments(lines)
+            comment_to_dict(path, tc, blks)
+            for tc in parse_comments(lines, path)
         ]
     out.sort(key=lambda c: order.get((c["path"], c["line"]), 0))
     return out
 
 
 def comment_documents(ck_info: dict) -> list[str]:
-    """The documents the pipeline builds into PDFs, whose threads, with
-    those in the files they input, are the project's: each latex stage's,
-    each markdown stage's with a PDF, and each typst stage's."""
+    """The documents whose threads, with those in the files they input, are
+    the project's: each latex, typst, and MyST stage's, each markdown
+    stage's with a PDF, and the LaTeX, Typst, and Markdown files declared
+    as documents, publications, or presentations."""
+    import calkit.myst
+
     out = []
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
     for stage in stages.values():
@@ -4176,9 +4252,38 @@ def comment_documents(ck_info: dict) -> list[str]:
             target = Path(stage.get("wdir") or "", stage["target_path"])
         elif stage.get("kind") == "markdown" and stage.get("pdf"):
             target = Path(stage["target_path"])
+        elif stage.get("kind") == "myst":
+            # The document it builds, or its MyST project's
+            folder, doc = calkit.myst.get_target_paths(
+                posixpath.join(stage.get("wdir") or "", stage["target_path"])
+            )
+            if doc is not None:
+                out.append(doc)
+            elif folder is not None:
+                for root, dirs, files in os.walk(folder):
+                    dirs[:] = sorted(
+                        d
+                        for d in dirs
+                        if not d.startswith((".", "_")) and d != "node_modules"
+                    )
+                    out += [
+                        Path(root, f).as_posix()
+                        for f in sorted(files)
+                        if is_markdown(f)
+                    ]
+            continue
         else:
             continue
         out.append(target.as_posix())
+    for section in ("documents", "publications", "presentations"):
+        for item in ck_info.get(section) or []:
+            path = item.get("path") if isinstance(item, dict) else None
+            if isinstance(path, str) and (
+                is_typst(path)
+                or is_markdown(path)
+                or path.lower().endswith(".tex")
+            ):
+                out.append(posixpath.normpath(path))
     return list(dict.fromkeys(out))
 
 
@@ -4188,7 +4293,7 @@ def find_comment_path(ck_info: dict, id: str) -> str | None:
     for doc in comment_documents(ck_info):
         for path in dict.fromkeys(ln.path for ln in flatten(doc)):
             lines = (read_file(path) or "").split("\n")
-            if find_comment(lines, id=id) is not None:
+            if find_comment(lines, id=id, path=path) is not None:
                 return path
     return None
 

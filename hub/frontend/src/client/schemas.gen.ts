@@ -14115,6 +14115,20 @@ export const TemplatePublicSchema = {
       ],
       title: "Description",
     },
+    document_kinds: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Document Kinds",
+    },
   },
   type: "object",
   required: ["name", "kind", "title"],

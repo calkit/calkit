@@ -23,6 +23,21 @@ pipeline:
       args: [--execute]
 ```
 
+## Creating a document
+
+<!-- TODO: needs human review -->
+
+`calkit new document report/report.qmd --title "My report"` writes a
+starter with the title in its front matter and declares it in
+`calkit.yaml`.
+Add `--kind`, e.g., `report`, to declare it a publication,
+or `--kind slides` for a Reveal.js presentation.
+It has no stage until one is added:
+add `--stage report` to add one when creating it,
+or add one later with, e.g.,
+`calkit new quarto-stage -n report -e main --target report/report.qmd`.
+The hub's New document button on the Documents page does the same.
+
 ## Which Quarto is used?
 
 Quarto is part of a stage's environment,
@@ -306,7 +321,8 @@ A mark without attributes, e.g., `[>> Check this.]`, is a thread too,
 and gets an ID the first time a tool edits it.
 Quarto 1 would show the marks as written,
 so Calkit's filter removes comments and keeps highlighted text
-when the document lists it, as for components.
+when the document lists it, as for components;
+`calkit new comment` lists it in the front matter if nothing lists it yet.
 
 <!-- TODO: needs human review -->
 

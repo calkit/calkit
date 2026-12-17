@@ -21,7 +21,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { AxiosError } from "axios"
 import { useState } from "react"
 
-import type { DocumentPost, Document as ProjectDocument } from "../../client"
+import type {
+  DocumentPost,
+  Document as ProjectDocument,
+  TemplatePublic,
+} from "../../client"
 import { MiscService, ProjectsService } from "../../client"
 import useCustomToast from "../../hooks/useCustomToast"
 import { noAutofill } from "../../lib/autofill"
@@ -71,14 +75,14 @@ interface NewDocumentProps {
   defaultCategory?: DocCategory
 }
 
-// Whether a template suits a type of document. Those not saying are for
+// Whether a template suits a type of document, e.g., Beamer for slides. A
+// plain document takes any publication's, and a template not saying is for
 // publications.
-function suitsKind(
-  template: { document_kinds?: string[] | null },
-  kind: string,
-) {
-  if (template.document_kinds) return template.document_kinds.includes(kind)
-  return !(kind in PRESENTATION_KINDS)
+function suitsKind(template: TemplatePublic, kind: string) {
+  const isPresentation = (k: string) => k in PRESENTATION_KINDS
+  if (!template.document_kinds) return !isPresentation(kind)
+  if (!kind) return template.document_kinds.some((k) => !isPresentation(k))
+  return template.document_kinds.includes(kind)
 }
 
 export default function NewDocument({
@@ -113,7 +117,7 @@ export default function NewDocument({
   // Only those for the type selected, e.g., Beamer for slides
   const templates = (
     format === "latex" || format === "typst" ? templatesQuery.data ?? [] : []
-  ).filter((t) => suitsKind(t as { document_kinds?: string[] | null }, kind))
+  ).filter((t) => suitsKind(t, kind))
   const selectedTemplate = templates.find((t) => t.name === template)
   const reset = () => {
     setTitle("")

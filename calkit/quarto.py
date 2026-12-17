@@ -3546,6 +3546,41 @@ def get_filter_problem(
     )
 
 
+def add_filter(
+    text: str, document_path: str, wdir: str | None = None
+) -> tuple[str, str | None]:
+    """A document's text with Calkit's filter listed in its front matter,
+    as the hub's editor lists it, unless its metadata lists it already,
+    and why it couldn't be, if it couldn't, e.g., a ``filters`` list
+    written on one line.
+    """
+    for meta in get_metadata(text, document_path, wdir):
+        for options in get_format_options(meta):
+            filters = options.get("filters")
+            if isinstance(filters, list) and any(
+                f == "calkit"
+                or (isinstance(f, dict) and f.get("path") == "calkit")
+                for f in filters
+            ):
+                return text, None
+    fm = re.match(r"---\n((?:.*?\n)?)---[ \t]*(?:\n|$)", text, re.DOTALL)
+    if fm is None:
+        return f"---\n{FILTER_CONFIG}---\n\n{text}", None
+    body = fm.group(1)
+    item = FILTER_CONFIG.split("\n", 1)[1]
+    block = re.search(r"^filters:[ \t]*\n", body, re.MULTILINE)
+    if block is not None:
+        at = 4 + block.end()
+        return text[:at] + item + text[at:], None
+    if re.search(r"^filters:", body, re.MULTILINE):
+        return text, (
+            f"Comments in {document_path} show as text when Quarto 1 "
+            "renders it, without Calkit's filter; add it to the filters "
+            f"its front matter lists:\n\n{FILTER_CONFIG}"
+        )
+    return text[:4] + FILTER_CONFIG + text[4:], None
+
+
 # Comment threads are Quarto 2's editorial marks: a [>> ...] comment after
 # the text it's about, with that text optionally highlighted by a [!! ...]
 # mark just before it, and its replies after it, on one line. Quarto 2
@@ -3969,6 +4004,11 @@ def add_comment(
     own after a figure. Also returns the thread, saying where it is."""
     lines = text.split("\n")
     code_lines = _get_code_lines(text)
+    # Front matter is YAML, which a mark would break
+    fm = re.match(r"---[ \t]*\n(?:.*?\n)?---[ \t]*(?:\n|$)", text, re.DOTALL)
+    n_fm_lines = fm.group().rstrip("\n").count("\n") + 1 if fm else 0
+    if line <= n_fm_lines:
+        raise ValueError("Front matter can't hold a comment")
 
     def is_prose(i: int) -> bool:
         return (
@@ -4115,8 +4155,9 @@ def list_comments(
 
 
 def comment_documents(ck_info: dict) -> list[str]:
-    """The ``.qmd`` documents the pipeline renders, whose threads, with
-    those in the files they include, are the project's."""
+    """The ``.qmd`` documents whose threads, with those in the files they
+    include, are the project's: those the pipeline renders, and those
+    declared as documents, publications, or presentations."""
     out = []
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
     for stage in stages.values():
@@ -4128,6 +4169,11 @@ def comment_documents(ck_info: dict) -> list[str]:
             out.append(
                 posixpath.join(stage.get("wdir") or "", stage["target_path"])
             )
+    for section in ("documents", "publications", "presentations"):
+        for item in ck_info.get(section) or []:
+            path = item.get("path") if isinstance(item, dict) else None
+            if isinstance(path, str) and path.lower().endswith(".qmd"):
+                out.append(posixpath.normpath(path))
     return list(dict.fromkeys(out))
 
 

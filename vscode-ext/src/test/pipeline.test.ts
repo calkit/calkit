@@ -7,9 +7,11 @@ import {
   dvcStageOutputPaths,
   expandDvcMatrix,
   expandIteratedPath,
-  getParentStageName,
+  foldDvcStages,
+  getCalkitStageName,
   getShownStageName,
   getStageIterationItems,
+  parseGeneratedStageName,
   outputEntryPath,
   toDvcStr,
 } from "../pipeline/core";
@@ -320,40 +322,60 @@ test("outputEntryPath normalizes string and object-form deps/outs", () => {
 });
 
 test("stages compiling made are folded into the stage they're for", () => {
-  const items = ["run@a", "run@data/b.csv", "other@c"];
-  assert.equal(getParentStageName("run/detect-inputs", items), "run");
-  assert.equal(getParentStageName("run/inputs/a", items), "run@a");
-  // An item's stage is named with characters outside [\w.-] replaced
-  assert.equal(
-    getParentStageName("run/outputs/data-b.csv", items),
-    "run@data/b.csv",
-  );
-  assert.equal(getParentStageName("run/outputs/z"), "run");
-  assert.equal(getParentStageName("sub:run/detect-inputs"), "sub:run");
-  assert.equal(getParentStageName("doc/fig/inputs/a"), "doc/fig");
+  assert.deepEqual(parseGeneratedStageName("run[a]"), ["run", "a"]);
+  assert.deepEqual(parseGeneratedStageName("run[a[1]]"), ["run", "a[1]"]);
+  assert.deepEqual(parseGeneratedStageName("run/detect-inputs"), [
+    "run",
+    undefined,
+  ]);
+  assert.deepEqual(parseGeneratedStageName("sub:run/detect-inputs"), [
+    "sub:run",
+    undefined,
+  ]);
+  assert.deepEqual(parseGeneratedStageName("a:b:run[x]"), ["a:b:run", "x"]);
+  assert.deepEqual(parseGeneratedStageName("doc/fig[a]"), ["doc/fig", "a"]);
   for (const name of [
     "run",
     "run@a",
     "doc/fig",
-    "run/inputs",
-    "run/inputs/",
+    "run[]",
+    "[a]",
+    "run[a",
     "/detect-inputs",
-    "run/outputs/a@b",
+    "sub:/detect-inputs",
   ]) {
-    assert.equal(getParentStageName(name, items), undefined);
+    assert.equal(parseGeneratedStageName(name), undefined);
   }
-  // The sidebar shows the stage, as status's field says if it's there
-  assert.equal(getShownStageName("run@a"), "run");
-  assert.equal(getShownStageName("run/inputs/a"), "run");
-  // And it's stale for all their reasons
+  // Shown as an item, or as the stage, as calkit shows them
+  assert.equal(getShownStageName("run[a]"), "run@a");
+  assert.equal(getShownStageName("run/detect-inputs"), "run");
+  assert.equal(getShownStageName("run@a"), "run@a");
+  assert.equal(getCalkitStageName("run[a]"), "run");
+  assert.equal(getCalkitStageName("sub:run/detect-inputs"), "sub:run");
+  // An iterated stage's items' stages are one stage iterating over them,
+  // and none detects a stage's inputs
+  const folded = foldDvcStages({
+    "run/detect-inputs": { cmd: "calkit detect stage-inputs run" },
+    "run[a]": { cmd: "python run.py a", deps: ["run.py"], outs: ["a.csv"] },
+    "run[b]": { cmd: "python run.py b", deps: ["run.py"], outs: ["b.csv"] },
+    plot: { cmd: "python plot.py" },
+  });
+  assert.deepEqual(Object.keys(folded), ["run", "plot"]);
+  assert.equal(countStageIterations(folded.run), 2);
+  assert.deepEqual(dvcStageOutputPaths(folded.run), ["a.csv", "b.csv"]);
+  assert.deepEqual(
+    getStageIterationItems(folded.run).map((i) => i.values.item),
+    ["a", "b"],
+  );
+  // The sidebar's stage is stale for all its items' reasons
   assert.deepEqual(
     collapseStaleStageDetails({
       "run@a": { modified_inputs: ["x.csv"] },
-      "run/detect-inputs": {
+      "run@b": {
         modified_inputs: ["src/helper.py", "x.csv"],
         modified_command: true,
+        stale_outputs: ["fig.png"],
       },
-      "run/outputs/a": { stale_outputs: ["fig.png"] },
     }),
     {
       run: {

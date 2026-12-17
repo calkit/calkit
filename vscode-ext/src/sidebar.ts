@@ -22,8 +22,7 @@ import {
   countStageIterations,
   dvcStageOutputPaths,
   expandIteratedPath,
-  getParentStageName,
-  getShownStageName,
+  foldDvcStages,
   getStageIterationItems,
   type StaleClassification,
   outputEntryPath,
@@ -259,7 +258,12 @@ export class CalkitSidebarProvider
     this.lastFingerprint = nextFingerprint;
     this.workspaceRoot = workspaceRoot;
     this.calkitConfig = calkitConfig;
-    this.dvcYaml = dvcYaml;
+    // As the stages calkit.yaml compiles from, e.g., an iterated stage's
+    // items as one
+    this.dvcYaml = dvcYaml && {
+      ...dvcYaml,
+      stages: foldDvcStages(dvcYaml.stages ?? {}),
+    };
     this.staleStageNames = staleStageNames;
     this.staleStageDetails = staleStageDetails ?? {};
     this.runningStageNames = runningStageNames ?? new Set();
@@ -1172,7 +1176,7 @@ export class CalkitSidebarProvider
       // dvcStageOutputPaths expands iterate_over (matrix) templates, so the
       // concrete per-iteration files resolve back to their producing stage.
       for (const p of dvcStageOutputPaths(stage)) {
-        map.set(p, getShownStageName(stageName));
+        map.set(p, stageName);
       }
     }
     return map;
@@ -1440,9 +1444,7 @@ export class CalkitSidebarProvider
       children.set(
         name,
         Object.keys(dvcStages)
-          .filter(
-            (n) => n.startsWith(prefix) && getParentStageName(n) === undefined,
-          )
+          .filter((n) => n.startsWith(prefix))
           .sort(),
       );
     }
@@ -1513,9 +1515,8 @@ export class CalkitSidebarProvider
       ...new Set([...Object.keys(calkitStages), ...Object.keys(dvcStages)]),
     ].filter((name) => {
       // Derived stages are shown nested under the Markdown stage they came
-      // from, so they must not also appear at the top level, and those
-      // compiling made for one, e.g., to detect its inputs, are folded into it
-      if (childToParent.has(name) || getParentStageName(name)) {
+      // from, so they must not also appear at the top level
+      if (childToParent.has(name)) {
         return false;
       }
       if (this.matchesFilter(name)) {

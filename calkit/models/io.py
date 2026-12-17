@@ -288,27 +288,17 @@ class ListFile(Model):
     the code knows.
 
     A JSON or YAML file holds a list, each entry written as it would be in
-    the stage, a TOML file holds one under ``key``, and a ``.txt`` file
-    holds a path per line. An iterated stage can name a file, or a key, for
-    each item, so its items can read and make different files, which a DVC
-    matrix can't give them.
-
-    With ``key``, a stage depends on that part of the file, not all of it,
-    unless another stage makes the file.
+    the stage, and a ``.txt`` file holds a path per line. An iterated
+    stage can name a file for each item, so its items can read and make
+    different files.
     """
 
     model_config = ConfigDict(extra="forbid")
     kind: Literal["list-file"] = Field(description="Always 'list-file'.")
     path: str = Field(
-        description="Path to the file, a JSON or YAML list, a TOML file with "
-        "a list under 'key', or a '.txt' file with a path per line. An "
-        "iterated stage can name one for each item, e.g., "
-        "'analysis/{case}/inputs.json'."
-    )
-    key: str | None = Field(
-        default=None,
-        description="Where the list is in a file holding more, with nested "
-        "keys joined by dots, e.g., 'cases.{case}.inputs'.",
+        description="Path to the file, a JSON or YAML list, or a '.txt' file "
+        "with a path per line. An iterated stage can name one for each item, "
+        "e.g., 'analysis/{case}/inputs.json'."
     )
 
 

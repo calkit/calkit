@@ -2282,7 +2282,7 @@ def test_run_detects_inputs(tmp_dir):
     # the stage runs
     with open("post.py", "w") as f:
         f.write("import helper\n")
-    ck_info["pipeline"]["stages"]["use"]["detect_inputs"] = "post.py"
+    ck_info["pipeline"]["stages"]["use"]["detect_inputs"] = ["post.py"]
     with open("calkit.yaml", "w") as f:
         calkit.ryaml.dump(ck_info, f)
     calkit_run()
@@ -2434,13 +2434,9 @@ def test_run_detects_inputs(tmp_dir):
     assert get_stale() == []
     # A skipped stage's inputs aren't detected, and one whose detection
     # fails doesn't stop the others when they're kept going
-    with open("bad.json", "w") as f:
-        json.dump({"x": 1}, f)
     with open("ok.py", "w") as f:
         f.write("with open('ok.txt', 'w') as f:\n    f.write('o')\n")
-    ck_info["pipeline"]["stages"]["read"]["inputs"] = [
-        {"kind": "list-file", "path": "bad.json"}
-    ]
+    ck_info["pipeline"]["stages"]["read"]["detect_inputs"] = ["gone.py"]
     ck_info["pipeline"]["stages"]["ok"] = {
         "kind": "python-script",
         "script_path": "ok.py",
@@ -2462,8 +2458,8 @@ def test_run_detects_inputs(tmp_dir):
         ["calkit", "run", "--keep-going"], capture_output=True, text=True
     )
     assert kept_going.returncode != 0
-    assert "Running stage 'read/detect-inputs'" in kept_going.stdout
     assert "Running stage 'ok'" in kept_going.stdout
+    ck_info["pipeline"]["stages"]["read"]["detect_inputs"] = True
     # A stage in a folder of its own is detected from there, with paths
     # relative to it, including ones outside it
     os.makedirs("analysis")
@@ -2547,6 +2543,10 @@ def test_run_lists_paths_from_files(tmp_dir):
         )
         return json.loads(out)["pipeline"]["stale_stage_names"]
 
+    def get_deps(stage_name: str) -> list[str]:
+        with open("dvc.yaml") as f:
+            return calkit.ryaml.load(f)["stages"][stage_name]["deps"]
+
     subprocess.check_call(["calkit", "init"])
     # Each case reads and makes the files listed for it
     with open("post.py", "w") as f:
@@ -2558,8 +2558,8 @@ def test_run_lists_paths_from_files(tmp_dir):
             "    text = ''.join(open(p).read() for p in json.load(f))\n"
             "with open(f'results/{case}/end.txt', 'w') as f:\n"
             "    f.write(text)\n"
-            "with open('cases/outputs.json') as f:\n"
-            "    for out in json.load(f)[case]:\n"
+            "with open(f'cases/{case}/outputs.json') as f:\n"
+            "    for out in json.load(f):\n"
             "        path = out if isinstance(out, str) else out['path']\n"
             "        with open(path, 'w') as g:\n"
             "            g.write(case + text)\n"
@@ -2582,12 +2582,11 @@ def test_run_lists_paths_from_files(tmp_dir):
         os.makedirs(f"cases/{case}")
         with open(f"cases/{case}/inputs.json", "w") as f:
             json.dump(inputs, f)
+        with open(f"cases/{case}/outputs.json", "w") as f:
+            json.dump(outputs, f)
         listed_outputs[case] = outputs
         with open(f"data-{case}.txt", "w") as f:
             f.write(case.upper())
-    # Their outputs are each under a key of one file
-    with open("cases/outputs.json", "w") as f:
-        json.dump(listed_outputs, f)
     with open(".gitignore", "a") as f:
         f.write("count.txt\n")
     ck_info = {
@@ -2619,8 +2618,7 @@ def test_run_lists_paths_from_files(tmp_dir):
                         {"path": "results/{case}/end.txt", "storage": "git"},
                         {
                             "kind": "list-file",
-                            "path": "cases/outputs.json",
-                            "key": "{case}",
+                            "path": "cases/{case}/outputs.json",
                         },
                     ],
                 },
@@ -2630,18 +2628,15 @@ def test_run_lists_paths_from_files(tmp_dir):
     with open("calkit.yaml", "w") as f:
         calkit.ryaml.dump(ck_info, f)
     out = calkit_run()
-    # An item's listed outputs are recorded after it, so what reads one
-    # runs after that
-    assert (
-        out.index("Running stage 'post@a'")
-        < out.index("Running stage 'post/outputs/a'")
-        < out.index("Running stage 'report'")
+    # Each item reads and makes what's listed for it, so what reads one of
+    # its listed outputs runs after it
+    assert out.index("Running stage 'post[a]'") < out.index(
+        "Running stage 'report'"
     )
-    assert "post/outputs/b" not in out
     with open("report.txt") as f:
         assert f.read() == "aA"
-    with open(".calkit/detected-inputs/post/b.json") as f:
-        assert json.load(f)["inputs"] == ["data-a.txt", "data-b.txt"]
+    assert {"data-a.txt", "data-b.txt"} <= set(get_deps("post[b]"))
+    assert "data-b.txt" not in get_deps("post[a]")
     assert get_stale() == []
     # Only the items reading what changed rerun, and what reads theirs
     os.remove("count.txt")
@@ -2659,34 +2654,16 @@ def test_run_lists_paths_from_files(tmp_dir):
     with open("report.txt") as f:
         assert f.read() == "aA2"
     assert get_stale() == []
-    # Listing another output reruns the item, which is then recorded, and
-    # not the others listed in the file
+    # Listing another output reruns that item alone
     os.remove("count.txt")
-    with open("cases/outputs.json", "w") as f:
-        json.dump(listed_outputs | {"b": ["results/b/extra.txt"]}, f)
-    out = calkit_run()
-    assert "Running stage 'post/outputs/b'" in out
+    with open("cases/b/outputs.json", "w") as f:
+        json.dump(["results/b/extra.txt"], f)
+    assert get_stale() == ["post@b"]
+    calkit_run()
     assert os.path.isfile("results/b/extra.txt")
     with open("count.txt") as f:
         assert f.read() == "b"
     assert get_stale() == []
-    # One the item doesn't make fails the stage recording them
-    res = subprocess.run(
-        ["calkit", "detect", "stage-outputs", "post", "--item", "b"],
-        capture_output=True,
-        text=True,
-    )
-    assert res.returncode == 0
-    os.remove("results/b/extra.txt")
-    res = subprocess.run(
-        ["calkit", "detect", "stage-outputs", "post", "--item", "b"],
-        capture_output=True,
-        text=True,
-    )
-    assert res.returncode != 0
-    assert "didn't make results/b/extra.txt" in res.stderr
-    with open("results/b/extra.txt", "w") as f:
-        f.write("bB2A2")
     # An item reading what another stage makes waits on that stage alone,
     # not on what makes another item's
     with open("make.py", "w") as f:
@@ -2715,21 +2692,14 @@ def test_run_lists_paths_from_files(tmp_dir):
         with open(f"cases/{case}/inputs.json", "w") as f:
             json.dump(inputs + [f"made-{case}.txt"], f)
     out = calkit_run("-v", "post@a")
-    assert (
-        out.index("Running stage 'make@a'")
-        < out.index("Running stage 'post/inputs/a'")
-        < out.index("Running stage 'post@a'")
+    assert out.index("Running stage 'make@a'") < out.index(
+        "Running stage 'post[a]'"
     )
-    # Finding them put that stage upstream, so its environment is checked
+    # Listing them put that stage upstream, so its environment is checked
     assert "make-env:" in out
     assert "make@b" not in out
-    assert "post@b" not in out
-    with open(".calkit/detected-inputs/post/a.json") as f:
-        found = json.load(f)
-    assert "made-a.txt" in found["inputs"]
-    assert "made-a.txt" not in found["md5"]
-    with open(".calkit/input-hashes/post/a.json") as f:
-        assert list(json.load(f)["md5"]) == ["made-a.txt"]
+    assert "post[b]" not in out
+    assert "made-a.txt" in get_deps("post[a]")
     calkit_run()
     assert get_stale() == []
     # Nor is it held up when that one fails
@@ -2739,7 +2709,7 @@ def test_run_lists_paths_from_files(tmp_dir):
     with open("make.py", "a") as f:
         f.write("    f.write('2')\n")
     out = calkit_run("--keep-going", check=False)
-    assert "Running stage 'post@a'" in out
+    assert "Running stage 'post[a]'" in out
     with open("count.txt") as f:
         assert f.read() == "a"
     with open("results/a/end.txt") as f:

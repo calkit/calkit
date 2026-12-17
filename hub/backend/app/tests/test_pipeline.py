@@ -1354,21 +1354,19 @@ def test_color_mermaid_by_status() -> None:
 
 
 def test_fold_generated_stage_statuses() -> None:
-    # A stage compiling made for another is folded into it, which is as out
-    # of date as the worst of them, for all their reasons, and one detecting
-    # an iterated stage's inputs counts for every item
+    # An item's own stage is the item, and one detecting a stage's inputs is
+    # folded into it, which is as out of date as the worst of them, for all
+    # their reasons, or into every item of an iterated stage
     folded = fold_generated_stage_statuses(
         {
-            "run@a": StageStatus(
+            "run[a]": StageStatus(
                 status="up-to-date", modified_inputs=["x.csv"]
             ),
-            "run@b": StageStatus(status="up-to-date"),
+            "run[b]": StageStatus(status="up-to-date"),
             "run/detect-inputs": StageStatus(
-                status="stale", modified_inputs=["src/helper.py"]
+                status="stale", modified_inputs=["src/helper.py", "x.csv"]
             ),
-            "run/inputs/a": StageStatus(
-                status="stale", modified_inputs=["x.csv", "made.csv"]
-            ),
+            "sim@x": StageStatus(status="up-to-date"),
             "plot": StageStatus(status="frozen"),
             "plot/detect-inputs": StageStatus(
                 status="stale", modified_command=True
@@ -1378,26 +1376,59 @@ def test_fold_generated_stage_statuses() -> None:
     )
     assert folded == {
         "run@a": StageStatus(
-            status="stale",
-            modified_inputs=["x.csv", "src/helper.py", "made.csv"],
+            status="stale", modified_inputs=["x.csv", "src/helper.py"]
         ),
         "run@b": StageStatus(
-            status="stale", modified_inputs=["src/helper.py"]
+            status="stale", modified_inputs=["src/helper.py", "x.csv"]
         ),
+        "sim@x": StageStatus(status="up-to-date"),
         "plot": StageStatus(status="frozen", modified_command=True),
         "gone": StageStatus(status="not-run"),
     }
-    # What a stage recording an item's listed outputs makes is the item's
+    # What an item's own stage makes is the item's, as stages are shown
     dvc_lock = {
         "stages": {
-            "run@a": {"outs": [{"path": "out/a.json"}]},
-            "run/outputs/a": {"outs": [{"path": "fig.png"}]},
+            "run[a]": {"outs": [{"path": "fig.png"}]},
+            "run/detect-inputs": {
+                "outs": [{"path": ".calkit/detected-inputs/run/a.json"}]
+            },
         }
     }
     assert find_stage_for_path("fig.png", dvc_lock) == "run@a"
+    for valid_stages in [{"run@a"}, {"other"}]:
+        assert (
+            find_stage_for_path("fig.png", dvc_lock, valid_stages=valid_stages)
+            == "run@a"
+        )
     assert (
-        find_stage_for_path("fig.png", dvc_lock, valid_stages={"run@a"})
-        == "run@a"
+        find_stage_for_path(".calkit/detected-inputs/run/a.json", dvc_lock)
+        == "run"
     )
-    assert find_stage_for_path("out/a.json", dvc_lock) == "run@a"
     assert find_stage_for_path("other.png", dvc_lock) is None
+    # A frozen item and what reads it are named as they're shown
+    dvc_yaml = {
+        "stages": {
+            "run[a]": {"cmd": "r", "frozen": True, "outs": ["fig.png"]},
+            "plot": {"cmd": "p", "deps": ["fig.png"]},
+        }
+    }
+    dvc_lock = {
+        "stages": {
+            "run[a]": {"cmd": "r", "outs": [{"path": "fig.png"}]},
+            "plot": {"cmd": "p", "deps": [{"path": "fig.png"}]},
+        }
+    }
+    for modified_inputs, expected in [
+        (["x.csv"], {"run@a", "plot"}),
+        ([], set()),
+    ]:
+        statuses = {
+            "run@a": StageStatus(
+                status="frozen", modified_inputs=modified_inputs
+            ),
+            "plot": StageStatus(status="up-to-date"),
+        }
+        assert (
+            find_frozen_tainted_stages(dvc_yaml, dvc_lock, statuses)
+            == expected
+        )

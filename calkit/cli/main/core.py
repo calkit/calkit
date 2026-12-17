@@ -4107,6 +4107,8 @@ def _get_running_pipeline_status(
     concurrent_stages: list[str] = []
     for proc in processes:
         target = _stage_target_from_cmd(proc.get("cmd", ""))
+        if target is not None:
+            target = calkit.pipeline.get_shown_stage_name(target)
         if target is not None and target not in concurrent_stages:
             concurrent_stages.append(target)
     if concurrent_stages:
@@ -4123,6 +4125,12 @@ def _get_running_pipeline_status(
         if content is not None
         else {}
     )
+    # As they're shown, e.g., an item's own stage as the item, and the one
+    # detecting a stage's inputs as the stage, until the stage runs
+    stages = {
+        calkit.pipeline.get_shown_stage_name(name): info
+        for name, info in stages.items()
+    }
     running_stages = [
         name for name, info in stages.items() if "status" not in info
     ]
@@ -4147,14 +4155,19 @@ def _print_running_pipeline_status(running_status: dict) -> None:
         """Stage names grouped by the stage they're an item of, in order."""
         groups: dict[str, list[str]] = {}
         for name in names:
-            groups.setdefault(name.partition("@")[0], []).append(name)
+            groups.setdefault(
+                calkit.pipeline.get_calkit_stage_name(name), []
+            ).append(name)
         return groups
+
+    def is_item(name: str) -> bool:
+        return "@" in calkit.pipeline.get_shown_stage_name(name)
 
     def get_progress(stage: str, items: list[str]) -> str | None:
         """How many of an iterated stage's items have finished."""
-        if all("@" not in item for item in items):
+        if not any(is_item(item) for item in items):
             return None
-        done = len(finished_groups.get(stage, []))
+        done = len([n for n in finished_groups.get(stage, []) if is_item(n)])
         total = item_counts.get(stage)
         return f"{done}/{total}" if total else f"{done} done"
 
@@ -5107,9 +5120,6 @@ def run(
         # must be in calkit.yaml before it can be created or entered.
         try:
             markdown = calkit.pipeline.sync_markdown(ck_info=ck_info)
-        except calkit.pipeline.FoundPathsError as e:
-            os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
-            raise_error(str(e))
         except Exception as e:
             os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
             raise_error(f"Failed to read document stages: {e}")
@@ -5264,7 +5274,9 @@ def run(
                 )[0]
             except ValueError:
                 named_targets = list(targets or [])
-            named = {t.split("@")[0] for t in named_targets}
+            named = {
+                calkit.pipeline.get_calkit_stage_name(t) for t in named_targets
+            }
         # Now that it's known which would run, what they need is offered
         # for them, as the project's is. Their environments couldn't be
         # checked until it was met, and checking one now can put another
@@ -5273,7 +5285,10 @@ def run(
             name
             for name in unmet_requirements
             if name in gated_stages
-            and (named is None or name.split("@")[0] in named)
+            and (
+                named is None
+                or calkit.pipeline.get_calkit_stage_name(name) in named
+            )
         ]
         # Each requirement is asked about once, however many stages share it
         asked: dict[str, str | None] = {}
@@ -5882,7 +5897,10 @@ def run(
                 (
                     single_item
                     and name.removesuffix(suffix)
-                    not in {t.split("@")[0] for t in targets}
+                    not in {
+                        calkit.pipeline.get_calkit_stage_name(t)
+                        for t in targets
+                    }
                 )
                 or (reached is not None and name not in reached)
             ):
@@ -6030,8 +6048,8 @@ def run(
         if (
             strict
             or addressing in gate_errors
-            or addressing.split("@")[0] in gate_errors
-            or addressing.split("@")[0] in targeted
+            or calkit.pipeline.get_calkit_stage_name(addressing) in gate_errors
+            or calkit.pipeline.get_calkit_stage_name(addressing) in targeted
         ):
             typer.echo(
                 f"Stage '{addressing}' is out of date and couldn't run: "
@@ -6157,7 +6175,10 @@ def run(
     run_stages = markdown.ck_info.get("pipeline", {}).get("stages", {})
     stage_envs = {
         n: str(
-            (run_stages.get(n.split("@")[0]) or {}).get("environment") or ""
+            (
+                run_stages.get(calkit.pipeline.get_calkit_stage_name(n)) or {}
+            ).get("environment")
+            or ""
         )
         for n in stage_run_info
     }
@@ -6293,7 +6314,7 @@ def run(
             # What it found for each requirement, and the versions of apps it
             # runs without declaring them, read here, so only for a run on
             # this machine
-            base_name = lock_name.split("@")[0]
+            base_name = calkit.pipeline.get_calkit_stage_name(lock_name)
             ck_stage = (
                 run_stages.get(base_name)
                 if lock_dir is None and machine_info[outer] is None

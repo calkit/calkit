@@ -1,7 +1,6 @@
 import { Badge } from "@chakra-ui/react"
 
 import type { Workspace } from "../../client"
-import { foldGeneratedStages } from "../../lib/provenance"
 import Tooltip from "../Common/Tooltip"
 
 // What a workspace's latest check-in says about it: its pipeline, whether
@@ -20,7 +19,7 @@ export default function WorkspaceBadges({ ws }: { ws: Workspace }) {
           <Badge ml={2} colorScheme="blue" fontSize="2xs">
             running
             {ws.running_stages?.length
-              ? ` ${foldGeneratedStages(ws.running_stages).join(", ")}`
+              ? ` ${ws.running_stages.join(", ")}`
               : ""}
           </Badge>
         </Tooltip>
@@ -40,7 +39,7 @@ export default function WorkspaceBadges({ ws }: { ws: Workspace }) {
             {ws.last_run.status === "failed"
               ? `failed${
                   ws.last_run.failed_stages?.length
-                    ? ` at ${foldGeneratedStages(ws.last_run.failed_stages).join(", ")}`
+                    ? ` at ${ws.last_run.failed_stages.join(", ")}`
                     : ""
                 }`
               : "last run ok"}

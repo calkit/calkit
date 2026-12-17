@@ -10,8 +10,6 @@ import {
   normalizePath,
   declaredInputs,
   expandIteratedPaths,
-  foldGeneratedStages,
-  getParentStageName,
 } from "./provenance"
 
 const datasets = [
@@ -246,31 +244,5 @@ inputs:
       }),
     ).toEqual(["fixed.txt", "p.txt", "q.txt"])
     expect(expandIteratedPaths(["a/{x}"], undefined)).toEqual(["a/{x}"])
-  })
-})
-
-describe("stages compiling made for another", () => {
-  it("are folded into the stage they're for", () => {
-    const items = ["run@a", "run@data/b.csv"]
-    expect(getParentStageName("run/detect-inputs", items)).toBe("run")
-    expect(getParentStageName("run/inputs/a", items)).toBe("run@a")
-    // An item's stage is named with characters outside [\w.-] replaced
-    expect(getParentStageName("run/outputs/data-b.csv", items)).toBe(
-      "run@data/b.csv",
-    )
-    expect(getParentStageName("run/outputs/z")).toBe("run")
-    expect(getParentStageName("doc/fig/inputs/a")).toBe("doc/fig")
-    for (const name of ["run", "run@a", "doc/fig", "run/inputs", "/x"]) {
-      expect(getParentStageName(name, items)).toBeUndefined()
-    }
-    // Each once, as status's field says if it's there
-    expect(
-      foldGeneratedStages([
-        "run/detect-inputs",
-        "run@a",
-        "run/outputs/a",
-        "plot",
-      ]),
-    ).toEqual(["run", "run@a", "plot"])
   })
 })

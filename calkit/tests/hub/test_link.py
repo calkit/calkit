@@ -1736,7 +1736,7 @@ def test_workspace_actions(tmp_path, monkeypatch):
         f.write(
             "2026-09-29 12:00:00,000 - INFO - Running stage 'prep':\n"
             "2026-09-29 12:05:00,000 - INFO - Running stage "
-            "'train/inputs/b':\n"
+            "'train[b]':\n"
         )
     with open(
         os.path.join(local, "runs", "2026-09-28T09-00-00-b.json"), "w"
@@ -1780,7 +1780,7 @@ def test_workspace_actions(tmp_path, monkeypatch):
         )
     assert hub_link.get_run_state(wdir) == {
         "running": True,
-        "running_stages": ["train"],
+        "running_stages": ["train@b"],
         "running_since": "2026-09-29T12:05:00+00:00",
         "last_run": last_run,
     }
@@ -2222,10 +2222,15 @@ def test_workspace_actions(tmp_path, monkeypatch):
                         "deps": ["fig.png"],
                         "outs": [".calkit/detected-inputs/other.json"],
                     },
-                    "sim/outputs/a": {
+                    "post[a]": {
                         "cmd": "x",
                         "deps": ["results/a/out.csv"],
                         "outs": ["listed/a.csv"],
+                    },
+                    "post[b]": {
+                        "cmd": "x",
+                        "deps": ["results/b/out.csv"],
+                        "outs": ["listed/b.csv"],
                     },
                     "plot/detect-inputs": {
                         "cmd": "x",
@@ -2242,7 +2247,7 @@ def test_workspace_actions(tmp_path, monkeypatch):
         pipeline_dir,
         {
             "pipeline": {
-                "stale_stage_names": ["sim@b", "plot", "other/detect-inputs"],
+                "stale_stage_names": ["sim@b", "plot", "other", "post@b"],
                 "running_stages": ["sim@a"],
             },
             "questions": {
@@ -2283,11 +2288,24 @@ def test_workspace_actions(tmp_path, monkeypatch):
             "questions": [3],
             "feeds_questions": [],
         },
+        {
+            "name": "post",
+            "kind": None,
+            "state": "stale",
+            "questions": [],
+            "feeds_questions": [1, 3],
+        },
     ]
     assert hub_link.get_stage_list(str(tmp_path), None) == []
     # Without the status, every stage is there, with no state or questions
     quick = hub_link.get_workspace_stages(pipeline_dir)["stages"]
-    assert [s["name"] for s in quick] == ["fetch", "sim", "plot", "other"]
+    assert [s["name"] for s in quick] == [
+        "fetch",
+        "sim",
+        "plot",
+        "other",
+        "post",
+    ]
     assert {s["state"] for s in quick} == {None}
     assert quick[2]["kind"] == "python-script" and not quick[2]["questions"]
 

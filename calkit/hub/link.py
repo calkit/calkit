@@ -1382,12 +1382,7 @@ def get_stage_list(wdir: str, status: dict | None) -> list[dict]:
     state.
     """
     from calkit.core import _load_yaml_readonly
-    from calkit.pipeline import get_parent_stage_name
-
-    def fold(name: str) -> str:
-        # A stage compiling made for one, e.g., to detect its inputs, is
-        # shown as that one
-        return get_parent_stage_name(name) or name
+    from calkit.pipeline import get_calkit_stage_name as fold
 
     try:
         with _open_in_workspace(wdir, "dvc.yaml") as f:
@@ -1476,13 +1471,10 @@ def get_stage_list(wdir: str, status: dict | None) -> list[dict]:
         return found
 
     pipeline = (status or {}).get("pipeline") or {}
-    # DVC names matrix items stage@item, while both pipelines name the stage
-    stale = {
-        fold(n).split("@")[0] for n in pipeline.get("stale_stage_names") or []
-    }
-    running = {
-        fold(n).split("@")[0] for n in pipeline.get("running_stages") or []
-    }
+    # Items are listed as their stage, which detecting its inputs counts
+    # toward
+    stale = {fold(n) for n in pipeline.get("stale_stage_names") or []}
+    running = {fold(n) for n in pipeline.get("running_stages") or []}
     # Questions whose evidence a stage makes, and ones it only feeds
     questions: dict[str, list[int]] = {}
     feeds: dict[str, list[int]] = {}
@@ -1490,7 +1482,7 @@ def get_stage_list(wdir: str, status: dict | None) -> list[dict]:
         "questions"
     ) or []:
         evidence = {
-            fold(ev["stage"]).split("@")[0]
+            fold(ev["stage"])
             for ev in question.get("evidence") or []
             if ev.get("stage")
         }
@@ -1499,9 +1491,7 @@ def get_stage_list(wdir: str, status: dict | None) -> list[dict]:
         for name in with_upstream(evidence) - evidence:
             feeds.setdefault(name, []).append(question["index"])
     stages = []
-    for name in outs:
-        if fold(name) != name:
-            continue
+    for name in dict.fromkeys(map(fold, outs)):
         ck_stage = ck_stages.get(name) if isinstance(ck_stages, dict) else None
         stages.append(
             dict(
@@ -1590,6 +1580,7 @@ def get_workspace_status(wdir: str, fetch: bool = True) -> dict:
     when someone is looking at the workspace, along with the Git part on its
     own, which a large pipeline can't hold up.
     """
+
     git_status = get_workspace_git_status(wdir, fetch=fetch)
     errors = git_status["errors"]
     result = subprocess.run(
@@ -1893,14 +1884,11 @@ def get_run_state(wdir: str) -> dict:
     `calkit run` records how each run ended.
     """
     from calkit.cli.main.core import _get_running_pipeline_status
-    from calkit.pipeline import get_parent_stage_name
+    from calkit.pipeline import get_shown_stage_name
 
     def fold(names: list[str]) -> list[str]:
-        # A stage compiling made for one, e.g., to detect its inputs, is
-        # reported as that one
-        return list(
-            dict.fromkeys(get_parent_stage_name(n, names) or n for n in names)
-        )
+        # Those of a run's record as they're shown, as running ones are
+        return list(dict.fromkeys(map(get_shown_stage_name, names)))
 
     state: dict[str, Any] = dict(
         running=False, running_stages=[], running_since=None, last_run=None
@@ -1909,7 +1897,7 @@ def get_run_state(wdir: str) -> dict:
     if running is not None:
         state["running"] = True
         stages = running["running_stages"]
-        state["running_stages"] = [s[:256] for s in fold(stages)[:50]]
+        state["running_stages"] = [s[:256] for s in stages[:50]]
         starts = [
             running["stages"][name]["start_time"]
             for name in stages

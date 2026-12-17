@@ -83,11 +83,7 @@ import {
   extractFilePaths,
   findStageLineRange,
 } from "../../../../../lib/pipelineYaml"
-import {
-  foldGeneratedStages,
-  getCalkitStageName,
-  getParentStageName,
-} from "../../../../../lib/provenance"
+import { getCalkitStageName } from "../../../../../lib/provenance"
 import { formatTimestamp } from "../../../../../lib/strings"
 
 SyntaxHighlighter.registerLanguage("yaml", yaml)
@@ -741,8 +737,8 @@ function ProjectPipeline() {
   const runs = (workspacesQuery.data ?? []).filter(
     (ws) => ws.running || ws.last_run,
   )
-  const runningStages = foldGeneratedStages(
-    runs.flatMap((ws) => (ws.running ? ws.running_stages ?? [] : [])),
+  const runningStages = runs.flatMap((ws) =>
+    ws.running ? ws.running_stages ?? [] : [],
   )
   // Machines this can run on: the user's own checkouts, while online
   const runTargets = (workspacesQuery.data ?? []).filter(
@@ -847,14 +843,17 @@ function ProjectPipeline() {
     navigate({
       search: (prev) => ({ ...prev, pipeline_editor_open: undefined }),
     })
-  // What the diagram actually draws. The compiled DVC stages are what the
-  // graph is built from, so they're what decides whether it's worth drawing;
-  // calkit.yaml stages are a subset for projects that define them there.
-  // Those compiling made for another, e.g., to detect its inputs, are drawn
-  // as it.
-  const stageCount = Object.keys(pipelineQuery.data?.dvc_stages ?? {}).filter(
-    (name) => !getParentStageName(name),
-  ).length
+  // What the diagram actually draws, with a matrix stage's items counted
+  // once, so it decides whether it's worth drawing; calkit.yaml stages are a
+  // subset for projects that define them there.
+  const stageCount = new Set(
+    Array.from(
+      String(pipelineQuery.data?.mermaid ?? "").matchAll(
+        /^\tnode\d+\["([^"]*)"\]$/gm,
+      ),
+      (match) => match[1].split("@")[0],
+    ),
+  ).size
   // There is nothing to click when the diagram isn't drawn, so the hint that
   // says to click it goes with it.
   const isDiagramDrawn = stageCount <= MAX_READABLE_STAGES || show_diagram
@@ -937,10 +936,9 @@ function ProjectPipeline() {
                             ) : (
                               <Badge colorScheme="green">Ran</Badge>
                             )}
-                            {foldGeneratedStages(
-                              ws.running
-                                ? ws.running_stages ?? []
-                                : ws.last_run?.failed_stages ?? [],
+                            {(ws.running
+                              ? ws.running_stages ?? []
+                              : ws.last_run?.failed_stages ?? []
                             ).map((s) => (
                               <Code key={s} fontSize="xs">
                                 {s}

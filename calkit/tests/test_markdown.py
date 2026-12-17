@@ -6,6 +6,7 @@ import os
 
 import pytest
 
+import calkit.pipeline
 from calkit.markdown import (
     MarkdownParseError,
     parse_attrs,
@@ -504,7 +505,9 @@ def test_expand_ck_info(tmp_path, monkeypatch):
         "```python calkit stage name=demo detect_inputs=true\n"
         "pass\n```\n"
     )
-    stages = expand_ck_info(ck_info).ck_info["pipeline"]["stages"]
+    stages = calkit.pipeline.expand_found_paths(
+        expand_ck_info(ck_info).ck_info
+    )["pipeline"]["stages"]
     assert list(stages) == ["README.md/demo/detect-inputs", "README.md/demo"]
     assert stages["README.md/demo"]["inputs"] == [
         ".calkit/detected-inputs/README.md/demo.json"

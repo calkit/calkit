@@ -133,22 +133,31 @@ def make_mermaid_diagram(pipeline: dict, params: dict | None = None) -> str:
                 )
             ]
         graph = nx.relabel_nodes(graph, lambda stage: stage.name)
-    # Stages compiling made for one, e.g., to detect its inputs, are drawn
-    # as it, wired to and from it
+    # An item's own stage is drawn as the item, and the one detecting a
+    # stage's inputs as the stage, wired to and from it
+    detecting: dict[str, str] = {}
+    shown_items: dict[str, str] = {}
+    for name in map(str, graph.nodes):
+        parsed = calkit.pipeline.parse_generated_stage_name(name)
+        if parsed is not None and parsed[1] is None:
+            detecting[name] = parsed[0]
+        elif parsed is not None:
+            shown_items[name] = calkit.pipeline.get_shown_stage_name(name)
+    graph = nx.relabel_nodes(graph, shown_items)
+    carried = {
+        (shown_items.get(a, a), shown_items.get(b, b)): paths
+        for (a, b), paths in carried.items()
+    }
     names = [str(n) for n in graph.nodes]
-    for name in names:
-        parent = calkit.pipeline.get_parent_stage_name(name, names)
-        if parent is None:
-            continue
+    for name, stage_name in detecting.items():
         # One detecting an iterated stage's inputs is for all its items
         parents = (
-            [parent]
-            if parent in graph
+            [stage_name]
+            if stage_name in graph
             else [
                 n
                 for n in names
-                if n.split("@")[0] == parent
-                and calkit.pipeline.get_parent_stage_name(n) is None
+                if n.split("@")[0] == stage_name and n not in detecting
             ]
         )
         if not parents:

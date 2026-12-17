@@ -6,12 +6,11 @@ never mixing lines from two entries. A stage changed on one side only takes
 that side. One changed on both sides needs a choice: ours, theirs, or
 neither, in which case it's dropped so the next run reruns it. The choice
 decides the stage's run record and its Git-tracked outputs too, so they
-agree with its ``dvc.lock`` entry. A stage generated for another, e.g., to
-detect its inputs, follows that one rather than needing its own choice.
+agree with its ``dvc.lock`` entry. One detecting a stage's inputs that
+changed on both sides reruns, rather than needing a choice.
 
-Files only recording what a generated stage found, e.g., a stage's detected
-inputs, are never left in conflict: what both sides changed differently is
-left unknown, so the file matches neither and the stage finds it again.
+A stage's detected inputs are never left in conflict: ours are kept, or the
+file is deleted if a side deleted it, until detection runs again.
 """
 
 from __future__ import annotations
@@ -49,8 +48,6 @@ ATTRIBUTES_LINES = [
     f"{LOCK_FNAME} merge={DRIVER_NAME}",
     f"**/{STAGE_RUNS_FNAME} merge={DRIVER_NAME}",
 ]
-# A key or value one side doesn't have
-_MISSING = object()
 # The ref naming the other side of each operation that can conflict
 OPERATION_HEADS = {
     "merge": "MERGE_HEAD",
@@ -71,93 +68,31 @@ def _lock_hash(entry: Any) -> str | None:
     return calkit.dvc.stage_lock_hash(entry)
 
 
-def get_derived_dirs() -> tuple[str, ...]:
-    """Return the folders, in a stage's own, of files only recording what a
-    generated stage found, e.g., a stage's detected inputs.
+def is_derived_file(path: str) -> bool:
+    """Whether a file only records what a stage detecting another's inputs
+    found, which it finds again after a merge.
     """
     import calkit.core
 
-    return (calkit.core.DETECTED_INPUTS_DIR, calkit.core.INPUT_HASHES_DIR)
-
-
-def is_derived_file(path: str) -> bool:
-    """Whether a file only records what a generated stage found, which a
-    merge leaves for that stage to find again.
-    """
-    return path.endswith(".json") and any(
-        f"/{d}/" in "/" + path for d in get_derived_dirs()
+    return path.endswith(".json") and (
+        f"/{calkit.core.DETECTED_INPUTS_DIR}/" in "/" + path
     )
 
 
-def merge_found(base: Any, ours: Any, theirs: Any) -> Any:
-    """Merge what a generated stage found, read from a derived file, three
-    ways, never in conflict.
-
-    A list of paths keeps what either side added and neither removed.
-    Anything else both sides changed differently is unknown, ``None``, so
-    the file matches neither side and DVC reruns the stage that makes it.
-    """
-    if ours == theirs or base == theirs:
-        return ours
-    if base == ours:
-        return theirs
-    if isinstance(ours, dict) and isinstance(theirs, dict):
-        b = base if isinstance(base, dict) else {}
-        merged = {}
-        for key in list(ours) + [k for k in theirs if k not in ours]:
-            value = merge_found(
-                b.get(key, _MISSING),
-                ours.get(key, _MISSING),
-                theirs.get(key, _MISSING),
-            )
-            if value is not _MISSING:
-                merged[key] = value
-        return merged
-    if (
-        isinstance(ours, list)
-        and isinstance(theirs, list)
-        and all(isinstance(p, str) for p in ours + theirs)
-    ):
-        base_paths = base if isinstance(base, list) else []
-        return sorted(
-            {
-                p
-                for p in ours + theirs
-                if (p in ours and p in theirs) or p not in base_paths
-            }
-        )
-    return None
-
-
-def decide_generated(
-    names: Iterable[str], sides: dict[str, str], stage_names: Iterable[str]
-) -> dict[str, str]:
+def decide_generated(names: Iterable[str]) -> dict[str, str]:
     """Decide the side of each of ``names``, stages changed on both sides,
-    that was generated for another, given ``sides`` already decided.
-
-    One detecting or hashing a stage's inputs reruns, since what it found
-    comes from files the merge combined, and one recording an item's
-    outputs takes its item's side, or reruns if it has none. One whose
-    item is among ``names`` is left undecided.
+    that detects another's inputs, which reruns, since what it found comes
+    from files the merge combined.
     """
     import calkit.pipeline
 
-    names = list(names)
-    stage_names = list(stage_names)
-    decided = {}
-    for name in names:
-        parent = calkit.pipeline.get_parent_stage_name(name, stage_names)
-        if parent is None:
-            continue
-        if (
-            name.endswith(calkit.pipeline.DETECT_INPUTS_SUFFIX)
-            or calkit.pipeline.HASH_INPUTS_INFIX in name
-        ):
-            decided[name] = RERUN
-        elif parent not in names:
-            side = sides.get(parent)
-            decided[name] = side if side in (OURS, THEIRS) else RERUN
-    return decided
+    return {
+        name: RERUN
+        for name in names
+        if (parsed := calkit.pipeline.parse_generated_stage_name(name))
+        is not None
+        and parsed[1] is None
+    }
 
 
 def merge_stages(
@@ -166,10 +101,10 @@ def merge_stages(
     """Merge ``dvc.lock`` stage entries three ways, keeping each one whole.
 
     Entries are compared by what they record running and making, so one
-    DVC only rewrote differently counts as unchanged. A stage generated for
-    another is decided by ``decide_generated``. Returns the merged entries,
-    the side each stage's came from, and the stages changed on both sides
-    that ``choices`` has no choice for, or whose item has none.
+    DVC only rewrote differently counts as unchanged. One detecting a
+    stage's inputs is decided by ``decide_generated``. Returns the merged
+    entries, the side each stage's came from, and the stages changed on
+    both sides that ``choices`` has no choice for.
     """
     merged = {}
     sides = {}
@@ -194,14 +129,9 @@ def merge_stages(
         sides[name] = side
         if entry is not None:
             merged[name] = entry
-    if conflicts:
-        for name, side in decide_generated(conflicts, sides, names).items():
-            conflicts.remove(name)
-            sides[name] = side
-            entry = {OURS: ours.get(name), THEIRS: theirs.get(name)}.get(side)
-            if entry is not None:
-                merged[name] = entry
-        merged = {n: merged[n] for n in names if n in merged}
+    for name, side in decide_generated(conflicts).items():
+        conflicts.remove(name)
+        sides[name] = side
     return merged, sides, conflicts
 
 
@@ -217,8 +147,8 @@ def merge_runs(
     Given the merged ``dvc.lock`` entries and the side each came from, a
     stage gets the record of the run that made its entry, and nothing is
     left in conflict. Without them, a stage that ran on both sides is a
-    conflict unless both runs made the same entry, or it was generated for
-    another, when it's decided by ``decide_generated``. Returns the merged
+    conflict unless both runs made the same entry, or it detects a stage's
+    inputs, when it's decided by ``decide_generated``. Returns the merged
     records and the conflicts.
     """
     lock_sides = lock_sides or {}
@@ -228,10 +158,7 @@ def merge_runs(
 
     merged = {}
     conflicts = []
-    # Which side each record came from, for those generated for it
-    record_sides: dict[str, str] = {}
-    names = sorted(set(base) | set(ours) | set(theirs))
-    for name in names:
+    for name in sorted(set(base) | set(ours) | set(theirs)):
         b, o, t = base.get(name), ours.get(name), theirs.get(name)
         side = lock_sides.get(name)
         if side == RERUN:
@@ -259,7 +186,6 @@ def merge_runs(
         if record is None and not decided:
             if o == t:
                 record = o
-                record_sides[name] = BOTH
             elif b == o:
                 record = t
             elif b == t:
@@ -274,18 +200,10 @@ def merge_runs(
             else:
                 conflicts.append(name)
                 continue
-            record_sides.setdefault(name, OURS if record is o else THEIRS)
         if record is not None:
             merged[name] = record
-    if conflicts:
-        for name, side in decide_generated(
-            conflicts, lock_sides | record_sides, names
-        ).items():
-            conflicts.remove(name)
-            record = {OURS: ours.get(name), THEIRS: theirs.get(name)}.get(side)
-            if record is not None:
-                merged[name] = record
-        merged = dict(sorted(merged.items()))
+    for name in decide_generated(conflicts):
+        conflicts.remove(name)
     return merged, conflicts
 
 
@@ -417,8 +335,7 @@ def run_driver(
                 merged, {n: (ours.get(n), theirs.get(n)) for n in conflicts}
             )
         elif is_derived_file(path):
-            found = [json.loads(t) if t.strip() else None for t in texts]
-            out = json.dumps(merge_found(*found), indent=2) + "\n"
+            out = texts[1]
             conflicts = []
         else:
             raise MergeError("not a file Calkit merges")
@@ -433,20 +350,14 @@ def run_driver(
             ),
             1,
         )
-    with open(ours_fpath, "w", encoding="utf-8") as f:
+    with open(ours_fpath, "w", encoding="utf-8", newline="\n") as f:
         f.write(out)
     if conflicts:
         import calkit.pipeline
 
-        # Those generated for another are decided with it
-        shown = [
-            n
-            for n in conflicts
-            if calkit.pipeline.get_parent_stage_name(n, conflicts) is None
-        ]
         print(
             f"Stages changed on both sides in {path}: "
-            + ", ".join(shown or conflicts)
+            + ", ".join(map(calkit.pipeline.get_shown_stage_name, conflicts))
         )
         return 1
     return 0
@@ -460,6 +371,7 @@ def configure_driver(wdir: str | None = None) -> None:
     other does nothing, and Git won't run a command a repository names.
     Does nothing outside a Git repo.
     """
+    import calkit.core
 
     def git(*args: str) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -479,7 +391,7 @@ def configure_driver(wdir: str | None = None) -> None:
     missing = [
         line
         for line in ATTRIBUTES_LINES
-        + [f"**/{d}/** merge={DRIVER_NAME}" for d in get_derived_dirs()]
+        + [f"**/{calkit.core.DETECTED_INPUTS_DIR}/** merge={DRIVER_NAME}"]
         if line not in lines
     ]
     if missing:
@@ -617,11 +529,11 @@ def resolve_conflicts(
     matter. A stage changed on both sides takes its choice from
     ``choices``, by its name as 'calkit check stage-runs' gives it from
     here, then ``prefer``, then ``choose``, which is passed the stage's name
-    and a description of each side. A stage generated for another isn't
+    and a description of each side. One detecting a stage's inputs isn't
     asked about, but decided by ``decide_generated``. The stages' Git-tracked
     outputs are checked out from the side each was chosen from, apart from
-    derived files, which are merged by ``merge_found``, and everything
-    resolved is staged.
+    detected inputs, which keep ours, a ``dvc.yaml`` is compiled again from
+    its merged ``calkit.yaml``, and everything resolved is staged.
 
     Returns the operation, the choices made, the files resolved, and the
     paths still in conflict.
@@ -714,22 +626,16 @@ def resolve_conflicts(
         elif path == STAGE_RUNS_FNAME or path.endswith("/" + STAGE_RUNS_FNAME):
             lock_dirs.add(path[: -len(STAGE_RUNS_FNAME)].rstrip("/"))
         elif is_derived_file(path):
-            found = []
-            for ref in [base_refs[0], refs[OURS], refs[THEIRS]]:
-                try:
-                    found.append(json.loads(show(ref, path) or "null"))
-                except ValueError:
-                    found.append(None)
+            ours_text = show(refs[OURS], path)
             full_path = os.path.join(root, path)
             # One deleted on a side is made again if it's still needed
-            if found[1] is None or found[2] is None:
+            if ours_text is None or show(refs[THEIRS], path) is None:
                 if os.path.isfile(full_path):
                     os.remove(full_path)
                 repo.git.rm("-q", "--cached", "--ignore-unmatch", "--", path)
             else:
-                with open(full_path, "w", encoding="utf-8") as f:
-                    json.dump(merge_found(*found), f, indent=2)
-                    f.write("\n")
+                with open(full_path, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(ours_text)
                 repo.git.add("--", path)
             resolved_files.append(path)
     made: dict[str, str] = {}
@@ -761,18 +667,21 @@ def resolve_conflicts(
                 if stage not in conflicts:
                     conflicts.append(stage)
         local = {}
-        names = list(stages[OURS]) + list(stages[THEIRS])
         generated = [
             s
-            for s in conflicts
-            if calkit.pipeline.get_parent_stage_name(s, names) is not None
-            and qualified(lock_dir, s) not in choices
+            for s in decide_generated(conflicts)
+            if qualified(lock_dir, s) not in choices
         ]
         for stage in conflicts:
             if stage in generated:
                 continue
-            q = qualified(lock_dir, stage)
-            choice = choices.get(q, prefer)
+            # As it's shown, e.g., an item's own stage as the item
+            q = qualified(
+                lock_dir, calkit.pipeline.get_shown_stage_name(stage)
+            )
+            choice = choices.get(
+                q, choices.get(qualified(lock_dir, stage), prefer)
+            )
             if choice is None and choose is not None:
                 choice = choose(
                     q,
@@ -789,8 +698,7 @@ def resolve_conflicts(
                     "theirs, or rerun"
                 )
             made[q] = local[stage] = choice
-        # Those generated for a stage follow its choice
-        local |= decide_generated(generated, sides | local, names)
+        local |= decide_generated(generated)
         for stage, choice in local.items():
             sides[stage] = choice
             entry = {OURS: stages[OURS], THEIRS: stages[THEIRS]}.get(
@@ -845,13 +753,12 @@ def resolve_conflicts(
                     else ""
                 )
                 for out in entry.get("outs") or []:
-                    if not isinstance(out, dict) or not out.get("path"):
-                        continue
-                    path = posixpath.normpath(
-                        posixpath.join(lock_dir, wdir, out["path"])
-                    )
-                    if not is_derived_file(path):
-                        outputs[side].append(path)
+                    if isinstance(out, dict) and out.get("path"):
+                        outputs[side].append(
+                            posixpath.normpath(
+                                posixpath.join(lock_dir, wdir, out["path"])
+                            )
+                        )
         if files:
             repo.git.add("--", *files)
         resolved_files += files
@@ -882,6 +789,34 @@ def resolve_conflicts(
                 *differing,
             )
             resolved_files += [p for p in differing if p in unmerged]
+    # A dvc.yaml is compiled from its calkit.yaml and what stages found, e.g.,
+    # each item's detected inputs, so it's compiled again once they merged
+    for path in unmerged:
+        project_dir = posixpath.dirname(path)
+        ck_path = posixpath.join(project_dir, "calkit.yaml")
+        if (
+            posixpath.basename(path) != "dvc.yaml"
+            or ck_path in unmerged
+            or not os.path.isfile(os.path.join(root, ck_path))
+        ):
+            continue
+        project_path = os.path.join(root, project_dir)
+        # From ours, since compiling reads what it replaces
+        with open(
+            os.path.join(root, path), "w", encoding="utf-8", newline="\n"
+        ) as f:
+            f.write(show(refs[OURS], path) or "")
+        try:
+            calkit.pipeline.to_dvc(
+                ck_info=calkit.load_calkit_info(wdir=project_path),
+                wdir=project_path,
+                write=True,
+                manage_gitignore=False,
+            )
+        except Exception:
+            continue
+        repo.git.add("--", path)
+        resolved_files.append(path)
     return {
         "operation": name,
         "choices": made,

@@ -65,56 +65,19 @@ def test_merge_stages():
             assert "a" not in merged
         else:
             assert merged["a"]["outs"][0]["md5"] == expected
-    # A stage generated for another changed on both sides isn't a choice of
-    # its own: one detecting or hashing inputs reruns, since they're derived
-    # from what the merge combined, and one recording an item's outputs
-    # follows its item, which is named apart from it by its unsanitized name
-    gen = ["s/detect-inputs", "s/inputs/x-y", "s/outputs/x-y"]
-    base = {n: _entry("0") for n in ["s@x y", "s@z", "t"] + gen}
-    ours = base | {n: _entry("1") for n in ["s@x y", "s@z"] + gen}
-    theirs = base | {n: _entry("2") for n in ["s@x y", "s@z"] + gen}
+    # One detecting a stage's inputs changed on both sides isn't a choice:
+    # it reruns, since what it found comes from what the merge combined,
+    # while an item's own stage is a choice like any other
+    gen = ["s/detect-inputs", "s[x y]", "s[z]"]
+    base = {n: _entry("0") for n in ["t"] + gen}
+    ours = base | {n: _entry("1") for n in gen}
+    theirs = base | {n: _entry("2") for n in gen}
     merged, sides, conflicts = calkit.merge.merge_stages(
         base, ours, theirs, choices={}
     )
-    # Undecided while its item is, and kept in its place
-    assert conflicts == ["s@x y", "s@z", "s/outputs/x-y"]
-    assert sides["s/detect-inputs"] == sides["s/inputs/x-y"] == RERUN
+    assert conflicts == ["s[x y]", "s[z]"]
+    assert sides["s/detect-inputs"] == RERUN
     assert list(merged) == ["t"]
-    for choice, expected in [(OURS, "1"), (THEIRS, "2"), (RERUN, None)]:
-        merged, sides, conflicts = calkit.merge.merge_stages(
-            base, ours, theirs, choices={"s@x y": choice, "s@z": OURS}
-        )
-        assert not conflicts
-        assert sides["s/outputs/x-y"] == choice
-        assert sides["s/detect-inputs"] == RERUN
-        assert "s/detect-inputs" not in merged
-        if expected is None:
-            assert "s/outputs/x-y" not in merged
-        else:
-            assert merged["s/outputs/x-y"]["outs"][0]["md5"] == expected
-            assert list(merged).index("s/outputs/x-y") > list(merged).index(
-                "t"
-            )
-    # One whose item merged on its own takes the same side, and one whose
-    # item is gone, or unchanged, reruns
-    theirs["s@x y"] = base["s@x y"]
-    merged, sides, conflicts = calkit.merge.merge_stages(
-        base, ours, theirs, choices={"s@z": OURS}
-    )
-    assert not conflicts
-    assert sides["s/outputs/x-y"] == OURS
-    for item in [None, _entry("3")]:
-        both = {k: v for k, v in base.items() if k != "s@x y"}
-        if item is not None:
-            both["s@x y"] = item
-        merged, sides, conflicts = calkit.merge.merge_stages(
-            {k: v for k, v in base.items() if k != "s@x y"},
-            both | {n: _entry("1") for n in gen},
-            both | {n: _entry("2") for n in gen},
-            choices={},
-        )
-        assert not conflicts
-        assert sides["s/outputs/x-y"] == RERUN
 
 
 def test_merge_runs():
@@ -149,19 +112,15 @@ def test_merge_runs():
         base, ours, {}, {"a": e2}, {"a": THEIRS}
     )
     assert "a" not in merged
-    # Without dvc.lock, one generated for another stage that ran on both
-    # sides follows it as its dvc.lock entry does, so its record agrees
-    gen = ["s/detect-inputs", "s/outputs/x"]
-    base = {n: _run(e0, "1") for n in ["s@x"] + gen}
-    ours = {n: _run(e1, "2") for n in ["s@x"] + gen}
-    theirs = {n: _run(e2, "3") for n in ["s@x"] + gen}
+    # Without dvc.lock, one detecting inputs that ran on both sides reruns,
+    # as its dvc.lock entry does, so its record agrees
+    gen = ["s/detect-inputs", "s[x]"]
+    base = {n: _run(e0, "1") for n in gen}
+    ours = {n: _run(e1, "2") for n in gen}
+    theirs = {n: _run(e2, "3") for n in gen}
     merged, conflicts = calkit.merge.merge_runs(base, ours, theirs)
-    assert conflicts == ["s/outputs/x", "s@x"]
-    assert list(merged) == []
-    theirs["s@x"] = base["s@x"]
-    merged, conflicts = calkit.merge.merge_runs(base, ours, theirs)
-    assert not conflicts
-    assert merged == {"s/outputs/x": ours["s/outputs/x"], "s@x": ours["s@x"]}
+    assert conflicts == ["s[x]"]
+    assert merged == {}
 
 
 def test_run_driver(tmp_path, capsys):
@@ -206,9 +165,8 @@ def test_run_driver(tmp_path, capsys):
     ours_side = text.split("<<<<<<< ours")[1].split("=======")[0]
     assert "md5: '1'" in ours_side and "md5: '2'" not in ours_side
     assert "md5: '2'" in text.split("=======")[1]
-    # Only the stages people choose for are named, not those generated for
-    # them
-    gen = {"s@x": _entry("0"), "s/outputs/x": _entry("0")}
+    # Stages are named as they're shown, without those detecting inputs
+    gen = {"s[x]": _entry("0"), "s/detect-inputs": _entry("0")}
     paths = [
         write("base", lock(gen)),
         write("ours", lock({n: _entry("1") for n in gen})),
@@ -219,7 +177,9 @@ def test_run_driver(tmp_path, capsys):
     )
     assert capsys.readouterr().out.strip().endswith("dvc.lock: s@x")
     with open(paths[1]) as f:
-        assert f.read().count("<<<<<<< ours") == 2
+        text = f.read()
+    assert text.count("<<<<<<< ours") == 1
+    assert "s/detect-inputs" not in text
     # Run records too, keeping each one whole
     runs = [
         {"a": _run(_entry("0"), "1")},
@@ -247,13 +207,9 @@ def test_run_driver(tmp_path, capsys):
     )
     with open(paths[1]) as f:
         assert json.load(f) == {"a": runs[1]["a"], "b": runs[2]["b"]}
-    # What a stage found is never left in conflict, but left unknown where
-    # both sides changed it, so DVC reruns the stage that finds it
-    found = [
-        {"inputs": ["a.py", "b.py"], "md5": {"a.py": "0", "b.py": "0"}},
-        {"inputs": ["a.py", "b.py"], "md5": {"a.py": "1", "b.py": "0"}},
-        {"inputs": ["a.py", "b.py"], "md5": {"a.py": "2", "b.py": "0"}},
-    ]
+    # A stage's detected inputs are never left in conflict: ours are kept
+    # until detection, which reruns, finds them again
+    found = [{"inputs": ["a.py"]}, {"inputs": ["b.py"]}, {"inputs": ["c.py"]}]
     paths = [
         write(n, json.dumps(r, indent=2))
         for n, r in zip(["b", "o", "t"], found)
@@ -261,11 +217,7 @@ def test_run_driver(tmp_path, capsys):
     path = "sub/.calkit/detected-inputs/s/x.json"
     assert calkit.merge.run_driver(paths[0], paths[1], paths[2], path) == 0
     with open(paths[1]) as f:
-        merged = json.load(f)
-    assert merged == {
-        "inputs": ["a.py", "b.py"],
-        "md5": {"a.py": None, "b.py": "0"},
-    }
+        assert json.load(f) == found[1]
     # Anything it can't read gets Git's line-based merge
     paths = [
         write("b", "x\n-\ny\n"),
@@ -282,38 +234,6 @@ def test_run_driver(tmp_path, capsys):
         calkit.merge.run_driver(paths[0], paths[1], paths[2], "notes.txt") == 1
     )
     assert subprocess.call(["grep", "-q", "<<<<<<<", paths[1]]) == 0
-
-
-def test_merge_found():
-    merge = calkit.merge.merge_found
-    base = {"inputs": ["a", "b", "c"], "md5": {"a": "0", "b": "0", "c": "0"}}
-    # A side changed alone is taken, and changes to different paths are
-    # combined, for the detected inputs or the hashes of those made by
-    # other stages
-    ours = {"inputs": ["a", "b", "c"], "md5": {"a": "1", "b": "0", "c": "0"}}
-    assert merge(base, ours, base) == merge(base, base, ours) == ours
-    assert merge(base, ours, ours) == ours
-    theirs = {"inputs": ["a", "b", "c"], "md5": {"a": "0", "b": "2", "c": "0"}}
-    assert merge(base, ours, theirs) == {
-        "inputs": ["a", "b", "c"],
-        "md5": {"a": "1", "b": "2", "c": "0"},
-    }
-    assert merge({"md5": {}}, {"md5": {"x": "1"}}, {"md5": {"y": "2"}}) == {
-        "md5": {"x": "1", "y": "2"}
-    }
-    # Paths keep what either side added and neither removed, and a hash
-    # changed on both sides is unknown
-    ours = {"inputs": ["b", "c", "d"], "md5": {"b": "1", "c": "0", "d": "1"}}
-    theirs = {"inputs": ["a", "b", "e"], "md5": {"a": "0", "b": "2", "e": "2"}}
-    assert merge(base, ours, theirs) == {
-        "inputs": ["b", "d", "e"],
-        "md5": {"b": None, "d": "1", "e": "2"},
-    }
-    # As is anything else both changed, so it matches neither side
-    assert merge("a", "b", "c") is None
-    assert merge(None, {"inputs": ["a"]}, {"inputs": ["b"]}) == {
-        "inputs": ["a", "b"]
-    }
 
 
 def test_resolve_conflicts(tmp_dir):
@@ -342,14 +262,16 @@ def test_resolve_conflicts(tmp_dir):
         )
         return json.loads(out)["pipeline"]["stale_stage_names"]
 
-    def write_helper(a: int, b: int) -> None:
+    def write_helper(a: str, b: str) -> None:
         # Far enough apart for Git to combine edits to each
-        write("helper.py", f"A = {a}\n\n\n\n\nB = {b}\n")
+        write("helper.py", f"{a}\n\n\n\n\n{b}\n")
 
     subprocess.check_call(["calkit", "init"])
     with open(".gitignore", "a") as f:
         f.write("__pycache__/\n")
-    write_helper(1, 1)
+    write_helper("A = 1", "B = 1")
+    write("extra_t.py", "A = 2\n")
+    write("extra_o.py", "B = 4\n")
     for x in "ab":
         write(
             f"run_{x}.py",
@@ -380,39 +302,38 @@ def test_resolve_conflicts(tmp_dir):
             f,
         )
     commit("Base")
-    found_path = posixpath.join(calkit.pipeline.DETECTED_INPUTS_DIR, "each")
-    found_paths = [f"{found_path}/{x}.json" for x in "ab"]
-    # Git merges what generated stages find with Calkit's driver, in
-    # subprojects and stages' folders too
+    found_dir = posixpath.join(calkit.pipeline.DETECTED_INPUTS_DIR, "each")
+    found_paths = [f"{found_dir}/{x}.json" for x in "ab"]
+    assert read_json(found_paths[0]) == {"inputs": ["helper.py"]}
+    # Git merges detected inputs with Calkit's driver, in subprojects and
+    # stages' folders too
     attrs = git_(
         "check-attr",
         "merge",
         found_paths[0],
-        posixpath.join("sub", calkit.pipeline.INPUT_HASHES_DIR, "s", "x.json"),
+        posixpath.join("sub", calkit.pipeline.DETECTED_INPUTS_DIR, "x.json"),
     )
     assert attrs.stdout.count("merge: calkit") == 2, attrs.stdout
-    # What one side found again is just taken
+    # What one side changed is just taken
     main = git_("branch", "--show-current").stdout.strip()
     subprocess.check_call(["git", "checkout", "-qb", "one"])
-    write_helper(2, 1)
+    write_helper("A = 2", "B = 1")
     commit("One")
-    one_found = read_json(found_paths[0])
     subprocess.check_call(["git", "checkout", "-q", main])
     write("notes.txt", "notes\n")
     commit("Notes", run=False)
     assert git_("merge", "--no-edit", "one").returncode == 0
-    assert read_json(found_paths[0]) == one_found
     assert get_stale() == []
-    # When both sides change what a stage reads, so it found inputs with
-    # different hashes on each, only the stages people choose for conflict
+    # When both sides change what the items read, so detection found
+    # different inputs on each, only the items people choose for conflict
     subprocess.check_call(["git", "checkout", "-qb", "other"])
-    write_helper(2, 4)
+    write_helper("from extra_t import A", "B = 1")
     commit("Theirs")
-    side_md5s = [read_json(found_paths[0])["md5"]["helper.py"]]
     subprocess.check_call(["git", "checkout", "-q", main])
-    write_helper(4, 1)
+    write_helper("A = 2", "from extra_o import B")
     commit("Ours")
-    side_md5s.append(read_json(found_paths[0])["md5"]["helper.py"])
+    ours_found = read_json(found_paths[0])
+    assert ours_found == {"inputs": ["extra_o.py", "helper.py"]}
     repo = git.Repo(".")
     # Without Calkit on PATH, what was found is left for it to resolve
     git_dir = os.path.dirname(shutil.which("git") or "/usr/bin/git")
@@ -425,18 +346,14 @@ def test_resolve_conflicts(tmp_dir):
         assert not set(found_paths) & set(
             calkit.merge.get_unmerged_paths(repo)
         )
-        assert read_json(found_paths[0])["md5"] == {"helper.py": None}
+        assert read_json(found_paths[0]) == ours_found
         subprocess.check_call(["git", "merge", "--abort"])
     assert git_("merge", "other").returncode != 0
     unmerged = calkit.merge.get_unmerged_paths(repo)
     assert "helper.py" not in unmerged
     assert not set(found_paths) & set(unmerged)
-    # Neither side's hash is right for the combined file
     for found_path in found_paths:
-        assert read_json(found_path) == {
-            "inputs": ["helper.py"],
-            "md5": {"helper.py": None},
-        }
+        assert read_json(found_path) == ours_found
     asked = []
 
     def choose(name: str, info: dict) -> str:
@@ -447,27 +364,27 @@ def test_resolve_conflicts(tmp_dir):
     assert asked == ["each@a", "each@b"]
     assert result["choices"] == {"each@a": OURS, "each@b": THEIRS}
     assert result["unmerged"] == []
-    # Finding them is rerun, whichever side its stage took, so the next run
-    # finds them again, and the items run with them
+    # Detection is rerun, so the next run finds the inputs again, and the
+    # items run with them
     lock = calkit.dvc.read_lock_stages()
     with open(calkit.STAGE_RUNS_FPATH) as f:
         runs = json.load(f)
     assert "each/detect-inputs" not in lock
     assert "each/detect-inputs" not in runs
-    for n in ["each@a", "each@b"]:
+    for n in ["each[a]", "each[b]"]:
         assert runs[n]["dvc_lock_hash"] == calkit.dvc.stage_lock_hash(lock[n])
-    for x, text in [("a", "5"), ("b", "6")]:
+    for x, text in [("a", "6"), ("b", "3")]:
         with open(f"out-{x}.txt") as f:
             assert f.read() == text
-    assert read_json(found_paths[0])["md5"] == {"helper.py": None}
     stale = get_stale()
     assert {"each@a", "each@b"} <= set(stale), stale
     subprocess.check_call(["git", "commit", "-qm", "Merge"])
     subprocess.check_call(["calkit", "run"])
     for found_path in found_paths:
-        md5 = read_json(found_path)["md5"]["helper.py"]
-        assert isinstance(md5, str) and md5 not in side_md5s
+        assert read_json(found_path) == {
+            "inputs": ["extra_o.py", "extra_t.py", "helper.py"]
+        }
     for x in "ab":
         with open(f"out-{x}.txt") as f:
-            assert f.read() == "8"
+            assert f.read() == "6"
     assert get_stale() == []

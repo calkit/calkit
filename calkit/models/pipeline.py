@@ -649,8 +649,7 @@ class Stage(Model):
     outputs: list[StageOutput] = Field(
         default=[],
         description="Paths this stage produces. A 'list-file' entry names a "
-        "file listing more of them, which a stage after each item of an "
-        "iterated stage records.",
+        "file listing more of them.",
         json_schema_extra=_allow_null,
     )
     always_run: bool = Field(
@@ -1214,14 +1213,14 @@ class Stage(Model):
                 cmd += f" --out {out.path}"
         # Check for any missing outs in dvc_outs (e.g., implicit notebook
         # stage outputs).
-        for out in self.dvc_outs:
-            if isinstance(out, str):
-                txt = f" --out {out}"
+        for dvc_out in self.dvc_outs:
+            if isinstance(dvc_out, str):
+                txt = f" --out {dvc_out}"
                 if txt not in cmd:
                     cmd += txt
-            elif isinstance(out, dict):
-                out_path = list(out.keys())[0]
-                if not out[out_path].get("persist", False):
+            elif isinstance(dvc_out, dict):
+                out_path = list(dvc_out.keys())[0]
+                if not dvc_out[out_path].get("persist", False):
                     txt = f" --out {out_path}"
                     if txt not in cmd:
                         cmd += txt
@@ -1356,11 +1355,11 @@ class PythonScriptStage(Stage):
     script_path: RelativeChildPathString = Field(
         description="Path to the Python script to run."
     )
-    detect_inputs: bool | str | list[str] = Field(
+    detect_inputs: bool | list[str] = Field(
         default=False,
         description="Detect the files the script reads, e.g., local modules it imports, "
-        "in a stage of its own that runs first, so they needn't be listed "
-        "in 'inputs'. Paths detect from those files instead. Detection "
+        "before it runs, so they needn't be listed "
+        "in 'inputs'. A list of files detects from them instead. Detection "
         "reruns when the script or what it last detected changes.",
     )
     args: list[str] = Field(
@@ -3005,11 +3004,11 @@ class MatlabStage(Stage):
     # 'calkit matlab' can skip, since 'calkit run' checked it
     _in_matlab_docker_env: bool = PrivateAttr(default=False)
 
-    detect_inputs: bool | str | list[str] = Field(
+    detect_inputs: bool | list[str] = Field(
         default=False,
         description="Detect the files the code reads, e.g., functions it calls, "
-        "in a stage of its own that runs first, so they needn't be listed "
-        "in 'inputs'. Paths detect from those files instead. Detection "
+        "before it runs, so they needn't be listed "
+        "in 'inputs'. A list of files detects from them instead. Detection "
         "reruns when the code or what it last detected changes.",
     )
     matlab_path: (
@@ -3108,11 +3107,11 @@ NORC_ARGS = {"bash": " --noprofile --norc", "zsh": " -f", "sh": ""}
 class ShellCommandStage(Stage):
     kind: Literal["shell-command"]
     command: str = Field(description="Shell command to run.")
-    detect_inputs: bool | str | list[str] = Field(
+    detect_inputs: bool | list[str] = Field(
         default=False,
         description="Detect the files the command reads, e.g., scripts it runs, "
-        "in a stage of its own that runs first, so they needn't be listed "
-        "in 'inputs'. Paths detect from those files instead. Detection "
+        "before it runs, so they needn't be listed "
+        "in 'inputs'. A list of files detects from them instead. Detection "
         "reruns when the command or what it last detected changes.",
     )
     shell: Literal["sh", "bash", "zsh"] = Field(
@@ -3182,11 +3181,11 @@ class ShellScriptStage(Stage):
     script_path: RelativeChildPathString = Field(
         description="Path to the shell script to run."
     )
-    detect_inputs: bool | str | list[str] = Field(
+    detect_inputs: bool | list[str] = Field(
         default=False,
         description="Detect the files the script reads, e.g., scripts it sources, "
-        "in a stage of its own that runs first, so they needn't be listed "
-        "in 'inputs'. Paths detect from those files instead. Detection "
+        "before it runs, so they needn't be listed "
+        "in 'inputs'. A list of files detects from them instead. Detection "
         "reruns when the script or what it last detected changes.",
     )
     args: list[str] = Field(
@@ -3251,11 +3250,11 @@ class RScriptStage(Stage):
     script_path: RelativeChildPathString = Field(
         description="Path to the R script to run."
     )
-    detect_inputs: bool | str | list[str] = Field(
+    detect_inputs: bool | list[str] = Field(
         default=False,
         description="Detect the files the script reads, e.g., files it sources, "
-        "in a stage of its own that runs first, so they needn't be listed "
-        "in 'inputs'. Paths detect from those files instead. Detection "
+        "before it runs, so they needn't be listed "
+        "in 'inputs'. A list of files detects from them instead. Detection "
         "reruns when the script or what it last detected changes.",
     )
     args: list[str] = Field(
@@ -3280,11 +3279,11 @@ class JuliaScriptStage(Stage):
     script_path: RelativeChildPathString = Field(
         description="Path to the Julia script to run."
     )
-    detect_inputs: bool | str | list[str] = Field(
+    detect_inputs: bool | list[str] = Field(
         default=False,
         description="Detect the files the script reads, e.g., files it includes, "
-        "in a stage of its own that runs first, so they needn't be listed "
-        "in 'inputs'. Paths detect from those files instead. Detection "
+        "before it runs, so they needn't be listed "
+        "in 'inputs'. A list of files detects from them instead. Detection "
         "reruns when the script or what it last detected changes.",
     )
     args: list[str] = Field(
@@ -3617,11 +3616,11 @@ class JupyterNotebookStage(Stage):
 
     kind: Literal["jupyter-notebook"] = "jupyter-notebook"
     notebook_path: str = Field(description="Path to the notebook to execute.")
-    detect_inputs: bool | str | list[str] = Field(
+    detect_inputs: bool | list[str] = Field(
         default=False,
         description="Detect the files the notebook reads, e.g., local modules it imports, "
-        "in a stage of its own that runs first, so they needn't be listed "
-        "in 'inputs'. Paths detect from those files instead. Detection "
+        "before it runs, so they needn't be listed "
+        "in 'inputs'. A list of files detects from them instead. Detection "
         "reruns when the notebook or what it last detected changes.",
     )
     cleaned_ipynb_storage: Literal["git", "dvc"] | None = Field(

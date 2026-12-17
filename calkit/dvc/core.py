@@ -9,7 +9,6 @@ import logging
 import os
 import posixpath
 import re
-import shlex
 import sys
 import threading
 from collections.abc import Collection, Container, Iterator
@@ -305,6 +304,8 @@ def skip_stages(
     from dvc.stage import Stage
     from dvc.stage.loader import StageLoader
 
+    import calkit.pipeline
+
     def reason_for(stage: Any) -> str | None:
         name = getattr(stage, "name", None)
         dvcfile = getattr(stage, "dvcfile", None)
@@ -312,7 +313,9 @@ def skip_stages(
             return None
         if os.path.normpath(os.path.relpath(dvcfile.path)) != "dvc.yaml":
             return None
-        reason = reasons.get(name, reasons.get(name.split("@")[0]))
+        reason = reasons.get(
+            name, reasons.get(calkit.pipeline.get_calkit_stage_name(name))
+        )
         if reason is None:
             # A stage Calkit generated from another says which one
             match = re.match(
@@ -321,14 +324,6 @@ def skip_stages(
             )
             if match:
                 reason = reasons.get(match.group(1))
-        if reason is None:
-            # One finding a stage's inputs or outputs names it when run
-            words = str(getattr(stage, "cmd", None) or "").split()
-            if words[:3] in (
-                ["calkit", "detect", "stage-inputs"],
-                ["calkit", "detect", "stage-outputs"],
-            ):
-                reason = reasons.get(shlex.split(stage.cmd)[3])
         return reason
 
     original_load = StageLoader.__dict__["load_stage"]
@@ -418,6 +413,8 @@ def thaw_stages(names: set[str], force_only: bool = False) -> Iterator[None]:
     import dvc.repo.reproduce
     from dvc.stage.loader import StageLoader
 
+    import calkit.pipeline
+
     original_load = StageLoader.__dict__["load_stage"]
 
     def load_stage(cls: Any, *args: Any, **kwargs: Any) -> Any:
@@ -425,7 +422,7 @@ def thaw_stages(names: set[str], force_only: bool = False) -> Iterator[None]:
         name = getattr(stage, "name", None) or ""
         dvcfile = getattr(stage, "dvcfile", None)
         if (
-            name.split("@")[0] in names
+            calkit.pipeline.get_calkit_stage_name(name) in names
             and dvcfile is not None
             and os.path.normpath(os.path.relpath(dvcfile.path)) == "dvc.yaml"
         ):
@@ -439,7 +436,7 @@ def thaw_stages(names: set[str], force_only: bool = False) -> Iterator[None]:
 
         def repro_thawed_only(stage: Any, **stage_kwargs: Any) -> Any:
             name = getattr(stage, "name", None) or ""
-            if name.split("@")[0] not in names:
+            if calkit.pipeline.get_calkit_stage_name(name) not in names:
                 stage_kwargs["force"] = False
             return repro_fn(stage, **stage_kwargs)
 
@@ -2036,6 +2033,7 @@ def get_git_output_paths(  # type: ignore[no-any-unimported]
     """
     import calkit.latex
     import calkit.markdown
+    import calkit.pipeline
     from calkit.models.pipeline import (
         JsonToLatexStage,
         JupyterNotebookStage,
@@ -2050,9 +2048,13 @@ def get_git_output_paths(  # type: ignore[no-any-unimported]
     base = Path(wdir or ".").resolve()
     if ck_info is None:
         ck_info = calkit.load_calkit_info(wdir=wdir)
-    # Markdown stages stand for the stages their blocks declare
+    # Markdown stages stand for the stages their blocks declare, and an
+    # iterated one finding paths for a stage per item
     try:
-        expanded = calkit.markdown.expand_ck_info(ck_info, wdir=wdir).ck_info
+        expanded = calkit.pipeline.expand_found_paths(
+            calkit.markdown.expand_ck_info(ck_info, wdir=wdir).ck_info,
+            wdir=wdir,
+        )
         stages = Pipeline.model_validate(expanded["pipeline"]).stages
     except Exception:
         stages = {}

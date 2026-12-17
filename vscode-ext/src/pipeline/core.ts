@@ -352,49 +352,77 @@ export function classifyStaleStage(
   };
 }
 
-// What compiling names the stages it makes for a stage that detects its
-// inputs or lists them in files; mirrors the constants by
-// DETECT_INPUTS_SUFFIX in calkit/pipeline/core.py
+// What compiling names the stage detecting a stage's inputs, after it;
+// mirrors DETECT_INPUTS_SUFFIX in calkit/pipeline/core.py
 const DETECT_INPUTS_SUFFIX = "/detect-inputs";
-const ITEM_STAGE_INFIXES = ["/inputs/", "/outputs/"];
 
-// The name of the stage compiling made a stage for, e.g., "S" for
-// "S/detect-inputs", or undefined if it made none. One made for an item,
-// e.g., "S/outputs/<item>", is the item's "S@<item>" among `stageNames`, or
-// else "S", since its name is the item's with characters outside [\w.-]
-// replaced. Mirrors calkit's `get_generated_stage_parent`.
-export function getParentStageName(
+// The stage one compiling made is for, with its item: ["S", "x"] for the
+// stage item "x" compiled to, "S[x]", ["S", undefined] for the one detecting
+// S's inputs, "S/detect-inputs", or undefined if it isn't one. A prefix,
+// e.g., a subproject's "sub:", is kept on the stage's name. Mirrors calkit's
+// `parse_generated_stage_name`.
+export function parseGeneratedStageName(
   name: string,
-  stageNames: Iterable<string> = [],
-): string | undefined {
-  if (name.endsWith(DETECT_INPUTS_SUFFIX)) {
-    return name.slice(0, -DETECT_INPUTS_SUFFIX.length) || undefined;
+): [string, string | undefined] | undefined {
+  const prefix = name.slice(0, name.lastIndexOf(":") + 1);
+  const bare = name.slice(prefix.length);
+  if (bare.endsWith(DETECT_INPUTS_SUFFIX) && bare !== DETECT_INPUTS_SUFFIX) {
+    return [prefix + bare.slice(0, -DETECT_INPUTS_SUFFIX.length), undefined];
   }
-  for (const infix of ITEM_STAGE_INFIXES) {
-    const at = name.lastIndexOf(infix);
-    const parent = name.slice(0, at);
-    const item = name.slice(at + infix.length);
-    if (!parent || at < 0 || !item || /[/@]/.test(item)) {
-      continue;
-    }
-    for (const other of stageNames) {
-      const otherItem = other.slice(parent.length + 1);
-      if (
-        other.startsWith(`${parent}@`) &&
-        otherItem.replace(/[^\p{L}\p{N}_.-]/gu, "-") === item
-      ) {
-        return other;
-      }
-    }
-    return parent;
+  // Stage names have no "[", and items can have one
+  const start = bare.indexOf("[");
+  if (start > 0 && bare.endsWith("]") && start < bare.length - 2) {
+    return [prefix + bare.slice(0, start), bare.slice(start + 1, -1)];
   }
   return undefined;
 }
 
-// The stage the sidebar shows for one `calkit status` reports: an item's
-// stage, or the one compiling made a stage for.
+// The name a DVC stage is shown as: "S@x" for the stage item "x" compiled
+// to, "S" for the one detecting S's inputs, and any other's own name.
+// Mirrors calkit's `get_shown_stage_name`.
 export function getShownStageName(name: string): string {
-  return (getParentStageName(name) ?? name).split("@")[0];
+  const parsed = parseGeneratedStageName(name);
+  if (!parsed) {
+    return name;
+  }
+  const [stageName, itemName] = parsed;
+  return itemName === undefined ? stageName : `${stageName}@${itemName}`;
+}
+
+// The name in calkit.yaml of the stage a DVC stage is compiled from, e.g.,
+// "S" for "S@x", "S[x]", or "S/detect-inputs", which is how the sidebar
+// keys stages. Mirrors calkit's `get_calkit_stage_name`.
+export function getCalkitStageName(name: string): string {
+  return getShownStageName(name).split("@")[0];
+}
+
+// DVC stages as the sidebar shows them: the stages an iterated stage's
+// items compiled to as one stage iterating over them, and none for
+// detecting a stage's inputs, which `calkit status` counts toward it.
+export function foldDvcStages(
+  stages: Record<string, DvcStage>,
+): Record<string, DvcStage> {
+  const folded: Record<string, DvcStage> = {};
+  for (const [name, stage] of Object.entries(stages)) {
+    const parsed = parseGeneratedStageName(name);
+    if (!parsed) {
+      folded[name] = stage;
+      continue;
+    }
+    const [stageName, itemName] = parsed;
+    if (itemName === undefined) {
+      continue;
+    }
+    // Only its name is known of an item's values
+    const into = (folded[stageName] ??= { foreach: {}, do: {} });
+    const body = (into.do ??= {});
+    into.foreach = { ...into.foreach, [itemName]: { item: itemName } };
+    body.cmd ??= stage.cmd;
+    for (const key of ["deps", "outs"] as const) {
+      body[key] = [...(body[key] ?? []), ...(stage[key] ?? [])];
+    }
+  }
+  return folded;
 }
 
 function unionPaths(
@@ -405,15 +433,15 @@ function unionPaths(
 }
 
 // Merge the per-stage staleness detail from `calkit status --json` down to
-// the stages the sidebar shows: an iterated stage's items' ("sim@a"), and
-// those of the stages compiling made for one, e.g., "sim/detect-inputs",
-// so the stage is stale for all their reasons.
+// base stage names. Iterated stages report one entry per item
+// ("benchmark@zdt1"); the sidebar keys stages by the base name, so union
+// each item's modified paths/flags under "benchmark".
 export function collapseStaleStageDetails(
   raw: Record<string, StaleStageDetail>,
 ): Record<string, StaleStageDetail> {
   const merged: Record<string, StaleStageDetail> = {};
   for (const [key, detail] of Object.entries(raw)) {
-    const base = getShownStageName(key);
+    const base = getCalkitStageName(key);
     const existing = merged[base];
     if (!existing) {
       merged[base] = {

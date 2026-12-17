@@ -567,7 +567,7 @@ export function getValueText(
   const value = resolveKey(parseResults(text, path), key);
   if (isMapping(value)) {
     throw new Error(
-      `${key} in ${path} is a result, not a value; link it as a result`,
+      `${key} in ${path} is values, not a value; link it as values`,
     );
   }
   return getText(value, format);
@@ -593,10 +593,10 @@ export function getRows(
 }
 
 /**
- * A result's keys beside their values, from a results file's text, or from
- * the result nested at `key` in it.
+ * Values' keys beside their values, from a file of them, e.g., results, or
+ * from the values nested at `key` in it.
  */
-export function getResultRows(
+export function getValuesRows(
   text: string,
   path: string,
   key: string | null,
@@ -606,7 +606,7 @@ export function getResultRows(
   if (!isMapping(value)) {
     const where = key === null ? path : `${key} in ${path}`;
     throw new Error(
-      `${where} is a single value, not a result; link it as a value`,
+      `${where} is a single value, not values; link it as a value`,
     );
   }
   const rows = getRows(value);

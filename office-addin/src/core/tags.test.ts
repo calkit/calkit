@@ -72,39 +72,30 @@ describe("tags", () => {
     // A named component is linked by its name rather than its path, and a
     // named value needs no key
     const names = {
-      result: { wake: ["results/wake.json", null] as [string, null] },
+      values: { wake: ["results/wake.json", null] as [string, null] },
       value: { u: ["results/wake.json", "case.u"] as [string, string] },
     };
-    const named = getComponent("calkit:?kind=result&name=wake");
-    expect(named).toMatchObject({ kind: "result", path: "", name: "wake" });
+    const named = getComponent("calkit:?kind=values&name=wake");
+    expect(named).toMatchObject({ kind: "values", path: "", name: "wake" });
     expect(resolveComponent(named, names)).toMatchObject({
       path: "results/wake.json",
       key: null,
     });
     expect(getTag(resolveComponent(named, names))).toBe(
-      "calkit:?kind=result&name=wake",
+      "calkit:?kind=values&name=wake",
     );
-    expect(() => resolveComponent(named, {})).toThrow("no result is named");
+    expect(() => resolveComponent(named, {})).toThrow("no values is named");
     const value = resolveComponent(
       getComponent("calkit:?kind=value&name=u&format=.1f"),
       names,
     );
     expect(value).toMatchObject({ path: "results/wake.json", key: "case.u" });
     expect(getTag(value)).toBe("calkit:?kind=value&name=u&format=.1f");
-    // A result is also linked by its file's path, with a key picking one
+    // Values are also linked by their file's path, with a key picking those
     // nested in it
     expect(
-      getComponent("calkit:results/wake.json?kind=result&key=case"),
-    ).toMatchObject({ kind: "result", path: "results/wake.json", key: "case" });
-    // Parameters are calkit.yaml's, so they're named, and one may be scoped
-    // to a notebook stage
-    const param = getComponent("calkit:?kind=parameter&name=n&stage=fit");
-    expect(param).toMatchObject({ path: "", name: "n", stage: "fit" });
-    expect(getTag(param)).toBe("calkit:?kind=parameter&name=n&stage=fit");
-    expect(resolveComponent(param, {})).toBe(param);
-    expect(getTag(getComponent("calkit:?kind=parameters"))).toBe(
-      "calkit:?kind=parameters",
-    );
+      getComponent("calkit:results/wake.json?kind=values&key=case"),
+    ).toMatchObject({ kind: "values", path: "results/wake.json", key: "case" });
     // A link names its project, and is read as the deck's own only if
     // that's what its project is called, or was
     const here = { hub: "calkit.io", owner: "alice", name: "wake" };
@@ -124,7 +115,7 @@ describe("tags", () => {
       ]).path,
     ).toBe("figures/a.png");
     expect(() => getComponent(absolute)).toThrow("another project");
-    const namedHere = "calkit://calkit.io/alice/wake?kind=result&name=w";
+    const namedHere = "calkit://calkit.io/alice/wake?kind=values&name=w";
     expect(getTag(getComponent(namedHere, [here]))).toBe(namedHere);
     expect(parseProjectUri(getProjectUri(here))).toEqual(here);
     for (const uri of [null, "", "calkit://calkit.io/alice", "calkit:a/w"]) {
@@ -146,18 +137,15 @@ describe("tags", () => {
       "calkit://calkit.io/alice?kind=figure",
       "calkit://calkit.io/alice/wake/../b.png?kind=figure",
       // Never both a name and a path
-      "calkit:r.json?kind=result&name=wake",
+      "calkit:r.json?kind=values&name=wake",
       "calkit:a.png?kind=figure&name=a",
       // A named value has its own key
       "calkit:?kind=value&name=u&key=x",
-      "calkit:?kind=result",
+      "calkit:?kind=values",
       "calkit:?kind=figure&key=x",
-      "calkit:r.json?kind=result&format=.2f",
-      "calkit:r.json?kind=table&stage=fit",
-      "calkit:?kind=parameter",
-      "calkit:p.yaml?kind=parameter&name=n",
-      "calkit:?kind=parameters&name=n",
-      "calkit:?kind=parameter&name=n&key=x",
+      "calkit:r.json?kind=values&format=.2f",
+      "calkit:?kind=result&name=wake",
+      "calkit:?kind=parameters",
     ]) {
       expect(() => getComponent(bad, [here]), bad).toThrow();
     }

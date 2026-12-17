@@ -417,8 +417,7 @@ export class PowerPointHost implements PresentationHost {
               const component = getComponent(value.tag, local);
               if (!TEXT_KINDS.includes(component.kind)) {
                 throw new Error(
-                  `shows ${getLabel(component)} in its text, not a value ` +
-                    "or a parameter",
+                  `shows ${getLabel(component)} in its text, not a value`,
                 );
               }
               linked.push({

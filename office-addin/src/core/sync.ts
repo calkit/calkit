@@ -6,7 +6,7 @@ import { load as loadYaml } from "js-yaml";
 
 import { getPicture, type Picture } from "./figures";
 import type { LinkedShape, PresentationHost } from "./host";
-import { getNames, getParameters, type ProjectInfo } from "./project";
+import { getNames, type ProjectInfo } from "./project";
 import { getTableRows, padRows } from "./tables";
 import {
   getLabel,
@@ -16,13 +16,7 @@ import {
   type Component,
   type LinkProject,
 } from "./tags";
-import {
-  getResultRows,
-  getRows,
-  getText,
-  getValueText,
-  MissingKeyError,
-} from "./values";
+import { getValueText, getValuesRows, MissingKeyError } from "./values";
 
 /** Reads a project's files once each, however many shapes show them. */
 export class ProjectFiles {
@@ -72,16 +66,9 @@ export class ProjectFiles {
     return resolveComponent(component, getNames(await this.getInfo()));
   }
 
-  /** What a shape showing a value or a parameter shows. */
+  /** What a shape showing a value shows. */
   async getValueText(linked: Component): Promise<string> {
     const component = await this.resolve(linked);
-    if (component.kind === "parameter") {
-      const params = getParameters(await this.getInfo(), component.stage);
-      if (!(component.name! in params)) {
-        throw new Error(`There's no parameter '${component.name}'`);
-      }
-      return getText(params[component.name!], component.format);
-    }
     if (component.key === null) {
       throw new Error(`${getTag(component)} has no key`);
     }
@@ -101,20 +88,15 @@ export class ProjectFiles {
   }
 
   /**
-   * What a table showing a table, a result, or parameters shows: a
-   * table's cells, header first, or keys beside their values.
+   * What a table showing a table or values shows: a table's cells, header
+   * first, or each key beside its value.
    */
   async getTableRows(linked: Component): Promise<string[][]> {
     const component = await this.resolve(linked);
     let rows: string[][];
-    if (component.kind === "parameters") {
-      rows = getRows(getParameters(await this.getInfo(), component.stage));
-      if (!rows.length) {
-        throw new Error("There are no parameters");
-      }
-    } else if (component.kind === "result") {
+    if (component.kind === "values") {
       try {
-        rows = getResultRows(
+        rows = getValuesRows(
           await this.getText(component.path),
           component.path,
           component.key,

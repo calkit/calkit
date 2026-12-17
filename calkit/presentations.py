@@ -404,18 +404,68 @@ def get_names(
     """A project's named components' paths and keys, by kind and name, or
     none if its calkit.yaml can't be read.
 
-    Only results have names so far.
+    Names come from the figures and tables sections, results, where one
+    with a key names a value, and stage outputs, with the values they name,
+    as documents read them.
+    The named entities registry (#2429) can replace this, and checks names
+    rather than skipping what it can't read.
     """
     import calkit
-    from calkit.markdown import results_by_name
 
     try:
-        results = results_by_name(
-            calkit.load_calkit_info(wdir=project_dir, read_only=True)
-        )
+        ck_info = calkit.load_calkit_info(wdir=project_dir, read_only=True)
     except Exception:
         return {}
-    return {"result": {name: (path, None) for name, path in results.items()}}
+    names: dict[str, dict[str, tuple[str, str | None]]] = {}
+
+    def add(
+        kind: str, name: Any, path: Any, key: Any = None, wdir: str = ""
+    ) -> None:
+        if isinstance(name, str) and name and isinstance(path, str) and path:
+            path = posixpath.normpath(posixpath.join(wdir or "", path))
+            names.setdefault(kind, {})[name] = (
+                path,
+                str(key) if key else None,
+            )
+
+    def get_list(value: Any) -> list[dict]:
+        if not isinstance(value, list):
+            return []
+        return [v for v in value if isinstance(v, dict)]
+
+    for section, kind in (("figures", "figure"), ("tables", "table")):
+        for entry in get_list(ck_info.get(section)):
+            add(kind, entry.get("name"), entry.get("path"))
+    for entry in get_list(ck_info.get("results")):
+        kind = "value" if entry.get("key") else "result"
+        add(kind, entry.get("name"), entry.get("path"), entry.get("key"))
+    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    for stage in stages.values() if isinstance(stages, dict) else []:
+        if not isinstance(stage, dict):
+            continue
+        wdir = str(stage.get("wdir") or "")
+        for output in get_list(stage.get("outputs")):
+            # One naming values is a result, which needn't say so
+            output_kind = output.get("kind") or (
+                "result" if output.get("values") else None
+            )
+            if output_kind in ("figure", "table", "result"):
+                add(
+                    output_kind,
+                    output.get("name"),
+                    output.get("path"),
+                    wdir=wdir,
+                )
+            for value in get_list(output.get("values")):
+                if value.get("key"):
+                    add(
+                        "value",
+                        value.get("name"),
+                        output.get("path"),
+                        value.get("key"),
+                        wdir,
+                    )
+    return names
 
 
 def _get_text(value: Any, fmt: str | None = None) -> str:

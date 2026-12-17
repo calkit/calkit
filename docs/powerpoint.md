@@ -76,6 +76,16 @@ The examples below are written that way for short:
   declared in `calkit.yaml` with a name,
   is shown the same way and linked by its name instead of its path,
   e.g., `calkit:?kind=result&name=gain`.
+
+<!-- TODO: needs human review -->
+
+Anything named in `calkit.yaml` is linked by its name,
+as [documents](latex.md) refer to it:
+a figure or table its section names,
+a result a stage outputs or `results` lists,
+or a value one of them names with its key,
+e.g., `calkit:?kind=value&name=slope`, with no key.
+
 - **A table** is a table linked to a CSV or TSV file,
   e.g., `calkit:results/monthly.csv?kind=table`.
   Its cells are filled with the file's, header first,

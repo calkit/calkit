@@ -15778,7 +15778,7 @@
     },
     "TypstStage": {
       "additionalProperties": false,
-      "description": "A stage that compiles a Typst document to a PDF.\n\nIt compiles with the project's folder as Typst's root, so the document\nand Calkit's library, written beside it when the pipeline compiles if\nit imports it, read the project's files by their paths relative to the\nproject. The files its ``ckvalue``, ``ckfigure``, ``cktable``, and\n``ckinclude`` calls read, and the Typst files it imports or includes,\nare inputs without being listed.\n\nTypst comes from the stage's environment, e.g., ``typst`` in a Pixi or\nConda one, or the machine's with ``_system``.",
+      "description": "A stage that compiles a Typst document to a PDF.\n\nIt compiles with the project's folder as Typst's root, so the document\nand Calkit's library, written where each of its Typst files imports it\nfrom when the pipeline compiles, read the project's files by their\npaths relative to the project. Its inputs, without being listed, are\nthe Typst files it imports or includes, the library, and the files\nthey read with ``ckvalue``, ``ckfigure``, ``cktable``, and\n``ckinclude``, or with Typst's own functions, e.g., ``image``, given\nthe path as written. A file Calkit's functions read that isn't there\nand nothing makes shows as ``??``, or a placeholder, rather than\nstopping the compile.\n\nTypst comes from the stage's environment, e.g., ``typst`` in a Pixi or\nConda one, or the machine's with ``_system``.",
       "properties": {
         "always_run": {
           "default": false,

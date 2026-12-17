@@ -6065,6 +6065,38 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
         "photo": f"gimp-export stages need gimp, which isn't installed; {hint}",
     }
     assert by_requirements == {"drawn": ["inkscape"], "photo": ["gimp"]}
+    # Typst from this machine is offered too, but not when an environment
+    # provides it
+    path_before = os.environ["PATH"]
+    monkeypatch.setenv("PATH", os.getcwd())
+    ck_info["pipeline"]["stages"]["paper"] = {
+        "kind": "typst",
+        "environment": "_system",
+        "target_path": "paper.typ",
+    }
+    ck_info["pipeline"]["stages"]["paper-env"] = {
+        "kind": "typst",
+        "environment": "my-pixi",
+        "target_path": "paper.typ",
+    }
+    ck_info.setdefault("environments", {})["my-pixi"] = {
+        "kind": "pixi",
+        "path": "pixi.toml",
+    }
+    by_requirements = {}
+    gated, errors = calkit.pipeline.get_gated_stages(
+        ck_info,
+        stage_names=["paper", "paper-env"],
+        interactive=False,
+        system_info={},
+        requirements_by_stage=by_requirements,
+    )
+    assert errors["paper"] == (
+        f"typst stages need typst, which isn't installed; {hint}"
+    )
+    assert by_requirements["paper"] == ["typst"]
+    assert "typst" not in by_requirements.get("paper-env", [])
+    monkeypatch.setenv("PATH", path_before)
     monkeypatch.setattr(INKSCAPE, "executables", [sys.executable])
     gated, errors = calkit.pipeline.get_gated_stages(
         ck_info, stage_names=["drawn"], interactive=False

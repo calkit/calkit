@@ -324,7 +324,7 @@ def test_nix_installer_registered_only_on_unix():
     assert install.get_unsupported_message("pixi") is None
 
 
-def test_bk_installer_per_platform() -> None:
+def test_installer_per_platform() -> None:
     # macOS takes Buildkite's own tap: Homebrew core's ``bk`` is an
     # unrelated EPUB reader, and its ``buildkite`` formula installs the
     # command as ``buildkite``
@@ -348,6 +348,20 @@ def test_bk_installer_per_platform() -> None:
         assert "Buildkite.CLI" in entry["script"]
     # Installable on every platform, so there's no unsupported message
     assert install.get_unsupported_message("bk") is None
+    # Typst, which a typst stage on the _system environment needs, is one
+    # program on every platform
+    for platform, script, path_add in [
+        ("darwin", "brew install typst", None),
+        ("linux", "pixi global install typst", "~/.pixi/bin"),
+        ("win32", "Typst.Typst", "WinGet"),
+    ]:
+        with mock.patch("calkit.install.sys.platform", platform):
+            entry = install.get_installer("typst")
+            assert entry is not None
+            assert script in entry["script"]
+            if path_add is not None:
+                assert path_add in str(entry["path_add"])
+    assert install.get_unsupported_message("typst") is None
 
 
 def test_install_nix_on_windows_surfaces_wsl2_message(monkeypatch):

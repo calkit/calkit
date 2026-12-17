@@ -1328,6 +1328,14 @@ export type Document = {
    * Stage
    */
   stage?: string | null
+  /**
+   * Files
+   */
+  files?: Array<string> | null
+  /**
+   * Detected
+   */
+  detected?: boolean
 }
 
 /**
@@ -4576,6 +4584,13 @@ export type Presentation = {
    */
   content?: string | null
   stage_info?: DvcPipelineStage | null
+  /**
+   * Calkit Stage
+   */
+  calkit_stage?: {
+    [key: string]: unknown
+  } | null
+  stage_status?: StageStatus | null
   /**
    * Url
    */

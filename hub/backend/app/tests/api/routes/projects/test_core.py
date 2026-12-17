@@ -23,6 +23,7 @@ from app.api.routes.projects.core import (
     _normalize_artifact_file_path,
     get_project_comments,
     get_project_issues,
+    make_comment_issue_footer,
 )
 from app.config import settings
 from app.core import ryaml
@@ -1107,9 +1108,10 @@ def _get_declared_at_ref(
     ck_key: str,
     declared: list,
     extra: dict | None = None,
+    tracked: list[str] | None = None,
 ):
     """GET an artifact listing at a ref with ``declared`` in calkit.yaml,
-    along with anything else in ``extra``.
+    along with anything else in ``extra``, and ``tracked`` files in Git.
     """
     fake_project = SimpleNamespace(
         path=None,
@@ -1123,6 +1125,15 @@ def _get_declared_at_ref(
         working_dir="/tmp/nonexistent",
         commit=lambda _ref: SimpleNamespace(tree=_EmptyTree()),
         head=SimpleNamespace(commit=SimpleNamespace(tree=_EmptyTree())),
+        # Listed at the ref, which the test reads at
+        git=SimpleNamespace(
+            ls_tree=lambda *args: "\n".join(
+                f
+                for f in tracked or []
+                if args[2] == "some-branch"
+                and (f == args[-1] or f.startswith(f"{args[-1]}/"))
+            )
+        ),
     )
     with (
         patch(
@@ -1243,27 +1254,61 @@ def test_get_project_documents(client: TestClient) -> None:
             {"path": "bad.md", "description": 5},
             "not-a-mapping",
             {"title": "No path"},
+            {"path": "guide", "title": "Guide"},
+        ],
+        tracked=[
+            "guide/index.md",
+            "guide/setup.qmd",
+            "guide/logo.png",
+            "guide/_build/index.md",
+            "docs/index.md",
+            "docs/api/core.md",
+            "docs/.hidden/x.md",
+            "notes/field-notes.md",
         ],
     )
     assert response.status_code == 200, response.text
+    no_files = {"files": None, "detected": False}
     assert response.json() == [
         {
             "path": "drafts/main.tex",
             "title": "Draft",
             "description": "D",
             "stage": None,
-        },
+        }
+        | no_files,
         {
             "path": "notes/field-notes.md",
             "title": "Field notes",
             "description": None,
             "stage": None,
-        },
+        }
+        | no_files,
         {
             "path": "talk.qmd",
             "title": "Talk",
             "description": None,
             "stage": "build-talk",
+        }
+        | no_files,
+        # A declared folder lists the documents in it
+        {
+            "path": "guide",
+            "title": "Guide",
+            "description": None,
+            "stage": None,
+            "files": ["guide/index.md", "guide/setup.qmd"],
+            "detected": False,
+        },
+        # A docs folder shows without being declared, while notes/ is
+        # declared through a document in it
+        {
+            "path": "docs",
+            "title": "Docs",
+            "description": None,
+            "stage": None,
+            "files": ["docs/api/core.md", "docs/index.md"],
+            "detected": True,
         },
     ]
     assert mock_get_repo.call_args.kwargs["ref"] == "some-branch"
@@ -7645,3 +7690,53 @@ def test_project_storage_follows_project(
         )
         assert response.status_code == 200
         delete_objects.assert_not_called()
+
+
+def test_make_comment_issue_footer() -> None:
+    project = SimpleNamespace(
+        github_repo="someone/repo",
+        path="paper-project",
+        owner_account_name="someone",
+        name="paper",
+    )
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    # A thread in a LaTeX source links to its line at the commit
+    footer = make_comment_issue_footer(
+        project,  # type: ignore[arg-type]
+        "paper/main.pdf",
+        sha,
+        source_path="paper/main.tex",
+        line=42,
+        comment_id="abc",
+    )
+    assert (
+        "At [`paper/main.tex` line 42](https://github.com/someone/repo/blob/"
+        f"{sha}/paper-project/paper/main.tex#L42) in `0123456`." in footer
+    )
+    assert "<!-- calkit-comment\n" in footer
+    assert "project: someone/paper\n" in footer
+    assert "path: paper/main.pdf\n" in footer
+    assert f"rev: {sha}\n" in footer
+    assert "source: paper/main.tex\nline: 42\n" in footer
+    assert "comment-id: abc\n-->" in footer
+    # A comment on a PDF page, in a project at the root of its repo
+    project.path = None
+    footer = make_comment_issue_footer(
+        project,  # type: ignore[arg-type]
+        "paper/main.pdf",
+        sha,
+        page=3,
+    )
+    assert f"/blob/{sha}/paper/main.pdf) in" in footer
+    assert "`paper/main.pdf`, page 3" in footer
+    assert "page: 3\n" in footer
+    assert "source:" not in footer
+    # Without GitHub or a commit, only the fields
+    project.github_repo = None
+    footer = make_comment_issue_footer(
+        project,  # type: ignore[arg-type]
+        "paper/main.pdf",
+        None,
+    )
+    assert footer.startswith("<!-- calkit-comment\n")
+    assert "rev:" not in footer

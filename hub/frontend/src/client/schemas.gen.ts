@@ -2301,6 +2301,25 @@ export const DocumentSchema = {
       ],
       title: "Stage",
     },
+    files: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Files",
+    },
+    detected: {
+      type: "boolean",
+      title: "Detected",
+      default: false,
+    },
   },
   type: "object",
   required: ["path", "title"],
@@ -7581,6 +7600,28 @@ export const PresentationSchema = {
         },
       ],
       title: "Content",
+    },
+    calkit_stage: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Calkit Stage",
+    },
+    stage_status: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/StageStatus",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     stage_info: {
       anyOf: [

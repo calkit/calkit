@@ -5128,10 +5128,27 @@ def post_project_comment(
             "",
             comment_in.comment,
         ]
+        page = None
         if comment_in.highlight:
             highlighted_text = comment_in.highlight.content.get("text", "")
             if highlighted_text:
                 body_lines += ["", f"> {highlighted_text}"]
+            position = comment_in.highlight.position or {}
+            page = (
+                position.get("pageNumber")
+                if isinstance(position, dict)
+                else None
+            )
+        body_lines += [
+            "",
+            make_comment_issue_footer(
+                project,
+                comment_in.artifact_path,
+                git_rev,
+                page=page if isinstance(page, int) else None,
+                comment_id=str(comment.id),
+            ),
+        ]
         issue_url = _try_create_github_issue(
             session=session,
             current_user=current_user,
@@ -5472,6 +5489,88 @@ def _try_create_github_issue(
         )
         return None
     return resp.json().get("html_url")
+
+
+def make_comment_issue_footer(
+    project: Project,
+    path: str,
+    rev: str | None,
+    source_path: str | None = None,
+    line: int | None = None,
+    page: int | None = None,
+    comment_id: str | None = None,
+) -> str:
+    """The end of an issue made from a comment, saying where the comment is,
+    as a link to the file at the commit it was made on and as fields in an
+    HTML comment that tooling can read, so the issue leads back to it.
+    """
+    target = source_path or path
+    # Paths are the project's, which may be in a folder of its repo
+    repo_target = (
+        posixpath.join(project.path, target) if project.path else target
+    )
+    lines = []
+    if project.github_repo and rev:
+        url = f"https://github.com/{project.github_repo}/blob/{rev}/{repo_target}"
+        where = f"`{target}`"
+        if line:
+            url += f"#L{line}"
+            where += f" line {line}"
+        if page:
+            where += f", page {page}"
+        lines.append(f"At [{where}]({url}) in `{rev[:7]}`.")
+    fields = {
+        "project": f"{project.owner_account_name}/{project.name}",
+        "path": path,
+        "rev": rev,
+        "source": source_path,
+        "line": line,
+        "page": page,
+        "comment-id": comment_id,
+    }
+    lines.append(
+        "<!-- calkit-comment\n"
+        + "".join(f"{k}: {v}\n" for k, v in fields.items() if v)
+        + "-->"
+    )
+    return "\n\n".join(lines)
+
+
+def _try_edit_github_issue_body(
+    session: Session,
+    current_user: User,
+    external_url: str,
+    body: str,
+) -> None:
+    """Replace a linked GitHub issue's body, keeping who wrote it."""
+    try:
+        parts = external_url.rstrip("/").split("/")
+        issue_number = int(parts[-1])
+        repo = f"{parts[-4]}/{parts[-3]}"
+    except Exception:
+        return
+    token = _github_token_for_repo(session, current_user, repo)
+    if token is None:
+        return
+    try:
+        resp = requests.patch(
+            f"https://api.github.com/repos/{repo}/issues/{issue_number}",
+            json={
+                "body": f"{_make_github_authorship_prefix(current_user)}{body}"
+            },
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json",
+            },
+            timeout=10,
+        )
+        if not resp.ok:
+            logger.warning(
+                f"GitHub issue edit failed for {external_url}: "
+                f"{resp.status_code} {resp.text}"
+            )
+    except Exception as exc:
+        logger.debug(f"GitHub issue edit failed for {external_url}: {exc}")
 
 
 def _try_post_github_issue_comment(
@@ -8123,6 +8222,13 @@ def post_project_import_update(
     )
 
 
+# Folders shown on the Documents page without being declared, and what in
+# them is a document
+DOCUMENT_FOLDER_NAMES = ("docs", "documentation", "notes")
+FOLDER_DOCUMENT_EXTENSIONS = (".md", ".markdown", ".qmd")
+MAX_FOLDER_DOCUMENTS = 500
+
+
 @router.get("/projects/{owner_name}/{project_name}/documents")
 def get_project_documents(
     owner_name: str,
@@ -8151,7 +8257,25 @@ def get_project_documents(
     )
     documents = ck_info.get("documents")
     if not isinstance(documents, list):
-        return []
+        documents = []
+    # Documents in a folder, tracked in Git, from the project's folder
+    prefix = f"{project.path.strip('/')}/" if project.path else ""
+
+    def list_folder_documents(folder: str) -> list[str]:
+        folder = folder.strip("/")
+        # At the ref, or else in the checkout
+        tracked = (
+            repo.git.ls_tree("-r", "--name-only", ref, "--", prefix + folder)
+            if ref
+            else repo.git.ls_files("--", prefix + folder)
+        ).splitlines()
+        return sorted(
+            f.removeprefix(prefix)
+            for f in tracked
+            if f.lower().endswith(FOLDER_DOCUMENT_EXTENSIONS)
+            and not any(p.startswith((".", "_")) for p in f.split("/"))
+        )[:MAX_FOLDER_DOCUMENTS]
+
     # calkit.yaml is hand-written, so skip entries that can't be documents
     # rather than failing the whole listing
     resp = []
@@ -8159,9 +8283,28 @@ def get_project_documents(
         if not isinstance(doc, dict) or not doc.get("path"):
             continue
         try:
-            resp.append(Document.model_validate(doc))
+            document = Document.model_validate(doc)
         except ValidationError as e:
             logger.warning(f"Skipping invalid document {doc.get('path')}: {e}")
+            continue
+        if not posixpath.splitext(document.path)[1]:
+            document.files = list_folder_documents(document.path) or None
+        resp.append(document)
+    # Folders of documents by their usual names, shown until declared
+    declared = [d.path.strip("/") for d in resp]
+    for folder in DOCUMENT_FOLDER_NAMES:
+        if any(p == folder or p.startswith(f"{folder}/") for p in declared):
+            continue
+        files = list_folder_documents(folder)
+        if files:
+            resp.append(
+                Document(
+                    path=folder,
+                    title=folder.capitalize(),
+                    files=files,
+                    detected=True,
+                )
+            )
     return resp
 
 
@@ -8425,7 +8568,7 @@ def get_project_presentations(
         ck_info_full,
         dvc_lock_outs,
         zip_path_map,
-        _,
+        dvc_lock,
     ) = app.projects.get_ck_info_and_dvc_outs_from_tree(project, tree)
     # Also auto-detect presentations from DVC lock outs
     for dvc_path, dvc_out in dvc_lock_outs.items():
@@ -8487,6 +8630,28 @@ def get_project_presentations(
     _register_outs(pipeline.get("stages") or {}, "outs", out_path_to_stage)
 
     ck_stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    # Staleness is best-effort, as for publications
+    stage_statuses = {}
+    if any(
+        "stage" in p or p.get("path") in out_path_to_stage
+        for p in presentations
+    ):
+        try:
+            stage_statuses = compute_stage_statuses(
+                dvc_yaml=pipeline,
+                dvc_lock=dvc_lock,
+                tree=tree,
+                owner_name=project.owner_account_name,
+                project_name=project.address,
+                storage_locations=app.projects.get_storage_locations_for_project(
+                    project
+                ),
+                cache_token=resolve_commit_sha(repo, ref),
+            )
+        except Exception as e:
+            logger.warning(
+                f"Failed to compute pipeline status for presentations: {e}"
+            )
     resp = []
     for pres in presentations:
         if "stage" not in pres and "path" in pres:
@@ -8504,6 +8669,12 @@ def get_project_presentations(
         if "stage" in pres:
             pres["stage_info"] = pipeline.get("stages", {}).get(pres["stage"])
             ck_stage = ck_stages.get(pres["stage"])
+            if isinstance(ck_stage, dict):
+                pres["calkit_stage"] = ck_stage
+            if pres["stage"] in stage_statuses:
+                pres["stage_status"] = stage_statuses[
+                    pres["stage"]
+                ].model_dump()
             if (
                 isinstance(ck_stage, dict)
                 and ck_stage.get("kind") == "google-slides-export"

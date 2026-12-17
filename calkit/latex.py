@@ -4352,6 +4352,21 @@ def locate_block(
     )
 
 
+def get_highlight_occ(
+    path: str, lines: list[str], lineno: int, column: int, text: str
+) -> int:
+    """Which time some text starting at a column of a line appears in the
+    paragraph a thread added at that line is about, ignoring spacing."""
+    blk = next(
+        (b for b in file_blocks(path, lines) if b.lines[-1].lineno >= lineno),
+        None,
+    )
+    if blk is None or blk.lineno > lineno:
+        return 0
+    before = lines[blk.lineno - 1 : lineno - 1] + [lines[lineno - 1][:column]]
+    return " ".join("\n".join(before).split()).count(" ".join(text.split()))
+
+
 def add_comment(lines: list[str], lineno: int, tc: TexComment) -> None:
     """Put a thread above the block at or after a line, below any threads
     already there, editing the lines in place."""

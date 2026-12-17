@@ -7625,6 +7625,48 @@ def test_run_fails_naming_every_markdown_whose_values_cant_be_written(tmp_dir):
         assert "-->7<!-- /calkit value -->" in f.read()
 
 
+def test_run_fills_markdown_includes(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    with open("r.json", "w") as f:
+        json.dump({"v": 7}, f)
+    with open("README.md", "w") as f:
+        f.write(
+            "# Project\n\n"
+            "<!-- calkit fragment name=result -->\n"
+            "The value is <!-- ckvalue r.json v -->0<!-- /ckvalue -->.\n"
+            "<!-- /calkit fragment -->\n"
+        )
+    os.makedirs("docs")
+    with open("docs/notes.md", "w") as f:
+        f.write(
+            "```sh calkit stage name=echo environment=_system\n"
+            "echo hi\n"
+            "```\n\n"
+            "<!-- calkit include path=README.md fragment=result -->\n"
+            "<!-- /calkit include -->\n"
+        )
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                "notes": {"kind": "markdown", "target_path": "docs/notes.md"}
+            }
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    res = subprocess.run(
+        ["calkit", "run"], capture_output=True, text=True, check=False
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    # The included text is filled in, and then its values
+    with open("docs/notes.md") as f:
+        assert (
+            "<!-- calkit include path=README.md fragment=result -->\n\n"
+            "The value is <!-- ckvalue r.json v -->7<!-- /ckvalue -->.\n\n"
+            "<!-- /calkit include -->\n"
+        ) in f.read()
+
+
 def test_run_untracks_git_tracked_outputs(tmp_dir):
     subprocess.check_call(["calkit", "init"])
     # A figure imported, e.g., from Overleaf, before a stage made it

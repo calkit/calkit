@@ -41,7 +41,14 @@ from pydantic import BaseModel
 from calkit.google import STAGE_KINDS, FigureExport
 
 DirectiveKind = Literal[
-    "stage", "environment", "output", "value", "values", "image-source"
+    "stage",
+    "environment",
+    "output",
+    "value",
+    "values",
+    "fragment",
+    "include",
+    "image-source",
 ]
 # The stage kinds that can make the image after them, each its own
 # directive, e.g., ``calkit google-drawings-export``
@@ -50,13 +57,16 @@ IMAGE_SOURCE_KEYWORDS = STAGE_KINDS
 # must not include what that stage printed, or injecting output would make
 # the stage stale, which would rerun it, which would inject again.
 # ``value`` and ``values`` are inline markers rather than block
-# annotations; see ``set_values``.
+# annotations; see ``set_values``. ``fragment`` and ``include`` mark text
+# rather than a block; see ``set_includes``.
 DIRECTIVE_KINDS: tuple[str, ...] = (
     "stage",
     "environment",
     "output",
     "value",
     "values",
+    "fragment",
+    "include",
     *IMAGE_SOURCE_KEYWORDS,
 )
 BlockSource = Literal["fence", "list", "image"]
@@ -241,6 +251,10 @@ def parse_annotation(text: str) -> tuple[DirectiveKind, dict[str, Any]] | None:
         kind = "output"
     elif parts[0] == "value":
         kind = "value"
+    elif parts[0] == "fragment":
+        kind = "fragment"
+    elif parts[0] == "include":
+        kind = "include"
     elif parts[0] in IMAGE_SOURCE_KEYWORDS:
         kind = "image-source"
     else:
@@ -373,6 +387,16 @@ def parse_markdown(text: str, path: str | None = None) -> list[MarkdownBlock]:
                     path=path,
                     line=i + 1,
                 )
+            if annotation is not None and annotation[0] in (
+                "fragment",
+                "include",
+            ):
+                raise MarkdownParseError(
+                    f"'calkit {annotation[0]}' is a comment on a line of its "
+                    "own around text, not a code block annotation",
+                    path=path,
+                    line=i + 1,
+                )
             source = next(
                 (
                     a[1]["kind"]
@@ -462,9 +486,38 @@ def parse_markdown(text: str, path: str | None = None) -> list[MarkdownBlock]:
             annotation, end = _read_comment_directive(lines, i)
         except ValueError as e:
             raise MarkdownParseError(str(e), path=path, line=i + 1)
-        # Value markers are read by ``set_values``, not here; they live in
-        # prose and attach to nothing
-        if annotation is not None and annotation[0] not in ("value", "values"):
+        # What an include holds is another file's, so the blocks in it are
+        # that file's to declare, not this one's
+        if annotation is not None and annotation[0] == "include":
+            fenced = _get_fenced(lines[end:])
+            depth = 1
+            j = end
+            while j < len(lines):
+                if not fenced[j - end]:
+                    if _INCLUDE_RE.match(lines[j]):
+                        depth += 1
+                    elif _INCLUDE_END_RE.match(lines[j]):
+                        depth -= 1
+                        if not depth:
+                            break
+                j += 1
+            if depth:
+                raise MarkdownParseError(
+                    "'calkit include' is not ended; add "
+                    "'<!-- /calkit include -->' after what it includes",
+                    path=path,
+                    line=i + 1,
+                )
+            i = j + 1
+            continue
+        # Value and fragment markers are read by ``set_values`` and
+        # ``set_includes``, not here; they live in prose and attach to
+        # nothing
+        if annotation is not None and annotation[0] not in (
+            "value",
+            "values",
+            "fragment",
+        ):
             pending = annotation
             pending_line = i + 1
         # Whatever a comment contains is commented out, fences included,
@@ -1734,7 +1787,7 @@ def expand_ck_info(
             inputs = list(md_cfg.get("inputs") or []) + [
                 p
                 for p in pdf_inputs(
-                    text, md_path, results=results_by_name(ck_info)
+                    text, md_path, results=results_by_name(ck_info), wdir=wdir
                 )
                 if not is_values_path(p)
             ]
@@ -3627,17 +3680,35 @@ def get_image_paths(
 
 
 def pdf_inputs(
-    text: str, markdown_path: str, results: dict[str, str] | None = None
+    text: str,
+    markdown_path: str,
+    results: dict[str, str] | None = None,
+    wdir: str | None = None,
 ) -> list[str]:
     """What building a Markdown file into a PDF reads besides the file:
-    the results files its values come from and the images it shows, as
-    paths from the project root."""
+    the results files its values come from, the images it shows, and the
+    files it includes text from, as paths from the project root.
+
+    A file it includes from that doesn't exist yet, e.g., one a stage
+    writes, is still an input, and what it would include is left as it is.
+    """
     # As the build will read it
+    markdown_path = Path(markdown_path).as_posix()
+    included: list[str] = []
+    text = _resolve_includes(
+        text,
+        markdown_path,
+        wdir=wdir,
+        stack=[(markdown_path, None)],
+        read_paths=included,
+        missing_ok=True,
+    )
     text, _ = heal_markers(text)
     paths = [
         v.path for v in extract_values(text, markdown_path, results=results)
     ]
     paths += get_image_paths(text, markdown_path)
+    paths += included
     return list(dict.fromkeys(paths))
 
 
@@ -3694,3 +3765,730 @@ def prepare_for_pdf(
         n += len(matches)
         lines[i] = bare + line[len(line.rstrip("\r\n")) :]
     return "".join(lines)
+
+
+# A fragment marks text another file can include, and an include holds a
+# copy of it, kept current the way a value marker's text is. Each comment
+# is on a line of its own, so what's between them is ordinary Markdown.
+_FRAGMENT_RE = re.compile(
+    r"^[ ]{0,3}<!--\s*calkit fragment\b(?P<attrs>.*?)-->\s*$"
+)
+_FRAGMENT_END_RE = re.compile(r"^[ ]{0,3}<!--\s*/calkit fragment\s*-->\s*$")
+_INCLUDE_RE = re.compile(
+    r"^[ ]{0,3}<!--\s*calkit include\b(?P<attrs>.*?)-->\s*$"
+)
+_INCLUDE_END_RE = re.compile(r"^[ ]{0,3}<!--\s*/calkit include\s*-->\s*$")
+_INCLUDE_MARKER_RE = re.compile(r"<!--\s*/?calkit (?:fragment|include)\b")
+_INCLUDE_ATTRS = (
+    "path",
+    "fragment",
+    "section",
+    "heading",
+    "with-heading",
+    "shift-headings",
+)
+_VALUES_BLOCK_TOKEN_RE = re.compile(
+    _VALUES_RE.pattern.replace("(?P<attrs>", "(?P<battrs>")
+    + "|(?P<bend>"
+    + _VALUES_END_RE.pattern
+    + ")"
+)
+# Where a link or image points: inline, by a reference's definition, and in
+# HTML
+_LINK_DEST_RE = re.compile(r"\]\(\s*(?P<dest><[^>\n]*>|[^)\s]+)")
+_LINK_DEF_DEST_RE = re.compile(
+    r"^[ ]{0,3}\[(?!\^)[^\]]+\]:[ \t]*(?P<dest><[^>\n]*>|\S+)"
+)
+_HTML_DEST_RE = re.compile(
+    r"\b(?:src|href)\s*=\s*(?P<q>[\"'])(?P<dest>[^\"'\n]*)(?P=q)",
+    re.IGNORECASE,
+)
+_URL_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+_ATX_HEADING_RE = re.compile(
+    r"^(?P<indent>[ ]{0,3})(?P<hashes>#{1,6})(?=\s|$)"
+)
+
+
+def _get_fenced(lines: list[str]) -> list[bool]:
+    """Whether each line is fenced code, its fences included."""
+    fenced = []
+    fence: str | None = None
+    for line in lines:
+        fm = _FENCE_RE.match(line.rstrip("\r\n"))
+        if fence is not None:
+            fenced.append(True)
+            if (
+                fm is not None
+                and fm.group("fence")[0] == fence[0]
+                and len(fm.group("fence")) >= len(fence)
+                and not fm.group("info").strip()
+            ):
+                fence = None
+            continue
+        if fm is not None:
+            fence = fm.group("fence")
+        fenced.append(fm is not None)
+    return fenced
+
+
+@dataclass
+class _Include:
+    """An include in a Markdown file, by the lines its markers are on."""
+
+    path: str
+    # What part of the file it includes, at most one of these
+    fragment: str | None
+    section: str | None
+    heading: str | None
+    with_heading: bool
+    shift_headings: int
+    # 0-indexed lines of its opening and closing markers
+    start: int
+    end: int
+
+    @property
+    def part(self) -> str | None:
+        """What part of its file it includes, as written in an error."""
+        if self.fragment is not None:
+            return self.fragment
+        if self.section is not None:
+            return f"section={self.section}"
+        if self.heading is not None:
+            return f"heading={format_attr_value(self.heading)}"
+        return None
+
+
+@dataclass
+class _Fragment:
+    """A fragment in a Markdown file, by the lines its markers are on."""
+
+    name: str
+    start: int
+    end: int
+
+
+@dataclass
+class _Heading:
+    """An ATX heading in a Markdown file, which a section starts at."""
+
+    level: int
+    # 0-indexed
+    line: int
+    # Its text, without markup, and the ids a link to it can use: the
+    # anchor GitHub gives it and any pandoc gives it with '{#id}'
+    text: str
+    ids: list[str]
+
+
+@dataclass
+class _IncludeScan:
+    """What's in a Markdown file that includes, or can be included."""
+
+    includes: list[_Include]
+    fragments: dict[str, _Fragment]
+    # Headings outside what's included from other files
+    headings: list[_Heading]
+    # The results files of the 'calkit values' blocks open before each
+    # line, and after the last
+    values_paths: list[tuple[str | None, ...]]
+
+
+def _read_include_marker(
+    line: str, path: str, line_number: int
+) -> tuple[str | None, dict[str, Any]]:
+    """Which fragment or include marker a line is, if any, and its
+    attributes, e.g., ``("include", {"path": "README.md"})`` or
+    ``("/fragment", {})``."""
+    bare = line.rstrip("\r\n")
+    for kind, regex in (
+        ("include", _INCLUDE_RE),
+        ("/include", _INCLUDE_END_RE),
+        ("fragment", _FRAGMENT_RE),
+        ("/fragment", _FRAGMENT_END_RE),
+    ):
+        m = regex.match(bare)
+        if m is None:
+            continue
+        attrs_text = m.groupdict().get("attrs")
+        if attrs_text is None:
+            return kind, {}
+        return kind, _value_attrs(attrs_text, path, line_number)
+    if _INCLUDE_MARKER_RE.search(_CODE_SPAN_RE.sub("", bare)):
+        raise MarkdownParseError(
+            "'calkit fragment' and 'calkit include' markers must each be a "
+            "comment on a line of its own",
+            path=path,
+            line=line_number,
+        )
+    return None, {}
+
+
+def _get_include_source_path(raw: Any, path: str, line_number: int) -> str:
+    """The project path an include names, which must be in the project."""
+    if raw is None or isinstance(raw, bool):
+        raise MarkdownParseError(
+            "'calkit include' names no file; give its path from the project "
+            "root, e.g., 'calkit include path=README.md'",
+            path=path,
+            line=line_number,
+        )
+    raw = str(raw)
+    norm = os.path.normpath(raw)
+    if (
+        raw.startswith(("/", "\\"))
+        or os.path.isabs(raw)
+        or norm == ".."
+        or norm.startswith(".." + os.sep)
+    ):
+        raise MarkdownParseError(
+            f"Included file '{raw}' is not in the project; give its path "
+            "from the project root",
+            path=path,
+            line=line_number,
+        )
+    return Path(norm).as_posix()
+
+
+def get_heading_slug(text: str) -> str:
+    """The anchor GitHub gives a heading, before a suffix for one used
+    before, e.g., ``how-it-works`` for ``How *it* works?``."""
+    import unicodedata
+
+    # What renders, without markup or HTML, e.g., value markers
+    text = re.sub(r"<!--.*?-->|<[^>]+>", "", text)
+    text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"[*`~]|(?<!\w)_+|_+(?!\w)", "", text)
+    return "".join(
+        c
+        for c in text.strip().lower()
+        if c.isalnum() or c in " -_" or unicodedata.category(c).startswith("M")
+    ).replace(" ", "-")
+
+
+def _scan_includes(text: str, path: str, line_offset: int = 0) -> _IncludeScan:
+    """Find the includes, fragments, and headings in Markdown text, outside
+    code.
+
+    What an include holds is skipped, apart from the includes nested in it
+    being counted to find its end, since it's a copy that's rewritten;
+    its headings only count toward the suffixes GitHub gives anchors used
+    before. A fragment must hold whole ``calkit values`` blocks, if any, so
+    what it holds reads the same wherever it's included.
+    """
+    lines = text.splitlines(keepends=True)
+    fenced = _get_fenced(lines)
+    includes: list[_Include] = []
+    fragments: dict[str, _Fragment] = {}
+    headings: list[_Heading] = []
+    slug_counts: dict[str, int] = {}
+    # Each open fragment, and how many values blocks were open at its start
+    open_fragments: list[tuple[_Fragment, int]] = []
+    values_paths: list[str | None] = []
+    values_paths_by_line: list[tuple[str | None, ...]] = []
+    include: _Include | None = None
+    depth = 0
+    for i, line in enumerate(lines):
+        values_paths_by_line.append(tuple(values_paths))
+        if fenced[i]:
+            continue
+        line_number = i + 1 + line_offset
+        kind, attrs = _read_include_marker(line, path, line_number)
+        hm = _ATX_HEADING_RE.match(line)
+        if hm is not None:
+            heading_text = line[hm.end() :].strip()
+            heading_text = re.sub(r"(?:^|\s+)#+\s*$", "", heading_text)
+            ids = []
+            am = re.search(r"\s*\{(?P<attrs>[^}]*)\}\s*$", heading_text)
+            if am is not None:
+                ids += [
+                    a[1:] for a in am.group("attrs").split() if a[:1] == "#"
+                ]
+            slug = get_heading_slug(heading_text)
+            n = slug_counts.get(slug, 0)
+            slug_counts[slug] = n + 1
+            if not depth:
+                if am is not None:
+                    heading_text = heading_text[: am.start()]
+                headings.append(
+                    _Heading(
+                        level=len(hm.group("hashes")),
+                        line=i,
+                        text=heading_text,
+                        ids=[slug if not n else f"{slug}-{n}", *ids],
+                    )
+                )
+        if depth:
+            if kind == "include":
+                depth += 1
+            elif kind == "/include":
+                depth -= 1
+                if not depth and include is not None:
+                    include.end = i
+                    includes.append(include)
+            continue
+        if kind == "include":
+            unknown = set(attrs) - set(_INCLUDE_ATTRS)
+            if unknown:
+                raise MarkdownParseError(
+                    "'calkit include' has unrecognized attribute(s): "
+                    f"{', '.join(sorted(unknown))}; it takes "
+                    f"{', '.join(_INCLUDE_ATTRS[:-1])}, and "
+                    f"{_INCLUDE_ATTRS[-1]}",
+                    path=path,
+                    line=line_number,
+                )
+            source = _get_include_source_path(
+                attrs.get("path"), path, line_number
+            )
+            parts = {}
+            for key in ("fragment", "section", "heading"):
+                value = attrs.get(key)
+                if value is None:
+                    continue
+                if isinstance(value, bool):
+                    raise MarkdownParseError(
+                        f"'{key}' needs a value, e.g., '{key}=results'",
+                        path=path,
+                        line=line_number,
+                    )
+                parts[key] = str(value)
+            if len(parts) > 1:
+                raise MarkdownParseError(
+                    "'calkit include' can include a fragment, a section, "
+                    f"or a heading's section, not more than one; got "
+                    f"{' and '.join(parts)}",
+                    path=path,
+                    line=line_number,
+                )
+            with_heading = attrs.get("with-heading", False)
+            if not isinstance(with_heading, bool):
+                raise MarkdownParseError(
+                    "'with-heading' must be true or false, got: "
+                    f"{with_heading}",
+                    path=path,
+                    line=line_number,
+                )
+            if with_heading and not ({"section", "heading"} & set(parts)):
+                raise MarkdownParseError(
+                    "'with-heading' is for including a section, with "
+                    "'section=' or 'heading='",
+                    path=path,
+                    line=line_number,
+                )
+            shift = attrs.get("shift-headings", 0)
+            if isinstance(shift, bool) or not isinstance(shift, int):
+                raise MarkdownParseError(
+                    "'shift-headings' must be a whole number, e.g., "
+                    f"'shift-headings=1', got: {shift}",
+                    path=path,
+                    line=line_number,
+                )
+            include = _Include(
+                path=source,
+                fragment=parts.get("fragment"),
+                section=parts.get("section"),
+                heading=parts.get("heading"),
+                with_heading=with_heading,
+                shift_headings=shift,
+                start=i,
+                end=i,
+            )
+            depth = 1
+            continue
+        if kind == "/include":
+            raise MarkdownParseError(
+                "'/calkit include' ends no 'calkit include'",
+                path=path,
+                line=line_number,
+            )
+        if kind == "fragment":
+            unknown = set(attrs) - {"name"}
+            if unknown:
+                raise MarkdownParseError(
+                    "'calkit fragment' has unrecognized attribute(s): "
+                    f"{', '.join(sorted(unknown))}; it takes only a name",
+                    path=path,
+                    line=line_number,
+                )
+            name = attrs.get("name")
+            if name is None or isinstance(name, bool):
+                raise MarkdownParseError(
+                    "'calkit fragment' must be named, e.g., "
+                    "'calkit fragment name=results'",
+                    path=path,
+                    line=line_number,
+                )
+            name = str(name)
+            check_name(name, "Fragment", path, line_number)
+            earlier = fragments.get(name) or next(
+                (f for f, _ in open_fragments if f.name == name), None
+            )
+            if earlier is not None:
+                raise MarkdownParseError(
+                    f"Fragment '{name}' is already marked on line "
+                    f"{earlier.start + 1 + line_offset}; names must be "
+                    "unique in a file",
+                    path=path,
+                    line=line_number,
+                )
+            open_fragments.append(
+                (_Fragment(name=name, start=i, end=i), len(values_paths))
+            )
+            continue
+        if kind == "/fragment":
+            if not open_fragments:
+                raise MarkdownParseError(
+                    "'/calkit fragment' ends no 'calkit fragment'",
+                    path=path,
+                    line=line_number,
+                )
+            fragment, n_values = open_fragments.pop()
+            if len(values_paths) != n_values:
+                raise MarkdownParseError(
+                    f"A 'calkit values' block starts in fragment "
+                    f"'{fragment.name}' and ends after it; put the whole "
+                    "block in the fragment, or the fragment in the block",
+                    path=path,
+                    line=line_number,
+                )
+            fragment.end = i
+            fragments[fragment.name] = fragment
+            continue
+        for m in _VALUES_BLOCK_TOKEN_RE.finditer(line):
+            if m.group("battrs") is not None:
+                try:
+                    block_path = parse_attrs(m.group("battrs")).get("path")
+                except ValueError:
+                    # 'set_values' says what's wrong with it
+                    block_path = None
+                values_paths.append(
+                    None if block_path is None else str(block_path)
+                )
+                continue
+            if open_fragments and len(values_paths) <= open_fragments[-1][1]:
+                raise MarkdownParseError(
+                    "A 'calkit values' block starts before fragment "
+                    f"'{open_fragments[-1][0].name}' and ends in it; put "
+                    "the whole block in the fragment, or the fragment in "
+                    "the block",
+                    path=path,
+                    line=line_number,
+                )
+            if values_paths:
+                values_paths.pop()
+    values_paths_by_line.append(tuple(values_paths))
+    if depth and include is not None:
+        raise MarkdownParseError(
+            "'calkit include' is not ended; add '<!-- /calkit include -->' "
+            "after what it includes",
+            path=path,
+            line=include.start + 1 + line_offset,
+        )
+    if open_fragments:
+        raise MarkdownParseError(
+            f"Fragment '{open_fragments[-1][0].name}' is not ended; add "
+            "'<!-- /calkit fragment -->' after the last line it's for",
+            path=path,
+            line=open_fragments[-1][0].start + 1 + line_offset,
+        )
+    return _IncludeScan(
+        includes=includes,
+        fragments=fragments,
+        headings=headings,
+        values_paths=values_paths_by_line,
+    )
+
+
+def _strip_include_markers(text: str) -> str:
+    """Text without its fragment and include markers, outside code, so a
+    copy of it marks nothing of its own."""
+    lines = text.splitlines(keepends=True)
+    fenced = _get_fenced(lines)
+    markers = (_FRAGMENT_RE, _FRAGMENT_END_RE, _INCLUDE_RE, _INCLUDE_END_RE)
+    return "".join(
+        line
+        for line, in_code in zip(lines, fenced)
+        if in_code or not any(r.match(line.rstrip("\r\n")) for r in markers)
+    )
+
+
+def rewrite_links(text: str, from_dir: str, to_dir: str) -> str:
+    """Point the relative links and images in Markdown text, written from
+    ``from_dir``, at the same files from ``to_dir``, both from the project
+    root.
+
+    Inline links and images, reference definitions, and HTML ``src`` and
+    ``href`` are rewritten; URLs, anchors, and absolute paths are left
+    alone, as is anything in code.
+    """
+
+    def get_relative_path(path: str, start: str) -> str:
+        # Not os.path.relpath, which resolves from the current directory
+        parts = [p for p in path.split("/") if p not in ("", ".")]
+        start_parts = [p for p in start.split("/") if p not in ("", ".")]
+        n = 0
+        while (
+            n < min(len(parts), len(start_parts))
+            and parts[n] == start_parts[n]
+        ):
+            n += 1
+        return "/".join([".."] * (len(start_parts) - n) + parts[n:]) or "."
+
+    def rebase(dest: str) -> str:
+        angled = dest.startswith("<") and dest.endswith(">")
+        url = dest[1:-1] if angled else dest
+        if (
+            not url
+            or url.startswith(("/", "#", "\\"))
+            or _URL_SCHEME_RE.match(url)
+            or os.path.isabs(url)
+        ):
+            return dest
+        split = re.search(r"[?#]", url)
+        local = url[: split.start()] if split else url
+        rest = url[split.start() :] if split else ""
+        if not local:
+            return dest
+        joined = os.path.normpath(os.path.join(from_dir, local))
+        new = get_relative_path(Path(joined).as_posix(), to_dir)
+        if local.endswith("/") and not new.endswith("/"):
+            new += "/"
+        new += rest
+        return f"<{new}>" if angled else new
+
+    def rebase_in(line: str, regex: re.Pattern) -> str:
+        spans = [m.span() for m in _CODE_SPAN_RE.finditer(line)]
+        out = []
+        last = 0
+        for m in regex.finditer(line):
+            if any(start <= m.start() < end for start, end in spans):
+                continue
+            start, end = m.span("dest")
+            out.append(line[last:start] + rebase(m.group("dest")))
+            last = end
+        return "".join(out) + line[last:]
+
+    from_dir = Path(os.path.normpath(from_dir or ".")).as_posix()
+    to_dir = Path(os.path.normpath(to_dir or ".")).as_posix()
+    if from_dir == to_dir:
+        return text
+    lines = text.splitlines(keepends=True)
+    fenced = _get_fenced(lines)
+    for i, line in enumerate(lines):
+        if fenced[i]:
+            continue
+        for regex in (_LINK_DEST_RE, _LINK_DEF_DEST_RE, _HTML_DEST_RE):
+            line = rebase_in(line, regex)
+        lines[i] = line
+    return "".join(lines)
+
+
+def shift_headings(text: str, n: int) -> str:
+    """Shift the levels of Markdown text's ATX headings, e.g., ``##``, by
+    ``n``, keeping each from 1 to 6, outside code."""
+    if not n:
+        return text
+    lines = text.splitlines(keepends=True)
+    fenced = _get_fenced(lines)
+    for i, line in enumerate(lines):
+        m = None if fenced[i] else _ATX_HEADING_RE.match(line)
+        if m is None:
+            continue
+        level = min(6, max(1, len(m.group("hashes")) + n))
+        lines[i] = m.group("indent") + "#" * level + line[m.end() :]
+    return "".join(lines)
+
+
+def _resolve_includes(
+    text: str,
+    markdown_path: str,
+    wdir: str | None,
+    stack: list[tuple[str, str | None]],
+    read_paths: list[str],
+    missing_ok: bool = False,
+    line_offset: int = 0,
+) -> str:
+    """Text with each include holding what it names, as now in its file.
+
+    ``stack`` is what's being included, as each file and the part of it,
+    or ``None`` for a whole file, to find a cycle. Each file read is added
+    to ``read_paths``. With ``missing_ok``, an include of a file that
+    doesn't exist is left as it is rather than an error.
+    """
+
+    def get_section_lines(
+        include: _Include, scan: _IncludeScan, n_lines: int, line_number: int
+    ) -> tuple[int, int]:
+        # The lines from a section's heading, or after it, to the next
+        # heading at its level or above
+        if include.section is not None:
+            matches = [h for h in scan.headings if include.section in h.ids]
+        else:
+            matches = [h for h in scan.headings if h.text == include.heading]
+        if not matches:
+            known = [h.ids[-1] for h in scan.headings]
+            raise MarkdownParseError(
+                f"'{include.path}' has no section "
+                + (
+                    f"'{include.section}'"
+                    if include.section is not None
+                    else f"headed '{include.heading}'"
+                )
+                + f" (sections: {', '.join(known) or 'none'})",
+                path=markdown_path,
+                line=line_number,
+            )
+        if len(matches) > 1:
+            raise MarkdownParseError(
+                f"More than one section of '{include.path}' is "
+                + (
+                    f"'{include.section}'"
+                    if include.section is not None
+                    else f"headed '{include.heading}'"
+                )
+                + f", on lines {', '.join(str(h.line + 1) for h in matches)}"
+                + "; include one by its id with 'section='",
+                path=markdown_path,
+                line=line_number,
+            )
+        heading = matches[0]
+        end = next(
+            (
+                h.line
+                for h in scan.headings
+                if h.line > heading.line and h.level <= heading.level
+            ),
+            n_lines,
+        )
+        start = heading.line if include.with_heading else heading.line + 1
+        return start, end
+
+    scan = _scan_includes(text, markdown_path, line_offset=line_offset)
+    if not scan.includes:
+        return text
+    lines = text.splitlines(keepends=True)
+    md_dir = os.path.dirname(markdown_path)
+    bodies: list[str | None] = []
+    for include in scan.includes:
+        line_number = include.start + 1 + line_offset
+        key = (include.path, include.part)
+        if key in stack:
+            chain = " -> ".join(
+                p if f is None else f"{p}#{f}" for p, f in stack + [key]
+            )
+            raise MarkdownParseError(
+                f"Includes form a cycle: {chain}",
+                path=markdown_path,
+                line=line_number,
+            )
+        if include.path not in read_paths:
+            read_paths.append(include.path)
+        fpath = os.path.join(wdir, include.path) if wdir else include.path
+        if not os.path.isfile(fpath):
+            if missing_ok:
+                bodies.append(None)
+                continue
+            raise MarkdownParseError(
+                f"Included file '{include.path}' does not exist",
+                path=markdown_path,
+                line=line_number,
+            )
+        with open(fpath, encoding="utf-8") as f:
+            source_text = f.read()
+        source_lines = source_text.splitlines(keepends=True)
+        source_scan = _scan_includes(source_text, include.path)
+        if include.fragment is not None:
+            fragment = source_scan.fragments.get(include.fragment)
+            if fragment is None:
+                known = ", ".join(sorted(source_scan.fragments)) or "none"
+                raise MarkdownParseError(
+                    f"'{include.path}' has no fragment named "
+                    f"'{include.fragment}' (fragments: {known})",
+                    path=markdown_path,
+                    line=line_number,
+                )
+            start, end = fragment.start + 1, fragment.end
+        elif include.part is not None:
+            start, end = get_section_lines(
+                include, source_scan, len(source_lines), line_number
+            )
+        else:
+            start, end = 0, len(source_lines)
+        body = _resolve_includes(
+            "".join(source_lines[start:end]),
+            include.path,
+            wdir=wdir,
+            stack=stack + [key],
+            read_paths=read_paths,
+            missing_ok=missing_ok,
+            line_offset=start,
+        )
+        body = _strip_include_markers(body)
+        if body and not body.endswith("\n"):
+            body += "\n"
+        # Markers naming no results file take the block's, as they did
+        # where they're from, so the blocks open where it starts are opened
+        # before it, and those open where it ends are ended after it
+        start_paths = source_scan.values_paths[start]
+        opened = [p for p in start_paths if p is not None]
+        n_open = len(source_scan.values_paths[end]) - (
+            len(start_paths) - len(opened)
+        )
+        body = (
+            "".join(
+                f"<!-- calkit values path={format_attr_value(p)} -->\n"
+                for p in opened
+            )
+            + body
+            + "<!-- /calkit values -->\n" * max(n_open, 0)
+        )
+        body = rewrite_links(body, os.path.dirname(include.path), md_dir)
+        body = shift_headings(body, include.shift_headings)
+        # Set apart by blank lines, or pandoc reads a marker right after a
+        # paragraph as part of it, and with it what's included
+        if body.strip():
+            body = ("" if body.startswith("\n") else "\n") + body
+            body += "" if body.endswith("\n\n") else "\n"
+        bodies.append(body)
+    # From the last, so earlier lines stay where they were
+    for include, new_body in reversed(list(zip(scan.includes, bodies))):
+        if new_body is not None:
+            lines[include.start + 1 : include.end] = [new_body]
+    return "".join(lines)
+
+
+def set_includes(
+    text: str, markdown_path: str, wdir: str | None = None
+) -> tuple[str, bool]:
+    """Rewrite what each include in Markdown text holds from the file and
+    fragment it names.
+
+    An include, e.g.::
+
+        <!-- calkit include path=README.md fragment=results -->
+        <!-- /calkit include -->
+
+    holds a copy of the text the file marks with
+    ``<!-- calkit fragment name=results -->`` and
+    ``<!-- /calkit fragment -->``. With ``section=`` instead, it holds the
+    section after the ATX heading with that anchor, as GitHub makes it or
+    as given with pandoc's ``{#id}``, up to the next heading at its level
+    or above, and with ``heading=``, the section after the heading with
+    that text; ``with-heading=true`` includes the heading too. With
+    neither, it holds the whole file. Its path is from the project root, as
+    a results file's is. The copy is that text with includes in it
+    resolved, its fragment and include markers removed, its relative links
+    pointed at the same files from this file's directory, its headings
+    shifted by ``shift-headings``, and a blank line before and after it. Value markers are kept, to be filled here; a
+    fragment in a ``calkit values`` block is copied into one for the same
+    file. Markers in fenced code are examples and are left alone.
+
+    Returns the new text and whether anything changed. A missing file or
+    fragment, a cycle, or a marker that can't be read raises
+    ``MarkdownParseError`` naming the line.
+    """
+    path = Path(markdown_path).as_posix()
+    new_text = _resolve_includes(
+        text, path, wdir=wdir, stack=[(path, None)], read_paths=[]
+    )
+    return new_text, new_text != text

@@ -84,6 +84,7 @@ import CommentsPanel, {
 } from "../Common/CommentsPanel"
 import InputsRow, { type InputLink } from "../Common/InputsRow"
 import NotBuiltAlert from "../Common/NotBuiltAlert"
+import FileContent from "../Files/FileContent"
 import PresentationView from "../Presentations/PresentationView"
 import { DocumentView } from "../Publications/DocumentEditor"
 import PdfAnnotator, {
@@ -778,6 +779,19 @@ export default function DocumentViewer({
       }).then((response) => response.data as unknown as Commit[]),
     staleTime: 5 * 60 * 1000,
   })
+  // A document with no build, as its source was at a commit
+  const atSourceQuery = useQuery({
+    queryKey: ["projects", ownerName, projectName, "contents", sourcePath, at],
+    enabled: Boolean(at && !doc.built && sourcePath),
+    staleTime: Number.POSITIVE_INFINITY,
+    queryFn: () =>
+      ProjectsService.getProjectContents({
+        owner_name: ownerName,
+        project_name: projectName,
+        path: sourcePath!,
+        ref: at,
+      }).then((response) => response.data),
+  })
   // A PDF a latex or typst stage builds keeps its comments in its source,
   // whether a paper, slides, or a poster
   const pdfThreadsInSource =
@@ -988,6 +1002,25 @@ export default function DocumentViewer({
         reloadKey={source.reloadKey}
       />
     )
+  } else if (at && !doc.built && sourcePath) {
+    content = atSourceQuery.data ? (
+      <Box h="100%" overflowY="auto" p={4}>
+        <FileContent
+          item={atSourceQuery.data}
+          accountName={ownerName}
+          projectName={projectName}
+          gitRef={at}
+        />
+      </Box>
+    ) : atSourceQuery.isError ? (
+      <Text color="gray.500" p={4}>
+        Not in this version
+      </Text>
+    ) : (
+      <Flex justify="center" py={8}>
+        <Spinner color="ui.main" />
+      </Flex>
+    )
   } else {
     content = (
       <NotBuiltAlert
@@ -1082,7 +1115,7 @@ export default function DocumentViewer({
         <Text fontWeight="semibold" fontSize="sm">
           History
         </Text>
-        {doc.publication && (
+        {
           <Tooltip label="Compare versions">
             <IconButton
               ml="auto"
@@ -1099,7 +1132,7 @@ export default function DocumentViewer({
               }
             />
           </Tooltip>
-        )}
+        }
       </Flex>
       <VStack align="stretch" spacing={0.5}>
         {historyItem(
@@ -1257,7 +1290,7 @@ export default function DocumentViewer({
       </Box>
     </>
   )
-  const compare = doc.publication && (
+  const compare = (
     <ArtifactCompareModal
       isOpen={Boolean(search.compare_open)}
       onClose={() =>
@@ -1270,11 +1303,12 @@ export default function DocumentViewer({
       }
       ownerName={ownerName}
       projectName={projectName}
-      path={doc.path}
-      kind="publication"
+      // Without a publication's build, its source, as text
+      path={doc.publication ? doc.path : historyPath}
+      kind={doc.publication ? "publication" : "file"}
       initialRef={search.base_ref}
       initialRef2={search.compare_ref}
-      initialArtifact={doc.publication}
+      initialArtifact={doc.publication ?? undefined}
       compareView={search.compare_view}
       onCompareViewChange={(view) => setSearch({ compare_view: view })}
       onRefsChange={(r1, r2) => setSearch({ base_ref: r1, compare_ref: r2 })}

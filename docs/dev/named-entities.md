@@ -49,8 +49,9 @@ as keys in calkit.yaml.
   makes them, and values, i.e., entries in `results` with a `key`, or an
   output's `values`.
   A value's name is shown alone, e.g., `#ckvalue("fit-slope")`;
-  a result's name, or a value's, given a key is its file,
-  e.g., `#ckvalue("metrics", "n")`, as before values had names.
+  a result's name with a key is the value at that key,
+  e.g., `#ckvalue("metrics", "n")`, as before values had names;
+  a value's name with a key reads its file the same way.
 - **By kind, without a name:** a notebook's `cell_outputs`,
   which say each is a `value`, `figure`, or `table`.
 - **Comments:** threads in a document's source, with stable IDs;
@@ -70,7 +71,7 @@ A path is where an entity is stored, if it's stored on its own:
 
 - **A value** is a path and a key, e.g., `results/fit.json` and
   `fit.slope`, so it's a first-class entity without a file of its own.
-- **A result** stays the whole file, a collection of values,
+- **A result** is a group of values with keys, stored as one file,
   which a document could show as a table of keys and values.
 - **A comment** is an entity whose target is another entity,
   with an anchor within it, e.g., a highlight in a document, a region of a
@@ -192,11 +193,13 @@ calkit:figures/fit.png?kind=figure
   with the text commands' names, so a figure is a figure in every format.
 - **A result is its own kind,**
   <!-- TODO: needs human review -->
+  a group of values with keys,
   so `kind=value&name=x` is always a named value and takes no key,
-  and a value from a named result file is `kind=result&name=x&key=y`.
+  `kind=result&name=x&key=y` is the value at `y` in result `x`,
+  and `kind=result&name=x` is the whole group.
   Documents can't make that split without breaking references written
   before values had names,
-  so there a name with a key still reads as a result's, or a value's file.
+  so there a name with a key still reads as a result's.
 - **Names and paths are normalized the same way,**
   and anything leaving the project is refused.
 - **Names resolve in the project holding the file,**

@@ -3011,12 +3011,13 @@ def results_by_name(ck_info: dict) -> dict[str, str]:
     the order entries happen to sit in.
     """
     out: dict[str, str] = {}
-    for entry in ck_info.get("results") or []:
+    entries = ck_info.get("results")
+    for entry in entries if isinstance(entries, list) else []:
         if not isinstance(entry, dict):
             continue
         name = entry.get("name")
         path = entry.get("path")
-        if not name or not path:
+        if not name or not isinstance(name, str) or not path:
             continue
         if name in out and out[name] != path:
             raise ValueError(

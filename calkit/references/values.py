@@ -664,7 +664,8 @@ def iter_declared_values(ck_info: dict) -> list[tuple[str, str, str, dict]]:
     name, value info)``.
     """
     out = []
-    for collection in ck_info.get("references") or []:
+    collections = ck_info.get("references")
+    for collection in collections if isinstance(collections, list) else []:
         if not isinstance(collection, dict):
             continue
         path = collection.get("path")

@@ -1982,6 +1982,8 @@ def check_values(
     shortcode can't apply the way Python does raises
     ``calkit.markdown.MarkdownParseError`` naming the shortcode's line.
     """
+    from ruamel.yaml.error import YAMLError
+
     from calkit.markdown import (
         MarkdownParseError,
         _ck_format,
@@ -2053,7 +2055,7 @@ def check_values(
                 data_by_path[value.path] = load_result(
                     value.path, content=content
                 )
-            except ValueError as e:
+            except (ValueError, YAMLError) as e:
                 raise MarkdownParseError(
                     str(e), path=document_path, line=value.line
                 )

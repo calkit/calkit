@@ -135,6 +135,7 @@ def test_values(tmp_path, monkeypatch):
     (tmp_path / "text.yaml").write_text(
         "version: '1.50'\nemphasis: a *b*\npath: 'C:\\data'\nname: run_a\n"
     )
+    (tmp_path / "broken.yaml").write_text("a: [1, 2\n")
     assert calkit.quarto.check_values(
         calkit.quarto.extract_values(
             "{{< ckvalue text.yaml name >}}", "doc.qmd"
@@ -150,6 +151,7 @@ def test_values(tmp_path, monkeypatch):
         ("{{< ckvalue text.yaml version >}}", "looks like a number"),
         ("{{< ckvalue text.yaml emphasis >}}", "reads as Markdown"),
         ("{{< ckvalue text.yaml path >}}", "reads as Markdown"),
+        ("{{< ckvalue broken.yaml a >}}", "doc.qmd:1: "),
     ]:
         with pytest.raises(MarkdownParseError, match=match):
             calkit.quarto.check_values(

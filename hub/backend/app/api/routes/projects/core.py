@@ -7318,11 +7318,11 @@ def _get_provenance_records(
     # The stage rendering it: a Quarto stage's document, or the MyST
     # project or document a myst stage builds
     def renders(stage: dict[str, Any]) -> bool:
-        target = posixpath.normpath(
-            posixpath.join(
-                stage.get("wdir") or "", stage.get("target_path") or ""
-            )
-        )
+        wdir = stage.get("wdir") or ""
+        target_path = stage.get("target_path") or ""
+        if not isinstance(wdir, str) or not isinstance(target_path, str):
+            return False
+        target = posixpath.normpath(posixpath.join(wdir, target_path))
         if stage_kind == "myst" and target.endswith(("myst.yml", "myst.yaml")):
             target = posixpath.dirname(target) or "."
         return target == doc_path or (
@@ -7331,11 +7331,14 @@ def _get_provenance_records(
             and (target == "." or doc_path.startswith(target + "/"))
         )
 
+    # calkit.yaml is hand-written, so any of it may be the wrong shape
+    pipeline = ck_info.get("pipeline")
+    stages = pipeline.get("stages") if isinstance(pipeline, dict) else None
     document_stage = next(
         (
             name
             for name, stage in (
-                (ck_info.get("pipeline") or {}).get("stages") or {}
+                stages if isinstance(stages, dict) else {}
             ).items()
             if isinstance(stage, dict)
             and stage.get("kind") == stage_kind
@@ -7841,7 +7844,8 @@ def post_project_myst_components(
         values=values,
         stage_kind="myst",
     )
-    provenance["roles"] = calkit.myst.get_role_values(shown, texts)
+    if provenance is not None:
+        provenance["roles"] = calkit.myst.get_role_values(shown, texts)
     return MystComponents(
         plugin=plugin,
         files=files,

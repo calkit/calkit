@@ -317,8 +317,8 @@ def test_get_graph():
     assert by_id["stage:by-hand"]["kind"] == "command"
     assert by_id["figures/a.png"]["parent"] == "stage:by-hand"
     assert "stage:_check-env" not in by_id
-    # Stages compiling made for one that finds its inputs and lists its
-    # outputs are folded into it, wired to and from it
+    # Stages compiling made for one that detects its inputs and iterates
+    # are folded into it, wired to and from it
     graph = get_graph(
         ck_info={
             "pipeline": {
@@ -336,14 +336,17 @@ def test_get_graph():
                 ["run.py", "src/helper.py"],
                 [".calkit/detected-inputs/run/a.json"],
             ),
-            "run/inputs/a": (["data/made.csv"], [".calkit/input-hashes/a"]),
-            "run@a": (
-                [".calkit/detected-inputs/run/a.json", "run.py"],
-                ["out/a/list.json"],
+            "run[a]": (
+                [
+                    ".calkit/detected-inputs/run/a.json",
+                    "run.py",
+                    "data/made.csv",
+                ],
+                ["out/a/list.json", "out/a/fig.png"],
             ),
-            "run/outputs/a": (
-                ["out/a/list.json"],
-                ["out/a/fig.png"],
+            "run[b]": (
+                [".calkit/detected-inputs/run/b.json", "run.py"],
+                ["out/b/fig.png"],
             ),
             "plot": (["plot.py", "out/a/fig.png"], ["data/made.csv"]),
         },
@@ -359,6 +362,7 @@ def test_get_graph():
     assert ("src/helper.py", "stage:run") in edges
     assert ("data/made.csv", "stage:run") in edges
     assert by_id["out/a/fig.png"]["parent"] == "stage:run"
+    assert by_id["out/b/fig.png"]["parent"] == "stage:run"
     assert ("out/a/fig.png", "stage:plot") in edges
     assert ("out/a/list.json", "stage:run") not in edges
     # A project with no pipeline has nothing to show

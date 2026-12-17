@@ -277,10 +277,10 @@ so it will rerun either way.
 
 <!-- TODO: needs human review -->
 
-Stages Calkit adds for a stage, e.g., to detect its inputs,
-follow the choice made for it rather than asking again.
-The inputs they found are never left in conflict,
-since the next `calkit run` finds them again.
+For a stage that [detects its inputs](pipeline/index.md#detecting-inputs),
+what it found isn't asked about or left in conflict:
+if it changed on both sides,
+the next `calkit run` detects again from the merged files.
 
 Choices can also be given up front:
 

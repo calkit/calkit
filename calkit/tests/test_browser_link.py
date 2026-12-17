@@ -1318,7 +1318,9 @@ def test_get_pipeline(tmp_path):
     assert res["stage_statuses"]["use"]["status"] == "stale"
     assert "helper.py" in res["stage_statuses"]["use"]["modified_inputs"]
     assert res["lock_stage_statuses"]["use@x"]["status"] == "stale"
-    assert not any("/" in name for name in res["lock_stage_statuses"])
+    assert not any(
+        "/" in name or "[" in name for name in res["lock_stage_statuses"]
+    )
 
 
 def test_get_provenance(tmp_path, monkeypatch):

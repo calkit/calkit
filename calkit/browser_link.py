@@ -3226,9 +3226,10 @@ def get_pipeline(wdir: str) -> dict:
     import calkit.dvc
     import calkit.pipeline
 
-    def get_parent(name: str) -> str | None:
-        # The stage compiling made one for, e.g., to detect its inputs
-        return calkit.pipeline.get_parent_stage_name(name, lock_stages)
+    def detects_inputs(name: str) -> bool:
+        # The stage compiling made to detect a stage's inputs
+        parsed = calkit.pipeline.parse_generated_stage_name(name)
+        return parsed is not None and parsed[1] is None
 
     ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
     ck_stages = list((ck_info.get("pipeline") or {}).get("stages") or {})
@@ -3250,48 +3251,59 @@ def get_pipeline(wdir: str) -> dict:
     finally:
         os.chdir(prev_wdir)
     stage_statuses = {}
-    # One run per iteration is recorded as 'name@item', so each is counted
-    # toward its stage, as are those of stages compiling made for it, e.g.,
-    # to detect its inputs
-    locked_bases = {n.split("@")[0] for n in lock_stages}
+    # Stale stages are as shown, with an item as 'name@item', so each is
+    # counted toward its stage, and one detecting a stage's inputs is
+    # folded into it or its items already
+    ran = {
+        calkit.pipeline.get_shown_stage_name(n)
+        for n in lock_stages
+        if not detects_inputs(n)
+    }
+    locked_bases = {n.split("@")[0] for n in ran}
     for name in ck_stages:
         stale = [
             s
             for key, s in status.stale_stages.items()
-            if (get_parent(key) or key).split("@")[0] == name
+            if key.split("@")[0] == name
         ]
         stage_statuses[name] = get_stage_status(
             stale, has_run=name in locked_bases
         )
-    # Keyed as the hub keys them, i.e., by each current entry in dvc.lock,
-    # with stages never run under their own names
+    # Keyed as shown, i.e., by each current entry in dvc.lock, with an
+    # item's own stage as the item, and stages never run under their own
+    # names
     live_lock_stages = calkit.pipeline.get_live_lock_stages(
         lock_stages,
         {n: s for n, s in dvc_stages.items() if isinstance(s, dict)},
     )
-    lock_stage_statuses = {
-        name: get_stage_status([], has_run=False)
-        for name in dvc_stages
-        if not name.startswith("_")
-        and name not in locked_bases
-        and get_parent(name) is None
-    }
-    for name in live_lock_stages:
-        if get_parent(name) is not None:
-            continue
-        # One detecting an iterated stage's inputs is for all its items
-        stale = [
-            s
-            for key, s in status.stale_stages.items()
-            if key == name or get_parent(key) in (name, name.split("@")[0])
-        ]
-        lock_stage_statuses[name] = get_stage_status(stale, has_run=True)
+    lock_stage_statuses = {}
+    for name in dvc_stages:
+        shown_name = calkit.pipeline.get_shown_stage_name(name)
+        if (
+            not name.startswith("_")
+            and not detects_inputs(name)
+            and shown_name not in ran
+            and shown_name not in locked_bases
+        ):
+            lock_stage_statuses[shown_name] = get_stage_status(
+                [], has_run=False
+            )
+    shown_live = [
+        calkit.pipeline.get_shown_stage_name(n)
+        for n in live_lock_stages
+        if not detects_inputs(n)
+    ]
+    for name in shown_live:
+        stale_stage = status.stale_stages.get(name)
+        lock_stage_statuses[name] = get_stage_status(
+            [stale_stage] if stale_stage is not None else [], has_run=True
+        )
     return {
         "ck_stages": ck_stages,
         "stage_statuses": stage_statuses,
         "lock_stage_statuses": lock_stage_statuses,
         "frozen": sorted(
-            n for n in live_lock_stages if n.split("@")[0] in frozen_bases
+            n for n in shown_live if n.split("@")[0] in frozen_bases
         ),
         "status": "stale" if status.is_stale else "up-to-date",
         "error": "; ".join(status.errors) or None,

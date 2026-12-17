@@ -1652,20 +1652,20 @@ def generate_stage_name(cmd: list[str]) -> str:
     return stage_name
 
 
-def get_matlab_options(stage: dict) -> tuple[str, list[str], str]:
+def get_matlab_options(stage: dict) -> tuple[str, tuple[str, ...], str]:
     """Return what a MATLAB stage's dependencies are found with: its
     environment, its folders relative to here, and how they combine with the
-    environment's.
+    environment's, which stages with the same can be found together with.
     """
     # The stage's folders are relative to its wdir, and MATLAB's run from
     # here
     matlab_path = stage.get("matlab_path") or []
-    matlab_path = [
+    matlab_path = tuple(
         posixpath.join(stage.get("wdir") or ".", p)
         for p in (
             [matlab_path] if isinstance(matlab_path, str) else matlab_path
         )
-    ]
+    )
     return (
         stage.get("environment", "_system"),
         matlab_path,
@@ -1677,7 +1677,6 @@ def detect_io(
     stage: dict,
     matlab_deps: dict[str, list[str]] | None = None,
     matlab_fallback: bool = True,
-    follow_imports: bool = False,
     project_dir: str = ".",
 ) -> dict[str, list[str]]:
     """Detect inputs and outputs for a stage based on its kind.
@@ -1692,12 +1691,11 @@ def detect_io(
     matlab_fallback : bool
         Whether MATLAB code is read statically if MATLAB can't run, which
         finds far fewer inputs, rather than raising ``RuntimeError``.
-    follow_imports : bool
-        Whether the project's code a Python, Julia, or shell script or a
-        notebook imports, includes, or sources is read too, in turn, along
-        with what it reads and writes. R's ``source()`` is always followed.
     project_dir : str
-        Project folder, outside of which code isn't followed.
+        Project folder, outside of which the code a Python, Julia, or shell
+        script or a notebook imports, includes, or sources isn't followed.
+        Inside it, that code is read too, in turn, along with what it reads
+        and writes, as R's ``source()`` is.
 
     Returns
     -------
@@ -1734,7 +1732,7 @@ def detect_io(
                 stage.get("command", ""),
                 environment=environment,
                 wdir=wdir or ".",
-                matlab_path=matlab_path,
+                matlab_path=list(matlab_path),
                 env_add_path=env_add_path,
                 fallback=matlab_fallback,
             )
@@ -1743,7 +1741,7 @@ def detect_io(
                 script_path,
                 environment=environment,
                 wdir=wdir,
-                matlab_path=matlab_path,
+                matlab_path=list(matlab_path),
                 env_add_path=env_add_path,
                 matlab_deps=(matlab_deps or {}).get(script_path),
                 fallback=matlab_fallback,
@@ -1754,7 +1752,7 @@ def detect_io(
     # Return empty results for unsupported or unrecognized stage kinds
     if io is None:
         return {"inputs": [], "outputs": []}
-    if follow_imports and script_path:
+    if script_path:
         followed = _detect_followed_io(
             str(stage_kind),
             script_path,

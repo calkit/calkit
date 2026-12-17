@@ -116,10 +116,7 @@ def get_graph(
     from calkit.detect import DATASET_EXTENSIONS
     from calkit.dvc import detect_calkit_remote_type
     from calkit.latex import _GRAPHICS_EXTS
-    from calkit.pipeline import (
-        get_map_paths_source,
-        get_parent_stage_name,
-    )
+    from calkit.pipeline import get_calkit_stage_name, get_map_paths_source
     from calkit.provenance import (
         SOURCE_FIELDS,
         can_be_created_by_person,
@@ -273,16 +270,16 @@ def get_graph(
     overleaf_sync = ck_info.get("overleaf_sync") or {}
     if not isinstance(overleaf_sync, dict):
         overleaf_sync = {}
-    # Each stage's inputs and outputs, with a matrix stage's runs together,
-    # and those of the stages compiling made for it, e.g., to detect its
-    # inputs, since they're its own
+    # Each stage's inputs and outputs, with its items' together, and those
+    # of the stage detecting its inputs, since they're its own
     io: dict[str, tuple[list[str], list[str]]] = {}
     for name, (deps, outs) in stage_paths.items():
-        made_for = get_parent_stage_name(name) or name
-        base_deps, base_outs = io.setdefault(made_for.split("@")[0], ([], []))
+        base_deps, base_outs = io.setdefault(
+            get_calkit_stage_name(name), ([], [])
+        )
         base_deps += [d for d in deps if d not in base_deps]
         base_outs += [o for o in outs if o not in base_outs]
-    # One recording a stage's outputs reads them
+    # What detecting a stage's inputs writes, the stage reads
     for base_deps, base_outs in io.values():
         base_deps[:] = [d for d in base_deps if d not in base_outs]
     nodes: dict[str, dict] = {}

@@ -865,17 +865,13 @@ def test_detect_io_follows_imports(tmp_path, monkeypatch):
         with open(path, "w") as f:
             f.write(text)
 
-    def detect(kind: str, path: str, follow: bool = True) -> list[str]:
+    def detect(kind: str, path: str) -> list[str]:
         stage = {"kind": kind, "script_path": path, "environment": "_system"}
         if kind == "jupyter-notebook":
             stage = {"kind": kind, "notebook_path": path}
         # Order doesn't matter, since stage inputs are sorted
         return sorted(
-            detect_io(
-                stage,
-                follow_imports=follow,
-                project_dir=str(tmp_path / "proj"),
-            )["inputs"]
+            detect_io(stage, project_dir=str(tmp_path / "proj"))["inputs"]
         )
 
     # A module just outside the project isn't followed
@@ -899,8 +895,6 @@ def test_detect_io_follows_imports(tmp_path, monkeypatch):
         "deep.py",
         "helper.py",
     ]
-    # Without following, only the script itself is read, as for 'xr'
-    assert detect("python-script", "run.py", follow=False) == ["helper.py"]
     # A package's submodule, relative imports within it, and a cycle
     # between its modules
     write("pkg/__init__.py", "")
@@ -973,9 +967,6 @@ def test_detect_io_follows_imports(tmp_path, monkeypatch):
         "jl/sub/a.jl",
         "jl/sub/b.jl",
     ]
-    assert detect("julia-script", "jl/main.jl", follow=False) == [
-        "jl/sub/a.jl"
-    ]
     # Shell scripts sourced, relative to where the script runs, with a
     # cycle, and one named by a variable skipped
     write("sh/main.sh", "source sh/lib.sh\nsource $HOME/x.sh\n")
@@ -986,7 +977,6 @@ def test_detect_io_follows_imports(tmp_path, monkeypatch):
         "sh/lib.sh",
         "sh/lib2.sh",
     ]
-    assert detect("shell-script", "sh/main.sh", follow=False) == []
 
 
 # Dependency detection tests

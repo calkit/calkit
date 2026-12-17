@@ -782,8 +782,8 @@ def find_frozen_tainted_stages(
     still match ``dvc.lock`` is left out, since it's as current as if it
     weren't frozen, matching the CLI's ``frozen_tainted_stage_names``.
 
-    Returns stage names as they appear in ``dvc.lock``, matching the keys of
-    ``compute_stage_statuses``.
+    Returns stage names as they're shown, e.g., an item's own stage as the
+    item, matching the keys of ``compute_stage_statuses``.
     """
     lock_stages = dvc_lock.get("stages") or {}
     yaml_stages = dvc_yaml.get("stages") or {}
@@ -824,7 +824,9 @@ def find_frozen_tainted_stages(
     def _changed(stage_name: str) -> bool:
         if stage_statuses is None:
             return True
-        status = stage_statuses.get(stage_name)
+        status = stage_statuses.get(
+            calkit.pipeline.get_shown_stage_name(stage_name)
+        )
         # Outputs missing from storage aren't counted: that says they weren't
         # pushed, not that the stage's inputs moved.
         return status is None or bool(
@@ -847,7 +849,7 @@ def find_frozen_tainted_stages(
             if consumer not in tainted:
                 tainted.add(consumer)
                 queue.append(consumer)
-    return tainted
+    return {calkit.pipeline.get_shown_stage_name(n) for n in tainted}
 
 
 # How far from up to date each status is
@@ -864,24 +866,25 @@ _STATUS_RANK = {
 def fold_generated_stage_statuses(
     statuses: dict[str, StageStatus],
 ) -> dict[str, StageStatus]:
-    """Return stage statuses with those of the stages compiling made for
-    a stage, e.g., to detect its inputs, folded into its own, so it's as
-    out of date as the worst of them, for all their reasons.
+    """Return stage statuses keyed as stages are shown, with an item's own
+    stage as the item, and the one detecting a stage's inputs folded into
+    it, so it's as out of date as the worst of them, for all their reasons.
     """
-    folded = {
-        name: status
-        for name, status in statuses.items()
-        if calkit.pipeline.get_parent_stage_name(name) is None
-    }
+    folded: dict[str, StageStatus] = {}
+    detected: list[tuple[str, StageStatus]] = []
     for name, status in statuses.items():
-        parent = calkit.pipeline.get_parent_stage_name(name, statuses)
-        if parent is None:
-            continue
+        parsed = calkit.pipeline.parse_generated_stage_name(name)
+        if parsed is not None and parsed[1] is None:
+            detected.append((parsed[0], status))
+        else:
+            folded[calkit.pipeline.get_shown_stage_name(name)] = status
+    for stage_name, status in detected:
         # One detecting an iterated stage's inputs is for all its items
         targets = (
-            [parent]
-            if parent in folded
-            else [n for n in folded if n.split("@")[0] == parent] or [parent]
+            [stage_name]
+            if stage_name in folded
+            else [n for n in folded if n.split("@")[0] == stage_name]
+            or [stage_name]
         )
         for target in targets:
             own = folded.get(target)
@@ -987,18 +990,24 @@ def find_stage_for_path(
     path: str, dvc_lock: dict[str, Any], valid_stages: set[str] | None = None
 ) -> str | None:
     """Return the stage in ``dvc.lock`` that produces a path, as Calkit
-    finds it on a user's machine, or the one compiling made that stage for,
-    e.g., to record an item's listed outputs.
+    finds it on a user's machine, named as it's shown, e.g., an item's own
+    stage as the item, as ``valid_stages`` are.
     """
     stage = calkit.pipeline.get_lock_stage_for_output(
-        path, dvc_lock, valid_stages=valid_stages
+        path,
+        dvc_lock,
+        valid_stages=None
+        if valid_stages is None
+        else {
+            name
+            for name in dvc_lock.get("stages") or {}
+            if calkit.pipeline.get_shown_stage_name(name) in valid_stages
+        },
     )
     if stage is None:
         return None
-    made_for: str | None = calkit.pipeline.get_parent_stage_name(
-        stage, dvc_lock.get("stages") or {}
-    )
-    return made_for or str(stage)
+    shown_name: str = calkit.pipeline.get_shown_stage_name(str(stage))
+    return shown_name
 
 
 class PipelineAtRef(NamedTuple):

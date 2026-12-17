@@ -190,12 +190,8 @@ test("stages compiling made for one are folded into it", () => {
     {
       stages: {
         "sim/detect-inputs": { cmd: "calkit detect stage-inputs sim" },
-        "sim/inputs/a": { cmd: "calkit detect stage-inputs sim --item a" },
-        sim: { cmd: "python sim.py", matrix: { case: ["a"] } },
-        "sim/outputs/a": {
-          cmd: "calkit detect stage-outputs sim --item a",
-          outs: ["listed/a.csv"],
-        },
+        "sim[a]": { cmd: "python sim.py a", outs: ["listed/a.csv"] },
+        "sim[b]": { cmd: "python sim.py b", outs: ["listed/b.csv"] },
         "README.md/fig": { cmd: "python f.py" },
         "README.md/fig/detect-inputs": { cmd: "calkit detect" },
       },
@@ -209,9 +205,9 @@ test("stages compiling made for one are folded into it", () => {
     "README.md",
     "sim",
   ]);
-  assert.match(
+  assert.equal(
     String(top.find((i) => i.label === "sim")?.description),
-    /stale/,
+    "stale, 2 iterations",
   );
   const md = top.find((i) => String(i.label) === "README.md");
   const children = provider.getChildren(md) as InstanceType<

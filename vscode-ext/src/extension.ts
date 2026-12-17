@@ -48,7 +48,7 @@ import {
   dvcStageOutputPaths,
   collapseStaleStageDetails,
   expandIteratedPath,
-  getShownStageName,
+  getCalkitStageName,
   getStageIterationItems,
 } from "./pipeline/core";
 import {
@@ -3164,7 +3164,7 @@ function buildPipelineOutputMapFromYaml(
     for (const outputPath of dvcStageOutputPaths(stage)) {
       result.set(
         path.join(workspaceRoot, outputPath),
-        getShownStageName(stageName),
+        getCalkitStageName(stageName),
       );
     }
   }
@@ -3706,7 +3706,7 @@ async function pollPipelineRunStatus(
       applyRunningStages(
         new Set(
           (pipeline.running_stages ?? []).map((name) =>
-            getShownStageName(stageNameFromDvcAddress(name)),
+            getCalkitStageName(stageNameFromDvcAddress(name)),
           ),
         ),
       );
@@ -3724,7 +3724,7 @@ async function pollPipelineRunStatus(
         workspaceRoot,
         new Set(
           (pipeline.stale_stage_names ?? []).map((name) =>
-            getShownStageName(name),
+            getCalkitStageName(name),
           ),
         ),
         collapseStaleStageDetails(pipeline.stale_stages ?? {}),
@@ -5491,7 +5491,7 @@ async function buildOutputToStageMap(
   for (const [stageName, stage] of Object.entries(dvcYaml?.stages ?? {})) {
     for (const outPath of dvcStageOutputPaths(stage)) {
       if (!map.has(outPath)) {
-        map.set(outPath, getShownStageName(stageName));
+        map.set(outPath, getCalkitStageName(stageName));
       }
     }
   }
@@ -5509,7 +5509,7 @@ async function findStageForFile(
     await readMergedProject(workspaceRoot);
   for (const [stageName, stage] of Object.entries(dvcYaml?.stages ?? {})) {
     if (dvcStageOutputPaths(stage).includes(relPath)) {
-      return getShownStageName(stageName);
+      return getCalkitStageName(stageName);
     }
   }
   for (const [stageName, stage] of Object.entries(
@@ -5571,7 +5571,7 @@ async function findStageProducingOutput(
   }
   for (const [stageName, stage] of Object.entries(dvcYaml?.stages ?? {})) {
     if (dvcStageOutputPaths(stage).includes(relPath)) {
-      return getShownStageName(stageName);
+      return getCalkitStageName(stageName);
     }
   }
   return undefined;

@@ -185,49 +185,53 @@ pipeline:
       detect_inputs: true
 ```
 
-Before the stage runs, a stage named `collect-data/detect-inputs`
-finds the files it reads, e.g., the functions a MATLAB script calls,
-with MATLAB's `requiredFilesAndProducts`,
-or the modules a Python script imports and the files it opens.
-They're written to `.calkit/detected-inputs/collect-data.json`,
-which is committed,
+Before the stage runs, Calkit finds the files it reads,
+e.g., the functions a MATLAB script calls,
+or the modules a Python script imports and the files it opens,
 and the stage depends on them as if they were listed under `inputs`.
-Detection runs again only when the script, the stage's environment,
-or one of the files it found changes,
-apart from data other stages make,
-so starting MATLAB to look is left to `calkit run`,
-and `calkit status` stays fast.
+The project's own code is followed too,
+e.g., the modules those modules import,
+or the scripts an R, Julia, or shell script sources or includes.
+
+What it finds is written to `.calkit/detected-inputs/collect-data.json`,
+which is kept in Git,
+so `calkit status` can tell whether the stage is out of date
+without detecting again.
+`calkit run` detects again when the stage's script, command,
+or environment changes,
+or one of the files it found changes or is gone.
 Calling a new function means editing a file that's already an input,
-so the next `calkit run` finds it, and runs the stage only once.
+so the next `calkit run` finds it before running the stage.
+`calkit status` shows detection as part of the stage,
+not as a stage of its own.
 
 Anything detection misses, e.g., a file whose name is built at run time,
 can still be listed under `inputs`.
 
 <!-- TODO: needs human review -->
 
-Outside MATLAB, the project's modules a script imports are read too,
-and those they import in turn, along with the files they open,
-as are the scripts an R, Julia, or shell script sources or includes.
+`detect_inputs` can instead list files to detect from,
+in place of what the stage runs,
+which are then inputs too:
 
-<!-- TODO: needs human review -->
+```yaml
+detect_inputs:
+  - src/postprocess.m
+```
 
-`detect_inputs` can also name a file to detect from
-in place of what the stage runs, e.g., `detect_inputs: src/postprocess.m`,
-or a list of them, which are then inputs too.
 This helps when detecting from the stage's own script finds too much,
 e.g., MATLAB counts every method of a class a script uses,
 so a stage calling one method would depend on all of them.
+Each file is detected from by its extension:
+`.py`, `.m`, `.jl`, `.r`, `.sh`, or `.ipynb`.
 
 <!-- TODO: needs human review -->
 
 In an iterated stage, each item's inputs are detected on their own,
-filling in its values, e.g., `detect_inputs: "src/@{model}/fit.m"`,
-and written to `.calkit/detected-inputs/<stage>/<values>.json`
-with a hash of each file,
+with its values filled in, e.g., `detect_inputs: ["src/@{model}/fit.m"]`,
+and written to `.calkit/detected-inputs/<stage>/<item>.json`,
+e.g., `.calkit/detected-inputs/fit/linear.json` for `fit@linear`,
 so an item reruns only when something it reads changes.
-Those other stages make are hashed by a stage of the item's own,
-named `<stage>/inputs/<values>`, which runs after them,
-so an item waits only on the stages making what it reads.
 
 ### Inputs and outputs listed in files
 
@@ -237,7 +241,7 @@ A stage can also take more of its inputs and outputs from files,
 e.g., ones its own code writes,
 with a `list-file` entry under `inputs` or `outputs`.
 A JSON or YAML file holds a list,
-written as `inputs` or `outputs` would be in the stage,
+each entry written as it would be in the stage,
 and a `.txt` file holds a path per line:
 
 ```yaml
@@ -268,33 +272,21 @@ Here `analysis/Baseline/outputs.json` could hold:
 ]
 ```
 
-A list can also be under a `key` in a file holding more,
-which a TOML file needs, with nested keys joined by dots:
-
-```yaml
-outputs:
-  - kind: list-file
-    path: analysis/cases.toml
-    key: "{case}.outputs"
-```
-
-The stage then depends on that part of the file,
-so changing another case's list doesn't rerun it,
-unless another stage makes the file.
+The listed paths are used as if they were written in the stage,
+so listed outputs are stored like any other,
+and other stages can take them as inputs.
+The files holding the lists are inputs of the stage too,
+so changing a list runs it again.
+Each file must exist, unless another stage makes it.
 
 This is how an iterated stage's items get inputs and outputs of their own,
-which they otherwise share.
-Each item's listed inputs are found by the stage that detects inputs,
-here `postprocess/detect-inputs`,
-and the item reruns only when one of its own changes.
-Those other stages make are hashed by a stage before the item,
-here `postprocess/inputs/Baseline`,
-so it doesn't wait on what makes another item's.
-Its listed outputs are recorded by a stage that runs after it,
-here `postprocess/outputs/Baseline`,
-so other stages can take them as inputs,
-and they're stored like any other output.
-For that, an iterated stage needs at least one output under `outputs`.
+which they otherwise share:
+naming a file with the item's values, as above,
+gives each item its own list,
+so an item reruns only when one of its own inputs changes.
+Other stages can depend on the outputs of every item,
+or of one, as in
+[depending on another stage's outputs](#depending-on-another-stages-outputs).
 
 ## Stage types and unique attributes
 
@@ -851,7 +843,7 @@ Common stage parameters:
 | `environment`       | str                                                                                                                                                                                                           | yes      |           | Name of the environment in which to run this stage.                                                                                                                                                                                                                                                                                                         |
 | `wdir`              | str \| None                                                                                                                                                                                                   | no       | null      | Working directory in which to run, relative to the project root. Note that all other paths in the stage are relative to this.                                                                                                                                                                                                                               |
 | `inputs`            | list[str \| EnvVarInput \| ScheduleInput \| ListFile \| PathInput \| InputsFromStageOutputs]                                                                                                                  | no       |           | Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them. |
-| `outputs`           | list[str \| PathOutput \| ListFile]                                                                                                                                                                           | no       |           | Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.                                                                                                                                                                                                               |
+| `outputs`           | list[str \| PathOutput \| ListFile]                                                                                                                                                                           | no       |           | Paths this stage produces. A 'list-file' entry names a file listing more of them.                                                                                                                                                                                                                                                                           |
 | `always_run`        | bool                                                                                                                                                                                                          | no       | False     | Run this stage every time the pipeline is run, even if nothing has changed.                                                                                                                                                                                                                                                                                 |
 | `iterate_over`      | list[StageIteration] \| None                                                                                                                                                                                  | no       | null      | Arguments over which to run this stage multiple times.                                                                                                                                                                                                                                                                                                      |
 | `description`       | str \| None                                                                                                                                                                                                   | no       | null      | A description of what this stage does.                                                                                                                                                                                                                                                                                                                      |
@@ -1001,11 +993,11 @@ Model class: `JuliaCommandStage`
 
 Model class: `JuliaScriptStage`
 
-| Kind-specific parameter | Type                     | Required | Default | Description                                                                                                                                                                                                                                         |
-| ----------------------- | ------------------------ | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `script_path`           | str                      | yes      |         | Path to the Julia script to run.                                                                                                                                                                                                                    |
-| `detect_inputs`         | bool \| str \| list[str] | no       | False   | Detect the files the script reads, e.g., files it includes, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files instead. Detection reruns when the script or what it last detected changes. |
-| `args`                  | list[str]                | no       |         | Arguments passed to the script, each item one argument.                                                                                                                                                                                             |
+| Kind-specific parameter | Type              | Required | Default | Description                                                                                                                                                                                                                      |
+| ----------------------- | ----------------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `script_path`           | str               | yes      |         | Path to the Julia script to run.                                                                                                                                                                                                 |
+| `detect_inputs`         | bool \| list[str] | no       | False   | Detect the files the script reads, e.g., files it includes, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the script or what it last detected changes. |
+| `args`                  | list[str]         | no       |         | Arguments passed to the script, each item one argument.                                                                                                                                                                          |
 
 ### `jupyter-notebook`
 
@@ -1017,16 +1009,16 @@ Notebooks need to be cleaned of outputs so they can be used as DVC
 dependencies. The `status` and `run` commands handle this
 automatically.
 
-| Kind-specific parameter  | Type                                         | Required | Default | Description                                                                                                                                                                                                                                                    |
-| ------------------------ | -------------------------------------------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `notebook_path`          | str                                          | yes      |         | Path to the notebook to execute.                                                                                                                                                                                                                               |
-| `detect_inputs`          | bool \| str \| list[str]                     | no       | False   | Detect the files the notebook reads, e.g., local modules it imports, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files instead. Detection reruns when the notebook or what it last detected changes. |
-| `cleaned_ipynb_storage`  | Literal['git', 'dvc'] \| None                | no       | null    | Where to store the output-stripped notebook.                                                                                                                                                                                                                   |
-| `executed_ipynb_storage` | Literal['git', 'dvc'] \| None                | no       | 'dvc'   | Where to store the executed notebook.                                                                                                                                                                                                                          |
-| `html_storage`           | Literal['git', 'dvc'] \| None                | no       | 'dvc'   | Where to store the executed notebook as HTML.                                                                                                                                                                                                                  |
-| `parameters`             | dict[str, Any]                               | no       |         | Parameters injected into the notebook. A value like '{name}' is filled in from the project-level parameters.                                                                                                                                                   |
-| `language`               | Literal['python', 'matlab', 'julia'] \| None | no       | null    | The notebook's language. Detected automatically if unset.                                                                                                                                                                                                      |
-| `cell_outputs`           | list[NotebookCellOutput]                     | no       |         | Values, figures, and tables the notebook's cells make, saved by Calkit when the notebook runs, so it doesn't have to write them. Only for Python notebooks.                                                                                                    |
+| Kind-specific parameter  | Type                                         | Required | Default | Description                                                                                                                                                                                                                                 |
+| ------------------------ | -------------------------------------------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `notebook_path`          | str                                          | yes      |         | Path to the notebook to execute.                                                                                                                                                                                                            |
+| `detect_inputs`          | bool \| list[str]                            | no       | False   | Detect the files the notebook reads, e.g., local modules it imports, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the notebook or what it last detected changes. |
+| `cleaned_ipynb_storage`  | Literal['git', 'dvc'] \| None                | no       | null    | Where to store the output-stripped notebook.                                                                                                                                                                                                |
+| `executed_ipynb_storage` | Literal['git', 'dvc'] \| None                | no       | 'dvc'   | Where to store the executed notebook.                                                                                                                                                                                                       |
+| `html_storage`           | Literal['git', 'dvc'] \| None                | no       | 'dvc'   | Where to store the executed notebook as HTML.                                                                                                                                                                                               |
+| `parameters`             | dict[str, Any]                               | no       |         | Parameters injected into the notebook. A value like '{name}' is filled in from the project-level parameters.                                                                                                                                |
+| `language`               | Literal['python', 'matlab', 'julia'] \| None | no       | null    | The notebook's language. Detected automatically if unset.                                                                                                                                                                                   |
+| `cell_outputs`           | list[NotebookCellOutput]                     | no       |         | Values, figures, and tables the notebook's cells make, saved by Calkit when the notebook runs, so it doesn't have to write them. Only for Python notebooks.                                                                                 |
 
 ### `latex`
 
@@ -1146,7 +1138,7 @@ Model class: `MatlabCommandStage`
 
 | Kind-specific parameter | Type                                  | Required | Default | Description                                                                                                                                                                                                                                          |
 | ----------------------- | ------------------------------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `detect_inputs`         | bool \| str \| list[str]              | no       | False   | Detect the files the code reads, e.g., functions it calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files instead. Detection reruns when the code or what it last detected changes.     |
+| `detect_inputs`         | bool \| list[str]                     | no       | False   | Detect the files the code reads, e.g., functions it calls, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the code or what it last detected changes.                        |
 | `matlab_path`           | str \| list[str] \| None              | no       | null    | Folders to put on the MATLAB path, relative to the stage's wdir, each with its subfolders, the first listed winning, in addition to its environment's, as 'env_add_path' says.                                                                       |
 | `env_add_path`          | Literal['ignore', 'replace', 'merge'] | no       | 'merge' | How to combine 'matlab_path' with the environment's 'add_path'. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's. |
 | `command`               | str                                   | yes      |         | MATLAB command to run.                                                                                                                                                                                                                               |
@@ -1157,7 +1149,7 @@ Model class: `MatlabScriptStage`
 
 | Kind-specific parameter | Type                                  | Required | Default | Description                                                                                                                                                                                                                                          |
 | ----------------------- | ------------------------------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `detect_inputs`         | bool \| str \| list[str]              | no       | False   | Detect the files the code reads, e.g., functions it calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files instead. Detection reruns when the code or what it last detected changes.     |
+| `detect_inputs`         | bool \| list[str]                     | no       | False   | Detect the files the code reads, e.g., functions it calls, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the code or what it last detected changes.                        |
 | `matlab_path`           | str \| list[str] \| None              | no       | null    | Folders to put on the MATLAB path, relative to the stage's wdir, each with its subfolders, the first listed winning, in addition to its environment's, as 'env_add_path' says.                                                                       |
 | `env_add_path`          | Literal['ignore', 'replace', 'merge'] | no       | 'merge' | How to combine 'matlab_path' with the environment's 'add_path'. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's. |
 | `script_path`           | str                                   | yes      |         | Path to the MATLAB script to run.                                                                                                                                                                                                                    |
@@ -1257,12 +1249,12 @@ writes something else too, e.g., a file the instrument saves.
 
 Model class: `PythonScriptStage`
 
-| Kind-specific parameter | Type                     | Required | Default    | Description                                                                                                                                                                                                                                                |
-| ----------------------- | ------------------------ | -------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `environment`           | str                      | no       | '\_inline' | Name of the environment in which to run this stage. Omit it to run the script with uv in the environment its '# /// script' block declares (PEP 723), locked in a '.lock' file beside it.                                                                  |
-| `script_path`           | str                      | yes      |            | Path to the Python script to run.                                                                                                                                                                                                                          |
-| `detect_inputs`         | bool \| str \| list[str] | no       | False      | Detect the files the script reads, e.g., local modules it imports, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files instead. Detection reruns when the script or what it last detected changes. |
-| `args`                  | list[str]                | no       |            | Arguments passed to the script, each item one argument.                                                                                                                                                                                                    |
+| Kind-specific parameter | Type              | Required | Default    | Description                                                                                                                                                                                                                             |
+| ----------------------- | ----------------- | -------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `environment`           | str               | no       | '\_inline' | Name of the environment in which to run this stage. Omit it to run the script with uv in the environment its '# /// script' block declares (PEP 723), locked in a '.lock' file beside it.                                               |
+| `script_path`           | str               | yes      |            | Path to the Python script to run.                                                                                                                                                                                                       |
+| `detect_inputs`         | bool \| list[str] | no       | False      | Detect the files the script reads, e.g., local modules it imports, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the script or what it last detected changes. |
+| `args`                  | list[str]         | no       |            | Arguments passed to the script, each item one argument.                                                                                                                                                                                 |
 
 ### `quarto`
 
@@ -1317,11 +1309,11 @@ reruns when an answer or a value it reads changes.
 
 Model class: `RScriptStage`
 
-| Kind-specific parameter | Type                     | Required | Default | Description                                                                                                                                                                                                                                        |
-| ----------------------- | ------------------------ | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `script_path`           | str                      | yes      |         | Path to the R script to run.                                                                                                                                                                                                                       |
-| `detect_inputs`         | bool \| str \| list[str] | no       | False   | Detect the files the script reads, e.g., files it sources, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files instead. Detection reruns when the script or what it last detected changes. |
-| `args`                  | list[str]                | no       |         | Arguments passed to the script, each item one argument.                                                                                                                                                                                            |
+| Kind-specific parameter | Type              | Required | Default | Description                                                                                                                                                                                                                     |
+| ----------------------- | ----------------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `script_path`           | str               | yes      |         | Path to the R script to run.                                                                                                                                                                                                    |
+| `detect_inputs`         | bool \| list[str] | no       | False   | Detect the files the script reads, e.g., files it sources, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the script or what it last detected changes. |
+| `args`                  | list[str]         | no       |         | Arguments passed to the script, each item one argument.                                                                                                                                                                         |
 
 ### `references-check`
 
@@ -1364,22 +1356,22 @@ Model class: `SBatchStage`
 
 Model class: `ShellCommandStage`
 
-| Kind-specific parameter | Type                         | Required | Default | Description                                                                                                                                                                                                                                         |
-| ----------------------- | ---------------------------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `command`               | str                          | yes      |         | Shell command to run.                                                                                                                                                                                                                               |
-| `detect_inputs`         | bool \| str \| list[str]     | no       | False   | Detect the files the command reads, e.g., scripts it runs, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files instead. Detection reruns when the command or what it last detected changes. |
-| `shell`                 | Literal['sh', 'bash', 'zsh'] | no       | 'bash'  | Shell in which to run the command.                                                                                                                                                                                                                  |
+| Kind-specific parameter | Type                         | Required | Default | Description                                                                                                                                                                                                                      |
+| ----------------------- | ---------------------------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `command`               | str                          | yes      |         | Shell command to run.                                                                                                                                                                                                            |
+| `detect_inputs`         | bool \| list[str]            | no       | False   | Detect the files the command reads, e.g., scripts it runs, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the command or what it last detected changes. |
+| `shell`                 | Literal['sh', 'bash', 'zsh'] | no       | 'bash'  | Shell in which to run the command.                                                                                                                                                                                               |
 
 ### `shell-script`
 
 Model class: `ShellScriptStage`
 
-| Kind-specific parameter | Type                         | Required | Default | Description                                                                                                                                                                                                                                          |
-| ----------------------- | ---------------------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `script_path`           | str                          | yes      |         | Path to the shell script to run.                                                                                                                                                                                                                     |
-| `detect_inputs`         | bool \| str \| list[str]     | no       | False   | Detect the files the script reads, e.g., scripts it sources, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files instead. Detection reruns when the script or what it last detected changes. |
-| `args`                  | list[str]                    | no       |         | Arguments passed to the script, each item one argument.                                                                                                                                                                                              |
-| `shell`                 | Literal['sh', 'bash', 'zsh'] | no       | 'bash'  | Shell in which to run the script.                                                                                                                                                                                                                    |
+| Kind-specific parameter | Type                         | Required | Default | Description                                                                                                                                                                                                                       |
+| ----------------------- | ---------------------------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `script_path`           | str                          | yes      |         | Path to the shell script to run.                                                                                                                                                                                                  |
+| `detect_inputs`         | bool \| list[str]            | no       | False   | Detect the files the script reads, e.g., scripts it sources, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the script or what it last detected changes. |
+| `args`                  | list[str]                    | no       |         | Arguments passed to the script, each item one argument.                                                                                                                                                                           |
+| `shell`                 | Literal['sh', 'bash', 'zsh'] | no       | 'bash'  | Shell in which to run the script.                                                                                                                                                                                                 |
 
 ### `word-to-pdf`
 
@@ -1437,19 +1429,14 @@ A file listing more of a stage's inputs or outputs, e.g., ones only
 the code knows.
 
 A JSON or YAML file holds a list, each entry written as it would be in
-the stage, a TOML file holds one under `key`, and a `.txt` file
-holds a path per line. An iterated stage can name a file, or a key, for
-each item, so its items can read and make different files, which a DVC
-matrix can't give them.
+the stage, and a `.txt` file holds a path per line. An iterated
+stage can name a file for each item, so its items can read and make
+different files.
 
-With `key`, a stage depends on that part of the file, not all of it,
-unless another stage makes the file.
-
-| Parameter | Type                 | Required | Default | Description                                                                                                                                                                                           |
-| --------- | -------------------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kind`    | Literal['list-file'] | yes      |         | Always 'list-file'.                                                                                                                                                                                   |
-| `path`    | str                  | yes      |         | Path to the file, a JSON or YAML list, a TOML file with a list under 'key', or a '.txt' file with a path per line. An iterated stage can name one for each item, e.g., 'analysis/{case}/inputs.json'. |
-| `key`     | str \| None          | no       | null    | Where the list is in a file holding more, with nested keys joined by dots, e.g., 'cases.{case}.inputs'.                                                                                               |
+| Parameter | Type                 | Required | Default | Description                                                                                                                                                      |
+| --------- | -------------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`    | Literal['list-file'] | yes      |         | Always 'list-file'.                                                                                                                                              |
+| `path`    | str                  | yes      |         | Path to the file, a JSON or YAML list, or a '.txt' file with a path per line. An iterated stage can name one for each item, e.g., 'analysis/{case}/inputs.json'. |
 
 #### `PathInput`
 

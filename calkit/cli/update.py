@@ -1507,12 +1507,23 @@ def _make_sign_off(notes: str | None, with_ai: list[str] | None = None) -> Any:
         except git.GitCommandError:
             return None
 
-    email = git_config("user.email")
-    if email is None:
-        raise_error(
-            "A sign-off is recorded with your Git email; set it with "
-            "'git config user.email'."
+    email = git_config("user.email") or ""
+    if not email:
+        if not calkit.core.is_tty():
+            raise_error(
+                "A sign-off is recorded with your Git email; set it with "
+                "'git config user.email'."
+            )
+        typer.echo(
+            "Git has no email for you, which is needed to record who signed "
+            "off. It will be saved in this repo's Git config."
         )
+        while "@" not in email:
+            email = typer.prompt("Enter your email").strip()
+        try:
+            git.Git().config("--local", "user.email", email)
+        except git.GitCommandError as e:
+            warn(f"Couldn't save the email in Git's config: {e.stderr}")
     by = CommentedMap()
     if name := git_config("user.name"):
         by["name"] = name

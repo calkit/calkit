@@ -2272,3 +2272,70 @@ def test_update_stage_mark_repro_history(tmp_dir):
     write_spec(">=2")
     subprocess.check_call(["calkit", "run", "--force"])
     assert "earlier_attestations" not in calkit.read_stage_runs()["a"]
+
+
+def test_sign_off_prompts_for_email(tmp_dir, monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    repo = git.Repo.init()
+
+    def get_email() -> str:
+        return repo.git.config("--get", "user.email", with_exceptions=False)
+
+    with open("a.txt", "w") as f:
+        f.write("By hand\n")
+    calkit.save_calkit_info(
+        {
+            "questions": [
+                {"question": "Why?", "approach": "Ask.", "answer": "Because."}
+            ],
+            "pipeline": {
+                "stages": {
+                    "a": {
+                        "kind": "shell-command",
+                        "command": "echo rerun > a.txt",
+                        "environment": "_system",
+                        "outputs": [{"path": "a.txt", "storage": "git"}],
+                    }
+                }
+            },
+        }
+    )
+    subprocess.check_call(["calkit", "dvc", "init"])
+    with open("calkit.yaml") as f:
+        before = f.read()
+    mark = ["stage", "a", "--mark-repro", "Fine."]
+    sign = ["question", "1", "--verify", "Read it.", "--validate", "So did I."]
+    # With nobody there to ask, it says how to set one
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: False)
+    for args in [mark, sign]:
+        res = runner.invoke(update_app, args, input="ada@example.com\n")
+        assert res.exit_code == 1
+        assert "git config user.email" in res.output
+    # Declining to give one records nothing
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: True)
+    for args in [mark, sign]:
+        res = runner.invoke(update_app, args, input="")
+        assert res.exit_code == 1
+        assert "Enter your email" in res.output
+    with open("calkit.yaml") as f:
+        assert f.read() == before
+    assert calkit.read_stage_runs() == {}
+    assert get_email() == ""
+    # It's asked for until it looks like one, then kept for next time, so
+    # two sign-offs only ask once
+    res = runner.invoke(update_app, sign, input="ada\nada@example.com\n")
+    assert res.exit_code == 0, res.output
+    assert res.output.count("Enter your email") == 2
+    assert get_email() == "ada@example.com"
+    q = calkit.load_calkit_info()["questions"][0]
+    for field in ["verifications", "validations"]:
+        assert q[field][0]["by"] == {"email": "ada@example.com"}
+    repo.git.config("--unset", "user.email")
+    res = runner.invoke(update_app, mark, input="bob@example.com\n")
+    assert res.exit_code == 0, res.output
+    attestation = calkit.read_stage_runs()["a"]["attestation"]
+    assert attestation["by"] == {"email": "bob@example.com"}
+    assert get_email() == "bob@example.com"
+    res = runner.invoke(update_app, mark)
+    assert "Enter your email" not in res.output

@@ -104,6 +104,8 @@ Your Git name and email, the time, your reason,
 and what was out of date are recorded in `.calkit/stage-runs.json`,
 along with the last recorded run
 and anyone else's word since then.
+If Git has no email for you, you're asked for one,
+which is saved in the repo's Git config.
 `calkit check stage-runs` lists each stage that rests on someone's word,
 as does `calkit describe file` for what it made.
 Running the stage again replaces this with a record of the run.

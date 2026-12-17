@@ -233,9 +233,10 @@ def test_compile_time_inputs(tmp_path):
                     "path": path,
                     "md5": _md5(
                         file_parts.dump(
-                            file_parts.get_source_data(
-                                files[source].encode(), source, key
-                            )
+                            file_parts.read_source(
+                                files[source].encode(), source
+                            )(key),
+                            sort_keys=False,
                         )
                     ),
                 }
@@ -259,6 +260,19 @@ def test_compile_time_inputs(tmp_path):
     assert statuses()["sim"].status == "up-to-date"
     _commit(repo, {"config.yaml": "tilt: 0\n"}, "edit tilt")
     assert statuses()["sim"].modified_inputs == [config]
+    # One that's gone or can't be read isn't what the stage ran with, but
+    # one kept with DVC can't be checked
+    for text in ["plot: 1\n", "tilt: [\n", None]:
+        if text is None:
+            repo.git.rm("config.yaml")
+            repo.git.commit("-m", "remove it")
+        else:
+            _commit(repo, {"config.yaml": text}, "break it")
+        assert statuses()["sim"].modified_inputs == [config], text
+    _commit(
+        repo, {"config.yaml.dvc": "outs:\n- path: config.yaml\n"}, "use DVC"
+    )
+    assert statuses()["sim"].status == "up-to-date"
 
 
 def test_modified_command(tmp_path):

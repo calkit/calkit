@@ -22,7 +22,9 @@ import re
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import PurePosixPath
 from typing import Any, Literal, NamedTuple
 
 import ruamel.yaml
@@ -404,29 +406,47 @@ def _is_local_dep(path: str) -> bool:
 
 
 def _file_part_md5(
-    path: str, tree: RepoTree, sources: dict[str, dict | None]
+    path: str,
+    tree: RepoTree,
+    sources: dict[str, dict | None],
+    part_readers: dict[str, Callable[[str], Any] | None],
 ) -> str | None:
     """The md5 a part of a file would have, worked out from that file at
     the ref, since parts are written by every compile and never committed,
     or None for anything else under ``.calkit/local``, e.g., a schedule's
-    current period, which the hub can't check. ``sources`` keeps each file
-    read, since a stage can read many parts of one.
+    current period, which the hub can't check, or one whose file is kept
+    with DVC. It's empty if the file or the part is gone. ``sources`` and
+    ``part_readers`` keep each file read, since a stage can read many parts
+    of one.
     """
     parsed = calkit.file_parts.parse_path(path)
     if parsed is None:
         return None
     source, section, item = parsed
     if posixpath.basename(source) != calkit.file_parts.CALKIT_YAML:
-        if not tree.is_file(source):
-            return None
+        if source not in part_readers:
+            part_readers[source] = None
+            if tree.is_file(source):
+                try:
+                    part_readers[source] = calkit.file_parts.read_source(
+                        tree.read_bytes(source), source
+                    )
+                except ValueError as e:
+                    logger.warning(f"Could not read a file's parts: {e}")
+            elif any(
+                tree.is_file(f"{p}.dvc")
+                for p in [source, *map(str, PurePosixPath(source).parents)]
+            ):
+                return None
+        get_part = part_readers[source]
+        # One that's gone or can't be read isn't what the stage ran with
+        if get_part is None:
+            return ""
         try:
-            data = calkit.file_parts.get_source_data(
-                tree.read_bytes(source), source, section
-            )
+            text = calkit.file_parts.dump(get_part(section), sort_keys=False)
         except ValueError as e:
             logger.warning(f"Could not read part of a file: {e}")
-            return None
-        text = calkit.file_parts.dump(data)
+            return ""
         return hashlib.md5(text.encode("utf-8")).hexdigest()
     if source not in sources:
         sources[source] = (
@@ -437,7 +457,11 @@ def _file_part_md5(
     ck_info = sources[source]
     if ck_info is None:
         return None
-    data = calkit.file_parts.get_calkit_yaml_data(ck_info, section, item)
+    try:
+        data = calkit.file_parts.get_calkit_yaml_data(ck_info, section, item)
+    except Exception as e:
+        logger.warning(f"Could not read part of {source}: {e}")
+        return ""
     # A reference with no values has no part, so nothing to compare
     if section == calkit.file_parts.REFERENCE_VALUES and data is None:
         return None
@@ -606,6 +630,7 @@ def compute_stage_statuses(
     missing_md5s: set[str] = set()
     # Files parts of which stages read, as read at the ref
     ck_sources: dict[str, dict | None] = {}
+    part_readers: dict[str, Callable[[str], Any] | None] = {}
     for stage_name, lock_stage in live_lock_stages.items():
         base = _get_base_stage_name(stage_name)
         yaml_stage = yaml_stages[base]
@@ -638,7 +663,9 @@ def compute_stage_statuses(
             if _is_local_dep(project_path):
                 # Not in the checkout, so never missing: a part of a file is
                 # worked out from the file, and anything else can't be checked
-                current = _file_part_md5(project_path, tree, ck_sources)
+                current = _file_part_md5(
+                    project_path, tree, ck_sources, part_readers
+                )
                 if current is not None and lock_md5 not in (None, current):
                     modified_inputs.append(dep_path)
                 continue

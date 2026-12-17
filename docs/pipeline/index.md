@@ -179,10 +179,18 @@ rerunning the stage.
 
 - In a **YAML, JSON, or TOML** file, a key's value is the part.
   Join nested keys with dots.
+  The order things are in counts,
+  since code can go through them in that order.
 - In a **Python** file, a function, class, or variable is the part,
-  along with whatever it uses from the same file,
-  and code that runs whenever the file is imported.
+  along with whatever it uses from the same file.
   Docstrings don't count.
+  Anything that runs when the file is imported counts for every part of it,
+  since it could change what any of them does,
+  e.g., setting Matplotlib's `rcParams`, a decorated function,
+  a class based on another, or a variable set by calling a function.
+  A change to one of those reruns every stage that uses the file,
+  so this works best for files that mostly define plain functions
+  and constants.
 - Leave out `key` to depend on all of the file,
   still ignoring comments and formatting.
 
@@ -191,7 +199,8 @@ since a change to one that isn't listed won't rerun it.
 Likewise, a Python part covers imports only as they're written,
 so if it imports one of the project's own modules, list that too.
 
-If another stage makes the file, the stage depends on all of it.
+The stage depends on all of the file if another stage makes it,
+or if two keys stages use from it only differ by case, e.g., `t` and `T`.
 
 ### Depending on another stage's outputs
 
@@ -1337,9 +1346,10 @@ The part is compared by what it means rather than as text, so comments,
 formatting, and changes elsewhere in the file don't rerun the stage. In
 a YAML, JSON, or TOML file, it's the value under a key. In a Python file,
 it's a function, class, or variable, with whatever it uses from the rest
-of the file. Imports are compared as written, so a module of the project's
-own that it imports needs to be an input too. With no `key`, it's all
-of the file, still ignoring comments and formatting.
+of the file, and everything that runs when the file is imported. Imports
+are compared as written, so a module of the project's own that it imports
+needs to be an input too. With no `key`, it's all of the file, still
+ignoring comments and formatting.
 
 If another stage makes the file, this stage depends on all of it, since
 it has to run after that one.

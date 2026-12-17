@@ -7572,3 +7572,23 @@ def test_file_part_inputs(tmp_dir):
         calkit.pipeline.to_dvc(
             {"pipeline": {"stages": {"s": stage}}}, write=False
         )
+    # Neither can one whose path would be too long for file systems, nor two
+    # that only differ by case, which are the same file on some
+    del stage["iterate_over"]
+    stage["inputs"] = [
+        {"kind": "file-part", "path": "a.yaml", "key": ["t", "T", "u"]},
+        {"kind": "file-part", "path": "b.yaml", "key": ["k" * 300]},
+    ]
+    stages = calkit.pipeline.to_dvc(
+        {"pipeline": {"stages": {"s": stage}}}, write=False
+    )
+    assert stages["s"]["deps"] == [
+        "a.yaml",
+        get_path("a.yaml", "u"),
+        "b.yaml",
+    ]
+    stage["inputs"] = [{"kind": "file-part", "path": "a.yaml", "key": []}]
+    with pytest.raises(ValueError, match="key can't be empty"):
+        calkit.pipeline.to_dvc(
+            {"pipeline": {"stages": {"s": stage}}}, write=False
+        )

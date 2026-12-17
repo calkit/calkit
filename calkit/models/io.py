@@ -255,9 +255,10 @@ class FilePartInput(Model):
     formatting, and changes elsewhere in the file don't rerun the stage. In
     a YAML, JSON, or TOML file, it's the value under a key. In a Python file,
     it's a function, class, or variable, with whatever it uses from the rest
-    of the file. Imports are compared as written, so a module of the project's
-    own that it imports needs to be an input too. With no ``key``, it's all
-    of the file, still ignoring comments and formatting.
+    of the file, and everything that runs when the file is imported. Imports
+    are compared as written, so a module of the project's own that it imports
+    needs to be an input too. With no ``key``, it's all of the file, still
+    ignoring comments and formatting.
 
     If another stage makes the file, this stage depends on all of it, since
     it has to run after that one.
@@ -289,7 +290,7 @@ class FilePartInput(Model):
                 f"can't take part of {self.path}; only "
                 f"{', '.join(suffixes)} files can be"
             )
-        if not all(self.keys):
+        if not self.keys or not all(self.keys):
             raise ValueError("a file part's key can't be empty")
         return self
 

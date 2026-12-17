@@ -53,6 +53,7 @@ import os
 import posixpath
 import re
 import string
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -271,8 +272,13 @@ def parse_evidence_text(text: str, path: str) -> Any:
     if ext == ".json":
         return json.loads(text)
     if ext == ".toml":
-        import tomllib
+        try:
+            import tomllib
+        except ImportError:
+            # Python 3.10
+            import tomlkit
 
+            return tomlkit.parse(text).unwrap()
         return tomllib.loads(text)
     raise ValueError(
         f"Cannot read a value from {path}: only JSON, YAML, and TOML "
@@ -286,19 +292,24 @@ def read_evidence_file(path: str) -> Any:
         return parse_evidence_text(f.read(), path)
 
 
-def resolve_key(data: Any, key: str) -> Any:
+def resolve_key(
+    data: Any, key: str, by_name: Callable[[dict], dict] | None = None
+) -> Any:
     """Look up ``key`` in a loaded results file.
 
     The key is split on dots and walked, with integer parts indexing into
     lists, so ``results.case-a.score`` reaches into nested output. At each
     level the longest run of parts that names a key wins, so keys that
     contain dots work at any depth, e.g., ``sweep.back_off_1.50_k.failed``.
+    ``by_name`` gives a mapping by its keys' names, if they aren't its keys.
     """
 
     def walk(node: Any, parts: list[str]) -> Any:
         if not parts:
             return node
         if isinstance(node, dict):
+            if by_name is not None:
+                node = by_name(node)
             for end in range(len(parts), 0, -1):
                 name = ".".join(parts[:end])
                 if name in node:
@@ -1650,6 +1661,7 @@ def check_sign_offs(
     to ``ref``, or the working tree if None, where ``question`` and
     ``ck_info`` are read from. Without a repo they're left unchecked.
     """
+    from calkit.models.io import FilePartInput
     from calkit.models.pipeline import Pipeline
 
     def validated_part(q: dict) -> dict:
@@ -1797,6 +1809,56 @@ def check_sign_offs(
                 reasons.append(f"{path}: {change}")
         return reasons
 
+    def get_changed_parts(
+        path: str, keys: list[str], since: str
+    ) -> list[str] | None:
+        """Which of a file's parts changed, or None if it can't be read,
+        e.g., because it's kept with DVC."""
+        rel = os.path.relpath(
+            os.path.join(wdir, path), str(repo.working_dir)
+        ).replace(os.sep, "/")
+        try:
+            versions = []
+            for version in (since, ref):
+                if version is None:
+                    with open(os.path.join(wdir, path), "rb") as f:
+                        content = f.read()
+                else:
+                    blob = repo.commit(version).tree / rel
+                    content = blob.data_stream.read()
+                versions.append(calkit.file_parts.read_source(content, path))
+        except Exception:
+            return None
+        out = []
+        for key in dict.fromkeys(keys):
+            texts: list[str | None] = []
+            for get_part in versions:
+                try:
+                    data = get_part(key)
+                    texts.append(calkit.file_parts.dump(data, sort_keys=False))
+                except ValueError:
+                    texts.append(None)
+            if None in texts or texts[0] != texts[1]:
+                out.append(key)
+        return out
+
+    def get_input_parts(model: Any, info: dict) -> list[str]:
+        """The parts of files a stage lists as inputs."""
+        from calkit.pipeline import get_iteration_items
+
+        if not any(isinstance(i, FilePartInput) for i in model.inputs):
+            return []
+        items: list[dict] = [{}]
+        if model.iterate_over:
+            items = list(
+                get_iteration_items(
+                    {"iterate_over": model.iterate_over},
+                    params=info.get("parameters"),
+                ).values()
+            )
+        parts = model.get_input_parts(lambda _: False, items)
+        return [part for made in parts.values() for part in made]
+
     def stage_changes(since: str, old_q: dict, old_info: dict) -> list[str]:
         assert stages is not None
         reasons = []
@@ -1817,6 +1879,8 @@ def check_sign_offs(
         # them, so one that hasn't run is covered, and as dvc.lock recorded
         # them, both relative to the stage's wdir
         deps: dict[str, None] = {}
+        # Keys of calkit.yaml the stages list as inputs
+        keys_read: dict[str, None] = {}
         for info, wdirs in [
             (old_info, _stage_wdirs(old_info)),
             (ck_info, stage_wdirs),
@@ -1830,8 +1894,15 @@ def check_sign_offs(
                         {"stages": {name: info_defs[name]}}
                     ).stages[name]
                     declared = list(model.dvc_deps)
+                    parts = get_input_parts(model, info)
                 except Exception:
-                    declared = []
+                    declared, parts = [], []
+                for part in parts:
+                    parsed = calkit.file_parts.parse_path(part)
+                    if parsed is not None and parsed[0] == CALKIT_YAML:
+                        keys_read[parsed[1]] = None
+                    else:
+                        deps[part] = None
                 for dep in declared:
                     deps[posixpath.join(wdirs[name], dep)] = None
         for lock_ref in (since, ref):
@@ -1847,22 +1918,41 @@ def check_sign_offs(
         # from it, its definition and the approach, is compared above, so
         # neither it nor the parts of it stages read, which Git doesn't
         # carry, are compared as evidence, and a part of another file is
-        # compared as that file
-        deps = {
-            source: None
-            for p in deps
-            if calkit.file_parts.parse_path(
-                source := calkit.file_parts.to_source(posixpath.normpath(p))
-            )
-            is None
-        }
-        deps.pop(CALKIT_YAML, None)
-        for path in deps:
+        # compared as that part
+        paths: dict[str, list[str] | None] = {}
+        for p in deps:
+            p = posixpath.normpath(p)
+            source = calkit.file_parts.to_source(p)
+            if source == p:
+                paths[p] = None
+            elif (keys := paths.setdefault(source, [])) is not None:
+                parsed = calkit.file_parts.parse_path(p)
+                assert parsed is not None
+                keys.append(parsed[1])
+        paths.pop(CALKIT_YAML, None)
+        for path, keys in paths.items():
+            if calkit.file_parts.parse_path(path) is not None:
+                continue
             change = evidence_change(
                 path, since, repo, wdir, ref=ref, stage_wdirs=stage_wdirs
             )
+            if change and keys:
+                changed = get_changed_parts(path, keys, since)
+                if changed == []:
+                    continue
+                if changed and calkit.file_parts.WHOLE_FILE not in changed:
+                    path = f"{path} ({', '.join(changed)})"
             if change:
                 reasons.append(f"{path}: {change}")
+        for key in keys_read:
+            old, new = [
+                calkit.file_parts.dump(
+                    calkit.file_parts.get_calkit_yaml_data(info, key)
+                )
+                for info in (old_info, ck_info)
+            ]
+            if old != new:
+                reasons.append(f"{CALKIT_YAML}: {key} changed")
         return reasons
 
     def check(sign_off: dict, field: str) -> SignOffCheck:

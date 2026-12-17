@@ -10,6 +10,7 @@ import posixpath
 import re
 import shlex
 import urllib.parse
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, ClassVar, Literal
@@ -969,7 +970,8 @@ class Stage(Model):
         one for each of an iterated stage's ``items``, its values filled in.
 
         One depends on the whole file, with none to write, if a stage makes
-        it, or if an item's value is written differently in a part's path.
+        it, if an item's value is written differently in a part's path, or if
+        its path would be longer than file systems allow.
         """
         import calkit.file_parts as file_parts
 
@@ -984,7 +986,7 @@ class Stage(Model):
                 dep = file_parts.get_path(source, key)
                 for name in re.findall(r"\{[\w.]+\}", source + key):
                     dep = dep.replace(urllib.parse.quote(name, safe=""), name)
-                parts = []
+                parts: list[str] = []
                 for values in items:
                     item_source = fill_item_values(source, values)
                     part = file_parts.get_path(
@@ -994,8 +996,13 @@ class Stage(Model):
                     paths = itertools.accumulate(
                         item_source.split("/"), posixpath.join
                     )
-                    if part != fill_item_values(dep, values) or any(
-                        is_output(p) for p in paths
+                    if (
+                        part != fill_item_values(dep, values)
+                        or any(
+                            len(name) > file_parts.MAX_NAME_LENGTH
+                            for name in part.split("/")
+                        )
+                        or any(is_output(p) for p in paths)
                     ):
                         dep, parts = source, []
                         break
@@ -5374,6 +5381,7 @@ class Pipeline(Model):
 
         is_output: Callable[[str], bool] | None = None
         parts: dict[str, None] = {}
+        input_parts: list[tuple[Stage, dict[str, list[str]]]] = []
         for stage in self.stages.values():
             stage._file_parts = stage.get_file_parts(
                 ck_info, project_dir=project_dir
@@ -5391,9 +5399,23 @@ class Pipeline(Model):
                         params=ck_info.get("parameters"),
                     ).values()
                 )
-            for dep, made in stage.get_input_parts(is_output, items).items():
-                if dep not in stage._file_parts:
-                    stage._file_parts.append(dep)
+            input_parts.append(
+                (stage, stage.get_input_parts(is_output, items))
+            )
+        # Parts whose paths only differ by case, e.g., for 't' and 'T', are
+        # the same file on some machines, so their stages depend on the whole
+        # of what they're from on all of them
+        every = set(parts)
+        for _, deps in input_parts:
+            every.update(*deps.values())
+        counts = Counter(p.casefold() for p in every)
+        for with_parts, deps in input_parts:
+            for dep, made in deps.items():
+                if any(counts[p.casefold()] > 1 for p in made):
+                    dep, _, _ = file_parts.parse_path(dep) or (dep, "", "")
+                    made = []
+                if dep not in with_parts._file_parts:
+                    with_parts._file_parts.append(dep)
                 parts |= dict.fromkeys(made)
                 for part in made:
                     source, key, _ = file_parts.parse_path(part) or (
@@ -5404,7 +5426,7 @@ class Pipeline(Model):
                     if source == file_parts.CALKIT_YAML:
                         # Its parts are otherwise empty if it has none
                         try:
-                            file_parts.get_key_data(ck_info, key)
+                            file_parts.get_calkit_yaml_key(ck_info, key)
                         except KeyError:
                             raise ValueError(
                                 f"{source} doesn't have key '{key}'"

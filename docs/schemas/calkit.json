@@ -1885,7 +1885,7 @@
     },
     "FilePartInput": {
       "additionalProperties": false,
-      "description": "Part of a file a stage depends on, rather than all of it.\n\nThe part is compared by what it means rather than as text, so comments,\nformatting, and changes elsewhere in the file don't rerun the stage. In\na YAML, JSON, or TOML file, it's the value under a key. In a Python file,\nit's a function, class, or variable, with whatever it uses from the rest\nof the file. Imports are compared as written, so a module of the project's\nown that it imports needs to be an input too. With no ``key``, it's all\nof the file, still ignoring comments and formatting.\n\nIf another stage makes the file, this stage depends on all of it, since\nit has to run after that one.",
+      "description": "Part of a file a stage depends on, rather than all of it.\n\nThe part is compared by what it means rather than as text, so comments,\nformatting, and changes elsewhere in the file don't rerun the stage. In\na YAML, JSON, or TOML file, it's the value under a key. In a Python file,\nit's a function, class, or variable, with whatever it uses from the rest\nof the file, and everything that runs when the file is imported. Imports\nare compared as written, so a module of the project's own that it imports\nneeds to be an input too. With no ``key``, it's all of the file, still\nignoring comments and formatting.\n\nIf another stage makes the file, this stage depends on all of it, since\nit has to run after that one.",
       "properties": {
         "key": {
           "anyOf": [

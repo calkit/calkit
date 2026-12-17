@@ -7,6 +7,7 @@ import pytest
 
 import calkit
 import calkit.file_parts as file_parts
+from calkit.core import _load_yaml_readonly
 
 
 def test_paths():
@@ -83,41 +84,102 @@ def test_to_source():
     # Parts of calkit.yaml are bookkeeping, and other files aren't parts
     for path in [get_path("sub/calkit.yaml", "pipeline"), "data.csv"]:
         assert file_parts.to_source(path) == path
+    # Unless what's wanted is the file to keep
+    assert (
+        file_parts.to_source(get_path("sub/calkit.yaml", "pipeline"), True)
+        == "sub/calkit.yaml"
+    )
 
 
-def test_get_source_data():
+def test_read_source():
     def get(text: str, source: str, key: str = "*") -> object:
-        return file_parts.get_source_data(text.encode(), source, key)
+        return file_parts.read_source(text.encode(), source)(key)
+
+    def same(one: str, two: str, source: str = "c.yaml") -> bool:
+        one, two = [
+            file_parts.dump(get(t, source), sort_keys=False)
+            for t in (one, two)
+        ]
+        return one == two
 
     text = "# Geometry\nturbine: {tilt: 6.0, cones: [1, 4]}\n1: one\n"
     assert get(text, "c.yaml", "turbine.tilt") == 6.0
     assert get(text, "c.yaml", "turbine.cones.1") == 4
-    # A key that isn't text can still be named, and sorted among others
-    assert get(text, "c.yaml", "1") == "one"
-    assert '"1": "one"' in file_parts.dump(get(text, "c.yaml"))
     # Formatting isn't data, including line endings and a byte order mark
-    reformatted = (
-        "\ufeff1: one\r\nturbine:\r\n  tilt: 6.00 # Up\r\n"
-        "  cones:\r\n  - 1\r\n  - 4\r\n"
+    assert same(
+        text,
+        "\ufeffturbine:\r\n  tilt: 6.00 # Up\r\n"
+        "  cones:\r\n  - 1\r\n  - 4\r\n1: one\r\n",
     )
-    assert file_parts.dump(get(text, "c.yaml")) == file_parts.dump(
-        get(reformatted, "c.yml")
+    assert same("a: b c", "a: >-\n  b\n  c\n")
+    assert same(
+        "a: &x {b: 1}\nc: {<<: *x, d: 2}", "a: {b: 1}\nc: {b: 1, d: 2}"
     )
-    # YAML 1.2, so these differ, as they would to what reads the file
-    assert get("a: yes", "c.yaml") != get("a: true", "c.yaml")
+    # But values any reader could take differently are, e.g., PyYAML, which
+    # reads YAML 1.1, where the second of these isn't a number, or a date
+    # isn't text
+    for one, two in [
+        ("a: 1.0e-5", "a: 1e-5"),
+        ("a: yes", "a: true"),
+        ("a: yes", "a: 'yes'"),
+        ("a: 010", "a: 10"),
+        ("a: 2026-01-02", "a: '2026-01-02'"),
+        ("a: 12:30:45", "a: '12:30:45'"),
+        ("a: 1", "a: '1'"),
+        ("a: 1", "a: 1.0"),
+        ("a: 1", "a: !custom 1"),
+        ("1: a", "'1': a"),
+        ("'!1': a", "1: a"),
+        # Code can go through a file in order
+        ("a: 1\nb: 2", "b: 2\na: 1"),
+    ]:
+        assert not same(one, two), (one, two)
+    assert same("a: 0.00001", "a: 1.0e-5")
+    # Keys that aren't text can still be named, unless it's unclear which
+    for key, named in [
+        ("1", "1"),
+        ("true", "true"),
+        ("on", "on"),
+        ("2026-01-02", "2026-01-02"),
+        ("'!x'", "!x"),
+    ]:
+        assert get(f"{key}: {{b: one}}", "c.yaml", f"{named}.b") == "one"
+    with pytest.raises(ValueError, match="two keys are named '1'"):
+        get("1: a\n'1': b", "c.yaml", "1")
+    assert get("a: !custom {b: 1}", "c.yaml", "a.b") == 1
+    assert get("", "c.yaml") is None
     assert get('{"a": {"b": null}}', "c.json", "a.b") is None
+    assert get('{"!a": 1}', "c.json", "!a") == 1
     assert get("[a]\nb = 2\n", "c.toml", "a.b") == 2
-    with pytest.raises(ValueError, match="c.yaml doesn't have key 'turbine.y"):
-        get(text, "c.yaml", "turbine.yaw")
+    assert not same("a = 2026-01-02", "a = '2026-01-02'", "c.toml")
+    # Half of an escaped character can still be written
+    file_parts.dump(get('"\\ud800"', "c.json")).encode()
+    for bad, key in [
+        ("a: 1", "b"),
+        ("a: 1.0e-5", "a.b"),
+        ("a: 1e-5", "a.b"),
+        ("a: [1]", "a.1"),
+    ]:
+        with pytest.raises(ValueError, match="c.yaml doesn't have key"):
+            get(bad, "c.yaml", key)
     with pytest.raises(ValueError, match="m.py doesn't define 'g'"):
         get("def f(): pass", "m.py", "g")
     for bad in [("a: [", "c.yaml"), ("def f(:", "m.py"), ("{", "c.json")]:
         with pytest.raises(ValueError, match=f"Can't read {bad[1]}"):
             get(*bad)
+    # A small file can't expand into an enormous one
+    bomb = "a0: &a0 [x, x, x, x, x, x, x, x, x, x]\n" + "".join(
+        f"a{n}: &a{n} [{', '.join([f'*a{n - 1}'] * 10)}]\n"
+        for n in range(1, 12)
+    )
+    with pytest.raises(ValueError, match="too much data"):
+        get(bomb, "c.yaml")
 
 
-def test_get_python_data():
-    get = file_parts.get_python_data
+def test_read_python():
+    def get(text: str, key: str) -> dict | str:
+        return file_parts.read_python(text.encode())(key)
+
     text = '''"""Helpers."""
 import numpy as np, os
 from settings import RHO
@@ -126,7 +188,6 @@ import matplotlib.pyplot as plt
 SCALE = 2.0
 UNUSED = 1
 TABLE = {"a": 1}
-TABLE["b"] = 2
 
 
 def area(r):
@@ -139,22 +200,32 @@ def power(u, r=1.0):  # In W
 
 
 def other():
-    return UNUSED, os.getcwd()
+    return UNUSED, os.getcwd(), plt
 
 
 class Case:
     """A case."""
 
-    table = TABLE
+    size: int = 1
+    """How big it is."""
+
+    @property
+    def table(self):
+        return TABLE
 
 
 if __name__ == "__main__":
     print(power(1))
 '''
-    power = get(text, "power")
-    assert set(power) == {"power", "SCALE", "RHO", "area", "np"}
-    assert set(get(text, "Case")) == {"Case", "TABLE"}
-    assert set(get(text, "SCALE")) == {"SCALE"}
+    assert set(get(text, "power")["definitions"]) == {
+        "power",
+        "SCALE",
+        "RHO",
+        "area",
+        "np",
+    }
+    assert set(get(text, "Case")["definitions"]) == {"Case", "TABLE"}
+    assert set(get(text, "SCALE")["definitions"]) == {"SCALE"}
 
     def changes(old: str, new: str, key: str = "power") -> bool:
         assert old in text
@@ -165,27 +236,53 @@ if __name__ == "__main__":
     assert not changes("The swept area.", "Swept area, in m^2.")
     assert not changes("SCALE * RHO * area(r)", "(SCALE*RHO\n  * area( r ))")
     assert not changes("UNUSED = 1", "UNUSED = 2")
-    assert not changes("as np, os", "as np, os, sys")
+    assert not changes("return UNUSED,", "return 2 * UNUSED,")
+    assert not changes("size: int = 1", "size: int = 2")
     assert not changes("print(power(1))", "print(power(2))")
+    assert not changes('"""How big it is."""', "", key="Case")
+    assert not changes("SCALE = 2.0\nUNUSED = 1", "UNUSED = 1\nSCALE = 2.0")
     # But what it uses, however far back
     assert changes("u**3", "u**2")
     assert changes("np.pi * r**2", "np.pi * r")
     assert changes("SCALE = 2.0", "SCALE = 2")
+    assert changes("SCALE = 2.0", "SCALE = 2.0\nSCALE = 3.0")
     assert changes("from settings import RHO", "from config import RHO")
-    assert changes('TABLE["b"] = 2', 'TABLE["b"] = 3', key="Case")
-    # And what runs on import, which can change anything
-    assert changes("UNUSED = 1", "UNUSED = 1\nnp.random.seed(1)")
-    assert changes("UNUSED = 1", "plt.rcParams['x'] = 1")
+    # And what runs on import, which can change anything, whatever it's
+    # written as
+    for line in [
+        "np.random.seed(1)",
+        "_ = np.random.seed(1)",
+        "plt.rcParams['x'] = 1",
+        "[np.random.seed(s) for s in [1]]",
+        "x: int = np.random.seed(1)",
+        "if (x := np.random.seed(1)): pass",
+        "def g(x=np.random.seed(1)): pass",
+        "@plt.register\ndef g(): pass",
+        "class G(plt.Style): pass",
+        "class G(metaclass=plt.Style): pass",
+        "class G:\n    np.random.seed(1)",
+        "try:\n    import fast\nexcept ImportError:\n    pass",
+        # Nothing uses it, so it must be for what importing it does
+        "import my_plot_style",
+        "from my_plot_style import *",
+    ]:
+        assert changes("UNUSED = 1", f"UNUSED = 1\n{line}"), line
     # All of it, where everything counts but comments, formatting, and
     # docstrings
     assert not changes("  # In W", "", key="*")
     assert not changes("The swept area.", "", key="*")
     assert changes("UNUSED = 1", "UNUSED = 2", key="*")
     assert changes("print(power(1))", "print(power(2))", key="*")
-    # A file that reads its docstrings keeps them
-    assert get('"""A"""\nx = __doc__', "*") != get('"""B"""\nx = __doc__', "*")
-    # A function a decorator from the same file adds to a registry counts
-    # for what uses the registry
+    with pytest.raises(KeyError):
+        get(text, "area.r")
+
+
+def test_read_python_indirect_uses():
+    # What 'run' does changes between each pair, without it, or anything it
+    # names outright, being edited
+    def get(text: str, key: str = "run") -> dict | str:
+        return file_parts.read_python(text.encode())(key)
+
     registry = """
 CASES = {}
 def register(f):
@@ -197,29 +294,92 @@ def baseline():
 def run(name):
     return CASES[name]()
 """
-    assert get(registry, "run") != get(
-        registry.replace("return 1", "return 2"), "run"
-    )
-    # None, True, and 1 aren't the same, though 1 == True
-    assert get("x = 1", "x") != get("x = True", "x")
-    assert get("x = None", "x") != get("x = 'None'", "x")
+    subclasses = """
+class Base:
+    pass
+class Child(Base):
+    x = 1
+def run():
+    return [c.x for c in Base.__subclasses__()]
+"""
+    for text, old, new in [
+        (registry, "return 1", "return 2"),
+        (
+            registry.replace("@register\n", "")
+            + "CASES['baseline'] = baseline",
+            "return 1",
+            "return 2",
+        ),
+        (subclasses, "x = 1", "x = 2"),
+        # The order statements are in
+        (
+            "X = [1]\nY = X[0]\nX[0] = 2\ndef run():\n    return Y",
+            "Y = X[0]\nX[0] = 2",
+            "X[0] = 2\nY = X[0]",
+        ),
+        (
+            "X = 1\nY = X\nX = 2\ndef run():\n    return Y",
+            "Y = X\nX = 2",
+            "X = 2\nY = X",
+        ),
+        # Another name for the same object
+        (
+            "X = []\nY = X\nY.append(1)\ndef run():\n    return X",
+            "append(1)",
+            "append(2)",
+        ),
+        ("A, B = 1, 2\ndef run():\n    return B", "1, 2", "1, 3"),
+        # Names looked up by their text
+        ("X = 1\ndef run():\n    return eval('2 * X')", "X = 1", "X = 2"),
+        (
+            "X_1 = 1\ndef run(n):\n    return globals()[f'X_{n}']",
+            "X_1 = 1",
+            "X_1 = 2",
+        ),
+        (
+            "import sys\nX_1 = 1\ndef run(n):\n"
+            "    return getattr(sys.modules[__name__], f'X_{n}')",
+            "X_1 = 1",
+            "X_1 = 2",
+        ),
+        ("X = 1\ndef run(d):\n    return d.query('a > @X')", "= 1", "= 2"),
+        # Defined in more than one place
+        (
+            "try:\n    from fast import run\nexcept ImportError:\n"
+            "    def run():\n        return 1",
+            "return 1",
+            "return 2",
+        ),
+        # Docstrings the file reads
+        ('"""A"""\ndef run():\n    return __doc__', "A", "B"),
+        (
+            'def f():\n    """A"""\ndef run():\n    return f.__doc__',
+            "A",
+            "B",
+        ),
+        # None, True, and 1 aren't the same, though 1 == True
+        ("run = 1", "1", "True"),
+        ("run = None", "None", "'None'"),
+        ("def run():\n    return f'{1:.2f}'", ".2f", ".3f"),
+        ("def run():\n    return f''", " f''", ""),
+    ]:
+        assert old in text
+        assert get(text) != get(text.replace(old, new)), text
     # The same on every machine, whichever Python it has
-    assert get("x = f'{1:.2f}'", "x") == {
-        "x": "sha256:dfedc7052118efaa266a1cd6617828294f9f8a967099045d666c2f8296409039"
+    assert get("run = f'{1:.2f}' '' f'a' 'b'")["definitions"] == {
+        "run": "sha256:ffa9f1286fdf20f2224a9629261126d2fb26ec609da17339eff429fc17dbfebb"
     }
-    with pytest.raises(KeyError):
-        get(text, "area.r")
 
 
 def test_write_from_sources(tmp_dir, monkeypatch):
     read = []
-    get_source_data = file_parts.get_source_data
+    read_source = file_parts.read_source
 
-    def record_read(content: bytes, source: str, key: str) -> object:
-        read.append((source, key))
-        return get_source_data(content, source, key)
+    def record_read(content: bytes, source: str) -> object:
+        read.append(source)
+        return read_source(content, source)
 
-    monkeypatch.setattr(file_parts, "get_source_data", record_read)
+    monkeypatch.setattr(file_parts, "read_source", record_read)
     # With nothing to write, nothing is
     file_parts.write_from_sources([])
     assert not os.path.exists(".calkit")
@@ -228,21 +388,26 @@ def test_write_from_sources(tmp_dir, monkeypatch):
         f.write("a: 1\nb: 2\n")
     parts = [file_parts.get_path("sub/c.yaml", k) for k in ["a", "b"]]
     file_parts.write_from_sources(parts)
-    assert read == [("sub/c.yaml", "a"), ("sub/c.yaml", "b")]
+    assert read == ["sub/c.yaml"]
     with open(parts[1]) as f:
         assert f.read() == "2\n"
     # One that hasn't changed isn't read again
     read.clear()
     file_parts.write_from_sources(parts)
     assert read == []
-    # Unless a part was removed or added
+    # Unless a part was removed, changed, or added
     os.remove(parts[0])
     file_parts.write_from_sources(parts)
     assert read and os.path.isfile(parts[0])
+    with open(parts[0], "w") as f:
+        f.write("wrong")
+    file_parts.write_from_sources(parts)
+    with open(parts[0]) as f:
+        assert f.read() == "1\n"
     read.clear()
     parts.append(file_parts.get_path("sub/c.yaml", "*"))
     file_parts.write_from_sources(parts)
-    assert ("sub/c.yaml", "*") in read
+    assert read and os.path.isfile(parts[2])
     # Only a part that changed is written
     before = os.stat(parts[0]).st_mtime_ns
     with open("sub/c.yaml", "w") as f:
@@ -251,6 +416,26 @@ def test_write_from_sources(tmp_dir, monkeypatch):
     with open(parts[1]) as f:
         assert f.read() == "30\n"
     assert os.stat(parts[0]).st_mtime_ns == before
+    # A file replaced by another of the same size and age, e.g., by rsync,
+    # is read
+    stat = os.stat("sub/c.yaml")
+    with open("sub/new.yaml", "w") as f:
+        f.write("a: 1\nb: 40\n")
+    os.utime("sub/new.yaml", ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    os.replace("sub/new.yaml", "sub/c.yaml")
+    file_parts.write_from_sources(parts)
+    with open(parts[1]) as f:
+        assert f.read() == "40\n"
+    # One that fails partway isn't taken for done once it's put back
+    with open("sub/c.yaml", "w") as f:
+        f.write("a: 2\n")
+    with pytest.raises(ValueError, match="doesn't have key 'b'"):
+        file_parts.write_from_sources(parts)
+    with open("sub/c.yaml", "w") as f:
+        f.write("a: 1\nb: 40\n")
+    file_parts.write_from_sources(parts)
+    with open(parts[0]) as f:
+        assert f.read() == "1\n"
     # One whose file is gone is too
     os.remove("sub/c.yaml")
     file_parts.write_from_sources(parts)
@@ -296,6 +481,13 @@ def test_calkit_yaml_parts(tmp_dir):
     one = calkit.ryaml.load("a: 1  # A comment\nb:   [1, 2]\n")
     two = calkit.ryaml.load("b:\n  - 1\n  - 2\na: 1\n")
     assert file_parts.dump(one) == file_parts.dump(two)
+    # Keys of different types can be sorted, and however a file was read, a
+    # time is the same
+    assert '"1": 2' in file_parts.dump({"a": 1, 1: 2})
+    time = "a: 2001-12-14t21:59:43-05:00\n"
+    assert file_parts.dump(calkit.ryaml.load(time)) == file_parts.dump(
+        _load_yaml_readonly(time)
+    )
     # A date is written as its text
     assert '"date": "2026-11-29"' in file_parts.dump(
         get(ck_info, "questions", "q1")

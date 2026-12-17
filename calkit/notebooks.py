@@ -9,6 +9,7 @@ import posixpath
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -88,32 +89,88 @@ def export_executed_notebook(path: str, output_path: str, to: str) -> bool:
     return subprocess.run(cmd).returncode == 0
 
 
-def save_executed_copies(path: str, output_paths: list[str]) -> None:
-    """Make the executed copies a stage keeps of its notebook from the
-    outputs saved in the notebook itself, if it has been run in full.
+def was_run_in_full(nb: dict) -> bool:
+    """Whether a notebook was saved with the outputs of running all of its
+    cells in order without an error."""
+    counts = []
+    for cell in nb.get("cells", []):
+        if cell.get("cell_type") != "code":
+            continue
+        if any(o.get("output_type") == "error" for o in cell["outputs"]):
+            return False
+        if "".join(cell["source"]).strip():
+            counts.append(cell.get("execution_count"))
+    return None not in counts and all(
+        a < b for a, b in zip(counts, counts[1:])
+    )
 
-    This is for one run outside the pipeline, e.g., in Jupyter. Copies that
-    exist are left alone, as are ones for parameters, since the notebook
-    doesn't say which it was run with.
+
+def get_outdated_copies(path: str, output_paths: list[str]) -> list[str]:
+    """Which of the executed copies a stage keeps of its notebook don't
+    match it, and can be made from the outputs saved in the notebook itself,
+    e.g., from running it in Jupyter.
+
+    There are none for a notebook that wasn't run in full, or that's run
+    with parameters, since it doesn't say which it was run with.
     """
-    executed_path = get_executed_notebook_path(path, to="notebook")
-    html_path = get_executed_notebook_path(path, to="html")
+
+    def get_cells(nb: dict) -> list[tuple]:
+        return [
+            (
+                cell.get("cell_type"),
+                "".join(cell["source"]),
+                cell.get("outputs"),
+            )
+            for cell in nb.get("cells", [])
+        ]
+
+    copies = [
+        p
+        for p in [
+            get_executed_notebook_path(path, to="notebook"),
+            get_executed_notebook_path(path, to="html"),
+        ]
+        if p in output_paths
+    ]
     try:
         with open(path, encoding="utf-8") as f:
             nb = json.load(f)
-    except (OSError, ValueError):
-        return
-    if any(
-        cell.get("execution_count") is None
-        for cell in nb.get("cells", [])
-        if cell.get("cell_type") == "code" and "".join(cell["source"]).strip()
-    ):
-        return
-    if executed_path in output_paths and not os.path.exists(executed_path):
-        os.makedirs(os.path.dirname(executed_path), exist_ok=True)
-        shutil.copyfile(path, executed_path)
-    if html_path in output_paths and not os.path.exists(html_path):
-        export_executed_notebook(path, html_path, to="html")
+        if not was_run_in_full(nb):
+            return []
+    except (OSError, ValueError, KeyError):
+        return []
+    if all(os.path.isfile(p) for p in copies):
+        try:
+            with open(
+                get_executed_notebook_path(path, to="notebook"),
+                encoding="utf-8",
+            ) as f:
+                if get_cells(json.load(f)) == get_cells(nb):
+                    return []
+        except (OSError, ValueError, KeyError):
+            pass
+    return copies
+
+
+def save_executed_copies(path: str, copy_paths: list[str]) -> None:
+    """Make executed copies of a notebook, from ``get_outdated_copies``,
+    raising ``ValueError`` and changing none if it can't be exported."""
+    with tempfile.TemporaryDirectory() as tmp:
+        sources = {}
+        for copy_path in copy_paths:
+            sources[copy_path] = path
+            if copy_path.endswith(".html"):
+                sources[copy_path] = os.path.join(tmp, "notebook.html")
+                if not export_executed_notebook(
+                    path, sources[copy_path], to="html"
+                ):
+                    raise ValueError(f"nbconvert failed to export {path}")
+        for copy_path, source in sources.items():
+            os.makedirs(os.path.dirname(copy_path), exist_ok=True)
+            # It may be a link to DVC's cache
+            if os.path.isfile(copy_path):
+                os.remove(copy_path)
+            shutil.copyfile(source, copy_path)
 
 
 CELL_OUTPUT_FIGURE_EXTS = (".png", ".pdf", ".svg", ".jpg", ".jpeg")

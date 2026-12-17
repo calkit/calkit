@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -2034,16 +2035,240 @@ def test_update_stage_mark_repro_notebook(tmp_dir):
             f,
         )
     cmd = ["calkit", "update", "stage", "plot", "--mark-repro", "Ran it."]
-    # One with cells that weren't run can't stand in for a run
-    res = subprocess.run(cmd, capture_output=True, text=True)
-    assert res.returncode == 1
     executed = ".calkit/notebooks/executed/plot.ipynb"
-    assert f"missing {executed}" in res.stderr
+    html = ".calkit/notebooks/html/plot.html"
+
+    def set_run(counts: list[int | None], text: str) -> None:
+        for cell, count in zip(nb.cells, counts):
+            cell.execution_count = count
+        nb.cells[0].outputs = [nbformat.v4.new_output("stream", text=text)]
+        nbformat.write(nb, "plot.ipynb")
+
+    def mark() -> subprocess.CompletedProcess:
+        return subprocess.run(cmd, capture_output=True, text=True)
+
+    # One with cells that weren't run, were run out of order, or failed
+    # can't stand in for a run
+    for counts, error in [([1, None], False), ([9, 3], False), ([1, 2], True)]:
+        set_run(counts, "1\n")
+        if error:
+            nb.cells[1].outputs = [
+                nbformat.v4.new_output("error", ename="E", evalue="")
+            ]
+            nbformat.write(nb, "plot.ipynb")
+        res = mark()
+        assert res.returncode == 1
+        assert f"missing {executed}" in res.stderr
+        assert not os.path.exists(executed)
+    nb.cells[1].outputs = []
     # One run in Jupyter can, so the copies a run would save come from it
-    nb.cells[1].execution_count = 2
-    nbformat.write(nb, "plot.ipynb")
-    res = subprocess.run(cmd, capture_output=True, text=True)
+    set_run([1, 2], "1\n")
+    res = mark()
     assert res.returncode == 0, res.stderr
     assert nbformat.read(executed, 4).cells[0].outputs[0].text == "1\n"
-    assert os.path.isfile(".calkit/notebooks/html/plot.html")
+    assert os.path.isfile(html)
     assert not calkit.pipeline.get_status().stale_stages
+    # including ones from before it was changed and run again
+    nb.cells[0].source = "print(222)"
+    set_run([3, 4], "222\n")
+    assert mark().returncode == 0
+    assert nbformat.read(executed, 4).cells[0].outputs[0].text == "222\n"
+    with open(html, encoding="utf-8") as f:
+        assert "222" in f.read()
+    # but one whose outputs were cleared keeps them, like any other output
+    nb.cells[0].source = "print( 222 )"
+    nb.cells[0].outputs = []
+    nb.cells[0].execution_count = None
+    nbformat.write(nb, "plot.ipynb")
+    assert mark().returncode == 0
+    assert nbformat.read(executed, 4).cells[0].outputs[0].text == "222\n"
+
+
+def test_update_stage_mark_repro_failures(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    repo = git.Repo()
+
+    def make_stage(name: str, **kwargs) -> dict:
+        return {
+            "kind": "shell-command",
+            "command": f"cat in.txt > {name}.txt",
+            "environment": "_system",
+            "inputs": ["in.txt"],
+            "outputs": [f"{name}.txt"],
+        } | kwargs
+
+    def write_stages(stages: dict, **kwargs) -> None:
+        with open("calkit.yaml", "w") as f:
+            calkit.ryaml.dump({"pipeline": {"stages": stages}} | kwargs, f)
+
+    def write(path: str, text: str) -> None:
+        with open(path, "w") as f:
+            f.write(text)
+
+    def mark(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["calkit", "update", "stage", *args, "--mark-repro", "Fine."],
+            capture_output=True,
+            text=True,
+        )
+
+    def read(path: str) -> str | None:
+        if not os.path.exists(path):
+            return None
+        with open(path) as f:
+            return f.read()
+
+    stages = {"a": make_stage("a"), "b": make_stage("b")}
+    write_stages({"a": stages["a"]})
+    write("in.txt", "1\n")
+    subprocess.check_call(["calkit", "run"])
+    # An output Git tracks though DVC stores it is handed over, as in a run
+    write_stages(stages)
+    write("b.txt", "by hand\n")
+    repo.git.add("-f", "b.txt")
+    repo.git.add("-A")
+    repo.git.commit("-m", "Add results")
+    write("in.txt", "2\n")
+    res = mark("a", "b")
+    assert res.returncode == 0, res.stderr
+    assert "Stopped tracking b.txt with Git" in res.stdout + res.stderr
+    assert calkit.pipeline.get_status().stale_stage_names == []
+    # dvc.lock and the record of who vouched for it are staged together
+    staged = repo.git.diff("--cached", "--name-only").split()
+    assert {"dvc.lock", ".calkit/stage-runs.json"} <= set(staged)
+    # Once discarded, the stage really runs, rather than DVC bringing back
+    # what was vouched for
+    repo.git.reset("--hard")
+    write("in.txt", "2\n")
+    subprocess.check_call(["calkit", "run", "a"])
+    assert read("a.txt") == "2\n"
+    # If any can't be recorded, none are
+    write("in.txt", "3\n")
+    before = [read("dvc.lock"), read(".calkit/stage-runs.json")]
+    commit_path = calkit.dvc.commit_path
+
+    def fail_on_b(dvc_repo, path, **kwargs):
+        if path == "b":
+            raise RuntimeError("disk full")
+        commit_path(dvc_repo, path, **kwargs)
+
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(calkit.dvc, "commit_path", fail_on_b)
+        with pytest.raises(ValueError, match="disk full"):
+            calkit.pipeline.mark_stages_reproduced(["a", "b"], {"notes": ""})
+    assert [read("dvc.lock"), read(".calkit/stage-runs.json")] == before
+    # Nor is calkit.yaml changed
+    ck_yaml = read("calkit.yaml")
+    res = mark("a", "--add-input", "nope.txt")
+    assert "a is missing nope.txt" in res.stderr
+    assert read("calkit.yaml") == ck_yaml
+    # A subproject's stage is marked from its own folder, even if this
+    # project has one by the same name
+    os.makedirs("sub")
+    with open("sub/calkit.yaml", "w") as f:
+        calkit.ryaml.dump({"pipeline": {"stages": {"a": stages["a"]}}}, f)
+    write("sub/in.txt", "1\n")
+    assert (
+        "missing a.txt"
+        in subprocess.run(
+            ["calkit", "update", "stage", "a", "--mark-repro", "Fine."],
+            cwd="sub",
+            capture_output=True,
+            text=True,
+        ).stderr
+    )
+    write("sub/a.txt", "1\n")
+    subprocess.check_call(
+        ["calkit", "update", "stage", "a", "--mark-repro", "Fine."],
+        cwd="sub",
+    )
+    assert list(calkit.read_stage_runs("sub")) == ["a"]
+    shutil.rmtree("sub")
+    # An empty folder is nothing to vouch for
+    os.makedirs("empty")
+    write_stages(stages | {"c": make_stage("c", outputs=["empty"])})
+    assert "missing empty" in mark("c").stderr
+    # An environment that can't be checked leaves it unknown what's current
+    write("requirements.txt", "no-such-package-ck==99\n")
+    write_stages(
+        {"a": make_stage("a", environment="py")},
+        environments={
+            "py": {
+                "kind": "uv-venv",
+                "path": "requirements.txt",
+                "prefix": ".venv",
+            }
+        },
+    )
+    assert "Failed to check environments" in mark("a").stderr
+
+
+def test_update_stage_mark_repro_history(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    with open("in.txt", "w") as f:
+        f.write("1\n")
+
+    def write_spec(spec: str) -> None:
+        with open("calkit.yaml", "w") as f:
+            calkit.ryaml.dump(
+                {
+                    "pipeline": {
+                        "stages": {
+                            "a": {
+                                "kind": "shell-command",
+                                "command": "cat in.txt > a.txt",
+                                "environment": "_system",
+                                "requirements": [f"git{spec}"],
+                                "inputs": ["in.txt"],
+                                "outputs": ["a.txt"],
+                            }
+                        }
+                    }
+                },
+                f,
+            )
+
+    def mark(reason: str) -> dict:
+        subprocess.check_call(
+            ["calkit", "update", "stage", "a", "--mark-repro", reason]
+        )
+        return calkit.read_stage_runs()["a"]
+
+    write_spec(">=2")
+    subprocess.check_call(["calkit", "run"])
+    real_run = calkit.read_stage_runs()["a"]
+    # A change committed to dvc.lock without a word is noted, and the run
+    # before it kept
+    with open("in.txt", "w") as f:
+        f.write("2\n")
+    subprocess.check_call(["dvc", "commit", "-f", "-q", "a"])
+    run = mark("First.")
+    assert run["attestation"]["overrode"] == {"unrecorded_changes": True}
+    assert run["last_run"] == real_run
+    # Each mark since the stage last ran is kept, with what it overrode
+    with open("a.txt", "w") as f:
+        f.write("edited\n")
+    mark("Second.")
+    with open("in.txt", "w") as f:
+        f.write("3\n")
+    run = mark("Third.")
+    assert run["attestation"]["overrode"] == {"modified_inputs": ["in.txt"]}
+    earlier = run["earlier_attestations"]
+    assert [a["notes"] for a in earlier] == ["First.", "Second."]
+    assert earlier[1]["overrode"] == {"modified_outputs": ["a.txt"]}
+    assert run["last_run"] == real_run
+    assert "(marked 3 times" in calkit.pipeline.describe_attestation(run)
+    # A requirement its last run doesn't meet still puts it out of date,
+    # until that's vouched for too
+    assert calkit.pipeline.get_status().stale_stages == {}
+    write_spec(">=99")
+    assert "a" in calkit.pipeline.get_status().stale_stages
+    run = mark("Same output with any Git.")
+    assert run["attestation"]["overrode"]["unmet_requirements"]
+    assert calkit.pipeline.get_status().stale_stages == {}
+    write_spec(">=100")
+    assert "a" in calkit.pipeline.get_status().stale_stages
+    # Running it starts over
+    write_spec(">=2")
+    subprocess.check_call(["calkit", "run", "--force"])
+    assert "earlier_attestations" not in calkit.read_stage_runs()["a"]

@@ -95,15 +95,19 @@ calkit update stage simulate --mark-repro "Only renamed a variable"
 This can take several stages,
 and items of an iterated stage, e.g., `simulate@baseline`.
 Items whose outputs aren't on this machine are left as they were.
-A notebook that was run outside the pipeline, e.g., in Jupyter,
-must have been saved with its outputs.
+If any can't be recorded, none are.
+A notebook run outside the pipeline, e.g., in Jupyter,
+can be marked if it was saved with the outputs of running all of its cells
+in order without an error.
 
 Your Git name and email, the time, your reason,
 and what was out of date are recorded in `.calkit/stage-runs.json`,
-along with the run that last made the outputs, if there is one.
+along with the last recorded run
+and anyone else's word since then.
 `calkit check stage-runs` lists each stage that rests on someone's word,
 as does `calkit describe file` for what it made.
 Running the stage again replaces this with a record of the run.
 
 Prefer this to `dvc commit`,
-which leaves no record of who decided the outputs were current or why.
+which leaves no record of who decided the outputs were current or why,
+and saves them for DVC to bring back later as if a run had made them.

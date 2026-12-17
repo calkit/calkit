@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
-from datetime import datetime
+from datetime import datetime, timezone
 from importlib import resources
 from typing import TYPE_CHECKING, Any
 
@@ -1611,9 +1611,17 @@ def update_stage(
             rm_output,
         ]
     )
-    if mark_repro is not None and not has_updates:
-        _mark_stages_reproduced(names, mark_repro)
-        return
+    attestation = {}
+    if mark_repro is not None:
+        attestation = dict(_make_sign_off(mark_repro.strip()))
+        attestation["by"] = dict(attestation["by"])
+        # In UTC, as runs' times are, so they compare as text
+        attestation["date"] = (
+            attestation["date"].astimezone(timezone.utc).isoformat()
+        )
+        if not has_updates:
+            _mark_stages_reproduced(names, attestation)
+            return
     if len(names) > 1:
         raise_error("Only --mark-repro can be used with several stages.")
     name = names[0]
@@ -1659,24 +1667,34 @@ def update_stage(
         stage["outputs"] = outputs_list
     elif "outputs" in stage:
         del stage["outputs"]
+    with open("calkit.yaml", "rb") as f:
+        before = f.read()
     calkit.save_calkit_info(ck_info)
     if mark_repro is not None:
-        _mark_stages_reproduced([name], mark_repro)
+        try:
+            _mark_stages_reproduced([name], attestation)
+        except typer.Exit:
+            with open("calkit.yaml", "wb") as f:
+                f.write(before)
+            raise
 
 
-def _mark_stages_reproduced(names: list[str], reason: str) -> None:
+def _mark_stages_reproduced(names: list[str], attestation: dict) -> None:
     """Mark stages up to date without running them, saying what was."""
-    import calkit.file_parts
+    import git
 
-    sign_off = _make_sign_off(reason.strip())
-    sign_off["by"] = dict(sign_off["by"])
-    sign_off["date"] = sign_off["date"].isoformat()
+    import calkit.file_parts
+    import calkit.git
+    from calkit.cli.main.core import _store_git_outputs
+
     try:
-        marked, missing = calkit.pipeline.mark_stages_reproduced(
-            names, sign_off
+        marked, missing, current = calkit.pipeline.mark_stages_reproduced(
+            names, attestation
         )
     except ValueError as e:
         raise_error(str(e))
+    for stage_name in current:
+        typer.echo(f"'{stage_name}' was already up to date")
     for stage_name, record in marked.items():
         overrode = record["attestation"].get("overrode") or {}
         changed = calkit.file_parts.describe(
@@ -1685,18 +1703,27 @@ def _mark_stages_reproduced(names: list[str], reason: str) -> None:
         )
         if overrode.get("modified_command"):
             changed.insert(0, "its command")
-        detail = "never run here" if overrode.get("never_run") else ""
+        if overrode.get("unrecorded_changes"):
+            changed.append("dvc.lock that no run made")
+        details = []
+        if overrode.get("never_run"):
+            details.append("never run here")
         if changed:
-            detail = "despite changes to " + ", ".join(changed)
-        typer.echo(
-            f"Marked '{stage_name}' up to date"
-            + (f", {detail}" * bool(detail))
-        )
+            details.append("despite changes to " + ", ".join(changed))
+        if unmet := overrode.get("unmet_requirements"):
+            details.append("last run with " + ", ".join(unmet))
+        typer.echo(", ".join([f"Marked '{stage_name}' up to date"] + details))
     for stage_name, paths in missing.items():
         warn(
             f"Left '{stage_name}' as it was, since it's missing "
             + ", ".join(paths)
         )
+    try:
+        _store_git_outputs(calkit.git.get_repo(), set(marked))
+    except git.InvalidGitRepositoryError:
+        pass
+    except Exception as e:
+        warn(f"Couldn't check where the stages' outputs are stored: {e}")
 
 
 def _resolve_imported_from(source: str, date: str | None = None) -> dict:

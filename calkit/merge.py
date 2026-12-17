@@ -147,6 +147,9 @@ def merge_runs(
             }
             if side in matching:
                 record = matching[side]
+            elif len(matching) == 2 and b in (o, t):
+                # Only one side changed what it's on record as
+                record = t if b == o else o
             elif len(matching) == 2:
                 record = later(matching[OURS], matching[THEIRS])
             elif matching:
@@ -489,6 +492,8 @@ def resolve_conflicts(
     Returns the operation, the choices made, the files resolved, and the
     paths still in conflict.
     """
+    import calkit.pipeline
+
     root = repo.working_dir
 
     def show(ref: str | None, path: str) -> str | None:
@@ -528,7 +533,10 @@ def resolve_conflicts(
             if isinstance(run, dict) and run.get(
                 "dvc_lock_hash"
             ) == _lock_hash(entry):
-                info[side] = f"ran {run.get('end_time')}"
+                info[side] = (
+                    calkit.pipeline.describe_attestation(run)
+                    or f"ran {run.get('end_time')}"
+                )
             else:
                 info[side] = "no record of the run that made it"
         # Which inputs differ between the runs that made each entry

@@ -2665,7 +2665,7 @@ def check_stage_runs() -> None:
             f"run in {calkit.STAGE_RUNS_FPATH}; rerunning them with "
             "'calkit run --force <stage>' records them, or if that would "
             "change nothing, 'calkit update stage <stage> --mark-repro "
-            "<reason>' does"
+            "<reason>' does, from its own project's folder"
         )
     typer.echo(
         "Every stage in dvc.lock matches its recorded run"

@@ -1097,11 +1097,30 @@ def new_document(
     from calkit.latex import escape_tex
     from calkit.models.core import PresentationKind, PublicationKind
 
+    def check_inside(rel: str) -> None:
+        # Where it resolves, since a symlink could send a write anywhere
+        real = os.path.realpath(rel)
+        root = os.path.realpath(".")
+        git_dir = os.path.join(root, ".git")
+        if not (real == root or real.startswith(root + os.sep)) or (
+            real == git_dir or real.startswith(git_dir + os.sep)
+        ):
+            raise_error(f"{rel} is outside the project")
+
     # Check inputs
     posix_path = pathlib.PurePosixPath(path.replace("\\", "/"))
-    if posix_path.is_absolute() or ".." in posix_path.parts:
+    if (
+        posix_path.is_absolute()
+        or ".." in posix_path.parts
+        or ".git" in posix_path.parts
+    ):
         raise_error("Document path must be inside the project")
     path = posix_path.as_posix()
+    check_inside(path)
+    if posix_path.suffix.lower() == ".typ":
+        check_inside(
+            posixpath.join(posixpath.dirname(path), calkit.typst.LIBRARY_FNAME)
+        )
     ext = posix_path.suffix.lower()
     if ext not in [".tex", ".qmd", ".typ", ".md", ".markdown"]:
         raise_error(
@@ -1156,6 +1175,7 @@ def new_document(
                     content = data.decode("utf-8")
                 else:
                     dest = posixpath.join(posixpath.dirname(path), fname)
+                    check_inside(dest)
                     if os.path.exists(dest) and not overwrite:
                         raise_error(f"{dest} already exists")
                     template_files[dest] = data

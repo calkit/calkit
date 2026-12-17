@@ -60,6 +60,7 @@ import LatexEditor from "../../../../../components/Publications/LatexEditor"
 import { isLoggedIn } from "../../../../../hooks/useAuth"
 import useProject from "../../../../../hooks/useProject"
 import useRefreshProject from "../../../../../hooks/useRefreshProject"
+import { mystEngine } from "../../../../../lib/mystProject"
 import { quartoEngine } from "../../../../../lib/quartoProject"
 import { decodeBase64Utf8 } from "../../../../../lib/strings"
 import { typstEngine } from "../../../../../lib/typstProject"
@@ -307,6 +308,8 @@ function Files() {
       }).then((response) => response.data),
   })
   const [selectedPath, setSelectedPath] = useState<string>(path)
+  // Whether the document editor shows its comments
+  const [commentsOpen, setCommentsOpen] = useState(false)
   // Keep selectedPath in sync when the URL `path` param changes (e.g., back/forward)
   useEffect(() => {
     setSelectedPath(path)
@@ -411,13 +414,22 @@ function Files() {
           ? selectedItem.path.replace(/\.pdf$/, ".tex")
           : undefined
       : undefined
-  // A Quarto or Typst document gets its editor and preview
+  // A Quarto, Typst, or Markdown document gets its editor and preview,
+  // Markdown's by MyST, which renders plain Markdown too, as on the
+  // Documents page
   const documentPath: string | undefined =
     selectedItem?.type === "file" &&
     selectedItem.in_repo &&
-    /\.(qmd|typ)$/.test(selectedItem.path)
+    /\.(qmd|typ|md|markdown)$/i.test(selectedItem.path)
       ? selectedItem.path
       : undefined
+  const documentEngine = !documentPath
+    ? null
+    : /\.typ$/i.test(documentPath)
+      ? typstEngine
+      : /\.qmd$/i.test(documentPath)
+        ? quartoEngine
+        : mystEngine
   // No pipeline deps here (that lives on the Publication object, not a file
   // listing) — the editor falls back to loading the .tex's own directory.
   const openEditor = () =>
@@ -485,14 +497,13 @@ function Files() {
   // Markdown renders, with its source a toggle away too
   const isMarkdown = suffix === "md" || suffix === "qmd"
   // A Quarto or Typst document renders as the editor's draft does
-  const renderedEngine =
-    selectedItemQuery?.data?.in_repo && !ref
-      ? suffix === "qmd"
-        ? quartoEngine
-        : suffix === "typ"
-          ? typstEngine
-          : null
-      : null
+  const renderedEngine = selectedItemQuery?.data?.in_repo
+    ? suffix === "qmd"
+      ? quartoEngine
+      : suffix === "typ"
+        ? typstEngine
+        : null
+    : null
   // And so does a Plotly figure, which is JSON with data and a layout
   const selectedContent = selectedItemQuery?.data?.content
   const isPlotly = useMemo(() => {
@@ -657,6 +668,7 @@ function Files() {
                   ownerName={accountName}
                   projectName={projectName}
                   docPath={selectedPath}
+                  gitRef={ref}
                 />
               ) : showExecuted ? (
                 notebooksQuery.isPending || !notebook ? (
@@ -788,14 +800,16 @@ function Files() {
           texPath={latexTexPath}
         />
       )}
-      {editor_open && documentPath && canEdit && (
+      {editor_open && documentPath && documentEngine && canEdit && (
         <DocumentEditor
-          engine={documentPath.endsWith(".typ") ? typstEngine : quartoEngine}
+          engine={documentEngine}
           isOpen={Boolean(editor_open)}
           onClose={closeEditor}
           ownerName={accountName}
           projectName={projectName}
           docPath={documentPath}
+          commentsOpen={commentsOpen}
+          onCommentsOpenChange={setCommentsOpen}
         />
       )}
     </>

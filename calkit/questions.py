@@ -299,7 +299,20 @@ def resolve_key(data: Any, key: str) -> Any:
         if not parts:
             return node
         if isinstance(node, dict):
-            for end in range(len(parts), 0, -1):
+            # Only runs no longer than its longest key, so a key of many
+            # parts isn't joined at every length
+            longest = max(
+                (len(k) for k in node if isinstance(k, str)), default=0
+            )
+            n_parts = 0
+            size = -1
+            while (
+                n_parts < len(parts)
+                and size + 1 + len(parts[n_parts]) <= longest
+            ):
+                size += 1 + len(parts[n_parts])
+                n_parts += 1
+            for end in range(n_parts, 0, -1):
                 name = ".".join(parts[:end])
                 if name in node:
                     try:

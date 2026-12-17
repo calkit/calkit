@@ -833,6 +833,8 @@ def test_post_project_typst_components(
         "paper/paper.typ": paper.encode(),
         "paper/intro.typ": b'#cktable("results/fits.csv")\n',
         "results/fits.csv": b"a,b\n1,2\n",
+        "paper/nest.typ": b'#include "parts/deep.typ"\n',
+        "paper/parts/deep.typ": b'#ckfigure("figures/plot.png")\n',
     }
     ck_info = {
         "name": "p",
@@ -931,6 +933,24 @@ def test_post_project_typst_components(
         assert body["problems"] == [
             "results/missing.json is not in the project yet"
         ]
+        # Files included by those it includes are read from the project,
+        # or the editor's unsaved text, not the server's folder
+        body = post({"paper/paper.typ": '#include "nest.typ"\n'})
+        assert body["files"] == [
+            "calkit.yaml",
+            "paper/nest.typ",
+            "paper/parts/deep.typ",
+            "figures/plot.png",
+        ]
+        body = post(
+            {
+                "paper/paper.typ": '#include "a.typ"\n',
+                "paper/a.typ": '#include "b.typ"\n',
+                "paper/b.typ": '#ckfigure("figures/plot.png")\n',
+            }
+        )
+        assert body["files"] == ["calkit.yaml", "figures/plot.png"]
+        assert set(body["provenance"]["components"]) == {"figures/plot.png"}
         # A document showing nothing from the project needs only the
         # library
         body = post({"paper/paper.typ": "Just text.\n"})
@@ -979,6 +999,7 @@ def test_post_project_myst_components(
         "figures/plot.png": b"png",
         "paper/myst.yml": b"version: 1\nproject:\n  title: P\n",
         "paper/index.md": paper.encode(),
+        "results/broken.yaml": b"a: [1, 2\n",
     }
     ck_info = {
         "name": "p",
@@ -1060,5 +1081,164 @@ def test_post_project_myst_components(
         ).json()
         assert body["provenance"] is None
         assert body["files"] == ["calkit.yaml"]
+        # A results file that doesn't parse, or provenance that can't be
+        # worked out, is a problem rather than a failure
+        text = "{ckvalue}`results/broken.yaml a`\n"
+        resp = post("paper/index.md", {"paper/index.md": text})
+        assert resp.status_code == 200, resp.text
+        (problem,) = resp.json()["problems"]
+        assert problem.startswith("paper/index.md:1: ")
+        with patch(
+            "app.api.routes.projects.core.calkit.quarto."
+            "get_provenance_records",
+            side_effect=ValueError("bad"),
+        ):
+            resp = post("paper/index.md")
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["provenance"] is None
+        assert (
+            "Can't tell where components came from: bad"
+            in (resp.json()["problems"])
+        )
         # Only Markdown, for now
         assert post("paper/nb.ipynb").status_code == 422
+
+
+def test_post_project_components_odd_calkit_yaml(
+    client: TestClient,
+    normal_user_token_headers: dict[str, str],
+    tmp_path: Path,
+) -> None:
+    files = {
+        "results/m.json": b'{"x": 1.5}',
+        "figures/plot.png": b"png",
+        "plot.py": b"print(1)\n",
+        "site/report.qmd": (
+            b"{{< ckvalue results/m.json x >}}\n\n"
+            b'::: {.ckfigure src="figures/plot.png"}\nPlot\n:::\n'
+        ),
+        "paper/paper.typ": (
+            b'#ckvalue("results/m.json", "x")\n#ckfigure("figures/plot.png")\n'
+        ),
+        "paper/index.md": (
+            b"{ckvalue}`results/m.json x`\n\n:::{ckfigure} figures/plot.png\n"
+            b":::\n"
+        ),
+    }
+    stage = {"kind": "python-script", "script_path": "plot.py"}
+    # Shapes calkit.yaml doesn't allow, which people write by hand
+    shapes: list[dict[str, Any]] = [
+        {"pipeline": ["plot"]},
+        {"pipeline": {"stages": ["plot"]}},
+        {"pipeline": {"stages": {"plot": stage | {"target_path": 5}}}},
+        {"pipeline": {"stages": {"plot": stage | {"wdir": ["site"]}}}},
+        {"results": 5},
+        {"results": [{"name": ["fit"], "path": "results/m.json"}]},
+        {"references": 5},
+    ]
+    for ck_info in shapes:
+        repo, _ = _make_repo(tmp_path, files, {"name": "p"} | ck_info)
+        fake_project = SimpleNamespace(
+            path=None,
+            owner_account_name="o",
+            address="p",
+            name="p",
+            id=uuid.uuid4(),
+            owner_github_name="o",
+            git_repo_url="https://github.com/o/p",
+        )
+        with (
+            patch(
+                "app.api.routes.projects.core.app.projects.get_project",
+                return_value=fake_project,
+            ),
+            patch("app.api.routes.projects.core.get_repo", return_value=repo),
+            patch(
+                "app.api.routes.projects.core.app.projects."
+                "dvc_outputs_from_tree",
+                return_value={},
+            ),
+            patch(
+                "app.api.routes.projects.core.app.projects."
+                "get_storage_locations_for_project",
+                return_value=[],
+            ),
+        ):
+            for kind, path in [
+                ("quarto", "site/report.qmd"),
+                ("typst", "paper/paper.typ"),
+                ("myst", "paper/index.md"),
+            ]:
+                resp = client.post(
+                    f"/projects/o/p/{kind}-components",
+                    json={"path": path},
+                    headers=normal_user_token_headers,
+                )
+                assert resp.status_code == 200, (ck_info, kind, resp.text)
+                assert "figures/plot.png" in resp.json()["files"]
+
+
+def test_post_project_components_in_repo_folder(
+    client: TestClient,
+    normal_user_token_headers: dict[str, str],
+    tmp_path: Path,
+) -> None:
+    lock = (
+        "schema: '2.0'\nstages:\n  plot:\n    cmd: python plot.py\n"
+        "    deps:\n    - path: plot.py\n      md5: " + "a" * 32 + "\n"
+        "    outs:\n    - path: figures/plot.png\n      md5: "
+        + "b" * 32
+        + "\n"
+    )
+    files = {
+        "sub/calkit.yaml": (
+            b"name: sub\npipeline:\n  stages:\n    plot:\n"
+            b"      kind: python-script\n      script_path: plot.py\n"
+            b"      outputs: [figures/plot.png]\n"
+        ),
+        "sub/dvc.yaml": (
+            b"stages:\n  plot:\n    cmd: python plot.py\n    deps: [plot.py]\n"
+            b"    outs: [figures/plot.png]\n"
+        ),
+        "sub/dvc.lock": lock.encode(),
+        "sub/plot.py": b"print(1)\n",
+        "sub/figures/plot.png": b"png",
+        "sub/paper/paper.typ": b'#ckfigure("figures/plot.png")\n',
+    }
+    repo, _ = _make_repo(tmp_path, files, {"name": "root"})
+    fake_project = SimpleNamespace(
+        path="sub",
+        owner_account_name="o",
+        address="sub",
+        name="sub",
+        id=uuid.uuid4(),
+        owner_github_name="o",
+        git_repo_url="https://github.com/o/p",
+    )
+    with (
+        patch(
+            "app.api.routes.projects.core.app.projects.get_project",
+            return_value=fake_project,
+        ),
+        patch("app.api.routes.projects.core.get_repo", return_value=repo),
+        patch(
+            "app.api.routes.projects.core.app.projects.dvc_outputs_from_tree",
+            return_value={},
+        ),
+        patch(
+            "app.api.routes.projects.core.app.projects."
+            "get_storage_locations_for_project",
+            return_value=[],
+        ),
+    ):
+        resp = client.post(
+            "/projects/o/p/typst-components",
+            json={"path": "paper/paper.typ"},
+            headers=normal_user_token_headers,
+        )
+    assert resp.status_code == 200, resp.text
+    # Paths are the project's, and links to files on GitHub are the repo's
+    assert resp.json()["files"] == ["calkit.yaml", "figures/plot.png"]
+    sha = repo.head.commit.hexsha
+    provenance = json.dumps(resp.json()["provenance"])
+    assert f"https://github.com/o/p/blob/{sha}/sub/plot.py" in provenance

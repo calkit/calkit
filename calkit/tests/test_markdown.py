@@ -1846,6 +1846,9 @@ def test_compact_value_markers(tmp_path, monkeypatch):
         {"results": [{"path": "a.json"}, {"name": "b", "path": "b.json"}]}
     ) == {"b": "b.json"}
     assert results_by_name({}) == {}
+    # As are results in a shape calkit.yaml doesn't allow, written by hand
+    for results in [5, "a.json", [{"name": ["x"], "path": "a.json"}]]:
+        assert results_by_name({"results": results}) == {}
     # One name for two files would make which is quoted depend on order
     with pytest.raises(ValueError, match="Two results are named"):
         results_by_name(

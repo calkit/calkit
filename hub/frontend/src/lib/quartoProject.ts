@@ -3,12 +3,17 @@
  * build, Calkit's extension and where its components came from, which the
  * hub works out, and comment threads as Quarto 2's editorial marks.
  */
+import { dump as yamlDump, load as yamlLoad } from "js-yaml"
+
 import { ProjectsService, type Publication } from "../client"
 import {
   type ComponentRef,
   type DocumentEngine,
+  type SetupChange,
   collectComponents,
+  getThreadKeys,
   getValueArgs,
+  quoteValueArg,
 } from "./documentEngine"
 import { DocumentPreview } from "./documentPreview"
 import { type FileKinds, ext } from "./latexProject"
@@ -65,15 +70,18 @@ export function getQuartoSourcePath(publication: Publication): string | null {
     : stage.target_path
 }
 
-const threadKey = (t: QmdThread) => t.id ?? `line:${t.line}:${t.start}`
+const getKeys = (threads: QmdThread[]) =>
+  getThreadKeys(threads.map((t) => ({ id: t.id, entry: t.entries[0] })))
 
 function changeThread(
   text: string,
   key: string,
   change: (t: QmdThread) => QmdThread,
 ): string {
-  const thread = parseComments(text).find((t) => threadKey(t) === key)
-  return thread ? editComment(text, thread, change) : text
+  const threads = parseComments(text)
+  const thread = threads[getKeys(threads).indexOf(key)]
+  if (!thread) throw new Error("Comment not found; it may have changed")
+  return editComment(text, thread, change)
 }
 
 // Calkit's divs and value shortcodes, outside code blocks
@@ -112,32 +120,102 @@ export function findQuartoComponents(text: string): ComponentRef[] {
 
 // Calkit's filter as front matter lists it, as `FILTER_CONFIG` in
 // calkit/quarto.py has it, to run before Quarto numbers figures
-const FILTER_ITEM = "  - at: pre-ast\n    path: calkit\n"
+const FILTER = { at: "pre-ast", path: "calkit" }
 
-// Adding Calkit's filter to the front matter, unless it or a Quarto
-// project or metadata file lists it already
+// Whether YAML lists Calkit's filter at its top level
+function listsFilter(yaml: string): boolean {
+  let doc: unknown
+  try {
+    doc = yamlLoad(yaml)
+  } catch {
+    return /^\s*(-\s*)?path:\s*calkit\s*$/m.test(yaml)
+  }
+  const filters = (doc as { filters?: unknown } | null)?.filters
+  return (
+    Array.isArray(filters) &&
+    filters.some(
+      (f) =>
+        f === "calkit" ||
+        (typeof f === "object" &&
+          f &&
+          (f as { path?: unknown }).path === "calkit"),
+    )
+  )
+}
+
+// Calkit's filter added to the document's front matter, which its
+// includes share, unless it or a Quarto project or metadata file lists it
+// already: an item in a block list, or else the whole `filters` entry
+// written again
 export function getQuartoSetupChange(
-  text: string,
-  others: Map<string, string>,
-): { from: number; insert: string } | null {
-  const lists = (yaml: string) => /^\s*(-\s*)?path:\s*calkit\s*$/m.test(yaml)
-  for (const [path, other] of others) {
-    if (/(^|\/)(_quarto|_metadata)\.ya?ml$/.test(path) && lists(other)) {
+  _activePath: string,
+  docPath: string,
+  texts: Map<string, string>,
+): SetupChange | { problem: string } | null {
+  for (const [path, other] of texts) {
+    if (/(^|\/)(_quarto|_metadata)\.ya?ml$/.test(path) && listsFilter(other)) {
       return null
     }
   }
-  const fm = /^---\n([\s\S]*?\n)?---\s*(\n|$)/.exec(text)
-  if (!fm) return { from: 0, insert: `---\nfilters:\n${FILTER_ITEM}---\n\n` }
+  const text = texts.get(docPath) ?? ""
+  const item = (indent: string) =>
+    `${indent}- at: ${FILTER.at}\n${indent}  path: ${FILTER.path}\n`
+  const fm = /^---\r?\n([\s\S]*?\n)?---[ \t]*(\r?\n|$)/.exec(text)
+  if (!fm) {
+    return {
+      path: docPath,
+      from: 0,
+      insert: `---\nfilters:\n${item("  ")}---\n\n`,
+    }
+  }
   const body = fm[1] ?? ""
-  if (lists(body)) return null
-  const filters = /^filters:[ \t]*\n/m.exec(body)
-  return filters
-    ? { from: 4 + filters.index + filters[0].length, insert: FILTER_ITEM }
-    : { from: 4, insert: `filters:\n${FILTER_ITEM}` }
+  const start = text.indexOf("\n") + 1
+  if (listsFilter(body)) return null
+  const key = /^filters[ \t]*:([^\n]*)\n/m.exec(body)
+  if (!key) {
+    return { path: docPath, from: start, insert: `filters:\n${item("  ")}` }
+  }
+  const from = start + key.index
+  const after = from + key[0].length
+  const rest = text.slice(after)
+  // A block list, or nothing yet, takes the item first
+  if (!key[1].trim() || key[1].trim().startsWith("#")) {
+    const next = /^([ \t]*)-[ \t]/.exec(rest)
+    return { path: docPath, from: after, insert: item(next ? next[1] : "  ") }
+  }
+  // Anything else, e.g., [a.lua], written again as a block list
+  let filters: unknown
+  try {
+    filters = (yamlLoad(body) as { filters?: unknown }).filters
+  } catch {
+    return { problem: `${docPath}'s front matter isn't valid YAML` }
+  }
+  // Through the lines that continue it, e.g., a flow list's
+  let to = after
+  for (const line of rest.split("\n")) {
+    if (!/^[ \t]+\S/.test(line)) break
+    to += line.length + 1
+  }
+  const list = [FILTER, ...(Array.isArray(filters) ? filters : [filters])]
+  return { path: docPath, from, to, insert: yamlDump({ filters: list }) }
+}
+
+// Whether text opens as much inline markup as it closes, e.g., not
+// `is *very`, so marks around it can't split emphasis, quotes, or sub- and
+// superscripts
+export function isBalanced(text: string): boolean {
+  const counts = [
+    /\*/g,
+    /(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu,
+    /~/g,
+    /\^/g,
+    /"/g,
+  ].map((re) => (text.replace(/\\./g, "").match(re) ?? []).length)
+  return counts.every((n) => n % 2 === 0)
 }
 
 // A shortcode argument, quoted if it has to be
-const arg = (s: string) => (/^[^\s"'=]+$/.test(s) ? s : JSON.stringify(s))
+const arg = quoteValueArg
 
 export const quartoEngine: DocumentEngine = {
   name: "Quarto",
@@ -167,10 +245,11 @@ export const quartoEngine: DocumentEngine = {
           type: "module",
         }),
     ),
-  async loadComponents(ownerName, projectName, docPath, sources, fetched) {
+  async loadComponents(ownerName, projectName, docPath, sources, fetched, ref) {
     const body = await ProjectsService.postProjectQuartoComponents({
       owner_name: ownerName,
       project_name: projectName,
+      ref,
       quartoComponentsRequest: { path: docPath, sources },
     }).then((response) => response.data)
     return collectComponents(
@@ -179,20 +258,22 @@ export const quartoEngine: DocumentEngine = {
       QUARTO_KINDS,
       { ...body, written: body.extension ?? {} },
       fetched,
+      ref,
     )
   },
   comments: {
     list(text) {
       const threads = parseComments(text)
+      const keys = getKeys(threads)
       const lineStarts = [0]
       for (let i = 0; i < text.length; i++) {
         if (text[i] === "\n") lineStarts.push(i + 1)
       }
       return {
-        comments: threads.flatMap((t) =>
+        comments: threads.flatMap((t, k) =>
           t.entries.map((e, i) => ({
-            id: i ? `${threadKey(t)}#${i}` : threadKey(t),
-            parentId: i ? threadKey(t) : null,
+            id: i ? `${keys[k]}#${i}` : keys[k],
+            parentId: i ? keys[k] : null,
             authorName: e.author,
             comment: e.text,
             created: e.date,
@@ -204,7 +285,7 @@ export const quartoEngine: DocumentEngine = {
         ),
         open: threads.filter((t) => !t.resolved).length,
         positions: new Map(
-          threads.map((t) => [threadKey(t), lineStarts[t.line - 1] + t.start]),
+          threads.map((t, k) => [keys[k], lineStarts[t.line - 1] + t.start]),
         ),
       }
     },
@@ -218,11 +299,13 @@ export const quartoEngine: DocumentEngine = {
       const src = text.slice(lineStart, lineEnd === -1 ? undefined : lineEnd)
       const at = from + text.slice(from, to).indexOf(selected) - lineStart
       // Highlighted only where one can go, e.g., not in code or a link's
-      // target, counting the times before it that the schema would
+      // target, or across emphasis, which it would split, counting the
+      // times before it that the schema would
       const places =
         selected &&
         !/[\n[\]]/.test(selected) &&
         !selected.endsWith("\\") &&
+        isBalanced(selected) &&
         (lineEnd === -1 || to <= lineEnd)
           ? findHighlightable(src, selected)
           : []

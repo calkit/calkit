@@ -86,6 +86,7 @@ class MarkdownParseError(ValueError):
     """Raised when a Calkit annotation in a Markdown file can't be read."""
 
     def __init__(self, message: str, path: str | None = None, line: int = 0):
+        self.message = message
         self.path = path
         self.line = line
         where = f"{path}:{line}" if path else f"line {line}"
@@ -3019,14 +3020,20 @@ def results_by_name(ck_info: dict) -> dict[str, str | tuple[str, str]]:
     entities = calkit.entities.get_entities(ck_info)
     named_values = entities.get("value", {})
     out: dict[str, str | tuple[str, str]] = {}
-    for entry in ck_info.get("results") or []:
+    entries = ck_info.get("results")
+    for entry in entries if isinstance(entries, list) else []:
         if not isinstance(entry, dict):
             continue
         name = entry.get("name")
         path = entry.get("path")
         # One with a key names a value, added below, unless its name
         # couldn't be one, which is still read as a result's, as before
-        if not name or not path or str(name) in named_values:
+        if (
+            not name
+            or not isinstance(name, str)
+            or not path
+            or name in named_values
+        ):
             continue
         if name in out and out[name] != path:
             raise ValueError(

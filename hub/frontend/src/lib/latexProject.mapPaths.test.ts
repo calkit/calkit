@@ -102,6 +102,7 @@ describe("loadLatexProject with a map-paths stage (issue #1084)", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => ({
+        ok: true,
         arrayBuffer: async () => new TextEncoder().encode("PNGDATA").buffer,
         text: async () => "PNGDATA",
       })),
@@ -187,6 +188,7 @@ describe("loadCalkitComponents", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => ({
+        ok: true,
         arrayBuffer: async () => new TextEncoder().encode("PNGDATA").buffer,
         text: async () => "PNGDATA",
       })),
@@ -204,6 +206,24 @@ describe("loadCalkitComponents", () => {
   it("puts calkit.sty, values.tex, and the copies beside the document", async () => {
     const fetched = new Map()
     const sources = { "paper/paper.tex": "\\usepackage{calkit}" }
+    // A signed URL that expired leaves the copy out, to be tried again,
+    // rather than its error page in its place
+    vi.mocked(fetch).mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+    } as Response)
+    const failed = await loadCalkitComponents(
+      "calkit",
+      "example-basic",
+      "paper/paper.tex",
+      sources,
+      fetched,
+    )
+    expect(failed.files.map((f) => f.path)).not.toContain(
+      "paper/_calkit/figures/x-vs-y.png",
+    )
+    expect(fetched.size).toBe(0)
+    getProjectContents.mockClear()
     const { files, problems } = await loadCalkitComponents(
       "calkit",
       "example-basic",

@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import posixpath
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 # Written beside each document that imports it, and kept in Git, so the
@@ -167,12 +168,27 @@ def get_component_path(
 
 
 def extract_loaded_paths(
-    text: str, document_path: str, wdir: str | None = None
+    text: str,
+    document_path: str,
+    wdir: str | None = None,
+    read: Callable[[str], str | None] | None = None,
 ) -> list[str]:
     """The project's Typst files a document imports or includes, and theirs
     in turn, relative to the project, other than Calkit's library.
+
+    Each loaded file is read with ``read``, given its path relative to the
+    project, where given, e.g., from a Git tree, or else from ``wdir``.
     """
     found: list[str] = []
+
+    def read_file(rel: str) -> str | None:
+        if read is not None:
+            return read(rel)
+        try:
+            with open(os.path.join(wdir or "", rel), encoding="utf-8") as f:
+                return f.read()
+        except (OSError, UnicodeDecodeError):
+            return None
 
     def walk(text: str, path: str) -> None:
         folder = posixpath.dirname(path)
@@ -185,16 +201,12 @@ def extract_loaded_paths(
             )
             if posixpath.basename(rel) == LIBRARY_FNAME or rel in found:
                 continue
-            if rel.startswith("../"):
+            if rel == ".." or rel.startswith("../"):
                 continue
             found.append(rel)
-            try:
-                with open(
-                    os.path.join(wdir or "", rel), encoding="utf-8"
-                ) as f:
-                    walk(f.read(), rel)
-            except (OSError, UnicodeDecodeError):
-                pass
+            loaded = read_file(rel)
+            if loaded is not None:
+                walk(loaded, rel)
 
     walk(text, document_path)
     return found

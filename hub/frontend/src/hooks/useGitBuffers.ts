@@ -34,6 +34,10 @@ interface Options {
 
 const POLL_MS = 20000
 
+// What saving did: committed everything, stopped because others pushed
+// first, which needs merging, or nothing, since a save was running
+export type SaveResult = "saved" | "behind" | "busy"
+
 const useGitBuffers = ({
   ownerName,
   projectName,
@@ -59,7 +63,8 @@ const useGitBuffers = ({
   const [pulling, setPulling] = useState(false)
   const [saving, setSaving] = useState(false)
   const [conflicts, setConflicts] = useState<Set<string>>(new Set())
-  // Bumped when buffers change under the editor, so its pane remounts
+  // Bumped when buffers' text changes under the editor, e.g., merged from
+  // others or tidied on save, so it shows what's there now
   const [mergeNonce, setMergeNonce] = useState(0)
   // Files loaded at `commitSha`, or newer, which is read before them so
   // nothing pushed meanwhile is missed
@@ -143,6 +148,12 @@ const useGitBuffers = ({
       const nextConflicts = new Set<string>()
       const added: string[] = []
       let merged = 0
+      // Whether any buffer's text changed, which the editor has to show
+      let changed = false
+      const setText = (path: string, text: string) => {
+        if (buffersRef.current.get(path) !== text) changed = true
+        buffersRef.current.set(path, text)
+      }
       const setClean = (path: string) =>
         setDirty((d) => {
           if (!d.has(path)) return d
@@ -158,7 +169,7 @@ const useGitBuffers = ({
         const remote = f.text ?? ""
         const readOnly = f.generated || !isEditable(f.path)
         if (readOnly && !dirtyRef.current.has(f.path)) {
-          buffersRef.current.set(f.path, remote)
+          setText(f.path, remote)
           baseBuffersRef.current.set(f.path, remote)
           readOnlyRef.current.add(f.path)
           continue
@@ -166,11 +177,11 @@ const useGitBuffers = ({
         const base = baseBuffersRef.current.get(f.path)
         const local = buffersRef.current.get(f.path)
         if (base === undefined || local === undefined) {
-          buffersRef.current.set(f.path, remote)
+          setText(f.path, remote)
           baseBuffersRef.current.set(f.path, remote)
           added.push(f.path)
         } else if (local === base) {
-          buffersRef.current.set(f.path, remote)
+          setText(f.path, remote)
           baseBuffersRef.current.set(f.path, remote)
         } else if (remote !== base) {
           const r = diff3Merge(
@@ -183,7 +194,7 @@ const useGitBuffers = ({
             },
           )
           const mergedText = r.result.join("\n")
-          buffersRef.current.set(f.path, mergedText)
+          setText(f.path, mergedText)
           baseBuffersRef.current.set(f.path, remote)
           if (r.conflict) {
             nextConflicts.add(f.path)
@@ -203,7 +214,7 @@ const useGitBuffers = ({
       if (sha) baseShaRef.current = sha
       setConflicts(nextConflicts)
       setUpdatesAvailable(false)
-      setMergeNonce((n) => n + 1)
+      if (changed) setMergeNonce((n) => n + 1)
       if (nextConflicts.size > 0) {
         showToast(
           "Pulled with conflicts",
@@ -244,28 +255,35 @@ const useGitBuffers = ({
         "content-length": file.size,
         bodyProjectsPutProjectContents: { file, message: message || null },
       })
-      baseBuffersRef.current.set(path, text)
     }
+  }
+  // Origin's head, failing rather than guessing when it can't be read
+  const getRemoteHead = async (): Promise<string> => {
+    const sha = await fetchRemoteHead()
+    if (!sha) throw new Error("Couldn't check for others' changes; not saved")
+    return sha
   }
   // Whether others pushed since the buffers' base, so saving would replace
   // their changes
   const behind = async (): Promise<boolean> => {
-    const sha = await fetchRemoteHead()
-    const isBehind = !!sha && sha !== baseShaRef.current
+    const isBehind = (await getRemoteHead()) !== baseShaRef.current
     if (isBehind) setUpdatesAvailable(true)
     return isBehind
   }
-  // Commit what's unsaved, tidied as the repo's hooks would, returning
-  // whether it saved
-  const save = async (message: string): Promise<boolean> => {
-    if (saving) return false
+  // Commit what's unsaved, tidied as the repo's hooks would, a file at a
+  // time, each only onto the head the buffers were reconciled with, which
+  // the hub writes whole files over, so nothing others pushed is replaced
+  const save = async (message: string): Promise<SaveResult> => {
+    if (saving) return "busy"
     setSaving(true)
     try {
       let trimmed = false
       const files: SavedFile[] = []
       for (const path of dirtyRef.current) {
         const typed = buffersRef.current.get(path) ?? ""
-        const text = trimForSave(typed, baseBuffersRef.current.get(path))
+        const text = trimForSave(typed, baseBuffersRef.current.get(path), {
+          markdown: /\.(md|qmd|markdown)$/i.test(path),
+        })
         if (text !== typed) trimmed = true
         buffersRef.current.set(path, text)
         // Unchanged from origin, so there's nothing to commit
@@ -273,10 +291,24 @@ const useGitBuffers = ({
           files.push({ path, text })
         }
       }
+      if (trimmed) setMergeNonce((n) => n + 1)
+      const n = files.length
+      let result: SaveResult = "saved"
       try {
-        await (saveFiles ?? commitFiles)(files, message)
-      } catch (e) {
-        // What was committed before it failed isn't unsaved anymore
+        for (const file of files) {
+          if ((await getRemoteHead()) !== baseShaRef.current) {
+            setUpdatesAvailable(true)
+            result = "behind"
+            break
+          }
+          await (saveFiles ?? commitFiles)([file], message)
+          baseBuffersRef.current.set(file.path, file.text)
+          // TODO: have the hub say which commit it made, and on what, since
+          // a push landing between it and this read is taken as ours
+          baseShaRef.current = await getRemoteHead()
+        }
+      } finally {
+        // What was committed isn't unsaved anymore
         setDirty(
           new Set(
             [...dirtyRef.current].filter(
@@ -285,23 +317,17 @@ const useGitBuffers = ({
             ),
           ),
         )
-        throw e
       }
-      for (const path of dirtyRef.current) {
-        baseBuffersRef.current.set(path, buffersRef.current.get(path) ?? "")
+      if (result === "saved") {
+        setUpdatesAvailable(false)
+        setConflicts(new Set())
+        mixpanel.track(`Saved ${editorName} changes`, {
+          project: `${ownerName}/${projectName}`,
+          file_count: n,
+        })
       }
-      const sha = await fetchRemoteHead()
-      if (sha) baseShaRef.current = sha
-      setUpdatesAvailable(false)
-      mixpanel.track(`Saved ${editorName} changes`, {
-        project: `${ownerName}/${projectName}`,
-        file_count: dirtyRef.current.size,
-      })
-      setDirty(new Set())
-      setConflicts(new Set())
-      if (trimmed) setMergeNonce((n) => n + 1)
       void refreshProjectContents(ownerName, projectName, queryClient)
-      return true
+      return result
     } finally {
       setSaving(false)
     }

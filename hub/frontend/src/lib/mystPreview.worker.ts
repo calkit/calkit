@@ -28,7 +28,11 @@ import rehypeStringify from "rehype-stringify"
 import { unified } from "unified"
 import { VFile } from "vfile"
 
-import type { PreviewRequest } from "./documentPreview"
+import {
+  MYST_PLUGIN_CSS_PATH,
+  MYST_PLUGIN_PATH,
+  type PreviewRequest,
+} from "./documentPreview"
 
 // Where project files are, as the plugin sees them
 const ROOT = "/project"
@@ -66,8 +70,6 @@ a{color:#0b61a4}
 const decoder = new TextDecoder()
 const files = new Map<string, string | Uint8Array>()
 let loaded: { text: string; plugin: CalkitPlugin } | null = null
-// Where the plugin was found, beside its CSS
-let pluginDir: string | null = null
 
 interface CalkitPlugin {
   directives: unknown[]
@@ -119,16 +121,10 @@ const node = {
 }
 ;(globalThis as Record<string, unknown>).__ckNode = node
 
-// Calkit's plugin beside the nearest myst.yml at or above the document
-async function loadPlugin(docPath: string): Promise<CalkitPlugin | null> {
-  let dir = pathB.dirname(docPath)
-  let text: string | null = null
-  for (;;) {
-    text = getText(pathB.join(dir, "_plugins/calkit.mjs").replace(/^\.\//, ""))
-    if (text !== null || dir === "." || dir === "/" || !dir) break
-    dir = pathB.dirname(dir)
-  }
-  pluginDir = text === null ? null : dir
+// Calkit's plugin as the hub wrote it, never a project's own, which would
+// run as the person viewing
+async function loadPlugin(): Promise<CalkitPlugin | null> {
+  const text = getText(MYST_PLUGIN_PATH)
   if (text === null) return null
   if (loaded?.text === text) return loaded.plugin
   const shimmed = text
@@ -230,7 +226,12 @@ function inlineImages(html: string, docPath: string): string {
     /(<img\b[^>]*\bsrc=")([^"]+)(")/g,
     (tag, pre, src, post) => {
       if (/^(?:[a-z]+:|\/\/|#)/i.test(src)) return tag
-      const path = pathB.normalize(pathB.join(dir, decodeURI(src)))
+      // A % that isn't an escape, e.g., in a file's name, is itself
+      let name = src
+      try {
+        name = decodeURI(src)
+      } catch {}
+      const path = pathB.normalize(pathB.join(dir, name))
       const type = MIME[path.slice(path.lastIndexOf(".") + 1).toLowerCase()]
       const content = files.get(path)
       if (!type || content === undefined) return tag
@@ -250,7 +251,7 @@ function inlineImages(html: string, docPath: string): string {
 async function render(docPath: string): Promise<string> {
   const text = getText(docPath)
   if (text === null) throw new Error(`${docPath} isn't loaded`)
-  const plugin = await loadPlugin(docPath)
+  const plugin = await loadPlugin()
   const vfile = new VFile({ path: `${ROOT}/${docPath}` })
   const parse = (content: string) =>
     mystParse(content, {
@@ -302,12 +303,7 @@ async function render(docPath: string): Promise<string> {
         .map((m) => `<div>${escapeHtml(m.message)}</div>`)
         .join("")}</div>`
     : ""
-  const pluginCss =
-    pluginDir === null
-      ? ""
-      : getText(
-          pathB.join(pluginDir, "_plugins/calkit.css").replace(/^\.\//, ""),
-        ) ?? ""
+  const pluginCss = getText(MYST_PLUGIN_CSS_PATH) ?? ""
   const body = inlineImages(toHtml(tree), docPath)
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${CSS}${pluginCss}</style></head><body>${messages}${head}${body}</body></html>`
 }

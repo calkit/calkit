@@ -1,10 +1,10 @@
 import { Image } from "@chakra-ui/react"
 import type { ReactNode } from "react"
 
-import SandboxedHtml from "../Common/SandboxedHtml"
 import type { Publication } from "../../client"
 import NotBuiltAlert from "../Common/NotBuiltAlert"
 import PdfDocumentViewer from "../Common/PdfDocumentViewer"
+import SandboxedHtml from "../Common/SandboxedHtml"
 
 interface PubViewProps {
   publication: Publication
@@ -41,6 +41,7 @@ function PublicationView({ publication, toolbarAction }: PubViewProps) {
         title={publication.title || publication.path}
         content={publication.content}
         url={publication.url}
+        path={publication.path}
       />
     )
   } else if (

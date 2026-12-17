@@ -1133,6 +1133,11 @@ def test_flatten(tmp_dir):
     )
     assert tc.messages() == [("Ann", "Is this right?"), ("Bob", "Yes.")]
     assert tc.render() == typ.split("\n")[5:10]
+    # Hyphens and long words wrap only at spaces, so they read back whole
+    long_text = "Rename it to " + "some-very-long-hyphenated-name-" * 4 + "x."
+    tc.entries[0].text = long_text
+    reread = calkit.latex.parse_comments(tc.render())[0]
+    assert reread.entries[0].text == long_text
     [listed] = calkit.latex.list_comments("paper/main.typ", files.get)
     assert listed["anchor"]["text"] == "A bold line, with two words and ."
     # Found by its text as rendered, in whichever file it's in

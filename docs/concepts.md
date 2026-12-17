@@ -5,7 +5,8 @@ Calkit treats a project as a collection of objects:
 - Figures
 - Tables
 - Values
-- Results (collections of values)
+- Results (collections of values with keys naming them; an output)
+- Parameters (similar in shape as a result, but with values that are inputs)
 - Documents
   - Publications
   - Presentations

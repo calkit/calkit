@@ -37,6 +37,13 @@ const CODE_FENCE = /^\s*(`{3,}|~{3,})/
 const NOT_PROSE = /^\s*(:::|\$\$|\{\{<|<|\||\+[-=]|(-{3,}|\*{3,}|_{3,})\s*$)/
 // Lines that start a block of their own: headings and list items
 const BLOCK_START = /^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s)/
+// A paragraph that's only an image, which Quarto makes a figure, and a
+// thread after it would make inline, as `_FIGURE_RE` in calkit/quarto.py
+const FIGURE = /^\s*!\[[^\n]*\]\([^)\n]*\)(\{[^{}\n]*\})?\s*$/
+// What comment text escapes, which Markdown would read as markup, e.g.,
+// math, emphasis, attributes, quotes, citations, or HTML, as
+// `_ESCAPED_RE` in calkit/quarto.py
+const ESCAPED = /[\\[\]`*_$\{\}"<>~^@|]/g
 // Where a highlight can't go on a line, as Markdown reads it: escapes,
 // code, shortcodes, math, links' targets, autolinks, and attributes
 const PROTECTED =
@@ -277,11 +284,7 @@ export function parseComments(text: string): QmdThread[] {
 
 export function renderComment(t: QmdThread): string {
   const escapeText = (s: string) =>
-    s
-      .split(/\s+/)
-      .filter(Boolean)
-      .join(" ")
-      .replace(/([\\[\]`])/g, "\\$1")
+    s.split(/\s+/).filter(Boolean).join(" ").replace(ESCAPED, "\\$&")
   const renderAttrs = (ident: string | null, attrs: [string, string][]) => {
     const parts = ident ? [`#${ident}`] : []
     for (const [k, v] of attrs) {
@@ -356,7 +359,8 @@ export function findHighlightable(src: string, text: string): number[] {
 
 // A thread put in the paragraph at or after a line: after its highlight's
 // occ-th occurrence there, which it highlights, or else at the paragraph's
-// end, before a heading's attributes or a hard break
+// end, before a heading's attributes or a hard break, or on a line of its
+// own after a figure
 export function addComment(
   text: string,
   line: number,
@@ -410,6 +414,14 @@ export function addComment(
       }
     }
     throw new Error(`'${hl}' isn't in the paragraph at line ${first}`)
+  }
+  if (first === last && FIGURE.test(lines[first - 1])) {
+    const after = lines[last]?.trim() ? [""] : []
+    lines.splice(last, 0, "", rendered, ...after)
+    return {
+      text: lines.join("\n"),
+      thread: { ...thread, line: last + 2, start: 0, end: rendered.length },
+    }
   }
   const stripped = lines[last - 1].trimEnd()
   const m = /\s*(\{[^{}]*\}|\\)$/.exec(stripped)

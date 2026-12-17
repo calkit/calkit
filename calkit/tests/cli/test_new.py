@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 from unittest import mock
@@ -527,6 +528,26 @@ def test_new_document(tmp_dir):
         assert res.exit_code != 0
         assert message in res.output
     assert not os.path.exists("x")
+    # Nothing is written through a symlink out of the project, or into Git's
+    # folder
+    outside = tempfile.mkdtemp()
+    os.symlink(outside, "linked")
+    os.makedirs("typ-dir")
+    os.symlink(os.path.join(outside, "calkit.typ"), "typ-dir/calkit.typ")
+    os.makedirs("tpl")
+    os.symlink(os.path.join(outside, "jfm.cls"), "tpl/jfm.cls")
+    for args, message in [
+        (["linked/doc.md"], "outside the project"),
+        (["linked/paper.typ"], "outside the project"),
+        (["typ-dir/paper.typ"], "outside the project"),
+        (["tpl/main.tex", "--template", "latex/jfm"], "outside the project"),
+        ([".git/doc.md"], "inside the project"),
+    ]:
+        res = new_document(*args, "--title", "T")
+        assert res.exit_code != 0, args
+        assert message in res.output
+    assert os.listdir(outside) == []
+    assert not os.path.exists("tpl/main.tex")
 
 
 def test_new_publication(tmp_dir):

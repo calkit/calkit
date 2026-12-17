@@ -115,7 +115,7 @@ const getDiffLabel = (diff: PublicationLatexDiff) =>
     : `Changes from ${diff.from_ref} to ${diff.to_ref}`
 
 // The document of a folder that opens first, e.g., its index
-function getFirstFile(files: string[]): string | undefined {
+export function getFirstFile(files: string[]): string | undefined {
   const top = Math.min(...files.map((f) => f.split("/").length))
   const atTop = files.filter((f) => f.split("/").length === top)
   return (
@@ -660,6 +660,9 @@ interface DocumentViewerProps {
   onEdit?: () => void
   onLabel?: (category: DocCategory, kind: string) => void
   isLabeling?: boolean
+  // In the page beside a list rather than over it, which then lists a
+  // folder's files itself
+  inline?: boolean
 }
 
 export default function DocumentViewer({
@@ -673,6 +676,7 @@ export default function DocumentViewer({
   onEdit,
   onLabel,
   isLabeling,
+  inline = false,
 }: DocumentViewerProps) {
   const search = useSearch({ strict: false }) as ViewerSearch
   const navigate = useNavigate()
@@ -875,6 +879,9 @@ export default function DocumentViewer({
   } else if (mode === "built" && doc.built?.format === "pdf") {
     content = (
       <PdfAnnotator
+        defaultScale={
+          doc.category === "presentation" ? undefined : "page-width"
+        }
         key={doc.path}
         url={doc.built.src}
         ownerName={ownerName}
@@ -915,203 +922,235 @@ export default function DocumentViewer({
       />
     )
   }
+  const header = (
+    <>
+      <Text noOfLines={1}>{doc.title}</Text>
+      <Badge flexShrink={0}>{getFormatName(doc.sourcePath ?? doc.path)}</Badge>
+      {doc.category && (
+        <Badge
+          flexShrink={0}
+          colorScheme={doc.category === "publication" ? "blue" : "purple"}
+        >
+          {getKindName(doc)}
+        </Badge>
+      )}
+      {doc.stale && (
+        <Tooltip label="Built from an older source; run the pipeline to rebuild">
+          <Badge colorScheme="orange" flexShrink={0}>
+            Out of date
+          </Badge>
+        </Tooltip>
+      )}
+      <HStack ml="auto" spacing={2}>
+        {canToggle && (
+          <ButtonGroup size="sm" isAttached variant="outline">
+            <Button
+              isActive={mode === "built"}
+              onClick={() => setSearch({ view: undefined })}
+            >
+              Built
+            </Button>
+            <Button
+              isActive={mode === "source"}
+              onClick={() => setSearch({ view: "source" })}
+            >
+              Source
+            </Button>
+          </ButtonGroup>
+        )}
+        <Tooltip label="Full screen">
+          <IconButton
+            size="sm"
+            variant="ghost"
+            aria-label="Full screen"
+            icon={<FiMaximize />}
+            onClick={toggleFullscreen}
+          />
+        </Tooltip>
+        {onEdit && (
+          <Tooltip label="Edit">
+            <IconButton
+              size="sm"
+              variant="ghost"
+              aria-label="Edit"
+              icon={<MdEdit />}
+              onClick={onEdit}
+            />
+          </Tooltip>
+        )}
+      </HStack>
+    </>
+  )
+  const body = (
+    <>
+      {files.length > 0 && !inline && (
+        <Box w="220px" flexShrink={0} overflowY="auto">
+          {files.map((f) => (
+            <HStack
+              key={f}
+              px={1}
+              py={0.5}
+              spacing={1}
+              borderRadius="md"
+              cursor="pointer"
+              fontWeight={f === file ? "semibold" : "normal"}
+              _hover={{ color: "blue.500" }}
+              onClick={() => setSearch({ file: f })}
+              title={f}
+            >
+              <Icon as={FiFile} flexShrink={0} />
+              <Text fontSize="sm" noOfLines={1}>
+                {f.slice(doc.path.replace(/\/+$/, "").length + 1)}
+              </Text>
+            </HStack>
+          ))}
+        </Box>
+      )}
+      <Box
+        ref={centerRef}
+        flex={1}
+        minW={0}
+        h={inline ? "calc(100vh - 150px)" : "calc(100vh - 160px)"}
+        bg={fullscreen ? panelBg : undefined}
+        position="relative"
+        borderRadius="lg"
+        overflow="hidden"
+      >
+        {fullscreen && (
+          <IconButton
+            position="absolute"
+            top={2}
+            right={2}
+            zIndex={2}
+            size="sm"
+            aria-label="Leave full screen"
+            icon={<FiMinimize />}
+            onClick={toggleFullscreen}
+          />
+        )}
+        {content}
+      </Box>
+      <Box
+        w="300px"
+        flexShrink={0}
+        overflowY="auto"
+        maxH={inline ? "calc(100vh - 150px)" : undefined}
+      >
+        <VStack align="stretch" spacing={3}>
+          <DocInfo
+            doc={doc}
+            ownerName={ownerName}
+            projectName={projectName}
+            gitRef={gitRef}
+            canWrite={canWrite}
+            userHasWriteAccess={userHasWriteAccess}
+            diffPath={search.diff}
+            onSelectDiff={(path) => setSearch({ diff: path })}
+            onOpenCompare={() => setSearch({ compare_open: true })}
+            onLabel={onLabel}
+            isLabeling={isLabeling}
+          />
+          {doc.category && (
+            <Box bg={panelBg} borderRadius="lg" p={3} borderWidth={1}>
+              <ArtifactReleasesPanel
+                ownerName={ownerName}
+                projectName={projectName}
+                path={doc.path}
+                userHasWriteAccess={userHasWriteAccess}
+                kind={doc.category}
+              />
+            </Box>
+          )}
+          {mode === "built" && canMove && (
+            <Box borderRadius="lg" p={3} borderWidth={1}>
+              <Text fontSize="sm" mb={2}>
+                {keptHereThreads === 1
+                  ? "1 comment kept on hub rather than in source"
+                  : `${keptHereThreads} comments kept on hub rather than in source`}
+              </Text>
+              <Button
+                size="sm"
+                variant="primary"
+                isLoading={latex.move.isPending}
+                onClick={() => latex.move.mutate()}
+              >
+                Move into source
+              </Button>
+            </Box>
+          )}
+          {mode === "source" && canWrite && selection && (
+            <Text fontSize="xs" color="gray.500" noOfLines={2}>
+              On “{selection.text}”
+            </Text>
+          )}
+          {mode !== "none" && (
+            <CommentsPanel
+              key={`${mode}:${sourcePath ?? doc.path}`}
+              {...panel}
+              canResolve={panel.canComment}
+              showResolved={showResolved}
+              onShowResolvedChange={setShowResolved}
+            />
+          )}
+        </VStack>
+      </Box>
+    </>
+  )
+  const compare = doc.publication && (
+    <ArtifactCompareModal
+      isOpen={Boolean(search.compare_open)}
+      onClose={() =>
+        setSearch({
+          compare_open: undefined,
+          base_ref: undefined,
+          compare_ref: undefined,
+          compare_view: undefined,
+        })
+      }
+      ownerName={ownerName}
+      projectName={projectName}
+      path={doc.path}
+      kind="publication"
+      initialRef={search.base_ref}
+      initialRef2={search.compare_ref}
+      initialArtifact={doc.publication}
+      compareView={search.compare_view}
+      onCompareViewChange={(view) => setSearch({ compare_view: view })}
+      onRefsChange={(r1, r2) => setSearch({ base_ref: r1, compare_ref: r2 })}
+    />
+  )
+  if (inline)
+    return (
+      <Flex direction="column" flex={1} minW={0}>
+        <Flex align="center" gap={2} mb={3} fontWeight="semibold" fontSize="lg">
+          {header}
+        </Flex>
+        <Flex minH={0} gap={4}>
+          {body}
+        </Flex>
+        {compare}
+      </Flex>
+    )
   return (
     <Modal isOpen onClose={onClose} size="full" motionPreset="none">
       <ModalOverlay />
-      <ModalContent>
+      {/* Nearly full, with a little of the page showing around it */}
+      <ModalContent
+        maxW="calc(100vw - 48px)"
+        minH="unset"
+        h="calc(100vh - 48px)"
+        my="24px"
+        borderRadius="lg"
+        overflow="hidden"
+      >
         <ModalHeader display="flex" alignItems="center" gap={2} pr={14}>
-          <Text noOfLines={1}>{doc.title}</Text>
-          <Badge flexShrink={0}>
-            {getFormatName(doc.sourcePath ?? doc.path)}
-          </Badge>
-          {doc.category && (
-            <Badge
-              flexShrink={0}
-              colorScheme={doc.category === "publication" ? "blue" : "purple"}
-            >
-              {getKindName(doc)}
-            </Badge>
-          )}
-          {doc.stale && (
-            <Tooltip label="Built from an older source; run the pipeline to rebuild">
-              <Badge colorScheme="orange" flexShrink={0}>
-                Out of date
-              </Badge>
-            </Tooltip>
-          )}
-          <HStack ml="auto" spacing={2}>
-            {canToggle && (
-              <ButtonGroup size="sm" isAttached variant="outline">
-                <Button
-                  isActive={mode === "built"}
-                  onClick={() => setSearch({ view: undefined })}
-                >
-                  Built
-                </Button>
-                <Button
-                  isActive={mode === "source"}
-                  onClick={() => setSearch({ view: "source" })}
-                >
-                  Source
-                </Button>
-              </ButtonGroup>
-            )}
-            <Tooltip label="Full screen">
-              <IconButton
-                size="sm"
-                variant="ghost"
-                aria-label="Full screen"
-                icon={<FiMaximize />}
-                onClick={toggleFullscreen}
-              />
-            </Tooltip>
-            {onEdit && (
-              <Tooltip label="Edit">
-                <IconButton
-                  size="sm"
-                  variant="ghost"
-                  aria-label="Edit"
-                  icon={<MdEdit />}
-                  onClick={onEdit}
-                />
-              </Tooltip>
-            )}
-          </HStack>
+          {header}
         </ModalHeader>
         <ModalCloseButton />
         <ModalBody pb={6} minH={0} display="flex" gap={4}>
-          {files.length > 0 && (
-            <Box w="220px" flexShrink={0} overflowY="auto">
-              {files.map((f) => (
-                <HStack
-                  key={f}
-                  px={1}
-                  py={0.5}
-                  spacing={1}
-                  borderRadius="md"
-                  cursor="pointer"
-                  fontWeight={f === file ? "semibold" : "normal"}
-                  _hover={{ color: "blue.500" }}
-                  onClick={() => setSearch({ file: f })}
-                  title={f}
-                >
-                  <Icon as={FiFile} flexShrink={0} />
-                  <Text fontSize="sm" noOfLines={1}>
-                    {f.slice(doc.path.replace(/\/+$/, "").length + 1)}
-                  </Text>
-                </HStack>
-              ))}
-            </Box>
-          )}
-          <Box
-            ref={centerRef}
-            flex={1}
-            minW={0}
-            h="calc(100vh - 110px)"
-            bg={fullscreen ? panelBg : undefined}
-            position="relative"
-            borderRadius="lg"
-            overflow="hidden"
-          >
-            {fullscreen && (
-              <IconButton
-                position="absolute"
-                top={2}
-                right={2}
-                zIndex={2}
-                size="sm"
-                aria-label="Leave full screen"
-                icon={<FiMinimize />}
-                onClick={toggleFullscreen}
-              />
-            )}
-            {content}
-          </Box>
-          <Box w="300px" flexShrink={0} overflowY="auto">
-            <VStack align="stretch" spacing={3}>
-              <DocInfo
-                doc={doc}
-                ownerName={ownerName}
-                projectName={projectName}
-                gitRef={gitRef}
-                canWrite={canWrite}
-                userHasWriteAccess={userHasWriteAccess}
-                diffPath={search.diff}
-                onSelectDiff={(path) => setSearch({ diff: path })}
-                onOpenCompare={() => setSearch({ compare_open: true })}
-                onLabel={onLabel}
-                isLabeling={isLabeling}
-              />
-              {doc.category && (
-                <Box bg={panelBg} borderRadius="lg" p={3} borderWidth={1}>
-                  <ArtifactReleasesPanel
-                    ownerName={ownerName}
-                    projectName={projectName}
-                    path={doc.path}
-                    userHasWriteAccess={userHasWriteAccess}
-                    kind={doc.category}
-                  />
-                </Box>
-              )}
-              {mode === "built" && canMove && (
-                <Box borderRadius="lg" p={3} borderWidth={1}>
-                  <Text fontSize="sm" mb={2}>
-                    {keptHereThreads === 1
-                      ? "1 comment kept on hub rather than in source"
-                      : `${keptHereThreads} comments kept on hub rather than in source`}
-                  </Text>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    isLoading={latex.move.isPending}
-                    onClick={() => latex.move.mutate()}
-                  >
-                    Move into source
-                  </Button>
-                </Box>
-              )}
-              {mode === "source" && canWrite && selection && (
-                <Text fontSize="xs" color="gray.500" noOfLines={2}>
-                  On “{selection.text}”
-                </Text>
-              )}
-              {mode !== "none" && (
-                <CommentsPanel
-                  key={`${mode}:${sourcePath ?? doc.path}`}
-                  {...panel}
-                  canResolve={panel.canComment}
-                  showResolved={showResolved}
-                  onShowResolvedChange={setShowResolved}
-                />
-              )}
-            </VStack>
-          </Box>
+          {body}
         </ModalBody>
-        {doc.publication && (
-          <ArtifactCompareModal
-            isOpen={Boolean(search.compare_open)}
-            onClose={() =>
-              setSearch({
-                compare_open: undefined,
-                base_ref: undefined,
-                compare_ref: undefined,
-                compare_view: undefined,
-              })
-            }
-            ownerName={ownerName}
-            projectName={projectName}
-            path={doc.path}
-            kind="publication"
-            initialRef={search.base_ref}
-            initialRef2={search.compare_ref}
-            initialArtifact={doc.publication}
-            compareView={search.compare_view}
-            onCompareViewChange={(view) => setSearch({ compare_view: view })}
-            onRefsChange={(r1, r2) =>
-              setSearch({ base_ref: r1, compare_ref: r2 })
-            }
-          />
-        )}
+        {compare}
       </ModalContent>
     </Modal>
   )

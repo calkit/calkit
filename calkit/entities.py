@@ -120,7 +120,15 @@ def get_entities(ck_info: dict) -> dict[str, dict[str, Entity]]:
         wdir = wdir if isinstance(wdir, str) else ""
         return posixpath.normpath(posixpath.join(wdir, path))
 
-    results = [r for r in ck_info.get("results") or [] if isinstance(r, dict)]
+    def as_list(value) -> list:
+        # A hand-written calkit.yaml can give anything, e.g., results: 5
+        return value if isinstance(value, list) else []
+
+    results = [
+        r
+        for r in as_list(ck_info.get("results"))
+        if isinstance(r, dict) and isinstance(r.get("name"), (str, type(None)))
+    ]
     # A name results gives more than once was a result's before names were
     # checked, e.g., one file with keys given in each entry, so it's left
     # to be read that way
@@ -128,8 +136,10 @@ def get_entities(ck_info: dict) -> dict[str, dict[str, Entity]]:
     legacy = {n for n in result_names if result_names.count(n) > 1}
 
     for section, kind in SECTION_KINDS.items():
-        for entry in ck_info.get(section) or []:
-            if not isinstance(entry, dict) or not entry.get("name"):
+        for entry in as_list(ck_info.get(section)):
+            if not isinstance(entry, dict) or not isinstance(
+                entry.get("name"), str
+            ):
                 continue
             path = norm(entry.get("path"))
             if path is not None:
@@ -170,7 +180,7 @@ def get_entities(ck_info: dict) -> dict[str, dict[str, Entity]]:
         if not isinstance(stage, dict):
             continue
         where = f"pipeline.stages.{stage_name}.outputs"
-        for output in stage.get("outputs") or []:
+        for output in as_list(stage.get("outputs")):
             if not isinstance(output, dict):
                 continue
             path = norm(output.get("path"), stage.get("wdir"))
@@ -192,7 +202,7 @@ def get_entities(ck_info: dict) -> dict[str, dict[str, Entity]]:
                         output.get("description"),
                     )
                 )
-            for value in output.get("values") or []:
+            for value in as_list(output.get("values")):
                 if (
                     isinstance(value, dict)
                     and value.get("name")

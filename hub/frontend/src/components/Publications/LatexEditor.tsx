@@ -561,7 +561,10 @@ const LatexEditor = ({
   const threads = useMemo(
     () =>
       activePath.endsWith(".tex")
-        ? parseComments((buffersRef.current.get(activePath) ?? "").split("\n"))
+        ? parseComments(
+            (buffersRef.current.get(activePath) ?? "").split("\n"),
+            activePath,
+          )
         : [],
     [activePath, ready, docVersion, mergeNonce],
   )
@@ -657,7 +660,9 @@ const LatexEditor = ({
     const view = viewRef.current
     if (!view) return
     const lines = view.state.doc.toString().split("\n")
-    const thread = parseComments(lines).find((t) => threadKey(t) === key)
+    const thread = parseComments(lines, activePath).find(
+      (t) => threadKey(t) === key,
+    )
     if (thread) applyLines(editComment(lines, thread, change))
   }
   // Show the paragraph a thread is about

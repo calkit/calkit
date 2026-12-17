@@ -948,7 +948,7 @@ def find_uses(documents: list[str], wdir: str | None = None) -> list[Use]:
         if is_markdown_like(document):
             for n, line in _markdown_prose_lines(full):
                 found = [
-                    m.group("args")
+                    m.group("args").strip()
                     for m in _REFVAL_SHORTCODE_RE.finditer(line)
                 ] + [
                     m.group("args")

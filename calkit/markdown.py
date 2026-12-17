@@ -86,6 +86,7 @@ class MarkdownParseError(ValueError):
     """Raised when a Calkit annotation in a Markdown file can't be read."""
 
     def __init__(self, message: str, path: str | None = None, line: int = 0):
+        self.message = message
         self.path = path
         self.line = line
         where = f"{path}:{line}" if path else f"line {line}"

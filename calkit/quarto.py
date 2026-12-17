@@ -38,10 +38,12 @@ _YAML_MARKDOWN_RE = re.compile(r"[*\\<>`$^]|~~|\]\(|  |^\s|\s$")
 # A field of a format written as a template, e.g., "{value:.1f} m/s"
 _FORMAT_FIELD_RE = re.compile(r"\{([^{}]*)\}")
 # A shortcode written {{</* ckvalue */>}} is Quarto's escaped form, shown
-# literally, so it doesn't match
-_SHORTCODE_RE = re.compile(r"\{\{<\s*ckvalue\s+(?P<args>.*?)\s*>\}\}")
+# literally, so it doesn't match. Its arguments stop at the next shortcode,
+# so a long line, e.g., of spaces, matches in linear time
+_SHORTCODE_ARGS = r"\s(?P<args>(?:(?!\{\{<|>\}\}).)*)>\}\}"
+_SHORTCODE_RE = re.compile(r"\{\{<\s*ckvalue" + _SHORTCODE_ARGS)
 # {{< ckrefval key name format >}}, a value quoted from a reference
-_REFVAL_SHORTCODE_RE = re.compile(r"\{\{<\s*ckrefval\s+(?P<args>.*?)\s*>\}\}")
+_REFVAL_SHORTCODE_RE = re.compile(r"\{\{<\s*ckrefval" + _SHORTCODE_ARGS)
 # Quarto's own shortcode for a cell's output from another document, e.g.,
 # {{< embed analysis.ipynb#fig-decay >}}
 _EMBED_RE = re.compile(r"\{\{<\s*embed\s+[\"']?(?P<path>[^\s#\"'>]+)")
@@ -1877,7 +1879,7 @@ def extract_values(
     for i, line in enumerate(text.splitlines()):
         found = []
         for m in _SHORTCODE_RE.finditer(line):
-            args, provenance = _split_provenance_arg(m.group("args"))
+            args, provenance = _split_provenance_arg(m.group("args").strip())
             got = _ckvalue_args(args, path, i + 1)
             found.append(
                 (
@@ -1903,7 +1905,7 @@ def extract_values(
             )
         # A citation key, a name, and a format, read the same way
         for m in _REFVAL_SHORTCODE_RE.finditer(line):
-            args, provenance = _split_provenance_arg(m.group("args"))
+            args, provenance = _split_provenance_arg(m.group("args").strip())
             got = _ckvalue_args(args, path, i + 1)
             if got["kind"]:
                 raise MarkdownParseError(
@@ -2184,9 +2186,12 @@ _DIV_OPEN_RE = re.compile(
     r"^\s*(?:>\s*)*:{3,}\s*(?:\{(?P<attrs>[^}]*)\}|(?P<cls>[\w-]+))"
     r"(?:\s*:+)?\s*$"
 )
+# A key starts where a word does, which matches what it would otherwise,
+# without rescanning a long word from each of its characters
 _DIV_ATTR_RE = re.compile(
     r"\.(?P<cls>[\w-]+)|#(?P<id>[\w:.-]+)"
-    r"|(?P<key>[\w-]+)=(?:\"(?P<dq>[^\"]*)\"|'(?P<sq>[^']*)'|(?P<bare>\S+))"
+    r"|(?<![\w-])(?P<key>[\w-]+)="
+    r"(?:\"(?P<dq>[^\"]*)\"|'(?P<sq>[^']*)'|(?P<bare>\S+))"
 )
 _CODE_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 

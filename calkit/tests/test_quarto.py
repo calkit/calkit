@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -56,6 +57,27 @@ def test_values(tmp_path, monkeypatch):
         ("results.json", "rms", ".2r", 4),
         ("results.json", "rms", ".2m", 5),
     ]
+    # Spaces around arguments are left out, and text that would make a regex
+    # backtrack, e.g., a long run of spaces in an unclosed shortcode, is read
+    # in time linear in its length
+    (value,) = calkit.quarto.extract_values(
+        "{{<  ckvalue  results.json  rms  .2f  >}}", "doc.qmd"
+    )
+    assert (value.path, value.key, value.format) == (
+        "results.json",
+        "rms",
+        ".2f",
+    )
+    start = time.perf_counter()
+    for slow in [
+        "{{< ckvalue " + " " * 100_000,
+        "{{< ckrefval " + " \t" * 50_000,
+        "{{< ckvalue a " * 10_000,
+        "::: {" + "1" * 100_000 + "}\n",
+    ]:
+        assert calkit.quarto.extract_values(slow, "doc.qmd") == []
+        calkit.quarto.extract_components(slow)
+    assert time.perf_counter() - start < 2
     # Each is shown as Python formats it
     assert calkit.quarto.check_values(values, "doc.qmd") == [
         "0.12",

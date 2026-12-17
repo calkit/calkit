@@ -180,6 +180,7 @@ so one parser reads every carrier:
 calkit://calkit.io/owner/project?kind=figure&name=fit
 calkit://calkit.io/owner/project?kind=value&name=fit-slope&format=.2f
 calkit://calkit.io/owner/project/results/fit.json?kind=value&key=r2
+calkit://calkit.io/owner/project?kind=result&name=fit-results&key=r2
 calkit:figures/fit.png?kind=figure
 ```
 
@@ -189,6 +190,13 @@ calkit:figures/fit.png?kind=figure
   A component with a name is linked by it.
 - **The kind is always given,**
   with the text commands' names, so a figure is a figure in every format.
+- **A result is its own kind,**
+  <!-- TODO: needs human review -->
+  so `kind=value&name=x` is always a named value and takes no key,
+  and a value from a named result file is `kind=result&name=x&key=y`.
+  Documents can't make that split without breaking references written
+  before values had names,
+  so there a name with a key still reads as a result's, or a value's file.
 - **Names and paths are normalized the same way,**
   and anything leaving the project is refused.
 - **Names resolve in the project holding the file,**
@@ -261,13 +269,4 @@ reading those would go through the same pinned import.
 - **Names across connected projects.**
   An import could bring an entity's name with it,
   or take a new one in the importing project.
-- **A result's name with a key.**
-  <!-- TODO: needs human review -->
-  In documents, a name alone is a value's,
-  and a name with a key is a result's, or a value's file,
-  so references written before values had names keep their meaning.
-  Whether links do the same, e.g., `?kind=value&name=wake&key=deficit`,
-  or results become their own kind there, e.g., `kind=result`,
-  which would also be how a document shows a whole result as a table,
-  is still open.
 - **Migrating comments** from the hub's database into `.calkit/comments`.

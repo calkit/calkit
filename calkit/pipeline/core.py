@@ -1872,7 +1872,8 @@ def get_status(
                 continue
             if "dvc.yaml:" in k:
                 prefix, bare_name = k.split("dvc.yaml:", 1)
-                subproject = prefix.rstrip("/") if prefix else None
+                # DVC uses a backslash here on Windows
+                subproject = Path(prefix).as_posix() if prefix else None
             else:
                 bare_name = k
                 subproject = None

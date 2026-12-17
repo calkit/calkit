@@ -506,7 +506,7 @@ class Presentation:
                         raise ValueError(
                             f"{where} has a field linked to a "
                             f"{component.kind}, but a field can only show a "
-                            "value or a parameter"
+                            "value"
                         )
                     found.append(LinkedShape(number, name, component, el))
                     continue
@@ -544,8 +544,8 @@ class Presentation:
     def fill(
         self, project_dir: str = ".", dpi: int = 300
     ) -> list[tuple[LinkedShape, bool]]:
-        """Put the figures, values, tables, results, and parameters linked
-        shapes show in them,
+        """Put the figures, tables, values, and named values linked shapes
+        show in them,
         from the project in ``project_dir``, keeping each shape's style,
         position, and width.
 
@@ -561,7 +561,7 @@ class Presentation:
             self.get_local_projects(project_dir),
         ):
             c = linked.component
-            shown = c.path or c.name or "parameters"
+            shown = c.path
             try:
                 if c.kind == "figure":
                     changed = self._put_figure(
@@ -1402,12 +1402,8 @@ def get_linked_components(
 
 def get_linked_paths(path: str, project_dir: str | None = None) -> list[str]:
     """The project files a deck's shapes are linked to, relative to the
-    project, in the order they're shown, or none if it can't be read,
-    with parameters read from calkit.yaml.
+    project, in the order they're shown, or none if it can't be read.
     """
     return list(
-        dict.fromkeys(
-            c.path or "calkit.yaml"
-            for c in get_linked_components(path, project_dir)
-        )
+        dict.fromkeys(c.path for c in get_linked_components(path, project_dir))
     )

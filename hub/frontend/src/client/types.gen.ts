@@ -2389,7 +2389,7 @@ export type GoogleComponent = {
   /**
    * Kind
    */
-  kind: "figure" | "table" | "value" | "result" | "parameter" | "parameters"
+  kind: "figure" | "table" | "value" | "values"
   /**
    * Path
    */
@@ -2406,10 +2406,6 @@ export type GoogleComponent = {
    * Format
    */
   format?: string | null
-  /**
-   * Stage
-   */
-  stage?: string | null
   /**
    * Project
    */
@@ -11103,9 +11099,7 @@ export type GetUserGooglePresentationComponentsData = {
     /**
      * Kinds
      */
-    kinds?: Array<
-      "figure" | "table" | "value" | "result" | "parameter" | "parameters"
-    > | null
+    kinds?: Array<"figure" | "table" | "value" | "values"> | null
   }
   url: "/user/google/files/{file_id}/components"
 }
@@ -14428,9 +14422,7 @@ export type GetProjectGoogleFileComponentsData = {
     /**
      * Kinds
      */
-    kinds?: Array<
-      "figure" | "table" | "value" | "result" | "parameter" | "parameters"
-    > | null
+    kinds?: Array<"figure" | "table" | "value" | "values"> | null
   }
   url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/components"
 }

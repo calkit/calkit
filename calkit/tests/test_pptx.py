@@ -397,31 +397,25 @@ def test_update_components(tmp_path: Path) -> None:
     pres.save(str(edited))
     linked = Presentation(str(edited)).get_linked_shapes()[1]
     assert linked.component.path == "results/stats.json"
-    # A text box shows a parameter, and a table a result, each key beside
-    # its value, with a named result looked up in calkit.yaml
+    # A table shows values, each key beside its value, with a named result
+    # looked up in calkit.yaml
     shapes = pres.get_linked_shapes()
-    props = shapes[1].element.find(f"./*/{{{P}}}cNvPr")
     table_props = shapes[3].element.find(f"./*/{{{P}}}cNvPr")
-    assert props is not None and table_props is not None
-    props.set("title", "calkit:?kind=parameter&name=speed&format=.1f")
-    table_props.set("title", "calkit:?kind=result&name=stats")
+    assert table_props is not None
+    table_props.set("title", "calkit:?kind=values&name=stats")
     pres.save(str(edited))
     (tmp_path / "calkit.yaml").write_text(
         "results:\n  - path: results/stats.json\n    name: stats\n"
-        "parameters:\n  speed: 2.25\n"
     )
     done = update_components(str(edited), project_dir=str(tmp_path))
-    assert done[1][0].component.kind == "parameter"
     assert done[3][0].component.path == "results/stats.json"
-    slide1, slide2 = read(edited)
-    assert "2.2" in [t.text for t in slide1.iter(f"{{{A}}}t")]
-    assert table_text(slide2) == [["gain", "1.3333"]]
+    assert table_text(read(edited)[1]) == [["gain", "1.3333"]]
     pres = Presentation(str(edited))
-    names = {"result": {"stats": ("results/stats.json", None)}}
+    names = {"values": {"stats": ("results/stats.json", None)}}
     table = pres.get_linked_shapes(names)[3].element
     table_props = table.find(f"./*/{{{P}}}cNvPr")
     assert table_props is not None
-    table_props.set("title", "calkit:results/stats.json?kind=result&key=gain")
+    table_props.set("title", "calkit:results/stats.json?kind=values&key=gain")
     pres.save(str(edited))
     with pytest.raises(ValueError, match="link it as a value"):
         update_components(str(edited), project_dir=str(tmp_path))
@@ -443,7 +437,7 @@ def test_update_components(tmp_path: Path) -> None:
             "doesn't name a file in the project",
         ),
         ("calkit:figures/plot.png?kind=figure", "should be a picture"),
-        ("calkit:results/stats.json?kind=result", "should be a table"),
+        ("calkit:results/stats.json?kind=values", "should be a table"),
         ("calkit:results/stats.json?key=gain", "has no kind"),
     ]:
         pres = Presentation(str(deck))
@@ -458,15 +452,8 @@ def test_update_components(tmp_path: Path) -> None:
     field = [s for s in pres.get_linked_shapes() if s.inline][0].element
     field.set("type", "calkit:results/cases.csv?kind=table")
     pres.save(str(out))
-    with pytest.raises(ValueError, match="only show a value or a parameter"):
+    with pytest.raises(ValueError, match="a field can only show a value"):
         Presentation(str(out)).get_linked_shapes()
-    pres = Presentation(str(deck))
-    field = [s for s in pres.get_linked_shapes() if s.inline][0].element
-    field.set("type", "calkit:?kind=parameter&name=speed")
-    pres.save(str(out))
-    assert Presentation(str(out)).get_linked_shapes()[2].component.kind == (
-        "parameter"
-    )
 
 
 def test_get_linked_components(tmp_path: Path) -> None:

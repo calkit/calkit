@@ -2310,13 +2310,13 @@ def test_user_google_presentations(
                     "text": "1.20",
                 },
                 {
-                    "kind": "result",
+                    "kind": "values",
                     "path": "",
                     "name": "wake",
                     "project": "calkit://calkit.io/alice/wake",
                     "slide_id": "s1",
                     "element_id": "table",
-                    "tag": "calkit://calkit.io/alice/wake?kind=result&name=wake",
+                    "tag": "calkit://calkit.io/alice/wake?kind=values&name=wake",
                     "rows": [["u", "1.20"]],
                 },
             ]
@@ -2484,9 +2484,9 @@ def test_user_google_presentations(
         r = client.get(
             f"{base}/{pid}/components",
             headers=normal_user_token_headers,
-            params={"kinds": ["value", "result"]},
+            params={"kinds": ["value", "values"]},
         )
-        assert calls[-1] == ("find", ("value", "result"))
+        assert calls[-1] == ("find", ("value", "values"))
         assert r.json()[1]["name"] == "wake"
         assert r.json()[1]["project"] == "calkit://calkit.io/alice/wake"
         r = client.get(

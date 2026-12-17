@@ -791,10 +791,7 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
         linked = calkit.pptx.get_linked_components(deck_path, wdir)
         if linked:
             shown[name] = [
-                {"path": c.path, "kind": c.kind, "key": c.key}
-                for c in linked
-                # Parameters come from calkit.yaml, not a file to wire
-                if c.path
+                {"path": c.path, "kind": c.kind, "key": c.key} for c in linked
             ]
     listed = [
         posixpath.normpath(entry["path"])
@@ -824,9 +821,7 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
         linked = calkit.pptx.get_linked_components(deck_path, wdir)
         if linked or deck_path in listed:
             decks[deck_path] = [
-                {"path": c.path, "kind": c.kind, "key": c.key}
-                for c in linked
-                if c.path
+                {"path": c.path, "kind": c.kind, "key": c.key} for c in linked
             ]
     paths = [part["path"] for parts in shown.values() for part in parts]
     paths += [part["path"] for parts in decks.values() for part in parts]

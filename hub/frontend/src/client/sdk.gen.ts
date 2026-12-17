@@ -2671,9 +2671,7 @@ export class UsersService {
   >(
     parameters: {
       file_id: string
-      kinds?: Array<
-        "figure" | "table" | "value" | "result" | "parameter" | "parameters"
-      > | null
+      kinds?: Array<"figure" | "table" | "value" | "values"> | null
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
@@ -6374,9 +6372,7 @@ export class ProjectsService {
       owner_name: string
       project_name: string
       file_id: string
-      kinds?: Array<
-        "figure" | "table" | "value" | "result" | "parameter" | "parameters"
-      > | null
+      kinds?: Array<"figure" | "table" | "value" | "values"> | null
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<

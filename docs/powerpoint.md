@@ -64,24 +64,16 @@ The examples below are written that way for short:
   with the link as its type,
   so it can be edited around like any other text.
   <!-- TODO: needs human review -->
-- **A result** is a table linked to a JSON, YAML, or TOML results file,
-  e.g., `calkit:results/gain.json?kind=result`,
+- **Values**, e.g., a JSON, YAML, or TOML results file,
+  are a table linked to the file,
+  e.g., `calkit:results/gain.json?kind=values`,
   showing each key beside its value,
-  with a nested result's keys joined to its own with dots.
-  A key picks a result nested in the file, e.g., `key=farm`,
+  with nested keys joined to their parent's with dots.
+  A key picks values nested in the file, e.g., `key=farm`,
   but not a single value, which is linked as a value.
   A result declared in `calkit.yaml` with a name is linked by its name
-  instead of its path, e.g., `calkit:?kind=result&name=gain`.
-  <!-- TODO: needs human review -->
-- **Parameters** are the project's inputs, from `calkit.yaml`'s
-  `parameters`, so they're linked by name:
-  a text box or a field shows one,
-  e.g., `calkit:?kind=parameter&name=n_runs`,
-  and a table shows them all, each beside its value,
-  e.g., `calkit:?kind=parameters`.
-  A notebook stage's own parameters add the stage,
-  e.g., `calkit:?kind=parameter&name=n_runs&stage=fit`.
-  A list shows its items separated by commas, with ranges expanded.
+  instead of its path, e.g., `calkit:?kind=values&name=gain`.
+  A list shows its items separated by commas.
 - **A table** is a table linked to a CSV or TSV file,
   e.g., `calkit:results/monthly.csv?kind=table`.
   Its cells are filled with the file's, header first,

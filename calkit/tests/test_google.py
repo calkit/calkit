@@ -784,13 +784,13 @@ def test_components(tmp_path, monkeypatch):
                         },
                     },
                     {
-                        "objectId": "param",
-                        "title": "calkit:?kind=parameter&name=n",
+                        "objectId": "named",
+                        "title": "calkit:?kind=value&name=n",
                         "shape": {"text": text(["2\n"])},
                     },
                     {
                         "objectId": "res",
-                        "title": "calkit:?kind=result&name=wake",
+                        "title": "calkit:?kind=values&name=wake",
                         "table": {
                             "tableRows": [
                                 {"tableCells": [cell(["n\n"]), cell(["2\n"])]}
@@ -821,7 +821,16 @@ def test_components(tmp_path, monkeypatch):
     # them doesn't hold the project, and only the kinds released CLIs know
     # are found unless more are asked for
     found = {c["element_id"]: c for c in client.get_components(pid)}
-    assert set(found) == {"img", "box", "own", "other", "empty", "tbl"}
+    assert set(found) == {
+        "img",
+        "box",
+        "own",
+        "other",
+        "empty",
+        "tbl",
+        "named",
+    }
+    assert (found["named"]["name"], found["named"]["path"]) == ("n", "")
     assert found["own"]["path"] == "figures/a.png"
     assert found["own"]["project"] == "calkit://calkit.io/me/wake"
     assert found["img"]["kind"] == "figure"
@@ -831,7 +840,6 @@ def test_components(tmp_path, monkeypatch):
         "name": None,
         "key": "mean_deficit",
         "format": ".2f",
-        "stage": None,
         "project": None,
         "slide_id": "s1",
         "element_id": "box",
@@ -839,12 +847,10 @@ def test_components(tmp_path, monkeypatch):
         "text": "0.11",
     }
     found = {
-        c["element_id"]: c
-        for c in client.get_components(pid, ["result", "parameter"])
+        c["element_id"]: c for c in client.get_components(pid, ["values"])
     }
-    assert set(found) == {"param", "res"}
+    assert set(found) == {"res"}
     assert (found["res"]["name"], found["res"]["path"]) == ("wake", "")
-    assert found["param"]["text"] == "2"
     found = {c["element_id"]: c for c in client.get_components(pid)}
     assert found["empty"]["text"] == ""
     assert found["tbl"]["rows"] == [["a", ""]]
@@ -861,14 +867,14 @@ def test_components(tmp_path, monkeypatch):
         values={
             tag: "0.12",
             "calkit:results/wake.json?kind=value&key=case.n": "3",
-            "calkit:?kind=parameter&name=n": "2",
+            "calkit:?kind=value&name=n": "2",
         },
         tables={
             "calkit:t.csv?kind=table": [["a", "b"], ["1", "2"]],
-            "calkit:?kind=result&name=wake": [["n", "2"]],
+            "calkit:?kind=values&name=wake": [["n", "2"]],
         },
     )
-    # Parameters and results are put in too, here unchanged
+    # Named values are put in too, here unchanged
     assert resp == {"values": 2, "tables": 1, "modified_time": "t2"}
     batch = http.calls[-2][2]["json"]["requests"]
     assert batch[:2] == [
@@ -1275,7 +1281,7 @@ def test_cli_files(tmp_dir, monkeypatch):
     def hub_get(path, **kwargs):
         if path.endswith("/components"):
             # Released CLIs ask for only the first kinds there were
-            assert "result" in kwargs["params"]["kinds"]
+            assert "values" in kwargs["params"]["kinds"]
             return [dict(c) for c in components]
         if path.endswith("/export"):
             fmt = kwargs["params"]["format"]
@@ -1703,19 +1709,17 @@ def test_cli_files(tmp_dir, monkeypatch):
         in res.output
     )
     # Names are looked up here, since the hub doesn't hold the project, and
-    # results and parameters are filled in too
+    # values are filled in too
     components[1] = dict(components[1], tag=value_tag, key="mean_deficit")
     with open("results/fit.json", "w") as f:
         json.dump({"slope": 2.5, "case": {"n": 3}}, f)
     ck_info = calkit.load_calkit_info()
     ck_info["results"] = [{"path": "results/fit.json", "name": "fit"}]
-    ck_info["parameters"] = {"n_runs": 4}
     with open("calkit.yaml", "w") as f:
         calkit.ryaml.dump(ck_info, f)
     linked = {
-        "res": "calkit:?kind=result&name=fit",
-        "nested": "calkit:results/fit.json?kind=result&key=case",
-        "param": "calkit:?kind=parameter&name=n_runs",
+        "res": "calkit:?kind=values&name=fit",
+        "nested": "calkit:results/fit.json?kind=values&key=case",
         "unnamed": "calkit:?kind=value&name=missing",
     }
     for element_id, tag in linked.items():
@@ -1744,7 +1748,7 @@ def test_cli_files(tmp_dir, monkeypatch):
     )
     assert res.exit_code == 0, res.output
     assert put[-1][1] == {
-        "values": {value_tag: "0.12", linked["param"]: "4"},
+        "values": {value_tag: "0.12"},
         "tables": {
             linked["res"]: [["slope", "2.5"], ["case.n", "3"]],
             linked["nested"]: [["n", "3"]],

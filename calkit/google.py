@@ -1415,8 +1415,8 @@ class Client:
         """The project components of ``kinds`` a presentation shows, found
         by their alt text titles, e.g.,
         'calkit:figures/rates.png?kind=figure',
-        each with its kind, path or name, key, format, stage, project, the
-        link, slide, and what's needed to update it.
+        each with its kind, path or name, key, format, project, the link,
+        slide, and what's needed to update it.
 
         Names aren't looked up, nor projects checked, since the hub calling
         this doesn't hold the project; whatever fills them in does.
@@ -1451,7 +1451,6 @@ class Client:
                 "name": component.name,
                 "key": component.key,
                 "format": component.format,
-                "stage": component.stage,
                 "project": (
                     None
                     if component.project is None
@@ -2115,8 +2114,8 @@ def export_file(
             )
         else:
             typer.echo(f"Updated {figure} in {resp['replaced']} place(s)")
-    # Values, tables, results, and parameters shown in text boxes and tables
-    # whose alt text titles link to them, e.g.,
+    # Values, tables, and named values shown in text boxes and tables whose
+    # alt text titles link to them, e.g.,
     # 'calkit:results/wake.json?kind=value&key=mean_deficit&format=.2f',
     # with names looked up here, since the hub doesn't hold the project
     found = ask_hub(
@@ -2144,10 +2143,7 @@ def export_file(
         components.append(dict(c, path=component.path, key=component.key))
         if c["kind"] == "figure" or c["tag"] in values or c["tag"] in tables:
             continue
-        # Parameters are calkit.yaml's, not a file's
-        if component.path and posixpath.normpath(component.path) not in (
-            declared
-        ):
+        if posixpath.normpath(component.path) not in declared:
             warn(
                 f"{component.path} isn't an input of the stage exporting the "
                 f"presentation, which shows it in {where}, so it was left "

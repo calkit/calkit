@@ -44,6 +44,10 @@ describe("latex comments", () => {
     expect(t.entries[0].date).toBe("2026-09-06 08:44")
     expect(t.entries[1].text).toBe("Reply: yes.")
     expect(renderComment(t)).toEqual(RENDERED)
+    // Hyphens and long words wrap only at spaces, so they read back whole
+    const long = `Rename it to ${"some-very-long-hyphenated-name-".repeat(4)}x.`
+    const wrapped = { ...t, entries: [{ ...t.entries[0], text: long }] }
+    expect(parseComments(renderComment(wrapped))[0].entries[0].text).toBe(long)
     // The plainest thread, a bare highlight, and a header on two lines
     const [plain, bare, split] = parseComments([
       "% COMMENT",

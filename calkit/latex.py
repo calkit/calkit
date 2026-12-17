@@ -3887,11 +3887,14 @@ class TexComment:
                 out.append(indent + attr)
         for e in self.entries:
             out.append(indent + safe(e.header()))
+            # Only at spaces, since lines are joined back with one
             out += textwrap.wrap(
                 safe(e.text),
                 width=79,
                 initial_indent=indent + "  ",
                 subsequent_indent=indent + "  ",
+                break_long_words=False,
+                break_on_hyphens=False,
             )
         if self.markdown:
             out.append("-->")

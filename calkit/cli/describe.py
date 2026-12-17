@@ -155,9 +155,19 @@ def get_final_outputs(ck_info: dict, wdir: str = ".") -> list[dict]:
     """What a project makes for the world: its publications and
     presentations, then the pipeline outputs no other stage uses.
     """
+    import fnmatch
     import posixpath
+    import re
 
     import calkit.dvc
+
+    def overlaps(a: str, b: str) -> bool:
+        """Whether two paths are the same, or one is in the other, where an
+        iterated stage's has ``*`` in place of its items' values."""
+        return all(
+            fnmatch.fnmatchcase(x, y) or fnmatch.fnmatchcase(y, x)
+            for x, y in zip(a.split("/"), b.split("/"))
+        )
 
     def get_path(item: object) -> str | None:
         if isinstance(item, dict) and "path" not in item:
@@ -181,9 +191,11 @@ def get_final_outputs(ck_info: dict, wdir: str = ".") -> list[dict]:
                     posixpath.join(stage.get("wdir") or "", path)
                 )
                 if key == "outs":
+                    # As written in calkit.yaml, e.g., raw/{case}
+                    path = re.sub(r"\$\{(?:\w+\.)*(\w+)\}", r"{\1}", path)
                     makers[path] = name
                 else:
-                    used.add(path)
+                    used.add(re.sub(r"\$\{[^}]*\}", "*", path))
     outputs: dict[str, dict] = {}
     for kind in ("publication", "presentation"):
         for item in ck_info.get(f"{kind}s") or []:
@@ -197,10 +209,8 @@ def get_final_outputs(ck_info: dict, wdir: str = ".") -> list[dict]:
                 }
     for path, name in makers.items():
         # Including through a folder it's in, or one that it is
-        is_used = any(
-            path == u or path.startswith(u + "/") or u.startswith(path + "/")
-            for u in used
-        )
+        pattern = re.sub(r"\{\w+\}", "*", path)
+        is_used = any(overlaps(pattern, u) for u in used)
         if is_used or path in outputs or path.startswith(".calkit/"):
             continue
         ext = os.path.splitext(path)[1].lower()
@@ -224,9 +234,11 @@ def get_project_description(wdir: str = ".") -> dict:
     """What a project asks, what it answers and how current that is, and
     what its pipeline makes, in one pass over the pipeline's status.
     """
+    import calkit.dvc
     from calkit.pipeline import (
         frozen_tainted_stage_names,
         get_downstream_stage_names,
+        get_iteration_items,
         get_status,
     )
     from calkit.questions import check_questions, render_question
@@ -235,6 +247,7 @@ def get_project_description(wdir: str = ".") -> dict:
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
     # Ask DVC once, for both the stale stages and the questions' check
     out_of_date: dict[str, dict] = {}
+    n_items: dict[str, int] = {}
     stale: set[str] = set()
     frozen: set[str] = set()
     if stages:
@@ -246,8 +259,10 @@ def get_project_description(wdir: str = ".") -> dict:
                 clean_notebooks=False,
                 compile_to_dvc=False,
             )
+            locked = calkit.dvc.read_lock_stages(wdir)
             for name, s in status.stale_stages.items():
                 out_of_date[name] = {
+                    "never_run": name not in locked,
                     "modified_inputs": s.modified_inputs,
                     "modified_command": s.modified_command,
                     "stale_outputs": s.stale_outputs,
@@ -258,6 +273,11 @@ def get_project_description(wdir: str = ".") -> dict:
             frozen = frozen_tainted_stage_names(ck_info=ck_info, wdir=wdir)
         except Exception:
             pass
+    for name, stage in stages.items():
+        if isinstance(stage, dict) and stage.get("iterate_over"):
+            n_items[name] = len(
+                get_iteration_items(stage, params=ck_info.get("parameters"))
+            )
     checked = check_questions(
         ck_info=ck_info,
         wdir=wdir,
@@ -318,8 +338,11 @@ def get_project_description(wdir: str = ".") -> dict:
         "questions": questions,
         "final_outputs": get_final_outputs(ck_info, wdir=wdir),
         "n_stages": len(stages),
+        "n_items": n_items,
         "out_of_date": out_of_date,
-        "downstream_of_out_of_date": sorted(stale - set(out_of_date)),
+        "downstream_of_out_of_date": sorted(
+            stale - {n.split("@")[0] for n in out_of_date}
+        ),
         "environments": {
             name: env.get("kind")
             for name, env in (ck_info.get("environments") or {}).items()
@@ -331,12 +354,37 @@ def get_project_description(wdir: str = ".") -> dict:
 
 def format_project_description(desc: dict) -> str:
     """A project description as a screen of text."""
+
+    def get_shown_path(path: str) -> str:
+        # What a person changed, rather than what Calkit made from it
+        for prefix, label in [
+            (".calkit/notebooks/cleaned/", ""),
+            (".calkit/env-locks/", "environment "),
+        ]:
+            if path.startswith(prefix):
+                path = path.removeprefix(prefix)
+                return label + (path.split("/")[0] if label else path)
+        return path
+
+    def get_reason(s: dict) -> str:
+        if s["never_run"]:
+            return "never run"
+        why = []
+        if s["modified_inputs"]:
+            paths = [get_shown_path(p) for p in s["modified_inputs"]]
+            why.append("modified " + ", ".join(dict.fromkeys(paths)))
+        if s["modified_command"]:
+            why.append("command changed")
+        if not why and s["stale_outputs"]:
+            why.append("outputs " + ", ".join(s["stale_outputs"]))
+        return "; ".join(why) or "out of date"
+
     lines = []
     title = desc["title"] or desc["name"]
     if title:
         lines.append(f"# {title}")
     if desc["description"]:
-        lines += [desc["description"]]
+        lines.append(desc["description"].strip())
     if lines:
         lines.append("")
     questions = desc["questions"]
@@ -364,15 +412,20 @@ def format_project_description(desc: dict) -> str:
     lines += ["", f"Pipeline: {desc['n_stages']} stages"]
     if desc["out_of_date"]:
         lines.append("Out of date:")
+        # An iterated stage's items that are for the same reason, together
+        grouped: dict[tuple[str, str], list[str]] = {}
         for name, s in desc["out_of_date"].items():
-            why = []
-            if s["modified_inputs"]:
-                why.append("modified " + ", ".join(s["modified_inputs"]))
-            if s["modified_command"]:
-                why.append("command changed")
-            if not why and s["stale_outputs"]:
-                why.append("outputs " + ", ".join(s["stale_outputs"]))
-            lines.append(f"- {name}: {'; '.join(why) or 'out of date'}")
+            stage, _, item = name.partition("@")
+            grouped.setdefault((stage, get_reason(s)), []).append(item)
+        for (stage, reason), items in grouped.items():
+            total = desc["n_items"].get(stage)
+            if total and len(items) == total:
+                stage += f" (all {total})"
+            elif len(items) > 3:
+                stage += f" ({len(items)} of {total})"
+            elif items != [""]:
+                stage += f" ({', '.join(items)})"
+            lines.append(f"- {stage}: {reason}")
         if desc["downstream_of_out_of_date"]:
             lines.append(
                 "Downstream of those, so also out of date: "
@@ -386,10 +439,15 @@ def format_project_description(desc: dict) -> str:
             if about:
                 item += f" ({', '.join(about)})"
             lines.append(item + (f": {o['title']}" if o["title"] else ""))
+    final = {o["path"] for o in desc["final_outputs"]}
     for kind in ["figures", "documents"]:
-        if desc[kind]:
-            items = [f"{o['path']} ({o['stage']})" for o in desc[kind]]
-            lines.append(f"{kind.capitalize()}: {', '.join(items)}")
+        items = [
+            f"{o['path']} ({o['stage']})"
+            for o in desc[kind]
+            if o["path"] not in final
+        ]
+        if items:
+            lines.append(f"Other {kind}: {', '.join(items)}")
     if desc["environments"]:
         envs = [f"{n} ({k})" for n, k in desc["environments"].items()]
         lines.append(f"Environments: {', '.join(envs)}")

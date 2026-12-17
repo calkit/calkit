@@ -334,7 +334,7 @@ def test_describe_project(tmp_dir):
     assert "1. [ok] How many use the rectifier?" in out
     assert "3 of them." in out
     assert "n.json:n (count)" in out
-    assert "Figures: fig.png (plot)" in out
+    assert "Other figures: fig.png (plot)" in out
     # What another stage uses isn't final
     assert "Final outputs (2):" in out
     assert "- paper.pdf (publication, paper): The paper" in out
@@ -355,3 +355,74 @@ def test_describe_project(tmp_dir):
         "paper.pdf",
         "alone.csv",
     ]
+
+
+def test_describe_project_iterated(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    with open("config.yaml", "w") as f:
+        f.write("tilt: 6\n")
+    ck_info = calkit.load_calkit_info()
+    cases = {"iterate_over": [{"arg_name": "case", "values": list("abcde")}]}
+    ck_info |= {
+        "description": "Compare solvers.\n",
+        "pipeline": {
+            "stages": {
+                "sim": {
+                    "kind": "shell-command",
+                    "environment": "_system",
+                    "command": "mkdir -p raw/{case}; echo 1 > raw/{case}/u",
+                    "inputs": ["config.yaml"],
+                    "outputs": [{"path": "raw/{case}", "storage": None}],
+                }
+                | cases,
+                "plot": {
+                    "kind": "shell-command",
+                    "environment": "_system",
+                    "command": "cat raw/*/u > loads.png",
+                    "inputs": [{"from_stage_outputs": "sim"}],
+                    "outputs": [{"path": "loads.png", "storage": "git"}],
+                },
+                "map": {
+                    "kind": "shell-command",
+                    "environment": "_system",
+                    "command": "mkdir -p maps; cp raw/{case}/u maps/{case}.png",
+                    "inputs": ["raw/{case}/u"],
+                    "outputs": [{"path": "maps/{case}.png", "storage": "git"}],
+                }
+                | cases,
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    subprocess.check_call(["calkit", "check", "pipeline", "-c"])
+
+    def describe() -> str:
+        return subprocess.check_output(
+            ["calkit", "describe", "project"], text=True
+        )
+
+    # A stage's items are one line, saying what hasn't been run rather than
+    # every input it has
+    out = describe()
+    assert "- sim (all 5): never run" in out
+    assert "- map (all 5): never run" in out
+    # Ones out of date themselves aren't also downstream
+    assert "Downstream" not in out
+    # What every item makes is one output, unless another stage uses it
+    assert "Final outputs (2):" in out
+    assert "- loads.png (figure, plot)" in out
+    assert "- maps/{case}.png (figure, map)" in out
+    # Named there, so not again
+    assert "Other figures" not in out
+    subprocess.check_call(["calkit", "run", "sim@a", "sim@b"])
+    out = describe()
+    assert "- sim (c, d, e): never run" in out
+    subprocess.check_call(["calkit", "run"])
+    assert "Out of date" not in describe()
+    with open("config.yaml", "w") as f:
+        f.write("tilt: 0\n")
+    subprocess.check_call(["calkit", "run", "sim@a"])
+    out = describe()
+    assert "- sim (4 of 5): modified config.yaml" in out
+    assert "Downstream of those, so also out of date: map, plot" in out

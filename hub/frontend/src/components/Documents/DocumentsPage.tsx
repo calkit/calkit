@@ -31,12 +31,7 @@ import {
   useDisclosure,
 } from "@chakra-ui/react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import {
-  Link as RouterLink,
-  useNavigate,
-  useParams,
-  useSearch,
-} from "@tanstack/react-router"
+import { useNavigate, useParams, useSearch } from "@tanstack/react-router"
 import type { AxiosError } from "axios"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { FaPlus } from "react-icons/fa"
@@ -124,9 +119,9 @@ const GROUPS: { label: string; category: DocCategory | null }[] = [
 ]
 
 const FILTERS: { label: string; category?: DocCategory; to: string }[] = [
-  { label: "All", to: "../documents" },
-  { label: "Publications", category: "publication", to: "../publications" },
-  { label: "Presentations", category: "presentation", to: "../presentations" },
+  { label: "All", to: "documents" },
+  { label: "Publications", category: "publication", to: "publications" },
+  { label: "Presentations", category: "presentation", to: "presentations" },
 ]
 
 // What edits a document, and the file it opens on
@@ -559,9 +554,12 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
           {FILTERS.map((f) => (
             <Button
               key={f.label}
-              as={RouterLink}
-              to={f.to}
-              search={(ref ? { ref } : {}) as any}
+              onClick={() =>
+                routerNavigate({
+                  to: `/${accountName}/${projectName}/${f.to}`,
+                  search: ref ? { ref } : {},
+                } as any)
+              }
               variant={f.category === category ? "solid" : "ghost"}
               colorScheme={f.category === category ? "blue" : undefined}
             >

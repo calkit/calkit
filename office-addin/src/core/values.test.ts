@@ -4,6 +4,7 @@ import cases from "./format-cases.json";
 import {
   formatNumber,
   formatValue,
+  getResultRows,
   getValueText,
   MissingKeyError,
   parseResults,
@@ -116,5 +117,33 @@ describe("resolveKey", () => {
     expect(() => parseResults("x", "r.csv")).toThrow(
       "only JSON, YAML, and TOML",
     );
+    // A list's items are separated by commas, and a result isn't a value
+    expect(getValueText('{"a": [1, 2.5]}', "r.json", "a", null)).toBe("1, 2.5");
+    expect(() => getValueText(json, "results/wake.json", "case", null)).toThrow(
+      "link it as a result",
+    );
+  });
+});
+
+describe("getResultRows", () => {
+  const json = JSON.stringify({
+    mean_deficit: 0.12345,
+    case: { name: "A", n: 3 },
+  });
+
+  it("shows each key beside its value, a nested one's joined to its own", () => {
+    expect(getResultRows(json, "results/wake.json", null)).toEqual([
+      ["mean_deficit", "0.12345"],
+      ["case.name", "A"],
+      ["case.n", "3"],
+    ]);
+    expect(getResultRows(json, "results/wake.json", "case")).toEqual([
+      ["name", "A"],
+      ["n", "3"],
+    ]);
+    expect(() => getResultRows(json, "results/wake.json", "case.n")).toThrow(
+      "link it as a value",
+    );
+    expect(() => getResultRows("{}", "r.json", null)).toThrow("has no values");
   });
 });

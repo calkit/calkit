@@ -2,11 +2,27 @@
  * Bringing a presentation's linked shapes up to date with a project, and
  * putting new ones in, whichever app the presentation is in.
  */
+import { load as loadYaml } from "js-yaml";
+
 import { getPicture, type Picture } from "./figures";
 import type { LinkedShape, PresentationHost } from "./host";
+import { getNames, getParameters, type ProjectInfo } from "./project";
 import { getTableRows, padRows } from "./tables";
-import { getTag, type Component, type LinkProject } from "./tags";
-import { getValueText, MissingKeyError } from "./values";
+import {
+  getLabel,
+  getTag,
+  resolveComponent,
+  TEXT_KINDS,
+  type Component,
+  type LinkProject,
+} from "./tags";
+import {
+  getResultRows,
+  getRows,
+  getText,
+  getValueText,
+  MissingKeyError,
+} from "./values";
 
 /** Reads a project's files once each, however many shapes show them. */
 export class ProjectFiles {
@@ -36,7 +52,36 @@ export class ProjectFiles {
     return getPicture(await this.getBytes(path), path);
   }
 
-  async getValueText(component: Component): Promise<string> {
+  /** The project's calkit.yaml, or nothing if it can't be read. */
+  async getInfo(): Promise<ProjectInfo> {
+    try {
+      const info = loadYaml(await this.getText("calkit.yaml"));
+      return info !== null && typeof info === "object"
+        ? (info as ProjectInfo)
+        : {};
+    } catch {
+      return {};
+    }
+  }
+
+  /** A component with its name, if it has one, looked up in calkit.yaml. */
+  async resolve(component: Component): Promise<Component> {
+    if (!component.name) {
+      return component;
+    }
+    return resolveComponent(component, getNames(await this.getInfo()));
+  }
+
+  /** What a shape showing a value or a parameter shows. */
+  async getValueText(linked: Component): Promise<string> {
+    const component = await this.resolve(linked);
+    if (component.kind === "parameter") {
+      const params = getParameters(await this.getInfo(), component.stage);
+      if (!(component.name! in params)) {
+        throw new Error(`There's no parameter '${component.name}'`);
+      }
+      return getText(params[component.name!], component.format);
+    }
     if (component.key === null) {
       throw new Error(`${getTag(component)} has no key`);
     }
@@ -49,14 +94,42 @@ export class ProjectFiles {
       );
     } catch (e) {
       if (e instanceof MissingKeyError) {
-        throw new Error(`${component.path} has no ${component.key}`);
+        throw new Error(`${getLabel(component)} has no ${component.key}`);
       }
       throw e;
     }
   }
 
-  async getTableRows(path: string): Promise<string[][]> {
-    return padRows(getTableRows(await this.getText(path), path));
+  /**
+   * What a table showing a table, a result, or parameters shows: a
+   * table's cells, header first, or keys beside their values.
+   */
+  async getTableRows(linked: Component): Promise<string[][]> {
+    const component = await this.resolve(linked);
+    let rows: string[][];
+    if (component.kind === "parameters") {
+      rows = getRows(getParameters(await this.getInfo(), component.stage));
+      if (!rows.length) {
+        throw new Error("There are no parameters");
+      }
+    } else if (component.kind === "result") {
+      try {
+        rows = getResultRows(
+          await this.getText(component.path),
+          component.path,
+          component.key,
+        );
+      } catch (e) {
+        if (e instanceof MissingKeyError) {
+          throw new Error(`${component.path} has no ${component.key}`);
+        }
+        throw e;
+      }
+    } else {
+      const path = component.path;
+      rows = getTableRows(await this.getText(path), path);
+    }
+    return padRows(rows);
   }
 }
 
@@ -106,12 +179,15 @@ function updateShape(
 ): Promise<boolean> {
   const c = shape.component;
   if (c.kind === "figure") {
-    return files.getPicture(c.path).then((p) => host.updateFigure(shape, p));
+    return files
+      .resolve(c)
+      .then((r) => files.getPicture(r.path))
+      .then((p) => host.updateFigure(shape, p));
   }
-  if (c.kind === "value") {
+  if (TEXT_KINDS.includes(c.kind)) {
     return files.getValueText(c).then((t) => host.updateValue(shape, t));
   }
-  return files.getTableRows(c.path).then((r) => host.updateTable(shape, r));
+  return files.getTableRows(c).then((r) => host.updateTable(shape, r));
 }
 
 /** Put a new shape showing a component on the current slide. */
@@ -122,11 +198,12 @@ export async function insertComponent(
 ): Promise<void> {
   const tag = getTag(component);
   if (component.kind === "figure") {
-    await host.insertFigure(tag, await files.getPicture(component.path));
-  } else if (component.kind === "value") {
+    const { path } = await files.resolve(component);
+    await host.insertFigure(tag, await files.getPicture(path));
+  } else if (TEXT_KINDS.includes(component.kind)) {
     await host.insertValue(tag, await files.getValueText(component));
   } else {
-    await host.insertTable(tag, await files.getTableRows(component.path));
+    await host.insertTable(tag, await files.getTableRows(component));
   }
 }
 

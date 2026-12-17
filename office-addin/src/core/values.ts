@@ -545,6 +545,18 @@ export function formatValue(value: unknown, format: string | null): string {
   return pyStr(value);
 }
 
+function isMapping(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** A value as text, with a list's items separated by commas. */
+export function getText(value: unknown, format: string | null): string {
+  if (Array.isArray(value)) {
+    return value.map((v) => getText(v, format)).join(", ");
+  }
+  return formatValue(value, format);
+}
+
 /** A value from a results file's text, as it shows in a slide. */
 export function getValueText(
   text: string,
@@ -552,5 +564,54 @@ export function getValueText(
   key: string,
   format: string | null,
 ): string {
-  return formatValue(resolveKey(parseResults(text, path), key), format);
+  const value = resolveKey(parseResults(text, path), key);
+  if (isMapping(value)) {
+    throw new Error(
+      `${key} in ${path} is a result, not a value; link it as a result`,
+    );
+  }
+  return getText(value, format);
+}
+
+/**
+ * A mapping's keys beside their values, with a nested one's keys joined to
+ * its own with dots.
+ */
+export function getRows(
+  values: Record<string, unknown>,
+  prefix = "",
+): string[][] {
+  const rows: string[][] = [];
+  for (const [k, v] of Object.entries(values)) {
+    if (isMapping(v)) {
+      rows.push(...getRows(v, `${prefix}${k}.`));
+    } else {
+      rows.push([`${prefix}${k}`, getText(v, null)]);
+    }
+  }
+  return rows;
+}
+
+/**
+ * A result's keys beside their values, from a results file's text, or from
+ * the result nested at `key` in it.
+ */
+export function getResultRows(
+  text: string,
+  path: string,
+  key: string | null,
+): string[][] {
+  const data = parseResults(text, path);
+  const value = key === null ? data : resolveKey(data, key);
+  if (!isMapping(value)) {
+    const where = key === null ? path : `${key} in ${path}`;
+    throw new Error(
+      `${where} is a single value, not a result; link it as a value`,
+    );
+  }
+  const rows = getRows(value);
+  if (!rows.length) {
+    throw new Error(`${key ?? path} has no values`);
+  }
+  return rows;
 }

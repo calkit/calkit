@@ -36,6 +36,9 @@ import {
   shiftInlineValues,
   writeInlineValues,
   type InlineValue,
+  getLabel,
+  TABLE_KINDS,
+  TEXT_KINDS,
 } from "../core/tags";
 
 // Alt text, which links can come in, came in 1.10, as did resizing tables
@@ -412,9 +415,10 @@ export class PowerPointHost implements PresentationHost {
             const found = { slideNumber, name: shape.name };
             try {
               const component = getComponent(value.tag, local);
-              if (component.kind !== "value") {
+              if (!TEXT_KINDS.includes(component.kind)) {
                 throw new Error(
-                  `shows ${component.path} in its text, not a value`,
+                  `shows ${getLabel(component)} in its text, not a value ` +
+                    "or a parameter",
                 );
               }
               linked.push({
@@ -439,25 +443,27 @@ export class PowerPointHost implements PresentationHost {
           bad.push({ ...found, error: (e as Error).message });
           continue;
         }
-        const fits = {
-          figure: shape.type === "Image",
-          value: [
+        let fits: boolean;
+        let kind: string;
+        if (TABLE_KINDS.includes(component.kind)) {
+          fits = shape.type === "Table";
+          kind = "a table";
+        } else if (TEXT_KINDS.includes(component.kind)) {
+          fits = [
             "TextBox",
             "GeometricShape",
             "Placeholder",
             "Callout",
-          ].includes(shape.type),
-          table: shape.type === "Table",
-        }[component.kind];
+          ].includes(shape.type);
+          kind = "a text box or shape with text";
+        } else {
+          fits = shape.type === "Image";
+          kind = "a picture";
+        }
         if (!fits) {
-          const kind = {
-            figure: "a picture",
-            value: "a text box or shape with text",
-            table: "a table",
-          }[component.kind];
           bad.push({
             ...found,
-            error: `shows ${component.path}, so it should be ${kind}`,
+            error: `shows ${getLabel(component)}, so it should be ${kind}`,
           });
           continue;
         }

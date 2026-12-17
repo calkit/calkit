@@ -1,14 +1,17 @@
 /**
  * Calkit links: what links a shape in a presentation to a project's figure,
- * value, or table, the same in every app, as `calkit/presentations.py`
- * reads and writes them, in a shape's hidden tag.
+ * table, value, result, or parameters, the same in every app, as
+ * `calkit/presentations.py` reads and writes them, in a shape's hidden tag.
  *
- * A link is a URI naming the project's hub, owner, and name, a path from
- * the project, and settings, starting with the kind of component, e.g.,
+ * A link is a URI naming the project's hub, owner, and name, the component
+ * by its path from the project or by its name, never both, and settings,
+ * starting with its kind, e.g.,
  * `calkit://calkit.io/alice/wake/figures/rates.png?kind=figure` on a
  * picture, `calkit://calkit.io/alice/wake/results/wake.json?kind=value&key=n`
- * on a text box, or a declared result by name, e.g.,
- * `calkit://calkit.io/alice/wake?kind=value&name=wake&key=n`.
+ * on a text box, or a named result, e.g.,
+ * `calkit://calkit.io/alice/wake?kind=result&name=wake` on a table.
+ * Parameters are calkit.yaml's, so they're named, e.g.,
+ * `calkit:?kind=parameter&name=n&stage=fit` for one of a notebook stage's.
  * A project without an owner and name writes it relative to the project
  * holding the deck, e.g., `calkit:figures/rates.png?kind=figure`.
  * Settings are encoded as Python's `urlencode` does, so both write the same
@@ -17,12 +20,30 @@
 
 export const TAG_PREFIX = "calkit:";
 export const TABLE_EXTENSIONS = [".csv", ".tsv"];
-const KINDS = ["figure", "value", "table"] as const;
+const KINDS = [
+  "figure",
+  "table",
+  "value",
+  "result",
+  "parameter",
+  "parameters",
+] as const;
 
 export type ComponentKind = (typeof KINDS)[number];
 
+/** What shapes show components as: text for one value, a table for rows. */
+export const TEXT_KINDS: readonly ComponentKind[] = ["value", "parameter"];
+export const TABLE_KINDS: readonly ComponentKind[] = [
+  "table",
+  "result",
+  "parameters",
+];
+
+/** Names by kind, each standing for a path and, for a value, its key. */
+export type Names = Record<string, Record<string, [string, string | null]>>;
+
 /** The settings a link names its component with, in the order written. */
-export const SETTINGS = ["kind", "name", "key", "format"];
+export const SETTINGS = ["kind", "name", "stage", "key", "format"];
 
 /** A project as links name it: its hub's host, owner, and name. */
 export interface LinkProject {
@@ -55,9 +76,11 @@ export function isSameProject(a: LinkProject, b: LinkProject): boolean {
 }
 
 /**
- * A figure, value, or table a link names, with a declared result's `name`
- * instead of a path, settings this version doesn't know in `options`, and
- * the project it names, or none for the one holding the presentation.
+ * A figure, table, value, result, or parameters a link names, with a
+ * `name` instead of a path until it's looked up, settings this version
+ * doesn't know in `options`, the project it names, or none for the one
+ * holding the presentation, and the notebook `stage` parameters are scoped
+ * to.
  */
 export interface Component {
   kind: ComponentKind;
@@ -67,6 +90,12 @@ export interface Component {
   name?: string | null;
   options?: [string, string][];
   project?: LinkProject | null;
+  stage?: string | null;
+}
+
+/** What a component is called in messages: its path, or else its name. */
+export function getLabel(component: Component): string {
+  return component.path || component.name || "parameters";
 }
 
 /** A path with `.` and `..` resolved, as Python's `posixpath.normpath`. */
@@ -120,7 +149,12 @@ function getQuery(component: Component): string {
   const settings: [string, string | null | undefined][] = [
     ["kind", component.kind],
     ["name", component.name],
-    ["key", component.key],
+    ["stage", component.stage],
+    // A named value's key is its name's, not the link's
+    [
+      "key",
+      component.name && component.kind === "value" ? null : component.key,
+    ],
     ["format", component.format],
   ];
   const parts = settings
@@ -131,9 +165,10 @@ function getQuery(component: Component): string {
 }
 
 export function getTag(component: Component): string {
-  const path = component.name
-    ? ""
-    : encode(component.path, "/").replace(/\+/g, "%20");
+  const path =
+    component.name || component.kind === "parameters"
+      ? ""
+      : encode(component.path, "/").replace(/\+/g, "%20");
   const base = component.project
     ? getProjectUri(component.project) + (path ? "/" : "")
     : TAG_PREFIX;
@@ -214,18 +249,36 @@ export function getComponent(
   }
   if (!(KINDS as readonly string[]).includes(kind)) {
     throw new Error(
-      `'${tag}' has kind '${kind}', but a presentation shows a figure, value, or table`,
+      `'${tag}' has kind '${kind}', but a presentation shows a figure, ` +
+        "table, value, result, parameter, or parameters",
     );
   }
+  const kind_ = kind as ComponentKind;
   const name = known.name || null;
+  const stage = known.stage || null;
   const key = known.key || null;
   const format = known.format || null;
-  if (kind === "value" && key === null) {
-    throw new Error(`'${tag}' names a value without a key`);
-  }
-  if (kind !== "value" && (key !== null || format !== null || name !== null)) {
+  // Each kind takes only the settings that say which one and how it shows
+  const allowed = {
+    figure: ["name"],
+    table: ["name"],
+    value: ["name", "key", "format"],
+    result: ["name", "key"],
+    parameter: ["name", "stage", "format"],
+    parameters: ["stage"],
+  }[kind_];
+  const given: [string, string | null][] = [
+    ["name", name],
+    ["stage", stage],
+    ["key", key],
+    ["format", format],
+  ];
+  const extra = given
+    .filter(([s, v]) => v !== null && !allowed.includes(s))
+    .map(([s]) => s);
+  if (extra.length) {
     throw new Error(
-      `'${tag}' is a ${kind}, which takes no key, format, or name`,
+      `'${tag}' is a ${kind}, which takes no ${extra.join(" or ")}`,
     );
   }
   if (project !== null && !local.some((p) => isSameProject(p, project!))) {
@@ -241,11 +294,40 @@ export function getComponent(
   } catch {
     throw new Error(`'${tag}' has a badly encoded path`);
   }
+  if (kind_ === "parameter" || kind_ === "parameters") {
+    if (path) {
+      throw new Error(
+        `'${tag}' names a path, but parameters are named in calkit.yaml`,
+      );
+    }
+    if (kind_ === "parameter" && name === null) {
+      throw new Error(`'${tag}' doesn't name a parameter`);
+    }
+    return {
+      kind: kind_,
+      path: "",
+      key: null,
+      format,
+      name,
+      options,
+      project,
+      stage,
+    };
+  }
   if (name !== null) {
     if (path) {
-      throw new Error(`'${tag}' names both a path and a result`);
+      throw new Error(`'${tag}' names both a path and a ${kind}`);
     }
-    return { kind: "value", path: "", key, format, name, options, project };
+    if (kind_ === "value" && key !== null) {
+      throw new Error(
+        `'${tag}' names a value, which takes no key; link a value in a ` +
+          "result by its file's path and key",
+      );
+    }
+    return { kind: kind_, path: "", key, format, name, options, project };
+  }
+  if (kind_ === "value" && key === null) {
+    throw new Error(`'${tag}' names a value by path without a key`);
   }
   const norm = normPath(path.replace(/\\/g, "/"));
   if (
@@ -258,13 +340,41 @@ export function getComponent(
     throw new Error(`'${tag}' doesn't name a file in the project`);
   }
   return {
-    kind: kind as ComponentKind,
+    kind: kind_,
     path: norm,
     key,
     format,
     name: null,
     options,
     project,
+  };
+}
+
+/**
+ * A component with its name looked up in `names`, which maps kinds to
+ * names to paths and keys, throwing for one that isn't declared.
+ * Parameters are looked up in calkit.yaml when they're shown.
+ */
+export function resolveComponent(
+  component: Component,
+  names: Names,
+): Component {
+  if (
+    !component.name ||
+    component.kind === "parameter" ||
+    component.kind === "parameters"
+  ) {
+    return component;
+  }
+  const found = names[component.kind]?.[component.name];
+  if (!found) {
+    throw new Error(`no ${component.kind} is named '${component.name}'`);
+  }
+  const [path, key] = found;
+  return {
+    ...component,
+    path: normPath(path.replace(/\\/g, "/")),
+    key: key ?? component.key,
   };
 }
 

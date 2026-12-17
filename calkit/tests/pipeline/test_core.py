@@ -6108,6 +6108,86 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
         "each-case-after@b": {"each-case@b"},
     }
     assert errors == {}
+    # One all of whose items wait on the same stages is gated as a whole.
+    # Paths are relative to each stage's working directory. One offered its
+    # own requirements waits on what its items need too.
+    os.makedirs("study/here")
+    for case in ["a", "b"]:
+        with open(f"study/here/{case}", "w") as f:
+            f.write(case)
+    blocked_by, unmet = {}, {}
+    gated, errors = calkit.pipeline.get_gated_stages(
+        {
+            "environments": ck_info["environments"],
+            "pipeline": {
+                "stages": {
+                    "sims": make_stage(
+                        "lab",
+                        wdir="study",
+                        outputs=["here/{case}", "gone/{case}"],
+                        **cases,
+                    ),
+                    "made": make_stage(
+                        "here", wdir="study", inputs=["here/{case}"], **cases
+                    ),
+                    "unmade": make_stage(
+                        "here",
+                        inputs=["study/gone/{case}"],
+                        outputs=["next/{case}"],
+                        **cases,
+                    ),
+                    "after": make_stage(
+                        "here", inputs=["next/{case}"], **cases
+                    ),
+                    "elsewhere": make_stage(
+                        "here", inputs=["gone/{case}"], **cases
+                    ),
+                    "offered": make_stage(
+                        "lab", inputs=["study/gone/{case}"], **cases
+                    ),
+                }
+            },
+        },
+        interactive=False,
+        blocked_by=blocked_by,
+        requirements_by_stage=unmet,
+    )
+    assert set(gated) == {"sims", "unmade", "after", "offered"}
+    assert set(unmet) == {"sims", "offered"}
+    assert blocked_by == {
+        "unmade": {"sims"},
+        "after": {"unmade"},
+        "offered": {"sims"},
+    }
+    # Each stage's items are only worked out once, since there can be many
+    n_calls = 0
+    get_iteration_items = calkit.pipeline.core.get_iteration_items
+
+    def count_calls(*args, **kwargs):
+        nonlocal n_calls
+        n_calls += 1
+        return get_iteration_items(*args, **kwargs)
+
+    monkeypatch.setattr(
+        calkit.pipeline.core, "get_iteration_items", count_calls
+    )
+    many = {"iterate_over": [{"arg_name": "i", "values": list(range(50))}]}
+    gated, _ = calkit.pipeline.get_gated_stages(
+        {
+            "environments": ck_info["environments"],
+            "pipeline": {
+                "stages": {
+                    "sims": make_stage("lab", outputs=["gone/{i}"], **many),
+                    "each": make_stage(
+                        "here", inputs=["gone/{i}", "study/here/a"], **many
+                    ),
+                }
+            },
+        },
+        interactive=False,
+    )
+    assert set(gated) == {"sims", "each"}
+    assert n_calls <= 2
     # Meeting the requirement lets the stages run
     monkeypatch.setenv("CK_TEST_TOKEN", "x")
     monkeypatch.setenv("CALKIT_MOCK_SCHEDULER", "1")

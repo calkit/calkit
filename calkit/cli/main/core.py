@@ -4194,7 +4194,7 @@ def _concurrent_scheduler_prepass(
     targets: list[str],
     keep_going: bool,
     quiet: bool,
-    skip_stages: list[str] | None = None,
+    skip_stages: dict[str, str] | None = None,
 ) -> None:
     """Submit iterated scheduler-stage jobs concurrently before ``dvc repro``.
 
@@ -4206,13 +4206,13 @@ def _concurrent_scheduler_prepass(
     ``dvc repro`` then sees the items as up-to-date and records them,
     preserving granular per-item caching so a failed sweep resumes only the
     failed items. Not used under --force (the caller runs those serially).
+    ``skip_stages`` are stages or items to leave alone, with the reasons.
     """
-    import sys
-
     import calkit.pipeline
 
+    skip_stages = skip_stages or {}
     eligible = calkit.pipeline.get_concurrent_scheduler_stages(ck_info)
-    eligible = [name for name in eligible if name not in (skip_stages or [])]
+    eligible = [name for name in eligible if name not in skip_stages]
     if targets:
         eligible = [name for name in eligible if name in targets]
     if not eligible:
@@ -4221,6 +4221,7 @@ def _concurrent_scheduler_prepass(
         item_targets, upstream_targets = (
             calkit.pipeline.get_matrix_item_targets(stage_name)
         )
+        item_targets = [t for t in item_targets if t not in skip_stages]
         if not item_targets:
             continue
         # Each item holds a local polling process for the job's lifetime, so
@@ -4239,12 +4240,17 @@ def _concurrent_scheduler_prepass(
                 f"🧵 Submitting {len(item_targets)} '{stage_name}' jobs"
             )
         # Build shared upstreams first; if two items raced to build the same
-        # stale dependency, one would fail with an rwlock "busy" error. Go
-        # through `calkit dvc` so the ck:// remote scheme is registered.
+        # stale dependency, one would fail with an rwlock "busy" error. Those
+        # skipped are only known to this process, so it's done here.
         if upstream_targets:
-            up_cmd = [sys.executable, "-m", "calkit", "dvc", "repro"]
-            up_cmd += upstream_targets
-            if subprocess.run(up_cmd).returncode != 0:
+            with (
+                calkit.dvc.dvc_lock_timeout(
+                    calkit.dvc.DEFAULT_RUN_LOCK_TIMEOUT
+                ),
+                calkit.dvc.skip_stages(skip_stages),
+            ):
+                returncode = _run_dvc_repro(["repro"] + upstream_targets)
+            if returncode:
                 raise_error(
                     f"Failed to build dependencies for stage '{stage_name}'"
                 )
@@ -5587,7 +5593,7 @@ def run(
             targets=targets,
             keep_going=keep_going,
             quiet=quiet,
-            skip_stages=list(gated_stages),
+            skip_stages=gated_stages,
         )
     start_time_no_tz = calkit.utcnow(remove_tz=True)
     start_time = calkit.utcnow(remove_tz=False)

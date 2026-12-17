@@ -1,6 +1,7 @@
 """Pipeline-related functionality."""
 
 import contextlib
+import functools
 import itertools
 import os
 import posixpath
@@ -1742,64 +1743,114 @@ def get_gated_stages(
             f"from, run 'calkit update env -n {lock_name} --lock'"
         ), False
 
-    def paths(items: list) -> list[str]:
-        """The literal paths among a stage's inputs or outputs."""
+    @functools.cache
+    def iteration_items(stage_name: str) -> dict[str, dict]:
+        return get_iteration_items(
+            stages[stage_name], params=ck_info.get("parameters")
+        )
+
+    def paths(items: list, wdir: str | None) -> list[str]:
+        """The literal paths among a stage's inputs or outputs, relative to
+        the project."""
         out = []
         for item in items:
             path = item.get("path") if isinstance(item, dict) else item
-            if isinstance(path, str) and "{" not in path:
-                out.append(Path(path).as_posix().rstrip("/"))
+            if not isinstance(path, str):
+                continue
+            path = posixpath.join(wdir or "", Path(path).as_posix())
+            if "{" not in path:
+                out.append(posixpath.normpath(path))
         return out
 
     def get_skipped_outputs(skipped: str) -> list[str]:
         """The literal paths a skipped stage, or item of one, would make."""
         stage_name, _, item_name = skipped.partition("@")
-        outputs = stages[stage_name].get("outputs") or []
+        stage = stages[stage_name]
+        outputs = stage.get("outputs") or []
+        if not stage.get("iterate_over"):
+            return paths(outputs, stage.get("wdir"))
+        items = iteration_items(stage_name)
         if item_name:
-            values = get_iteration_items(
-                stages[stage_name], params=ck_info.get("parameters")
-            ).get(item_name)
-            if values is not None:
-                outputs = fill_item_values(outputs, values)
-        elif stages[stage_name].get("iterate_over"):
-            # Skipped as a whole, so every item's outputs are missing
-            items = get_iteration_items(
-                stages[stage_name], params=ck_info.get("parameters")
+            items = {k: v for k, v in items.items() if k == item_name}
+        # Skipped as a whole, so every item's outputs are missing
+        return [
+            path
+            for values in items.values()
+            for path in paths(
+                fill_item_values(outputs, values), stage.get("wdir")
             )
-            return [
-                path
-                for values in items.values()
-                for path in paths(fill_item_values(outputs, values))
-            ]
-        return paths(outputs)
+        ]
 
-    def get_missing_outputs(stage: dict) -> list[tuple[str, str]]:
-        """Skipped stages, and their outputs this stage needs but lacks."""
-        found = []
-        skipped = list(gated) + list(errors)
-        for input_path in paths(stage.get("inputs") or []):
-            for upstream in skipped:
-                for output in get_skipped_outputs(upstream):
-                    related = (
-                        input_path == output
-                        or input_path.startswith(output + "/")
-                        or output.startswith(input_path + "/")
-                    )
-                    if related and not os.path.exists(output):
-                        found.append((upstream, output))
-        for item in stage.get("inputs") or []:
-            source = (
-                item.get("from_stage_outputs", "")
-                if isinstance(item, dict)
-                else ""
+    # What skipped stages haven't made, by its path, by each folder it's in,
+    # and by the stage that makes it, each with the skipped stages and one of
+    # their outputs
+    missing_outputs: dict[str, dict[str, str]] = {}
+    missing_within: dict[str, dict[str, str]] = {}
+    missing_from: dict[str, dict[str, str]] = {}
+
+    def add_missing_outputs(skipped: str) -> None:
+        for output in get_skipped_outputs(skipped):
+            if os.path.exists(output):
+                continue
+            missing_outputs.setdefault(output, {})[skipped] = output
+            for folder in Path(output).parents:
+                missing_within.setdefault(folder.as_posix(), {}).setdefault(
+                    skipped, output
+                )
+            missing_from.setdefault(skipped.split("@")[0], {}).setdefault(
+                skipped, output
             )
-            for upstream in skipped:
-                if upstream.split("@")[0] != source:
-                    continue
-                for output in get_skipped_outputs(upstream):
-                    if not os.path.exists(output):
-                        found.append((upstream, output))
+
+    def get_missing_outputs(inputs: list, wdir: str | None) -> dict[str, str]:
+        """Skipped stages that haven't made these inputs, and an output of
+        each that's needed."""
+        found: dict[str, str] = {}
+        for path in paths(inputs, wdir):
+            for needed in (
+                missing_within.get(path),
+                missing_outputs.get(path),
+                *(
+                    missing_outputs.get(folder.as_posix())
+                    for folder in Path(path).parents
+                ),
+            ):
+                found = (needed or {}) | found
+        for item in inputs:
+            if isinstance(item, dict) and item.get("from_stage_outputs"):
+                source = str(item["from_stage_outputs"])
+                found = missing_from.get(source, {}) | found
         return found
+
+    def get_missing_inputs(name: str) -> dict[str, dict[str, str]]:
+        """What a stage lacks that skipped stages make, keyed by its name if
+        all of its items lack it, or else by that of each item that does."""
+        stage_name, _, item_name = name.partition("@")
+        stage = stages[stage_name]
+        inputs, wdir = stage.get("inputs") or [], stage.get("wdir")
+        found = get_missing_outputs(inputs, wdir)
+        if found or not stage.get("iterate_over"):
+            return {name: found} if found else {}
+        # An iterated stage's items can each need a different one
+        items = iteration_items(stage_name)
+        if item_name:
+            items = {k: v for k, v in items.items() if k == item_name}
+        by_item = {
+            f"{stage_name}@{item}": found
+            for item, values in items.items()
+            if (
+                found := get_missing_outputs(
+                    fill_item_values(inputs, values), wdir
+                )
+            )
+        }
+        upstream_names = [set(found) for found in by_item.values()]
+        if (
+            name == stage_name
+            and len(by_item) == len(items)
+            and all(names == upstream_names[0] for names in upstream_names)
+        ):
+            return {name: next(iter(by_item.values()))}
+        return by_item
 
     # An iterated stage whose environment or requirements depend on its
     # values is gated an item at a time
@@ -1976,8 +2027,10 @@ def get_gated_stages(
             (errors if is_error else gated)[name] = reason
     # A stage that needs an output a skipped stage hasn't made can't run
     # either, and nor can the stages after it
-    waiting: dict[str, dict] = {}
+    waiting: dict[str, dict[str, str]] = {}
     added = bool(gated or errors)
+    for name in [*gated, *errors]:
+        add_missing_outputs(name)
     while added:
         added = False
         for stage_name, stage in stages.items():
@@ -1988,30 +2041,17 @@ def get_gated_stages(
                 or stage.get("frozen")
             ):
                 continue
-            waiters = {stage_name: stage}
-            # An iterated stage's items can each need a different one
-            if stage.get("iterate_over") and not get_missing_outputs(stage):
-                inputs = stage.get("inputs") or []
-                waiters = {
-                    f"{stage_name}@{item_name}": stage
-                    | {"inputs": fill_item_values(inputs, values)}
-                    for item_name, values in get_iteration_items(
-                        stage, params=ck_info.get("parameters")
-                    ).items()
-                }
-            for name, waiter in waiters.items():
+            for name, missing in get_missing_inputs(stage_name).items():
                 if name in gated or name in errors:
                     continue
-                found = get_missing_outputs(waiter)
-                if not found:
-                    continue
-                upstream, output = found[0]
-                waiting[name] = waiter
+                upstream, output = next(iter(missing.items()))
+                waiting[name] = missing
                 (errors if upstream in errors else gated)[name] = (
                     f"it needs '{output}' from stage '{upstream}', which "
                     "can't run here and hasn't made it; if it was made "
                     "elsewhere, 'calkit pull' gets it"
                 )
+                add_missing_outputs(name)
                 added = True
     # What each is waiting on, once every skipped stage is known, including
     # those offered their requirements, which need these too
@@ -2021,11 +2061,10 @@ def get_gated_stages(
         }
         for name in set(waiting) | offered:
             upstream_names = {
-                u
-                for u, _ in get_missing_outputs(
-                    waiting.get(name) or targets.get(name) or stages[name]
-                )
-                if u != name
+                upstream
+                for missing in get_missing_inputs(name).values()
+                for upstream in missing
+                if upstream != name
             }
             if upstream_names:
                 blocked_by[name] = upstream_names

@@ -181,7 +181,7 @@ so one parser reads every carrier:
 calkit://calkit.io/owner/project?kind=figure&name=fit
 calkit://calkit.io/owner/project?kind=value&name=fit-slope&format=.2f
 calkit://calkit.io/owner/project/results/fit.json?kind=value&key=r2
-calkit://calkit.io/owner/project?kind=result&name=fit-results&key=r2
+calkit://calkit.io/owner/project?kind=result&name=fit-results
 calkit:figures/fit.png?kind=figure
 ```
 
@@ -195,14 +195,16 @@ calkit:figures/fit.png?kind=figure
   <!-- TODO: needs human review -->
   a group of values with keys,
   alongside `kind=value` rather than replacing it.
-  `kind=value` is one value,
-  by its name with no key (`kind=value&name=x`)
-  or by a file's path with a key (`.../results/fit.json?kind=value&key=y`),
-  while `kind=result&name=x&key=y` is the value at `y` in result `x`,
-  and `kind=result&name=x` is the whole group.
+  `kind=result&name=x` is the whole group and takes no key,
+  so inserting a result inserts all its values.
+  One value is always `kind=value`,
+  by its own name with no key (`kind=value&name=x`)
+  or by its file's path with a key (`.../results/fit.json?kind=value&key=y`),
+  so a value in a named result with no name of its own is linked by path.
   Documents can't make that split without breaking references written
   before values had names,
-  so there a name with a key still reads as a result's.
+  so there a result's name with a key still reads as the value at that
+  key.
 - **Names and paths are normalized the same way,**
   and anything leaving the project is refused.
 - **Names resolve in the project holding the file,**

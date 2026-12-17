@@ -42,8 +42,11 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { FaPlus } from "react-icons/fa"
 import {
   FiBookOpen,
+  FiFile,
   FiFileText,
   FiFolder,
+  FiGrid,
+  FiList,
   FiMonitor,
   FiSearch,
 } from "react-icons/fi"
@@ -71,13 +74,14 @@ import {
 import { handleError } from "../../lib/errors"
 import LoadingSpinner from "../Common/LoadingSpinner"
 import NoArtifactFound from "../Common/NoArtifactFound"
+import PageMenu from "../Common/PageMenu"
 import PdfCanvas from "../Common/PdfCanvas"
 import NewGoogleSlides from "../Presentations/NewGoogleSlides"
 import DocumentEditor from "../Publications/DocumentEditor"
 import ImportOverleaf from "../Publications/ImportOverleaf"
 import LatexEditor from "../Publications/LatexEditor"
 import NewPublication from "../Publications/NewPublication"
-import DocumentViewer from "./DocumentViewer"
+import DocumentViewer, { getFirstFile } from "./DocumentViewer"
 import NewDocument from "./NewDocument"
 
 // The page's state in the URL, shared by its three routes, so links into
@@ -102,9 +106,22 @@ export const documentsSearchSchema = z.object({
   resolve_as: z.enum(["figure", "attest", "import"]).optional(),
   // From before the path alone opened the viewer
   view_open: z.boolean().optional(),
+  // Cards, or a list beside the selected document
+  layout: z.enum(["gallery", "list"]).optional(),
 })
 
 type DocumentsSearch = z.infer<typeof documentsSearchSchema>
+
+type Layout = "gallery" | "list"
+
+// Where the layout last chosen is kept, for when the URL doesn't say
+const LAYOUT_STORAGE_KEY = "calkit.documents.layout"
+
+const GROUPS: { label: string; category: DocCategory | null }[] = [
+  { label: "Publications", category: "publication" },
+  { label: "Presentations", category: "presentation" },
+  { label: "Other", category: null },
+]
 
 const FILTERS: { label: string; category?: DocCategory; to: string }[] = [
   { label: "All", to: "../documents" },
@@ -387,9 +404,23 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
   const [query, setQuery] = useState("")
   const [active, setActive] = useState(-1)
   const searchRef = useRef<HTMLInputElement>(null)
-  const shown = docs.filter(
+  const layout: Layout =
+    search.layout ??
+    (localStorage.getItem(LAYOUT_STORAGE_KEY) === "list" ? "list" : "gallery")
+  const setLayout = (value: Layout) => {
+    localStorage.setItem(LAYOUT_STORAGE_KEY, value)
+    navigate({ layout: value })
+  }
+  const filtered = docs.filter(
     (d) => (!category || d.category === category) && matchesQuery(d, query),
   )
+  // The list groups by type, so arrow keys move in that order
+  const shown =
+    layout === "list"
+      ? GROUPS.flatMap((g) =>
+          filtered.filter((d) => (d.category ?? null) === g.category),
+        )
+      : filtered
   useEffect(() => setActive(query ? 0 : -1), [query])
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -465,14 +496,18 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
   const newGoogleSlides = useDisclosure()
   // What's open: the editor, else the viewer. A document just created may
   // not be listed yet, and its path is its source.
+  // The list always shows one, the first by default
   const selected = search.path
     ? docs.find((d) => d.path === search.path)
-    : undefined
+    : layout === "list"
+      ? shown[0]
+      : undefined
   const editTarget =
     search.editor_open && search.path
       ? getEditTarget(selected ?? { sourcePath: search.path })
       : null
   const filterBg = useColorModeValue("gray.100", "gray.700")
+  const activeBg = useColorModeValue("blackAlpha.100", "whiteAlpha.200")
   const heading =
     FILTERS.find((f) => f.category === category)?.label ?? "Documents"
   return (
@@ -534,7 +569,25 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
             </Button>
           ))}
         </ButtonGroup>
-        <InputGroup size="sm" maxW="320px" ml="auto">
+        <ButtonGroup size="sm" isAttached variant="outline" ml="auto">
+          <Tooltip label="Gallery">
+            <IconButton
+              aria-label="Gallery"
+              icon={<FiGrid />}
+              isActive={layout === "gallery"}
+              onClick={() => setLayout("gallery")}
+            />
+          </Tooltip>
+          <Tooltip label="List">
+            <IconButton
+              aria-label="List"
+              icon={<FiList />}
+              isActive={layout === "list"}
+              onClick={() => setLayout("list")}
+            />
+          </Tooltip>
+        </ButtonGroup>
+        <InputGroup size="sm" maxW="320px">
           <InputLeftElement pointerEvents="none">
             <Icon as={FiSearch} color="gray.400" />
           </InputLeftElement>
@@ -569,6 +622,150 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
           title="Documents not loaded"
           hint={String(documentsQuery.error?.message ?? "")}
         />
+      ) : shown.length && layout === "list" ? (
+        <Flex align="flex-start">
+          <PageMenu>
+            {GROUPS.map((group) => {
+              const items = shown.filter(
+                (d) => (d.category ?? null) === group.category,
+              )
+              if (!items.length) return null
+              return (
+                <Box key={group.label} mb={3}>
+                  {!category && (
+                    <Text
+                      fontSize="xs"
+                      fontWeight="semibold"
+                      color="gray.500"
+                      textTransform="uppercase"
+                      mb={1}
+                    >
+                      {group.label}
+                    </Text>
+                  )}
+                  {items.map((doc) => {
+                    const i = shown.indexOf(doc)
+                    const isSelected = doc === selected
+                    const icon = doc.files
+                      ? FiFolder
+                      : doc.category === "presentation"
+                        ? FiMonitor
+                        : doc.category === "publication"
+                          ? FiBookOpen
+                          : FiFileText
+                    return (
+                      <Box key={`${doc.category ?? "document"}:${doc.path}`}>
+                        <Flex
+                          align="center"
+                          gap={1}
+                          px={1}
+                          py={0.5}
+                          borderRadius="md"
+                          cursor="pointer"
+                          fontWeight={isSelected ? "semibold" : "normal"}
+                          bg={i === active ? activeBg : undefined}
+                          _hover={{ color: "blue.500" }}
+                          onClick={() => open(doc)}
+                          title={doc.sourcePath ?? doc.path}
+                        >
+                          <Icon as={icon} flexShrink={0} />
+                          <Text fontSize="sm" noOfLines={1} flex={1}>
+                            {doc.title}
+                          </Text>
+                          {doc.stale && (
+                            <Tooltip label="Out of date">
+                              <Box
+                                w={2}
+                                h={2}
+                                borderRadius="full"
+                                bg="orange.400"
+                                flexShrink={0}
+                              />
+                            </Tooltip>
+                          )}
+                          {doc.publication?.overleaf?.project_id && (
+                            <Icon
+                              as={SiOverleaf}
+                              color="green.500"
+                              boxSize={3}
+                              flexShrink={0}
+                              aria-label="Linked to Overleaf"
+                            />
+                          )}
+                        </Flex>
+                        {/* A folder's documents, as a branch under it */}
+                        {doc.files && isSelected && (
+                          <Box
+                            ml={2}
+                            pl={2}
+                            borderLeftWidth="1px"
+                            borderColor="gray.400"
+                          >
+                            {doc.files.map((f) => (
+                              <Flex
+                                key={f}
+                                align="center"
+                                gap={1}
+                                px={1}
+                                py={0.5}
+                                borderRadius="md"
+                                cursor="pointer"
+                                fontWeight={
+                                  f ===
+                                  (search.file ?? getFirstFile(doc.files!))
+                                    ? "semibold"
+                                    : "normal"
+                                }
+                                _hover={{ color: "blue.500" }}
+                                onClick={() =>
+                                  navigate({ path: doc.path, file: f })
+                                }
+                                title={f}
+                              >
+                                <Icon as={FiFile} flexShrink={0} />
+                                <Text fontSize="sm" noOfLines={1}>
+                                  {f.slice(
+                                    doc.path.replace(/\/+$/, "").length + 1,
+                                  )}
+                                </Text>
+                              </Flex>
+                            ))}
+                          </Box>
+                        )}
+                      </Box>
+                    )
+                  })}
+                </Box>
+              )
+            })}
+          </PageMenu>
+          {selected && !editTarget && (
+            <DocumentViewer
+              key={selected.path}
+              inline
+              doc={selected}
+              ownerName={accountName}
+              projectName={projectName}
+              gitRef={ref}
+              canWrite={canWrite}
+              userHasWriteAccess={userHasWriteAccess}
+              onClose={closeViewer}
+              onEdit={
+                canWrite && getEditTarget(selected)
+                  ? () => edit(selected)
+                  : undefined
+              }
+              onLabel={(labelCategory, kind) =>
+                labelMutation.mutate({
+                  path: selected.path,
+                  category: labelCategory,
+                  kind,
+                })
+              }
+              isLabeling={labelMutation.isPending}
+            />
+          )}
+        </Flex>
       ) : shown.length ? (
         <SimpleGrid columns={{ base: 1, sm: 2, lg: 3, xl: 4 }} spacing={4}>
           {shown.map((doc, i) => (
@@ -654,7 +851,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
           />
         </>
       )}
-      {selected && !editTarget && (
+      {selected && !editTarget && layout === "gallery" && (
         <DocumentViewer
           doc={selected}
           ownerName={accountName}

@@ -10,13 +10,13 @@
 import {
   Avatar,
   Box,
-  Portal,
   Button,
   Checkbox,
   Flex,
   Icon,
   IconButton,
   Link,
+  Portal,
   Spinner,
   Text,
   Textarea,
@@ -44,20 +44,20 @@ import { FaCheck, FaGithub, FaUndo } from "react-icons/fa"
 import type { AxiosError } from "axios"
 import {
   type CommentHighlight,
-  type LatexComments,
   type LatexCommentThread,
+  type LatexComments,
   type ProjectComment,
   ProjectsService,
 } from "../../client"
 import useAuth from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import { handleError } from "../../lib/errors"
+import { safeHref } from "../../lib/strings"
 import type { PanelComment } from "../Common/CommentsPanel"
 import PdfDocumentViewer, {
   type HighlightTransform,
   type OnSelectionFinished,
 } from "../Common/PdfDocumentViewer"
-import { safeHref } from "../../lib/strings"
 
 // ---------------------------------------------------------------------------
 // Highlight shape that extends IHighlight with our DB id / comment body
@@ -463,6 +463,8 @@ interface PdfAnnotatorProps {
   // When true, render page-by-page navigation (prev/next arrows + arrow keys)
   // like a slide carousel. Used for presentation PDFs; off for publications.
   pagedNav?: boolean
+  // Initial zoom, e.g., "page-width"
+  defaultScale?: string
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   externalScrollRef?: MutableRefObject<(h: any) => void>
   // Optional element rendered in the viewer toolbar, e.g. an "Edit LaTeX"
@@ -481,6 +483,7 @@ export default function PdfAnnotator({
   gitRef,
   showResolved = false,
   pagedNav = false,
+  defaultScale,
   externalScrollRef,
   toolbarAction,
   latex = false,
@@ -735,6 +738,7 @@ export default function PdfAnnotator({
       enableAreaSelection={(e) => e.altKey}
       externalScrollRef={externalScrollRef}
       pagedNav={pagedNav}
+      defaultScale={defaultScale}
       source={artifactType}
       toolbarAction={toolbarAction}
     />

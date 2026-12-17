@@ -1,6 +1,9 @@
 import { Flex, Spinner, Text } from "@chakra-ui/react"
 import { useQuery } from "@tanstack/react-query"
+import { useParams, useSearch } from "@tanstack/react-router"
 
+import { ProjectsService } from "../../client"
+import { hasRelativeAssets, inlineRelativeAssets } from "../../lib/htmlAssets"
 import { decodeBase64Utf8 } from "../../lib/strings"
 
 interface SandboxedHtmlProps {
@@ -12,6 +15,36 @@ interface SandboxedHtmlProps {
   /** Where to read the page from when it isn't inline, e.g., a large file. */
   url?: string | null
   height?: string
+  /** Where the page is in the project, so what it loads by relative path,
+   * e.g., a Quarto page's styles and figures, can be embedded in it. */
+  path?: string
+}
+
+// A project file as base64, from wherever the hub keeps it
+async function readProjectFile(
+  ownerName: string,
+  projectName: string,
+  path: string,
+  ref?: string,
+): Promise<string | null> {
+  const item = await ProjectsService.getProjectContents({
+    owner_name: ownerName,
+    project_name: projectName,
+    path,
+    ref,
+  }).then((response) => response.data)
+  if (item.content) return item.content
+  if (!item.url || item.type === "dir") return null
+  const response = await fetch(item.url, {
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+  })
+  if (!response.ok) return null
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  let binary = ""
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(binary)
 }
 
 /** Project HTML, embedded as untrusted content.
@@ -37,7 +70,13 @@ function SandboxedHtml({
   content,
   url,
   height = "100%",
+  path,
 }: SandboxedHtmlProps) {
+  const { accountName, projectName } = useParams({ strict: false }) as {
+    accountName?: string
+    projectName?: string
+  }
+  const { ref } = useSearch({ strict: false }) as { ref?: string }
   const inline = html ?? (content ? decodeBase64Utf8(content) : null)
   const fetched = useQuery({
     queryKey: ["sandboxed-html", url],
@@ -54,7 +93,31 @@ function SandboxedHtml({
     enabled: inline == null && Boolean(url),
     retry: false,
   })
-  const doc = inline ?? fetched.data
+  const raw = inline ?? fetched.data
+  // The frame can't load the page's own files, so they're put in it
+  const needsAssets = Boolean(
+    raw && path && accountName && projectName && hasRelativeAssets(raw, path),
+  )
+  const withAssets = useQuery({
+    queryKey: [
+      "sandboxed-html-assets",
+      accountName,
+      projectName,
+      ref,
+      path,
+      raw,
+    ],
+    queryFn: () =>
+      inlineRelativeAssets(raw!, path!, (assetPath) =>
+        readProjectFile(accountName!, projectName!, assetPath, ref),
+      ),
+    enabled: needsAssets,
+    retry: false,
+    staleTime: Number.POSITIVE_INFINITY,
+  })
+  const doc = needsAssets
+    ? withAssets.data ?? (withAssets.isError ? raw : undefined)
+    : raw
   if (doc == null) {
     return (
       <Flex height={height} align="center" justify="center" color="gray.500">

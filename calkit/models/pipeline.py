@@ -76,20 +76,34 @@ def is_flag_and_value(arg: str) -> bool:
     )
 
 
+def is_shell_syntax(arg: str) -> bool:
+    """Whether a stage arg with no whitespace is shell syntax a stage may
+    pass on purpose, so it is left unquoted: only operators, e.g., '|' or
+    '2>&1', a redirection with its target, e.g., '>out.txt' or
+    '2>/dev/null', or a command substitution, e.g., '$(nproc)'.
+    """
+    return (
+        (bool(re.fullmatch(r"[0-9|&;<>]+", arg)) and not arg.isdigit())
+        or bool(re.fullmatch(r"[0-9]*(>>?|<|&>|>&).*", arg))
+        or "$(" in arg
+        or "`" in arg
+    )
+
+
 def quote_arg(arg: str) -> str:
     """A stage arg as one word of the shell command that runs it.
 
     Double quotes, since cmd.exe on Windows doesn't treat single quotes as
-    quoting. An arg with no whitespace, with quotes of its own, or that is
-    a flag and its value is left as it is, so commands compiled before
-    stay the same.
+    quoting. Some args are left as they are, so commands compiled before
+    stay the same: an arg with no whitespace that has no shell operator
+    character or is shell syntax passed on purpose, an arg with quotes of
+    its own, and a flag and its value.
     """
-    if (
-        not any(c.isspace() for c in arg)
-        or '"' in arg
-        or "'" in arg
-        or is_flag_and_value(arg)
+    if not any(c.isspace() for c in arg) and (
+        not any(c in "|&;<>()" for c in arg) or is_shell_syntax(arg)
     ):
+        return arg
+    if '"' in arg or "'" in arg or is_flag_and_value(arg):
         return arg
     # Doubled, so a trailing backslash doesn't escape the closing quote
     body = arg.rstrip("\\")

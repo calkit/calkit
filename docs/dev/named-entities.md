@@ -194,8 +194,11 @@ calkit:figures/fit.png?kind=figure
 - **A result is its own kind,**
   <!-- TODO: needs human review -->
   a group of values with keys,
-  so `kind=value&name=x` is always a named value and takes no key,
-  `kind=result&name=x&key=y` is the value at `y` in result `x`,
+  alongside `kind=value` rather than replacing it.
+  `kind=value` is one value,
+  by its name with no key (`kind=value&name=x`)
+  or by a file's path with a key (`.../results/fit.json?kind=value&key=y`),
+  while `kind=result&name=x&key=y` is the value at `y` in result `x`,
   and `kind=result&name=x` is the whole group.
   Documents can't make that split without breaking references written
   before values had names,

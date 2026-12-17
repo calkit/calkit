@@ -21,6 +21,13 @@ def test_use_template(tmp_dir):
     assert '  title: "A \\"big\\" one",\n' in txt
     assert txt.count("title:") == 1
     assert sorted(os.listdir("ieee")) == ["paper.typ"]
+    # Starters for slides and posters, titled the same way
+    calkit.templates.use_template("latex/beamer", "talk", title="Café talk")
+    with open("talk/slides.tex", encoding="utf-8") as f:
+        assert r"\title{Café talk}" in f.read()
+    calkit.templates.use_template("typst/poster", "poster", title="Café")
+    with open("poster/poster.typ", encoding="utf-8") as f:
+        assert '  title: "Café",\n' in f.read()
 
 
 def test_get_templates():
@@ -36,7 +43,19 @@ def test_get_templates():
     assert "latex/article" in [t.ref for t in latex]
     assert "latex/pnas" in [t.ref for t in latex]
     typst = calkit.templates.get_templates(kind="typst")
-    assert [t.ref for t in typst] == ["typst/ieee", "typst/arxiv"]
+    assert [t.ref for t in typst] == [
+        "typst/ieee",
+        "typst/arxiv",
+        "typst/slides",
+        "typst/poster",
+    ]
+    # What kinds of document each starts, publications unless it says
+    kinds = {t.ref: t.get_document_kinds() for t in latex + typst}
+    assert kinds["latex/beamer"] == ["slides"]
+    assert kinds["latex/beamerposter"] == ["poster"]
+    assert kinds["typst/slides"] == ["slides"]
+    assert "journal-article" in kinds["latex/article"]
+    assert "slides" not in kinds["typst/ieee"]
     # No kind is every kind, and nothing is listed twice
     every = calkit.templates.get_templates()
     refs = [t.ref for t in every]

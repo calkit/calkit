@@ -4119,7 +4119,7 @@ def to_docx(
     threads, anchors, highlights, resolved = [], [], [], []
     for path in sorted({ln.path for ln in lines}):
         file_lines = Path(path).read_text(encoding="utf-8").split("\n")
-        for tc in calkit.latex.parse_comments(file_lines):
+        for tc in calkit.latex.parse_comments(file_lines, path):
             after = tc.lineno + tc.nlines
             blk = next(
                 (b for b in blks if b.path == path and b.lineno >= after), None
@@ -4763,7 +4763,7 @@ def merge_docx(
             existing = next(
                 (
                     e
-                    for e in calkit.latex.parse_comments(content)
+                    for e in calkit.latex.parse_comments(content, blk.path)
                     if e.author == tc.author and e.text == tc.text
                 ),
                 None,
@@ -4866,7 +4866,7 @@ comments_app = typer.Typer(no_args_is_help=True)
 latex_app.add_typer(
     comments_app,
     name="comments",
-    help="Work with review comments in LaTeX or Markdown source.",
+    help="Work with review comments in LaTeX, Typst, or Markdown source.",
     hidden=True,
 )
 
@@ -4916,7 +4916,7 @@ def edit_comment(
     if not os.path.isfile(path):
         raise_error(f"{path} does not exist")
     lines = Path(path).read_text(encoding="utf-8").split("\n")
-    tc = calkit.latex.find_comment(lines, id=id, lineno=line)
+    tc = calkit.latex.find_comment(lines, id=id, lineno=line, path=path)
     if tc is None:
         raise_error(f"No comment thread in {path} at {id or line}")
     if edit is None:

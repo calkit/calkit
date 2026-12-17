@@ -36,7 +36,16 @@ Add `--template typst/ieee` for an IEEE paper, or `--template typst/arxiv`
 for a preprint in the style of arXiv papers, each a starter for a template
 on [Typst Universe](https://typst.app/universe), and `--kind`, e.g.,
 `journal-article`, to declare it a publication.
+`--kind slides` or `--kind poster` starts from Calkit's slides or poster
+starter instead, unless `--template` names another.
 The hub's New document button on the Documents page does the same.
+
+A new document has no stage, so the pipeline doesn't compile it until
+one is added.
+Add `--stage paper` to add one when creating it, in this machine's
+environment unless `--environment` names another, or add one later with,
+e.g.,
+`calkit new typst-stage -n paper -e typst --target paper/paper.typ`.
 
 ## Which Typst is used?
 
@@ -110,7 +119,8 @@ file it imports or includes, so the document compiles after the stages
 that make them, and again whenever one changes.
 
 When the pipeline compiles, Calkit writes the library as `calkit.typ`
-beside each document that imports it.
+wherever the document, or a Typst file it includes, imports it from,
+e.g., beside the document, but never over a `calkit.typ` it didn't write.
 Keep it in Git, so the document compiles the same without Calkit, e.g.,
 with `typst compile --root . paper/paper.typ` from the project's folder,
 as long as the files it reads are on this machine.
@@ -124,8 +134,8 @@ off in the last place.
 
 Calkit recommends the [Tinymist](https://marketplace.visualstudio.com/items?itemName=myriad-dreamin.tinymist)
 extension for VS Code, which previews a Typst document as you type.
-Set its root to the project folder, as the stage does, so paths to
-figures and results resolve.
+Set its `tinymist.rootPath` setting to the project folder, as the stage
+compiles, so paths to figures and results resolve.
 
 ## Editing on the hub
 

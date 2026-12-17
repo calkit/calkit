@@ -17,7 +17,12 @@
 // clicked, and what the project doesn't have yet shows as missing rather
 // than stopping the draft
 #let _preview = sys.inputs.at("calkit-preview", default: none) != none
-#let _missing = json(bytes(sys.inputs.at("calkit-missing", default: "[]")))
+// A JSON list from the hub's editor, or from Calkit's typst stage, paths
+// separated by colons, which Windows doesn't allow in names
+#let _missing = {
+  let raw = sys.inputs.at("calkit-missing", default: "")
+  if raw.starts-with("[") { json(bytes(raw)) } else if raw == "" { () } else { raw.split(":") }
+}
 
 #let _placeholder(path) = rect(
   width: 100%,
@@ -41,7 +46,11 @@
 #let _load(path) = {
   let ext = _extension(path)
   if ext == "json" {
-    json(_path(path))
+    // As YAML, which JSON is, since Typst's JSON reader gets the last digit
+    // of some numbers wrong, unless it escapes UTF-16 surrogates, which
+    // Typst's YAML reader can't read
+    let raw = read(_path(path))
+    if raw.contains(regex("\\\\u[dD][89abAB]")) { json(bytes(raw)) } else { yaml(bytes(raw)) }
   } else if ext == "toml" {
     toml(_path(path))
   } else {
@@ -68,22 +77,26 @@
   path
 }
 
-// A dotted key, e.g., fit.coeffs.0, with numbers indexing lists from 0
-#let _lookup(data, key) = {
-  let value = data
-  for part in key.split(".") {
-    if type(value) == dictionary and part in value {
-      value = value.at(part)
-    } else if type(value) == array and part.match(regex("^-?\d+$")) != none {
-      let i = int(part)
-      if i < 0 { i += value.len() }
-      if i < 0 or i >= value.len() { return none }
-      value = value.at(i)
-    } else {
-      return none
+// A dotted key's value, in an array so a null found isn't one not found,
+// e.g., fit.coeffs.0, with numbers indexing lists from 0, and at each level
+// the longest run of parts naming a key, so keys can have dots, as
+// calkit.questions.resolve_key finds them
+#let _lookup(data, parts) = {
+  if parts.len() == 0 { return (data,) }
+  if type(data) == dictionary {
+    for end in range(parts.len(), 0, step: -1) {
+      let name = parts.slice(0, end).join(".")
+      if name in data {
+        let found = _lookup(data.at(name), parts.slice(end))
+        if found != none { return found }
+      }
     }
+  } else if type(data) == array and parts.first().match(regex("^-?\d+$")) != none {
+    let i = int(parts.first())
+    if i < 0 { i += data.len() }
+    if i >= 0 and i < data.len() { return _lookup(data.at(i), parts.slice(1)) }
   }
-  value
+  none
 }
 
 #let _is_number(v) = type(v) == int or type(v) == float
@@ -220,6 +233,8 @@
 }
 
 // A value as JSON writes it
+// A value as JSON writes it, with Python's separators, and a string in a
+// list or dictionary quoted
 #let _to_text(value) = {
   if type(value) == str { value }
   else if type(value) == bool { if value { "true" } else { "false" } }
@@ -227,7 +242,11 @@
   // Not str, which writes a minus sign
   else if type(value) == int { repr(value) }
   else if type(value) == float { _repr_float(value) }
-  else { str(json.encode(value, pretty: false)) }
+  else if type(value) == array {
+    "[" + value.map(v => if type(v) == str { str(json.encode(v)) } else { _to_text(v) }).join(", ") + "]"
+  } else if type(value) == dictionary {
+    "{" + value.pairs().map(((k, v)) => str(json.encode(k)) + ": " + if type(v) == str { str(json.encode(v)) } else { _to_text(v) }).join(", ") + "}"
+  } else { str(json.encode(value, pretty: false)) }
 }
 
 // A number to some significant figures, written in full, rounded half up
@@ -262,112 +281,202 @@
   }
 }
 
-#let _group(text, sep) = {
-  let m = text.match(regex("^(\D*)(\d+)(.*)$"))
-  if m == none { return text }
-  let (pre, whole, post) = m.captures
+// Digits in groups of size from the right, joined by sep
+#let _group(digits, sep, size) = {
+  if sep == "" { return digits }
   let groups = ()
-  while whole.len() > 3 {
-    groups.insert(0, whole.slice(whole.len() - 3))
-    whole = whole.slice(0, whole.len() - 3)
+  while digits.len() > size {
+    groups.insert(0, digits.slice(digits.len() - size))
+    digits = digits.slice(0, digits.len() - size)
   }
-  groups.insert(0, whole)
-  pre + groups.join(sep) + post
+  groups.insert(0, digits)
+  groups.join(sep)
 }
 
-// A number as printf writes it with a sign flag, a precision, and one of
-// fFeEgG
-#let _format_float(flag, prec, kind, v) = {
-  let lower-kind = lower(kind)
-  let upper(text) = if kind == lower-kind { text } else { std.upper(text) }
-  let sign = if _negative(v) { "-" } else if flag == "+" { "+" } else { "" }
-  if type(v) == float and float.is-nan(v) { return upper(sign + "nan") }
-  if type(v) == float and float.is-infinite(v) { return upper(sign + "inf") }
-  let text = if lower-kind == "f" {
-    _fixed(v, prec)
-  } else if lower-kind == "e" {
-    let (digits, exp) = _scientific(v, prec)
+#let _len(text) = text.clusters().len()
+
+// Text padded with fill to a width, aligned as Python aligns it, where =
+// pads after the sign and prefix, which head is
+#let _pad(head, body, fill, align, width) = {
+  let n = width - _len(head + body)
+  if n <= 0 { return head + body }
+  if align == "<" { head + body + fill * n }
+  else if align == "^" { fill * calc.quo(n, 2) + head + body + fill * (n - calc.quo(n, 2)) }
+  else if align == "=" { head + fill * n + body }
+  else { fill * n + head + body }
+}
+
+// A number's g-style digits, as printf writes them, with trailing zeros
+// dropped unless alt, and fixed-point notation for an exponent from -4 to
+// below most
+#let _general(v, p, most, alt) = {
+  let (digits, exp) = _scientific(v, p - 1)
+  let text = if exp >= -4 and exp < most {
+    _fixed(v, p - 1 - exp)
+  } else {
     _join_mantissa(digits) + "e" + _exponent(exp)
-  } else {
-    // g: e's exponent decides between e and f, then trailing zeros go
-    let p = if prec == 0 { 1 } else { prec }
-    let (digits, exp) = _scientific(v, p - 1)
-    let text = if exp >= -4 and exp < p {
-      _fixed(v, p - 1 - exp)
-    } else {
-      _join_mantissa(digits) + "e" + _exponent(exp)
-    }
-    let m = text.match(regex("^([^e]*)(e.*)?$"))
-    let (body, tail) = m.captures
-    if "." in body { body = body.trim("0", at: end).trim(".", at: end) }
-    body + if tail == none { "" } else { tail }
   }
-  upper(sign + text)
+  let (body, tail) = text.match(regex("^([^e]*)(e.*)?$")).captures
+  if alt {
+    if "." not in body { body += "." }
+  } else if "." in body {
+    body = body.trim("0", at: end).trim(".", at: end)
+  }
+  body + if tail == none { "" } else { tail }
 }
 
-// A value with one spec of Python's format mini-language, or none if it
-// can't be: text, or math content for m
+// A value with one spec of Python's format mini-language, as
+// calkit.results.format_with_spec takes it, or none where Python can't
+// format it: text, or math content for m
 #let _format_spec(value, spec) = {
-  let m = spec.match(regex("^([+-]?)([,_]?)(?:\.(\d+))?([fFeEgGdmr%s]?)$"))
+  let m = spec.match(regex("^(?:(.)?([<>=^]))?([-+ ]?)(z?)(#?)(0?)(\d*)([,_]?)(?:\.(\d+))?([bdeEfFgGnosxX%rm]?)$"))
   if m == none { return none }
-  let (sign, sep, prec, kind) = m.captures
-  if sign == "-" { sign = "" }
-  if kind == "s" or (kind == "" and not _is_number(value)) {
-    if prec != none { return none }
-    return _group(_to_text(value), sep)
+  let (fill, align, sign, z, alt, zero, width, sep, prec, kind) = m.captures
+  let alt = alt == "#"
+  let width = if width == "" { 0 } else { int(width) }
+  // Python's bool is an int that writes itself as a word without a spec
+  if type(value) == bool {
+    if spec == "" { return if value { "True" } else { "False" } }
+    value = if value { 1 } else { 0 }
   }
-  if not _is_number(value) { return none }
-  if kind == "" and prec != none { return none }
+  if value == none { return if spec == "" { "None" } else { none } }
+  if type(value) == str {
+    if kind not in ("", "s") or sign != "" or z != "" or alt or sep != "" or align == "=" { return none }
+    let text = if prec == none { value } else { value.clusters().slice(0, calc.min(int(prec), _len(value))).sum(default: "") }
+    let fill = if fill != none { fill } else if zero != "" { "0" } else { " " }
+    return _pad("", text, fill, if align == none { "<" } else { align }, width)
+  }
+  if not _is_number(value) or kind == "s" { return none }
+  let float-kind = kind in ("e", "E", "f", "F", "g", "G", "%", "r", "m") or (kind in ("", "n") and type(value) == float)
+  if type(value) == float and not float-kind { return none }
+  let int-kind = type(value) == int and kind in ("", "d", "n", "b", "o", "x", "X")
+  if int-kind and (prec != none or z != "") { return none }
+  if (sep == "," and kind in ("b", "o", "x", "X")) or (sep != "" and kind == "n") { return none }
+  // r formats a Decimal, which takes neither _ nor 0 with an alignment
+  if kind == "r" and _finite(value) and (sep == "_" or (zero != "" and align != none)) { return none }
+  if (sep != "" or zero != "" or fill != none or align != none or width > 0) and kind == "m" { return none }
+  // Python formats an int as a float for these, and the values of %, m
+  // as their values times 100 and as e does
+  if type(value) == int and kind in ("e", "E", "f", "F", "g", "G", "%", "m") { value = float(value) }
+  if kind == "%" { value = value * 100.0 }
+  let finite = _finite(value)
+  let nan = type(value) == float and float.is-nan(value)
+  let negative = not nan and (if finite { _negative(value) } else { value < 0 })
   let p = if prec == none { 6 } else { int(prec) }
-  let text = if kind == "" {
-    (if sign != "" and not _negative(value) { sign } else { "" }) + _to_text(value)
-  } else if kind == "d" {
-    if type(value) == float and (not _finite(value) or calc.fract(value) != 0) { return none }
-    let n = int(value)
-    (if n < 0 { "-" } else if sign == "+" { "+" } else { "" }) + str(calc.abs(n))
+  let prefix = ""
+  let body = if not finite {
+    if nan { "nan" } else { "inf" }
+  } else if kind in ("b", "o", "x", "X") {
+    let base = if kind == "b" { 2 } else if kind == "o" { 8 } else { 16 }
+    if alt { prefix = "0" + kind }
+    str(calc.abs(value), base: base)
+  } else if type(value) == int and kind in ("", "d", "n") {
+    str(calc.abs(value))
+  } else if kind in ("f", "F") {
+    _fixed(value, p) + if alt and p == 0 { "." } else { "" }
   } else if kind == "%" {
-    _format_float(sign, p, "f", value * 100.0) + "%"
-  } else if kind == "r" {
-    let t = _to_figures(value, calc.max(p, 1))
-    if sign == "+" and not t.starts-with("-") { "+" + t } else { t }
-  } else if kind == "m" {
-    if not _finite(value) {
-      let t = _to_figures(value, 1)
-      if sign == "+" and not t.starts-with("-") { "+" + t } else { t }
-    } else {
-      let (digits, exp) = _scientific(value, p)
-      let s = if _negative(value) { "-" } else if sign == "+" { "+" } else { "" }
-      return $#(s + _join_mantissa(digits)) times 10^#str(exp)$
+    _fixed(value, p) + if alt and p == 0 { "." } else { "" }
+  } else if kind in ("e", "E", "m") {
+    let (digits, exp) = _scientific(value, p)
+    let mantissa = _join_mantissa(digits) + if alt and p == 0 { "." } else { "" }
+    if kind == "m" {
+      let s = if negative and not (z != "" and digits.match(regex("[1-9]")) == none) { "-" } else if sign == "+" { "+" } else { "" }
+      let math = $#(s + mantissa) times 10^#str(exp)$
+      return if sign == " " and s == "" { " " + math } else { math }
     }
+    mantissa + "e" + _exponent(exp)
+  } else if kind in ("g", "G", "n") {
+    _general(value, calc.max(p, 1), calc.max(p, 1), alt)
+  } else if kind == "r" {
+    let text = _to_figures(value, calc.max(p, 1)).trim("-", at: start)
+    if alt and "." not in text { text + "." } else { text }
+  } else if prec == none {
+    // Bare, a float is as repr writes it
+    let text = _repr_float(calc.abs(value))
+    if alt and "." not in text { text.replace("e", ".e") } else { text }
   } else {
-    _format_float(sign, p, kind, value)
+    // Bare with a precision, like g, but in exponent form an exponent
+    // earlier, and with a digit after any point
+    let text = _general(value, calc.max(p, 1), calc.max(p, 1) - 1, alt)
+    if "e" in text or "." in text { text } else { text + ".0" }
   }
-  if sep != "" { _group(text, sep) } else { text }
+  if kind in ("F", "E", "G", "X") { body = upper(body) }
+  if kind == "%" { body += "%" }
+  // z makes a negative zero after rounding positive
+  if z != "" and negative and finite and body.match(regex("[1-9]")) == none {
+    negative = false
+  }
+  let sign-text = if negative { "-" } else if sign == "+" { "+" } else if sign == " " { " " } else { "" }
+  let head = sign-text + prefix
+  let fill = if fill != none { fill } else if zero != "" { "0" } else { " " }
+  let align = if align != none { align } else if zero != "" { "=" } else { ">" }
+  // Separators go into zero padding too
+  let size = if kind in ("b", "o", "x", "X") { 4 } else { 3 }
+  if sep != "" and finite {
+    let digit = if size == 4 { "[0-9a-fA-F]" } else { "[0-9]" }
+    let (whole, rest) = body.match(regex("^(" + digit + "*)(.*)$")).captures
+    let grouped = _group(whole, sep, size)
+    if fill == "0" and align == "=" {
+      while _len(head + grouped + rest) < width {
+        whole = "0" + whole
+        grouped = _group(whole, sep, size)
+      }
+    }
+    body = grouped + rest
+  }
+  _pad(head, body, fill, align, width)
+}
+
+// A value written as Python's str or repr writes it, for !s and !r
+#let _convert(value, conversion) = {
+  if type(value) == str { if conversion == "s" { value } else if "'" not in value { "'" + value + "'" } else { none } }
+  else if type(value) == bool { if value { "True" } else { "False" } }
+  else if value == none { "None" }
+  else if type(value) == float and not _finite(value) { _format_spec(value, "") }
+  else if _is_number(value) { _to_text(value) }
+  else { none }
 }
 
 // A value with a format as Calkit takes one: a bare spec, e.g., .2f, or a
-// template with fields, e.g., {value:.1f} m/s
+// template with fields, e.g., {value:.1f} m/s, as Python's str.format
+// fills it with the value, given as {}, {0}, or {value}, and {{ and }} for
+// braces, or none if it can't
 #let _format_value(value, format) = {
   if format == none or format == "" { return _to_text(value) }
-  if "{" not in format { return _format_spec(value, format) }
-  let failed = false
+  if "{" not in format and "}" not in format { return _format_spec(value, format) }
   let parts = ()
-  let rest = format
-  while rest != "" {
-    let m = rest.match(regex("\{([^{}]*)\}"))
-    if m == none {
-      parts.push(rest)
-      rest = ""
-    } else {
-      parts.push(rest.slice(0, m.start))
-      let field = m.captures.at(0)
-      let spec = field.match(regex("^[\w]*:?(.*)$")).captures.at(0)
-      let formatted = _format_spec(value, spec)
-      if formatted == none { return none }
-      parts.push(formatted)
-      rest = rest.slice(m.end)
+  let last = 0
+  let numbering = none
+  for m in format.matches(regex("\{\{|\}\}|\{([^{}]*)\}|[{}]")) {
+    parts.push(format.slice(last, m.start))
+    last = m.end
+    if m.text == "{{" or m.text == "}}" {
+      parts.push(m.text.first())
+      continue
     }
+    if m.captures.at(0) == none { return none }
+    let field = m.captures.at(0).match(regex("^(\w*)(?:!([rs]))?(?::(.*))?$"))
+    if field == none { return none }
+    let (name, conversion, spec) = field.captures
+    // Python numbers {} fields automatically, and can't mix that with
+    // naming them, and has one positional argument
+    if name == "" {
+      if numbering == false or numbering == 1 { return none }
+      numbering = 1
+    } else if name == "0" {
+      if numbering != none and numbering != false { return none }
+      numbering = false
+    } else if name != "value" { return none }
+    let target = value
+    if conversion != none {
+      target = _convert(value, conversion)
+      if target == none { return none }
+    }
+    let formatted = _format_spec(target, if spec == none { "" } else { spec })
+    if formatted == none { return none }
+    parts.push(formatted)
   }
+  parts.push(format.slice(last))
   parts.join()
 }
 
@@ -376,8 +485,8 @@
 #let ckvalue(source, key, format: none) = {
   let path = _results_path(source)
   if path in _missing { return _mark(path, "??") }
-  let value = _lookup(_load(path), key)
-  let text = if value == none { none } else { _format_value(value, format) }
+  let found = _lookup(_load(path), str(key).split("."))
+  let text = if found == none { none } else { _format_value(found.first(), format) }
   _mark(path, if text == none { "??" } else { text })
 }
 
@@ -393,8 +502,8 @@
   }).join()
   let path = ".calkit/local/file-parts/calkit.yaml/reference-values/" + file + ".json"
   if path in _missing { return _mark(path, "??") }
-  let value = json(_path(path)).at(name, default: none)
-  let text = if value == none { none } else { _format_value(value, format) }
+  let data = _load(path)
+  let text = if type(data) != dictionary or name not in data { none } else { _format_value(data.at(name), format) }
   _mark(path, if text == none { "??" } else { text })
 }
 
@@ -413,22 +522,45 @@
   )
 }
 
+// Up to n records of a CSV or TSV file, each read on its own, so one with
+// more or fewer fields than the others is kept, joining lines that end
+// inside a quoted field
+#let _read_rows(src, delimiter, n) = {
+  let rows = ()
+  let pending = none
+  for line in read(_path(src)).trim("\u{feff}", at: start).split("\n") {
+    if rows.len() >= n { break }
+    let record = if pending == none { line } else { pending + "\n" + line }
+    if calc.odd(record.matches("\"").len()) {
+      pending = record
+      continue
+    }
+    pending = none
+    record = record.trim("\r", at: end)
+    if record != "" {
+      rows.push(csv(bytes(record), delimiter: delimiter).at(0, default: ()))
+    }
+  }
+  rows
+}
+
 // A CSV or TSV file from the project as a numbered table, up to rows rows
-// after its header
+// after its header, with short rows filled out
 #let cktable(src, caption: none, rows: 25, header: true, ..args) = {
   if src in _missing {
     return figure(_mark(src, _placeholder(src)), caption: caption, kind: table, ..args)
   }
   let delimiter = if _extension(src) == "tsv" { "\t" } else { "," }
-  let data = csv(_path(src), delimiter: delimiter)
-  let n = if data.len() == 0 { 1 } else { data.at(0).len() }
+  let data = _read_rows(src, delimiter, rows + if header { 1 } else { 0 })
+  let n = calc.max(1, ..data.map(r => r.len()))
+  let data = data.map(r => r + ("",) * (n - r.len()))
   let head = if header and data.len() > 0 { data.at(0) } else { none }
   let body = if head == none { data } else { data.slice(1) }
   figure(
     _mark(src, table(
       columns: n,
       ..if head != none { (table.header(..head.map(strong)),) },
-      ..body.slice(0, calc.min(rows, body.len())).flatten(),
+      ..body.flatten(),
     )),
     caption: caption,
     kind: table,

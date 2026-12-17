@@ -102,6 +102,9 @@ class TemplatePublic(BaseModel):
     kind: str
     title: str
     description: str | None = None
+    # The kinds of document it starts, e.g., slides, as publications' and
+    # presentations' kinds are named, or None for a project template
+    document_kinds: list[str] | None = None
 
 
 @router.get("/templates")
@@ -127,6 +130,9 @@ def get_templates(kind: str | None = None) -> list[TemplatePublic]:
             kind=template.kind,
             title=template.title or template.name,
             description=template.description,
+            document_kinds=None
+            if template.kind == "project"
+            else template.get_document_kinds(),
         )
         for template in templates
     ]

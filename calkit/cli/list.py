@@ -308,7 +308,7 @@ def list_comments(
         typer.Argument(
             help="Document to list threads from, including files it inputs, "
             "or a PDF, to list its review file's comments. Defaults to every "
-            "document the pipeline builds into a PDF."
+            "document the pipeline builds or calkit.yaml declares."
         ),
     ] = None,
     unresolved: Annotated[
@@ -319,7 +319,7 @@ def list_comments(
         bool, typer.Option("--json", help="Output result as JSON.")
     ] = False,
 ) -> None:
-    """List review comment threads in LaTeX, Markdown, and Quarto
+    """List review comment threads in LaTeX, Typst, Markdown, and Quarto
     documents."""
     import os
 

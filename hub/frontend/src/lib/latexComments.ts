@@ -113,6 +113,33 @@ function isFenceEnd(line: string, fence: string): boolean {
   return new RegExp(`^[ ]{0,3}${fence[0]}{${fence.length},}\\s*$`).test(line)
 }
 
+// Whether each of a Typst file's lines starts inside raw text, e.g., a code
+// block fenced with three backticks, where nothing is markup, as
+// `get_typst_raw_flags` in calkit/latex.py has it
+export function getTypstRawFlags(lines: string[]): boolean[] {
+  const out: boolean[] = []
+  let fence = 0
+  for (const line of lines) {
+    out.push(fence > 0)
+    if (!fence && line.trimStart().startsWith("//")) continue
+    for (const m of line.matchAll(/`+/g)) {
+      const n = m[0].length
+      // Two backticks are empty raw text
+      if (!fence && n !== 2) fence = n
+      else if (fence && n >= fence) fence = 0
+    }
+  }
+  return out
+}
+
+// Which formats' threads a file holds, by its path, or any without one
+function getCommentKinds(path?: string): Set<string> {
+  if (path === undefined) return new Set(["latex", "markdown", "typst"])
+  if (/\.typ$/i.test(path)) return new Set(["typst"])
+  if (/\.(md|markdown)$/i.test(path)) return new Set(["markdown"])
+  return new Set(["latex"])
+}
+
 // Roughly what Pandoc would print for a bit of Markdown, as `demarkdown` in
 // calkit/latex.py
 function demarkdown(text: string): string {
@@ -206,9 +233,16 @@ export function markdownBlockStart(
 }
 
 // Threads in LaTeX, as `% COMMENT` blocks, or in Markdown, as
-// `<!-- COMMENT` ones with the lines LaTeX has after its `%`
-export function parseComments(lines: string[]): TexThread[] {
+// `<!-- COMMENT` ones with the lines LaTeX has after its `%`, or in Typst,
+// as `// COMMENT` ones outside raw text; with the file's path, only its
+// format's
+export function parseComments(lines: string[], path?: string): TexThread[] {
   const out: TexThread[] = []
+  const kinds = getCommentKinds(path)
+  const raw =
+    path !== undefined && /\.typ$/i.test(path)
+      ? getTypstRawFlags(lines)
+      : lines.map(() => false)
   // LaTeX's are found regardless of fences, so a stray line of backticks
   // can't hide them
   let fence: string | null = null
@@ -221,9 +255,17 @@ export function parseComments(lines: string[]): TexThread[] {
     } else if (fence !== null && isFenceEnd(lines[i], fence)) {
       fence = null
     }
-    const markdown = fence === null && /^<!-- COMMENT( |$)/.test(lines[i])
-    const typst = !markdown && /^\/\/ COMMENT( |$)/.test(lines[i])
-    if (!markdown && !typst && !/^% COMMENT( |$)/.test(lines[i])) {
+    const markdown =
+      kinds.has("markdown") &&
+      fence === null &&
+      /^<!-- COMMENT( |$)/.test(lines[i])
+    const typst =
+      kinds.has("typst") &&
+      !markdown &&
+      !raw[i] &&
+      /^\/\/ COMMENT( |$)/.test(lines[i])
+    const latex = kinds.has("latex") && /^% COMMENT( |$)/.test(lines[i])
+    if (!markdown && !typst && !latex) {
       i++
       continue
     }
@@ -376,7 +418,8 @@ export function commentDate(now = new Date()): string {
 // Where the paragraph at or after a line starts, mirroring `blocks` in
 // calkit/latex.py closely enough to find it: blank lines and structure
 // commands start one, and a comment line before one isn't part of it.
-// Typst's are found the same way, with its comments and structure.
+// Typst's are found the same way, with its comments and structure, and
+// raw text in the paragraph it starts in, as `typst_blocks` has it.
 export function paragraphStart(
   lines: string[],
   line: number,
@@ -384,18 +427,21 @@ export function paragraphStart(
 ): number | null {
   const comment = typst ? "//" : "%"
   const blockStart = typst ? TYPST_BLOCK_START : BLOCK_START
+  const raw = typst ? getTypstRawFlags(lines) : lines.map(() => false)
   let i = Math.max(line, 1)
   const skip = (n: number) =>
-    !lines[n - 1].trim() || lines[n - 1].trim().startsWith(comment)
+    !raw[n - 1] &&
+    (!lines[n - 1].trim() || lines[n - 1].trim().startsWith(comment))
   while (i <= lines.length && skip(i)) i++
   if (i > lines.length) return null
   while (
     i > 1 &&
-    !blockStart.test(lines[i - 1]) &&
-    lines[i - 2].trim() &&
-    !lines[i - 2].trim().startsWith(comment) &&
-    // A Typst heading is one line
-    !(typst && /^\s*=+\s/.test(lines[i - 2]))
+    (raw[i - 1] ||
+      (!blockStart.test(lines[i - 1]) &&
+        lines[i - 2].trim() &&
+        !lines[i - 2].trim().startsWith(comment) &&
+        // A Typst heading is one line
+        !(typst && /^\s*=+\s/.test(lines[i - 2]))))
   ) {
     i--
   }

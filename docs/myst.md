@@ -71,6 +71,22 @@ this machine,
 unless the project lists `myst` as a [requirement](requirements.md)
 or the environment is `_system`.
 
+## Creating a document
+
+<!-- TODO: needs human review -->
+
+`calkit new document site/paper.md --title "My paper" --myst` writes a
+starter with the title in its front matter and declares it in
+`calkit.yaml`; without `--myst`, a `.md` file starts as plain Markdown.
+Add `--kind`, e.g., `journal-article`, to declare it a publication.
+It has no stage until one is added:
+with a `myst.yml` in its folder or one above, e.g., from `myst init`,
+add `--stage paper` to add one that builds the document when creating it,
+or add one later with, e.g.,
+`calkit new myst-stage -n site -e _system --target site`
+to build the whole MyST project.
+The hub's New document button on the Documents page does the same.
+
 ## Figures, tables, files, and values from the pipeline
 
 <!-- TODO: needs human review -->

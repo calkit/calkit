@@ -61,8 +61,7 @@ const getKeys = (threads: TexThread[]) =>
   getThreadKeys(threads.map((t) => ({ id: t.id, entry: t.entries[0] })))
 
 // Typst's threads, not LaTeX's, which a .typ file could hold as text
-const parseTypst = (lines: string[]) =>
-  parseComments(lines).filter((t) => t.typst)
+const parseTypst = (lines: string[]) => parseComments(lines, ".typ")
 
 function changeThread(
   text: string,

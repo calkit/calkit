@@ -4,6 +4,7 @@ import {
   addComment,
   commentDate,
   editComment,
+  getTypstRawFlags,
   markdownBlockStart,
   newCommentId,
   paragraphStart,
@@ -325,6 +326,62 @@ describe("latex comments", () => {
       "//     Hm.",
       "Some text",
     ])
+  })
+
+  it("skips Typst raw text and keeps each format's threads", () => {
+    // The same lines as test_flatten in calkit/tests/test_latex.py
+    const raw = [
+      "Before:",
+      "````md",
+      "// COMMENT id=fake",
+      "//   Ann:",
+      "//     Shown, not a thread.",
+      "",
+      "= Not a heading ```",
+      "````",
+      "after.",
+      "",
+      "// COMMENT id=real",
+      "//   Bob:",
+      "//     A thread.",
+      "Last `inline ``` and `` paragraph.",
+      "",
+    ]
+    expect(getTypstRawFlags(raw).slice(0, 9)).toEqual([
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+    ])
+    expect(parseComments(raw, "a.typ").map((t) => t.id)).toEqual(["real"])
+    // A raw block is in the paragraph it starts in, even across a blank
+    // line, from anywhere in it
+    for (const line of [1, 4, 6, 9])
+      expect(paragraphStart(raw, line, true)).toBe(1)
+    expect(paragraphStart(raw, 10, true)).toBe(14)
+    const mixed = [
+      "% COMMENT id=tex",
+      "%   Ann:",
+      "%     LaTeX.",
+      "// COMMENT id=typ",
+      "//   Ann:",
+      "//     Typst.",
+      "<!-- COMMENT id=md",
+      "  Ann:",
+      "    Markdown.",
+      "-->",
+    ]
+    const ids = (path?: string) => parseComments(mixed, path).map((t) => t.id)
+    expect(ids("a.tex")).toEqual(["tex"])
+    expect(ids("a.typ")).toEqual(["typ"])
+    expect(ids("a.md")).toEqual(["md"])
+    expect(ids("a.markdown")).toEqual(["md"])
+    expect(ids()).toEqual(["tex", "typ", "md"])
   })
 
   it("makes IDs and dates as the schema writes them", () => {

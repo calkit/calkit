@@ -716,7 +716,8 @@ def question_stages(question: str | dict, ck_info: dict) -> list[str]:
         seen.add(name)
         for i in stages[name].get("inputs") or []:
             if isinstance(i, dict) and i.get("from_stage_outputs"):
-                upstream = i["from_stage_outputs"]
+                # One item's outputs can be named, like 'stage@item'
+                upstream = i["from_stage_outputs"].split("@")[0]
             else:
                 # Relative to the stage's wdir, like its other paths
                 path = i if isinstance(i, str) else (i or {}).get("path")

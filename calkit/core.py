@@ -1204,6 +1204,8 @@ def get_env_suffix(sep: str = "-") -> str:
 
 
 LOCAL_DIR = ".calkit/local"
+# Where stages detecting another's inputs record what they found
+DETECTED_INPUTS_DIR = ".calkit/detected-inputs"
 
 
 def ensure_local_dir(wdir: str | None = None) -> str:

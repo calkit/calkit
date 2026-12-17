@@ -1652,7 +1652,33 @@ def generate_stage_name(cmd: list[str]) -> str:
     return stage_name
 
 
-def detect_io(stage: dict) -> dict[str, list[str]]:
+def get_matlab_options(stage: dict) -> tuple[str, tuple[str, ...], str]:
+    """Return what a MATLAB stage's dependencies are found with: its
+    environment, its folders relative to here, and how they combine with the
+    environment's, which stages with the same can be found together with.
+    """
+    # The stage's folders are relative to its wdir, and MATLAB's run from
+    # here
+    matlab_path = stage.get("matlab_path") or []
+    matlab_path = tuple(
+        posixpath.join(stage.get("wdir") or ".", p)
+        for p in (
+            [matlab_path] if isinstance(matlab_path, str) else matlab_path
+        )
+    )
+    return (
+        stage.get("environment", "_system"),
+        matlab_path,
+        stage.get("env_add_path") or "merge",
+    )
+
+
+def detect_io(
+    stage: dict,
+    matlab_deps: dict[str, list[str]] | None = None,
+    matlab_fallback: bool = True,
+    project_dir: str = ".",
+) -> dict[str, list[str]]:
     """Detect inputs and outputs for a stage based on its kind.
 
     Parameters
@@ -1660,6 +1686,16 @@ def detect_io(stage: dict) -> dict[str, list[str]]:
     stage : dict
         Stage configuration dictionary with 'kind', 'environment', and other
         stage-specific fields.
+    matlab_deps : dict[str, list[str]] | None
+        What MATLAB found MATLAB scripts need, by path, if already known.
+    matlab_fallback : bool
+        Whether MATLAB code is read statically if MATLAB can't run, which
+        finds far fewer inputs, rather than raising ``RuntimeError``.
+    project_dir : str
+        Project folder, outside of which the code a Python, Julia, or shell
+        script or a notebook imports, includes, or sources isn't followed.
+        Inside it, that code is read too, in turn, along with what it reads
+        and writes, as R's ``source()`` is.
 
     Returns
     -------
@@ -1676,50 +1712,343 @@ def detect_io(stage: dict) -> dict[str, list[str]]:
     )
     environment = stage.get("environment", "_system")
     wdir = stage.get("wdir")
+    io: dict[str, list[str]] | None = None
     if stage_kind == "python-script" and script_path:
-        return detect_python_script_io(script_path, wdir=wdir)
+        io = detect_python_script_io(script_path, wdir=wdir)
     elif stage_kind == "r-script" and script_path:
         return detect_r_script_io(script_path, wdir=wdir)
     elif stage_kind == "julia-script" and script_path:
-        return detect_julia_script_io(script_path, wdir=wdir)
+        io = detect_julia_script_io(script_path, wdir=wdir)
     elif stage_kind == "shell-script" and script_path:
-        return detect_shell_script_io(script_path, wdir=wdir)
+        io = detect_shell_script_io(script_path, wdir=wdir)
     elif stage_kind == "jupyter-notebook" and script_path:
-        return detect_jupyter_notebook_io(script_path, wdir=wdir)
+        io = detect_jupyter_notebook_io(script_path, wdir=wdir)
     elif stage_kind == "latex" and script_path:
         return detect_latex_io(script_path)
     elif stage_kind in ("matlab-script", "matlab-command"):
-        # The stage's folders are relative to its wdir, and MATLAB's run
-        # from here
-        matlab_path = stage.get("matlab_path") or []
-        matlab_path = [
-            posixpath.join(wdir or ".", p)
-            for p in (
-                [matlab_path] if isinstance(matlab_path, str) else matlab_path
-            )
-        ]
-        env_add_path = stage.get("env_add_path") or "merge"
+        environment, matlab_path, env_add_path = get_matlab_options(stage)
         if stage_kind == "matlab-command":
             return detect_matlab_command_io(
                 stage.get("command", ""),
                 environment=environment,
                 wdir=wdir or ".",
-                matlab_path=matlab_path,
+                matlab_path=list(matlab_path),
                 env_add_path=env_add_path,
+                fallback=matlab_fallback,
             )
         if script_path:
             return detect_matlab_script_io(
                 script_path,
                 environment=environment,
                 wdir=wdir,
-                matlab_path=matlab_path,
+                matlab_path=list(matlab_path),
                 env_add_path=env_add_path,
+                matlab_deps=(matlab_deps or {}).get(script_path),
+                fallback=matlab_fallback,
             )
     elif stage_kind == "shell-command":
         command = stage.get("command", "")
         return detect_shell_command_io(command)
     # Return empty results for unsupported or unrecognized stage kinds
-    return {"inputs": [], "outputs": []}
+    if io is None:
+        return {"inputs": [], "outputs": []}
+    if script_path:
+        followed = _detect_followed_io(
+            str(stage_kind),
+            script_path,
+            io,
+            wdir=wdir,
+            project_dir=project_dir,
+        )
+        io = {
+            key: list(dict.fromkeys(io.get(key, []) + followed.get(key, [])))
+            for key in io | followed
+        }
+    return io
+
+
+def _detect_followed_io(
+    kind: str,
+    script_path: str,
+    io: dict[str, list[str]],
+    wdir: str | None = None,
+    project_dir: str = ".",
+) -> dict[str, list[str]]:
+    """Detect the project's code a script or notebook imports, includes, or
+    sources, following that code's in turn, and what it reads and writes.
+
+    ``io`` is what was detected from the script itself.
+    """
+
+    def find_sourced(path: str) -> list[str]:
+        # Sourced paths are relative to where the script runs
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = re.sub(r"#.*$", "", f.read(), flags=re.MULTILINE)
+        except (OSError, UnicodeDecodeError):
+            return []
+        return [
+            Path(p).as_posix()
+            for p in (
+                m.strip("\"'")
+                for m in re.findall(
+                    r"(?:^|[;&|])\s*(?:source|\.)\s+([^\s;&|)]+)",
+                    text,
+                    flags=re.MULTILINE,
+                )
+            )
+            if "$" not in p and os.path.isfile(p)
+        ]
+
+    root = os.path.realpath(project_dir)
+    language = {
+        "python-script": "python",
+        "julia-script": "julia",
+        "shell-script": "shell",
+    }.get(kind)
+    code = None
+    if kind == "jupyter-notebook":
+        try:
+            with open(script_path, encoding="utf-8") as f:
+                notebook = json.load(f)
+        except (OSError, ValueError):
+            return {}
+        language = language_from_notebook(script_path, notebook) or "python"
+        # A cell's source is a string or a list of lines
+        code = "\n".join(
+            "".join(cell.get("source", []))
+            for cell in notebook.get("cells", [])
+            if cell.get("cell_type") == "code"
+        )
+    if language == "python":
+        if code is None:
+            try:
+                with open(script_path, encoding="utf-8") as f:
+                    code = f.read()
+            except (OSError, UnicodeDecodeError):
+                return {}
+        script_dir = os.path.dirname(script_path) or "."
+        # A notebook runs in its own folder, and has no __file__
+        in_notebook = kind == "jupyter-notebook"
+        return _detect_python_imported_io(
+            code,
+            script_dir=script_dir,
+            current_dir=script_dir if in_notebook else wdir or ".",
+            working_dir=wdir or ".",
+            root_dir=root,
+            file_path=None if in_notebook else script_path,
+        )
+    if language not in ("julia", "shell"):
+        return {}
+    # Julia includes are found relative to the including file, already
+    if language == "julia":
+        queue = [p for p in io["inputs"] if p.endswith(".jl")]
+    else:
+        queue = find_sourced(script_path)
+    detector = (
+        detect_julia_script_io
+        if language == "julia"
+        else detect_shell_script_io
+    )
+    seen = {os.path.realpath(script_path)}
+    inputs: list[str] = []
+    outputs: list[str] = []
+    while queue:
+        path = queue.pop(0)
+        real = os.path.realpath(path)
+        if (
+            real in seen
+            or not real.startswith(root + os.sep)
+            or not os.path.isfile(path)
+        ):
+            continue
+        seen.add(real)
+        inputs.append(path)
+        detected = detector(path, wdir=wdir)
+        inputs += detected["inputs"]
+        outputs += detected["outputs"]
+        if language == "julia":
+            queue += [p for p in detected["inputs"] if p.endswith(".jl")]
+        else:
+            queue += find_sourced(path)
+    return {"inputs": inputs, "outputs": outputs}
+
+
+def _detect_python_imported_io(
+    code: str,
+    script_dir: str,
+    current_dir: str,
+    working_dir: str,
+    root_dir: str,
+    file_path: str | None = None,
+) -> dict[str, list[str]]:
+    """Detect the project's modules Python code imports, following their
+    imports in turn, and what they read and write.
+
+    Modules are found where Python finds them: the script's folder, those
+    the code adds to ``sys.path``, and for a relative import, the importing
+    module's package. Those not under ``root_dir`` aren't followed.
+    """
+
+    def parse(code: str) -> ast.Module | None:
+        # Notebook magics and shell escapes aren't Python
+        try:
+            return ast.parse(
+                "\n".join(
+                    "" if line.strip().startswith(("%", "!")) else line
+                    for line in code.split("\n")
+                )
+            )
+        except SyntaxError:
+            return None
+
+    def resolve_dir(
+        node: ast.expr, path: str | None, variables: dict[str, str]
+    ) -> str | None:
+        # A folder added to sys.path, which may be built from __file__
+        if isinstance(node, ast.Name) and node.id == "__file__":
+            return os.path.abspath(path) if path else None
+        if isinstance(node, ast.Attribute) and node.attr == "parent":
+            base = resolve_dir(node.value, path, variables)
+            return os.path.dirname(base) if base else None
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            left = resolve_dir(node.left, path, variables)
+            right = resolve_dir(node.right, path, variables)
+            return os.path.join(left, right) if left and right else None
+        if isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Attribute) and func.attr in (
+                "resolve",
+                "absolute",
+            ):
+                return resolve_dir(func.value, path, variables)
+            args = []
+            for arg in node.args:
+                resolved = resolve_dir(arg, path, variables)
+                if resolved is None:
+                    return None
+                args.append(resolved)
+            name = ast.unparse(func)
+            if args and name in ("os.path.dirname", "dirname"):
+                return os.path.dirname(args[0])
+            if args and name in (
+                "os.path.join",
+                "join",
+                "Path",
+                "pathlib.Path",
+            ):
+                return os.path.join(*args)
+            if args and name in ("os.path.abspath", "os.path.realpath", "str"):
+                return args[0]
+        return _resolve_path_expr(node, variables)
+
+    def get_path_dirs(tree: ast.Module, path: str | None) -> list[str]:
+        # Folders added to sys.path, relative to here
+        variables = _extract_variable_assignments(tree)
+        dirs = []
+        for node in ast.walk(tree):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in ("insert", "append")
+                and ast.unparse(node.func.value) == "sys.path"
+                and node.args
+            ):
+                continue
+            found = resolve_dir(node.args[-1], path, variables)
+            if found is None:
+                continue
+            try:
+                found = os.path.relpath(os.path.join(current_dir, found))
+            except ValueError:
+                continue
+            dirs.append(Path(found).as_posix())
+        return dirs
+
+    def find_modules(
+        tree: ast.Module, module_dir: str, search_dirs: list[str]
+    ) -> list[str]:
+        names: list[tuple[str, list[str]]] = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names += [(alias.name, search_dirs) for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                dirs = search_dirs
+                if node.level:
+                    base = module_dir
+                    for _ in range(node.level - 1):
+                        base = os.path.normpath(os.path.join(base, ".."))
+                    dirs = [base]
+                prefix = node.module or ""
+                if prefix:
+                    names.append((prefix, dirs))
+                # A name imported from a package may be a module in it
+                names += [
+                    (".".join(filter(None, [prefix, alias.name])), dirs)
+                    for alias in node.names
+                    if alias.name != "*"
+                ]
+        paths = []
+        for name, dirs in names:
+            parts = name.split(".")
+            # Importing a submodule runs each package above it
+            for search_dir in dirs:
+                found = [
+                    _resolve_python_import(".".join(parts[:i]), search_dir)
+                    for i in range(1, len(parts) + 1)
+                ]
+                if any(found):
+                    paths += [p for p in found if p]
+                    break
+        return paths
+
+    tree = parse(code)
+    if tree is None:
+        return {}
+    search_dirs = [script_dir] + get_path_dirs(tree, file_path)
+    seen = {os.path.realpath(file_path)} if file_path else set()
+    found: dict[str, list[str]] = {
+        "inputs": [],
+        "outputs": [],
+        "external_inputs": [],
+        "external_outputs": [],
+    }
+    queue = find_modules(tree, script_dir, search_dirs)
+    while queue:
+        path = queue.pop(0)
+        real = os.path.realpath(path)
+        if real in seen or not real.startswith(root_dir + os.sep):
+            continue
+        seen.add(real)
+        found["inputs"].append(path)
+        try:
+            with open(path, encoding="utf-8") as f:
+                module_code = f.read()
+        except (OSError, UnicodeDecodeError):
+            continue
+        module_tree = parse(module_code)
+        if module_tree is None:
+            continue
+        module_dir = os.path.dirname(path) or "."
+        # sys.path is shared, so a folder one module adds serves the rest
+        search_dirs += [
+            d for d in get_path_dirs(module_tree, path) if d not in search_dirs
+        ]
+        detected = _detect_python_code_io(
+            module_code,
+            script_dir=module_dir,
+            working_dir=working_dir,
+            current_dir=current_dir,
+        )
+        # Its imports, e.g., back to the script, are found apart
+        for key in found:
+            found[key] += [
+                p
+                for p in detected.get(key) or []
+                if key != "inputs" or os.path.realpath(p) not in seen
+            ]
+        queue += find_modules(module_tree, module_dir, search_dirs)
+    return found
 
 
 def _is_stdlib_module(module_name: str) -> bool:

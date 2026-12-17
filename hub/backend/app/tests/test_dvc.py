@@ -119,6 +119,57 @@ def test_make_mermaid_diagram(
         }
     )
     assert "|" not in mm
+    # An item's own stage is drawn as the item, and the one detecting a
+    # stage's inputs as the stage, or all its items, wired to and from them
+    mm = make_mermaid_diagram(
+        {
+            "stages": {
+                "make": {"cmd": "m", "outs": ["made.csv"]},
+                "fit/detect-inputs": {
+                    "cmd": "d",
+                    "deps": ["fit.py"],
+                    "outs": [".calkit/detected-inputs/fit.json"],
+                },
+                "fit": {
+                    "cmd": "f",
+                    "deps": [".calkit/detected-inputs/fit.json", "made.csv"],
+                    "outs": ["fit.json"],
+                },
+                "run/detect-inputs": {
+                    "cmd": "d",
+                    "deps": ["run.py", "fit.json"],
+                    "outs": [
+                        ".calkit/detected-inputs/run/a.json",
+                        ".calkit/detected-inputs/run/b.json",
+                    ],
+                },
+                "run[a]": {
+                    "cmd": "r",
+                    "deps": [".calkit/detected-inputs/run/a.json", "made.csv"],
+                    "outs": ["fig.png"],
+                },
+                "run[b]": {
+                    "cmd": "r",
+                    "deps": [".calkit/detected-inputs/run/b.json"],
+                    "outs": ["out/b.json"],
+                },
+                "plot": {"cmd": "p", "deps": ["fig.png"]},
+            }
+        }
+    )
+    assert mm == (
+        "flowchart TD"
+        '\n\tnode1["fit"]'
+        '\n\tnode2["make"]'
+        '\n\tnode3["plot"]'
+        '\n\tnode4["run@a"]'
+        '\n\tnode5["run@b"]'
+        '\n\tnode1-->|"fit.json"|node4'
+        '\n\tnode1-->|"fit.json"|node5'
+        '\n\tnode2-->|"made.csv"|node1'
+        '\n\tnode2-->|"made.csv"|node4'
+        '\n\tnode4-->|"fig.png"|node3'
+    )
     # A name can't end its label and add statements, e.g., a click handler
     evil = 'a"]\n\tclick node1 call alert(1)\n\tnodeX["b'
     mm = make_mermaid_diagram(

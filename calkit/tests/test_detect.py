@@ -859,6 +859,126 @@ writedlm("result.csv", data)
     assert "output.csv" in result["outputs"]
 
 
+def test_detect_io_follows_imports(tmp_path, monkeypatch):
+    def write(path: str, text: str) -> None:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    def detect(kind: str, path: str) -> list[str]:
+        stage = {"kind": kind, "script_path": path, "environment": "_system"}
+        if kind == "jupyter-notebook":
+            stage = {"kind": kind, "notebook_path": path}
+        # Order doesn't matter, since stage inputs are sorted
+        return sorted(
+            detect_io(stage, project_dir=str(tmp_path / "proj"))["inputs"]
+        )
+
+    # A module just outside the project isn't followed
+    write(str(tmp_path / "outside" / "far.py"), "open('far.csv')\n")
+    os.makedirs(tmp_path / "proj")
+    monkeypatch.chdir(tmp_path / "proj")
+    # A chain of modules, a cycle back to the script, a third-party
+    # import, and a data file a module reads
+    write(
+        "run.py",
+        "import sys\nimport numpy as np\nimport helper\n\n"
+        "sys.path.append('../outside')\nimport far\n",
+    )
+    write("helper.py", "import os\nimport deep\n")
+    write("deep.py", "import run\nimport pandas as pd\n\n")
+    with open("deep.py", "a") as f:
+        f.write("df = pd.read_csv('data/raw.csv')\n")
+    write("data/raw.csv", "x\n1\n")
+    assert detect("python-script", "run.py") == [
+        "data/raw.csv",
+        "deep.py",
+        "helper.py",
+    ]
+    # A package's submodule, relative imports within it, and a cycle
+    # between its modules
+    write("pkg/__init__.py", "")
+    write("pkg/mod.py", "from . import sib\nfrom .sub.leaf import f\n")
+    write("pkg/sib.py", "from .mod import g\n")
+    write("pkg/sub/__init__.py", "")
+    write("pkg/sub/leaf.py", "from .. import top\n")
+    write("pkg/top.py", "open('top.txt')\n")
+    write("top.txt", "")
+    write("use_pkg.py", "from pkg import mod\n")
+    assert detect("python-script", "use_pkg.py") == [
+        "pkg/__init__.py",
+        "pkg/mod.py",
+        "pkg/sib.py",
+        "pkg/sub/__init__.py",
+        "pkg/sub/leaf.py",
+        "pkg/top.py",
+        "top.txt",
+    ]
+    # Folders added to sys.path, relative to where the script runs or to
+    # the script itself, and a script in a folder importing beside it
+    write("src/lib_a.py", "import lib_b\n")
+    write("scripts/lib/lib_b.py", "")
+    write("scripts/near.py", "")
+    write(
+        "scripts/main.py",
+        "import os\nimport sys\nfrom pathlib import Path\n\n"
+        "sys.path.insert(0, 'src')\n"
+        "sys.path.insert(0, str(Path(__file__).parent / 'lib'))\n"
+        "import lib_a\nimport near\n",
+    )
+    assert detect("python-script", "scripts/main.py") == [
+        "scripts/lib/lib_b.py",
+        "scripts/near.py",
+        "src/lib_a.py",
+    ]
+    write(
+        "scripts/main.py",
+        "import os\nimport sys\n\nsys.path.insert(\n"
+        "    0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "
+        "'lib')\n)\nimport lib_b\n",
+    )
+    assert detect("python-script", "scripts/main.py") == [
+        "scripts/lib/lib_b.py"
+    ]
+    # A notebook's imports, found from its folder, where it runs
+    write("nb/nb_helper.py", "import deep\nopen('nb.csv')\n")
+    write("nb/deep.py", "")
+    write("nb/nb.csv", "")
+    nb = {
+        "cells": [
+            {"cell_type": "code", "source": ["%matplotlib inline\n"]},
+            {"cell_type": "code", "source": "import nb_helper\n"},
+        ],
+        "metadata": {"kernelspec": {"language": "python"}},
+    }
+    write("nb/analysis.ipynb", json.dumps(nb))
+    assert detect("jupyter-notebook", "nb/analysis.ipynb") == [
+        "nb/deep.py",
+        "nb/nb.csv",
+        "nb/nb_helper.py",
+    ]
+    # Julia includes, relative to the including file, with a cycle
+    write("jl/main.jl", 'include("sub/a.jl")\n')
+    write("jl/sub/a.jl", 'include("b.jl")\n')
+    write("jl/sub/b.jl", 'include("a.jl")\ndata = readdlm("in.csv")\n')
+    write("in.csv", "")
+    assert detect("julia-script", "jl/main.jl") == [
+        "in.csv",
+        "jl/sub/a.jl",
+        "jl/sub/b.jl",
+    ]
+    # Shell scripts sourced, relative to where the script runs, with a
+    # cycle, and one named by a variable skipped
+    write("sh/main.sh", "source sh/lib.sh\nsource $HOME/x.sh\n")
+    write("sh/lib.sh", ". ./sh/lib2.sh  # comment\ncat in.csv\n")
+    write("sh/lib2.sh", "source sh/lib.sh\n")
+    assert detect("shell-script", "sh/main.sh") == [
+        "in.csv",
+        "sh/lib.sh",
+        "sh/lib2.sh",
+    ]
+
+
 # Dependency detection tests
 
 

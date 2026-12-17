@@ -305,6 +305,17 @@ def test_run_targets_skip_unrelated_subproject_preparation(tmp_dir):
     assert "sub2:sub2-env:" in out
     assert "unused-env:" not in out
     assert "Checking environments for subproject: sub1" not in out
+    # What's upstream is read from the pipeline as last compiled, which
+    # says too little once a stage reads from a subproject it didn't, so
+    # it's read again after compiling
+    ck_info = calkit.load_calkit_info()
+    ck_info["pipeline"]["stages"]["use-a"]["inputs"].append(
+        "sub1/subproject.txt"
+    )
+    write_ck_info("calkit.yaml", ck_info)
+    out = run_verbose("use-a")
+    assert "sub1:sub-env:" in out
+    assert "Checking environments for subproject: sub2" not in out
 
 
 def init_isolated_subproject(path, stages):

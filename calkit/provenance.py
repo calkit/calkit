@@ -1930,10 +1930,23 @@ def get_path_provenance(
             ),
             None,
         )
+        # Statuses are keyed as stages are shown, e.g., an item's own stage
+        # as the item
+        made_by = calkit.pipeline.get_lock_stage_for_output(
+            path,
+            dvc_lock,
+            valid_stages={
+                name
+                for name in lock_stages
+                if calkit.pipeline.get_shown_stage_name(name) in stage_statuses
+            },
+        )
         return (
             declared
-            or calkit.pipeline.get_lock_stage_for_output(
-                path, dvc_lock, valid_stages=set(stage_statuses)
+            or (
+                calkit.pipeline.get_shown_stage_name(made_by)
+                if made_by is not None
+                else None
             )
             or calkit.pipeline.get_stage_for_output(path, ck_info)
         )
@@ -2134,23 +2147,31 @@ def get_path_provenance(
         for name in list(lock_stages) + list(yaml_stages)
     }
     for name, deps in stage_deps.items():
-        base = name.split("@")[0]
-        dvc_wdir = (yaml_stages.get(base) or {}).get("wdir") or ""
+        yaml_stage = yaml_stages.get(name.split("@")[0]) or {}
+        dvc_wdir = yaml_stage.get("wdir") or ""
         for dep in deps:
             dep = dep.get("path") if isinstance(dep, dict) else dep
             if not isinstance(dep, str) or "${" in dep:
                 continue
             dep = posixpath.normpath(posixpath.join(dvc_wdir, dep))
             if path == dep or path.startswith(dep + "/"):
-                out["input_to_stages"].append(base)
+                # What detecting a stage's inputs reads, the stage does
+                out["input_to_stages"].append(
+                    calkit.pipeline.get_calkit_stage_name(name)
+                )
                 break
     out["input_to_stages"] = list(dict.fromkeys(out["input_to_stages"]))
-    # What those stages make, e.g., a figure from this data
+    # What those stages make, e.g., a figure from this data, but not the
+    # inputs they're detected to read
     for name in list(lock_stages) + list(yaml_stages):
-        base = name.split("@")[0]
-        if base not in out["input_to_stages"]:
+        base = calkit.pipeline.get_calkit_stage_name(name)
+        parsed = calkit.pipeline.parse_generated_stage_name(name)
+        if base not in out["input_to_stages"] or (
+            parsed is not None and parsed[1] is None
+        ):
             continue
-        dvc_wdir = (yaml_stages.get(base) or {}).get("wdir") or ""
+        yaml_stage = yaml_stages.get(name.split("@")[0]) or {}
+        dvc_wdir = yaml_stage.get("wdir") or ""
         outs = (lock_stages.get(name) or {}).get("outs") or (
             yaml_stages.get(name) or {}
         ).get("outs")
@@ -2173,7 +2194,6 @@ def get_path_provenance(
             out["stale_reason"] = "pipeline"
         elif stage in (frozen or set()) and out["stale_reason"] is None:
             out["stale_reason"] = "frozen"
-    base = stage.split("@")[0]
     ck_stage = get_ck_stage(stage)
     source = None
     if ck_stage is not None:
@@ -2201,9 +2221,17 @@ def get_path_provenance(
             out["source"] = source
         elif isinstance(ck_stage.get("command"), str):
             out["command"] = ck_stage["command"]
-    # What DVC tracks it reading, from the run if there was one
-    lock_stage = lock_stages.get(stage) or {}
-    yaml_stage = yaml_stages.get(base) or {}
+    # What DVC tracks it reading, from the run if there was one, by DVC's
+    # name for it, e.g., the stage an item compiled to
+    dvc_name = stage
+    if stage not in lock_stages and "@" in stage:
+        item_stage_name = calkit.pipeline.get_item_stage_name(
+            *stage.split("@", 1)
+        )
+        if item_stage_name in lock_stages or item_stage_name in yaml_stages:
+            dvc_name = item_stage_name
+    lock_stage = lock_stages.get(dvc_name) or {}
+    yaml_stage = yaml_stages.get(dvc_name.split("@")[0]) or {}
     dvc_wdir = yaml_stage.get("wdir") or ""
     deps = [
         dep.get("path") if isinstance(dep, dict) else dep

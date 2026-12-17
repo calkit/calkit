@@ -6837,7 +6837,10 @@ def get_project_publication_components(
     pub_stage = valid_ck_stages.get(pub_stage_name or "")
     for inp in pub_stage.inputs if pub_stage is not None else []:
         if isinstance(inp, InputsFromStageOutputs):
-            src_stage = valid_ck_stages.get(inp.from_stage_outputs)
+            # One item's outputs can be named, like 'stage@item'
+            src_stage = valid_ck_stages.get(
+                inp.from_stage_outputs.split("@")[0]
+            )
             raw_paths = src_stage.dvc_out_paths if src_stage else []
         else:
             raw_paths = [inp if isinstance(inp, str) else inp.path]

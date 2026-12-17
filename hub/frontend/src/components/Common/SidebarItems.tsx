@@ -226,6 +226,7 @@ const SidebarItems = ({ onClose, basePath }: SidebarItemsProps) => {
                 top: 0,
                 bottom: items[index + 1]?.nested ? 0 : "50%",
                 borderLeftWidth: "1px",
+                borderLeftStyle: "solid",
                 borderColor: lineColor,
               }
             : undefined
@@ -239,6 +240,7 @@ const SidebarItems = ({ onClose, basePath }: SidebarItemsProps) => {
                 top: "50%",
                 width: "8px",
                 borderTopWidth: "1px",
+                borderTopStyle: "solid",
                 borderColor: lineColor,
               }
             : undefined

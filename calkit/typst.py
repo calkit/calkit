@@ -9,9 +9,11 @@ import posixpath
 import re
 from dataclasses import dataclass
 
-# Written beside each document that imports it, and kept in Git, so the
-# document compiles the same without Calkit
+# Written where each Typst file that imports it looks for it, and kept in
+# Git, so the document compiles the same without Calkit
 LIBRARY_FNAME = "calkit.typ"
+# How the library starts, which says a file is Calkit's to rewrite
+_LIBRARY_MARKER = "// Written by Calkit"
 COMPONENT_KINDS = ("value", "refval", "figure", "table", "include")
 # A string literal, with Typst's escapes
 _STRING = r'"((?:[^"\\\n]|\\.)*)"'
@@ -27,7 +29,19 @@ _FORMAT_RE = re.compile(r"\bformat:\s*" + _STRING)
 # A local file imported or included, not a package, e.g., @preview/x
 _LOAD_RE = re.compile(r"#?\b(?:import|include)\s+" + r'"([^"@\n][^"\n]*)"')
 _IMPORTS_LIBRARY_RE = re.compile(
-    r"#?\bimport\s+\"(?:[^\"\n]*/)?" + re.escape(LIBRARY_FNAME) + r"\""
+    r"#?\bimport\s+\"([^\"@\n][^\"\n]*/)?" + re.escape(LIBRARY_FNAME) + r"\""
+)
+# Typst's own functions reading a file, given its path
+READ_FUNCTIONS = (
+    "image",
+    "bibliography",
+    "read",
+    "csv",
+    "json",
+    "yaml",
+    "toml",
+    "xml",
+    "cbor",
 )
 _ESCAPES = {"n": "\n", "t": "\t", "r": "\r", '"': '"', "\\": "\\"}
 
@@ -57,6 +71,57 @@ def imports_library(text: str) -> bool:
     return _IMPORTS_LIBRARY_RE.search(text) is not None
 
 
+def _resolve(target: str, folder: str) -> str | None:
+    """A path as Typst resolves it from a file in a folder, relative to the
+    project, its root, or None if it's outside.
+    """
+    rel = posixpath.normpath(
+        target.lstrip("/")
+        if target.startswith("/")
+        else posixpath.join(folder, target)
+    )
+    return None if rel == ".." or rel.startswith("../") else rel
+
+
+def get_library_paths(text: str, path: str) -> list[str]:
+    """Where a Typst file at a path, relative to the project, imports
+    Calkit's library from.
+    """
+    found = []
+    for m in _IMPORTS_LIBRARY_RE.finditer(_strip_comments(text)):
+        rel = _resolve(m.group(0).split('"')[1], posixpath.dirname(path))
+        if rel is not None and rel not in found:
+            found.append(rel)
+    return found
+
+
+def extract_read_paths(
+    text: str, path: str, functions: tuple[str, ...] = READ_FUNCTIONS
+) -> list[str]:
+    """The files a Typst file at a path reads with Typst's own functions,
+    e.g., ``image`` or ``csv``, where the path is written out, or a list of
+    them is, e.g., for ``bibliography``, relative to the project.
+    """
+    names = "|".join(functions)
+    stripped = _strip_comments(text)
+    targets = [
+        _unescape(m.group(1))
+        for m in re.finditer(
+            rf"(?<![\w.-])(?:{names})\(\s*" + _STRING, stripped
+        )
+    ]
+    for m in re.finditer(
+        rf"(?<![\w.-])(?:{names})\(\s*\(([^()]*)\)", stripped
+    ):
+        targets += [_unescape(s) for s in _STRING_RE.findall(m.group(1))]
+    found = []
+    for target in targets:
+        rel = _resolve(target, posixpath.dirname(path)) if target else None
+        if rel is not None and rel not in found:
+            found.append(rel)
+    return found
+
+
 def _unescape(text: str) -> str:
     return re.sub(
         r"\\(.)", lambda m: _ESCAPES.get(m.group(1), m.group(1)), text
@@ -71,9 +136,10 @@ def _strip_comments(text: str) -> str:
         text,
         flags=re.DOTALL,
     )
-    # Not // in a string, e.g., a URL
+    # Not // in a string, or a URL, which Typst links in markup
     return re.sub(
-        r'^((?:[^"\n/]|"(?:[^"\\\n]|\\.)*"|/(?!/))*)//[^\n]*',
+        r'^((?:(?<=http:)//|(?<=https:)//|[^"\n/]|"(?:[^"\\\n]|\\.)*"'
+        r"|/(?!/))*)(?<!http:)(?<!https:)//[^\n]*",
         r"\1",
         out,
         flags=re.M,
@@ -191,19 +257,29 @@ def extract_loaded_paths(
     return found
 
 
-def write_library(document_path: str, wdir: str | None = None) -> None:
-    """Write the library beside a document, leaving it alone if it's already
-    right so its timestamp doesn't change.
+def write_library(path: str, wdir: str | None = None) -> bool:
+    """Write the library at a path, unless something other than Calkit
+    wrote what's there, e.g., someone's own ``calkit.typ``, or it's a link,
+    returning whether it's there.
+
+    It's left alone if it's already right, so its timestamp doesn't change.
     """
-    rel = posixpath.join(posixpath.dirname(document_path), LIBRARY_FNAME)
-    fpath = os.path.join(wdir or "", rel)
+    fpath = os.path.join(wdir or "", path)
     content = get_library_text()
+    if os.path.islink(fpath):
+        return False
     try:
         with open(fpath, encoding="utf-8") as f:
-            if f.read() == content:
-                return
-    except OSError:
-        pass
+            existing = f.read()
+    except FileNotFoundError:
+        existing = None
+    except (OSError, UnicodeDecodeError):
+        return False
+    if existing == content:
+        return True
+    if existing is not None and not existing.startswith(_LIBRARY_MARKER):
+        return False
     os.makedirs(os.path.dirname(fpath) or ".", exist_ok=True)
     with open(fpath, "w", encoding="utf-8", newline="\n") as f:
         f.write(content)
+    return True

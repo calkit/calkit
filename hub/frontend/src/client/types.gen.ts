@@ -3259,6 +3259,10 @@ export type LatexCommentsMove = {
    * Ref
    */
   ref?: string | null
+  /**
+   * Artifact Type
+   */
+  artifact_type?: "publication" | "presentation"
 }
 
 /**

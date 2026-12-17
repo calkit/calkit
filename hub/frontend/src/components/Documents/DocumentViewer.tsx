@@ -286,6 +286,8 @@ function useSourceComments(
         if (!range) throw new Error("Selected text not found in source")
         return engine!.comments.add(text, range[0], range[1], newEntry(body))
       }),
+    postOnDocument: (body: string) =>
+      commit((text) => engine!.comments.addToDocument(text, newEntry(body))),
     reply: (parentId: string, body: string) =>
       commit((text) => engine!.comments.reply(text, parentId, newEntry(body))),
     resolve: (id: string, resolved: boolean) =>
@@ -735,6 +737,7 @@ export default function DocumentViewer({
     doc.path,
     gitRef,
     mode === "built" && pdfThreadsInSource,
+    doc.category === "presentation" ? "presentation" : "publication",
   )
   const source = useSourceComments(
     engine,
@@ -828,15 +831,15 @@ export default function DocumentViewer({
     comments: source.comments,
     isLoading: source.isLoading,
     canComment: canWrite,
-    emptyText: canWrite ? "Select text in document to comment" : "No comments",
+    emptyText: "No comments",
     onHighlightClick: (c: PanelComment) =>
       c.highlightText && setFind({ text: c.highlightText }),
-    onPostComment: (body: string) => {
-      if (!selection) throw new Error("Select text to comment on")
-      return source
-        .post(selection.text, selection.n, body)
-        .then(() => setSelection(null))
-    },
+    // Without a selection, on the whole document
+    onPostComment: (body: string) =>
+      (selection
+        ? source.post(selection.text, selection.n, body)
+        : source.postOnDocument(body)
+      ).then(() => setSelection(null)),
     onPostReply: (parentId: string, body: string) =>
       source.reply(parentId, body),
     onResolve: (id: string, resolved: boolean) => {

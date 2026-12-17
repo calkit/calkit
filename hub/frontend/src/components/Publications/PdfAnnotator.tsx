@@ -142,6 +142,8 @@ export function useLatexComments(
   path: string,
   gitRef: string | null | undefined,
   enabled: boolean,
+  // What hub comments to move into the source are kept as
+  artifactType: "publication" | "presentation" = "publication",
 ) {
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
@@ -213,7 +215,7 @@ export function useLatexComments(
     mutationFn: () =>
       ProjectsService.postProjectLatexCommentsMove({
         ...ids,
-        latexCommentsMove: { path, ref },
+        latexCommentsMove: { path, ref, artifact_type: artifactType },
       }).then((response) => response.data),
     onSuccess: (data: LatexComments) => {
       queryClient.setQueryData(queryKey, data)
@@ -497,6 +499,7 @@ export default function PdfAnnotator({
     publicationPath,
     gitRef,
     latex,
+    artifactType === "presentation" ? "presentation" : "publication",
   )
 
   const commentsQuery = useQuery({

@@ -324,6 +324,27 @@ export const quartoEngine: DocumentEngine = {
         occ,
       ).text
     },
+    // Quarto's are marks in the text, so one on the whole document goes on
+    // its first paragraph, after any front matter
+    addToDocument(text, entry) {
+      const lines = text.split("\n")
+      const end =
+        lines[0]?.trimEnd() === "---"
+          ? lines.findIndex((l, i) => i > 0 && l.trimEnd() === "---")
+          : -1
+      return addComment(
+        text,
+        end + 2,
+        {
+          entries: [{ ...entry, attrs: [] }],
+          highlight: null,
+          resolved: false,
+          id: newCommentId(),
+          attrs: [],
+        },
+        0,
+      ).text
+    },
     reply: (text, key, entry) =>
       changeThread(text, key, (t) => ({
         ...t,

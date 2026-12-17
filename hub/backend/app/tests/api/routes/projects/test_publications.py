@@ -440,6 +440,38 @@ def test_get_project_publication_components(
         assert by_path["figures/gen.png"]["via"] == "included"
         # One that's already an input is listed once
         assert by_path["data/table.csv"]["via"] == "input"
+        # What Calkit writes for other formats, and the files a page's build
+        # puts beside it, aren't listed, and code written by hand is authored
+        for rel in [
+            "_extensions/calkit/calkit.lua",
+            "sub/_extensions/calkit/_extension.yml",
+            "calkit.typ",
+            "_plugins/calkit.mjs",
+            "paper_files/libs/quarto.js",
+            "filter.lua",
+            "_quarto.yml",
+        ]:
+            os.makedirs(
+                os.path.dirname(os.path.join(wdir, "paper", rel)),
+                exist_ok=True,
+            )
+            with open(os.path.join(wdir, "paper", rel), "w") as f:
+                f.write("x")
+        resp = client.get(
+            f"{URL}/components",
+            params={"path": "paper/paper.pdf"},
+            headers=normal_user_token_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        by_path = {item["path"]: item for item in resp.json()["items"]}
+        assert not any(
+            "_extensions/calkit/" in p
+            or p.endswith(("calkit.typ", "calkit.mjs"))
+            or p.startswith("paper/paper_files/")
+            for p in by_path
+        )
+        for authored in ["paper/filter.lua", "paper/_quarto.yml"]:
+            assert by_path[authored]["kind"] == "authored", authored
         # A path leaving the project is refused
         resp = client.get(
             f"{URL}/components",

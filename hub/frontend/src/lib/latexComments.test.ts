@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  DOCUMENT_COMMENTS_HEADING,
   addComment,
+  addDocumentComment,
   commentDate,
   editComment,
   getTypstRawFlags,
@@ -382,6 +384,49 @@ describe("latex comments", () => {
     expect(ids("a.md")).toEqual(["md"])
     expect(ids("a.markdown")).toEqual(["md"])
     expect(ids()).toEqual(["tex", "typ", "md"])
+  })
+
+  it("adds whole-document threads to their block, wherever it is", () => {
+    const thread = (text: string, flags: object) => ({
+      entries: [{ author: "A", email: null, date: null, text }],
+      highlight: null,
+      occ: 0,
+      resolved: false,
+      id: newCommentId(),
+      issue: null,
+      attrs: [],
+      ...flags,
+    })
+    for (const [ext, flags, body, start, prefix] of [
+      [".tex", {}, ["\\section{A}", "Text."], 0, "% "],
+      [".typ", { typst: true }, ["= A", "Text."], 0, "// "],
+      [
+        ".md",
+        { markdown: true },
+        ["---", "title: A", "---", "Text."],
+        3,
+        "<!-- ",
+      ],
+    ] as const) {
+      const lines = addDocumentComment([...body], thread("First", flags))
+      const heading = lines[start]
+      expect(heading.startsWith(prefix)).toBe(true)
+      expect(heading).toContain(DOCUMENT_COMMENTS_HEADING)
+      expect(lines.slice(0, start)).toEqual(body.slice(0, start))
+      expect(lines.slice(-body.length + start)).toEqual(body.slice(start))
+      // Moved to the end, the block still gets the next one
+      const [first] = parseComments(lines, `a${ext}`)
+      const block = lines.slice(
+        first.lineno - 1,
+        first.lineno - 1 + first.nlines,
+      )
+      const moved = [...body, "", heading, ...block]
+      const after = addDocumentComment(moved, thread("Second", flags))
+      const found = parseComments(after, `a${ext}`)
+      expect(found.map((t) => t.entries[0].text)).toEqual(["First", "Second"])
+      expect(after.filter((l) => l === heading)).toHaveLength(1)
+      expect(found[1].lineno).toBe(found[0].lineno + found[0].nlines)
+    }
   })
 
   it("makes IDs and dates as the schema writes them", () => {

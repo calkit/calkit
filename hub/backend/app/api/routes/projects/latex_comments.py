@@ -16,6 +16,7 @@ from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import Literal
 
 import git
 import requests
@@ -246,9 +247,19 @@ def _locate_selection(
     selection = layout.selection(highlight.get("position") or {})
     if selection is None:
         return None
-    start, context = selection
-    blk = calkit.latex.locate_block(
-        doc.source, text=context, read=doc.reader(rev)
+    start, contexts = selection
+    read = doc.reader(rev)
+    blk = next(
+        (
+            b
+            for context in contexts
+            if (
+                b := calkit.latex.locate_block(
+                    doc.source, text=context, read=read
+                )
+            )
+        ),
+        None,
     )
     if blk is None:
         return None
@@ -627,17 +638,17 @@ def post_project_latex_comment(
 
     def edit(read: Read) -> dict[str, str]:
         if paragraph is None:
-            # On the whole document, at the top of it
-            path, lineno = doc.source, 1
-        else:
-            blk = calkit.latex.locate_block(
-                doc.source, text=paragraph, read=read
+            # On the whole document, with the others on it
+            lines = (read(doc.source) or "").split("\n")
+            calkit.latex.add_document_comment(doc.source, lines, tc)
+            where["path"] = doc.source
+            return {doc.source: "\n".join(lines)}
+        blk = calkit.latex.locate_block(doc.source, text=paragraph, read=read)
+        if blk is None:
+            raise HTTPException(
+                409, "That paragraph changed since the PDF was built"
             )
-            if blk is None:
-                raise HTTPException(
-                    409, "That paragraph changed since the PDF was built"
-                )
-            path, lineno = blk.path, blk.lineno
+        path, lineno = blk.path, blk.lineno
         lines = (read(path) or "").split("\n")
         tc.typst = calkit.latex.is_typst(path)
         calkit.latex.add_comment(lines, lineno, tc)
@@ -752,6 +763,8 @@ def delete_project_latex_comment(
 class LatexCommentsMove(BaseModel):
     path: str
     ref: str | None = None
+    # What the comments were made on, as they're kept here
+    artifact_type: Literal["publication", "presentation"] = "publication"
 
 
 @router.post("/projects/{owner_name}/{project_name}/latex-comments/move")
@@ -784,7 +797,7 @@ def post_project_latex_comments_move(
         session.exec(
             select(ProjectComment)
             .where(ProjectComment.project_id == doc.project.id)
-            .where(ProjectComment.artifact_type == "publication")
+            .where(ProjectComment.artifact_type == req.artifact_type)
             .where(ProjectComment.artifact_path == req.path)
             .where(col(ProjectComment.moved_to_source).is_(None))
         ).all()
@@ -841,6 +854,7 @@ def post_project_latex_comments_move(
 
     def edit(read: Read) -> dict[str, str]:
         placed = []
+        whole: list[calkit.latex.TexComment] = []
         for i, (paragraph, quote, original) in enumerate(moving):
             tc = deepcopy(original)
             blk = (
@@ -854,9 +868,11 @@ def post_project_latex_comments_move(
                 # Keep what it was about, since where can't be found
                 tc.entries[0].text = f'On "{quote}": {tc.entries[0].text}'
                 tc.highlight, tc.highlight_occ = None, 0
-            # Without a place, it's on the whole document, at the top of it
-            path, lineno = (blk.path, blk.lineno) if blk else (doc.source, 1)
-            placed.append((path, lineno, i, tc))
+            # Without a place, it's on the whole document, added below
+            if blk is None:
+                whole.append(tc)
+            else:
+                placed.append((blk.path, blk.lineno, i, tc))
         files: dict[str, list[str]] = {}
         # From the bottom up, so the places above don't move, and in order
         # on one paragraph, since each goes below those already above it
@@ -867,6 +883,13 @@ def post_project_latex_comments_move(
                 files[path] = (read(path) or "").split("\n")
             tc.typst = calkit.latex.is_typst(path)
             calkit.latex.add_comment(files[path], lineno, tc)
+        # Last, since they may be anywhere in the file, in creation order
+        for tc in whole:
+            if doc.source not in files:
+                files[doc.source] = (read(doc.source) or "").split("\n")
+            calkit.latex.add_document_comment(
+                doc.source, files[doc.source], tc
+            )
         return {path: "\n".join(lines) for path, lines in files.items()}
 
     commit = _commit(

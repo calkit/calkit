@@ -13,7 +13,7 @@ import {
 
 // Rendered by `QuartoComment.render` in calkit/quarto.py, so the two agree
 const RENDERED =
-  '[!! the wake recovers][>> Is \\[this\\] right?]{#c-0a1b2c3d author="A. Reviewer" email="a.reviewer@uni.edu" date="2026-09-06 08:44" resolved="true" issue="https://github.com/o/p/issues/7"}[>> Reply: "yes".]{reply-to="c-0a1b2c3d" author="Person, Other" extra="y"}'
+  '[!! the wake recovers][>> Is \\[this\\] right?]{#c-0a1b2c3d author="A. Reviewer" email="a.reviewer@uni.edu" date="2026-09-06 08:44" resolved="true" issue="https://github.com/o/p/issues/7"}[>> Reply: \\"yes\\".]{reply-to="c-0a1b2c3d" author="Person, Other" extra="y"}'
 
 describe("quarto comments", () => {
   it("parses and renders the schema as calkit does", () => {
@@ -168,6 +168,29 @@ describe("quarto comments", () => {
         null,
         "Not ` here",
         'Run `ls` now.[>> Not \\` here]{author="Me"}',
+      ],
+      // Markup in the text is escaped, so it can't break the document
+      [
+        "Text.",
+        1,
+        null,
+        'Is $x$ {a} **b** "c" <i> @fig-a ~d~ ^e^ | f_g?',
+        'Text.[>> Is \\$x\\$ \\{a\\} \\*\\*b\\*\\* \\"c\\" \\<i\\> \\@fig-a \\~d\\~ \\^e\\^ \\| f\\_g?]{author="Me"}',
+      ],
+      // A figure stays one, with the thread in a paragraph of its own
+      [
+        "![A fit.](fit.png){#fig-a}\n\nNext.",
+        1,
+        null,
+        "x",
+        '![A fit.](fit.png){#fig-a}\n\n[>> x]{author="Me"}\n\nNext.',
+      ],
+      [
+        "Intro.\n\n![A fit.](fit.png)",
+        3,
+        null,
+        "x",
+        'Intro.\n\n![A fit.](fit.png)\n\n[>> x]{author="Me"}',
       ],
     ]
     for (const [d, line, highlight, msg, expected] of cases) {

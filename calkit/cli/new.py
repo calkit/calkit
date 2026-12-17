@@ -1097,11 +1097,30 @@ def new_document(
     from calkit.latex import escape_tex
     from calkit.models.core import PresentationKind, PublicationKind
 
+    def check_inside(rel: str) -> None:
+        # Where it resolves, since a symlink could send a write anywhere
+        real = os.path.realpath(rel)
+        root = os.path.realpath(".")
+        git_dir = os.path.join(root, ".git")
+        if not (real == root or real.startswith(root + os.sep)) or (
+            real == git_dir or real.startswith(git_dir + os.sep)
+        ):
+            raise_error(f"{rel} is outside the project")
+
     # Check inputs
     posix_path = pathlib.PurePosixPath(path.replace("\\", "/"))
-    if posix_path.is_absolute() or ".." in posix_path.parts:
+    if (
+        posix_path.is_absolute()
+        or ".." in posix_path.parts
+        or ".git" in posix_path.parts
+    ):
         raise_error("Document path must be inside the project")
     path = posix_path.as_posix()
+    check_inside(path)
+    if posix_path.suffix.lower() == ".typ":
+        check_inside(
+            posixpath.join(posixpath.dirname(path), calkit.typst.LIBRARY_FNAME)
+        )
     ext = posix_path.suffix.lower()
     if ext not in [".tex", ".qmd", ".typ", ".md", ".markdown"]:
         raise_error(
@@ -1156,6 +1175,7 @@ def new_document(
                     content = data.decode("utf-8")
                 else:
                     dest = posixpath.join(posixpath.dirname(path), fname)
+                    check_inside(dest)
                     if os.path.exists(dest) and not overwrite:
                         raise_error(f"{dest} already exists")
                     template_files[dest] = data
@@ -1594,6 +1614,14 @@ def new_comment(
             "--occ", help="Which occurrence of the highlight text, from 0."
         ),
     ] = 0,
+    column: Annotated[
+        int | None,
+        typer.Option(
+            "--column",
+            help="Where the highlight starts on --line, from 0, to set --occ "
+            "from; it's dropped where it can't go, e.g., in Quarto code.",
+        ),
+    ] = None,
     author: Annotated[
         str | None,
         typer.Option("--author", help="Defaults to Git's user.name."),
@@ -1659,6 +1687,15 @@ def new_comment(
     if path.lower().endswith(".qmd"):
         import calkit.quarto
 
+        content = pathlib.Path(path).read_text(encoding="utf-8")
+        if highlight and column is not None:
+            found = calkit.quarto.get_highlight_occ(
+                content, line, column, highlight
+            )
+            if found is None:
+                highlight = None
+            else:
+                occ = found
         entry = comment_entry(text, author, email)
         thread = calkit.quarto.QuartoComment(
             [
@@ -1669,7 +1706,6 @@ def new_comment(
             highlight=highlight or None,
             id=calkit.quarto.new_comment_id(),
         )
-        content = pathlib.Path(path).read_text(encoding="utf-8")
         try:
             content, thread = calkit.quarto.add_comment(
                 content, line, thread, occ=occ
@@ -1688,6 +1724,10 @@ def new_comment(
             typer.echo(thread.id)
         return
     lines = pathlib.Path(path).read_text(encoding="utf-8").split("\n")
+    if highlight and column is not None:
+        occ = calkit.latex.get_highlight_occ(
+            path, lines, line, column, highlight
+        )
     tc = calkit.latex.TexComment(
         [comment_entry(text, author, email)],
         highlight=highlight or None,

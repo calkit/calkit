@@ -50,6 +50,10 @@ interface ComponentModalProps {
   summary?: string
   // After its code or stage was saved, which can change what it shows
   onChanged: () => void
+  // Files open in the editor this is over, which are changed there rather
+  // than committed separately, and how to show one there
+  editorPaths?: string[]
+  onOpenInEditor?: (path: string) => void
 }
 
 const IMAGE_TYPES: Record<string, string> = {
@@ -76,6 +80,8 @@ const ComponentModal = ({
   bytes,
   summary,
   onChanged,
+  editorPaths = [],
+  onOpenInEditor,
 }: ComponentModalProps) => {
   const codeEditor = useDisclosure()
   const stageEditor = useDisclosure()
@@ -146,6 +152,8 @@ const ComponentModal = ({
     : path && !stageName && isEditableText(path)
       ? path
       : null
+  const inEditor =
+    !!codePath && !!onOpenInEditor && editorPaths.includes(codePath)
   const status = stageName
     ? pipelineQuery.data?.stage_statuses?.[stageName]?.status
     : undefined
@@ -240,10 +248,21 @@ const ComponentModal = ({
             )
           )}
           <HStack spacing={2} mt={3} flexWrap="wrap">
-            {codePath && isEditableText(codePath) && (
-              <Button size="sm" variant="primary" onClick={codeEditor.onOpen}>
-                Edit code
+            {inEditor ? (
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => onOpenInEditor?.(codePath)}
+              >
+                Show in editor
               </Button>
+            ) : (
+              codePath &&
+              isEditableText(codePath) && (
+                <Button size="sm" variant="primary" onClick={codeEditor.onOpen}>
+                  Edit code
+                </Button>
+              )
             )}
             {codePath?.endsWith(".ipynb") && (
               <Link
@@ -286,7 +305,7 @@ const ComponentModal = ({
           )}
         </ModalBody>
       </ModalContent>
-      {codeEditor.isOpen && codePath && (
+      {codeEditor.isOpen && codePath && !inEditor && (
         <FileEditorModal
           isOpen={codeEditor.isOpen}
           onClose={() => {

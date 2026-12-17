@@ -1077,9 +1077,19 @@ def post_project(
     repo_api_url = f"https://api.github.com/repos/{owner_name}/{repo_name}"
     resp = requests.get(repo_api_url, headers=headers)
     # A project in a folder goes by the name in its own calkit.yaml, which is
-    # how the CLI addresses it, over the form's guess; one not pushed yet
-    # keeps the name it's sent, e.g., from the CLI, which read it locally
-    if project_in.path is not None and resp.status_code == 200:
+    # how the CLI addresses it, over a form's guess from the folder or repo;
+    # one not pushed yet, or sent another name, keeps the name it's sent,
+    # e.g., from the CLI, which read it locally
+    guesses = {
+        posixpath.basename(project_in.path or "").lower(),
+        repo_name.lower().removesuffix(".git"),
+    }
+    named_in = None
+    if (
+        project_in.path is not None
+        and resp.status_code == 200
+        and project_in.name in guesses
+    ):
         try:
             ck_resp = requests.get(
                 f"{repo_api_url}/contents/{project_in.path}/calkit.yaml",
@@ -1097,7 +1107,15 @@ def post_project(
         if isinstance(folder_ck_info, dict):
             folder_name = folder_ck_info.get("name")
             if isinstance(folder_name, str) and len(folder_name.strip()) >= 3:
+                named_in = f"{project_in.path}/calkit.yaml"
                 project_in.name = folder_name.strip().lower()
+                if SUBPROJECT_SEP in project_in.name:
+                    raise HTTPException(
+                        400,
+                        f"Name in {named_in} can't contain '{SUBPROJECT_SEP}'",
+                    )
+                if len(project_in.name) > 255:
+                    raise HTTPException(400, f"Name in {named_in} is too long")
     # A repo can hold several projects, e.g., examples in subfolders, but
     # each folder only one
     occupied = any(
@@ -1126,7 +1144,9 @@ def post_project(
         ).first()
     ):
         raise HTTPException(
-            409, f"Name '{project_in.name}' is already used by another project"
+            409,
+            f"Name '{project_in.name}' is already used by another project"
+            + (f"; rename it in {named_in}" if named_in else ""),
         )
     elif resp.status_code == 404:
         if project_in.git_repo_exists:
@@ -2772,15 +2792,26 @@ def put_project_contents(
     repo = get_repo(
         project=project, user=current_user, session=session, ttl=None
     )
-    dirname = os.path.dirname(path)
-    os.makedirs(os.path.join(repo.working_dir, dirname), exist_ok=True)
-    with open(os.path.join(repo.working_dir, path), "wb") as f:
+    # Relative to the project, as reads are, which may be a folder of the
+    # repo
+    project_dir = get_project_dir(repo, project.path)
+    fpath = os.path.join(project_dir, path)
+    if (
+        not path.strip("/")
+        or ".git" in path.split("/")
+        or not _inside(project_dir, fpath)
+        or _inside(os.path.join(str(repo.working_dir), ".git"), fpath)
+        or os.path.isdir(fpath)
+    ):
+        raise HTTPException(400, "Path must name a file in the project")
+    os.makedirs(os.path.dirname(fpath), exist_ok=True)
+    with open(fpath, "wb") as f:
         f.write(file.file.read())
-    repo.git.add(path)
-    if repo.git.diff(["--staged", path]):
+    repo.git.add(fpath)
+    if repo.git.diff(["--staged", fpath]):
         commit_message = message or f"Upload {path} from web"
         repo.git.commit(["-m", commit_message])
-        push_and_expire(project, repo)
+        push_and_expire(project, repo, in_folder=True)
     else:
         raise HTTPException(
             400,
@@ -2793,7 +2824,7 @@ def put_project_contents(
         name=os.path.basename(path),
         path=path,
         type="file",
-        size=os.path.getsize(os.path.join(repo.working_dir, path)),
+        size=os.path.getsize(fpath),
         in_repo=True,
     )
 
@@ -5126,10 +5157,27 @@ def post_project_comment(
             "",
             comment_in.comment,
         ]
+        page = None
         if comment_in.highlight:
             highlighted_text = comment_in.highlight.content.get("text", "")
             if highlighted_text:
                 body_lines += ["", f"> {highlighted_text}"]
+            position = comment_in.highlight.position or {}
+            page = (
+                position.get("pageNumber")
+                if isinstance(position, dict)
+                else None
+            )
+        body_lines += [
+            "",
+            make_comment_issue_footer(
+                project,
+                comment_in.artifact_path,
+                git_rev,
+                page=page if isinstance(page, int) else None,
+                comment_id=str(comment.id),
+            ),
+        ]
         issue_url = _try_create_github_issue(
             session=session,
             current_user=current_user,
@@ -5470,6 +5518,88 @@ def _try_create_github_issue(
         )
         return None
     return resp.json().get("html_url")
+
+
+def make_comment_issue_footer(
+    project: Project,
+    path: str,
+    rev: str | None,
+    source_path: str | None = None,
+    line: int | None = None,
+    page: int | None = None,
+    comment_id: str | None = None,
+) -> str:
+    """The end of an issue made from a comment, saying where the comment is,
+    as a link to the file at the commit it was made on and as fields in an
+    HTML comment that tooling can read, so the issue leads back to it.
+    """
+    target = source_path or path
+    # Paths are the project's, which may be in a folder of its repo
+    repo_target = (
+        posixpath.join(project.path, target) if project.path else target
+    )
+    lines = []
+    if project.github_repo and rev:
+        url = f"https://github.com/{project.github_repo}/blob/{rev}/{repo_target}"
+        where = f"`{target}`"
+        if line:
+            url += f"#L{line}"
+            where += f" line {line}"
+        if page:
+            where += f", page {page}"
+        lines.append(f"At [{where}]({url}) in `{rev[:7]}`.")
+    fields = {
+        "project": f"{project.owner_account_name}/{project.name}",
+        "path": path,
+        "rev": rev,
+        "source": source_path,
+        "line": line,
+        "page": page,
+        "comment-id": comment_id,
+    }
+    lines.append(
+        "<!-- calkit-comment\n"
+        + "".join(f"{k}: {v}\n" for k, v in fields.items() if v)
+        + "-->"
+    )
+    return "\n\n".join(lines)
+
+
+def _try_edit_github_issue_body(
+    session: Session,
+    current_user: User,
+    external_url: str,
+    body: str,
+) -> None:
+    """Replace a linked GitHub issue's body, keeping who wrote it."""
+    try:
+        parts = external_url.rstrip("/").split("/")
+        issue_number = int(parts[-1])
+        repo = f"{parts[-4]}/{parts[-3]}"
+    except Exception:
+        return
+    token = _github_token_for_repo(session, current_user, repo)
+    if token is None:
+        return
+    try:
+        resp = requests.patch(
+            f"https://api.github.com/repos/{repo}/issues/{issue_number}",
+            json={
+                "body": f"{_make_github_authorship_prefix(current_user)}{body}"
+            },
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json",
+            },
+            timeout=10,
+        )
+        if not resp.ok:
+            logger.warning(
+                f"GitHub issue edit failed for {external_url}: "
+                f"{resp.status_code} {resp.text}"
+            )
+    except Exception as exc:
+        logger.debug(f"GitHub issue edit failed for {external_url}: {exc}")
 
 
 def _try_post_github_issue_comment(
@@ -7192,21 +7322,27 @@ def _get_provenance_records(
         return dumped
 
     def get_file_url(path: str, commit_sha: str | None) -> str | None:
-        if not project.git_repo_url or not tree.is_file(path):
+        sha = commit_sha or head_sha
+        if not project.git_repo_url or not sha or not tree.is_file(path):
             return None
+        # Relative to the repo, which a project may be a folder of
         url: str | None = calkit.git.get_web_file_url(
-            project.git_repo_url, commit_sha or head_sha, path
+            project.git_repo_url,
+            sha,
+            posixpath.join(project.path.strip("/"), path)
+            if project.path
+            else path,
         )
         return url
 
     # The stage rendering it: a Quarto stage's document, or the MyST
     # project or document a myst stage builds
     def renders(stage: dict[str, Any]) -> bool:
-        target = posixpath.normpath(
-            posixpath.join(
-                stage.get("wdir") or "", stage.get("target_path") or ""
-            )
-        )
+        wdir = stage.get("wdir") or ""
+        target_path = stage.get("target_path") or ""
+        if not isinstance(wdir, str) or not isinstance(target_path, str):
+            return False
+        target = posixpath.normpath(posixpath.join(wdir, target_path))
         if stage_kind == "myst" and target.endswith(("myst.yml", "myst.yaml")):
             target = posixpath.dirname(target) or "."
         return target == doc_path or (
@@ -7215,11 +7351,14 @@ def _get_provenance_records(
             and (target == "." or doc_path.startswith(target + "/"))
         )
 
+    # calkit.yaml is hand-written, so any of it may be the wrong shape
+    pipeline = ck_info.get("pipeline")
+    stages = pipeline.get("stages") if isinstance(pipeline, dict) else None
     document_stage = next(
         (
             name
             for name, stage in (
-                (ck_info.get("pipeline") or {}).get("stages") or {}
+                stages if isinstance(stages, dict) else {}
             ).items()
             if isinstance(stage, dict)
             and stage.get("kind") == stage_kind
@@ -7288,6 +7427,7 @@ def post_project_quarto_components(
         session=session,
         ttl=DEFAULT_REPO_TTL,
         ref=ref,
+        read_only=True,
     )
     tree = get_repo_tree_for_ref(repo, ref, path=project.path)
     dvc_outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
@@ -7434,6 +7574,7 @@ def post_project_typst_components(
         session=session,
         ttl=DEFAULT_REPO_TTL,
         ref=ref,
+        read_only=True,
     )
     tree = get_repo_tree_for_ref(repo, ref, path=project.path)
     dvc_outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
@@ -7471,7 +7612,9 @@ def post_project_typst_components(
     # fetches too
     loaded = [
         p
-        for p in calkit.typst.extract_loaded_paths(text, doc_path)
+        for p in calkit.typst.extract_loaded_paths(
+            text, doc_path, read=read_text
+        )
         if is_file(p) or p in sources
     ]
     found = [(doc_path, c) for c in calkit.typst.extract_components(text)]
@@ -7592,6 +7735,7 @@ def post_project_myst_components(
         session=session,
         ttl=DEFAULT_REPO_TTL,
         ref=ref,
+        read_only=True,
     )
     tree = get_repo_tree_for_ref(repo, ref, path=project.path)
     dvc_outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
@@ -7631,6 +7775,7 @@ def post_project_myst_components(
                 max_bytes=LATEX_COMPONENT_VALUES_MAX_BYTES,
                 session=session,
                 current_user=current_user,
+                dvc_outs=dvc_outs,
             )
         except Exception:
             pass
@@ -7723,7 +7868,8 @@ def post_project_myst_components(
         values=values,
         stage_kind="myst",
     )
-    provenance["roles"] = calkit.myst.get_role_values(shown, texts)
+    if provenance is not None:
+        provenance["roles"] = calkit.myst.get_role_values(shown, texts)
     return MystComponents(
         plugin=plugin,
         files=files,
@@ -8055,6 +8201,13 @@ def post_project_import_update(
     )
 
 
+# Folders shown on the Documents page without being declared, and what in
+# them is a document
+DOCUMENT_FOLDER_NAMES = ("docs", "documentation", "notes")
+FOLDER_DOCUMENT_EXTENSIONS = (".md", ".markdown", ".qmd")
+MAX_FOLDER_DOCUMENTS = 500
+
+
 @router.get("/projects/{owner_name}/{project_name}/documents")
 def get_project_documents(
     owner_name: str,
@@ -8083,7 +8236,25 @@ def get_project_documents(
     )
     documents = ck_info.get("documents")
     if not isinstance(documents, list):
-        return []
+        documents = []
+    # Documents in a folder, tracked in Git, from the project's folder
+    prefix = f"{project.path.strip('/')}/" if project.path else ""
+
+    def list_folder_documents(folder: str) -> list[str]:
+        folder = folder.strip("/")
+        # At the ref, or else in the checkout
+        tracked = (
+            repo.git.ls_tree("-r", "--name-only", ref, "--", prefix + folder)
+            if ref
+            else repo.git.ls_files("--", prefix + folder)
+        ).splitlines()
+        return sorted(
+            f.removeprefix(prefix)
+            for f in tracked
+            if f.lower().endswith(FOLDER_DOCUMENT_EXTENSIONS)
+            and not any(p.startswith((".", "_")) for p in f.split("/"))
+        )[:MAX_FOLDER_DOCUMENTS]
+
     # calkit.yaml is hand-written, so skip entries that can't be documents
     # rather than failing the whole listing
     resp = []
@@ -8091,9 +8262,28 @@ def get_project_documents(
         if not isinstance(doc, dict) or not doc.get("path"):
             continue
         try:
-            resp.append(Document.model_validate(doc))
+            document = Document.model_validate(doc)
         except ValidationError as e:
             logger.warning(f"Skipping invalid document {doc.get('path')}: {e}")
+            continue
+        if not posixpath.splitext(document.path)[1]:
+            document.files = list_folder_documents(document.path) or None
+        resp.append(document)
+    # Folders of documents by their usual names, shown until declared
+    declared = [d.path.strip("/") for d in resp]
+    for folder in DOCUMENT_FOLDER_NAMES:
+        if any(p == folder or p.startswith(f"{folder}/") for p in declared):
+            continue
+        files = list_folder_documents(folder)
+        if files:
+            resp.append(
+                Document(
+                    path=folder,
+                    title=folder.capitalize(),
+                    files=files,
+                    detected=True,
+                )
+            )
     return resp
 
 
@@ -8137,6 +8327,23 @@ def post_project_document(
     project_dir = get_project_dir(repo, project.path)
     if not os.path.isdir(project_dir):
         raise HTTPException(404, "Project folder not found in its repo")
+    # What the CLI writes, which a symlink in the clone mustn't send
+    # elsewhere; a template's other files go beside the document, which the
+    # CLI checks too
+    written = [path, "calkit.yaml"]
+    if path.lower().endswith(".typ"):
+        written.append(
+            posixpath.join(posixpath.dirname(path), calkit.typst.LIBRARY_FNAME)
+        )
+    git_dir = os.path.join(str(repo.working_dir), ".git")
+    for rel in written + [posixpath.dirname(path) or "."]:
+        fpath = os.path.join(project_dir, rel)
+        if (
+            ".git" in rel.split("/")
+            or not _inside(project_dir, fpath)
+            or _inside(git_dir, fpath)
+        ):
+            raise HTTPException(400, f"{rel} is outside the project")
     # The CLI writes the starter and declares it, refusing an unknown
     # format or a path already in use
     cmd = ["calkit", "new", "document", "--no-commit", f"--title={req.title}"]
@@ -8151,9 +8358,12 @@ def post_project_document(
     cmd += ["--", path]
     # What the CLI writes is what's new, e.g., a template's files
     untracked = set(repo.untracked_files)
-    result = subprocess.run(
-        cmd, cwd=project_dir, capture_output=True, text=True
-    )
+    try:
+        result = subprocess.run(
+            cmd, cwd=project_dir, capture_output=True, text=True, timeout=120
+        )
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "Timed out creating document")
     if result.returncode != 0:
         # Surface the CLI's final "Error: ..." line rather than a 500
         lines = [
@@ -8163,8 +8373,14 @@ def post_project_document(
         detail = detail.removeprefix("Error: ")
         logger.warning(f"calkit new document failed: {detail}")
         raise HTTPException(400, detail)
+    # With those it rewrote, e.g., an older calkit.typ, so they aren't left
+    # for an unrelated commit to sweep up
     added = set(repo.untracked_files) - untracked
-    added.add(posixpath.join(project.path or "", "calkit.yaml"))
+    added.update(
+        posixpath.join(project.path or "", rel)
+        for rel in written
+        if os.path.isfile(os.path.join(project_dir, rel))
+    )
     repo.git.add(["--", *sorted(added)])
     repo.git.commit(["-m", f"Add document {path}"])
     push_and_expire(project, repo, in_folder=True)
@@ -8209,6 +8425,8 @@ def post_project_document_label(
         project=project, user=current_user, session=session, ttl=None
     )
     project_dir = get_project_dir(repo, project.path)
+    if not _inside(project_dir, os.path.join(project_dir, "calkit.yaml")):
+        raise HTTPException(400, "calkit.yaml is outside the project")
     # Round-trip parsed, so the rewrite keeps comments and quoting
     ck_info = get_ck_info_from_repo(repo, path=project.path)
     documents = ck_info.get("documents")
@@ -8357,7 +8575,7 @@ def get_project_presentations(
         ck_info_full,
         dvc_lock_outs,
         zip_path_map,
-        _,
+        dvc_lock,
     ) = app.projects.get_ck_info_and_dvc_outs_from_tree(project, tree)
     # Also auto-detect presentations from DVC lock outs
     for dvc_path, dvc_out in dvc_lock_outs.items():
@@ -8419,6 +8637,28 @@ def get_project_presentations(
     _register_outs(pipeline.get("stages") or {}, "outs", out_path_to_stage)
 
     ck_stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    # Staleness is best-effort, as for publications
+    stage_statuses = {}
+    if any(
+        "stage" in p or p.get("path") in out_path_to_stage
+        for p in presentations
+    ):
+        try:
+            stage_statuses = compute_stage_statuses(
+                dvc_yaml=pipeline,
+                dvc_lock=dvc_lock,
+                tree=tree,
+                owner_name=project.owner_account_name,
+                project_name=project.address,
+                storage_locations=app.projects.get_storage_locations_for_project(
+                    project
+                ),
+                cache_token=resolve_commit_sha(repo, ref),
+            )
+        except Exception as e:
+            logger.warning(
+                f"Failed to compute pipeline status for presentations: {e}"
+            )
     resp = []
     for pres in presentations:
         if "stage" not in pres and "path" in pres:
@@ -8436,6 +8676,12 @@ def get_project_presentations(
         if "stage" in pres:
             pres["stage_info"] = pipeline.get("stages", {}).get(pres["stage"])
             ck_stage = ck_stages.get(pres["stage"])
+            if isinstance(ck_stage, dict):
+                pres["calkit_stage"] = ck_stage
+            if pres["stage"] in stage_statuses:
+                pres["stage_status"] = stage_statuses[
+                    pres["stage"]
+                ].model_dump()
             if (
                 isinstance(ck_stage, dict)
                 and ck_stage.get("kind") == "google-slides-export"

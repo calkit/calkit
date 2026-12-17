@@ -70,6 +70,15 @@ def test_extract_loaded_paths(tmp_path):
     assert calkit.typst.extract_loaded_paths(
         text, "paper/paper.typ", wdir=str(tmp_path)
     ) == ["paper/intro.typ", "paper/parts/a.typ", "style.typ"]
+    # Or read with what's given, e.g., from a Git tree, rather than from the
+    # folder the process runs in, never outside the project
+    files = {
+        "paper/intro.typ": '#include "parts/b.typ"\n',
+        "paper/parts/b.typ": '#include "/c.typ"\n#include "../../../x.typ"\n',
+    }
+    assert calkit.typst.extract_loaded_paths(
+        text, "paper/paper.typ", read=files.get
+    ) == ["paper/intro.typ", "paper/parts/b.typ", "c.typ", "style.typ"]
 
 
 def test_write_library(tmp_path):

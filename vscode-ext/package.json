@@ -521,9 +521,66 @@
         "command": "calkit-vscode.cellOutputActions",
         "title": "Cell Output Actions",
         "category": "Calkit"
+      },
+      {
+        "command": "calkit-vscode.comments.create",
+        "title": "Comment",
+        "category": "Calkit"
+      },
+      {
+        "command": "calkit-vscode.comments.reply",
+        "title": "Reply",
+        "category": "Calkit"
+      },
+      {
+        "command": "calkit-vscode.comments.resolve",
+        "title": "Resolve",
+        "category": "Calkit",
+        "icon": "$(check)"
+      },
+      {
+        "command": "calkit-vscode.comments.reopen",
+        "title": "Reopen",
+        "category": "Calkit",
+        "icon": "$(issue-reopened)"
+      },
+      {
+        "command": "calkit-vscode.comments.delete",
+        "title": "Delete Thread",
+        "category": "Calkit",
+        "icon": "$(trash)"
       }
     ],
     "menus": {
+      "comments/commentThread/context": [
+        {
+          "command": "calkit-vscode.comments.create",
+          "group": "inline",
+          "when": "commentController == calkit-source-comments && commentThreadIsEmpty"
+        },
+        {
+          "command": "calkit-vscode.comments.reply",
+          "group": "inline",
+          "when": "commentController == calkit-source-comments && !commentThreadIsEmpty"
+        }
+      ],
+      "comments/commentThread/title": [
+        {
+          "command": "calkit-vscode.comments.resolve",
+          "group": "navigation@1",
+          "when": "commentController == calkit-source-comments && commentThread == open"
+        },
+        {
+          "command": "calkit-vscode.comments.reopen",
+          "group": "navigation@1",
+          "when": "commentController == calkit-source-comments && commentThread == resolved"
+        },
+        {
+          "command": "calkit-vscode.comments.delete",
+          "group": "navigation@2",
+          "when": "commentController == calkit-source-comments && !commentThreadIsEmpty && commentThread != readonly"
+        }
+      ],
       "view/title": [
         {
           "command": "calkit-vscode.runPipeline",
@@ -914,6 +971,26 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "calkit-vscode.comments.create",
+          "when": "false"
+        },
+        {
+          "command": "calkit-vscode.comments.reply",
+          "when": "false"
+        },
+        {
+          "command": "calkit-vscode.comments.resolve",
+          "when": "false"
+        },
+        {
+          "command": "calkit-vscode.comments.reopen",
+          "when": "false"
+        },
+        {
+          "command": "calkit-vscode.comments.delete",
+          "when": "false"
+        },
         {
           "command": "calkit-vscode.enableAutoRefresh",
           "when": "!calkit-vscode.autoRefreshStatus"

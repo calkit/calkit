@@ -23,6 +23,7 @@ from app.api.routes.projects.core import (
     _normalize_artifact_file_path,
     get_project_comments,
     get_project_issues,
+    make_comment_issue_footer,
 )
 from app.config import settings
 from app.core import ryaml
@@ -1107,9 +1108,10 @@ def _get_declared_at_ref(
     ck_key: str,
     declared: list,
     extra: dict | None = None,
+    tracked: list[str] | None = None,
 ):
     """GET an artifact listing at a ref with ``declared`` in calkit.yaml,
-    along with anything else in ``extra``.
+    along with anything else in ``extra``, and ``tracked`` files in Git.
     """
     fake_project = SimpleNamespace(
         path=None,
@@ -1123,6 +1125,15 @@ def _get_declared_at_ref(
         working_dir="/tmp/nonexistent",
         commit=lambda _ref: SimpleNamespace(tree=_EmptyTree()),
         head=SimpleNamespace(commit=SimpleNamespace(tree=_EmptyTree())),
+        # Listed at the ref, which the test reads at
+        git=SimpleNamespace(
+            ls_tree=lambda *args: "\n".join(
+                f
+                for f in tracked or []
+                if args[2] == "some-branch"
+                and (f == args[-1] or f.startswith(f"{args[-1]}/"))
+            )
+        ),
     )
     with (
         patch(
@@ -1243,27 +1254,61 @@ def test_get_project_documents(client: TestClient) -> None:
             {"path": "bad.md", "description": 5},
             "not-a-mapping",
             {"title": "No path"},
+            {"path": "guide", "title": "Guide"},
+        ],
+        tracked=[
+            "guide/index.md",
+            "guide/setup.qmd",
+            "guide/logo.png",
+            "guide/_build/index.md",
+            "docs/index.md",
+            "docs/api/core.md",
+            "docs/.hidden/x.md",
+            "notes/field-notes.md",
         ],
     )
     assert response.status_code == 200, response.text
+    no_files = {"files": None, "detected": False}
     assert response.json() == [
         {
             "path": "drafts/main.tex",
             "title": "Draft",
             "description": "D",
             "stage": None,
-        },
+        }
+        | no_files,
         {
             "path": "notes/field-notes.md",
             "title": "Field notes",
             "description": None,
             "stage": None,
-        },
+        }
+        | no_files,
         {
             "path": "talk.qmd",
             "title": "Talk",
             "description": None,
             "stage": "build-talk",
+        }
+        | no_files,
+        # A declared folder lists the documents in it
+        {
+            "path": "guide",
+            "title": "Guide",
+            "description": None,
+            "stage": None,
+            "files": ["guide/index.md", "guide/setup.qmd"],
+            "detected": False,
+        },
+        # A docs folder shows without being declared, while notes/ is
+        # declared through a document in it
+        {
+            "path": "docs",
+            "title": "Docs",
+            "description": None,
+            "stage": None,
+            "files": ["docs/api/core.md", "docs/index.md"],
+            "detected": True,
         },
     ]
     assert mock_get_repo.call_args.kwargs["ref"] == "some-branch"
@@ -6255,6 +6300,20 @@ def test_post_project_in_repo_subfolder(
         resp = post(name, path, git_repo_exists=exists)
         assert resp.status_code == 400, resp.text
         assert detail in resp.json()["detail"]
+    # A name sent rather than guessed is kept over its calkit.yaml's, and one
+    # from its calkit.yaml is checked like one sent
+    ck_files["typed/"] = "name: from-yaml\n"
+    ck_files["tilde/"] = "name: a~b\n"
+    ck_files["taken/"] = "name: demo\n"
+    resp = post("chosen", "typed", repo_name="other")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["name"] == "chosen"
+    resp = post("tilde", "tilde", repo_name="other")
+    assert resp.status_code == 400, resp.text
+    assert "tilde/calkit.yaml can't contain '~'" in resp.json()["detail"]
+    resp = post("other", "taken", repo_name="other")
+    assert resp.status_code == 409, resp.text
+    assert "rename it in taken/calkit.yaml" in resp.json()["detail"]
     # The paper was added before the root that lists it, and is nested once
     # another folder's project reads the root's calkit.yaml, which frees its
     # name; the example is a neighbor in the same repo, not a part
@@ -7311,6 +7370,115 @@ def test_post_project_document_and_label(
     assert remote.head.commit.hexsha == repo.head.commit.hexsha
 
 
+def test_project_documents_access_and_repo_folder(
+    client: TestClient, db: Session, tmp_path: Path
+) -> None:
+    project, headers = _make_owner_with_project(db, client)
+    base = f"/projects/{project.owner_account_name}/{project.name}"
+    stranger = create_random_user(db)
+    stranger_headers = authentication_token_from_email(
+        client=client, email=stranger.email, db=db
+    )
+    reader = create_random_user(db)
+    reader_headers = authentication_token_from_email(
+        client=client, email=reader.email, db=db
+    )
+    db.add(
+        UserProjectAccess(
+            user_id=reader.id, project_id=project.id, role_id=ROLE_IDS["read"]
+        )
+    )
+    # The project is a folder of its repo
+    project.path = "sub"
+    db.add(project)
+    db.commit()
+    repo_dir = tmp_path / uuid.uuid4().hex[:8]
+    os.makedirs(repo_dir / "sub")
+    repo = git.Repo.init(path=repo_dir)
+    _set_identity(repo)
+    (repo_dir / "README.md").write_text("Repo\n")
+    (repo_dir / "sub" / "calkit.yaml").write_text("name: p\n")
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Initial commit"])
+    remote_dir = tmp_path / f"{uuid.uuid4().hex[:8]}-remote"
+    remote = git.Repo.init(path=remote_dir, bare=True)
+    repo.git.remote(["add", "origin", str(remote_dir)])
+    repo.git.push(["-u", "origin", repo.active_branch.name])
+    outside = tmp_path / f"{uuid.uuid4().hex[:8]}-outside"
+    outside.mkdir()
+    (repo_dir / "sub" / "linked").symlink_to(outside)
+    doc = {"path": "drafts/doc.typ", "title": "Doc"}
+    label = {
+        "path": "drafts/doc.typ",
+        "category": "publication",
+        "kind": "report",
+    }
+    with patch("app.api.routes.projects.core.get_repo", return_value=repo):
+        # Reading a document's components takes read access, and creating
+        # or labeling one, write access
+        for kind in ["quarto", "typst", "myst"]:
+            ext = {"quarto": "qmd", "typst": "typ", "myst": "md"}[kind]
+            url = f"{base}/{kind}-components"
+            body = {"path": f"a.{ext}", "sources": {f"a.{ext}": "Hi\n"}}
+            assert client.post(url, json=body).status_code == 403
+            resp = client.post(url, json=body, headers=stranger_headers)
+            assert resp.status_code == 403
+            resp = client.post(url, json=body, headers=reader_headers)
+            assert resp.status_code == 200, resp.text
+        for url, req in [
+            (f"{base}/documents", doc),
+            (f"{base}/documents/label", label),
+        ]:
+            assert client.post(url, json=req).status_code in (401, 403)
+            for other in [stranger_headers, reader_headers]:
+                resp = client.post(url, json=req, headers=other)
+                assert resp.status_code == 403, resp.text
+        # Documents are created and labeled in the project's folder
+        resp = client.post(f"{base}/documents", json=doc, headers=headers)
+        assert resp.status_code == 200, resp.text
+        assert (repo_dir / "sub/drafts/doc.typ").is_file()
+        assert (repo_dir / "sub/drafts/calkit.typ").is_file()
+        assert not (repo_dir / "drafts").exists()
+        resp = client.post(
+            f"{base}/documents/label", json=label, headers=headers
+        )
+        assert resp.status_code == 200, resp.text
+        ck_info = ryaml.load((repo_dir / "sub/calkit.yaml").read_text())
+        assert ck_info["publications"] == [
+            {"path": "drafts/doc.typ", "title": "Doc", "kind": "report"}
+        ]
+        # As are files saved from the editor
+        resp = client.put(
+            f"{base}/contents/notes/a.md",
+            files={"file": ("a.md", b"Hi\n", "text/markdown")},
+            headers=headers,
+        )
+        assert resp.status_code == 200, resp.text
+        assert (repo_dir / "sub/notes/a.md").read_text() == "Hi\n"
+        assert "sub/notes/a.md" in repo.git.show(
+            ["--name-only", "--format=", "HEAD"]
+        )
+        assert remote.head.commit.hexsha == repo.head.commit.hexsha
+        # But nothing is written through a symlink out of the project, or
+        # into Git's folder
+        for refused in [
+            {"path": "linked/doc.md", "title": "T"},
+            {"path": ".git/doc.md", "title": "T"},
+        ]:
+            resp = client.post(
+                f"{base}/documents", json=refused, headers=headers
+            )
+            assert resp.status_code == 400, resp.text
+        resp = client.put(
+            f"{base}/contents/linked/a.md",
+            files={"file": ("a.md", b"Hi\n", "text/markdown")},
+            headers=headers,
+        )
+        assert resp.status_code == 400, resp.text
+    assert list(outside.iterdir()) == []
+    assert not repo.is_dirty()
+
+
 def test_get_user_overleaf_sync_scans_lazily(
     client: TestClient, db: Session, tmp_path
 ) -> None:
@@ -7645,3 +7813,53 @@ def test_project_storage_follows_project(
         )
         assert response.status_code == 200
         delete_objects.assert_not_called()
+
+
+def test_make_comment_issue_footer() -> None:
+    project = SimpleNamespace(
+        github_repo="someone/repo",
+        path="paper-project",
+        owner_account_name="someone",
+        name="paper",
+    )
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    # A thread in a LaTeX source links to its line at the commit
+    footer = make_comment_issue_footer(
+        project,  # type: ignore[arg-type]
+        "paper/main.pdf",
+        sha,
+        source_path="paper/main.tex",
+        line=42,
+        comment_id="abc",
+    )
+    assert (
+        "At [`paper/main.tex` line 42](https://github.com/someone/repo/blob/"
+        f"{sha}/paper-project/paper/main.tex#L42) in `0123456`." in footer
+    )
+    assert "<!-- calkit-comment\n" in footer
+    assert "project: someone/paper\n" in footer
+    assert "path: paper/main.pdf\n" in footer
+    assert f"rev: {sha}\n" in footer
+    assert "source: paper/main.tex\nline: 42\n" in footer
+    assert "comment-id: abc\n-->" in footer
+    # A comment on a PDF page, in a project at the root of its repo
+    project.path = None
+    footer = make_comment_issue_footer(
+        project,  # type: ignore[arg-type]
+        "paper/main.pdf",
+        sha,
+        page=3,
+    )
+    assert f"/blob/{sha}/paper/main.pdf) in" in footer
+    assert "`paper/main.pdf`, page 3" in footer
+    assert "page: 3\n" in footer
+    assert "source:" not in footer
+    # Without GitHub or a commit, only the fields
+    project.github_repo = None
+    footer = make_comment_issue_footer(
+        project,  # type: ignore[arg-type]
+        "paper/main.pdf",
+        None,
+    )
+    assert footer.startswith("<!-- calkit-comment\n")
+    assert "rev:" not in footer

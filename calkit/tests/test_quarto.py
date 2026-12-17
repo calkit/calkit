@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -56,6 +57,27 @@ def test_values(tmp_path, monkeypatch):
         ("results.json", "rms", ".2r", 4),
         ("results.json", "rms", ".2m", 5),
     ]
+    # Spaces around arguments are left out, and text that would make a regex
+    # backtrack, e.g., a long run of spaces in an unclosed shortcode, is read
+    # in time linear in its length
+    (value,) = calkit.quarto.extract_values(
+        "{{<  ckvalue  results.json  rms  .2f  >}}", "doc.qmd"
+    )
+    assert (value.path, value.key, value.format) == (
+        "results.json",
+        "rms",
+        ".2f",
+    )
+    start = time.perf_counter()
+    for slow in [
+        "{{< ckvalue " + " " * 100_000,
+        "{{< ckrefval " + " \t" * 50_000,
+        "{{< ckvalue a " * 10_000,
+        "::: {" + "1" * 100_000 + "}\n",
+    ]:
+        assert calkit.quarto.extract_values(slow, "doc.qmd") == []
+        calkit.quarto.extract_components(slow)
+    assert time.perf_counter() - start < 2
     # Each is shown as Python formats it
     assert calkit.quarto.check_values(values, "doc.qmd") == [
         "0.12",
@@ -113,6 +135,7 @@ def test_values(tmp_path, monkeypatch):
     (tmp_path / "text.yaml").write_text(
         "version: '1.50'\nemphasis: a *b*\npath: 'C:\\data'\nname: run_a\n"
     )
+    (tmp_path / "broken.yaml").write_text("a: [1, 2\n")
     assert calkit.quarto.check_values(
         calkit.quarto.extract_values(
             "{{< ckvalue text.yaml name >}}", "doc.qmd"
@@ -128,6 +151,7 @@ def test_values(tmp_path, monkeypatch):
         ("{{< ckvalue text.yaml version >}}", "looks like a number"),
         ("{{< ckvalue text.yaml emphasis >}}", "reads as Markdown"),
         ("{{< ckvalue text.yaml path >}}", "reads as Markdown"),
+        ("{{< ckvalue broken.yaml a >}}", "doc.qmd:1: "),
     ]:
         with pytest.raises(MarkdownParseError, match=match):
             calkit.quarto.check_values(
@@ -1554,6 +1578,30 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             None,
             "Not ` here",
             'Run `ls` now.[>> Not \\` here]{author="Me"}',
+        ),
+        # Markup in the text is escaped, so it can't break the document
+        (
+            "Text.",
+            1,
+            None,
+            'Is $x$ {a} **b** "c" <i> @fig-a ~d~ ^e^ | f_g?',
+            'Text.[>> Is \\$x\\$ \\{a\\} \\*\\*b\\*\\* \\"c\\" \\<i\\> '
+            '\\@fig-a \\~d\\~ \\^e\\^ \\| f\\_g?]{author="Me"}',
+        ),
+        # A figure stays one, with the thread in a paragraph of its own
+        (
+            "![A fit.](fit.png){#fig-a}\n\nNext.",
+            1,
+            None,
+            "x",
+            '![A fit.](fit.png){#fig-a}\n\n[>> x]{author="Me"}\n\nNext.',
+        ),
+        (
+            "Intro.\n\n![A fit.](fit.png)",
+            3,
+            None,
+            "x",
+            'Intro.\n\n![A fit.](fit.png)\n\n[>> x]{author="Me"}',
         ),
     ]:
         out, _ = add_comment(

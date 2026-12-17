@@ -4,14 +4,23 @@
  * values, which the hub works out, and comment threads as the Markdown form
  * of Calkit's comment schema.
  */
+import { load as yamlLoad } from "js-yaml"
+
 import { ProjectsService, type Publication } from "../client"
 import {
   type ComponentRef,
   type DocumentEngine,
+  type SetupChange,
   collectComponents,
+  getThreadKeys,
   getValueArgs,
+  quoteValueArg,
 } from "./documentEngine"
-import { DocumentPreview } from "./documentPreview"
+import {
+  DocumentPreview,
+  MYST_PLUGIN_CSS_PATH,
+  MYST_PLUGIN_PATH,
+} from "./documentPreview"
 import {
   type TexThread,
   addComment,
@@ -64,7 +73,8 @@ export function getMystSourcePath(publication: Publication): string | null {
   return docs.find((p) => p === `${prefix}index.md`) ?? docs[0] ?? null
 }
 
-const threadKey = (t: TexThread) => t.id ?? `line:${t.lineno}`
+const getKeys = (threads: TexThread[]) =>
+  getThreadKeys(threads.map((t) => ({ id: t.id, entry: t.entries[0] })))
 
 function changeThread(
   text: string,
@@ -72,8 +82,82 @@ function changeThread(
   change: (t: TexThread) => TexThread,
 ): string {
   const lines = text.split("\n")
-  const thread = parseComments(lines).find((t) => threadKey(t) === key)
-  return thread ? editComment(lines, thread, change).join("\n") : text
+  const threads = parseComments(lines)
+  const thread = threads[getKeys(threads).indexOf(key)]
+  if (!thread) throw new Error("Comment not found; it may have changed")
+  return editComment(lines, thread, change).join("\n")
+}
+
+// Where Calkit's plugin is, as myst.yml lists it, and `PLUGIN_CONFIG` in
+// calkit/myst.py has it
+const PLUGIN_PATH = "_plugins/calkit.mjs"
+
+// Calkit's plugin listed in the myst.yml nearest the document, which a
+// build needs, where that's a block that can take it
+export function getMystSetupChange(
+  activePath: string,
+  _docPath: string,
+  texts: Map<string, string>,
+): SetupChange | { problem: string } | null {
+  let dir = activePath.includes("/")
+    ? activePath.slice(0, activePath.lastIndexOf("/"))
+    : ""
+  let path: string | null = null
+  for (;;) {
+    for (const name of ["myst.yml", "myst.yaml"]) {
+      const p = dir ? `${dir}/${name}` : name
+      if (texts.has(p)) path = p
+    }
+    if (path || !dir) break
+    dir = dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : ""
+  }
+  const config = `project:\n  plugins:\n    - ${PLUGIN_PATH}\n`
+  if (!path) return null
+  const text = texts.get(path) ?? ""
+  let project: { plugins?: unknown } | null = null
+  try {
+    const doc = yamlLoad(text) as { project?: unknown } | null
+    if (doc?.project && typeof doc.project === "object") {
+      project = doc.project as { plugins?: unknown }
+    }
+  } catch {
+    return { problem: `${path} isn't valid YAML; add:\n\n${config}` }
+  }
+  const plugins = Array.isArray(project?.plugins) ? project.plugins : []
+  const normalize = (p: unknown) =>
+    typeof p === "string" ? p.replace(/^\.\//, "") : null
+  if (
+    plugins.some(
+      (p) =>
+        normalize(
+          typeof p === "object" && p ? (p as { path?: unknown }).path : p,
+        ) === PLUGIN_PATH,
+    )
+  ) {
+    return null
+  }
+  const problem = { problem: `Builds need ${path} to list:\n\n${config}` }
+  // Under a block `project:`, in a block `plugins:` list or a new one
+  const head = /^project:[ \t]*(#.*)?\r?\n/m.exec(text)
+  if (!head) return project ? problem : { path, from: 0, insert: config }
+  const after = head.index + head[0].length
+  const indent = /^([ \t]+)\S/.exec(text.slice(after))?.[1]
+  if (!indent) return problem
+  const list = new RegExp(`^${indent}plugins:[ \\t]*(#.*)?\\r?\\n`, "m").exec(
+    text.slice(after),
+  )
+  if (project?.plugins === undefined) {
+    return {
+      path,
+      from: after,
+      insert: `${indent}plugins:\n${indent}  - ${PLUGIN_PATH}\n`,
+    }
+  }
+  if (!list) return problem
+  const from = after + list.index + list[0].length
+  const item = /^([ \t]*)- /.exec(text.slice(from))
+  if (!item || item[1].length < indent.length) return problem
+  return { path, from, insert: `${item[1]}- ${PLUGIN_PATH}\n` }
 }
 
 // Calkit's directives and value roles, outside code blocks
@@ -126,33 +210,43 @@ export const mystEngine: DocumentEngine = {
           type: "module",
         }),
     ),
-  async loadComponents(ownerName, projectName, docPath, sources, fetched) {
+  async loadComponents(ownerName, projectName, docPath, sources, fetched, ref) {
     const body = await ProjectsService.postProjectMystComponents({
       owner_name: ownerName,
       project_name: projectName,
+      ref,
       mystComponentsRequest: { path: docPath, sources },
     }).then((response) => response.data)
+    // Where the preview runs the plugin from, so no project file can take
+    // its place
+    const written: Record<string, string> = {}
+    for (const [path, text] of Object.entries(body.plugin ?? {})) {
+      if (path.endsWith(".mjs")) written[MYST_PLUGIN_PATH] = text
+      else if (path.endsWith(".css")) written[MYST_PLUGIN_CSS_PATH] = text
+    }
     return collectComponents(
       ownerName,
       projectName,
       MYST_KINDS,
-      { ...body, written: body.plugin ?? {} },
+      { ...body, written },
       fetched,
+      ref,
     )
   },
   comments: {
     list(text) {
       const lines = text.split("\n")
       const threads = parseComments(lines)
+      const keys = getKeys(threads)
       const lineStarts = [0]
       for (let i = 0; i < text.length; i++) {
         if (text[i] === "\n") lineStarts.push(i + 1)
       }
       return {
-        comments: threads.flatMap((t) =>
+        comments: threads.flatMap((t, k) =>
           t.entries.map((e, i) => ({
-            id: i ? `${threadKey(t)}#${i}` : threadKey(t),
-            parentId: i ? threadKey(t) : null,
+            id: i ? `${keys[k]}#${i}` : keys[k],
+            parentId: i ? keys[k] : null,
             authorName: e.author,
             comment: e.text,
             created: e.date,
@@ -165,8 +259,8 @@ export const mystEngine: DocumentEngine = {
         open: threads.filter((t) => !t.resolved).length,
         // The paragraph each is about, below it
         positions: new Map(
-          threads.map((t) => [
-            threadKey(t),
+          threads.map((t, k) => [
+            keys[k],
             lineStarts[Math.min(t.lineno + t.nlines, lineStarts.length) - 1],
           ]),
         ),
@@ -210,11 +304,12 @@ export const mystEngine: DocumentEngine = {
   },
   syntax: {
     find: findMystComponents,
+    getSetupChange: getMystSetupChange,
     figure: (path, label, caption) =>
       `:::{ckfigure} ${path}\n:label: ${label}\n${caption}\n:::`,
     table: (path, label, caption) =>
       `:::{cktable} ${path}\n:label: ${label}\n${caption}\n:::`,
     value: (path, key, format) =>
-      `{ckvalue}\`${[path, key, format].filter(Boolean).join(" ")}\``,
+      `{ckvalue}\`${[path, key, format].filter(Boolean).map(quoteValueArg).join(" ")}\``,
   },
 }

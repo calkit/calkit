@@ -38,10 +38,12 @@ _YAML_MARKDOWN_RE = re.compile(r"[*\\<>`$^]|~~|\]\(|  |^\s|\s$")
 # A field of a format written as a template, e.g., "{value:.1f} m/s"
 _FORMAT_FIELD_RE = re.compile(r"\{([^{}]*)\}")
 # A shortcode written {{</* ckvalue */>}} is Quarto's escaped form, shown
-# literally, so it doesn't match
-_SHORTCODE_RE = re.compile(r"\{\{<\s*ckvalue\s+(?P<args>.*?)\s*>\}\}")
+# literally, so it doesn't match. Its arguments stop at the next shortcode,
+# so a long line, e.g., of spaces, matches in linear time
+_SHORTCODE_ARGS = r"\s(?P<args>(?:(?!\{\{<|>\}\}).)*)>\}\}"
+_SHORTCODE_RE = re.compile(r"\{\{<\s*ckvalue" + _SHORTCODE_ARGS)
 # {{< ckrefval key name format >}}, a value quoted from a reference
-_REFVAL_SHORTCODE_RE = re.compile(r"\{\{<\s*ckrefval\s+(?P<args>.*?)\s*>\}\}")
+_REFVAL_SHORTCODE_RE = re.compile(r"\{\{<\s*ckrefval" + _SHORTCODE_ARGS)
 # Quarto's own shortcode for a cell's output from another document, e.g.,
 # {{< embed analysis.ipynb#fig-decay >}}
 _EMBED_RE = re.compile(r"\{\{<\s*embed\s+[\"']?(?P<path>[^\s#\"'>]+)")
@@ -1877,7 +1879,7 @@ def extract_values(
     for i, line in enumerate(text.splitlines()):
         found = []
         for m in _SHORTCODE_RE.finditer(line):
-            args, provenance = _split_provenance_arg(m.group("args"))
+            args, provenance = _split_provenance_arg(m.group("args").strip())
             got = _ckvalue_args(args, path, i + 1)
             found.append(
                 (
@@ -1903,7 +1905,7 @@ def extract_values(
             )
         # A citation key, a name, and a format, read the same way
         for m in _REFVAL_SHORTCODE_RE.finditer(line):
-            args, provenance = _split_provenance_arg(m.group("args"))
+            args, provenance = _split_provenance_arg(m.group("args").strip())
             got = _ckvalue_args(args, path, i + 1)
             if got["kind"]:
                 raise MarkdownParseError(
@@ -1980,6 +1982,8 @@ def check_values(
     shortcode can't apply the way Python does raises
     ``calkit.markdown.MarkdownParseError`` naming the shortcode's line.
     """
+    from ruamel.yaml.error import YAMLError
+
     from calkit.markdown import (
         MarkdownParseError,
         _ck_format,
@@ -2051,7 +2055,7 @@ def check_values(
                 data_by_path[value.path] = load_result(
                     value.path, content=content
                 )
-            except ValueError as e:
+            except (ValueError, YAMLError) as e:
                 raise MarkdownParseError(
                     str(e), path=document_path, line=value.line
                 )
@@ -2184,9 +2188,12 @@ _DIV_OPEN_RE = re.compile(
     r"^\s*(?:>\s*)*:{3,}\s*(?:\{(?P<attrs>[^}]*)\}|(?P<cls>[\w-]+))"
     r"(?:\s*:+)?\s*$"
 )
+# A key starts where a word does, which matches what it would otherwise,
+# without rescanning a long word from each of its characters
 _DIV_ATTR_RE = re.compile(
     r"\.(?P<cls>[\w-]+)|#(?P<id>[\w:.-]+)"
-    r"|(?P<key>[\w-]+)=(?:\"(?P<dq>[^\"]*)\"|'(?P<sq>[^']*)'|(?P<bare>\S+))"
+    r"|(?<![\w-])(?P<key>[\w-]+)="
+    r"(?:\"(?P<dq>[^\"]*)\"|'(?P<sq>[^']*)'|(?P<bare>\S+))"
 )
 _CODE_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 
@@ -3557,6 +3564,12 @@ _NOT_PROSE_RE = re.compile(
 )
 # Lines that start a block of their own: headings and list items
 _BLOCK_START_RE = re.compile(r"^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s)")
+# A paragraph that's only an image, which Quarto makes a figure, and a
+# thread after it would make inline
+_FIGURE_RE = re.compile(r"^\s*!\[[^\n]*\]\([^)\n]*\)(\{[^{}\n]*\})?\s*$")
+# What comment text escapes, which Markdown would read as markup, e.g.,
+# math, emphasis, attributes, quotes, citations, or HTML
+_ESCAPED_RE = re.compile(r'([\\\[\]`*_$\{\}"<>~^@|])')
 # Where a highlight can't go on a line, as Markdown reads it: escapes,
 # code, shortcodes, math, links' targets, autolinks, and attributes
 _PROTECTED_RE = re.compile(
@@ -3597,8 +3610,7 @@ class QuartoComment:
 
     def render(self) -> str:
         def escape(text: str) -> str:
-            text = " ".join(text.split())
-            return re.sub(r"([\\\[\]`])", r"\\\1", text)
+            return _ESCAPED_RE.sub(r"\\\1", " ".join(text.split()))
 
         def render_attrs(
             ident: str | None, attrs: list[tuple[str, str]]
@@ -3928,13 +3940,33 @@ def find_highlightable(src: str, text: str) -> list[int]:
     return out
 
 
+def get_highlight_occ(
+    text: str, line: int, column: int, highlight: str
+) -> int | None:
+    """Which time a highlight starting at a column of a line appears where
+    ``add_comment`` counts them, or None if one can't go there, e.g., in
+    code or across marks."""
+    lines = text.split("\n")
+    if (
+        not 1 <= line <= len(lines)
+        or line in _get_code_lines(text)
+        or _NOT_PROSE_RE.match(lines[line - 1]) is not None
+        or "\n" in highlight
+        or re.search(r"[\[\]]", highlight)
+        or highlight.endswith("\\")
+    ):
+        return None
+    places = find_highlightable(lines[line - 1], highlight)
+    return places.index(column) if column in places else None
+
+
 def add_comment(
     text: str, line: int, comment: QuartoComment, occ: int = 0
 ) -> tuple[str, QuartoComment]:
     """A document's text with a thread put in the paragraph at or after a
     line: after its highlight's ``occ``-th occurrence there, which the
-    thread highlights, or else at the paragraph's end. Also returns the
-    thread, saying where it is."""
+    thread highlights, or else at the paragraph's end, or on a line of its
+    own after a figure. Also returns the thread, saying where it is."""
     lines = text.split("\n")
     code_lines = _get_code_lines(text)
 
@@ -3984,6 +4016,11 @@ def add_comment(
         raise ValueError(
             f"'{comment.highlight}' isn't in the paragraph at line {first}"
         )
+    if first == last and _FIGURE_RE.match(lines[first - 1]):
+        after = [""] if last < len(lines) and lines[last].strip() else []
+        lines[last:last] = ["", rendered, *after]
+        comment.line, comment.start, comment.end = last + 2, 0, len(rendered)
+        return "\n".join(lines), comment
     src = lines[last - 1]
     stripped = src.rstrip()
     # Before a heading's attributes, or a line's hard break
@@ -4012,6 +4049,7 @@ def comment_to_dict(path: str, comment: QuartoComment, text: str) -> dict:
         "line": comment.line,
         "nlines": 1,
         "column": comment.start,
+        "end_column": comment.end,
         "resolved": comment.resolved,
         "issue": comment.attrs.get("issue"),
         "highlight": (

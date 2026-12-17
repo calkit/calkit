@@ -3887,11 +3887,14 @@ class TexComment:
                 out.append(indent + attr)
         for e in self.entries:
             out.append(indent + safe(e.header()))
+            # Only at spaces, since lines are joined back with one
             out += textwrap.wrap(
                 safe(e.text),
                 width=79,
                 initial_indent=indent + "  ",
                 subsequent_indent=indent + "  ",
+                break_long_words=False,
+                break_on_hyphens=False,
             )
         if self.markdown:
             out.append("-->")
@@ -4243,6 +4246,21 @@ def locate_block(
         ),
         None,
     )
+
+
+def get_highlight_occ(
+    path: str, lines: list[str], lineno: int, column: int, text: str
+) -> int:
+    """Which time some text starting at a column of a line appears in the
+    paragraph a thread added at that line is about, ignoring spacing."""
+    blk = next(
+        (b for b in file_blocks(path, lines) if b.lines[-1].lineno >= lineno),
+        None,
+    )
+    if blk is None or blk.lineno > lineno:
+        return 0
+    before = lines[blk.lineno - 1 : lineno - 1] + [lines[lineno - 1][:column]]
+    return " ".join("\n".join(before).split()).count(" ".join(text.split()))
 
 
 def add_comment(lines: list[str], lineno: int, tc: TexComment) -> None:

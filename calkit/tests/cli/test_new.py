@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 from unittest import mock
@@ -527,6 +528,26 @@ def test_new_document(tmp_dir):
         assert res.exit_code != 0
         assert message in res.output
     assert not os.path.exists("x")
+    # Nothing is written through a symlink out of the project, or into Git's
+    # folder
+    outside = tempfile.mkdtemp()
+    os.symlink(outside, "linked")
+    os.makedirs("typ-dir")
+    os.symlink(os.path.join(outside, "calkit.typ"), "typ-dir/calkit.typ")
+    os.makedirs("tpl")
+    os.symlink(os.path.join(outside, "jfm.cls"), "tpl/jfm.cls")
+    for args, message in [
+        (["linked/doc.md"], "outside the project"),
+        (["linked/paper.typ"], "outside the project"),
+        (["typ-dir/paper.typ"], "outside the project"),
+        (["tpl/main.tex", "--template", "latex/jfm"], "outside the project"),
+        ([".git/doc.md"], "inside the project"),
+    ]:
+        res = new_document(*args, "--title", "T")
+        assert res.exit_code != 0, args
+        assert message in res.output
+    assert os.listdir(outside) == []
+    assert not os.path.exists("tpl/main.tex")
 
 
 def test_new_publication(tmp_dir):
@@ -3359,6 +3380,83 @@ def test_new_comment(tmp_dir):
     ]:
         res = subprocess.run(["calkit", *args], capture_output=True)
         assert res.returncode != 0, args
+    # A highlight's column says which time it appears in its paragraph,
+    # counted across lines with spacing ignored
+    for name, comment in [
+        ("col.tex", "% COMMENT"),
+        ("col.md", "<!-- COMMENT"),
+        ("col.typ", "// COMMENT"),
+    ]:
+        with open(name, "w") as f:
+            f.write("Intro.\n\nA wake and a\nwake, then a wake.\n")
+        added = json.loads(
+            ck(
+                "new",
+                "comment",
+                name,
+                "-l",
+                "4",
+                "--column",
+                "11",
+                "-m",
+                "Hm.",
+                "--highlight",
+                "a wake",
+                "--author",
+                "B",
+                "--json",
+            )
+        )
+        assert added["highlight"] == {"text": "a wake", "occ": 1}, name
+        with open(name) as f:
+            assert f.read().split("\n")[2].startswith(comment), name
+    # In Quarto, among the places on the line a highlight can go, and
+    # dropped where it can't, e.g., in code
+    with open("col.qmd", "w") as f:
+        f.write("Use `wake` and wake, or wake.\n\n```\nwake\n```\n")
+    added = json.loads(
+        ck(
+            "new",
+            "comment",
+            "col.qmd",
+            "-l",
+            "1",
+            "--column",
+            "24",
+            "-m",
+            "Hm.",
+            "--highlight",
+            "wake",
+            "--author",
+            "B",
+            "--json",
+        )
+    )
+    with open("col.qmd") as f:
+        text = f.read()
+    assert text.split("\n")[0].startswith("Use `wake` and wake, or [!! wake]")
+    line = text.split("\n")[0]
+    assert line[added["column"] : added["end_column"]].startswith("[!! wake]")
+    assert line[added["end_column"] :] == "."
+    added = json.loads(
+        ck(
+            "new",
+            "comment",
+            "col.qmd",
+            "-l",
+            "1",
+            "--column",
+            "5",
+            "-m",
+            "Code?",
+            "--highlight",
+            "wake",
+            "--author",
+            "B",
+            "--json",
+        )
+    )
+    assert added["highlight"] is None
     # A comment on a PDF goes in its review file, made and listed if it's
     # not, and is listed and deleted through the PDF
     os.makedirs("paper")

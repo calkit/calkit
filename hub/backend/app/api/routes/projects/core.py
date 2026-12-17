@@ -2772,15 +2772,26 @@ def put_project_contents(
     repo = get_repo(
         project=project, user=current_user, session=session, ttl=None
     )
-    dirname = os.path.dirname(path)
-    os.makedirs(os.path.join(repo.working_dir, dirname), exist_ok=True)
-    with open(os.path.join(repo.working_dir, path), "wb") as f:
+    # Relative to the project, as reads are, which may be a folder of the
+    # repo
+    project_dir = get_project_dir(repo, project.path)
+    fpath = os.path.join(project_dir, path)
+    if (
+        not path.strip("/")
+        or ".git" in path.split("/")
+        or not _inside(project_dir, fpath)
+        or _inside(os.path.join(str(repo.working_dir), ".git"), fpath)
+        or os.path.isdir(fpath)
+    ):
+        raise HTTPException(400, "Path must name a file in the project")
+    os.makedirs(os.path.dirname(fpath), exist_ok=True)
+    with open(fpath, "wb") as f:
         f.write(file.file.read())
-    repo.git.add(path)
-    if repo.git.diff(["--staged", path]):
+    repo.git.add(fpath)
+    if repo.git.diff(["--staged", fpath]):
         commit_message = message or f"Upload {path} from web"
         repo.git.commit(["-m", commit_message])
-        push_and_expire(project, repo)
+        push_and_expire(project, repo, in_folder=True)
     else:
         raise HTTPException(
             400,
@@ -2793,7 +2804,7 @@ def put_project_contents(
         name=os.path.basename(path),
         path=path,
         type="file",
-        size=os.path.getsize(os.path.join(repo.working_dir, path)),
+        size=os.path.getsize(fpath),
         in_repo=True,
     )
 
@@ -7291,10 +7302,16 @@ def _get_provenance_records(
         return dumped
 
     def get_file_url(path: str, commit_sha: str | None) -> str | None:
-        if not project.git_repo_url or not tree.is_file(path):
+        sha = commit_sha or head_sha
+        if not project.git_repo_url or not sha or not tree.is_file(path):
             return None
+        # Relative to the repo, which a project may be a folder of
         url: str | None = calkit.git.get_web_file_url(
-            project.git_repo_url, commit_sha or head_sha, path
+            project.git_repo_url,
+            sha,
+            posixpath.join(project.path.strip("/"), path)
+            if project.path
+            else path,
         )
         return url
 

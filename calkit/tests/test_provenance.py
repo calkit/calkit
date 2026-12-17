@@ -1239,6 +1239,12 @@ def test_get_import_info():
         "url": "https://example.com/data.csv"
     }
     assert get_import_info({"url": "data"}) == {}
+    # Nor is a file name
+    for path in ["data.csv", "results/fit.json", "Figure.PNG", "a.b.tar"]:
+        assert get_import_info({"url": path}) == {}, path
+    assert get_import_info({"url": "data.example.org"}) == {
+        "url": "https://data.example.org"
+    }
 
 
 def test_get_path_provenance():

@@ -6,6 +6,7 @@ import copy
 import json
 import os
 import subprocess
+import time
 
 import pytest
 
@@ -56,6 +57,13 @@ def test_resolve_key():
         resolve_key(data, "a.missing")
     with pytest.raises(KeyError):
         resolve_key(data, "a.list.x")
+    # A key of many parts, e.g., from a document being typed, is turned down
+    # quickly, rather than joined at every length
+    start = time.perf_counter()
+    for many in ["." * 100_000, "a." * 50_000]:
+        with pytest.raises(KeyError):
+            resolve_key(data, many)
+    assert time.perf_counter() - start < 1
 
 
 def test_render():

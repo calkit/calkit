@@ -30,9 +30,12 @@ DOCUMENT_EXTS = (".md", ".ipynb")
 # directive, as colons always do, or closing one when it's bare
 _FENCE_RE = re.compile(
     r"^\s*(?P<fence>`{3,}|~{3,}|:{3,})\s*"
-    r"(?:\{(?P<name>[^}\s]+)\}\s*(?P<arg>.*?)|(?P<info>.*?))\s*$"
+    r"(?:\{(?P<name>[^}\s]+)\}\s*(?P<arg>(?:.*\S)?)|(?P<info>(?:.*\S)?))"
+    r"\s*$"
 )
-_OPTION_RE = re.compile(r"^\s*:(?P<key>[\w-]+):\s*(?P<value>.*?)\s*$")
+# Its value up to its last non-space, so a long run of spaces matches in
+# linear time
+_OPTION_RE = re.compile(r"^\s*:(?P<key>[\w-]+):\s*(?P<value>(?:.*\S)?)\s*$")
 # Directives whose content is read as it's written, like a code block's
 LITERAL_DIRECTIVES = {
     "code",
@@ -612,6 +615,7 @@ def extract_document(
     names to their paths.
     """
     import calkit
+    from calkit.markdown import MarkdownParseError
     from calkit.quarto import extract_values, get_component
 
     def get_options(lines: list[str]) -> dict:
@@ -645,17 +649,33 @@ def extract_document(
         for role in _ROLE_RE.finditer(text):
             if any(start <= role.start() < end for start, end in code):
                 continue
-            found = extract_values(
-                "\n" * i
-                + "{{< "
-                + role.group("name")
-                + " "
-                + role.group("args")
-                + " >}}",
-                chain[-1],
-                results=results,
+            # On its own, with its line set after, since padding it to its
+            # line would take time growing with the square of the lines
+            try:
+                found = extract_values(
+                    "{{< "
+                    + role.group("name")
+                    + " "
+                    + role.group("args")
+                    + " >}}",
+                    chain[-1],
+                    results=results,
+                )
+            except MarkdownParseError as e:
+                raise MarkdownParseError(
+                    e.message, path=e.path, line=i + 1
+                ) from None
+            if not found:
+                raise MarkdownParseError(
+                    f"Can't read {role.group()}", path=chain[-1], line=i + 1
+                )
+            values.append(
+                (
+                    role.group("name"),
+                    role.group("args"),
+                    dataclasses.replace(found[0], line=i + 1),
+                )
             )
-            values.append((role.group("name"), role.group("args"), found[0]))
 
     def include(path: str, chain: tuple[str, ...]) -> None:
         path = posixpath.normpath(path)
@@ -670,8 +690,15 @@ def extract_document(
     def scan(text: str, chain: tuple[str, ...]) -> None:
         # The files being read, so ones that include each other stop, and
         # without HTML comments, which MyST doesn't show
-        text = _HTML_COMMENT_RE.sub(
-            lambda m: "\n" * m.group().count("\n"), text
+        # Only up to the last closing, since an unclosed comment would
+        # rescan the rest of the text from each opening
+        end = text.rfind("-->")
+        end = end + 3 if end >= 0 else 0
+        text = (
+            _HTML_COMMENT_RE.sub(
+                lambda m: "\n" * m.group().count("\n"), text[:end]
+            )
+            + text[end:]
         )
         lines = text.splitlines()
         # Each open fence's character and length, and whether its content

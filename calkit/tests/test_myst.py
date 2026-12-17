@@ -2,6 +2,7 @@
 
 import dataclasses
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -146,6 +147,18 @@ def test_directives(tmp_path: Path) -> None:
     with pytest.raises(MarkdownParseError, match="names no key") as e:
         calkit.myst.extract_document("\n{ckvalue}`a.json`\n", "site/index.md")
     assert e.value.line == 2
+    # Text that would make a regex backtrack, e.g., an unclosed comment or a
+    # long run of spaces, is read in time linear in its length, as are many
+    # roles
+    start = time.perf_counter()
+    for slow in [
+        "<!--" * 100_000,
+        ":::{note}" + " " * 100_000 + "x\n:::\n",
+        ":::{ckfigure} a.png\n:a:" + " " * 100_000 + "x\n:::\n",
+        "{ckvalue}`results/fit.json x`\n" * 20_000,
+    ]:
+        calkit.myst.extract_document(slow, "site/index.md")
+    assert time.perf_counter() - start < 2
     # Documents are found as MyST finds them without a toc: in the
     # project's folder, but not what's built or installed there
     (tmp_path / "site" / "pages").mkdir(parents=True)

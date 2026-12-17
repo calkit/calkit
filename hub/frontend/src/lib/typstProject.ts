@@ -16,6 +16,7 @@ import { DocumentPreview, MISSING_PATH } from "./documentPreview"
 import {
   type TexThread,
   addComment,
+  addDocumentComment,
   editComment,
   newCommentId,
   paragraphStart,
@@ -283,6 +284,17 @@ export const typstEngine: DocumentEngine = {
         typst: true,
       }).join("\n")
     },
+    addToDocument: (text, entry) =>
+      addDocumentComment(text.split("\n"), {
+        entries: [entry],
+        highlight: null,
+        occ: 0,
+        resolved: false,
+        id: newCommentId(),
+        issue: null,
+        attrs: [],
+        typst: true,
+      }).join("\n"),
     reply: (text, key, entry) =>
       changeThread(text, key, (t) => ({
         ...t,

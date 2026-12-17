@@ -5402,6 +5402,12 @@ export const LatexCommentsMoveSchema = {
       ],
       title: "Ref",
     },
+    artifact_type: {
+      type: "string",
+      enum: ["publication", "presentation"],
+      title: "Artifact Type",
+      default: "publication",
+    },
   },
   type: "object",
   required: ["path"],

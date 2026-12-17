@@ -15,7 +15,6 @@ import {
   Input,
   InputGroup,
   InputLeftElement,
-  Kbd,
   LinkBox,
   LinkOverlay,
   Menu,
@@ -31,12 +30,7 @@ import {
   useDisclosure,
 } from "@chakra-ui/react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import {
-  Link as RouterLink,
-  useNavigate,
-  useParams,
-  useSearch,
-} from "@tanstack/react-router"
+import { useNavigate, useParams, useSearch } from "@tanstack/react-router"
 import type { AxiosError } from "axios"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { FaPlus } from "react-icons/fa"
@@ -124,9 +118,9 @@ const GROUPS: { label: string; category: DocCategory | null }[] = [
 ]
 
 const FILTERS: { label: string; category?: DocCategory; to: string }[] = [
-  { label: "All", to: "../documents" },
-  { label: "Publications", category: "publication", to: "../publications" },
-  { label: "Presentations", category: "presentation", to: "../presentations" },
+  { label: "All", to: "documents" },
+  { label: "Publications", category: "publication", to: "publications" },
+  { label: "Presentations", category: "presentation", to: "presentations" },
 ]
 
 // What edits a document, and the file it opens on
@@ -422,21 +416,6 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
         )
       : filtered
   useEffect(() => setActive(query ? 0 : -1), [query])
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null
-      if (
-        e.key !== "/" ||
-        target?.closest("input, textarea, [contenteditable=true]") ||
-        document.querySelector("[role=dialog]")
-      )
-        return
-      e.preventDefault()
-      searchRef.current?.focus()
-    }
-    document.addEventListener("keydown", onKeyDown)
-    return () => document.removeEventListener("keydown", onKeyDown)
-  }, [])
   const onSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault()
@@ -559,9 +538,12 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
           {FILTERS.map((f) => (
             <Button
               key={f.label}
-              as={RouterLink}
-              to={f.to}
-              search={(ref ? { ref } : {}) as any}
+              onClick={() =>
+                routerNavigate({
+                  to: `/${accountName}/${projectName}/${f.to}`,
+                  search: ref ? { ref } : {},
+                } as any)
+              }
               variant={f.category === category ? "solid" : "ghost"}
               colorScheme={f.category === category ? "blue" : undefined}
             >
@@ -601,17 +583,6 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
             borderRadius="md"
             autoComplete="off"
           />
-          {!query && (
-            <Kbd
-              position="absolute"
-              right={2}
-              top="5px"
-              fontSize="2xs"
-              zIndex={1}
-            >
-              /
-            </Kbd>
-          )}
         </InputGroup>
       </Flex>
       {isPending ? (

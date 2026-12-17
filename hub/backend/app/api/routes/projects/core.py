@@ -6814,7 +6814,23 @@ PUBLICATION_SOURCE_EXTS = {
     ".bbx",
     ".cbx",
     ".md",
+    ".markdown",
     ".txt",
+    ".qmd",
+    ".typ",
+    ".csl",
+    # Code and config a document's build uses, e.g., a Quarto filter or
+    # MyST plugin, written by hand like the text
+    ".yml",
+    ".yaml",
+    ".lua",
+    ".js",
+    ".mjs",
+    ".css",
+    ".scss",
+    ".py",
+    ".r",
+    ".jl",
 }
 # What a LaTeX build leaves behind, which says nothing about provenance
 LATEX_BUILD_EXTS = {
@@ -6957,12 +6973,26 @@ def get_project_publication_components(
         for p in file_paths
         if p.endswith(".tex") and not p.startswith(managed_dir)
     ]
+    # What Calkit writes for a document, e.g., its Quarto extension or
+    # Typst library, and the files a page's build puts beside it, e.g.,
+    # Quarto's names_files/ for names.html, which are part of the output
+    output_files = posixpath.splitext(pub_path)[0] + "_files/"
+
+    def calkit_writes(p: str) -> bool:
+        return (
+            f"/{calkit.quarto.EXTENSION_DIR}/" in f"/{p}"
+            or posixpath.basename(p) == calkit.typst.LIBRARY_FNAME
+            or f"/{p}".endswith(f"/{calkit.myst.PLUGIN_PATH}")
+        )
+
     file_paths = [
         p
         for p in sorted(file_paths)
         if p != pub_path
         and p != managed_style
         and not p.startswith(managed_dir)
+        and not p.startswith(output_files)
+        and not calkit_writes(p)
         and not any(part.startswith(".") for part in p.split("/"))
         and not any(p.endswith(ext) for ext in LATEX_BUILD_EXTS)
     ]

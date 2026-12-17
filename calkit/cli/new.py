@@ -1687,7 +1687,8 @@ def new_comment(
             "--line",
             "-l",
             help="A line in, or just above, the paragraph to comment on; for "
-            "a PDF, the line number printed in its margin, if any.",
+            "a PDF, the line number printed in its margin, if any. Without "
+            "it, the comment is on the whole document.",
         ),
     ] = None,
     page: Annotated[
@@ -1781,13 +1782,29 @@ def new_comment(
         else:
             typer.echo(f"{review}:{comment.lineno}")
         return
-    if line is None:
-        raise_error("--line is required, except for a PDF")
+    if line is None and highlight:
+        raise_error("--highlight needs --line")
     # Quarto's are editorial marks after the text they're about
     if path.lower().endswith(".qmd"):
         import calkit.quarto
 
         content = pathlib.Path(path).read_text(encoding="utf-8")
+        if line is None:
+            # On the whole document, its first paragraph after front matter
+            lines = content.split("\n")
+            end = (
+                next(
+                    (
+                        i
+                        for i in range(1, len(lines))
+                        if lines[i].rstrip() == "---"
+                    ),
+                    -1,
+                )
+                if lines and lines[0].rstrip() == "---"
+                else -1
+            )
+            line = end + 2
         if highlight and column is not None:
             found = calkit.quarto.get_highlight_occ(
                 content, line, column, highlight
@@ -1829,7 +1846,7 @@ def new_comment(
             typer.echo(thread.id)
         return
     lines = pathlib.Path(path).read_text(encoding="utf-8").split("\n")
-    if highlight and column is not None:
+    if highlight and column is not None and line is not None:
         occ = calkit.latex.get_highlight_occ(
             path, lines, line, column, highlight
         )
@@ -1842,7 +1859,10 @@ def new_comment(
         typst=calkit.latex.is_typst(path),
     )
     try:
-        calkit.latex.add_comment(lines, line, tc)
+        if line is None:
+            calkit.latex.add_document_comment(path, lines, tc)
+        else:
+            calkit.latex.add_comment(lines, line, tc)
     except ValueError as e:
         raise_error(str(e))
     calkit.write_text(path, "\n".join(lines))

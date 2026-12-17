@@ -492,6 +492,7 @@ def read_project_file(
     session: Session | None = None,
     current_user: User | None = None,
     dvc_only: bool = False,
+    dvc_outs: dict[str, dict[str, Any]] | None = None,
 ) -> bytes:
     """A file's bytes at a ref, from Git or from DVC storage.
 
@@ -511,6 +512,9 @@ def read_project_file(
     Raises 400 for a path outside the project: callers reach here with one
     straight out of a request URL, and ``WorkingTree`` reads the live
     checkout. The tree refuses it too; this just answers more clearly.
+
+    ``dvc_outs``, as ``dvc_outputs_from_tree`` returns them for ``tree``,
+    saves reading them again for a caller reading many files.
     """
     if os.path.isabs(path) or ".." in path.split("/"):
         raise HTTPException(400, "Path traversal is not allowed")
@@ -519,7 +523,11 @@ def read_project_file(
         if len(data) > max_bytes:
             raise HTTPException(413, f"'{path}' is too large to read")
         return data
-    outs = dvc_outputs_from_tree(project=project, tree=tree)
+    outs = (
+        dvc_outs
+        if dvc_outs is not None
+        else dvc_outputs_from_tree(project=project, tree=tree)
+    )
     out = outs.get(path)
     if out is None or not out.get("md5"):
         what = "DVC-tracked" if dvc_only else "a file in this project"

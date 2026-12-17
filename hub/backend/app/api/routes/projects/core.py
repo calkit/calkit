@@ -7427,6 +7427,7 @@ def post_project_quarto_components(
         session=session,
         ttl=DEFAULT_REPO_TTL,
         ref=ref,
+        read_only=True,
     )
     tree = get_repo_tree_for_ref(repo, ref, path=project.path)
     dvc_outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
@@ -7573,6 +7574,7 @@ def post_project_typst_components(
         session=session,
         ttl=DEFAULT_REPO_TTL,
         ref=ref,
+        read_only=True,
     )
     tree = get_repo_tree_for_ref(repo, ref, path=project.path)
     dvc_outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
@@ -7733,6 +7735,7 @@ def post_project_myst_components(
         session=session,
         ttl=DEFAULT_REPO_TTL,
         ref=ref,
+        read_only=True,
     )
     tree = get_repo_tree_for_ref(repo, ref, path=project.path)
     dvc_outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
@@ -7772,6 +7775,7 @@ def post_project_myst_components(
                 max_bytes=LATEX_COMPONENT_VALUES_MAX_BYTES,
                 session=session,
                 current_user=current_user,
+                dvc_outs=dvc_outs,
             )
         except Exception:
             pass

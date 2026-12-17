@@ -4866,7 +4866,7 @@ comments_app = typer.Typer(no_args_is_help=True)
 latex_app.add_typer(
     comments_app,
     name="comments",
-    help="Work with review comments in LaTeX or Markdown source.",
+    help="Work with review comments in LaTeX, Typst, or Markdown source.",
     hidden=True,
 )
 

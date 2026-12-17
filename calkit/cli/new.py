@@ -1706,9 +1706,9 @@ def new_comment(
         bool, typer.Option("--json", help="Output the thread as JSON.")
     ] = False,
 ) -> None:
-    """Start a review comment thread above a paragraph of a LaTeX or
-    Markdown document, or after the text it's about in a Quarto document,
-    printing its ID.
+    """Start a review comment thread above a paragraph of a LaTeX, Typst,
+    or Markdown document, or after the text it's about in a Quarto
+    document, printing its ID.
 
     A comment on a PDF is added to the publication's review file instead,
     as a numbered item saying where it's about, e.g., Page 3, line 120

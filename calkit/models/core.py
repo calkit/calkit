@@ -583,6 +583,14 @@ class Document(_CalkitObject):
     or ``presentations``.
     """
 
+    stage: str | None = Field(
+        default=None,
+        description=(
+            "Name of the pipeline stage that builds it, e.g., a source "
+            "file into a PDF, or that produces it."
+        ),
+    )
+
 
 PresentationKind = Literal["slides", "poster"]
 

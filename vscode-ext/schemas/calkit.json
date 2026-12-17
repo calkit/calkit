@@ -1525,7 +1525,7 @@
             }
           ],
           "default": null,
-          "description": "Name of the pipeline stage that produces this.",
+          "description": "Name of the pipeline stage that builds it, e.g., a source file into a PDF, or that produces it.",
           "title": "Stage"
         },
         "title": {

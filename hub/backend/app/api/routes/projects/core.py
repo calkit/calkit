@@ -8282,6 +8282,23 @@ def post_project_document(
     project_dir = get_project_dir(repo, project.path)
     if not os.path.isdir(project_dir):
         raise HTTPException(404, "Project folder not found in its repo")
+    # What the CLI writes, which a symlink in the clone mustn't send
+    # elsewhere; a template's other files go beside the document, which the
+    # CLI checks too
+    written = [path, "calkit.yaml"]
+    if path.lower().endswith(".typ"):
+        written.append(
+            posixpath.join(posixpath.dirname(path), calkit.typst.LIBRARY_FNAME)
+        )
+    git_dir = os.path.join(str(repo.working_dir), ".git")
+    for rel in written + [posixpath.dirname(path) or "."]:
+        fpath = os.path.join(project_dir, rel)
+        if (
+            ".git" in rel.split("/")
+            or not _inside(project_dir, fpath)
+            or _inside(git_dir, fpath)
+        ):
+            raise HTTPException(400, f"{rel} is outside the project")
     # The CLI writes the starter and declares it, refusing an unknown
     # format or a path already in use
     cmd = ["calkit", "new", "document", "--no-commit", f"--title={req.title}"]
@@ -8296,9 +8313,12 @@ def post_project_document(
     cmd += ["--", path]
     # What the CLI writes is what's new, e.g., a template's files
     untracked = set(repo.untracked_files)
-    result = subprocess.run(
-        cmd, cwd=project_dir, capture_output=True, text=True
-    )
+    try:
+        result = subprocess.run(
+            cmd, cwd=project_dir, capture_output=True, text=True, timeout=120
+        )
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "Timed out creating document")
     if result.returncode != 0:
         # Surface the CLI's final "Error: ..." line rather than a 500
         lines = [
@@ -8308,8 +8328,14 @@ def post_project_document(
         detail = detail.removeprefix("Error: ")
         logger.warning(f"calkit new document failed: {detail}")
         raise HTTPException(400, detail)
+    # With those it rewrote, e.g., an older calkit.typ, so they aren't left
+    # for an unrelated commit to sweep up
     added = set(repo.untracked_files) - untracked
-    added.add(posixpath.join(project.path or "", "calkit.yaml"))
+    added.update(
+        posixpath.join(project.path or "", rel)
+        for rel in written
+        if os.path.isfile(os.path.join(project_dir, rel))
+    )
     repo.git.add(["--", *sorted(added)])
     repo.git.commit(["-m", f"Add document {path}"])
     push_and_expire(project, repo, in_folder=True)
@@ -8354,6 +8380,8 @@ def post_project_document_label(
         project=project, user=current_user, session=session, ttl=None
     )
     project_dir = get_project_dir(repo, project.path)
+    if not _inside(project_dir, os.path.join(project_dir, "calkit.yaml")):
+        raise HTTPException(400, "calkit.yaml is outside the project")
     # Round-trip parsed, so the rewrite keeps comments and quoting
     ck_info = get_ck_info_from_repo(repo, path=project.path)
     documents = ck_info.get("documents")

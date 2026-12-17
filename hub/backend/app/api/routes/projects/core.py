@@ -1077,9 +1077,19 @@ def post_project(
     repo_api_url = f"https://api.github.com/repos/{owner_name}/{repo_name}"
     resp = requests.get(repo_api_url, headers=headers)
     # A project in a folder goes by the name in its own calkit.yaml, which is
-    # how the CLI addresses it, over the form's guess; one not pushed yet
-    # keeps the name it's sent, e.g., from the CLI, which read it locally
-    if project_in.path is not None and resp.status_code == 200:
+    # how the CLI addresses it, over a form's guess from the folder or repo;
+    # one not pushed yet, or sent another name, keeps the name it's sent,
+    # e.g., from the CLI, which read it locally
+    guesses = {
+        posixpath.basename(project_in.path or "").lower(),
+        repo_name.lower().removesuffix(".git"),
+    }
+    named_in = None
+    if (
+        project_in.path is not None
+        and resp.status_code == 200
+        and project_in.name in guesses
+    ):
         try:
             ck_resp = requests.get(
                 f"{repo_api_url}/contents/{project_in.path}/calkit.yaml",
@@ -1097,7 +1107,15 @@ def post_project(
         if isinstance(folder_ck_info, dict):
             folder_name = folder_ck_info.get("name")
             if isinstance(folder_name, str) and len(folder_name.strip()) >= 3:
+                named_in = f"{project_in.path}/calkit.yaml"
                 project_in.name = folder_name.strip().lower()
+                if SUBPROJECT_SEP in project_in.name:
+                    raise HTTPException(
+                        400,
+                        f"Name in {named_in} can't contain '{SUBPROJECT_SEP}'",
+                    )
+                if len(project_in.name) > 255:
+                    raise HTTPException(400, f"Name in {named_in} is too long")
     # A repo can hold several projects, e.g., examples in subfolders, but
     # each folder only one
     occupied = any(
@@ -1126,7 +1144,9 @@ def post_project(
         ).first()
     ):
         raise HTTPException(
-            409, f"Name '{project_in.name}' is already used by another project"
+            409,
+            f"Name '{project_in.name}' is already used by another project"
+            + (f"; rename it in {named_in}" if named_in else ""),
         )
     elif resp.status_code == 404:
         if project_in.git_repo_exists:

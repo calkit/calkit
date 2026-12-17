@@ -6300,6 +6300,20 @@ def test_post_project_in_repo_subfolder(
         resp = post(name, path, git_repo_exists=exists)
         assert resp.status_code == 400, resp.text
         assert detail in resp.json()["detail"]
+    # A name sent rather than guessed is kept over its calkit.yaml's, and one
+    # from its calkit.yaml is checked like one sent
+    ck_files["typed/"] = "name: from-yaml\n"
+    ck_files["tilde/"] = "name: a~b\n"
+    ck_files["taken/"] = "name: demo\n"
+    resp = post("chosen", "typed", repo_name="other")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["name"] == "chosen"
+    resp = post("tilde", "tilde", repo_name="other")
+    assert resp.status_code == 400, resp.text
+    assert "tilde/calkit.yaml can't contain '~'" in resp.json()["detail"]
+    resp = post("other", "taken", repo_name="other")
+    assert resp.status_code == 409, resp.text
+    assert "rename it in taken/calkit.yaml" in resp.json()["detail"]
     # The paper was added before the root that lists it, and is nested once
     # another folder's project reads the root's calkit.yaml, which frees its
     # name; the example is a neighbor in the same repo, not a part

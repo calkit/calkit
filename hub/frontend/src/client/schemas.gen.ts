@@ -7601,6 +7601,28 @@ export const PresentationSchema = {
       ],
       title: "Content",
     },
+    calkit_stage: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Calkit Stage",
+    },
+    stage_status: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/StageStatus",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     stage_info: {
       anyOf: [
         {

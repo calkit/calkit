@@ -38,8 +38,8 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   Link as RouterLink,
-  getRouteApi,
   useNavigate,
+  useSearch,
 } from "@tanstack/react-router"
 import type { AxiosError } from "axios"
 import { Fragment, useState } from "react"
@@ -555,10 +555,6 @@ function ComponentsModal({
 
 // The line in the info panel
 
-const routeApi = getRouteApi(
-  "/_layout/$accountName/$projectName/_layout/publications",
-)
-
 export default function PublicationComponents({
   ownerName,
   projectName,
@@ -576,10 +572,15 @@ export default function PublicationComponents({
     components_open: componentsOpen,
     resolve_path: resolvePath,
     resolve_as: resolveAs,
-  } = routeApi.useSearch()
-  const navigate = useNavigate({
-    from: "/$accountName/$projectName/publications",
-  })
+  } = useSearch({ strict: false }) as {
+    components_open?: boolean
+    resolve_path?: string
+    resolve_as?: "figure" | "attest" | "import"
+  }
+  // On whichever page shows the publication, e.g., Documents
+  const routerNavigate = useNavigate()
+  const navigate = (opts: { search: (prev: any) => any }) =>
+    routerNavigate({ to: ".", search: opts.search } as any)
   const componentsQuery = useQuery({
     queryKey: [
       "projects",

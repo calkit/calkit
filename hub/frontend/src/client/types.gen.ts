@@ -4585,6 +4585,13 @@ export type Presentation = {
   content?: string | null
   stage_info?: DvcPipelineStage | null
   /**
+   * Calkit Stage
+   */
+  calkit_stage?: {
+    [key: string]: unknown
+  } | null
+  stage_status?: StageStatus | null
+  /**
    * Url
    */
   url?: string | null

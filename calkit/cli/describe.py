@@ -151,107 +151,296 @@ FIGURE_EXTS = {".png", ".jpg", ".jpeg", ".svg", ".pdf", ".eps", ".gif"}
 DOCUMENT_EXTS = {".md", ".tex", ".docx", ".html", ".qmd", ".pptx"}
 
 
-def get_final_outputs(ck_info: dict, wdir: str = ".") -> list[dict]:
-    """What a project makes for the world: its publications and
-    presentations, then the pipeline outputs no other stage uses.
-    """
-    import fnmatch
+# Kinds of stages whose PDFs are documents rather than figures
+DOCUMENT_STAGES = {
+    "google-docs-export",
+    "latex",
+    "markdown-pdf",
+    "myst",
+    "quarto",
+    "word-to-pdf",
+}
+# How many of a stage's changed files to name
+MAX_PATHS_SHOWN = 4
+
+
+def _get_stage_paths(
+    stages: dict, items: dict[str, dict[str, dict]], folder: str = ""
+) -> list[dict]:
+    """What each stage of a compiled pipeline reads and makes, relative to
+    the project: its path, as written in calkit.yaml, e.g., ``raw/{case}``,
+    and the path for each of its items, by the item's name. ``folder`` is a
+    subproject's, whose stages are named for it, e.g., ``sub:plot``."""
     import posixpath
     import re
 
-    import calkit.dvc
-
-    def overlaps(a: str, b: str) -> bool:
-        """Whether two paths are the same, or one is in the other, where an
-        iterated stage's has ``*`` in place of its items' values."""
-        return all(
-            fnmatch.fnmatchcase(x, y) or fnmatch.fnmatchcase(y, x)
-            for x, y in zip(a.split("/"), b.split("/"))
-        )
-
-    def get_path(item: object) -> str | None:
-        if isinstance(item, dict) and "path" not in item:
-            # As in dvc.yaml, where a path with options is the only key
-            item = next(iter(item), None)
-        path = item.get("path") if isinstance(item, dict) else item
-        return path if isinstance(path, str) else None
-
-    # The compiled pipeline has what's generated, e.g., a LaTeX stage's PDF
-    makers: dict[str, str] = {}
-    used: set[str] = set()
-    stages = calkit.dvc.read_pipeline(wdir).get("stages") or {}
+    out = []
     for name, stage in stages.items():
         stage = stage.get("do") or stage
         for key in ("deps", "outs"):
-            for item in stage.get(key) or []:
-                path = get_path(item)
-                if path is None:
+            for path in stage.get(key) or []:
+                if isinstance(path, dict):
+                    # One with options is the only key
+                    path = next(iter(path), None)
+                if not isinstance(path, str):
                     continue
                 path = posixpath.normpath(
-                    posixpath.join(stage.get("wdir") or "", path)
+                    posixpath.join(folder, stage.get("wdir") or "", path)
                 )
-                if key == "outs":
-                    # As written in calkit.yaml, e.g., raw/{case}
-                    path = re.sub(r"\$\{(?:\w+\.)*(\w+)\}", r"{\1}", path)
-                    makers[path] = name
-                else:
-                    used.add(re.sub(r"\$\{[^}]*\}", "*", path))
+                # Each of the two is split at its values, e.g.,
+                # raw/${item._arg0.case}
+                pieces = re.split(r"\$\{(?:\w+\.)*(\w+)\}", path)
+
+                def fill(values: dict) -> str:
+                    return "".join(
+                        str(values.get(piece, f"{{{piece}}}"))
+                        if n % 2
+                        else piece
+                        for n, piece in enumerate(pieces)
+                    )
+
+                out.append(
+                    {
+                        "stage": f"{folder}:{name}" if folder else name,
+                        "is_output": key == "outs",
+                        "path": fill({}),
+                        "item_paths": {
+                            item: posixpath.normpath(fill(values))
+                            for item, values in (
+                                items.get(name) or {"": {}}
+                            ).items()
+                        },
+                    }
+                )
+    return out
+
+
+def _get_folders(path: str) -> list[str]:
+    pieces = path.split("/")
+    return ["/".join(pieces[:n]) for n in range(1, len(pieces))]
+
+
+def _get_downstream(
+    names: set[str], stage_paths: list[dict], frozen: set[str]
+) -> set[str]:
+    """The stages and items, e.g., ``plot@a``, that read what those in
+    ``names`` make, and so on, other than frozen ones, which won't rerun."""
+    makes: dict[str, set[str]] = {}
+    readers: dict[str, set[str]] = {}
+    # Those reading something in a folder, for when a stage makes all of it
+    folder_readers: dict[str, set[str]] = {}
+    for p in stage_paths:
+        for item, path in p["item_paths"].items():
+            name = f"{p['stage']}@{item}" if item else p["stage"]
+            if p["is_output"]:
+                makes.setdefault(name, set()).add(path)
+            elif p["stage"] not in frozen:
+                readers.setdefault(path, set()).add(name)
+                for folder in _get_folders(path):
+                    folder_readers.setdefault(folder, set()).add(name)
+    out: set[str] = set()
+    pending = set(names)
+    while pending:
+        found = set()
+        for path in makes.get(pending.pop(), ()):
+            found |= readers.get(path, set()) | folder_readers.get(path, set())
+            for folder in _get_folders(path):
+                found |= readers.get(folder, set())
+        pending |= found - out - names
+        out |= found
+    return out
+
+
+def get_final_outputs(ck_info: dict, stage_paths: list[dict]) -> list[dict]:
+    """What a project makes for the world: its publications and
+    presentations, then the pipeline outputs no other stage uses.
+    """
+    import posixpath
+
+    used: set[str] = set()
+    makers: dict[str, str] = {}
+    for p in stage_paths:
+        if p["is_output"]:
+            makers |= dict.fromkeys(p["item_paths"].values(), p["stage"])
+        else:
+            used.update(p["item_paths"].values())
+    # A stage can use a folder an output is in, or something in one that is
+    used_folders = {f for path in used for f in _get_folders(path)}
     outputs: dict[str, dict] = {}
     for kind in ("publication", "presentation"):
         for item in ck_info.get(f"{kind}s") or []:
-            path = get_path(item) if isinstance(item, dict) else None
-            if path is not None:
+            path = item.get("path") if isinstance(item, dict) else None
+            if isinstance(path, str):
+                path = posixpath.normpath(path)
                 outputs[path] = {
                     "path": path,
                     "kind": kind,
                     "title": item.get("title"),
                     "stage": makers.get(path) or item.get("stage"),
                 }
-    for path, name in makers.items():
-        # Including through a folder it's in, or one that it is
-        pattern = re.sub(r"\{\w+\}", "*", path)
-        is_used = any(overlaps(pattern, u) for u in used)
-        if is_used or path in outputs or path.startswith(".calkit/"):
+    for p in stage_paths:
+        path = p["path"]
+        if not p["is_output"] or path in outputs:
             continue
-        ext = os.path.splitext(path)[1].lower()
-        output_kind = (
-            "figure"
-            if ext in FIGURE_EXTS
-            else "document"
-            if ext in DOCUMENT_EXTS
-            else None
-        )
+        if path.startswith(".calkit/") or any(
+            made in used
+            or made in used_folders
+            or not used.isdisjoint(_get_folders(made))
+            for made in p["item_paths"].values()
+        ):
+            continue
         outputs[path] = {
             "path": path,
-            "kind": output_kind,
+            "kind": p["kind"],
             "title": None,
-            "stage": name,
+            "stage": p["stage"],
         }
     return list(outputs.values())
+
+
+def _get_output_kind(path: str, stage_kind: str | None) -> str | None:
+    ext = os.path.splitext(path)[1].lower()
+    if ext in DOCUMENT_EXTS or ext == ".pdf" and stage_kind in DOCUMENT_STAGES:
+        return "document"
+    return "figure" if ext in FIGURE_EXTS else None
 
 
 def get_project_description(wdir: str = ".") -> dict:
     """What a project asks, what it answers and how current that is, and
     what its pipeline makes, in one pass over the pipeline's status.
+
+    Nothing is written, so the pipeline isn't compiled for DVC to check, and
+    a stage that was edited since it last was is out of date for that.
     """
+    import contextlib
+    import io
+    from pathlib import Path
+
     import calkit.dvc
+    import calkit.markdown
     from calkit.pipeline import (
         frozen_tainted_stage_names,
-        get_downstream_stage_names,
         get_iteration_items,
         get_status,
+        to_dvc,
     )
+    from calkit.pipeline.core import _name_table_items
     from calkit.questions import check_questions, render_question
 
     ck_info = calkit.load_calkit_info(wdir=wdir)
-    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
-    # Ask DVC once, for both the stale stages and the questions' check
-    out_of_date: dict[str, dict] = {}
-    n_items: dict[str, int] = {}
-    stale: set[str] = set()
-    frozen: set[str] = set()
-    if stages:
+    has_pipeline = bool(
+        (ck_info.get("pipeline") or {}).get("stages")
+        or ck_info.get("subprojects")
+    )
+    # Why what's out of date couldn't be worked out, if it couldn't
+    errors: list[str] = []
+
+    def add_error(error: Exception | str) -> None:
+        if isinstance(error, Exception):
+            error = f"{error.__class__.__name__}: {error}"
+        # The same problem can stop more than one thing
+        if not any(error in e or e in error for e in errors):
+            errors.append(error)
+
+    def get_definition(stage: dict | None) -> dict | None:
+        """What makes a compiled stage rerun, however it was written."""
+        if stage is None:
+            return None
+        written, _ = _name_table_items(stage)
+        written = written | (written.get("do") or {})
+        return {k: v for k, v in written.items() if k not in ("desc", "do")}
+
+    try:
+        checked_stages = calkit.dvc.read_pipeline(wdir).get("stages") or {}
+    except Exception as e:
+        add_error(e)
+        checked_stages = {}
+    stages = checked_stages
+    definitions = (ck_info.get("pipeline") or {}).get("stages") or {}
+    if has_pipeline:
+        prev_cwd = os.getcwd()
+        os.chdir(wdir)
         try:
+            # Any warnings are for when it's compiled to be run
+            with (
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                compiled = to_dvc(ck_info=ck_info, write=False) or {}
+                expanded = calkit.markdown.expand_ck_info(ck_info).ck_info
+            definitions = (expanded.get("pipeline") or {}).get("stages") or {}
+            # Along with any written by hand
+            stages = {
+                name: stage
+                for name, stage in checked_stages.items()
+                if not str(
+                    stage.get("desc") or stage.get("do", {}).get("desc")
+                ).startswith("Automatically generated")
+            } | compiled
+        except Exception as e:
+            add_error(e)
+        finally:
+            os.chdir(prev_cwd)
+    items: dict[str, dict[str, dict]] = {}
+    for name, stage in definitions.items():
+        if isinstance(stage, dict) and stage.get("iterate_over"):
+            try:
+                items[name] = get_iteration_items(
+                    stage, params=ck_info.get("parameters")
+                )
+            except Exception:
+                # Compiling failed for the same reason, so it's shown
+                pass
+    always_run, frozen_stages = [
+        {
+            name
+            for name, stage in definitions.items()
+            if isinstance(stage, dict) and stage.get(key)
+        }
+        for key in ("always_run", "frozen")
+    ]
+    subprojects = [
+        Path(sp["path"]).as_posix()
+        for sp in ck_info.get("subprojects") or []
+        if isinstance(sp, dict) and sp.get("path")
+    ]
+    stage_paths = _get_stage_paths(stages, items)
+    for p in stage_paths:
+        definition = definitions.get(p["stage"])
+        p["kind"] = _get_output_kind(
+            p["path"],
+            definition.get("kind") if isinstance(definition, dict) else None,
+        )
+    project_paths = list(stage_paths)
+    for folder in subprojects:
+        try:
+            stage_paths += _get_stage_paths(
+                calkit.dvc.read_pipeline(os.path.join(wdir, folder)).get(
+                    "stages"
+                )
+                or {},
+                {},
+                folder=folder,
+            )
+        except Exception as e:
+            add_error(e)
+    locks: dict[str, dict] = {}
+
+    def has_run(name: str) -> bool:
+        # A subproject's stages are in its own lock, e.g., sub:plot
+        folder, _, stage = name.rpartition(":")
+        if folder not in locks:
+            locks[folder] = calkit.dvc.read_lock_stages(
+                os.path.join(wdir, folder)
+            )
+        return stage in locks[folder]
+
+    out_of_date: dict[str, dict] = {}
+    frozen: set[str] = set()
+    downstream: set[str] = set()
+    if has_pipeline:
+        try:
+            # Ask DVC once, for both the stale stages and the questions' check
             status = get_status(
                 ck_info=ck_info,
                 wdir=wdir,
@@ -259,29 +448,74 @@ def get_project_description(wdir: str = ".") -> dict:
                 clean_notebooks=False,
                 compile_to_dvc=False,
             )
-            locked = calkit.dvc.read_lock_stages(wdir)
-            for name, s in status.stale_stages.items():
+            for error in status.errors:
+                add_error(error)
+            redefined = {
+                name
+                for name, stage in stages.items()
+                if get_definition(stage)
+                != get_definition(checked_stages.get(name))
+            }
+            run_stages = {
+                n.split("@")[0] for n in calkit.dvc.read_lock_stages(wdir)
+            }
+            for name in redefined:
                 out_of_date[name] = {
-                    "never_run": name not in locked,
+                    "never_run": name not in run_stages,
+                    "redefined": True,
+                    "has_no_inputs": False,
+                    "modified_inputs": [],
+                    "modified_command": False,
+                    "modified_outputs": [],
+                    "stale_outputs": [],
+                }
+            for name in status.stale_stage_names:
+                s = status.stale_stages[name]
+                base = name.split("@")[0]
+                if base in redefined or (
+                    not s.is_subproject and base not in stages
+                ):
+                    continue
+                has_changes = bool(
+                    s.modified_inputs
+                    or s.modified_command
+                    or s.modified_outputs
+                    or s.stale_outputs
+                )
+                if base in always_run and not has_changes:
+                    continue
+                out_of_date[name] = {
+                    # The stage that runs a subproject has none of its own
+                    "never_run": not name.endswith(" (subproject)")
+                    and not has_run(name),
+                    "redefined": False,
+                    # DVC runs these every time
+                    "has_no_inputs": not has_changes
+                    and not any(
+                        p["stage"] == base and not p["is_output"]
+                        for p in stage_paths
+                    ),
                     "modified_inputs": s.modified_inputs,
                     "modified_command": s.modified_command,
+                    "modified_outputs": s.modified_outputs,
                     "stale_outputs": s.stale_outputs,
                 }
-            stale = get_downstream_stage_names(
-                {n.split("@")[0] for n in out_of_date}, wdir=wdir
+            # Every item of a stage that was edited is
+            listed = {
+                f"{name}@{item}" if item else name
+                for name in out_of_date
+                for item in (items.get(name) or [""])
+            }
+            downstream = (
+                _get_downstream(listed, stage_paths, frozen_stages) - listed
             )
             frozen = frozen_tainted_stage_names(ck_info=ck_info, wdir=wdir)
-        except Exception:
-            pass
-    for name, stage in stages.items():
-        if isinstance(stage, dict) and stage.get("iterate_over"):
-            n_items[name] = len(
-                get_iteration_items(stage, params=ck_info.get("parameters"))
-            )
+        except Exception as e:
+            add_error(e)
     checked = check_questions(
         ck_info=ck_info,
         wdir=wdir,
-        stale_stages=stale,
+        stale_stages={n.split("@")[0] for n in [*out_of_date, *downstream]},
         frozen_stages=frozen,
         check_history=False,
     )
@@ -297,7 +531,10 @@ def get_project_description(wdir: str = ".") -> dict:
             {
                 "index": q.index,
                 "question": q.question,
-                "status": q.status,
+                # Its evidence could be out of date
+                "status": "unchecked"
+                if errors and q.status == "ok"
+                else q.status,
                 "answer": answer,
                 "verification": q.verification_status,
                 "validation": q.validation_status,
@@ -312,72 +549,103 @@ def get_project_description(wdir: str = ".") -> dict:
                 ],
             }
         )
-    outputs: dict[str, list[dict]] = {"figures": [], "documents": []}
-    for name, stage in stages.items():
-        if not isinstance(stage, dict):
-            continue
-        for out in stage.get("outputs") or []:
-            path = out.get("path") if isinstance(out, dict) else out
-            if not isinstance(path, str):
-                continue
-            ext = os.path.splitext(path)[1].lower()
-            kind = (
-                "figures"
-                if ext in FIGURE_EXTS
-                else "documents"
-                if ext in DOCUMENT_EXTS
-                else None
-            )
-            if kind:
-                outputs[kind].append({"path": path, "stage": name})
+    outputs: dict[str, list[dict]] = {"figure": [], "document": []}
+    for p in project_paths:
+        if (
+            p["is_output"]
+            and p["kind"] is not None
+            and not p["path"].startswith(".calkit/")
+        ):
+            outputs[p["kind"]].append({"path": p["path"], "stage": p["stage"]})
+    # An item's paths as they're written for all of them, so ones out of date
+    # for the same reason can be grouped
+    for name, info in out_of_date.items():
+        base, _, item = name.partition("@")
+        shared = {
+            p["item_paths"][item]: p["path"]
+            for p in stage_paths
+            if item and p["stage"] == base and item in p["item_paths"]
+        }
+        info["reason"] = _get_out_of_date_reason(info, shared)
     return {
         "name": ck_info.get("name"),
         "title": ck_info.get("title"),
         "description": ck_info.get("description"),
         "n_questions": len(questions),
         "questions": questions,
-        "final_outputs": get_final_outputs(ck_info, wdir=wdir),
-        "n_stages": len(stages),
-        "n_items": n_items,
+        "final_outputs": get_final_outputs(ck_info, project_paths),
+        "n_stages": len(set(stages) - {Path(sp).name for sp in subprojects}),
+        "n_items": {
+            name: len(stage_items)
+            for name, stage_items in items.items()
+            if name in stages
+        },
+        "errors": errors,
         "out_of_date": out_of_date,
-        "downstream_of_out_of_date": sorted(
-            stale - {n.split("@")[0] for n in out_of_date}
-        ),
+        "downstream_of_out_of_date": sorted(downstream),
+        "always_run": sorted(always_run),
+        "frozen": sorted(frozen_stages),
         "environments": {
             name: env.get("kind")
             for name, env in (ck_info.get("environments") or {}).items()
             if isinstance(env, dict)
         },
-        **outputs,
+        "figures": outputs["figure"],
+        "documents": outputs["document"],
     }
+
+
+def _get_out_of_date_reason(s: dict, shared_paths: dict[str, str]) -> str:
+    """Why a stage or an item is out of date, in a few words.
+    ``shared_paths`` gives an item's paths as its stage writes them."""
+
+    def get_shown_paths(paths: list[str]) -> str:
+        shown = []
+        for path in paths:
+            path = shared_paths.get(path, path)
+            # What a person changed, rather than what Calkit made from it
+            if path.startswith(".calkit/notebooks/cleaned/"):
+                path = path.removeprefix(".calkit/notebooks/cleaned/")
+            elif path.startswith(".calkit/env-locks/"):
+                path = path.removeprefix(".calkit/env-locks/").split("/")[0]
+                path = "environment " + path.removesuffix(".json")
+            shown.append(path)
+        shown = list(dict.fromkeys(shown))
+        if len(shown) > MAX_PATHS_SHOWN:
+            n_shown = MAX_PATHS_SHOWN - 1
+            shown[n_shown:] = [f"and {len(shown) - n_shown} more"]
+        return ", ".join(shown)
+
+    if s["never_run"]:
+        return "never run"
+    if s["has_no_inputs"]:
+        return "runs every time, since it has no inputs"
+    why = []
+    if s["redefined"]:
+        why.append("changed in calkit.yaml")
+    if s["modified_inputs"]:
+        why.append("modified " + get_shown_paths(s["modified_inputs"]))
+    if s["modified_command"]:
+        why.append("command changed")
+    outputs = dict.fromkeys(s["modified_outputs"] + s["stale_outputs"])
+    if not why and outputs:
+        why.append("outputs " + get_shown_paths(list(outputs)))
+    return "; ".join(why) or "out of date"
 
 
 def format_project_description(desc: dict) -> str:
     """A project description as a screen of text."""
 
-    def get_shown_path(path: str) -> str:
-        # What a person changed, rather than what Calkit made from it
-        for prefix, label in [
-            (".calkit/notebooks/cleaned/", ""),
-            (".calkit/env-locks/", "environment "),
-        ]:
-            if path.startswith(prefix):
-                path = path.removeprefix(prefix)
-                return label + (path.split("/")[0] if label else path)
-        return path
-
-    def get_reason(s: dict) -> str:
-        if s["never_run"]:
-            return "never run"
-        why = []
-        if s["modified_inputs"]:
-            paths = [get_shown_path(p) for p in s["modified_inputs"]]
-            why.append("modified " + ", ".join(dict.fromkeys(paths)))
-        if s["modified_command"]:
-            why.append("command changed")
-        if not why and s["stale_outputs"]:
-            why.append("outputs " + ", ".join(s["stale_outputs"]))
-        return "; ".join(why) or "out of date"
+    def get_label(stage: str, items: list[str]) -> str:
+        total = desc["n_items"].get(stage)
+        if items == [""]:
+            return stage
+        if total and len(items) == total:
+            return f"{stage} (all {total})"
+        if len(items) > 3:
+            of_total = f" of {total}" if total else ""
+            return f"{stage} ({len(items)}{of_total})"
+        return f"{stage} ({', '.join(items)})"
 
     lines = []
     title = desc["title"] or desc["name"]
@@ -409,28 +677,35 @@ def format_project_description(desc: dict) -> str:
             backing.append(item)
         if backing:
             lines.append(f"   Evidence: {'; '.join(backing)}")
-    lines += ["", f"Pipeline: {desc['n_stages']} stages"]
+    n_stages = desc["n_stages"]
+    lines += ["", f"Pipeline: {n_stages} stage{'s' if n_stages != 1 else ''}"]
+    if desc["errors"]:
+        lines.append(
+            "Couldn't tell what's out of date: "
+            + " ".join("; ".join(desc["errors"]).split())
+        )
     if desc["out_of_date"]:
         lines.append("Out of date:")
         # An iterated stage's items that are for the same reason, together
         grouped: dict[tuple[str, str], list[str]] = {}
         for name, s in desc["out_of_date"].items():
             stage, _, item = name.partition("@")
-            grouped.setdefault((stage, get_reason(s)), []).append(item)
+            grouped.setdefault((stage, s["reason"]), []).append(item)
         for (stage, reason), items in grouped.items():
-            total = desc["n_items"].get(stage)
-            if total and len(items) == total:
-                stage += f" (all {total})"
-            elif len(items) > 3:
-                stage += f" ({len(items)} of {total})"
-            elif items != [""]:
-                stage += f" ({', '.join(items)})"
-            lines.append(f"- {stage}: {reason}")
+            lines.append(f"- {get_label(stage, items)}: {reason}")
         if desc["downstream_of_out_of_date"]:
+            downstream: dict[str, list[str]] = {}
+            for name in desc["downstream_of_out_of_date"]:
+                stage, _, item = name.partition("@")
+                downstream.setdefault(stage, []).append(item)
             lines.append(
                 "Downstream of those, so also out of date: "
-                + ", ".join(desc["downstream_of_out_of_date"])
+                + ", ".join(get_label(*group) for group in downstream.items())
             )
+    if desc["always_run"]:
+        lines.append(f"Run every time: {', '.join(desc['always_run'])}")
+    if desc["frozen"]:
+        lines.append(f"Frozen, so not rerun: {', '.join(desc['frozen'])}")
     if desc["final_outputs"]:
         lines.append(f"Final outputs ({len(desc['final_outputs'])}):")
         for o in desc["final_outputs"]:
@@ -475,7 +750,17 @@ def describe_project(
 
     The quickest way into a project, before reading its code.
     """
-    desc = get_project_description(wdir=wdir)
+    if not os.path.isfile(os.path.join(wdir, "calkit.yaml")):
+        raise_error(
+            f"There's no calkit.yaml in {os.path.abspath(wdir)}; run this "
+            "from the project's main folder, or use --wdir"
+        )
+    from ruamel.yaml import YAMLError
+
+    try:
+        desc = get_project_description(wdir=wdir)
+    except YAMLError as e:
+        raise_error(f"Can't read calkit.yaml: {e}")
     if json_output:
         echo_json(desc)
         return

@@ -425,4 +425,181 @@ def test_describe_project_iterated(tmp_dir):
     subprocess.check_call(["calkit", "run", "sim@a"])
     out = describe()
     assert "- sim (4 of 5): modified config.yaml" in out
-    assert "Downstream of those, so also out of date: map, plot" in out
+    assert "so also out of date: map (4 of 5), plot" in out
+
+
+def test_describe_project_paths(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+
+    def get_stage(inputs: list, outputs: list, **kwargs) -> dict:
+        return {
+            "kind": "shell-command",
+            "environment": "_system",
+            "command": "true",
+            "inputs": inputs,
+            "outputs": [{"path": p, "storage": None} for p in outputs],
+        } | kwargs
+
+    def iterate(*values: str) -> dict:
+        return {"iterate_over": [{"arg_name": "case", "values": list(values)}]}
+
+    ck_info = {
+        "publications": [{"path": "paper/main.pdf", "title": "Paper"}],
+        "pipeline": {
+            "stages": {
+                # Names that would match more as patterns
+                "odd": get_stage([], ["raw[1].csv", "raw1.csv"]),
+                "use-odd": get_stage(["raw[1].csv"], ["odd.csv"]),
+                # Another stage uses some of what one makes, or it's in a
+                # folder one does, or the other way around
+                "sim": get_stage([], ["{case}.csv"], **iterate("a", "b/c")),
+                "use-one": get_stage(["b/c.csv"], ["one.csv"]),
+                "maps": get_stage([], ["maps/{case}.png"], **iterate("a")),
+                "use-maps": get_stage(["maps"], ["maps.csv"]),
+                "runs": get_stage([], ["runs"]),
+                "use-runs": get_stage(["runs/a/u.csv"], ["runs.csv"]),
+                # Not one that's only beside what another uses
+                "beside": get_stage([], ["maps-2/{case}.csv"], **iterate("a")),
+                "paper": get_stage(
+                    ["../odd.csv", "../.calkit/env-locks/py.json"],
+                    ["main.pdf", "../figures/x.png"],
+                    wdir="paper",
+                ),
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    desc = json.loads(
+        subprocess.check_output(
+            ["calkit", "describe", "project", "--json"], text=True
+        )
+    )
+    assert [o["path"] for o in desc["final_outputs"]] == [
+        "paper/main.pdf",
+        "raw1.csv",
+        "one.csv",
+        "maps.csv",
+        "runs.csv",
+        "maps-2/{case}.csv",
+        "figures/x.png",
+    ]
+    assert desc["final_outputs"][0]["stage"] == "paper"
+    assert {"path": "figures/x.png", "stage": "paper"} in desc["figures"]
+    # None of them has been compiled or run, which isn't done here either
+    assert set(desc["out_of_date"]) == set(ck_info["pipeline"]["stages"])
+    assert all(s["never_run"] for s in desc["out_of_date"].values())
+    assert not os.path.exists("dvc.yaml")
+
+
+def test_describe_project_states(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    for path in ["in.txt", "sub/in.txt"]:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w") as f:
+            f.write("1\n")
+
+    def get_stage(inputs: list[str], output: str, **kwargs) -> dict:
+        return {
+            "kind": "shell-command",
+            "environment": "_system",
+            "command": f"date > {output}",
+            "inputs": inputs,
+            "outputs": [{"path": output, "storage": "git"}],
+        } | kwargs
+
+    stages = {
+        "first": get_stage(["in.txt"], "first.txt"),
+        "second": get_stage(["first.txt"], "second.txt"),
+        "always": get_stage([], "always.txt", always_run=True),
+        "frozen": get_stage(["first.txt"], "frozen.txt", frozen=True),
+        "after": get_stage(["frozen.txt"], "after.txt"),
+        "uses-sub": get_stage(["sub/out.txt"], "uses-sub.txt"),
+    }
+    ck_info = {
+        "subprojects": [{"path": "sub"}],
+        "pipeline": {"stages": stages},
+        "questions": [
+            {
+                "question": "When?",
+                "answer": "Then.",
+                "evidence": [{"kind": "figure", "path": "second.txt"}],
+            }
+        ],
+    }
+    sub_info = {
+        "pipeline": {"stages": {"one": get_stage(["in.txt"], "out.txt")}}
+    }
+
+    def write() -> None:
+        with open("calkit.yaml", "w") as f:
+            calkit.ryaml.dump(ck_info, f)
+        with open("sub/calkit.yaml", "w") as f:
+            calkit.ryaml.dump(sub_info, f)
+
+    def describe() -> dict:
+        return json.loads(
+            subprocess.check_output(
+                ["calkit", "describe", "project", "--json"], text=True
+            )
+        )
+
+    stages["frozen"]["frozen"] = False
+    write()
+    subprocess.check_call(["calkit", "run"])
+    stages["frozen"]["frozen"] = True
+    write()
+    subprocess.check_call(["calkit", "check", "pipeline", "-c"])
+    desc = describe()
+    assert desc["errors"] == []
+    assert desc["out_of_date"] == {}
+    assert (desc["always_run"], desc["frozen"]) == (["always"], ["frozen"])
+    assert desc["questions"][0]["status"] == "ok"
+    # A subproject's stages have their own records, and what's only
+    # downstream of a frozen stage won't be rerun
+    for path in ["in.txt", "sub/in.txt"]:
+        with open(path, "w") as f:
+            f.write("2\n")
+    desc = describe()
+    assert {k: v["reason"] for k, v in desc["out_of_date"].items()} == {
+        "first": "modified in.txt",
+        "sub:one": "modified sub/in.txt",
+    }
+    assert desc["downstream_of_out_of_date"] == ["second", "uses-sub"]
+    assert desc["questions"][0]["status"] == "stale"
+    subprocess.check_call(["calkit", "run"])
+    # An edit counts before it's compiled, and a removed stage doesn't
+    stages["second"]["command"] = "echo hi > second.txt"
+    del stages["always"]
+    write()
+    desc = describe()
+    assert {k: v["reason"] for k, v in desc["out_of_date"].items()} == {
+        "second": "changed in calkit.yaml"
+    }
+    assert desc["questions"][0]["status"] == "stale"
+    subprocess.check_call(["calkit", "run"])
+    # One that can't be compiled is an error, not up to date, and the rest
+    # is still described
+    stages["second"]["iterate_over"] = [{"arg_name": "x"}]
+    write()
+    desc = describe()
+    assert "iterate_over" in desc["errors"][0]
+    assert desc["questions"][0]["status"] != "ok"
+    del stages["second"]["iterate_over"]
+    write()
+    # Neither is a pipeline DVC can't read
+    with open("dvc.lock", "a") as f:
+        f.write("<<<<<<< HEAD\n")
+    desc = describe()
+    assert desc["errors"]
+    assert desc["questions"][0]["status"] == "unchecked"
+    out = subprocess.check_output(["calkit", "describe", "project"], text=True)
+    assert "Couldn't tell what's out of date: " in out
+    # It's only for a project
+    res = subprocess.run(
+        ["calkit", "describe", "project", "--wdir", ".calkit"],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 1
+    assert "There's no calkit.yaml in" in res.stderr

@@ -4673,8 +4673,9 @@ class _MarkdownPdfStage(Stage):
     """A Markdown file built into a PDF with pandoc and LaTeX: what a
     Markdown stage's ``pdf`` compiles to, rather than a kind to write.
 
-    Value markers are filled from their results files, and each is linked
-    to the question on the project's hub whose evidence cites it. The
+    Includes are filled from the files they name, which it depends on, and
+    value markers from their results files, each linked to the question on
+    the project's hub whose evidence cites it. The
     template gets the Calkit version and the project's URL as the
     ``calkit-version``, ``project-url``, and ``project`` variables.
     """

@@ -555,19 +555,26 @@ def update_markdown(
             "--check",
             help=(
                 "Change nothing, and fail if any file shows a value its "
-                "results file no longer holds, or an imported image that "
-                "doesn't match its import."
+                "results file no longer holds, text that's no longer what "
+                "it includes, or an imported image that doesn't match its "
+                "import."
             ),
         ),
     ] = False,
 ) -> None:
-    """Update the values Markdown files show, and check their imported images.
+    """Update Markdown files' values and included text, and check their
+    imported images.
 
+    What each include holds, e.g., between
+    '<!-- calkit include path=README.md section=results -->' and
+    '<!-- /calkit include -->', is rewritten from the section, fragment, or
+    whole file it names.
     Each value marker's text, e.g., the 0.29 in
     '<!-- ckvalue results.json rms .2f -->0.29<!-- /ckvalue -->', is
     rewritten from the JSON, YAML, or TOML results file and key it names.
     A format written in brackets, 'ckvalue[.2f] ...', as LaTeX's \\ckvalue
-    takes one, is moved after the key. Nothing else in the file changes. This is the update 'calkit run' makes after running
+    takes one, is moved after the key. Nothing else in the file changes.
+    This is the update 'calkit run' makes after running
     the pipeline, for a project without one, e.g., one whose results are
     imported.
 
@@ -623,25 +630,45 @@ def update_markdown(
                     f"was imported from {source}"
                 )
         try:
-            new_text, changed = calkit.markdown.set_values(
-                text, path, results=results, data=refvals
+            new_text, _ = calkit.markdown.set_includes(text, path)
+            new_text, _ = calkit.markdown.set_values(
+                new_text, path, results=results, data=refvals
             )
         except calkit.markdown.MarkdownParseError as e:
             raise_error(str(e))
-        if not changed:
+        # What's included may differ only until its values are filled, so
+        # this compares what the file would say once both are
+        if new_text == text:
             continue
         stale.append(path)
+        # Say whether filling the values alone would have done it
+        try:
+            values_text, _ = calkit.markdown.set_values(
+                text, path, results=results, data=refvals
+            )
+        except calkit.markdown.MarkdownParseError:
+            values_text = text
+        what = " and ".join(
+            w
+            for w, c in (
+                ("included text", values_text != new_text),
+                ("values", values_text != text),
+            )
+            if c
+        )
         if check:
-            typer.echo(f"Values in {path} are out of date")
+            verb = "is" if what == "included text" else "are"
+            typer.echo(f"{what.capitalize()} in {path} {verb} out of date")
             continue
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(new_text)
-        typer.echo(f"Updated values in {path}")
+        typer.echo(f"Updated {what} in {path}")
     for problem in problems:
         warn(problem)
     if check and (stale or problems):
         raise_error(
-            f"{len(stale)} file(s) show out-of-date values and "
+            f"{len(stale)} file(s) show out-of-date values or included "
+            "text and "
             f"{len(problems)} imported image(s) don't match their imports"
         )
 

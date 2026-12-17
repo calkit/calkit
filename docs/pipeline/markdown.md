@@ -416,6 +416,83 @@ A marker written with its format in brackets, as LaTeX's `\ckvalue[.4f]`
 takes one, e.g., `<!-- ckvalue[.4f] metrics rms -->`, has the format moved
 after the key whenever its value is updated.
 
+## Including text from other files
+
+<!-- TODO: needs human review -->
+
+One file can show text that another holds, e.g., a paper showing a table
+from the README, so the text is written once and the copy kept current.
+The include is a pair of markers that Calkit fills in, the way it fills in
+values:
+
+```md
+<!-- calkit include path=README.md section=results -->
+<!-- /calkit include -->
+```
+
+Each marker is a comment on a line of its own, so both files stay plain
+Markdown, readable on GitHub and in pandoc.
+The path is from the project root, as a results file's is.
+What's included is one of:
+
+- `section=results`: the section under the heading whose anchor is
+  `results`, as GitHub makes it from the heading's text, e.g.,
+  `how-the-mean-is-computed` for `## How the mean is computed`, with
+  `-1`, `-2`, etc. for a heading used before, or as given with pandoc's
+  `{#results}` after the heading.
+  It runs to the next heading at its level or above.
+  The heading itself is left out, since the including file usually has its
+  own; add `with-heading=true` to include it.
+  `heading="Exact heading text"` finds the section by its text instead.
+- `fragment=evaluators`: text the file marks as a fragment, for something
+  that isn't a section of its own, e.g., one table in the middle of one:
+
+  ```md
+  <!-- calkit fragment name=evaluators -->
+
+  | Evaluator | Objective |
+  | --------- | --------- |
+  | ...       | ...       |
+
+  <!-- /calkit fragment -->
+  ```
+
+  A name can be marked only once in a file.
+
+- With neither, the whole file.
+
+`shift-headings=1` moves the included headings down a level, e.g., `##` to
+`###`, and a negative number moves them up, but no higher than `#` or
+lower than `######`.
+Only ATX headings, the ones written with `#`, count as sections or are
+shifted.
+
+The copy is updated whenever values are: after each run, by
+`calkit update markdown`, and when the file is built into a PDF.
+In it:
+
+- Relative links and images point at the same files from the including
+  file, e.g., `figures/plot.png` in the README is `../figures/plot.png` in
+  `docs/paper.md`.
+  URLs, anchors, and absolute paths are left as they are.
+- Value markers are kept and filled in the including file, from the same
+  results files.
+  A section or fragment in a `calkit values` block is copied into a block
+  for the same file, so its markers still name it.
+- Fragment and include markers are left out, and an include in what's
+  included is filled in first. A file can't include itself, however
+  indirectly.
+- Blank lines set it apart, so pandoc reads it as blocks of its own even
+  right after a paragraph.
+- Code blocks are copied as written, but declare no stages in the
+  including file: they belong to the file they're from.
+
+When a markdown stage's file builds a PDF, the files it includes from are
+its inputs, as are the results files and images of what it includes, so
+editing the README rebuilds the paper.
+`calkit update markdown --check` fails if a copy is out of date.
+Markers in fenced code are examples and are left alone.
+
 ## Running
 
 Assuming you named your stage `README.md`, as `calkit xr` does,

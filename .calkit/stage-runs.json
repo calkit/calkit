@@ -91,65 +91,65 @@
     }
   },
   "latex-word-round-trip": {
-    "start_time": "2026-12-12T16:19:54.564000",
-    "end_time": "2026-12-12T16:20:16.297000",
+    "start_time": "2026-12-17T22:01:43.463000",
+    "end_time": "2026-12-17T22:02:08.450000",
     "environment": "pipeline",
-    "git_rev": "941ca76f2ceda8844caf3f2be1009fac09eb6474",
+    "git_rev": "0533854626b529f333b11364eb3004629ca25c35",
     "git_dirty": false,
-    "dvc_lock_hash": "sha256:9060130404b30eabb2e83560da6177075bf3f8b07efbc43e7d6a592d3204448d",
-    "calkit_version": "0.55.3.dev36+g941ca76f2",
-    "calkit_git_rev": "941ca76f2ceda8844caf3f2be1009fac09eb6474",
+    "dvc_lock_hash": "sha256:262d10140d30542a0dd442fbcac791dd38fee17b9f0e278a0975ca8ba6f5bc82",
+    "calkit_version": "0.55.5.dev3+g053385462",
+    "calkit_git_rev": "0533854626b529f333b11364eb3004629ca25c35",
     "system": {
-      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
-      "os": "Darwin",
-      "os_version": "27.2.0",
-      "machine": "arm64",
-      "processor": "arm",
-      "cpu_count": 10,
-      "memory_gb": 64.0
+      "machine_id": "ec28a92fa12827722ba43796aecf148f",
+      "os": "Linux",
+      "os_version": "7.0.0-1021-aws",
+      "machine": "x86_64",
+      "processor": "",
+      "cpu_count": 4,
+      "memory_gb": 15.3
     },
     "requirements": {
       "apps": {
-        "libreoffice": "26.8.3.1",
-        "pandoc": "3.14"
+        "libreoffice": "26.2.7.3",
+        "pandoc": "3.13"
       }
     }
   },
   "latex-word-round-trip-docx-pdf": {
-    "start_time": "2026-12-12T15:58:09.511000",
-    "end_time": "2026-12-12T15:58:12.998000",
+    "start_time": "2026-12-17T22:02:08.450000",
+    "end_time": "2026-12-17T22:02:09.512000",
     "environment": "libreoffice",
-    "git_rev": "3f45ddfb8697f3d77960bec76c0e9c0c728e5d73",
+    "git_rev": "0533854626b529f333b11364eb3004629ca25c35",
     "git_dirty": false,
-    "dvc_lock_hash": "sha256:3d438a3144d855d4014ed43e244dc4a66b1d0897543f804f98ff9d637a8e30a2",
-    "calkit_version": "0.55.3.dev34+g3f45ddfb8",
-    "calkit_git_rev": "3f45ddfb8697f3d77960bec76c0e9c0c728e5d73",
+    "dvc_lock_hash": "sha256:124c9ef9f9a74e65242b351d5e4cd8169ee818ed55f5ae60ee41d5a52df971e7",
+    "calkit_version": "0.55.5.dev3+g053385462",
+    "calkit_git_rev": "0533854626b529f333b11364eb3004629ca25c35",
     "system": {
-      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
-      "os": "Darwin",
-      "os_version": "27.2.0",
-      "machine": "arm64",
-      "processor": "arm",
-      "cpu_count": 10,
-      "memory_gb": 64.0
+      "machine_id": "ec28a92fa12827722ba43796aecf148f",
+      "os": "Linux",
+      "os_version": "7.0.0-1021-aws",
+      "machine": "x86_64",
+      "processor": "",
+      "cpu_count": 4,
+      "memory_gb": 15.3
     }
   },
   "latex-word-round-trip-figure": {
-    "start_time": "2026-12-12T15:58:12.998000",
-    "end_time": "2026-12-12T15:58:15.838000",
-    "git_rev": "3f45ddfb8697f3d77960bec76c0e9c0c728e5d73",
+    "start_time": "2026-12-17T22:02:09.512000",
+    "end_time": "2026-12-17T22:02:12.065000",
+    "git_rev": "0533854626b529f333b11364eb3004629ca25c35",
     "git_dirty": false,
-    "dvc_lock_hash": "sha256:b80b56c6d57bb5620807d9bcfcd680878f90e147a0dae3f57bfc2f015abce37d",
-    "calkit_version": "0.55.3.dev34+g3f45ddfb8",
-    "calkit_git_rev": "3f45ddfb8697f3d77960bec76c0e9c0c728e5d73",
+    "dvc_lock_hash": "sha256:ca92a0514333d603a0443d50a287e8fab339e08e7c0a66e46a813ba082b2e9f9",
+    "calkit_version": "0.55.5.dev3+g053385462",
+    "calkit_git_rev": "0533854626b529f333b11364eb3004629ca25c35",
     "system": {
-      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
-      "os": "Darwin",
-      "os_version": "27.2.0",
-      "machine": "arm64",
-      "processor": "arm",
-      "cpu_count": 10,
-      "memory_gb": 64.0
+      "machine_id": "ec28a92fa12827722ba43796aecf148f",
+      "os": "Linux",
+      "os_version": "7.0.0-1021-aws",
+      "machine": "x86_64",
+      "processor": "",
+      "cpu_count": 4,
+      "memory_gb": 15.3
     }
   },
   "one-pager-font": {

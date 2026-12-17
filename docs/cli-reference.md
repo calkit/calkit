@@ -3981,7 +3981,7 @@ Update objects.
 | [`vscode-config`](#subcommand-update-vscode-config)   | Update a project's VS Code config to match this version of Calkit's recommendations. |
 | [`github-actions`](#subcommand-update-github-actions) | Update a project's GitHub Actions to match this version of Calkit's recommendations. |
 | [`notebook`](#subcommand-update-notebook)             | Update notebook information.                                                         |
-| [`markdown`](#subcommand-update-markdown)             | Update the values Markdown files show, and check their imported images.              |
+| [`markdown`](#subcommand-update-markdown)             | Update Markdown files' values and included text, and check their imported images.    |
 | [`agent-skills`](#subcommand-update-agent-skills)     | Update Calkit's plugin in each coding agent on this machine.                         |
 | [`uv-env`](#subcommand-update-uv-env)                 | Update a uv environment.                                                             |
 | [`pixi-env`](#subcommand-update-pixi-env)             | Update a pixi environment.                                                           |
@@ -4134,9 +4134,9 @@ Options:
 
 #### `calkit update markdown`
 
-Update the values Markdown files show, and check their imported images.
+Update Markdown files' values and included text, and check their imported images.
 
-Each value marker's text, e.g., the 0.29 in '<!-- ckvalue results.json rms .2f -->0.29<!-- /ckvalue -->', is rewritten from the JSON, YAML, or TOML results file and key it names. A format written in brackets, 'ckvalue[.2f] ...', as LaTeX's \ckvalue takes one, is moved after the key. Nothing else in the file changes. This is the update 'calkit run' makes after running the pipeline, for a project without one, e.g., one whose results are imported.
+What each include holds, e.g., between '<!-- calkit include path=README.md section=results -->' and '<!-- /calkit include -->', is rewritten from the section, fragment, or whole file it names. Each value marker's text, e.g., the 0.29 in '<!-- ckvalue results.json rms .2f -->0.29<!-- /ckvalue -->', is rewritten from the JSON, YAML, or TOML results file and key it names. A format written in brackets, 'ckvalue[.2f] ...', as LaTeX's \ckvalue takes one, is moved after the key. Nothing else in the file changes. This is the update 'calkit run' makes after running the pipeline, for a project without one, e.g., one whose results are imported.
 
 Each local image a file shows that calkit.yaml records as imported, including one written from the project root like /images/fig.png, is checked against what the import fetched: it should exist and not have been edited since. Images are only checked, never changed; 'calkit sync import' is what brings in a newer version.
 
@@ -4154,9 +4154,9 @@ Arguments:
 
 Options:
 
-| Option    | Type    | Required | Default | Description                                                                                                                              |
-| --------- | ------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `--check` | boolean | no       | False   | Change nothing, and fail if any file shows a value its results file no longer holds, or an imported image that doesn't match its import. |
+| Option    | Type    | Required | Default | Description                                                                                                                                                                      |
+| --------- | ------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--check` | boolean | no       | False   | Change nothing, and fail if any file shows a value its results file no longer holds, text that's no longer what it includes, or an imported image that doesn't match its import. |
 
 <a id="subcommand-update-agent-skills"></a>
 
@@ -5226,7 +5226,7 @@ Options:
 
 Build a Markdown file into a PDF with pandoc and LaTeX.
 
-Value markers are filled from their results files, which keeps the Markdown itself current too, and each value links to the question on the project's hub whose evidence cites it. The template gets the Calkit version and the project's URL as the `calkit-version`, `project-url`, and `project` variables.
+Includes are filled from the files they name and value markers from their results files, which keeps the Markdown itself current too, and each value links to the question on the project's hub whose evidence cites it. The template gets the Calkit version and the project's URL as the `calkit-version`, `project-url`, and `project` variables.
 
 Usage:
 

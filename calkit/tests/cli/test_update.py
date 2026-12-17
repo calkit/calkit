@@ -1600,6 +1600,21 @@ def test_update_markdown(tmp_dir):
         assert f.read() == (
             "N is <!-- ckvalue _data/r.json n .1f -->15.0<!-- /ckvalue -->\n"
         )
+    # What a file includes is kept current, and checked, the same way
+    with open("_posts/inc.md", "w") as f:
+        f.write(
+            "<!-- calkit include path=_posts/a.md -->\n"
+            "<!-- /calkit include -->\n"
+        )
+    res = run("--check", "_posts/inc.md")
+    assert res.returncode != 0
+    assert "Included text in _posts/inc.md is out of date" in res.stdout
+    res = run("_posts/inc.md")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert res.stdout.strip() == "Updated included text in _posts/inc.md"
+    with open("_posts/inc.md") as f:
+        assert "-->60%<!-- /ckvalue -->" in f.read()
+    assert run("--check", "_posts/inc.md").returncode == 0
     # A markdown stage's file is updated with no files named
     with open("calkit.yaml", "w") as f:
         f.write(

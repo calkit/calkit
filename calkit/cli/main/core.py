@@ -3675,7 +3675,8 @@ def _inject_markdown_stage_output(log_content: str) -> list[str]:
 
 
 def _inject_markdown_values() -> tuple[list[str], list[str]]:
-    """Bring each Markdown file's value markers into line with its results.
+    """Bring each Markdown file's includes into line with the files they
+    name, and then its value markers into line with its results.
 
     Done after every run rather than only for stages that ran: the
     results files are tracked outputs, so whatever they hold is what the
@@ -3697,9 +3698,12 @@ def _inject_markdown_values() -> tuple[list[str], list[str]]:
         with open(md_path, encoding="utf-8") as f:
             text = f.read()
         try:
-            new_text, changed = calkit.markdown.set_values(
-                text, md_path, results=results
+            new_text, _ = calkit.markdown.set_includes(text, md_path)
+            new_text, _ = calkit.markdown.set_values(
+                new_text, md_path, results=results
             )
+            # What's included may differ only until its values are filled
+            changed = new_text != text
         except calkit.markdown.MarkdownParseError as e:
             error_messages.append(str(e))
             continue

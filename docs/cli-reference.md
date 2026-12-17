@@ -897,7 +897,7 @@ Create a new Calkit object.
 | [`figure\|fig`](#subcommand-new-create-figure-fig)                        | Create a new figure.                                                                                                                                 |
 | [`result`](#subcommand-new-create-result)                                 | Declare a new result.                                                                                                                                |
 | [`presentation\|pres`](#subcommand-new-create-presentation-pres)          | Declare a new presentation.                                                                                                                          |
-| [`document\|doc`](#subcommand-new-create-document-doc)                    | Create a new document.                                                                                                                               |
+| [`document\|doc`](#subcommand-new-create-document-doc)                    | Create a new document, and with --stage, a stage that builds it.                                                                                     |
 | [`google-slides`](#subcommand-new-create-google-slides)                   | Create a Google Slides presentation and add it to the project, with a stage that exports it.                                                         |
 | [`question`](#subcommand-new-create-question)                             | Add a new question.                                                                                                                                  |
 | [`subproject`](#subcommand-new-create-subproject)                         | Create a subproject in a folder of this project.                                                                                                     |
@@ -928,6 +928,9 @@ Create a new Calkit object.
 | [`julia-script-stage`](#subcommand-new-create-julia-script-stage)         | Add a stage to the pipeline that runs a Julia script.                                                                                                |
 | [`matlab-script-stage`](#subcommand-new-create-matlab-script-stage)       | Add a stage to the pipeline that runs a MATLAB script.                                                                                               |
 | [`latex-stage`](#subcommand-new-create-latex-stage)                       | Add a stage to the pipeline that compiles a LaTeX document.                                                                                          |
+| [`typst-stage`](#subcommand-new-create-typst-stage)                       | Add a stage to the pipeline that compiles a Typst document.                                                                                          |
+| [`quarto-stage`](#subcommand-new-create-quarto-stage)                     | Add a stage to the pipeline that renders a Quarto document.                                                                                          |
+| [`myst-stage`](#subcommand-new-create-myst-stage)                         | Add a stage to the pipeline that builds a MyST project, or one document in it.                                                                       |
 | [`mermaid-stage`](#subcommand-new-create-mermaid-stage)                   | Add a stage to the pipeline that draws a Mermaid diagram.                                                                                            |
 | [`jupyter-notebook-stage`](#subcommand-new-create-jupyter-notebook-stage) | Add a stage to the pipeline that runs a Jupyter notebook.                                                                                            |
 | [`release`](#subcommand-new-create-release)                               | Create a new release.                                                                                                                                |
@@ -1067,7 +1070,7 @@ Options:
 
 #### `calkit new|create document|doc`
 
-Create a new document.
+Create a new document, and with --stage, a stage that builds it.
 
 Usage:
 
@@ -1083,15 +1086,17 @@ Arguments:
 
 Options:
 
-| Option              | Type    | Required | Default | Description                                                                                                                    |
-| ------------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `--title`           | str     | yes      |         | Title of the document.                                                                                                         |
-| `--description`     | str     | no       |         | Description of the document.                                                                                                   |
-| `--myst`            | boolean | no       | False   | Start a .md document as MyST (front matter) rather than plain Markdown.                                                        |
-| `--kind`            | str     | no       |         | What it is, e.g., 'journal-article' or 'phd-thesis', which declares it a publication, or 'slides' or 'poster', a presentation. |
-| `--template`        | str     | no       |         | Template to start from, of the document's format, e.g., 'latex/jfm' or 'typst/ieee'.                                           |
-| `--no-commit`       | boolean | no       | False   | Do not commit resulting changes to the repo.                                                                                   |
-| `--overwrite`, `-f` | boolean | no       | False   | Overwrite the file if it exists.                                                                                               |
+| Option                | Type    | Required | Default | Description                                                                                                                                               |
+| --------------------- | ------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--title`             | str     | yes      |         | Title of the document.                                                                                                                                    |
+| `--description`       | str     | no       |         | Description of the document.                                                                                                                              |
+| `--myst`              | boolean | no       | False   | Start a .md document as MyST (front matter) rather than plain Markdown.                                                                                   |
+| `--kind`              | str     | no       |         | What it is, e.g., 'journal-article' or 'phd-thesis', which declares it a publication, or 'slides' or 'poster', a presentation.                            |
+| `--template`          | str     | no       |         | Template to start from, of the document's format, e.g., 'latex/jfm' or 'typst/ieee'. Slides and posters start from their format's starter, if it has one. |
+| `--stage`             | str     | no       |         | Name of a pipeline stage to add that builds it, e.g., 'paper'.                                                                                            |
+| `--environment`, `-e` | str     | no       |         | Environment for its stage, which should provide its format's tool; this machine's (`_system`) by default.                                                 |
+| `--no-commit`         | boolean | no       | False   | Do not commit resulting changes to the repo.                                                                                                              |
+| `--overwrite`, `-f`   | boolean | no       | False   | Overwrite the file if it exists.                                                                                                                          |
 
 <a id="subcommand-new-create-google-slides"></a>
 
@@ -1983,6 +1988,103 @@ Options:
 | `--latexmk-arg`                | list[str] | no       |         | Extra argument passed through to latexmk. Repeat the option to pass more than one.                             |
 | `--input`, `-i`                | list[str] | no       |         | A path on which the stage depends.                                                                             |
 | `--no-detect-inputs`           | boolean   | no       | False   | Don't add the class, style, bibliography, and figure files the document reads as inputs.                       |
+| `--output`, `-o`               | list[str] | no       |         | A path that is produced by the stage.                                                                          |
+| `--out-git`                    | list[str] | no       |         | An output that should be stored with Git instead of DVC.                                                       |
+| `--out-git-no-delete`          | list[str] | no       |         | An output that should be tracked with Git instead of DVC, and also should not be deleted before running stage. |
+| `--out-no-delete`              | list[str] | no       |         | An output that should not be deleted before running.                                                           |
+| `--out-no-store`               | list[str] | no       |         | An output that should not be stored in version control.                                                        |
+| `--out-no-store-no-delete`     | list[str] | no       |         | An output that should not be stored in version control, and should not be deleted before running.              |
+| `--overwrite`, `--force`, `-f` | boolean   | no       | False   | Overwrite an existing stage with this name if necessary.                                                       |
+| `--no-check`                   | boolean   | no       | False   | Do not check if the target, deps, environment, etc., exist.                                                    |
+| `--no-commit`                  | boolean   | no       | False   | Do not commit changes to Git.                                                                                  |
+
+<a id="subcommand-new-create-typst-stage"></a>
+
+#### `calkit new|create typst-stage`
+
+Add a stage to the pipeline that compiles a Typst document.
+
+What it reads with Calkit's library, or with Typst's own functions given a path, and the Typst files it loads, are inputs without being listed.
+
+Usage:
+
+```text
+calkit new|create typst-stage [OPTIONS]
+```
+
+Options:
+
+| Option                         | Type      | Required | Default | Description                                                                                                    |
+| ------------------------------ | --------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------- |
+| `--name`, `-n`                 | str       | yes      |         | Stage name, typically kebab-case.                                                                              |
+| `--environment`, `-e`          | str       | yes      |         | Environment to use to run the stage.                                                                           |
+| `--target`                     | str       | yes      |         | Target .typ file path.                                                                                         |
+| `--pdf`                        | str       | no       |         | Path to write the PDF to, beside it by default.                                                                |
+| `--typst-arg`                  | list[str] | no       |         | Extra argument for 'typst compile'. Repeat the option to pass more than one.                                   |
+| `--input`, `-i`                | list[str] | no       |         | A path on which the stage depends.                                                                             |
+| `--output`, `-o`               | list[str] | no       |         | A path that is produced by the stage.                                                                          |
+| `--out-git`                    | list[str] | no       |         | An output that should be stored with Git instead of DVC.                                                       |
+| `--out-git-no-delete`          | list[str] | no       |         | An output that should be tracked with Git instead of DVC, and also should not be deleted before running stage. |
+| `--out-no-delete`              | list[str] | no       |         | An output that should not be deleted before running.                                                           |
+| `--out-no-store`               | list[str] | no       |         | An output that should not be stored in version control.                                                        |
+| `--out-no-store-no-delete`     | list[str] | no       |         | An output that should not be stored in version control, and should not be deleted before running.              |
+| `--overwrite`, `--force`, `-f` | boolean   | no       | False   | Overwrite an existing stage with this name if necessary.                                                       |
+| `--no-check`                   | boolean   | no       | False   | Do not check if the target, deps, environment, etc., exist.                                                    |
+| `--no-commit`                  | boolean   | no       | False   | Do not commit changes to Git.                                                                                  |
+
+<a id="subcommand-new-create-quarto-stage"></a>
+
+#### `calkit new|create quarto-stage`
+
+Add a stage to the pipeline that renders a Quarto document.
+
+Usage:
+
+```text
+calkit new|create quarto-stage [OPTIONS]
+```
+
+Options:
+
+| Option                         | Type      | Required | Default | Description                                                                                                    |
+| ------------------------------ | --------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------- |
+| `--name`, `-n`                 | str       | yes      |         | Stage name, typically kebab-case.                                                                              |
+| `--environment`, `-e`          | str       | yes      |         | Environment to use to run the stage.                                                                           |
+| `--target`                     | str       | yes      |         | Target .qmd file path.                                                                                         |
+| `--to`                         | str       | no       |         | Output format, e.g., 'pdf', or what its front matter says by default.                                          |
+| `--quarto-arg`                 | list[str] | no       |         | Extra argument for 'quarto render'. Repeat the option to pass more than one.                                   |
+| `--input`, `-i`                | list[str] | no       |         | A path on which the stage depends.                                                                             |
+| `--output`, `-o`               | list[str] | no       |         | A path that is produced by the stage.                                                                          |
+| `--out-git`                    | list[str] | no       |         | An output that should be stored with Git instead of DVC.                                                       |
+| `--out-git-no-delete`          | list[str] | no       |         | An output that should be tracked with Git instead of DVC, and also should not be deleted before running stage. |
+| `--out-no-delete`              | list[str] | no       |         | An output that should not be deleted before running.                                                           |
+| `--out-no-store`               | list[str] | no       |         | An output that should not be stored in version control.                                                        |
+| `--out-no-store-no-delete`     | list[str] | no       |         | An output that should not be stored in version control, and should not be deleted before running.              |
+| `--overwrite`, `--force`, `-f` | boolean   | no       | False   | Overwrite an existing stage with this name if necessary.                                                       |
+| `--no-check`                   | boolean   | no       | False   | Do not check if the target, deps, environment, etc., exist.                                                    |
+| `--no-commit`                  | boolean   | no       | False   | Do not commit changes to Git.                                                                                  |
+
+<a id="subcommand-new-create-myst-stage"></a>
+
+#### `calkit new|create myst-stage`
+
+Add a stage to the pipeline that builds a MyST project, or one document in it.
+
+Usage:
+
+```text
+calkit new|create myst-stage [OPTIONS]
+```
+
+Options:
+
+| Option                         | Type      | Required | Default | Description                                                                                                    |
+| ------------------------------ | --------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------- |
+| `--name`, `-n`                 | str       | yes      |         | Stage name, typically kebab-case.                                                                              |
+| `--environment`, `-e`          | str       | yes      |         | Environment to use to run the stage.                                                                           |
+| `--target`                     | str       | yes      |         | The MyST project's folder, its myst.yml, or a document in it to build alone.                                   |
+| `--myst-arg`                   | list[str] | no       |         | Extra argument for 'myst build', e.g., '--pdf'. Repeat the option to pass more than one.                       |
+| `--input`, `-i`                | list[str] | no       |         | A path on which the stage depends.                                                                             |
 | `--output`, `-o`               | list[str] | no       |         | A path that is produced by the stage.                                                                          |
 | `--out-git`                    | list[str] | no       |         | An output that should be stored with Git instead of DVC.                                                       |
 | `--out-git-no-delete`          | list[str] | no       |         | An output that should be tracked with Git instead of DVC, and also should not be deleted before running stage. |

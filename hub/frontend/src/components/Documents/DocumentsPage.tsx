@@ -314,7 +314,15 @@ function DocCard({
             </ScaledPage>
           ) : (
             <ScaledPage>
-              <Box p={10} fontSize="2xl" bg={bg} h="100%" overflow="hidden">
+              {/* Clear of the badges over the thumbnail's top */}
+              <Box
+                px={10}
+                pt="140px"
+                fontSize="2xl"
+                bg={bg}
+                h="100%"
+                overflow="hidden"
+              >
                 {/\.typ$/i.test(sourceThumb ?? "") ? (
                   <Text whiteSpace="pre-wrap" fontFamily="mono">
                     {textQuery.data.slice(0, 3000)}

@@ -674,18 +674,20 @@ def expand_questions_stages(ck_info: dict) -> dict:
 def stage_for_path(path: str, ck_info: dict) -> str | None:
     """The stage that produces ``path``, counting the files a stage makes
     without listing them as outputs: a Markdown stage's target and a LaTeX
-    stage's PDF."""
-    from calkit.models.pipeline import LatexStage
+    or Typst stage's PDF."""
+    from calkit.models.pipeline import LatexStage, TypstStage
     from calkit.pipeline import get_stage_for_output
 
     def implicit_output(st: dict) -> str | None:
         if st.get("kind") == "markdown":
             return st.get("target_path")
-        if st.get("kind") == "latex":
-            try:
+        try:
+            if st.get("kind") == "latex":
                 return LatexStage.model_validate(st).pdf_path
-            except Exception:
-                return None
+            if st.get("kind") == "typst":
+                return TypstStage.model_validate(st).output_path
+        except Exception:
+            return None
         return None
 
     stage = get_stage_for_output(path, ck_info)

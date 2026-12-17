@@ -15,6 +15,7 @@ from sqlmodel import Session, col, func, select
 
 import app.stripe
 import calkit.google
+import calkit.presentations
 from app import utcnow
 from app.config import settings
 from app.core import (
@@ -1219,9 +1220,12 @@ def put_google_slides_figure(
     presentation_id: str,
     path: str,
     content: bytes,
+    project: str | None = None,
 ) -> dict[str, Any]:
     """Put the latest version of a project figure in a Google Slides
-    presentation, returning what ``calkit.google.Client.put_figure`` does.
+    presentation, linked to the ``project`` the caller names, e.g.,
+    'calkit://calkit.io/alice/wake', returning what
+    ``calkit.google.Client.put_figure`` does.
 
     The client is made only once the figure is known to be one Slides can
     show, since making it can refresh the Google token.
@@ -1245,7 +1249,14 @@ def put_google_slides_figure(
     storage.write_object(fpath, content, mime_type, fs=fs)
     try:
         url = storage.get_object_url(fpath, expires=600, fs=fs)
-        return dict(client.put_figure(presentation_id, path, url))
+        return dict(
+            client.put_figure(
+                presentation_id,
+                path,
+                url,
+                calkit.presentations.parse_project_uri(project),
+            )
+        )
     except calkit.google.GoogleError as e:
         # Google can't fetch from object storage on a developer's machine
         if settings.ENVIRONMENT == "local":

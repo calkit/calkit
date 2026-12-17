@@ -26,8 +26,10 @@ leaving its description for people,
 though PowerPoint on a Mac shows the title where there's no description.
 Links are written by tools, e.g., an AI agent or the Calkit add-in for
 PowerPoint, not typed.
-Each is a URI naming the project, the file's path from the project's root,
-and the kind of thing it shows, which has to suit the shape,
+Each is a URI naming the project,
+what it shows by its file's path from the project's root or by its name,
+never both,
+and the kind of thing it is, which has to suit the shape,
 e.g., `calkit://calkit.io/alice/sales/figures/monthly-gain.png?kind=figure`.
 Decks get sent, copied, and kept outside the project's folder,
 so a link names the project's hub, owner, and name,
@@ -55,12 +57,29 @@ The examples below are written that way for short:
   `.2m` for [scientific notation](latex.md#formatting-values),
   e.g., 1.23 × 10⁻⁴,
   or a template, e.g., `{value:.1f} m/s`.
-  A declared result is named instead of its path, e.g.,
-  `calkit:?kind=value&name=gain&key=pct`.
   Its whole text becomes the value, in the style of its first character.
 - **A value in a sentence** is a field PowerPoint shows as the value,
   with the link as its type,
   so it can be edited around like any other text.
+  <!-- TODO: needs human review -->
+- **A result** is a table linked to a JSON, YAML, or TOML results file,
+  e.g., `calkit:results/gain.json?kind=result`,
+  showing each key beside its value,
+  with a nested result's keys joined to its own with dots.
+  A key picks a result nested in the file, e.g., `key=farm`,
+  but not a single value, which is linked as a value.
+  A result declared in `calkit.yaml` with a name is linked by its name
+  instead of its path, e.g., `calkit:?kind=result&name=gain`.
+  <!-- TODO: needs human review -->
+- **Parameters** are the project's inputs, from `calkit.yaml`'s
+  `parameters`, so they're linked by name:
+  a text box or a field shows one,
+  e.g., `calkit:?kind=parameter&name=n_runs`,
+  and a table shows them all, each beside its value,
+  e.g., `calkit:?kind=parameters`.
+  A notebook stage's own parameters add the stage,
+  e.g., `calkit:?kind=parameter&name=n_runs&stage=fit`.
+  A list shows its items separated by commas, with ranges expanded.
 - **A table** is a table linked to a CSV or TSV file,
   e.g., `calkit:results/monthly.csv?kind=table`.
   Its cells are filled with the file's, header first,

@@ -2244,6 +2244,7 @@ def test_user_google_presentations(
     client: TestClient, normal_user_token_headers: dict[str, str], db: Session
 ) -> None:
     import calkit.google as gs
+    from calkit.presentations import ProjectRef
 
     pid = "1AbCdEfGhIjKlMnOpQrStUv"
     info = {
@@ -2268,11 +2269,13 @@ def test_user_google_presentations(
                 raise gs.GoogleError("Not found", 404)
             return info
 
-        def put_figure(self, presentation_id, path, url):
+        def put_figure(self, presentation_id, path, url, project=None):
             # Held in object storage only while Slides copies it
             fs = storage.get_object_fs()
             held = fs.find(figures_dir)
-            calls.append(("figure", path, [fs.cat(p) for p in held], url))
+            calls.append(
+                ("figure", path, [fs.cat(p) for p in held], url, project)
+            )
             return {"replaced": 2, "added": False, "modified_time": "t2"}
 
         def get_slides(self, presentation_id):
@@ -2293,7 +2296,8 @@ def test_user_google_presentations(
             calls.append(("tags", tags))
             return len(tags)
 
-        def get_components(self, presentation_id):
+        def get_components(self, presentation_id, kinds):
+            calls.append(("find", tuple(kinds)))
             return [
                 {
                     "kind": "value",
@@ -2302,9 +2306,19 @@ def test_user_google_presentations(
                     "format": ".2f",
                     "slide_id": "s1",
                     "element_id": "box",
-                    "tag": "calkit:results/wake.json#u:.2f",
+                    "tag": "calkit:results/wake.json?kind=value&key=u",
                     "text": "1.20",
-                }
+                },
+                {
+                    "kind": "result",
+                    "path": "",
+                    "name": "wake",
+                    "project": "calkit://calkit.io/alice/wake",
+                    "slide_id": "s1",
+                    "element_id": "table",
+                    "tag": "calkit://calkit.io/alice/wake?kind=result&name=wake",
+                    "rows": [["u", "1.20"]],
+                },
             ]
 
         def put_components(self, presentation_id, values, tables):
@@ -2401,7 +2415,10 @@ def test_user_google_presentations(
         r = client.post(
             f"{base}/{pid}/figures",
             headers=normal_user_token_headers,
-            params={"path": "figures/rates.png"},
+            params={
+                "path": "figures/rates.png",
+                "project": "calkit://calkit.io/alice/wake",
+            },
             files={"file": ("rates.png", b"png", "image/png")},
         )
         assert r.json() == {
@@ -2409,8 +2426,10 @@ def test_user_google_presentations(
             "added": False,
             "modified_time": "t2",
         }
-        _, path, held, url = calls[-1]
+        # A new image's link names the project the caller says it's from
+        _, path, held, url, project = calls[-1]
         assert (path, held) == ("figures/rates.png", [b"png"])
+        assert project == ProjectRef("calkit.io", "alice", "wake")
         assert "rates.png" in url and "Signature" in url
         assert not storage.get_object_fs().find(figures_dir)
         # A figure Slides can't show is refused before reaching Google
@@ -2453,23 +2472,36 @@ def test_user_google_presentations(
             params={"format": "docx"},
         )
         assert r.status_code == 422
-        # What it shows can be found, and values and tables put in
+        # What it shows can be found, and values and tables put in, with
+        # only the kinds released CLIs know unless more are asked for
         r = client.get(
             f"{base}/{pid}/components", headers=normal_user_token_headers
         )
         assert r.status_code == 200, r.text
-        assert r.json()[0]["tag"] == "calkit:results/wake.json#u:.2f"
+        assert calls[-1] == ("find", ("figure", "value", "table"))
+        tag = "calkit:results/wake.json?kind=value&key=u"
+        assert r.json()[0]["tag"] == tag
+        r = client.get(
+            f"{base}/{pid}/components",
+            headers=normal_user_token_headers,
+            params={"kinds": ["value", "result"]},
+        )
+        assert calls[-1] == ("find", ("value", "result"))
+        assert r.json()[1]["name"] == "wake"
+        assert r.json()[1]["project"] == "calkit://calkit.io/alice/wake"
+        r = client.get(
+            f"{base}/{pid}/components",
+            headers=normal_user_token_headers,
+            params={"kinds": ["plot"]},
+        )
+        assert r.status_code == 422
         r = client.put(
             f"{base}/{pid}/components",
             headers=normal_user_token_headers,
-            json={"values": {"calkit:results/wake.json#u:.2f": "1.50"}},
+            json={"values": {tag: "1.50"}},
         )
         assert r.json() == {"values": 1, "tables": 0, "modified_time": "t3"}
-        assert calls[-1] == (
-            "components",
-            {"calkit:results/wake.json#u:.2f": "1.50"},
-            {},
-        )
+        assert calls[-1] == ("components", {tag: "1.50"}, {})
     # Google's file picker gets the user's token, the picker's key, and the
     # Cloud project's number, once the hub has a key for it
     with patch("app.api.routes.users.settings.GOOGLE_PICKER_API_KEY", None):

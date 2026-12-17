@@ -212,7 +212,7 @@ or a JSON file a table.
 Every reference to a component has four parts,
 whichever format it's in:
 the project it's in;
-a source in it, i.e., a path, or a declared result's name;
+a source in it, i.e., a path, or a name, never both;
 what to read from it, e.g., a key;
 and how to show it, e.g., a format.
 Each format parses into that model,
@@ -229,8 +229,12 @@ and each setting named as the text commands name it:
   on a table,
 - `calkit://calkit.io/alice/wake/results/wake.json?kind=value&key=deficit`
   on text,
-- `calkit://calkit.io/alice/wake?kind=value&name=wake&key=deficit`
-  for a declared result, with no path.
+- `calkit://calkit.io/alice/wake?kind=result&name=wake`
+  on a table, for a named result, with no path.
+
+The kinds and what each takes, e.g., a result's key picking a result
+nested in its file, are set out in `docs/dev/named-entities.md`
+(from #2429), under "Self-contained formats".
 
 The first form was `calkit:path#key:fmt`,
 and `calkit figure path key=...` was considered,

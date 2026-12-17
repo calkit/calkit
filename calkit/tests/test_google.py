@@ -23,6 +23,7 @@ from calkit.google import (
     link_file,
     record_edit_times,
 )
+from calkit.presentations import ProjectRef
 
 runner = CliRunner()
 
@@ -216,6 +217,18 @@ def test_client(tmp_path, monkeypatch):
                             "image": {},
                             "title": "calkit:figures/b.png?kind=figure",
                         },
+                        {
+                            "objectId": "img3",
+                            "image": {},
+                            "title": "calkit://calkit.io/alice/wake/"
+                            "figures/a.png?kind=figure",
+                        },
+                        {
+                            "objectId": "img4",
+                            "image": {},
+                            "title": "calkit://calkit.io/bob/x/"
+                            "figures/a.png?kind=figure",
+                        },
                     ],
                 }
             ]
@@ -244,27 +257,42 @@ def test_client(tmp_path, monkeypatch):
     }
     assert client.get_file_info(pid) == expected
     assert client.create_presentation("Poster") == expected
-    # A tagged image is replaced where it is
-    resp = client.put_figure(pid, "figures/a.png", "https://signed/a.png")
-    assert resp == {"replaced": 1, "added": False, "modified_time": "t1"}
-    assert batches[-1] == [
-        {
-            "replaceImage": {
-                "imageObjectId": "img1",
-                "url": "https://signed/a.png",
-                "imageReplaceMethod": "CENTER_INSIDE",
-            }
-        }
+    # A linked image is replaced where it is, whether its link names the
+    # project or, written before links did, none, but not one linked to
+    # another project's figure
+    here = ProjectRef("calkit.io", "alice", "wake")
+    resp = client.put_figure(
+        pid, "figures/a.png", "https://signed/a.png", here
+    )
+    assert resp == {"replaced": 2, "added": False, "modified_time": "t1"}
+    assert [r["replaceImage"]["imageObjectId"] for r in batches[-1]] == [
+        "img1",
+        "img3",
     ]
-    # A figure shown nowhere yet is added to the first slide, tagged
-    resp = client.put_figure(pid, "figures/c.gif", "https://signed/c.gif")
+    assert batches[-1][0] == {
+        "replaceImage": {
+            "imageObjectId": "img1",
+            "url": "https://signed/a.png",
+            "imageReplaceMethod": "CENTER_INSIDE",
+        }
+    }
+    # A figure shown nowhere yet is added to the first slide, linked to the
+    # project, so the presentation keeps its trail back
+    resp = client.put_figure(
+        pid, "figures/c.gif", "https://signed/c.gif", here
+    )
     assert resp["added"] and resp["replaced"] == 0
     create, alt_text = batches[-1]
     assert create["createImage"]["elementProperties"] == {"pageObjectId": "s1"}
     assert alt_text["updatePageElementAltText"] == {
         "objectId": create["createImage"]["objectId"],
-        "title": "calkit:figures/c.gif?kind=figure",
+        "title": "calkit://calkit.io/alice/wake/figures/c.gif?kind=figure",
     }
+    # Without a project, e.g., from a released CLI, the link is relative
+    client.put_figure(pid, "figures/c.gif", "https://signed/c.gif")
+    assert batches[-1][1]["updatePageElementAltText"]["title"] == (
+        "calkit:figures/c.gif?kind=figure"
+    )
     # What Slides says is wrong with an image is passed on
     routes[("post", f"{slides_url}:batchUpdate")] = FakeResponse(
         400, {"error": {"message": "Bad image"}}
@@ -755,6 +783,20 @@ def test_components(tmp_path, monkeypatch):
                             ]
                         },
                     },
+                    {
+                        "objectId": "param",
+                        "title": "calkit:?kind=parameter&name=n",
+                        "shape": {"text": text(["2\n"])},
+                    },
+                    {
+                        "objectId": "res",
+                        "title": "calkit:?kind=result&name=wake",
+                        "table": {
+                            "tableRows": [
+                                {"tableCells": [cell(["n\n"]), cell(["2\n"])]}
+                            ]
+                        },
+                    },
                 ],
             }
         ]
@@ -775,25 +817,35 @@ def test_components(tmp_path, monkeypatch):
     )
     client = gs.Client("token")
     client.http = http
+    # Names aren't looked up, nor projects checked, since the hub finding
+    # them doesn't hold the project, and only the kinds released CLIs know
+    # are found unless more are asked for
     found = {c["element_id"]: c for c in client.get_components(pid)}
-    assert set(found) == {"img", "box", "empty", "tbl"}
-    # A link naming the project is its own, and one to another isn't read
-    (tmp_path / "calkit.yaml").write_text("owner: me\nname: wake\n")
-    found = {c["element_id"]: c for c in client.get_components(pid)}
-    assert set(found) == {"img", "box", "own", "empty", "tbl"}
+    assert set(found) == {"img", "box", "own", "other", "empty", "tbl"}
     assert found["own"]["path"] == "figures/a.png"
-    (tmp_path / "calkit.yaml").unlink()
+    assert found["own"]["project"] == "calkit://calkit.io/me/wake"
     assert found["img"]["kind"] == "figure"
     assert found["box"] == {
         "kind": "value",
         "path": "results/wake.json",
+        "name": None,
         "key": "mean_deficit",
         "format": ".2f",
+        "stage": None,
+        "project": None,
         "slide_id": "s1",
         "element_id": "box",
         "tag": tag,
         "text": "0.11",
     }
+    found = {
+        c["element_id"]: c
+        for c in client.get_components(pid, ["result", "parameter"])
+    }
+    assert set(found) == {"param", "res"}
+    assert (found["res"]["name"], found["res"]["path"]) == ("wake", "")
+    assert found["param"]["text"] == "2"
+    found = {c["element_id"]: c for c in client.get_components(pid)}
     assert found["empty"]["text"] == ""
     assert found["tbl"]["rows"] == [["a", ""]]
     # What's already right is left alone, so an unchanged presentation
@@ -809,9 +861,14 @@ def test_components(tmp_path, monkeypatch):
         values={
             tag: "0.12",
             "calkit:results/wake.json?kind=value&key=case.n": "3",
+            "calkit:?kind=parameter&name=n": "2",
         },
-        tables={"calkit:t.csv?kind=table": [["a", "b"], ["1", "2"]]},
+        tables={
+            "calkit:t.csv?kind=table": [["a", "b"], ["1", "2"]],
+            "calkit:?kind=result&name=wake": [["n", "2"]],
+        },
     )
+    # Parameters and results are put in too, here unchanged
     assert resp == {"values": 2, "tables": 1, "modified_time": "t2"}
     batch = http.calls[-2][2]["json"]["requests"]
     assert batch[:2] == [
@@ -1217,6 +1274,8 @@ def test_cli_files(tmp_dir, monkeypatch):
 
     def hub_get(path, **kwargs):
         if path.endswith("/components"):
+            # Released CLIs ask for only the first kinds there were
+            assert "result" in kwargs["params"]["kinds"]
             return [dict(c) for c in components]
         if path.endswith("/export"):
             fmt = kwargs["params"]["format"]
@@ -1581,7 +1640,9 @@ def test_cli_files(tmp_dir, monkeypatch):
     assert put[-1][1] == {"values": {value_tag: "0.12"}, "tables": {}}
     assert "Updated 1 value(s) and 0 table(s)" in res.output
     assert "results/cases.csv isn't an input of the stage" in res.output
-    assert "../secret.json isn't an input of the stage" in res.output
+    assert "../secret.json?kind=value&key=token' doesn't name a file in" in (
+        res.output
+    )
     assert "s3cret" not in json.dumps(put)
     os.remove("../secret.json")
     del components[-2:]
@@ -1638,9 +1699,58 @@ def test_cli_files(tmp_dir, monkeypatch):
     assert res.exit_code != 0
     assert "results/wake.json has no nope" in res.output
     assert (
-        "text box tagged 'calkit:results/wake.json?kind=value&key=nope'"
+        "text box linked to 'calkit:results/wake.json?kind=value&key=nope'"
         in res.output
     )
+    # Names are looked up here, since the hub doesn't hold the project, and
+    # results and parameters are filled in too
+    components[1] = dict(components[1], tag=value_tag, key="mean_deficit")
+    with open("results/fit.json", "w") as f:
+        json.dump({"slope": 2.5, "case": {"n": 3}}, f)
+    ck_info = calkit.load_calkit_info()
+    ck_info["results"] = [{"path": "results/fit.json", "name": "fit"}]
+    ck_info["parameters"] = {"n_runs": 4}
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    linked = {
+        "res": "calkit:?kind=result&name=fit",
+        "nested": "calkit:results/fit.json?kind=result&key=case",
+        "param": "calkit:?kind=parameter&name=n_runs",
+        "unnamed": "calkit:?kind=value&name=missing",
+    }
+    for element_id, tag in linked.items():
+        kind = tag.partition("kind=")[2].partition("&")[0]
+        components.append(
+            {
+                "kind": kind,
+                "path": "results/fit.json" if element_id == "nested" else "",
+                "slide_id": "s3",
+                "element_id": element_id,
+                "tag": tag,
+            }
+        )
+    res = runner.invoke(
+        export_app,
+        [
+            "google-slides",
+            url,
+            "-o",
+            "poster/poster.pdf",
+            "--input",
+            "results/wake.json",
+            "--input",
+            "results/fit.json",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    assert put[-1][1] == {
+        "values": {value_tag: "0.12", linked["param"]: "4"},
+        "tables": {
+            linked["res"]: [["slope", "2.5"], ["case.n", "3"]],
+            linked["nested"]: [["n", "3"]],
+        },
+    }
+    assert "no value is named 'missing'" in res.output
     components.clear()
     # Without Google connected, someone at a terminal is sent to connect it,
     # and the request is made again once they have

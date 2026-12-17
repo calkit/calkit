@@ -16,6 +16,7 @@ from fastapi import (
     Depends,
     File,
     HTTPException,
+    Query,
     Response,
     UploadFile,
 )
@@ -57,6 +58,7 @@ from app.models import (
     Account,
     DiscountCode,
     GoogleComponent,
+    GoogleComponentKind,
     GoogleComponentsPut,
     GoogleComponentsPutResponse,
     GoogleFigurePut,
@@ -1479,15 +1481,18 @@ def post_user_google_presentation_figure(
     file: Annotated[UploadFile, File()],
     session: SessionDep,
     current_user: CurrentUser,
+    project: str | None = None,
 ) -> GoogleFigurePut:
     """Put the latest version of a project figure in a Google Slides
-    presentation, replacing the images tagged with its path.
+    presentation, replacing the images linked to its path, and linking a
+    new one to the ``project`` given, e.g., 'calkit://calkit.io/alice/wake'.
     """
     resp = users.put_google_slides_figure(
         lambda: users.get_google_client(session=session, user=current_user),
         file_id,
         path,
         file.file.read(),
+        project,
     )
     return GoogleFigurePut.model_validate(resp)
 
@@ -1527,14 +1532,19 @@ def post_user_google_presentation_slide_tags(
 
 @router.get("/user/google/files/{file_id}/components")
 def get_user_google_presentation_components(
-    file_id: str, session: SessionDep, current_user: CurrentUser
+    file_id: str,
+    session: SessionDep,
+    current_user: CurrentUser,
+    kinds: Annotated[list[GoogleComponentKind] | None, Query()] = None,
 ) -> list[GoogleComponent]:
-    """Get the project figures, values, and tables a Google Slides
-    presentation shows.
+    """Get the project components of ``kinds`` a Google Slides presentation
+    shows, or its figures, values, and tables, which released CLIs know.
     """
     client = users.get_google_client(session=session, user=current_user)
     try:
-        components = client.get_components(file_id)
+        components = client.get_components(
+            file_id, kinds or ("figure", "value", "table")
+        )
     except calkit.google.GoogleError as e:
         users.raise_google_error(e)
     return [GoogleComponent.model_validate(c) for c in components]

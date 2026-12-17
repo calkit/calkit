@@ -30,13 +30,19 @@ with the kind of component, which has to suit the shape:
 | Picture (PNG, JPEG, GIF, PDF) | `calkit:figures/gain.png?kind=figure`                        |
 | Text box, whole text a value  | `calkit:results/gain.json?kind=value&key=pct&format=%2B.2f`  |
 | Table, filled from CSV or TSV | `calkit:results/monthly.csv?kind=table`                      |
+| Table, a result's keys        | `calkit:results/gain.json?kind=result`                       |
+| Text box, one parameter       | `calkit:?kind=parameter&name=n_runs`                         |
+| Table, all parameters         | `calkit:?kind=parameters`                                    |
 | Value inside a sentence       | `{{calkit:results/gain.json?kind=value&key=pct&format=.2f}}` |
 
 A value names a JSON, YAML, or TOML file, a `key` (dots reach into nested
 values), and optionally a `format`: a Python format spec, `.2r` for
 significant figures, `.2m` for scientific notation, or a template, e.g.,
-`{value:.1f} m/s`. A result declared in `calkit.yaml` with a `name` is
-linked by name instead of path, e.g., `calkit:?kind=value&name=gain&key=pct`.
+`{value:.1f} m/s`. A result shows each key of a results file beside its
+value, or of the result nested at its `key`. A result declared in
+`calkit.yaml` with a `name` is linked by name instead of path, never both,
+e.g., `calkit:?kind=result&name=gain`. Parameters are `calkit.yaml`'s, so
+they're always named; add `stage=` for a notebook stage's own.
 Build links with `urllib.parse.urlencode`, as below, rather than by hand.
 Leave the alt text description for a description of the shape for people.
 

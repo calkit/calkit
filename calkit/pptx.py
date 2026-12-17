@@ -12,17 +12,20 @@ import re
 import tempfile
 import uuid
 import zipfile
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from xml.etree import ElementTree as ET
 
 from calkit.presentations import (
+    TABLE_KINDS,
+    TEXT_KINDS,
     Component,
     InlineValue,
+    Names,
     ProjectRef,
     get_component,
     get_marker_pattern,
-    get_table_rows,
-    get_value_text,
+    get_rows,
+    get_text,
 )
 
 P = "http://schemas.openxmlformats.org/presentationml/2006/main"
@@ -449,15 +452,14 @@ class Presentation:
 
     def get_linked_shapes(
         self,
-        results: Mapping[str, str] | None = None,
+        names: Names | None = None,
         local: Iterable[ProjectRef] = (),
     ) -> list[LinkedShape]:
         """The shapes linked to a component, e.g.,
         'calkit://calkit.io/alice/wake/figures/rates.png?kind=figure', by
         :meth:`get_component_tag`, and the values in their text, in slide
-        order, with declared results' names looked up in ``results``, and
-        links to projects in ``local`` read as links to the one holding the
-        deck.
+        order, with names looked up in ``names``, and links to projects in
+        ``local`` read as links to the one holding the deck.
 
         A value in a shape's text is a field whose type is its link, which
         PowerPoint keeps and shows the text of. One typed in braces, e.g.,
@@ -495,18 +497,16 @@ class Presentation:
                     name = "" if props is None else props.get("name", "")
                     where = f"slide {number}'s '{name}'"
                     try:
-                        component = get_component(
-                            el.get("type"), results, local
-                        )
+                        component = get_component(el.get("type"), names, local)
                     except ValueError as e:
                         raise ValueError(
                             f"{where} has a field linked to {e}"
                         ) from None
-                    if component.kind != "value":
+                    if component.kind not in TEXT_KINDS:
                         raise ValueError(
                             f"{where} has a field linked to a "
                             f"{component.kind}, but a field can only show a "
-                            "value"
+                            "value or a parameter"
                         )
                     found.append(LinkedShape(number, name, component, el))
                     continue
@@ -521,21 +521,19 @@ class Presentation:
                     continue
                 where = f"slide {number}'s '{name}'"
                 try:
-                    component = get_component(tag, results, local)
+                    component = get_component(tag, names, local)
                 except ValueError as e:
                     raise ValueError(f"{where} is linked to {e}") from None
-                is_table = el.find(f".//{_tag(A, 'tbl')}") is not None
-                fits = {
-                    "figure": el.tag == _tag(P, "pic"),
-                    "value": el.find(_tag(P, "txBody")) is not None,
-                    "table": is_table,
-                }[component.kind]
+                if component.kind in TABLE_KINDS:
+                    fits = el.find(f".//{_tag(A, 'tbl')}") is not None
+                    shape_kind = "a table"
+                elif component.kind in TEXT_KINDS:
+                    fits = el.find(_tag(P, "txBody")) is not None
+                    shape_kind = "a text box or shape with text"
+                else:
+                    fits = el.tag == _tag(P, "pic")
+                    shape_kind = "a picture"
                 if not fits:
-                    shape_kind = {
-                        "figure": "a picture",
-                        "value": "a text box or shape with text",
-                        "table": "a table",
-                    }[component.kind]
                     raise ValueError(
                         f"{where} is linked to a {component.kind}, so it "
                         f"should be {shape_kind}"
@@ -546,7 +544,8 @@ class Presentation:
     def fill(
         self, project_dir: str = ".", dpi: int = 300
     ) -> list[tuple[LinkedShape, bool]]:
-        """Put the figures, values, and tables linked shapes show in them,
+        """Put the figures, values, tables, results, and parameters linked
+        shapes show in them,
         from the project in ``project_dir``, keeping each shape's style,
         position, and width.
 
@@ -554,51 +553,49 @@ class Presentation:
         ``ValueError`` if one can't be filled, e.g., because its file
         doesn't exist yet.
         """
-        from calkit.presentations import get_results_by_name
+        from calkit.presentations import get_names
 
         done = []
         for linked in self.get_linked_shapes(
-            get_results_by_name(project_dir),
+            get_names(project_dir),
             self.get_local_projects(project_dir),
         ):
             c = linked.component
-            path = os.path.join(project_dir, c.path)
+            shown = c.path or c.name or "parameters"
             try:
                 if c.kind == "figure":
                     changed = self._put_figure(
                         self.slides[linked.slide - 1],
                         linked.element,
-                        path,
+                        os.path.join(project_dir, c.path),
                         dpi=dpi,
                     )
                 elif linked.inline:
-                    assert c.key is not None
-                    text = get_value_text(path, c.key, c.format)
+                    text = get_text(c, project_dir)
                     t = linked.element.find(_tag(A, "t"))
                     if t is None:
                         t = ET.SubElement(linked.element, _tag(A, "t"))
                     changed = t.text != text
                     t.text = text
-                elif c.kind == "value":
-                    assert c.key is not None
+                elif c.kind in TEXT_KINDS:
                     tx_body = linked.element.find(_tag(P, "txBody"))
                     assert tx_body is not None
-                    changed = _set_text(
-                        tx_body, get_value_text(path, c.key, c.format)
-                    )
+                    changed = _set_text(tx_body, get_text(c, project_dir))
                 else:
-                    changed = _fill_table(linked.element, get_table_rows(path))
+                    changed = _fill_table(
+                        linked.element, get_rows(c, project_dir)
+                    )
             except FileNotFoundError:
                 raise ValueError(
-                    f"{c.path} doesn't exist, which {linked.where} shows"
+                    f"{shown} doesn't exist, which {linked.where} shows"
                 ) from None
             except KeyError:
                 raise ValueError(
-                    f"{c.path} has no {c.key}, which {linked.where} shows"
+                    f"{shown} has no {c.key}, which {linked.where} shows"
                 ) from None
             except (OSError, ValueError) as e:
                 raise ValueError(
-                    f"Failed to put {c.path} in {linked.where}: {e}"
+                    f"Failed to put {shown} in {linked.where}: {e}"
                 ) from None
             done.append((linked, changed))
         return done
@@ -1325,7 +1322,7 @@ def get_linked_components(
     import json
 
     import calkit.core
-    from calkit.presentations import get_project_ref, get_results_by_name
+    from calkit.presentations import get_names, get_project_ref
 
     cache_fpath = os.path.join(project_dir or ".", LINKS_CACHE_FPATH)
     full_path = os.path.join(project_dir or ".", path)
@@ -1333,14 +1330,14 @@ def get_linked_components(
         stat = os.stat(full_path)
     except OSError:
         return []
-    results = get_results_by_name(project_dir or ".")
+    names = get_names(project_dir or ".")
     here = get_project_ref(project_dir or ".")
-    # A declared result's path, or the project's name, can change without
-    # the deck changing
+    # A name's path, or the project's name, can change without the deck
+    # changing
     signature = [
         stat.st_size,
         stat.st_mtime_ns,
-        [list(item) for item in sorted(results.items())],
+        {k: {n: list(v) for n, v in names[k].items()} for k in sorted(names)},
         None if here is None else here.uri,
     ]
     try:
@@ -1379,11 +1376,11 @@ def get_linked_components(
     try:
         pres = Presentation(full_path)
         local = pres.get_local_projects(project_dir or ".")
-        shapes = pres.get_linked_shapes(results, local)
+        shapes = pres.get_linked_shapes(names, local)
         # One edited away still says what the deck was meant to show
         for _, value in pres.unmatched:
             try:
-                unmatched.append(get_component(value.tag, results, local))
+                unmatched.append(get_component(value.tag, names, local))
             except ValueError:
                 pass
     except Exception:
@@ -1405,8 +1402,12 @@ def get_linked_components(
 
 def get_linked_paths(path: str, project_dir: str | None = None) -> list[str]:
     """The project files a deck's shapes are linked to, relative to the
-    project, in the order they're shown, or none if it can't be read.
+    project, in the order they're shown, or none if it can't be read,
+    with parameters read from calkit.yaml.
     """
     return list(
-        dict.fromkeys(c.path for c in get_linked_components(path, project_dir))
+        dict.fromkeys(
+            c.path or "calkit.yaml"
+            for c in get_linked_components(path, project_dir)
+        )
     )

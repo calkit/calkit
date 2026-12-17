@@ -1,17 +1,23 @@
 """What presentations show from a project, whichever app they're edited in,
 e.g., PowerPoint or Google Slides.
 
-A shape shows a project's figure, value, or table when its hidden tag, or
-alt text title, is a Calkit link: a URI naming the project, the file's path
-in it, and settings, starting with the kind of component, as the text
-commands name them, e.g.,
+A shape shows a project's figure, table, value, result, or parameters
+when its hidden tag, or alt text title, is a Calkit link: a URI naming the
+project, the component by its name or its file's path, and settings,
+starting with its kind, as the text commands name them, e.g.,
 ``calkit://calkit.io/alice/wake/figures/rates.png?kind=figure`` on a
 picture, or
 ``calkit://calkit.io/alice/wake/results/wake.json?kind=value&key=deficit``
 on a text box, with the same settings as the ``ckvalue`` shortcode takes by
 name.
-A declared result is named instead of a path, e.g.,
-``calkit://calkit.io/alice/wake?kind=value&name=wake&key=deficit``.
+A component with a name is linked by it rather than by its path, never
+both, e.g., ``calkit://calkit.io/alice/wake?kind=result&name=wake`` on a
+table, which shows each of the result's keys beside its value.
+A value is linked by its own name, or by its file's path and a key.
+A result's key, if any, picks a result nested in its file.
+The project's parameters are its inputs, so they have their own kinds:
+``kind=parameters`` for all of them, and ``kind=parameter&name=x`` for one,
+with ``stage=y`` for one scoped to a notebook stage.
 
 Presentations are often kept, sent, and copied outside their project's
 repo, so a link names its project's hub, owner, and name when the project
@@ -27,9 +33,10 @@ URI is, and settings a version doesn't know are kept.
 from __future__ import annotations
 
 import dataclasses
+import os
 import posixpath
 from collections.abc import Iterable, Mapping
-from typing import Literal, cast, get_args
+from typing import Any, Literal, cast, get_args
 
 TAG_PREFIX = "calkit:"
 TABLE_EXTENSIONS = (".csv", ".tsv")
@@ -39,9 +46,16 @@ COMPONENT_TAG = "CALKIT_COMPONENT"
 INLINE_VALUES_TAG = "CALKIT_VALUES"
 # The settings a link names its component with, in the order they're
 # written
-SETTINGS = ("kind", "name", "key", "format")
+SETTINGS = ("kind", "name", "stage", "key", "format")
+# What shapes show components as: text for one value, and a table for rows
+TEXT_KINDS = ("value", "parameter")
+TABLE_KINDS = ("table", "result", "parameters")
 
-ComponentKind = Literal["figure", "value", "table"]
+ComponentKind = Literal[
+    "figure", "table", "value", "result", "parameter", "parameters"
+]
+# Names by kind, each standing for a path and, for a value, its key
+Names = Mapping[str, Mapping[str, tuple[str, str | None]]]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -61,12 +75,13 @@ class ProjectRef:
 
 @dataclasses.dataclass(frozen=True)
 class Component:
-    """A figure, value, or table a Calkit link names.
+    """A figure, table, value, result, or parameters a Calkit link names.
 
-    ``path`` is the file's, which for a declared result is the one its name
-    stands for, ``options`` are settings this version doesn't know, and
-    ``project`` is the one the link names, or None for the project holding
-    the presentation.
+    ``path`` is the file's, which for a named component is the one its name
+    stands for, and empty for parameters, ``options`` are settings this
+    version doesn't know, ``project`` is the one the link names, or None
+    for the project holding the presentation, and ``stage`` is the notebook
+    stage parameters are scoped to.
     """
 
     kind: ComponentKind
@@ -76,6 +91,7 @@ class Component:
     name: str | None = None
     options: tuple[tuple[str, str], ...] = ()
     project: ProjectRef | None = None
+    stage: str | None = None
 
     @property
     def tag(self) -> str:
@@ -93,12 +109,23 @@ def get_tag(component: Component) -> str:
         for name, value in (
             ("kind", component.kind),
             ("name", component.name),
-            ("key", component.key),
+            ("stage", component.stage),
+            # A named value's key is its name's, not the link's
+            (
+                "key",
+                None
+                if component.name and component.kind == "value"
+                else component.key,
+            ),
             ("format", component.format),
         )
         if value
     ] + list(component.options)
-    path = "" if component.name else quote(component.path, safe="/")
+    path = (
+        ""
+        if component.name or component.kind == "parameters"
+        else quote(component.path, safe="/")
+    )
     if component.project is not None:
         base = component.project.uri
         path = base + "/" + path if path else base
@@ -236,11 +263,13 @@ def locate_inline_value(text: str, value: InlineValue) -> int | None:
 
 
 def parse_tag(tag: str | None) -> Component:
-    """The component a Calkit link names, without looking up a declared
-    result's name, so its path is empty.
+    """The component a Calkit link names, without looking up a name, so a
+    named component's path is empty.
 
     Raises ``ValueError`` for a link that isn't Calkit's, one without a
-    kind, or one whose path leaves the project.
+    kind, one naming a component by both a name and a path, or by
+    neither, one with settings its kind doesn't take, or one whose path
+    leaves the project.
     """
     from urllib.parse import parse_qsl, unquote
 
@@ -275,23 +304,51 @@ def parse_tag(tag: str | None) -> Component:
     if kind not in get_args(ComponentKind):
         raise ValueError(
             f"{tag!r} has kind {kind!r}, but a presentation shows a figure, "
-            "value, or table"
-        )
-    name = known.get("name") or None
-    key = known.get("key") or None
-    fmt = known.get("format") or None
-    if kind == "value" and key is None:
-        raise ValueError(f"{tag!r} names a value without a key")
-    if kind != "value" and (key, fmt, name) != (None, None, None):
-        raise ValueError(
-            f"{tag!r} is a {kind}, which takes no key, format, or name"
+            "table, value, result, parameter, or parameters"
         )
     kind_ = cast(ComponentKind, kind)
+    name = known.get("name") or None
+    stage = known.get("stage") or None
+    key = known.get("key") or None
+    fmt = known.get("format") or None
     path = unquote(raw_path)
+    # Each kind takes only the settings that say which one and how it shows
+    allowed = {
+        "figure": ("name",),
+        "table": ("name",),
+        "value": ("name", "key", "format"),
+        "result": ("name", "key"),
+        "parameter": ("name", "stage", "format"),
+        "parameters": ("stage",),
+    }[kind]
+    given = {"name": name, "stage": stage, "key": key, "format": fmt}
+    extra = [s for s, v in given.items() if v is not None and s not in allowed]
+    if extra:
+        raise ValueError(
+            f"{tag!r} is a {kind}, which takes no {' or '.join(extra)}"
+        )
+    if kind in ("parameter", "parameters"):
+        if path:
+            raise ValueError(
+                f"{tag!r} names a path, but parameters are named in "
+                "calkit.yaml"
+            )
+        if kind == "parameter" and name is None:
+            raise ValueError(f"{tag!r} doesn't name a parameter")
+        return Component(
+            kind_, "", None, fmt, name, tuple(options), project, stage
+        )
     if name is not None:
         if path:
-            raise ValueError(f"{tag!r} names both a path and a result")
+            raise ValueError(f"{tag!r} names both a path and a {kind}")
+        if kind == "value" and key is not None:
+            raise ValueError(
+                f"{tag!r} names a value, which takes no key; link a value in "
+                "a result by its file's path and key"
+            )
         return Component(kind_, "", key, fmt, name, tuple(options), project)
+    if kind == "value" and key is None:
+        raise ValueError(f"{tag!r} names a value by path without a key")
     norm = posixpath.normpath(path.replace("\\", "/"))
     # Anyone who can edit a presentation can link a shape to any path, so
     # only the project's files are shown
@@ -307,11 +364,11 @@ def parse_tag(tag: str | None) -> Component:
 
 def get_component(
     tag: str | None,
-    results: Mapping[str, str] | None = None,
+    names: Names | None = None,
     local: Iterable[ProjectRef] = (),
 ) -> Component:
-    """The component a Calkit link names, with a declared result's name
-    looked up in ``results``, which maps names to paths.
+    """The component a Calkit link names, with a name looked up in
+    ``names``, which maps kinds to names to paths and keys.
 
     A link is to the project holding the presentation if it names no
     project, or one in ``local``, i.e., what that project is called now,
@@ -327,13 +384,20 @@ def get_component(
             f"{tag!r} links to another project, {component.project.uri}, "
             "which isn't supported yet"
         )
-    if component.name is None:
+    # Parameters are looked up in calkit.yaml when they're shown
+    if component.name is None or component.kind in (
+        "parameter",
+        "parameters",
+    ):
         return component
-    path = (results or {}).get(component.name)
-    if path is None:
-        raise ValueError(f"no result is named {component.name!r}")
+    found = (names or {}).get(component.kind, {}).get(component.name)
+    if found is None:
+        raise ValueError(f"no {component.kind} is named {component.name!r}")
+    path, key = found
     return dataclasses.replace(
-        component, path=posixpath.normpath(path.replace("\\", "/"))
+        component,
+        path=posixpath.normpath(path.replace("\\", "/")),
+        key=component.key if key is None else key,
     )
 
 
@@ -358,19 +422,51 @@ def get_project_ref(project_dir: str = ".") -> ProjectRef | None:
     return ProjectRef(hub.netloc.lower(), str(owner), str(name))
 
 
-def get_results_by_name(project_dir: str = ".") -> dict[str, str]:
-    """A project's declared results' paths by name, or none if its
-    calkit.yaml can't be read.
+def get_names(
+    project_dir: str = ".",
+) -> dict[str, dict[str, tuple[str, str | None]]]:
+    """A project's named components' paths and keys, by kind and name, or
+    none if its calkit.yaml can't be read.
+
+    Only results have names so far.
     """
     import calkit
     from calkit.markdown import results_by_name
 
     try:
-        return results_by_name(
+        results = results_by_name(
             calkit.load_calkit_info(wdir=project_dir, read_only=True)
         )
     except Exception:
         return {}
+    return {"result": {name: (path, None) for name, path in results.items()}}
+
+
+def _get_text(value: Any, fmt: str | None = None) -> str:
+    """A value as text, formatted as the ``ckvalue`` shortcode formats one,
+    with a list's items separated by commas.
+    """
+    from calkit.markdown import _ck_format, format_value
+
+    if isinstance(value, list):
+        return ", ".join(_get_text(v, fmt) for v in value)
+    # A spec is for numbers, so text shows as it is unless templated
+    if isinstance(value, str) and "{" not in (fmt or ""):
+        return value
+    return format_value(value, _ck_format(fmt), math_style="unicode")
+
+
+def _get_rows(values: Mapping, prefix: str = "") -> list[list[str]]:
+    """A mapping's keys beside their values, with a nested one's keys
+    joined to its own with dots.
+    """
+    rows = []
+    for k, v in values.items():
+        if isinstance(v, Mapping):
+            rows += _get_rows(v, f"{prefix}{k}.")
+        else:
+            rows.append([f"{prefix}{k}", _get_text(v)])
+    return rows
 
 
 def get_value_text(path: str, key: str, fmt: str | None = None) -> str:
@@ -380,16 +476,116 @@ def get_value_text(path: str, key: str, fmt: str | None = None) -> str:
     notation written as math, in Unicode, or a template, e.g.,
     '{value:.1f} m/s'.
     """
-    from calkit.markdown import _ck_format, format_value
     from calkit.questions import parse_evidence_text, resolve_key
 
     with open(path, encoding="utf-8") as f:
         data = parse_evidence_text(f.read(), path)
     value = resolve_key(data, key)
-    # A spec is for numbers, so text shows as it is unless templated
-    if isinstance(value, str) and "{" not in (fmt or ""):
-        return value
-    return format_value(value, _ck_format(fmt), math_style="unicode")
+    if isinstance(value, Mapping):
+        raise ValueError(
+            f"{key} in {path} is a result, not a value; link it as a result"
+        )
+    return _get_text(value, fmt)
+
+
+def get_result_rows(path: str, key: str | None = None) -> list[list[str]]:
+    """A result's keys beside their values, from a results file, or from
+    the result nested at ``key`` in it.
+    """
+    from calkit.questions import parse_evidence_text, resolve_key
+
+    with open(path, encoding="utf-8") as f:
+        data = parse_evidence_text(f.read(), path)
+    value = data if key is None else resolve_key(data, key)
+    if not isinstance(value, Mapping):
+        where = path if key is None else f"{key} in {path}"
+        raise ValueError(
+            f"{where} is a single value, not a result; link it as a value"
+        )
+    rows = _get_rows(value)
+    if not rows:
+        raise ValueError(f"{path if key is None else key} has no values")
+    return rows
+
+
+def get_parameters(ck_info: dict, stage: str | None = None) -> dict:
+    """A project's parameters, or those scoped to a notebook ``stage``,
+    with ``{name}`` replaced by the project's parameter, and a list's
+    ranges expanded into their values.
+    """
+    from pydantic import ValidationError
+
+    from calkit.models.iteration import RangeIteration
+    from calkit.models.pipeline import get_resolved_notebook_parameters
+
+    def expand(value: Any) -> Any:
+        if not isinstance(value, list):
+            return value
+        out = []
+        for item in value:
+            try:
+                out += RangeIteration.model_validate(item).values
+            except ValidationError:
+                out.append(item)
+        return out
+
+    project = ck_info.get("parameters") or {}
+    if not isinstance(project, dict):
+        raise ValueError("calkit.yaml's parameters aren't keys and values")
+    if stage is None:
+        params = dict(project)
+    else:
+        stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+        cfg = stages.get(stage) if isinstance(stages, dict) else None
+        if not isinstance(cfg, dict):
+            raise ValueError(f"The pipeline has no stage {stage!r}")
+        scoped = cfg.get("parameters")
+        if cfg.get("kind") != "jupyter-notebook" or not isinstance(
+            scoped, dict
+        ):
+            raise ValueError(f"Stage {stage!r} has no parameters of its own")
+        params = get_resolved_notebook_parameters(scoped, project)
+    return {k: expand(v) for k, v in params.items()}
+
+
+def get_text(component: Component, project_dir: str = ".") -> str:
+    """What a shape showing a value or a parameter shows."""
+    import calkit
+
+    if component.kind == "parameter":
+        ck_info = calkit.load_calkit_info(wdir=project_dir, read_only=True)
+        params = get_parameters(ck_info, component.stage)
+        if component.name not in params:
+            raise ValueError(f"There's no parameter {component.name!r}")
+        return _get_text(params[component.name], component.format)
+    assert component.key is not None
+    return get_value_text(
+        _get_full_path(component, project_dir),
+        component.key,
+        component.format,
+    )
+
+
+def get_rows(component: Component, project_dir: str = ".") -> list[list[str]]:
+    """What a table showing a table, a result, or parameters shows: a
+    table's cells, header first, or keys beside their values.
+    """
+    import calkit
+
+    if component.kind == "parameters":
+        ck_info = calkit.load_calkit_info(wdir=project_dir, read_only=True)
+        rows = _get_rows(get_parameters(ck_info, component.stage))
+        if not rows:
+            raise ValueError("There are no parameters")
+        return rows
+    path = _get_full_path(component, project_dir)
+    if component.kind == "result":
+        return get_result_rows(path, component.key)
+    return get_table_rows(path)
+
+
+def _get_full_path(component: Component, project_dir: str) -> str:
+    return os.path.join(project_dir, *component.path.split("/"))
 
 
 def get_table_rows(path: str) -> list[list[str]]:

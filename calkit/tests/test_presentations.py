@@ -49,35 +49,27 @@ def test_tags(tmp_path, monkeypatch):
     # A named component is linked by its name rather than its path, and a
     # named value needs no key
     names = {
-        "result": {"wake": ("results/wake.json", None)},
+        "values": {"wake": ("results/wake.json", None)},
         "value": {"u": ("results/wake.json", "case.u")},
     }
-    named = "calkit:?kind=result&name=wake"
+    named = "calkit:?kind=values&name=wake"
     c = pr.get_component(named, names)
     assert (c.kind, c.path, c.key, c.name, c.tag) == (
-        "result",
+        "values",
         "results/wake.json",
         None,
         "wake",
         named,
     )
-    with pytest.raises(ValueError, match="no result is named"):
+    with pytest.raises(ValueError, match="no values is named"):
         pr.get_component(named)
     c = pr.get_component("calkit:?kind=value&name=u&format=.1f", names)
     assert (c.path, c.key, c.format) == ("results/wake.json", "case.u", ".1f")
     assert c.tag == "calkit:?kind=value&name=u&format=.1f"
-    # A result is also linked by its file's path, with a key picking one
+    # Values are also linked by their file's path, with a key picking those
     # nested in it
-    c = pr.get_component("calkit:results/wake.json?kind=result&key=case")
-    assert (c.kind, c.path, c.key) == ("result", "results/wake.json", "case")
-    # Parameters are calkit.yaml's, so they're named, and one may be scoped
-    # to a notebook stage
-    c = pr.get_component("calkit:?kind=parameter&name=n&stage=fit")
-    assert (c.kind, c.path, c.name, c.stage) == ("parameter", "", "n", "fit")
-    assert c.tag == "calkit:?kind=parameter&name=n&stage=fit"
-    assert pr.get_component("calkit:?kind=parameters").tag == (
-        "calkit:?kind=parameters"
-    )
+    c = pr.get_component("calkit:results/wake.json?kind=values&key=case")
+    assert (c.kind, c.path, c.key) == ("values", "results/wake.json", "case")
     # A link names its project's hub, owner, and name, and is only read as
     # one to the project holding the deck if that's what it's called, or
     # was called
@@ -102,7 +94,7 @@ def test_tags(tmp_path, monkeypatch):
         pr.get_component(
             absolute, local=[pr.ProjectRef("calkit.io", "bob", "wake")]
         )
-    named = "calkit://calkit.io/alice/wake?kind=result&name=wake"
+    named = "calkit://calkit.io/alice/wake?kind=values&name=wake"
     c = pr.get_component(named, names, [here])
     assert (c.path, c.name, c.project, c.tag) == (
         "results/wake.json",
@@ -129,18 +121,15 @@ def test_tags(tmp_path, monkeypatch):
         "calkit://calkit.io/alice?kind=figure",
         "calkit://calkit.io/alice/wake/../b.png?kind=figure",
         # Never both a name and a path
-        "calkit:r.json?kind=result&name=wake",
+        "calkit:r.json?kind=values&name=wake",
         "calkit:a.png?kind=figure&name=a",
         # A named value has its own key
         "calkit:?kind=value&name=u&key=x",
-        "calkit:?kind=result",
+        "calkit:?kind=values",
         "calkit:?kind=figure&key=x",
-        "calkit:r.json?kind=result&format=.2f",
-        "calkit:r.json?kind=table&stage=fit",
-        "calkit:?kind=parameter",
-        "calkit:p.yaml?kind=parameter&name=n",
-        "calkit:?kind=parameters&name=n",
-        "calkit:?kind=parameter&name=n&key=x",
+        "calkit:r.json?kind=values&format=.2f",
+        "calkit:?kind=result&name=wake",
+        "calkit:?kind=parameters",
     ]:
         with pytest.raises(ValueError):
             pr.get_component(bad, names, [here])
@@ -176,63 +165,28 @@ def test_tags(tmp_path, monkeypatch):
     ) == ("0.1 m/s")
     with pytest.raises(KeyError):
         pr.get_value_text("results/wake.json", "missing")
-    with pytest.raises(ValueError, match="link it as a result"):
+    with pytest.raises(ValueError, match="link it as values"):
         pr.get_value_text("results/wake.json", "case")
-    # A result shows each key beside its value, a nested one's keys joined
-    # to its own
-    assert pr.get_result_rows("results/wake.json") == [
+    # Values show each key beside its value, a nested one's keys joined to
+    # its own
+    assert pr.get_values_rows("results/wake.json") == [
         ["mean_deficit", "0.12345"],
         ["case.name", "A"],
         ["case.n", "3"],
     ]
-    assert pr.get_result_rows("results/wake.json", "case") == [
+    assert pr.get_values_rows("results/wake.json", "case") == [
         ["name", "A"],
         ["n", "3"],
     ]
     with pytest.raises(ValueError, match="link it as a value"):
-        pr.get_result_rows("results/wake.json", "case.n")
-    # Parameters come from calkit.yaml, with ranges expanded, and a notebook
-    # stage's filled in from the project's
-    (tmp_path / "calkit.yaml").write_text(
-        """
-parameters:
-  n: 3
-  speeds:
-    - kind: range
-      start: 0
-      stop: 6
-      step: 2
-    - 10
-pipeline:
-  stages:
-    fit:
-      kind: jupyter-notebook
-      notebook_path: fit.ipynb
-      parameters:
-        n_runs: "{n}"
-        label: fast
-    plot:
-      kind: python-script
-      script_path: plot.py
-"""
-    )
-    rows = pr.get_rows(pr.get_component("calkit:?kind=parameters"))
-    assert rows == [["n", "3"], ["speeds", "0, 2, 4, 10"]]
-    text = pr.get_text(pr.get_component("calkit:?kind=parameter&name=n"))
-    assert text == "3"
-    scoped = pr.get_component("calkit:?kind=parameters&stage=fit")
-    assert pr.get_rows(scoped) == [["n_runs", "3"], ["label", "fast"]]
-    for tag, match in [
-        ("calkit:?kind=parameter&name=m", "no parameter 'm'"),
-        ("calkit:?kind=parameter&name=n&stage=plot", "no parameters of"),
-        ("calkit:?kind=parameter&name=n&stage=nope", "no stage 'nope'"),
-    ]:
-        with pytest.raises(ValueError, match=match):
-            pr.get_text(pr.get_component(tag))
-    c = pr.get_component("calkit:results/wake.json?kind=result&key=case")
+        pr.get_values_rows("results/wake.json", "case.n")
+    c = pr.get_component("calkit:results/wake.json?kind=values&key=case")
     assert pr.get_rows(c) == [["name", "A"], ["n", "3"]]
     c = pr.get_component("calkit:results/wake.json?kind=value&key=case.n")
     assert pr.get_text(c) == "3"
+    # A list's items are separated by commas
+    (tmp_path / "results/list.json").write_text(json.dumps({"a": [1, 2.5]}))
+    assert pr.get_value_text("results/list.json", "a") == "1, 2.5"
     (tmp_path / "t.csv").write_text("a,b\n1,2\n3,4\n")
     assert pr.get_table_rows("t.csv") == [["a", "b"], ["1", "2"], ["3", "4"]]
     with pytest.raises(ValueError, match="CSV or TSV"):

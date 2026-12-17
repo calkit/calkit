@@ -229,12 +229,8 @@ and each setting named as the text commands name it:
   on a table,
 - `calkit://calkit.io/alice/wake/results/wake.json?kind=value&key=deficit`
   on text,
-- `calkit://calkit.io/alice/wake?kind=result&name=wake`
+- `calkit://calkit.io/alice/wake?kind=values&name=wake`
   on a table, for a named result, with no path.
-
-The kinds and what each takes, e.g., a result's key picking a result
-nested in its file, are set out in `docs/dev/named-entities.md`
-(from #2429), under "Self-contained formats".
 
 The first form was `calkit:path#key:fmt`,
 and `calkit figure path key=...` was considered,

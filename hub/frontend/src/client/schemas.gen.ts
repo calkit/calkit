@@ -4008,7 +4008,7 @@ export const GoogleComponentSchema = {
   properties: {
     kind: {
       type: "string",
-      enum: ["figure", "table", "value", "result", "parameter", "parameters"],
+      enum: ["figure", "table", "value", "values"],
       title: "Kind",
     },
     path: {
@@ -4047,17 +4047,6 @@ export const GoogleComponentSchema = {
         },
       ],
       title: "Format",
-    },
-    stage: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Stage",
     },
     project: {
       anyOf: [

@@ -2371,9 +2371,7 @@ class GoogleSlideTagsResponse(BaseModel):
     tagged: int
 
 
-GoogleComponentKind = Literal[
-    "figure", "table", "value", "result", "parameter", "parameters"
-]
+GoogleComponentKind = Literal["figure", "table", "value", "values"]
 
 
 class GoogleComponent(BaseModel):
@@ -2387,7 +2385,6 @@ class GoogleComponent(BaseModel):
     name: str | None = None
     key: str | None = None
     format: str | None = None
-    stage: str | None = None
     project: str | None = None
     slide_id: str
     element_id: str

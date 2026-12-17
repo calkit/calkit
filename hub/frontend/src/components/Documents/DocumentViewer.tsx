@@ -28,6 +28,7 @@ import {
   ModalHeader,
   ModalOverlay,
   Portal,
+  Spinner,
   Text,
   Tooltip,
   VStack,
@@ -70,6 +71,7 @@ import {
   getDraftEngine,
   getFormatName,
   getKindName,
+  listDocuments,
 } from "../../lib/documents"
 import { handleError } from "../../lib/errors"
 import { commentDate } from "../../lib/latexComments"
@@ -107,6 +109,16 @@ export interface ViewerSearch {
   base_ref?: string
   compare_ref?: string
   compare_view?: "side-by-side" | "latex-diff"
+  // Commit of the document's history shown rather than the latest
+  at?: string
+}
+
+interface Commit {
+  hash: string
+  short_hash: string
+  summary: string
+  author: string
+  timestamp: string
 }
 
 const getDiffLabel = (diff: PublicationLatexDiff) =>
@@ -304,7 +316,6 @@ interface DocInfoProps {
   userHasWriteAccess: boolean
   diffPath?: string
   onSelectDiff: (path: string | undefined) => void
-  onOpenCompare: () => void
   onLabel?: (category: DocCategory, kind: string) => void
   isLabeling?: boolean
 }
@@ -319,7 +330,6 @@ function DocInfo({
   userHasWriteAccess,
   diffPath,
   onSelectDiff,
-  onOpenCompare,
   onLabel,
   isLabeling,
 }: DocInfoProps) {
@@ -640,11 +650,6 @@ function DocInfo({
             Download
           </Button>
         )}
-        {pub && (
-          <Button size="sm" leftIcon={<FaCodeBranch />} onClick={onOpenCompare}>
-            Browse history
-          </Button>
-        )}
       </HStack>
     </Box>
   )
@@ -668,11 +673,11 @@ interface DocumentViewerProps {
 }
 
 export default function DocumentViewer({
-  doc,
+  doc: latestDoc,
   ownerName,
   projectName,
-  gitRef,
-  canWrite,
+  gitRef: pageRef,
+  canWrite: canWriteLatest,
   userHasWriteAccess,
   onClose,
   onEdit,
@@ -689,6 +694,46 @@ export default function DocumentViewer({
     } as any)
   const { user } = useAuth()
   const panelBg = useColorModeValue("white", "gray.800")
+  const selectedBg = useColorModeValue("blue.50", "whiteAlpha.200")
+  const hoverBg = useColorModeValue("gray.100", "whiteAlpha.100")
+  // The document as it was at a commit picked from its history, read-only
+  const at = search.at
+  const atQuery = useQuery({
+    queryKey: [
+      "projects",
+      ownerName,
+      projectName,
+      "document-at",
+      latestDoc.category,
+      latestDoc.path,
+      at,
+    ],
+    enabled: Boolean(at),
+    staleTime: Number.POSITIVE_INFINITY,
+    queryFn: async () => {
+      const opts = { owner_name: ownerName, project_name: projectName, ref: at }
+      const category = latestDoc.category
+      const [documents, publications, presentations] = await Promise.all([
+        category
+          ? []
+          : ProjectsService.getProjectDocuments(opts).then((r) => r.data),
+        category === "publication"
+          ? ProjectsService.getProjectPublications(opts).then((r) => r.data)
+          : [],
+        category === "presentation"
+          ? ProjectsService.getProjectPresentations(opts).then((r) => r.data)
+          : [],
+      ])
+      return (
+        listDocuments(documents, publications, presentations).find(
+          (d) => d.path === latestDoc.path,
+        ) ?? null
+      )
+    },
+  })
+  const doc = (at && atQuery.data) || latestDoc
+  const gitRef = at ?? pageRef
+  const canWrite = canWriteLatest && !at
   const [showResolved, setShowResolved] = useState(false)
   const [selection, setSelection] = useState<{
     text: string
@@ -718,6 +763,21 @@ export default function DocumentViewer({
         ? "source"
         : "none"
   const category: DocCategory = doc.category ?? "publication"
+  // Commits that changed the build, or the source when there's none
+  const historyPath = latestDoc.built
+    ? latestDoc.path
+    : file ?? latestDoc.sourcePath ?? latestDoc.path
+  const historyQuery = useQuery({
+    queryKey: ["projects", ownerName, projectName, "file-history", historyPath],
+    queryFn: () =>
+      ProjectsService.getProjectFileHistory({
+        owner_name: ownerName,
+        project_name: projectName,
+        path: historyPath,
+        limit: 50,
+      }).then((response) => response.data as unknown as Commit[]),
+    staleTime: 5 * 60 * 1000,
+  })
   // A PDF a latex or typst stage builds keeps its comments in its source,
   // whether a paper, slides, or a poster
   const pdfThreadsInSource =
@@ -774,7 +834,7 @@ export default function DocumentViewer({
   const keptHereThreads = pdfThreadsInSource
     ? hubComments.filter((c) => !c.parent_id).length
     : 0
-  const canMove = keptHereThreads > 0 && !!latex.query.data?.can_comment
+  const canMove = !at && keptHereThreads > 0 && !!latex.query.data?.can_comment
   const builtPanel = {
     comments: [
       ...(pdfThreadsInSource
@@ -786,11 +846,12 @@ export default function DocumentViewer({
       })),
     ],
     isLoading: pdfThreadsInSource ? latex.query.isPending : hub.query.isPending,
-    canComment: pdfThreadsInSource ? !!latex.query.data?.can_comment : !!user,
+    canComment:
+      !at && (pdfThreadsInSource ? !!latex.query.data?.can_comment : !!user),
     showCreateIssueCheckbox: true,
     defaultCreateIssue: !pdfThreadsInSource,
     emptyText:
-      doc.built?.format === "pdf"
+      doc.built?.format === "pdf" && !at
         ? "Select text in PDF to comment"
         : "No comments",
     onHighlightClick: (c: PanelComment) => {
@@ -854,7 +915,19 @@ export default function DocumentViewer({
   )
   // What's shown in the middle
   let content: React.ReactNode
-  if (diff && doc.publication) {
+  if (at && atQuery.isPending) {
+    content = (
+      <Flex justify="center" py={8}>
+        <Spinner color="ui.main" />
+      </Flex>
+    )
+  } else if (at && !atQuery.data) {
+    content = (
+      <Text color="gray.500" p={4}>
+        {atQuery.isError ? "Couldn't load this version" : "Not in this version"}
+      </Text>
+    )
+  } else if (diff && doc.publication) {
     content = (
       <PublicationView
         publication={{
@@ -885,7 +958,7 @@ export default function DocumentViewer({
         defaultScale={
           doc.category === "presentation" ? undefined : "page-width"
         }
-        key={doc.path}
+        key={`${doc.path}@${gitRef ?? ""}`}
         url={doc.built.src}
         ownerName={ownerName}
         projectName={projectName}
@@ -984,31 +1057,117 @@ export default function DocumentViewer({
       </HStack>
     </>
   )
+  const historyItem = (
+    key: string,
+    selected: boolean,
+    onClick: () => void,
+    children: React.ReactNode,
+  ) => (
+    <Box
+      key={key}
+      px={2}
+      py={1}
+      borderRadius="md"
+      cursor="pointer"
+      bg={selected ? selectedBg : undefined}
+      _hover={{ bg: selected ? selectedBg : hoverBg }}
+      onClick={onClick}
+    >
+      {children}
+    </Box>
+  )
+  const history = (
+    <Box>
+      <Flex align="center" mb={1}>
+        <Text fontWeight="semibold" fontSize="sm">
+          History
+        </Text>
+        {doc.publication && (
+          <Tooltip label="Compare versions">
+            <IconButton
+              ml="auto"
+              size="xs"
+              variant="ghost"
+              aria-label="Compare versions"
+              icon={<FaCodeBranch />}
+              onClick={() =>
+                setSearch({
+                  compare_open: true,
+                  base_ref: historyQuery.data?.find((c) => c.hash === at)
+                    ?.short_hash,
+                })
+              }
+            />
+          </Tooltip>
+        )}
+      </Flex>
+      <VStack align="stretch" spacing={0.5}>
+        {historyItem(
+          "latest",
+          !at,
+          () => setSearch({ at: undefined }),
+          <Text fontSize="xs">{pageRef ? pageRef : "Latest"}</Text>,
+        )}
+        {historyQuery.isPending ? (
+          <Spinner size="sm" color="ui.main" m={2} />
+        ) : (
+          historyQuery.data?.map((c) =>
+            historyItem(
+              c.hash,
+              c.hash === at,
+              () => setSearch({ at: c.hash }),
+              <>
+                <Text fontSize="xs" noOfLines={2} title={c.summary}>
+                  {c.summary}
+                </Text>
+                <Text fontSize="2xs" color="gray.500" noOfLines={1}>
+                  <Code fontSize="2xs" mr={1}>
+                    {c.short_hash}
+                  </Code>
+                  {new Date(c.timestamp).toLocaleDateString()} · {c.author}
+                </Text>
+              </>,
+            ),
+          )
+        )}
+      </VStack>
+    </Box>
+  )
   const body = (
     <>
-      {files.length > 0 && !inline && (
-        <Box w="220px" flexShrink={0} overflowY="auto">
-          {files.map((f) => (
-            <HStack
-              key={f}
-              px={1}
-              py={0.5}
-              spacing={1}
-              borderRadius="md"
-              cursor="pointer"
-              fontWeight={f === file ? "semibold" : "normal"}
-              _hover={{ color: "blue.500" }}
-              onClick={() => setSearch({ file: f })}
-              title={f}
-            >
-              <Icon as={FiFile} flexShrink={0} />
-              <Text fontSize="sm" noOfLines={1}>
-                {f.slice(doc.path.replace(/\/+$/, "").length + 1)}
-              </Text>
-            </HStack>
-          ))}
-        </Box>
-      )}
+      <VStack
+        w="220px"
+        flexShrink={0}
+        overflowY="auto"
+        align="stretch"
+        spacing={4}
+        maxH={inline ? "calc(100vh - 150px)" : undefined}
+      >
+        {files.length > 0 && !inline && (
+          <Box>
+            {files.map((f) => (
+              <HStack
+                key={f}
+                px={1}
+                py={0.5}
+                spacing={1}
+                borderRadius="md"
+                cursor="pointer"
+                fontWeight={f === file ? "semibold" : "normal"}
+                _hover={{ color: "blue.500" }}
+                onClick={() => setSearch({ file: f })}
+                title={f}
+              >
+                <Icon as={FiFile} flexShrink={0} />
+                <Text fontSize="sm" noOfLines={1}>
+                  {f.slice(doc.path.replace(/\/+$/, "").length + 1)}
+                </Text>
+              </HStack>
+            ))}
+          </Box>
+        )}
+        {history}
+      </VStack>
       <Box
         ref={centerRef}
         flex={1}
@@ -1049,7 +1208,6 @@ export default function DocumentViewer({
             userHasWriteAccess={userHasWriteAccess}
             diffPath={search.diff}
             onSelectDiff={(path) => setSearch({ diff: path })}
-            onOpenCompare={() => setSearch({ compare_open: true })}
             onLabel={onLabel}
             isLabeling={isLabeling}
           />

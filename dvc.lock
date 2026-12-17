@@ -306,7 +306,7 @@ stages:
       size: 50359
     - path: docs/one-pager/main.md
       hash: md5
-      md5: 6311d48d5209f639cb84451fd446cf13
+      md5: 1ee873161dfdd599bbbfd081ed8ba1d4
       size: 4743
     - path: docs/one-pager/one-pager.lua
       hash: md5
@@ -322,13 +322,13 @@ stages:
       size: 2007
     - path: results/traction.json
       hash: md5
-      md5: c3603ff381bc22f93251deb9b7d89465
+      md5: e7a826018c84aa876baac0bb643ebd74
       size: 539
     outs:
     - path: docs/one-pager/main.pdf
       hash: md5
-      md5: c81fbcfc0ad05254bd9da654a061c4c8
-      size: 176394
+      md5: 82fc0a518a670dc523a406743ffbc54d
+      size: 176390
   research-flow:
     cmd: uv run --locked --script scripts/research-flow.py
     deps:
@@ -399,8 +399,8 @@ stages:
       size: 96885
     - path: calkit/latex.py
       hash: md5
-      md5: 27c9ba081b02360711393cc40691c8d0
-      size: 173459
+      md5: 5ffaad14c5ea5c7cd9353bcb484e833e
+      size: 173753
     - path: examples/latex-word/calkit.yaml
       hash: md5
       md5: 5418b6db6baa797bf324104ac1103b3a
@@ -460,8 +460,8 @@ stages:
       size: 1955
     - path: calkit/latex.py
       hash: md5
-      md5: 27c9ba081b02360711393cc40691c8d0
-      size: 173459
+      md5: 5ffaad14c5ea5c7cd9353bcb484e833e
+      size: 173753
     - path: scripts/.python-version
       hash: md5
       md5: 61939823fbcc7e8de3b61ab105331baf

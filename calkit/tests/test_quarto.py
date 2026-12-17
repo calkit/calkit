@@ -1555,6 +1555,30 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             "Not ` here",
             'Run `ls` now.[>> Not \\` here]{author="Me"}',
         ),
+        # Markup in the text is escaped, so it can't break the document
+        (
+            "Text.",
+            1,
+            None,
+            'Is $x$ {a} **b** "c" <i> @fig-a ~d~ ^e^ | f_g?',
+            'Text.[>> Is \\$x\\$ \\{a\\} \\*\\*b\\*\\* \\"c\\" \\<i\\> '
+            '\\@fig-a \\~d\\~ \\^e\\^ \\| f\\_g?]{author="Me"}',
+        ),
+        # A figure stays one, with the thread in a paragraph of its own
+        (
+            "![A fit.](fit.png){#fig-a}\n\nNext.",
+            1,
+            None,
+            "x",
+            '![A fit.](fit.png){#fig-a}\n\n[>> x]{author="Me"}\n\nNext.',
+        ),
+        (
+            "Intro.\n\n![A fit.](fit.png)",
+            3,
+            None,
+            "x",
+            'Intro.\n\n![A fit.](fit.png)\n\n[>> x]{author="Me"}',
+        ),
     ]:
         out, _ = add_comment(
             doc_,

@@ -3557,6 +3557,12 @@ _NOT_PROSE_RE = re.compile(
 )
 # Lines that start a block of their own: headings and list items
 _BLOCK_START_RE = re.compile(r"^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s)")
+# A paragraph that's only an image, which Quarto makes a figure, and a
+# thread after it would make inline
+_FIGURE_RE = re.compile(r"^\s*!\[[^\n]*\]\([^)\n]*\)(\{[^{}\n]*\})?\s*$")
+# What comment text escapes, which Markdown would read as markup, e.g.,
+# math, emphasis, attributes, quotes, citations, or HTML
+_ESCAPED_RE = re.compile(r'([\\\[\]`*_$\{\}"<>~^@|])')
 # Where a highlight can't go on a line, as Markdown reads it: escapes,
 # code, shortcodes, math, links' targets, autolinks, and attributes
 _PROTECTED_RE = re.compile(
@@ -3597,8 +3603,7 @@ class QuartoComment:
 
     def render(self) -> str:
         def escape(text: str) -> str:
-            text = " ".join(text.split())
-            return re.sub(r"([\\\[\]`])", r"\\\1", text)
+            return _ESCAPED_RE.sub(r"\\\1", " ".join(text.split()))
 
         def render_attrs(
             ident: str | None, attrs: list[tuple[str, str]]
@@ -3933,8 +3938,8 @@ def add_comment(
 ) -> tuple[str, QuartoComment]:
     """A document's text with a thread put in the paragraph at or after a
     line: after its highlight's ``occ``-th occurrence there, which the
-    thread highlights, or else at the paragraph's end. Also returns the
-    thread, saying where it is."""
+    thread highlights, or else at the paragraph's end, or on a line of its
+    own after a figure. Also returns the thread, saying where it is."""
     lines = text.split("\n")
     code_lines = _get_code_lines(text)
 
@@ -3984,6 +3989,11 @@ def add_comment(
         raise ValueError(
             f"'{comment.highlight}' isn't in the paragraph at line {first}"
         )
+    if first == last and _FIGURE_RE.match(lines[first - 1]):
+        after = [""] if last < len(lines) and lines[last].strip() else []
+        lines[last:last] = ["", rendered, *after]
+        comment.line, comment.start, comment.end = last + 2, 0, len(rendered)
+        return "\n".join(lines), comment
     src = lines[last - 1]
     stripped = src.rstrip()
     # Before a heading's attributes, or a line's hard break

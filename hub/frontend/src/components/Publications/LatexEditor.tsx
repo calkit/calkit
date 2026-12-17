@@ -31,6 +31,7 @@ import {
   type ViewUpdate,
 } from "@codemirror/view"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useBlocker } from "@tanstack/react-router"
 import { EditorView } from "codemirror"
 import mixpanel from "mixpanel-browser"
 import { merge as diff3Merge } from "node-diff3"
@@ -39,9 +40,19 @@ import { FaPlus, FaTimes } from "react-icons/fa"
 
 import type { AxiosError } from "axios"
 import { ProjectsService } from "../../client"
+import useAuth from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import { refreshProjectContents } from "../../lib/api"
 import { handleError } from "../../lib/errors"
+import {
+  type TexThread,
+  addComment,
+  commentDate,
+  editComment,
+  newCommentId,
+  paragraphStart,
+  parseComments,
+} from "../../lib/latexComments"
 import {
   LatexCompiler,
   type LatexFile,
@@ -59,16 +70,6 @@ import {
 } from "../../lib/latexProject"
 import { fetchTree, newBudget } from "../../lib/projectFiles"
 import { trimForSave } from "../../lib/strings"
-import useAuth from "../../hooks/useAuth"
-import {
-  type TexThread,
-  addComment,
-  commentDate,
-  editComment,
-  newCommentId,
-  paragraphStart,
-  parseComments,
-} from "../../lib/latexComments"
 import CodeEditorPane from "../Common/CodeEditorPane"
 import CommentsPanel, { type PanelComment } from "../Common/CommentsPanel"
 import DiscardChangesDialog from "../Common/DiscardChangesDialog"
@@ -165,6 +166,9 @@ const LatexEditor = ({
   // Files are keyed by their full repo path so relative refs (e.g.
   // \includegraphics{../figures/x.png}) resolve against the real layout.
   const viewRef = useRef<EditorView | null>(null)
+  const contentRef = useRef<HTMLElement | null>(null)
+  // Set when closing on purpose, so leaving isn't asked about again
+  const leavingRef = useRef(false)
   const paperDir = texPath.includes("/")
     ? texPath.slice(0, texPath.lastIndexOf("/"))
     : ""
@@ -942,27 +946,51 @@ const LatexEditor = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready])
 
+  // Cmd/Ctrl+S here, not in an editor opened over this one, which saves
+  // its own file
   useEffect(() => {
     if (!isOpen) {
       return
     }
+    leavingRef.current = false
     const handler = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
-        e.preventDefault()
-        requestSave()
+      if (!((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s")) return
+      const target = e.target as Node | null
+      if (target !== document.body && !contentRef.current?.contains(target)) {
+        return
       }
+      e.preventDefault()
+      requestSave()
     }
     document.addEventListener("keydown", handler, true)
     return () => document.removeEventListener("keydown", handler, true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen])
 
+  // Leaving by the browser's back button, or reloading the page, asks
+  // first too, unless the editor stays open, e.g., comments toggled
+  const blocker = useBlocker({
+    shouldBlockFn: ({ current, next }) =>
+      !leavingRef.current &&
+      dirtyRef.current.size > 0 &&
+      (next.pathname !== current.pathname ||
+        !(next.search as { editor_open?: boolean }).editor_open),
+    enableBeforeUnload: () => !leavingRef.current && dirtyRef.current.size > 0,
+    disabled: !isOpen,
+    withResolver: true,
+  })
+
+  const close = () => {
+    leavingRef.current = true
+    onClose()
+  }
+
   const handleClose = () => {
     if (dirty.size > 0) {
       discardDialog.onOpen()
       return
     }
-    onClose()
+    close()
   }
 
   const mainDir = mainPath.includes("/")
@@ -977,9 +1005,19 @@ const LatexEditor = ({
         onClose={handleClose}
         size="full"
         motionPreset="none"
+        // Esc closes it only when the source didn't use it, e.g., to close
+        // its search
+        closeOnEsc={false}
       >
         <ModalOverlay />
-        <ModalContent>
+        <ModalContent
+          ref={contentRef}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && !e.nativeEvent.defaultPrevented) {
+              handleClose()
+            }
+          }}
+        >
           <Flex align="center" gap={3} px={4} py={2} borderBottomWidth="1px">
             <Text fontWeight="bold">{displayPath(activePath || mainPath)}</Text>
             {dirty.size > 0 && (
@@ -1376,11 +1414,16 @@ const LatexEditor = ({
         </ModalContent>
       </Modal>
       <DiscardChangesDialog
-        isOpen={discardDialog.isOpen}
-        onKeepEditing={discardDialog.onClose}
+        isOpen={discardDialog.isOpen || blocker.status === "blocked"}
+        onKeepEditing={() => {
+          discardDialog.onClose()
+          blocker.reset?.()
+        }}
         onDiscard={() => {
           discardDialog.onClose()
-          onClose()
+          leavingRef.current = true
+          if (blocker.status === "blocked") blocker.proceed()
+          else close()
         }}
       />
     </>

@@ -4,7 +4,7 @@
  * that came from, and its comment threads.
  */
 import type { PanelComment } from "../components/Common/CommentsPanel"
-import type { DocumentPreview } from "./documentPreview"
+import { type DocumentPreview, PREVIEW_DIR } from "./documentPreview"
 import { type FileKinds, type ProjectFile, fetchOne } from "./latexProject"
 
 // A figure, table, or value whose provenance says something's wrong
@@ -58,6 +58,14 @@ export interface ComponentRef {
   from: number
 }
 
+// An edit to a file, replacing `from` to `to`, or inserting at `from`
+export interface SetupChange {
+  path: string
+  from: number
+  to?: number
+  insert: string
+}
+
 // How a kind of document writes Calkit's components
 export interface ComponentSyntax {
   // Those a file shows, in order
@@ -66,13 +74,15 @@ export interface ComponentSyntax {
   figure(path: string, label: string, caption: string): string
   table(path: string, label: string, caption: string): string
   value(path: string, key: string, format: string): string
-  // What a file needs before it can show a block component, e.g., Quarto's
-  // filter listed in its front matter, given the project's other text
-  // files, or null if nothing
+  // What the project needs before a component can go in `activePath`,
+  // e.g., Quarto's filter listed in the front matter of `docPath`, given
+  // the editor's text files by path: an edit, why none can be made, or
+  // null if nothing
   getSetupChange?(
-    text: string,
-    others: Map<string, string>,
-  ): { from: number; insert: string } | null
+    activePath: string,
+    docPath: string,
+    texts: Map<string, string>,
+  ): SetupChange | { problem: string } | null
 }
 
 // Words of a file name as an ID, e.g., fig-fit-results for fit_results.png
@@ -99,23 +109,52 @@ export function flattenValues(
   )
 }
 
-// Shortcode or role arguments, split on spaces outside quotes
-export function splitArgs(args: string): string[] {
-  return [...args.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(
-    (m) => m[1] ?? m[2] ?? m[3],
-  )
-}
-
-// A value's file and key from its arguments, given in order or by name
+// A value's file and key from its shortcode or role arguments, given in
+// order or by name, as `_ckvalue_args` in calkit/markdown.py reads them
 export function getValueArgs(args: string): { path: string; key?: string } {
   const named: Record<string, string> = {}
   const plain: string[] = []
-  for (const a of splitArgs(args)) {
-    const m = /^(\w+)=(.*)$/.exec(a)
-    if (m) named[m[1]] = m[2].replace(/^["']|["']$/g, "")
-    else plain.push(a)
+  const unquote = (v: string) => v.replace(/^(["'])([\s\S]*)\1$/, "$2")
+  for (const m of args.matchAll(
+    /([A-Za-z_][\w-]*)=("[^"]*"|'[^']*'|\S+)|("[^"]*"|'[^']*'|\S+)/g,
+  )) {
+    if (m[1]) named[m[1]] = unquote(m[2])
+    else plain.push(unquote(m[3]))
   }
-  return { path: named.src ?? plain[0] ?? "", key: named.key ?? plain[1] }
+  return {
+    path: named.name ?? named.path ?? named.src ?? plain[0] ?? "",
+    key: named.key ?? plain[1],
+  }
+}
+
+// An argument as `getValueArgs` and Calkit's parsers read it back: bare,
+// or quoted, which can't hold its own quote
+export function quoteValueArg(value: string): string {
+  if (/^[^\s"'=`]+$/.test(value)) return value
+  if (!value.includes('"')) return `"${value}"`
+  if (!value.includes("'")) return `'${value}'`
+  throw new Error(`Can't write ${value}, with both kinds of quote`)
+}
+
+// IDs for threads in the comments panel: a thread's own, or else one from
+// what its first entry says, numbered if the same, so it stays the same
+// when lines above it change
+export function getThreadKeys(
+  threads: { id: string | null; entry?: { author: string; text: string } }[],
+): string[] {
+  const seen = new Map<string, number>()
+  return threads.map(({ id, entry }) => {
+    if (id) return id
+    const content = `${entry?.author ?? ""}\n${entry?.text ?? ""}`
+    let hash = 5381
+    for (let i = 0; i < content.length; i++) {
+      hash = ((hash << 5) + hash + content.charCodeAt(i)) | 0
+    }
+    const base = `anon:${(hash >>> 0).toString(36)}`
+    const n = seen.get(base) ?? 0
+    seen.set(base, n + 1)
+    return n ? `${base}:${n}` : base
+  })
 }
 
 export interface DocumentEngine {
@@ -144,6 +183,8 @@ export interface DocumentEngine {
     docPath: string,
     sources: Record<string, string>,
     fetched: Map<string, ProjectFile | null>,
+    // A branch, tag, or commit to read the project at, rather than its head
+    ref?: string,
   ): Promise<DocumentComponents>
   comments: DocumentComments
   syntax: ComponentSyntax
@@ -195,17 +236,25 @@ export async function collectComponents(
     problems?: string[]
   },
   fetched: Map<string, ProjectFile | null>,
+  ref?: string,
 ): Promise<DocumentComponents> {
+  // Never a project file where the preview keeps what the hub wrote, e.g.,
+  // MyST's plugin, which would run
+  const paths = (body.files ?? []).filter((p) => !p.startsWith(PREVIEW_DIR))
   await Promise.all(
-    (body.files ?? [])
+    paths
       .filter((path) => !fetched.has(path))
       .map(async (path) => {
-        fetched.set(
+        // A failed read is tried again next time rather than kept
+        const file = await fetchOne(
+          ownerName,
+          projectName,
           path,
-          await fetchOne(ownerName, projectName, path, path, kinds).catch(
-            () => null,
-          ),
-        )
+          path,
+          kinds,
+          ref,
+        ).catch(() => null)
+        if (file) fetched.set(path, file)
       }),
   )
   const written: ProjectFile[] = Object.entries(body.written).map(
@@ -220,7 +269,7 @@ export async function collectComponents(
     })
   }
   const files: ProjectFile[] = []
-  for (const path of body.files ?? []) {
+  for (const path of paths) {
     const file = fetched.get(path)
     if (file) files.push({ ...file, generated: true })
   }
@@ -232,23 +281,53 @@ export async function collectComponents(
   }
 }
 
+// Rendered punctuation, and what it may be in the source
+const PUNCTUATION: Record<string, string> = {
+  "'": "['‘’]",
+  "‘": "['‘’]",
+  "’": "['‘’]",
+  '"': '["“”]',
+  "“": '["“”]',
+  "”": '["“”]',
+  "–": "(?:–|--)",
+  "—": "(?:—|---)",
+  "…": "(?:…|\\.\\.\\.)",
+}
+// What the source can have between rendered words that doesn't show:
+// whitespace, emphasis and code marks, escapes, links' brackets and
+// targets, and attributes
+const HIDDEN =
+  "(?:[\\s*_`~^\\\\\\[]|\\]\\([^)\\n]*\\)|\\]\\[[^\\]\\n]*\\]|\\]|\\{[^{}\\n]*\\})"
+
 /**
  * Where text selected in a rendered document is in its source, as the start
- * and end of the `n`th match, or the last if there are fewer, e.g., to
- * comment on it. Rendered text loses line breaks and inline markup, so
- * words may be separated by whitespace or emphasis and code marks.
+ * and end of the `n`th match, e.g., to comment on it, or null if there's no
+ * such match or it's in front matter, e.g., a title. Rendered text loses
+ * line breaks and inline markup, and has smart punctuation, so words may be
+ * separated by whitespace, emphasis, or links' targets, and quotes and
+ * dashes may be written plainly.
  */
 export function findSelection(
   source: string,
   text: string,
   n: number,
 ): [number, number] | null {
-  const words = text.split(/\s+/).filter(Boolean)
-  if (!words.length) return null
-  const quote = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-  const re = new RegExp(words.map(quote).join("[\\s*_`~]+"), "g")
-  const matches = [...source.matchAll(re)]
-  if (!matches.length) return null
-  const m = matches[Math.min(n, matches.length - 1)]
+  // Runs of letters and digits, and each other character, saying whether
+  // whitespace came before it
+  const tokens = [...text.matchAll(/(\s*)([\p{L}\p{N}]+|\S)/gu)]
+  if (!tokens.length) return null
+  const quote = (t: string) =>
+    PUNCTUATION[t] ?? t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const pattern = tokens
+    .map((m, i) =>
+      i === 0 ? quote(m[2]) : `${HIDDEN}${m[1] ? "+" : "*"}${quote(m[2])}`,
+    )
+    .join("")
+  const matches = [...source.matchAll(new RegExp(pattern, "gu"))]
+  const m = matches[n]
+  if (!m) return null
+  // Front matter, e.g., a title, can't hold a comment
+  const fm = /^---\r?\n[\s\S]*?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source)
+  if (fm && m.index < fm[0].length) return null
   return [m.index, m.index + m[0].length]
 }

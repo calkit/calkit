@@ -4,6 +4,7 @@ import type { Publication } from "../client"
 import {
   getQuartoSetupChange,
   getQuartoSourcePath,
+  isBalanced,
   quartoEngine,
 } from "./quartoProject"
 
@@ -50,6 +51,17 @@ describe("Quarto engine", () => {
     expect(quartoEngine.comments.add(marked, at, at + 3, entry("b"))).toMatch(
       /^The \[!! cat\]\[>> a\]\{#c-1\} sat and the \[!! cat\]\[>> b\]\{[^}]*\} ran with a cat\.$/,
     )
+    // One without an ID is found by what it says after lines above change,
+    // and one that's gone says so
+    const bare = 'Text.[>> Old note.]{author="B"}\n'
+    const key = quartoEngine.comments.list(bare).comments[0].id
+    const shifted = `New line.\n\n${bare}`
+    expect(
+      quartoEngine.comments.list(
+        quartoEngine.comments.resolve(shifted, key, true),
+      ).open,
+    ).toBe(0)
+    expect(() => quartoEngine.comments.resolve(text, key, true)).toThrow()
     const code = "Use `alpha` here."
     expect(quartoEngine.comments.add(code, 5, 10, entry("c"))).toMatch(
       /^Use `alpha` here\.\[>> c\]\{/,
@@ -82,10 +94,14 @@ describe("Quarto engine", () => {
   })
 
   it("lists Calkit's filter in front matter before a block component", () => {
-    const apply = (text: string, others = new Map<string, string>()) => {
-      const change = getQuartoSetupChange(text, others)
+    const apply = (text: string, others: [string, string][] = []) => {
+      const texts = new Map([["doc.qmd", text], ...others])
+      const change = getQuartoSetupChange("doc.qmd", "doc.qmd", texts)
+      if (change && "problem" in change) throw new Error(change.problem)
       return change
-        ? text.slice(0, change.from) + change.insert + text.slice(change.from)
+        ? text.slice(0, change.from) +
+            change.insert +
+            text.slice(change.to ?? change.from)
         : text
     }
     expect(apply("---\ntitle: T\n---\n\nText.\n")).toBe(
@@ -97,14 +113,58 @@ describe("Quarto engine", () => {
     expect(apply("Text.\n")).toBe(
       "---\nfilters:\n  - at: pre-ast\n    path: calkit\n---\n\nText.\n",
     )
+    // An unindented list keeps its indentation, and a flow list or a lone
+    // filter is written again as a block list
+    expect(apply("---\nfilters:\n- other.lua\ntitle: T\n---\n")).toBe(
+      "---\nfilters:\n- at: pre-ast\n  path: calkit\n- other.lua\ntitle: T\n---\n",
+    )
+    const block =
+      "filters:\n  - at: pre-ast\n    path: calkit\n  - a.lua\n  - b.lua\n"
+    expect(apply("---\nfilters: [a.lua,\n  b.lua]\ntitle: T\n---\n")).toBe(
+      `---\n${block}title: T\n---\n`,
+    )
+    expect(apply("---\nfilters: a.lua\n---\n")).toBe(
+      "---\nfilters:\n  - at: pre-ast\n    path: calkit\n  - a.lua\n---\n",
+    )
     // Not when it's listed already, here or for the project
     const listed = "---\nfilters:\n  - at: pre-ast\n    path: calkit\n---\n"
-    expect(getQuartoSetupChange(listed, new Map())).toBeNull()
+    expect(apply(listed)).toBe(listed)
+    expect(apply("---\nfilters: [calkit]\n---\n")).toBe(
+      "---\nfilters: [calkit]\n---\n",
+    )
     expect(
-      getQuartoSetupChange(
-        "Text.\n",
-        new Map([["paper/_quarto.yml", "filters:\n  - path: calkit\n"]]),
+      apply("Text.\n", [["paper/_quarto.yml", "filters:\n  - path: calkit\n"]]),
+    ).toBe("Text.\n")
+    // An include's component needs it in the document
+    const texts = new Map([
+      ["doc.qmd", "Text.\n"],
+      ["part.qmd", "More.\n"],
+    ])
+    expect(getQuartoSetupChange("part.qmd", "doc.qmd", texts)).toMatchObject({
+      path: "doc.qmd",
+      from: 0,
+    })
+  })
+
+  it("highlights only text with balanced markup", () => {
+    expect(
+      ["is *very", "*very important*", "very", 'say "hi', "fit_results"].map(
+        isBalanced,
       ),
-    ).toBeNull()
+    ).toEqual([false, true, true, false, true])
+    const text = "This is *very important* work.\n"
+    const from = text.indexOf("is *")
+    const added = quartoEngine.comments.add(text, from, from + 8, entry("Hm."))
+    expect(added).toMatch(/^This is \*very important\* work\.\[>> Hm\.\]/)
+  })
+
+  it("writes values Calkit can read back", () => {
+    const { syntax } = quartoEngine
+    expect(syntax.value("my fit.json", "a", "{value:.1f} m/s")).toBe(
+      '{{< ckvalue "my fit.json" a "{value:.1f} m/s" >}}',
+    )
+    expect(
+      syntax.find(syntax.value("f.json", "k", 'say "x"'))[0],
+    ).toMatchObject({ path: "f.json", key: "k" })
   })
 })

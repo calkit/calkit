@@ -307,24 +307,18 @@ export function parseComments(lines: string[]): TexThread[] {
   return out
 }
 
-// Fill lines up to a width, breaking at spaces, or after a hyphen within a
-// word, as Python's textwrap does
+// Fill lines up to a width, breaking only at spaces, since lines are
+// joined back with one, as calkit/latex.py wraps them
 function wrap(text: string, width: number, indent: string): string[] {
   const lines: string[] = []
   let line = ""
   for (const word of text.split(/\s+/).filter(Boolean)) {
-    word.split(/(?<=\w-)(?=\w)/).forEach((chunk, i) => {
-      const sep = line && i === 0 ? " " : ""
-      if (
-        line &&
-        indent.length + line.length + sep.length + chunk.length > width
-      ) {
-        lines.push(indent + line)
-        line = chunk
-      } else {
-        line += sep + chunk
-      }
-    })
+    if (line && indent.length + line.length + 1 + word.length > width) {
+      lines.push(indent + line)
+      line = word
+    } else {
+      line += (line ? " " : "") + word
+    }
   }
   if (line) lines.push(indent + line)
   return lines

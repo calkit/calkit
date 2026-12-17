@@ -7570,7 +7570,9 @@ def post_project_typst_components(
     # fetches too
     loaded = [
         p
-        for p in calkit.typst.extract_loaded_paths(text, doc_path)
+        for p in calkit.typst.extract_loaded_paths(
+            text, doc_path, read=read_text
+        )
         if is_file(p) or p in sources
     ]
     found = [(doc_path, c) for c in calkit.typst.extract_components(text)]

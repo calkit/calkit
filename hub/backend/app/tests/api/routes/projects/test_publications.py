@@ -833,6 +833,8 @@ def test_post_project_typst_components(
         "paper/paper.typ": paper.encode(),
         "paper/intro.typ": b'#cktable("results/fits.csv")\n',
         "results/fits.csv": b"a,b\n1,2\n",
+        "paper/nest.typ": b'#include "parts/deep.typ"\n',
+        "paper/parts/deep.typ": b'#ckfigure("figures/plot.png")\n',
     }
     ck_info = {
         "name": "p",
@@ -925,6 +927,24 @@ def test_post_project_typst_components(
         assert body["problems"] == [
             "results/missing.json is not in the project yet"
         ]
+        # Files included by those it includes are read from the project,
+        # or the editor's unsaved text, not the server's folder
+        body = post({"paper/paper.typ": '#include "nest.typ"\n'})
+        assert body["files"] == [
+            "calkit.yaml",
+            "paper/nest.typ",
+            "paper/parts/deep.typ",
+            "figures/plot.png",
+        ]
+        body = post(
+            {
+                "paper/paper.typ": '#include "a.typ"\n',
+                "paper/a.typ": '#include "b.typ"\n',
+                "paper/b.typ": '#ckfigure("figures/plot.png")\n',
+            }
+        )
+        assert body["files"] == ["calkit.yaml", "figures/plot.png"]
+        assert set(body["provenance"]["components"]) == {"figures/plot.png"}
         # A document showing nothing from the project needs only the
         # library
         body = post({"paper/paper.typ": "Just text.\n"})

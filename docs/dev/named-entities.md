@@ -69,10 +69,15 @@ An entity is identified by its kind and a name unique among that kind in
 the project, e.g., `figure:fit` and `value:fit-slope` can both exist.
 A path is where an entity is stored, if it's stored on its own:
 
-- **A value** is a path and a key, e.g., `results/fit.json` and
+- **A result**
+  <!-- TODO: needs human review -->
+  is a set of keys, each with one value, like a pandas
+  Series, e.g., `n_samples` 55, `mean` 55.445, and `std` 544.343,
+  stored as a file, e.g., JSON, or as a key within one, since a result
+  can nest others.
+- **A table** is rows and columns, like a DataFrame.
+- **A value** is one key into a result, e.g., `results/fit.json` and
   `fit.slope`, so it's a first-class entity without a file of its own.
-- **A result** is a group of values with keys, stored as one file,
-  which a document could show as a table of keys and values.
 - **A comment** is an entity whose target is another entity,
   with an anchor within it, e.g., a highlight in a document, a region of a
   PDF, or a notebook cell.
@@ -182,6 +187,7 @@ calkit://calkit.io/owner/project?kind=figure&name=fit
 calkit://calkit.io/owner/project?kind=value&name=fit-slope&format=.2f
 calkit://calkit.io/owner/project/results/fit.json?kind=value&key=r2
 calkit://calkit.io/owner/project?kind=result&name=fit-results
+calkit://calkit.io/owner/project/results/fit.json?kind=result&key=fit
 calkit:figures/fit.png?kind=figure
 ```
 
@@ -193,10 +199,12 @@ calkit:figures/fit.png?kind=figure
   with the text commands' names, so a figure is a figure in every format.
 - **A result is its own kind,**
   <!-- TODO: needs human review -->
-  a group of values with keys,
-  alongside `kind=value` rather than replacing it.
-  `kind=result&name=x` is the whole group and takes no key,
-  so inserting a result inserts all its values.
+  alongside `kind=value` rather than replacing it,
+  and inserting one inserts all its values.
+  Like every kind, it's linked by a name or a path,
+  and its key, if any, picks a result nested inside,
+  e.g., `.../results/fit.json?kind=result&key=fit`.
+  A result link whose key lands on a single value is refused.
   One value is always `kind=value`,
   by its own name with no key (`kind=value&name=x`)
   or by its file's path with a key (`.../results/fit.json?kind=value&key=y`),

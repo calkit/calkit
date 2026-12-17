@@ -132,14 +132,14 @@ def test_make_mermaid_diagram(
                 "run/inputs/a": {
                     "cmd": "h",
                     "deps": ["made.csv"],
-                    "outs": [".calkit/made-inputs/run/a.json"],
+                    "outs": [".calkit/input-hashes/run/a.json"],
                 },
                 "run": {
                     "matrix": {"case": ["a"]},
                     "cmd": "r",
                     "deps": [
                         ".calkit/detected-inputs/run/${item.case}.json",
-                        ".calkit/made-inputs/run/${item.case}.json",
+                        ".calkit/input-hashes/run/${item.case}.json",
                     ],
                     "outs": ["out/${item.case}.json"],
                 },

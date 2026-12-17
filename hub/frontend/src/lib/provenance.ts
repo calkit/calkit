@@ -430,7 +430,7 @@ const ITEM_STAGE_INFIXES = ["/inputs/", "/outputs/"]
  * `name/detect-inputs`, or undefined if it made none. One made for an item,
  * e.g., `name/outputs/<item>`, is the item's `name@<item>` among
  * `stageNames`, or else `name`, since its name is the item's with characters
- * outside `[\w.-]` replaced. Mirrors calkit's `get_generated_stage_parent`.
+ * outside `[\w.-]` replaced. Mirrors calkit's `get_parent_stage_name`.
  */
 export function getParentStageName(
   stage: string,

@@ -362,7 +362,7 @@ const ITEM_STAGE_INFIXES = ["/inputs/", "/outputs/"];
 // "S/detect-inputs", or undefined if it made none. One made for an item,
 // e.g., "S/outputs/<item>", is the item's "S@<item>" among `stageNames`, or
 // else "S", since its name is the item's with characters outside [\w.-]
-// replaced. Mirrors calkit's `get_generated_stage_parent`.
+// replaced. Mirrors calkit's `get_parent_stage_name`.
 export function getParentStageName(
   name: string,
   stageNames: Iterable<string> = [],

@@ -336,7 +336,7 @@ def test_get_graph():
                 ["run.py", "src/helper.py"],
                 [".calkit/detected-inputs/run/a.json"],
             ),
-            "run/inputs/a": (["data/made.csv"], [".calkit/made-inputs/a"]),
+            "run/inputs/a": (["data/made.csv"], [".calkit/input-hashes/a"]),
             "run@a": (
                 [".calkit/detected-inputs/run/a.json", "run.py"],
                 ["out/a/list.json"],

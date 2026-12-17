@@ -201,3 +201,31 @@ def test_tags(tmp_path, monkeypatch):
     (tmp_path / "blank.csv").write_text("\n\n")
     with pytest.raises(ValueError, match="is empty"):
         pr.get_table_rows("blank.csv")
+    # Names are read as documents read them: a result with a key names a
+    # value, and a stage's outputs name results and the values in them
+    (tmp_path / "calkit.yaml").write_text(
+        "figures:\n  - {path: figures/fit.png, name: fit}\n"
+        "tables:\n  - {path: data/cal.csv, name: cal}\n"
+        "results:\n"
+        "  - {path: data/params.json, key: n, name: n-points}\n"
+        "  - {path: results/all.json, name: everything}\n"
+        "pipeline:\n  stages:\n    fit:\n      kind: python-script\n"
+        "      wdir: sub\n      outputs:\n        - figures/plain.png\n"
+        "        - path: fit.json\n          kind: result\n"
+        "          name: fit-results\n          values:\n"
+        "            - {name: fit-slope, key: fit.slope}\n"
+    )
+    assert pr.get_names(str(tmp_path)) == {
+        "figure": {"fit": ("figures/fit.png", None)},
+        "table": {"cal": ("data/cal.csv", None)},
+        "value": {
+            "n-points": ("data/params.json", "n"),
+            "fit-slope": ("sub/fit.json", "fit.slope"),
+        },
+        "result": {
+            "everything": ("results/all.json", None),
+            "fit-results": ("sub/fit.json", None),
+        },
+    }
+    (tmp_path / "calkit.yaml").write_text("results: [\n")
+    assert pr.get_names(str(tmp_path)) == {}

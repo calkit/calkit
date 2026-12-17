@@ -171,15 +171,9 @@ function ProjectView() {
   } = Route.useSearch()
   const setEditFile = (path?: string) =>
     navigate({ search: (prev) => ({ ...prev, edit_file: path }) })
-  // The editor open state (which .tex) lives in the URL; deps are a best-effort
-  // optimization captured when the button is clicked (absent on a cold link).
+  // The editor open state (which .tex) lives in the URL, from links made
+  // before the showcase opened documents on the Documents page
   const latexDepsRef = useRef<string[] | null | undefined>(undefined)
-  const openLatexEditor = (texPath: string, deps?: string[] | null) => {
-    latexDepsRef.current = deps
-    navigate({
-      search: (prev) => ({ ...prev, editor_open: true, editor_tex: texPath }),
-    })
-  }
   const closeLatexEditor = () =>
     navigate({
       search: (prev) => ({
@@ -274,9 +268,8 @@ function ProjectView() {
                     ownerName={accountName}
                     projectName={projectName}
                     gitRef={ref}
-                    onEditLatex={
-                      userHasWriteAccess && !ref ? openLatexEditor : undefined
-                    }
+                    docLinks
+                    canEdit={userHasWriteAccess && !ref}
                   />
                 </Box>
               ) : null}

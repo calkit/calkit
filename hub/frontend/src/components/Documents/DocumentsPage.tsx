@@ -66,7 +66,9 @@ import {
   matchesQuery,
 } from "../../lib/documents"
 import { handleError } from "../../lib/errors"
+import { decodeBase64Utf8 } from "../../lib/strings"
 import LoadingSpinner from "../Common/LoadingSpinner"
+import Markdown from "../Common/Markdown"
 import NoArtifactFound from "../Common/NoArtifactFound"
 import PageMenu from "../Common/PageMenu"
 import PdfCanvas from "../Common/PdfCanvas"
@@ -136,12 +138,41 @@ function getEditTarget(
 
 interface DocCardProps {
   doc: ListedDoc
+  ownerName: string
+  projectName: string
+  gitRef?: string
   isActive: boolean
   onOpen: () => void
   onEdit?: () => void
 }
 
-function DocCard({ doc, isActive, onOpen, onEdit }: DocCardProps) {
+// A page shown at a quarter of its size, inert
+function ScaledPage({ children }: { children: React.ReactNode }) {
+  return (
+    <Box
+      position="absolute"
+      top={0}
+      left={0}
+      w="400%"
+      h="400%"
+      transform="scale(0.25)"
+      transformOrigin="top left"
+      pointerEvents="none"
+    >
+      {children}
+    </Box>
+  )
+}
+
+function DocCard({
+  doc,
+  ownerName,
+  projectName,
+  gitRef,
+  isActive,
+  onOpen,
+  onEdit,
+}: DocCardProps) {
   const borderColor = useColorModeValue("gray.200", "gray.600")
   const bg = useColorModeValue("white", "gray.800")
   const hoverBg = useColorModeValue("gray.50", "gray.700")
@@ -152,9 +183,49 @@ function DocCard({ doc, isActive, onOpen, onEdit }: DocCardProps) {
   // Previews are rendered at their own size once scrolled near, since a
   // poster rendered in full takes a lot of memory
   const [previewWidth, setPreviewWidth] = useState<number>()
+  const [imageLoaded, setImageLoaded] = useState(false)
+  // A built page's text, or with nothing built, the source's
+  const sourceThumb =
+    !built &&
+    !doc.files &&
+    doc.sourcePath &&
+    /\.(md|qmd|typ)$/i.test(doc.sourcePath)
+      ? doc.sourcePath
+      : null
+  const textQuery = useQuery({
+    queryKey: [
+      "projects",
+      ownerName,
+      projectName,
+      "doc-thumb",
+      built?.src ?? sourceThumb,
+      gitRef,
+    ],
+    enabled:
+      previewWidth !== undefined &&
+      (built?.format === "html" || Boolean(sourceThumb)),
+    staleTime: 5 * 60 * 1000,
+    queryFn: async () => {
+      if (built?.format === "html") {
+        if (built.src.startsWith("data:")) {
+          return decodeBase64Utf8(built.src.slice(built.src.indexOf(",") + 1))
+        }
+        return (await fetch(built.src, { credentials: "omit" })).text()
+      }
+      const item = await ProjectsService.getProjectContents({
+        owner_name: ownerName,
+        project_name: projectName,
+        path: sourceThumb!,
+        ref: gitRef,
+      }).then((response) => response.data)
+      const text = item.content ? decodeBase64Utf8(item.content) : ""
+      // Without front matter, which isn't shown
+      return text.replace(/^---\n[\s\S]*?\n---\n/, "")
+    },
+  })
   useEffect(() => {
     const el = ref.current
-    if (!el || built?.format !== "pdf") return
+    if (!el || !(built || sourceThumb)) return
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) {
@@ -166,7 +237,7 @@ function DocCard({ doc, isActive, onOpen, onEdit }: DocCardProps) {
     )
     observer.observe(el)
     return () => observer.disconnect()
-  }, [built?.format])
+  }, [built, sourceThumb])
   useEffect(() => {
     if (isActive) ref.current?.scrollIntoView({ block: "nearest" })
   }, [isActive])
@@ -200,7 +271,9 @@ function DocCard({ doc, isActive, onOpen, onEdit }: DocCardProps) {
         position="relative"
       >
         {built?.format === "pdf" ? (
-          previewWidth !== undefined && (
+          previewWidth === undefined ? (
+            <LoadingSpinner size="md" />
+          ) : (
             <PdfCanvas
               src={built.src}
               maxPages={1}
@@ -208,15 +281,58 @@ function DocCard({ doc, isActive, onOpen, onEdit }: DocCardProps) {
             />
           )
         ) : built?.format === "image" ? (
-          <Box
-            as="img"
-            src={built.src}
-            alt=""
-            w="100%"
-            h="100%"
-            objectFit="cover"
-            objectPosition="top"
-          />
+          <>
+            {!imageLoaded && <LoadingSpinner size="md" />}
+            <Box
+              as="img"
+              src={built.src}
+              alt=""
+              w="100%"
+              h="100%"
+              objectFit="cover"
+              objectPosition="top"
+              display={imageLoaded ? undefined : "none"}
+              onLoad={() => setImageLoaded(true)}
+            />
+          </>
+        ) : (built?.format === "html" || sourceThumb) && !textQuery.isError ? (
+          textQuery.data === undefined ? (
+            <LoadingSpinner size="md" />
+          ) : built?.format === "html" ? (
+            <ScaledPage>
+              <Box
+                as="iframe"
+                title=""
+                sandbox=""
+                srcDoc={textQuery.data}
+                w="100%"
+                h="100%"
+                border={0}
+                bg="white"
+                tabIndex={-1}
+              />
+            </ScaledPage>
+          ) : (
+            <ScaledPage>
+              {/* Clear of the badges over the thumbnail's top */}
+              <Box
+                px={10}
+                pt="140px"
+                fontSize="2xl"
+                bg={bg}
+                h="100%"
+                overflow="hidden"
+              >
+                {/\.typ$/i.test(sourceThumb ?? "") ? (
+                  <Text whiteSpace="pre-wrap" fontFamily="mono">
+                    {textQuery.data.slice(0, 3000)}
+                  </Text>
+                ) : (
+                  <Markdown>{textQuery.data.slice(0, 3000)}</Markdown>
+                )}
+              </Box>
+            </ScaledPage>
+          )
         ) : (
           <Flex
             h="100%"
@@ -747,6 +863,9 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
             <DocCard
               key={`${doc.category ?? "document"}:${doc.path}`}
               doc={doc}
+              ownerName={accountName}
+              projectName={projectName}
+              gitRef={ref}
               isActive={i === active}
               onOpen={() => open(doc)}
               onEdit={

@@ -9,6 +9,7 @@
 import { Box, Text } from "@chakra-ui/react"
 import * as pdfjsLib from "pdfjs-dist"
 import { useEffect, useState } from "react"
+import LoadingSpinner from "./LoadingSpinner"
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
   "pdfjs-dist/build/pdf.worker.min.mjs",
@@ -89,7 +90,7 @@ function PdfCanvas({
     }
   }, [src, maxPages, renderWidth])
 
-  if (loading) return <Text color="gray.500">Loading…</Text>
+  if (loading) return <LoadingSpinner size="md" />
   if (error) return <Text color="gray.500">Could not render PDF.</Text>
 
   if (height) {

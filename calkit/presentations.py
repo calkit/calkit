@@ -2,9 +2,9 @@
 e.g., PowerPoint or Google Slides.
 
 A shape shows a project's figure, table, value, values, or result when its
-alt text title is a Calkit link: a URI naming the project, the component by its name
-or its file's path, and settings, starting with its kind, as the text
-commands name them, e.g.,
+alt text title is a Calkit link: a URI naming the project, the component by
+its name or its file's path, and settings, starting with its kind, as the
+text commands name them, e.g.,
 ``calkit://calkit.io/alice/wake/figures/rates.png?kind=figure`` on a
 picture, or
 ``calkit://calkit.io/alice/wake/results/wake.json?kind=value&key=deficit``

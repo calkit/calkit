@@ -2557,8 +2557,9 @@ STAGE_KIND_APPS = {
 # Those that run their app in their environment instead, unless it's only
 # a machine
 STAGE_KINDS_RUN_IN_ENV = frozenset({"gimp-export", "inkscape-export"})
-# The app each kind of stage runs from the system only with the `_system`
-# environment, where any other provides it
+# The app each kind of stage needs installed on this machine only when its
+# environment is `_system`, e.g., a Typst stage in a Docker environment gets
+# Typst from the image instead
 SYSTEM_ENV_STAGE_KIND_APPS = {"typst": "typst"}
 
 

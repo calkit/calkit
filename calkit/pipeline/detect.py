@@ -118,10 +118,13 @@ def detect_stage(
         LatexStage,
         MatlabCommandStage,
         MatlabScriptStage,
+        MystStage,
         PythonScriptStage,
+        QuartoStage,
         RScriptStage,
         ShellCommandStage,
         ShellScriptStage,
+        TypstStage,
     )
     from calkit.pipeline.core import stages_are_similar
 
@@ -273,6 +276,19 @@ def detect_stage(
                 stage["pdf_storage"] = "dvc"
         except InvalidGitRepositoryError:
             stage["pdf_storage"] = "dvc"
+    elif first_arg.lower().endswith((".typ", ".qmd", ".md")):
+        # A document, built like 'calkit new document' builds one, with
+        # this machine's tools unless another environment is named
+        ext = os.path.splitext(first_arg)[1].lower()
+        stage["kind"] = {".typ": "typst", ".qmd": "quarto"}.get(ext, "myst")
+        if stage["kind"] == "typst":
+            cls = TypstStage
+        elif stage["kind"] == "quarto":
+            cls = QuartoStage
+        else:
+            cls = MystStage
+        stage["target_path"] = first_arg
+        environment = environment or "_system"
     elif (
         first_arg == "python"
         and len(cmd) > 1

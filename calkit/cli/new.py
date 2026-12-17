@@ -1082,10 +1082,14 @@ def new_document(
         str | None,
         typer.Option(
             "--stage",
-            help="Name of a pipeline stage to add that builds it, e.g., "
-            "'paper'.",
+            help="Name of the pipeline stage to add that builds it, e.g., "
+            "'paper'; its folder's name, or with none, its own, by default.",
         ),
     ] = None,
+    no_stage: Annotated[
+        bool,
+        typer.Option("--no-stage", help="Don't add a stage that builds it."),
+    ] = False,
     environment: Annotated[
         str | None,
         typer.Option(
@@ -1108,7 +1112,7 @@ def new_document(
         ),
     ] = False,
 ) -> None:
-    """Create a new document, and with --stage, a stage that builds it."""
+    """Create a new document and a stage that builds it."""
     import json
     import posixpath
     import tempfile
@@ -1186,31 +1190,49 @@ def new_document(
             raise_error(
                 f"Template '{template}' is for {', '.join(suited)}, not {kind}"
             )
+    if no_stage and stage_name is not None:
+        raise_error("Specify only one of --stage or --no-stage")
+    # A stage is added unless asked not to, or, unless one is named, the
+    # format has nothing to build it here
     stage_kind = None
     stage_env = environment or "_system"
-    if stage_name is not None:
+    if not no_stage:
         stage_kind = {".tex": "latex", ".typ": "typst", ".qmd": "quarto"}.get(
             ext, "myst" if myst else None
         )
+        problem = None
         if stage_kind is None:
-            raise_error(
+            problem = (
                 "Plain Markdown has no stage to build it; use --myst for MyST"
             )
-        if stage_kind == "myst":
+        elif stage_kind == "myst":
             import calkit.myst
 
             if calkit.myst.get_target_paths(path)[0] is None:
-                raise_error(
+                problem = (
                     "A MyST stage needs a myst.yml in the document's folder "
                     "or one above it, e.g., from 'myst init'"
                 )
+        if problem is not None and stage_name is not None:
+            raise_error(problem)
+        if problem is not None:
+            stage_kind = None
     ck_info = calkit.load_calkit_info()
-    if stage_name is not None:
+    if stage_kind is not None:
+        import re
+
         import calkit.environments
 
         stages = (ck_info.get("pipeline") or {}).get("stages") or {}
-        if stage_name in stages:
+        if stage_name is not None and stage_name in stages:
             raise_error(f"Stage '{stage_name}' already exists")
+        if stage_name is None:
+            base = posix_path.parent.name or posix_path.stem
+            base = re.sub(r"[^\w-]+", "-", base).strip("-") or "document"
+            stage_name, n = base, 1
+            while stage_name in stages:
+                n += 1
+                stage_name = f"{base}-{n}"
         envs = ck_info.get("environments") or {}
         for env_name in stage_env.split(calkit.environments.COMPOSITE_ENV_SEP):
             if env_name != "_system" and env_name not in envs:
@@ -1297,7 +1319,7 @@ def new_document(
         doc["kind"] = kind
     if description is not None:
         doc["description"] = description
-    if stage_name is not None:
+    if stage_kind is not None and stage_name is not None:
         import calkit.models.pipeline as pipeline_models
 
         doc["stage"] = stage_name

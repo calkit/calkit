@@ -40,12 +40,11 @@ on [Typst Universe](https://typst.app/universe), and `--kind`, e.g.,
 starter instead, unless `--template` names another.
 The hub's New document button on the Documents page does the same.
 
-A new document has no stage, so the pipeline doesn't compile it until
-one is added.
-Add `--stage paper` to add one when creating it, in this machine's
-environment unless `--environment` names another, or add one later with,
-e.g.,
-`calkit new typst-stage -n paper -e typst --target paper/paper.typ`.
+A new document gets a stage that compiles it, named for its folder,
+e.g., `paper`, unless `--stage` names another,
+in this machine's environment unless `--environment` names another.
+Add `--no-stage` to leave it out, and add one later with, e.g.,
+`calkit xr paper/paper.typ`.
 
 ## Which Typst is used?
 

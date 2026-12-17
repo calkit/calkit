@@ -2301,6 +2301,25 @@ export const DocumentSchema = {
       ],
       title: "Stage",
     },
+    files: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Files",
+    },
+    detected: {
+      type: "boolean",
+      title: "Detected",
+      default: false,
+    },
   },
   type: "object",
   required: ["path", "title"],

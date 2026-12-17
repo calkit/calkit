@@ -1108,9 +1108,10 @@ def _get_declared_at_ref(
     ck_key: str,
     declared: list,
     extra: dict | None = None,
+    tracked: list[str] | None = None,
 ):
     """GET an artifact listing at a ref with ``declared`` in calkit.yaml,
-    along with anything else in ``extra``.
+    along with anything else in ``extra``, and ``tracked`` files in Git.
     """
     fake_project = SimpleNamespace(
         path=None,
@@ -1124,6 +1125,13 @@ def _get_declared_at_ref(
         working_dir="/tmp/nonexistent",
         commit=lambda _ref: SimpleNamespace(tree=_EmptyTree()),
         head=SimpleNamespace(commit=SimpleNamespace(tree=_EmptyTree())),
+        git=SimpleNamespace(
+            ls_files=lambda *args: "\n".join(
+                f
+                for f in tracked or []
+                if f == args[-1] or f.startswith(f"{args[-1]}/")
+            )
+        ),
     )
     with (
         patch(
@@ -1244,27 +1252,61 @@ def test_get_project_documents(client: TestClient) -> None:
             {"path": "bad.md", "description": 5},
             "not-a-mapping",
             {"title": "No path"},
+            {"path": "guide", "title": "Guide"},
+        ],
+        tracked=[
+            "guide/index.md",
+            "guide/setup.qmd",
+            "guide/logo.png",
+            "guide/_build/index.md",
+            "docs/index.md",
+            "docs/api/core.md",
+            "docs/.hidden/x.md",
+            "notes/field-notes.md",
         ],
     )
     assert response.status_code == 200, response.text
+    no_files = {"files": None, "detected": False}
     assert response.json() == [
         {
             "path": "drafts/main.tex",
             "title": "Draft",
             "description": "D",
             "stage": None,
-        },
+        }
+        | no_files,
         {
             "path": "notes/field-notes.md",
             "title": "Field notes",
             "description": None,
             "stage": None,
-        },
+        }
+        | no_files,
         {
             "path": "talk.qmd",
             "title": "Talk",
             "description": None,
             "stage": "build-talk",
+        }
+        | no_files,
+        # A declared folder lists the documents in it
+        {
+            "path": "guide",
+            "title": "Guide",
+            "description": None,
+            "stage": None,
+            "files": ["guide/index.md", "guide/setup.qmd"],
+            "detected": False,
+        },
+        # A docs folder shows without being declared, while notes/ is
+        # declared through a document in it
+        {
+            "path": "docs",
+            "title": "Docs",
+            "description": None,
+            "stage": None,
+            "files": ["docs/api/core.md", "docs/index.md"],
+            "detected": True,
         },
     ]
     assert mock_get_repo.call_args.kwargs["ref"] == "some-branch"

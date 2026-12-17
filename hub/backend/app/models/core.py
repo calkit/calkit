@@ -2066,6 +2066,10 @@ class Document(_DeclaredArtifact):
     title: str
     description: str | None = None
     stage: str | None = None
+    # For a folder of documents, e.g., docs/, the ones in it
+    files: list[str] | None = None
+    # Found in the repo rather than declared, e.g., a docs/ folder
+    detected: bool = False
 
 
 # The kinds a publication can be are the CLI's: it's what writes and reads

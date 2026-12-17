@@ -1328,6 +1328,14 @@ export type Document = {
    * Stage
    */
   stage?: string | null
+  /**
+   * Files
+   */
+  files?: Array<string> | null
+  /**
+   * Detected
+   */
+  detected?: boolean
 }
 
 /**

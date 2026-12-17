@@ -8154,6 +8154,13 @@ def post_project_import_update(
     )
 
 
+# Folders shown on the Documents page without being declared, and what in
+# them is a document
+DOCUMENT_FOLDER_NAMES = ("docs", "documentation", "notes")
+FOLDER_DOCUMENT_EXTENSIONS = (".md", ".markdown", ".qmd")
+MAX_FOLDER_DOCUMENTS = 500
+
+
 @router.get("/projects/{owner_name}/{project_name}/documents")
 def get_project_documents(
     owner_name: str,
@@ -8182,7 +8189,20 @@ def get_project_documents(
     )
     documents = ck_info.get("documents")
     if not isinstance(documents, list):
-        return []
+        documents = []
+    # Documents in a folder, tracked in Git, from the project's folder
+    prefix = f"{project.path.strip('/')}/" if project.path else ""
+
+    def list_folder_documents(folder: str) -> list[str]:
+        folder = folder.strip("/")
+        tracked = repo.git.ls_files("--", prefix + folder).splitlines()
+        return sorted(
+            f.removeprefix(prefix)
+            for f in tracked
+            if f.lower().endswith(FOLDER_DOCUMENT_EXTENSIONS)
+            and not any(p.startswith((".", "_")) for p in f.split("/"))
+        )[:MAX_FOLDER_DOCUMENTS]
+
     # calkit.yaml is hand-written, so skip entries that can't be documents
     # rather than failing the whole listing
     resp = []
@@ -8190,9 +8210,28 @@ def get_project_documents(
         if not isinstance(doc, dict) or not doc.get("path"):
             continue
         try:
-            resp.append(Document.model_validate(doc))
+            document = Document.model_validate(doc)
         except ValidationError as e:
             logger.warning(f"Skipping invalid document {doc.get('path')}: {e}")
+            continue
+        if not posixpath.splitext(document.path)[1]:
+            document.files = list_folder_documents(document.path) or None
+        resp.append(document)
+    # Folders of documents by their usual names, shown until declared
+    declared = [d.path.strip("/") for d in resp]
+    for folder in DOCUMENT_FOLDER_NAMES:
+        if any(p == folder or p.startswith(f"{folder}/") for p in declared):
+            continue
+        files = list_folder_documents(folder)
+        if files:
+            resp.append(
+                Document(
+                    path=folder,
+                    title=folder.capitalize(),
+                    files=files,
+                    detected=True,
+                )
+            )
     return resp
 
 

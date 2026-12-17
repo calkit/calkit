@@ -1,6 +1,6 @@
 /**
  * Calkit links: what links a shape in a presentation to a project's figure,
- * table, value, or values, the same in every app, as
+ * table, value, values, or result, the same in every app, as
  * `calkit/presentations.py` reads and writes them, in a shape's hidden tag.
  *
  * A link is a URI naming the project's hub, owner, and name, the component
@@ -8,8 +8,9 @@
  * starting with its kind, e.g.,
  * `calkit://calkit.io/alice/wake/figures/rates.png?kind=figure` on a
  * picture, `calkit://calkit.io/alice/wake/results/wake.json?kind=value&key=n`
- * on a text box, or a named result, which is values, e.g.,
- * `calkit://calkit.io/alice/wake?kind=values&name=wake` on a table.
+ * on a text box, or a named result, e.g.,
+ * `calkit://calkit.io/alice/wake?kind=result&name=wake` on a table.
+ * Names are unique within a kind, so a value and a result can share one.
  * A project without an owner and name writes it relative to the project
  * holding the deck, e.g., `calkit:figures/rates.png?kind=figure`.
  * Settings are encoded as Python's `urlencode` does, so both write the same
@@ -18,13 +19,15 @@
 
 export const TAG_PREFIX = "calkit:";
 export const TABLE_EXTENSIONS = [".csv", ".tsv"];
-const KINDS = ["figure", "table", "value", "values"] as const;
+const KINDS = ["figure", "table", "value", "values", "result"] as const;
 
 export type ComponentKind = (typeof KINDS)[number];
 
 /** What shapes show components as: text for one value, a table for rows. */
 export const TEXT_KINDS: readonly ComponentKind[] = ["value"];
-export const TABLE_KINDS: readonly ComponentKind[] = ["table", "values"];
+/** Values and results are structured alike, so they show alike. */
+export const VALUES_KINDS: readonly ComponentKind[] = ["values", "result"];
+export const TABLE_KINDS: readonly ComponentKind[] = ["table", ...VALUES_KINDS];
 
 /** Names by kind, each standing for a path and, for a value, its key. */
 export type Names = Record<string, Record<string, [string, string | null]>>;
@@ -63,7 +66,7 @@ export function isSameProject(a: LinkProject, b: LinkProject): boolean {
 }
 
 /**
- * A figure, table, value, or values a link names, with a `name` instead of
+ * A figure, table, value, values, or result a link names, with a `name` instead of
  * a path until it's looked up, settings this version doesn't know in
  * `options`, and the project it names, or none for the one holding the
  * presentation.
@@ -233,7 +236,7 @@ export function getComponent(
   if (!(KINDS as readonly string[]).includes(kind)) {
     throw new Error(
       `'${tag}' has kind '${kind}', but a presentation shows a figure, ` +
-        "table, value, or values",
+        "table, value, values, or result",
     );
   }
   const kind_ = kind as ComponentKind;
@@ -246,6 +249,7 @@ export function getComponent(
     table: ["name"],
     value: ["name", "key", "format"],
     values: ["name", "key"],
+    result: ["name", "key"],
   }[kind_];
   const given: [string, string | null][] = [
     ["name", name],

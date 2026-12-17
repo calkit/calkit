@@ -72,19 +72,23 @@ describe("tags", () => {
     // A named component is linked by its name rather than its path, and a
     // named value needs no key
     const names = {
-      values: { wake: ["results/wake.json", null] as [string, null] },
+      result: { wake: ["results/wake.json", null] as [string, null] },
       value: { u: ["results/wake.json", "case.u"] as [string, string] },
     };
-    const named = getComponent("calkit:?kind=values&name=wake");
-    expect(named).toMatchObject({ kind: "values", path: "", name: "wake" });
+    const named = getComponent("calkit:?kind=result&name=wake");
+    expect(named).toMatchObject({ kind: "result", path: "", name: "wake" });
     expect(resolveComponent(named, names)).toMatchObject({
       path: "results/wake.json",
       key: null,
     });
     expect(getTag(resolveComponent(named, names))).toBe(
-      "calkit:?kind=values&name=wake",
+      "calkit:?kind=result&name=wake",
     );
-    expect(() => resolveComponent(named, {})).toThrow("no values is named");
+    expect(() => resolveComponent(named, {})).toThrow("no result is named");
+    // Names are unique within a kind, so a result's isn't values'
+    expect(() =>
+      resolveComponent(getComponent("calkit:?kind=values&name=wake"), names),
+    ).toThrow("no values is named");
     const value = resolveComponent(
       getComponent("calkit:?kind=value&name=u&format=.1f"),
       names,
@@ -115,7 +119,7 @@ describe("tags", () => {
       ]).path,
     ).toBe("figures/a.png");
     expect(() => getComponent(absolute)).toThrow("another project");
-    const namedHere = "calkit://calkit.io/alice/wake?kind=values&name=w";
+    const namedHere = "calkit://calkit.io/alice/wake?kind=result&name=w";
     expect(getTag(getComponent(namedHere, [here]))).toBe(namedHere);
     expect(parseProjectUri(getProjectUri(here))).toEqual(here);
     for (const uri of [null, "", "calkit://calkit.io/alice", "calkit:a/w"]) {
@@ -144,7 +148,8 @@ describe("tags", () => {
       "calkit:?kind=values",
       "calkit:?kind=figure&key=x",
       "calkit:r.json?kind=values&format=.2f",
-      "calkit:?kind=result&name=wake",
+      "calkit:?kind=result",
+      "calkit:r.json?kind=result&name=wake",
       "calkit:?kind=parameters",
     ]) {
       expect(() => getComponent(bad, [here]), bad).toThrow();

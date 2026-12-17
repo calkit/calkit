@@ -13,6 +13,7 @@ import {
   getTag,
   resolveComponent,
   TEXT_KINDS,
+  VALUES_KINDS,
   type Component,
   type LinkProject,
 } from "./tags";
@@ -88,13 +89,13 @@ export class ProjectFiles {
   }
 
   /**
-   * What a table showing a table or values shows: a table's cells, header
-   * first, or each key beside its value.
+   * What a table showing a table, values, or a result shows: a table's
+   * cells, header first, or each key beside its value.
    */
   async getTableRows(linked: Component): Promise<string[][]> {
     const component = await this.resolve(linked);
     let rows: string[][];
-    if (component.kind === "values") {
+    if (VALUES_KINDS.includes(component.kind)) {
       try {
         rows = getValuesRows(
           await this.getText(component.path),

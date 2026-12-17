@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { getNames } from "./project";
 
 describe("getNames", () => {
-  it("names results as values, or none if a name is used for two files", () => {
+  it("names results, or none if a name is used for two files", () => {
     expect(
       getNames({
         results: [
@@ -12,7 +12,7 @@ describe("getNames", () => {
           "not an entry",
         ],
       }),
-    ).toEqual({ values: { wake: ["results/wake.json", null] } });
+    ).toEqual({ result: { wake: ["results/wake.json", null] } });
     expect(
       getNames({
         results: [
@@ -21,6 +21,6 @@ describe("getNames", () => {
         ],
       }),
     ).toEqual({});
-    expect(getNames({})).toEqual({ values: {} });
+    expect(getNames({})).toEqual({ result: {} });
   });
 });

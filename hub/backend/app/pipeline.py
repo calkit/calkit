@@ -123,6 +123,20 @@ def _declared_paths(dvc_stage: dict[str, Any] | None, key: str) -> set[str]:
     return paths
 
 
+def _has_templated_paths(dvc_stage: dict[str, Any] | None, key: str) -> bool:
+    """Whether a dvc.yaml stage declares any templated ``deps`` or ``outs``."""
+    if not isinstance(dvc_stage, dict):
+        return False
+    definition = dvc_stage.get("do", dvc_stage)
+    if not isinstance(definition, dict):
+        return False
+    return any(
+        isinstance(name, str) and "${" in name
+        for item in definition.get(key) or []
+        for name in (list(item) if isinstance(item, dict) else [item])
+    )
+
+
 def _safe_yaml_load(data: bytes) -> dict | None:
     try:
         return _yaml.load(io.BytesIO(data))
@@ -617,10 +631,21 @@ def compute_stage_statuses(
         stage_wdir = (
             yaml_stage.get("wdir") if isinstance(yaml_stage, dict) else None
         )
+        # DVC only reads locked hashes for deps dvc.yaml still declares, so
+        # one dropped since, e.g., calkit.yaml, can't make the stage stale.
+        # A templated declaration can't be matched, so keeps them all.
+        declared_deps = _declared_paths(yaml_stage, "deps")
+        if _has_templated_paths(yaml_stage, "deps"):
+            declared_deps = None
         for dep in lock_stage.get("deps") or []:
             dep_path = dep.get("path")
             lock_md5 = dep.get("md5") or dep.get("hash")
             if not dep_path:
+                continue
+            if (
+                declared_deps is not None
+                and dep_path.rstrip("/") not in declared_deps
+            ):
                 continue
             project_path = posixpath.normpath(
                 posixpath.join(str(stage_wdir or ""), dep_path)

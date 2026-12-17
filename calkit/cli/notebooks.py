@@ -1213,9 +1213,15 @@ def get_inline_python_path(path: str, verbose: bool = False) -> str:
     sync_cmd = ["uv", "sync", "--locked", "--script", path]
     find_cmd = ["uv", "python", "find", "--script", path]
     if not os.path.isfile(get_lock_path(path)):
+        # Named from the project, since a stage may run from its wdir
+        project_path = Path(
+            os.path.relpath(
+                os.path.realpath(path), calkit.core.find_project_dir()
+            )
+        ).as_posix()
         raise_error(
-            f"{path} has no lock for its environment; run "
-            f"'calkit check env -n {path}' or give an environment"
+            f"{project_path} has no lock for its environment; run "
+            f"'calkit check env -n {project_path}' or give an environment"
         )
     try:
         res = subprocess.run(sync_cmd, capture_output=not verbose, text=True)
@@ -1270,12 +1276,28 @@ def execute_marimo_notebook(
             ),
         ),
     ] = [],
+    html_path: Annotated[
+        str | None,
+        typer.Option(
+            "--html",
+            help=(
+                "Also save the notebook as static HTML here, with marimo's "
+                "'export html', which runs it again."
+            ),
+        ),
+    ] = None,
+    no_include_code: Annotated[
+        bool,
+        typer.Option(
+            "--no-include-code", help="Leave the notebook's code out of HTML."
+        ),
+    ] = False,
     verbose: Annotated[
         bool, typer.Option("--verbose", "-v", help="Print verbose output.")
     ] = False,
 ) -> None:
     """Run a marimo notebook, saving values, figures, and tables it defines,
-    e.g., for a LaTeX document to cite.
+    e.g., for a LaTeX document to cite, and optionally the notebook as HTML.
     """
     import shutil
 
@@ -1301,10 +1323,19 @@ def execute_marimo_notebook(
             raise_error(
                 "Name each output of a marimo notebook by its variable alone"
             )
+    if html_path is not None and not html_path.endswith(".html"):
+        raise_error("HTML path must end with .html")
+    # The notebook's own environment is set up first, so what's wrong with
+    # it isn't reported as a failed run
+    python_path = None
+    if env_name is None:
+        python_path = get_inline_python_path(path, verbose)
     # Outputs are saved into a scratch folder beside the values file, then
-    # moved where they go, so a failed run leaves none half-written
+    # moved where they go, so a failed run leaves no values half-written
     values_path = calkit.notebooks.get_notebook_values_path(path)
-    scratch_dir = os.path.join(os.path.dirname(values_path), "_saving")
+    values_dir = os.path.dirname(values_path)
+    values_dir_existed = os.path.isdir(values_dir)
+    scratch_dir = os.path.join(values_dir, "_saving")
     if os.path.isdir(scratch_dir):
         shutil.rmtree(scratch_dir)
     os.makedirs(scratch_dir)
@@ -1318,11 +1349,16 @@ def execute_marimo_notebook(
                 tables_dir=Path(scratch_dir, "tables").as_posix(),
             )
         )
-    # Each figure and table is written again, so a stale one isn't kept
-    for o in outputs:
-        if o.output_path is not None and os.path.isfile(o.output_path):
-            os.remove(o.output_path)
+    # Each output is written again, so a stale one isn't kept, and one a
+    # failed run wrote is removed
+    out_paths = [o.output_path for o in outputs if o.output_path is not None]
+    if html_path is not None:
+        out_paths.append(html_path)
+    for out_path in out_paths:
+        if os.path.isfile(out_path):
+            os.remove(out_path)
     date_env_vars = calkit.core.get_output_date_env_vars()
+    succeeded = False
     try:
         try:
             # This machine's Python has no environment to run in
@@ -1334,8 +1370,7 @@ def execute_marimo_notebook(
                 )
             # The notebook's own, as uv runs it as a script, e.g., in
             # marimo's sandbox
-            elif env_name is None:
-                python_path = get_inline_python_path(path, verbose)
+            elif python_path is not None:
                 subprocess.run(
                     [python_path, runner_path],
                     env=os.environ | date_env_vars,
@@ -1353,7 +1388,7 @@ def execute_marimo_notebook(
             raise_error(f"Failed to run {path}")
         saved = []
         if any(o.kind == "value" for o in outputs):
-            os.makedirs(os.path.dirname(values_path), exist_ok=True)
+            os.makedirs(values_dir, exist_ok=True)
             shutil.move(os.path.join(scratch_dir, "values.json"), values_path)
             saved.append(values_path)
         for i, o in enumerate(outputs):
@@ -1371,101 +1406,93 @@ def execute_marimo_notebook(
                     f"{o.output_path} wasn't saved from '{o.variable_name}'"
                 )
             saved.append(o.output_path)
+        # marimo's static HTML comes from its own run of the notebook
+        if html_path is not None:
+            if os.path.dirname(html_path):
+                os.makedirs(os.path.dirname(html_path), exist_ok=True)
+            # marimo's flags are spelled out here rather than in the stage,
+            # so a change to them doesn't make every stage stale
+            args = ["export", "html", path, "--no-sandbox", "-f"]
+            args += ["-o", html_path]
+            if no_include_code:
+                args.append("--no-include-code")
+            # Exporting writes a session snapshot beside the notebook, which
+            # is put back as it was
+            session_path = os.path.join(
+                os.path.dirname(path) or ".",
+                "__marimo__",
+                "session",
+                os.path.basename(path) + ".json",
+            )
+            session_dirs = [
+                d
+                for d in (
+                    os.path.dirname(os.path.dirname(session_path)),
+                    os.path.dirname(session_path),
+                )
+                if not os.path.isdir(d)
+            ]
+            session_before = None
+            if os.path.isfile(session_path):
+                with open(session_path, "rb") as f:
+                    session_before = f.read()
+            try:
+                if env_name not in (None, "_system"):
+                    run_in_env(
+                        ["marimo"] + args,
+                        env_name=env_name,
+                        env_var=[f"{k}={v}" for k, v in date_env_vars.items()],
+                        no_check=True,
+                        verbose=verbose,
+                    )
+                else:
+                    # Resolved here, since a bare name doesn't find '.bat'
+                    # or '.cmd' shims on Windows
+                    marimo_cmd = [shutil.which("marimo") or "marimo"]
+                    if python_path is not None:
+                        marimo_cmd = [python_path, "-m", "marimo"]
+                    subprocess.run(
+                        marimo_cmd + args,
+                        env=os.environ | date_env_vars,
+                        check=True,
+                    )
+            except (
+                typer.Exit,
+                SystemExit,
+                subprocess.CalledProcessError,
+                FileNotFoundError,
+            ):
+                # marimo writes the HTML even when cells fail
+                if os.path.isfile(html_path):
+                    raise_error(f"Cells failed exporting {path} to HTML")
+                raise_error(f"Failed to export {path}; is marimo installed?")
+            finally:
+                if session_before is not None:
+                    with open(session_path, "wb") as f:
+                        f.write(session_before)
+                elif os.path.isfile(session_path):
+                    os.remove(session_path)
+                for d in reversed(session_dirs):
+                    if os.path.isdir(d) and not os.listdir(d):
+                        os.rmdir(d)
+            if not os.path.isfile(html_path):
+                raise_error(f"Export did not produce {html_path}")
+            saved.append(html_path)
         if saved:
             typer.echo("Saved " + ", ".join(dict.fromkeys(saved)))
+        succeeded = True
     finally:
         shutil.rmtree(scratch_dir, ignore_errors=True)
-
-
-@notebooks_app.command("export-marimo-html")
-def export_marimo_html(
-    path: Annotated[str, typer.Argument(help="Path to the marimo notebook.")],
-    output_path: Annotated[
-        str,
-        typer.Option("-o", "--output", help="Path to save the HTML to."),
-    ],
-    env_name: Annotated[
-        str | None,
-        typer.Option(
-            "--environment",
-            "-e",
-            help=(
-                "Environment to run the notebook in, which must include "
-                "marimo; if not given, the one its '# /// script' block "
-                "declares, locked beside it."
-            ),
-        ),
-    ] = None,
-    no_include_code: Annotated[
-        bool,
-        typer.Option(
-            "--no-include-code", help="Leave the notebook's code out."
-        ),
-    ] = False,
-    no_check: Annotated[
-        bool,
-        typer.Option(
-            "--no-check", help="Do not check environment before running."
-        ),
-    ] = False,
-    verbose: Annotated[
-        bool, typer.Option("--verbose", "-v", help="Print verbose output.")
-    ] = False,
-) -> None:
-    """Run a marimo notebook and save it as static HTML."""
-    import shutil
-
-    from calkit.cli.main import run_in_env
-
-    if not os.path.isfile(path):
-        raise_error(f"Notebook does not exist: {path}")
-    with open(path, encoding="utf-8") as f:
-        head = f.read(calkit.notebooks.MARIMO_DETECT_N_BYTES)
-    if not calkit.notebooks.is_marimo_notebook(head):
-        raise_error(f"{path} is not a marimo notebook")
-    if not output_path.endswith(".html"):
-        raise_error("Output path must end with .html")
-    if os.path.dirname(output_path):
-        os.makedirs(os.path.dirname(output_path), exist_ok=True)
-    # A failed run would leave the last one's HTML looking current
-    if os.path.isfile(output_path):
-        os.remove(output_path)
-    date_env_vars = calkit.core.get_output_date_env_vars()
-    # marimo's own flags are spelled out here rather than in the stage, so
-    # a change to them doesn't make every stage stale
-    args = ["--no-sandbox", "-f", "-o", output_path]
-    if no_include_code:
-        args.append("--no-include-code")
-    # The notebook's own environment is set up first, so what's wrong with
-    # it isn't reported as a failed export
-    # Resolved here, since a bare name doesn't find '.bat' or '.cmd' shims
-    # on Windows
-    marimo_cmd = [shutil.which("marimo") or "marimo"]
-    if env_name is None:
-        marimo_cmd = [get_inline_python_path(path, verbose), "-m", "marimo"]
-    try:
-        if env_name not in (None, "_system"):
-            run_in_env(
-                ["marimo", "export", "html", path] + args,
-                env_name=env_name,
-                env_var=[f"{k}={v}" for k, v in date_env_vars.items()],
-                no_check=no_check,
-                verbose=verbose,
-            )
-        else:
-            # Run here, given an absolute path, marimo writes its session
-            # snapshot under the pycache prefix rather than beside the
-            # notebook
-            cache_dir = os.path.join(calkit.ensure_local_dir(), "marimo")
-            env = os.environ | date_env_vars
-            env["PYTHONPYCACHEPREFIX"] = os.path.abspath(cache_dir)
-            cmd = marimo_cmd + ["export", "html", os.path.abspath(path)]
-            subprocess.run(cmd + args, env=env, check=True)
-    except (typer.Exit, subprocess.CalledProcessError, FileNotFoundError):
-        raise_error(f"Failed to export {path}; is marimo installed?")
-    if not os.path.isfile(output_path):
-        raise_error(f"Export did not produce {output_path}")
-    typer.echo(f"Saved {output_path}")
+        if not succeeded:
+            for out_path in out_paths:
+                if os.path.isfile(out_path):
+                    os.remove(out_path)
+        if (
+            not values_dir_existed
+            and os.path.isdir(values_dir)
+            and not os.listdir(values_dir)
+        ):
+            os.rmdir(values_dir)
 
 
 @notebooks_app.command(

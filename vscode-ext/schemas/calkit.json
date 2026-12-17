@@ -6282,290 +6282,6 @@
       "title": "MapPathsStage",
       "type": "object"
     },
-    "MarimoHtmlStage": {
-      "additionalProperties": false,
-      "description": "A stage that runs a marimo notebook and saves it as static HTML,\nshowing what each cell output in that run.\n\nIt runs the notebook in a process of its own, so a notebook that also\nhas a ``marimo-notebook`` stage runs twice: once per stage.",
-      "properties": {
-        "always_run": {
-          "default": false,
-          "description": "Run this stage every time the pipeline is run, even if nothing has changed.",
-          "title": "Always Run",
-          "type": "boolean"
-        },
-        "description": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "A description of what this stage does.",
-          "title": "Description"
-        },
-        "env_default_setup": {
-          "default": "replace",
-          "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
-          "enum": [
-            "ignore",
-            "replace",
-            "merge"
-          ],
-          "title": "Env Default Setup",
-          "type": "string"
-        },
-        "environment": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Name of the environment in which to run this stage. Omit it to run the notebook with uv in the environment its '# /// script' block declares (PEP 723), as marimo's sandbox does, locked in a '.lock' file beside it.",
-          "title": "Environment"
-        },
-        "frozen": {
-          "default": false,
-          "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
-          "title": "Frozen",
-          "type": "boolean"
-        },
-        "include_code": {
-          "default": true,
-          "description": "Include the notebook's code in the HTML.",
-          "title": "Include Code",
-          "type": "boolean"
-        },
-        "inputs": {
-          "anyOf": [
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "$ref": "#/$defs/EnvVarInput"
-                  },
-                  {
-                    "$ref": "#/$defs/ScheduleInput"
-                  },
-                  {
-                    "$ref": "#/$defs/PathInput"
-                  },
-                  {
-                    "$ref": "#/$defs/InputsFromStageOutputs"
-                  }
-                ]
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
-          "title": "Inputs"
-        },
-        "iterate_over": {
-          "anyOf": [
-            {
-              "items": {
-                "$ref": "#/$defs/StageIteration"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Arguments over which to run this stage multiple times.",
-          "title": "Iterate Over"
-        },
-        "kind": {
-          "const": "marimo-html",
-          "default": "marimo-html",
-          "title": "Kind",
-          "type": "string"
-        },
-        "name": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "The stage's name, which must match its key if set.",
-          "title": "Name"
-        },
-        "notebook_path": {
-          "description": "Path to the marimo notebook to run.",
-          "title": "Notebook Path",
-          "type": "string"
-        },
-        "output_path": {
-          "description": "Path to save the HTML to.",
-          "title": "Output Path",
-          "type": "string"
-        },
-        "output_storage": {
-          "anyOf": [
-            {
-              "enum": [
-                "git",
-                "dvc"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": "dvc",
-          "description": "Where to store the HTML.",
-          "title": "Output Storage"
-        },
-        "outputs": {
-          "anyOf": [
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "$ref": "#/$defs/PathOutput"
-                  }
-                ]
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": [],
-          "description": "Paths this stage produces.",
-          "title": "Outputs"
-        },
-        "requirements": {
-          "default": [],
-          "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
-          "items": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "$ref": "#/$defs/SystemNumberRequirement"
-              },
-              {
-                "$ref": "#/$defs/SystemValueRequirement"
-              },
-              {
-                "$ref": "#/$defs/SetupRequirement"
-              },
-              {
-                "$ref": "#/$defs/FontRequirement"
-              },
-              {
-                "$ref": "#/$defs/AwsCredentialsRequirement"
-              },
-              {
-                "$ref": "#/$defs/MatlabRequirement"
-              },
-              {
-                "$ref": "#/$defs/Requirement"
-              },
-              {
-                "additionalProperties": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/$defs/RequirementAttrs"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "type": "object"
-              }
-            ]
-          },
-          "title": "Requirements",
-          "type": "array"
-        },
-        "scheduler": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/StageSchedulerOptions"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
-        },
-        "setup": {
-          "anyOf": [
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
-          "title": "Setup"
-        },
-        "slurm": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/StageSchedulerOptions"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "deprecated": true,
-          "description": "Deprecated name for 'scheduler'; set 'scheduler' instead."
-        },
-        "wdir": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Working directory in which to run, relative to the project root. Note that all other paths in the stage are relative to this.",
-          "title": "Wdir"
-        }
-      },
-      "required": [
-        "notebook_path",
-        "output_path"
-      ],
-      "title": "MarimoHtmlStage",
-      "type": "object"
-    },
     "MarimoHtmlWasmStage": {
       "additionalProperties": false,
       "description": "A stage that exports a marimo notebook to a WebAssembly app.\n\nThe app runs entirely in the browser via Pyodide, so it can be served\nas static files with no backend.\n\nmarimo's export commands differ enough from each other that each gets\nits own stage kind and CLI command, rather than one kind with a format\noption whose other fields only apply to some of its values.\n\nmarimo's own export is not self-contained: it requires the data an app\nreads to already sit in a ``public`` directory next to the notebook, and\ncopies only that directory into the output. Assembling that is this\nstage's main job, and it happens in a build directory rather than\nin place, so nothing is generated in the project tree. Paths in ``include_paths`` are\ncopied beneath ``public`` at their project-relative paths, so notebook\ncode that reads ``mo.notebook_location() / \"public\" / \"data.csv\"`` works\nthe same locally as it does in the browser.\n\n``include_paths`` is deliberately separate from ``inputs`` because these\nfiles are published to the web, which should be opt-in per path rather\nthan inferred from the dependency graph. They are dependencies too.",
@@ -6856,7 +6572,7 @@
         },
         "validate_notebook": {
           "default": true,
-          "description": "Run the notebook before exporting, to catch one that would fail in the browser. Skipped when a 'marimo-notebook' or 'marimo-html' stage runs it.",
+          "description": "Run the notebook before exporting, to catch one that would fail in the browser. Skipped when a 'marimo-notebook' stage runs it.",
           "title": "Validate Notebook",
           "type": "boolean"
         },
@@ -6942,6 +6658,42 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "html_include_code": {
+          "default": true,
+          "description": "Include the notebook's code in the HTML.",
+          "title": "Html Include Code",
+          "type": "boolean"
+        },
+        "html_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to also save the notebook to as static HTML, showing each cell's output. marimo runs the notebook again to make it.",
+          "title": "Html Path"
+        },
+        "html_storage": {
+          "anyOf": [
+            {
+              "enum": [
+                "git",
+                "dvc"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "dvc",
+          "description": "Where to store the HTML.",
+          "title": "Html Storage"
         },
         "inputs": {
           "anyOf": [
@@ -9931,7 +9683,6 @@
                 "latex": "#/$defs/LatexStage",
                 "manual-step": "#/$defs/ManualStepStage",
                 "map-paths": "#/$defs/MapPathsStage",
-                "marimo-html": "#/$defs/MarimoHtmlStage",
                 "marimo-html-wasm": "#/$defs/MarimoHtmlWasmStage",
                 "marimo-notebook": "#/$defs/MarimoNotebookStage",
                 "markdown": "#/$defs/MarkdownStage",
@@ -10046,9 +9797,6 @@
               },
               {
                 "$ref": "#/$defs/MarimoNotebookStage"
-              },
-              {
-                "$ref": "#/$defs/MarimoHtmlStage"
               },
               {
                 "$ref": "#/$defs/MarkdownStage"

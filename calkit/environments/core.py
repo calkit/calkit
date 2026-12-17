@@ -4140,7 +4140,7 @@ def detect_env_for_stage(
     if ck_info is None:
         ck_info = calkit.load_calkit_info()
     # A marimo notebook needs what it imports, as a Python script would
-    if stage.get("kind") in ("marimo-notebook", "marimo-html"):
+    if stage.get("kind") == "marimo-notebook":
         stage = stage | {
             "kind": "python-script",
             "script_path": stage.get("notebook_path"),

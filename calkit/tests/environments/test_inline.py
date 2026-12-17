@@ -137,7 +137,6 @@ def test_get_stage_script_path():
         ({"kind": "shell-script", "script_path": "a.sh"}, None),
         # A marimo notebook can declare its own too
         ({"kind": "marimo-notebook", "notebook_path": "nb.py"}, "nb.py"),
-        ({"kind": "marimo-html", "notebook_path": "nb.py"}, "nb.py"),
         (
             {
                 "kind": "marimo-notebook",

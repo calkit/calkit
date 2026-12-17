@@ -13,6 +13,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from collections import deque
 from pathlib import Path
 from typing import Any
@@ -44,11 +45,43 @@ def get_notebook_path() -> Path | None:
     return Path(filename).resolve() if filename else None
 
 
+def get_run_env() -> dict[str, str]:
+    """The environment to run Calkit with: this process's, without the
+    notebook's own Python environment, e.g., marimo's sandbox, so Calkit and
+    the pipeline find what a terminal would.
+    """
+    env = dict(os.environ)
+    if sys.prefix == sys.base_prefix:
+        return env
+    prefix = os.path.normcase(os.path.abspath(sys.prefix))
+    bin_dirs = {os.path.join(prefix, "bin"), os.path.join(prefix, "Scripts")}
+    env["PATH"] = os.pathsep.join(
+        p
+        for p in env.get("PATH", "").split(os.pathsep)
+        if os.path.normcase(os.path.abspath(p)) not in bin_dirs
+    )
+    virtual_env = env.get("VIRTUAL_ENV")
+    if virtual_env and os.path.normcase(os.path.abspath(virtual_env)) == (
+        prefix
+    ):
+        del env["VIRTUAL_ENV"]
+    return env
+
+
+def find_calkit() -> str | None:
+    """Calkit's path on this machine, preferring one outside the notebook's
+    environment.
+    """
+    return shutil.which("calkit", path=get_run_env().get("PATH")) or (
+        shutil.which("calkit")
+    )
+
+
 def get_run_cmd(overleaf: bool = False) -> list[str] | None:
     """The command running the pipeline with the Calkit installed on this
     machine, or None if it isn't.
     """
-    calkit_path = shutil.which("calkit")
+    calkit_path = find_calkit()
     if calkit_path is None:
         return None
     cmd = [calkit_path, "run"]
@@ -61,7 +94,7 @@ def get_outputs(notebook_path: Path, project_dir: Path) -> list[dict]:
     """What a notebook saves for documents to cite, as
     ``calkit nb outputs --json`` lists them, or none if it can't say.
     """
-    calkit_path = shutil.which("calkit")
+    calkit_path = find_calkit()
     if calkit_path is None:
         return []
     rel = Path(os.path.relpath(notebook_path, project_dir)).as_posix()
@@ -73,6 +106,7 @@ def get_outputs(notebook_path: Path, project_dir: Path) -> list[dict]:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            env=get_run_env(),
         )
         described = json.loads(res.stdout) if res.returncode == 0 else []
     except (OSError, ValueError):
@@ -141,17 +175,29 @@ def run_pipeline(
         text=True,
         encoding="utf-8",
         errors="replace",
-        env=os.environ | {"NO_COLOR": "1", "TERM": "dumb"},
+        env=get_run_env() | {"NO_COLOR": "1", "TERM": "dumb"},
     )
     assert proc.stdout is not None
-    for line in proc.stdout:
-        if not line.strip():
-            continue
-        lines.append(line.rstrip())
-        mo.output.replace(
-            mo.vstack([mo.md(f"**{title}**"), mo.plain_text("\n".join(lines))])
-        )
-    returncode = proc.wait()
+    # Interrupting the cell stops the run too, so a click doesn't start a
+    # second one beside it
+    try:
+        for line in proc.stdout:
+            if not line.strip():
+                continue
+            lines.append(line.rstrip())
+            mo.output.replace(
+                mo.vstack(
+                    [mo.md(f"**{title}**"), mo.plain_text("\n".join(lines))]
+                )
+            )
+        returncode = proc.wait()
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
     mo.output.clear()
     if returncode != 0:
         log = mo.plain_text("\n".join(lines))

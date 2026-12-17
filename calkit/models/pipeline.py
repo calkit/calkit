@@ -592,7 +592,6 @@ class Stage(Model):
         "shell-script",
         "jupyter-notebook",
         "marimo-notebook",
-        "marimo-html",
         "r-script",
         "julia-script",
         "julia-command",
@@ -3821,6 +3820,25 @@ class MarimoNotebookStage(MarimoStage):
         "variable name, saved by Calkit when the notebook runs, so it "
         "doesn't have to write them.",
     )
+    html_path: str | None = Field(
+        default=None,
+        description="Path to also save the notebook to as static HTML, "
+        "showing each cell's output. marimo runs the notebook again to make "
+        "it.",
+    )
+    html_storage: Literal["git", "dvc"] | None = Field(
+        default="dvc", description="Where to store the HTML."
+    )
+    html_include_code: bool = Field(
+        default=True, description="Include the notebook's code in the HTML."
+    )
+
+    @field_validator("html_path")
+    @classmethod
+    def check_html_path(cls, value: str | None) -> str | None:
+        if value is not None and not value.endswith(".html"):
+            raise ValueError("HTML path must end with .html")
+        return value
 
     @model_validator(mode="after")
     def check_cell_outputs(self) -> "MarimoNotebookStage":
@@ -3861,10 +3879,21 @@ class MarimoNotebookStage(MarimoStage):
         return outs
 
     @property
+    def html_outputs(self) -> list[PathOutput]:
+        """Return the HTML, if saved, so its storage can be respected."""
+        if self.html_path is None:
+            return []
+        return [PathOutput(path=self.html_path, storage=self.html_storage)]
+
+    @property
     def dvc_outs(self) -> list[str | dict]:
         outs = super().dvc_outs
         for out in self.cell_output_paths:
             outs.append({out.path: {"cache": out.storage == "dvc"}})
+        if self.html_path is not None and self.html_storage is not None:
+            outs.append(
+                {self.html_path: {"cache": self.html_storage == "dvc"}}
+            )
         return outs
 
     @property
@@ -3875,60 +3904,11 @@ class MarimoNotebookStage(MarimoStage):
             cmd += f" --environment {self.inner_environment}"
         for out in self.cell_outputs:
             cmd += f' --output "{out.to_arg()}"'
+        if self.html_path is not None:
+            cmd += f' --html "{self.html_path}"'
+            if not self.html_include_code:
+                cmd += " --no-include-code"
         cmd += f' "{self.notebook_path}"'
-        if self.scheduler is not None:
-            cmd = self.scheduler_cmd + " --command -- " + cmd
-        return cmd
-
-
-class MarimoHtmlStage(MarimoStage):
-    """A stage that runs a marimo notebook and saves it as static HTML,
-    showing what each cell output in that run.
-
-    It runs the notebook in a process of its own, so a notebook that also
-    has a ``marimo-notebook`` stage runs twice: once per stage.
-    """
-
-    kind: Literal["marimo-html"] = "marimo-html"
-    output_path: str = Field(description="Path to save the HTML to.")
-    output_storage: Literal["git", "dvc"] | None = Field(
-        default="dvc", description="Where to store the HTML."
-    )
-    include_code: bool = Field(
-        default=True, description="Include the notebook's code in the HTML."
-    )
-
-    @field_validator("output_path")
-    @classmethod
-    def check_output_path(cls, value: str) -> str:
-        if not value.endswith(".html"):
-            raise ValueError("Output path must end with .html")
-        return value
-
-    @property
-    def html_outputs(self) -> list[PathOutput]:
-        """Return the HTML so its storage can be respected."""
-        return [PathOutput(path=self.output_path, storage=self.output_storage)]
-
-    @property
-    def dvc_outs(self) -> list[str | dict]:
-        outs = super().dvc_outs
-        if self.output_storage:
-            outs.append(
-                {self.output_path: {"cache": self.output_storage == "dvc"}}
-            )
-        return outs
-
-    @property
-    def dvc_cmd(self) -> str:
-        # Without an environment, it runs in the one its notebook declares
-        cmd = "calkit nb export-marimo-html --no-check"
-        if not self.uses_inline_environment:
-            cmd += f" --environment {self.inner_environment}"
-        if not self.include_code:
-            cmd += " --no-include-code"
-        cmd += f" -o {shlex.quote(self.output_path)}"
-        cmd += f" {shlex.quote(self.notebook_path)}"
         if self.scheduler is not None:
             cmd = self.scheduler_cmd + " --command -- " + cmd
         return cmd
@@ -4676,8 +4656,8 @@ class MarimoHtmlWasmStage(Stage):
     validate_notebook: bool = Field(
         default=True,
         description="Run the notebook before exporting, to catch one that "
-        "would fail in the browser. Skipped when a 'marimo-notebook' or "
-        "'marimo-html' stage runs it.",
+        "would fail in the browser. Skipped when a 'marimo-notebook' stage "
+        "runs it.",
     )
     # Whether another stage runs the notebook, found when it's preprocessed
     _notebook_run_elsewhere: bool = PrivateAttr(default=False)
@@ -5071,7 +5051,6 @@ class Pipeline(Model):
                 | MapPathsStage
                 | MarimoHtmlWasmStage
                 | MarimoNotebookStage
-                | MarimoHtmlStage
                 | MarkdownStage
                 | SkipJsonSchema[_MarkdownPdfStage]
                 | ProcedureStage
@@ -5450,6 +5429,11 @@ class Pipeline(Model):
         An iterated stage's outputs are patterns, e.g., ``plot-{n}.png``,
         which match whatever each iteration makes.
         """
+
+        def get_project_notebook_path(stage: Any) -> str:
+            path = posixpath.join(stage.wdir or "", stage.notebook_path)
+            return posixpath.normpath(path.replace("\\", "/"))
+
         outputs: set[str] = set()
         patterns: list[re.Pattern[str]] = []
         for stage in self.stages.values():
@@ -5489,17 +5473,14 @@ class Pipeline(Model):
         # A WASM export needn't run a notebook to check it when another stage
         # runs it anyway
         run_notebook_paths = {
-            posixpath.normpath(posixpath.join(s.wdir or "", s.notebook_path))
+            get_project_notebook_path(s)
             for s in self.stages.values()
-            if isinstance(s, MarimoStage)
+            if isinstance(s, MarimoStage) and not s.frozen
         }
         for stage in self.stages.values():
             if isinstance(stage, MarimoHtmlWasmStage):
                 stage._notebook_run_elsewhere = (
-                    posixpath.normpath(
-                        posixpath.join(stage.wdir or "", stage.notebook_path)
-                    )
-                    in run_notebook_paths
+                    get_project_notebook_path(stage) in run_notebook_paths
                 )
         # A Quarto document embedding a notebook another stage executes waits
         # for that stage, which writes outputs into it without declaring it

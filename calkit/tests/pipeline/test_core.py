@@ -382,12 +382,7 @@ def test_to_dvc_calkit_commands_exist(
             "environment": "py",
             "notebook_path": "app.py",
             "cell_outputs": [{"kind": "value", "variable_name": "k"}],
-        },
-        "marimo-html": {
-            "kind": "marimo-html",
-            "environment": "py",
-            "notebook_path": "app.py",
-            "output_path": "app.html",
+            "html_path": "app.html",
         },
         "proc": {"kind": "procedure", "procedure_name": "prep"},
         "google-slides": {
@@ -5447,6 +5442,21 @@ def test_get_stage_items(tmp_dir):
     # don't use its values, is one thing
     alone = {"requirements": ["{engine}"]}
     assert calkit.pipeline.get_stage_items("s", alone) == {"s": alone}
+    # Each notebook run in the environment it declares is its own item, as a
+    # script is
+    for kind, field in [
+        ("python-script", "script_path"),
+        ("marimo-notebook", "notebook_path"),
+    ]:
+        own_env = {
+            "kind": kind,
+            field: "nbs/{nb}.py",
+            "iterate_over": [{"arg_name": "nb", "values": ["fit", "plot"]}],
+        }
+        assert {
+            k: v[field]
+            for k, v in calkit.pipeline.get_stage_items("s", own_env).items()
+        } == {"s@fit": "nbs/fit.py", "s@plot": "nbs/plot.py"}
     unused = stages["plain"] | {"requirements": ["git"]}
     assert calkit.pipeline.get_stage_items("s", unused) == {"s": unused}
     # YAML reads an unquoted {engine} as a mapping, which is an error rather

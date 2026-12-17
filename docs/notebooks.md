@@ -498,26 +498,22 @@ Either way, the notebook's environment needs marimo, but not Calkit.
 
 To keep the notebook as HTML showing what each cell output,
 e.g., to read without running it or to link to,
-add a `marimo-html` stage for it:
+give the stage an `html_path`:
 
 ```yaml
 pipeline:
   stages:
-    analysis-html:
-      kind: marimo-html
+    analysis:
+      kind: marimo-notebook
       notebook_path: analysis.py
-      output_path: html/analysis.html
-      output_storage: git
+      html_path: html/analysis.html
+      html_storage: git
 ```
 
-It runs the notebook in its own process too,
-so a notebook with both kinds of stage runs once for each.
-Set `include_code: false` to leave the code out.
+marimo runs the notebook again to make it.
+Set `html_include_code: false` to leave the code out.
 On the Calkit Hub, the project's notebooks page shows this HTML,
-or the notebook's source without it,
-and **Run notebook** opens the notebook in marimo,
-running in your browser,
-where saving it lets you commit your edits.
+or the notebook's source without it.
 For an app that runs in the browser instead,
 see [apps](apps.md).
 

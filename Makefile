@@ -51,13 +51,15 @@ PR_EXAMPLES = files="$$(git diff --name-only "$$(git merge-base HEAD origin/main
 
 .PHONY: pr
 pr: ## Get a pull request ready to pass: format, and run the pipelines.
-	@# Check the examples' apps first, so all that's missing shows at once
+	@# Check the examples' apps first, so all that's missing shows at once,
+	@# or with INSTALL=1, install it without asking
 	@git fetch -q origin main || true
 	@$(PR_EXAMPLES); failed=; \
 		for example in $$examples; do \
 			echo "🚀 Checking requirements of examples/$$example"; \
 			(cd examples/$$example \
-				&& uv run --project "$(CURDIR)" calkit check requirements) \
+				&& uv run --project "$(CURDIR)" calkit check requirements \
+					$(if $(INSTALL),--install)) \
 				|| failed="$$failed $$example"; \
 		done; \
 		[ -z "$$failed" ] \

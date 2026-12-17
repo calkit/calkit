@@ -1373,17 +1373,23 @@ def test_add_document_comment() -> None:
 
     # A new block goes at the top, in each format's comment syntax, below
     # front matter in Markdown
-    for path, body, heading in [
-        ("a.tex", ["\\section{A}", "Text."], "% "),
-        ("a.typ", ["= A", "Text."], "// "),
-        ("a.md", ["---", "title: A", "---", "Text."], "<!-- "),
+    for path, body, heading, start in [
+        ("a.tex", ["\\section{A}", "Text."], "% ", 0),
+        # In LaTeX, at the start of the body
+        (
+            "b.tex",
+            ["\\documentclass{article}", "\\begin{document}", "A."],
+            "% ",
+            2,
+        ),
+        ("a.typ", ["= A", "Text."], "// ", 0),
+        ("a.md", ["---", "title: A", "---", "Text."], "<!-- ", 3),
     ]:
         lines = list(body)
         tc = thread("First")
         calkit.latex.add_document_comment(path, lines, tc)
         heading_line = calkit.latex.get_document_comments_heading(path)
         assert heading_line.startswith(heading)
-        start = 3 if path.endswith(".md") else 0
         assert lines[start] == heading_line
         assert lines[:start] == body[:start]
         assert lines[-len(body) + start :] == body[start:]

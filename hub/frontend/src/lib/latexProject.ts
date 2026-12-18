@@ -389,7 +389,35 @@ export async function loadLatexProject(
   // style, and bib-style files it needs (e.g. a journal's jfm.cls). Those aren't
   // pipeline deps, and without them the in-browser compile dies with
   // "File `jfm.cls' not found".
-  await listDir(ownerName, projectName, dir, 0, paths, dir, kinds, ref)
+  // A document at the project's root, e.g., its README, would make that the
+  // whole repo, so there only the root's own files load, by starting the walk
+  // at its depth limit, plus the paths its text names
+  if (dir === "") {
+    const source = await fetchOne(
+      ownerName,
+      projectName,
+      texPath,
+      texPath,
+      kinds,
+      ref,
+    ).catch(() => null)
+    const named = new Set(source?.text?.match(/[\w.-]+(?:\/[\w.-]+)+/g))
+    for (const path of named) {
+      if (relevant(path, kinds) && !paths.has(path)) {
+        await expandDep(ownerName, projectName, path, paths, rules, kinds, ref)
+      }
+    }
+  }
+  await listDir(
+    ownerName,
+    projectName,
+    dir,
+    dir === "" ? MAX_DEPTH : 0,
+    paths,
+    dir,
+    kinds,
+    ref,
+  )
   const files = await Promise.all(
     [...paths].map(([path, readPath]) =>
       fetchOne(ownerName, projectName, path, readPath, kinds, ref).catch(

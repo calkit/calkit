@@ -104,6 +104,8 @@ export const documentsSearchSchema = z.object({
   view_open: z.boolean().optional(),
   // Cards, or a list beside the selected document
   layout: z.enum(["gallery", "list"]).optional(),
+  // Heading or outline section of the open document scrolled to
+  section: z.string().optional(),
 })
 
 type DocumentsSearch = z.infer<typeof documentsSearchSchema>
@@ -534,6 +536,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
         file: undefined,
         diff: undefined,
         at: undefined,
+        section: undefined,
       })
     } else {
       navigate({ layout: value })
@@ -568,6 +571,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
       file: undefined,
       diff: undefined,
       at: undefined,
+      section: undefined,
     })
   // Enter opens the highlighted card when nothing has focus
   useEffect(() => {
@@ -590,6 +594,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
       file: undefined,
       diff: undefined,
       at: undefined,
+      section: undefined,
       view_open: undefined,
       components_open: undefined,
       resolve_path: undefined,
@@ -630,9 +635,9 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
     search.editor_open && search.path
       ? getEditTarget(selected ?? { sourcePath: search.path })
       : null
-  // The list view shows the selected document's history under the list,
+  // The list view shows the selected document's contents under the list,
   // leaving the document the width
-  const [historyBox, setHistoryBox] = useState<HTMLDivElement | null>(null)
+  const [contentsBox, setContentsBox] = useState<HTMLDivElement | null>(null)
   const filterBg = useColorModeValue("gray.100", "gray.700")
   const activeBg = useColorModeValue("blackAlpha.100", "whiteAlpha.200")
   const heading =
@@ -851,13 +856,13 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
                 </Box>
               )
             })}
-            <Box ref={setHistoryBox} mt={2} />
+            <Box ref={setContentsBox} mt={2} />
           </PageMenu>
           {selected && !editTarget && (
             <DocumentViewer
               key={selected.path}
               inline
-              historyContainer={historyBox}
+              contentsContainer={contentsBox}
               doc={selected}
               ownerName={accountName}
               projectName={projectName}

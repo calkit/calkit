@@ -48,7 +48,7 @@ def _patches(repo: git.Repo, stored: dict[str, bytes]):
         patch(f"{mod}.record_project_update"),
         patch(
             f"{mod}._store",
-            side_effect=lambda project, md5, data: stored.__setitem__(
+            side_effect=lambda session, project, md5, data: stored.__setitem__(
                 md5, data
             ),
         ),

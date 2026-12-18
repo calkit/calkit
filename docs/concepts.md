@@ -4,9 +4,9 @@ Calkit treats a project as a collection of objects:
 
 - Figures
 - Tables
-- Values
+- Values (singular and collections)
 - Results (collections of values with keys naming them; an output)
-- Parameters (similar in shape as a result, but with values that are inputs)
+- Parameters (collections of values that are inputs)
 - Documents
   - Publications
   - Presentations
@@ -29,6 +29,8 @@ figures.
 They must be unique at the project level for each kind of object.
 For example, there can't be two figures named `voltage`,
 just like there can't be two files with the same path.
+Similarly, there can't be two values objects with the same name,
+or two singular values with the same name.
 
 The Calkit software serves as a way to understand and manage these objects.
 For example, if a figure is created by a pipeline stage and one of

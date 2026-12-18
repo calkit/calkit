@@ -12,9 +12,6 @@ import {
   Heading,
   Icon,
   IconButton,
-  Input,
-  InputGroup,
-  InputLeftElement,
   LinkBox,
   LinkOverlay,
   Menu,
@@ -41,11 +38,11 @@ import {
   FiGrid,
   FiList,
   FiMonitor,
-  FiSearch,
 } from "react-icons/fi"
 import { MdEdit } from "react-icons/md"
 import { SiOverleaf } from "react-icons/si"
 import { z } from "zod"
+import ClearableInput from "../Common/ClearableInput"
 import Tooltip from "../Common/Tooltip"
 
 import { ProjectsService } from "../../client"
@@ -515,13 +512,27 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
   // open it
   const [query, setQuery] = useState("")
   const [active, setActive] = useState(-1)
-  const searchRef = useRef<HTMLInputElement>(null)
   const layout: Layout =
     search.layout ??
     (localStorage.getItem(LAYOUT_STORAGE_KEY) === "list" ? "list" : "gallery")
   const setLayout = (value: Layout) => {
     localStorage.setItem(LAYOUT_STORAGE_KEY, value)
-    navigate({ layout: value })
+    if (value === "gallery" && search.path) {
+      // The gallery opens a selection over the page, so the list's becomes
+      // the highlighted card instead, which Enter opens
+      setActive(filtered.findIndex((d) => d.path === search.path))
+      ;(document.activeElement as HTMLElement | null)?.blur()
+      navigate({
+        layout: value,
+        path: undefined,
+        view: undefined,
+        file: undefined,
+        diff: undefined,
+        at: undefined,
+      })
+    } else {
+      navigate({ layout: value })
+    }
   }
   const filtered = docs.filter(
     (d) => (!category || d.category === category) && matchesQuery(d, query),
@@ -542,9 +553,6 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
     } else if (e.key === "Enter" && shown[Math.max(active, 0)]) {
       e.preventDefault()
       open(shown[Math.max(active, 0)])
-    } else if (e.key === "Escape") {
-      setQuery("")
-      searchRef.current?.blur()
     }
   }
   const open = (doc: ListedDoc) =>
@@ -556,6 +564,18 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
       diff: undefined,
       at: undefined,
     })
+  // Enter opens the highlighted card when nothing has focus
+  useEffect(() => {
+    const doc = shown[active]
+    if (layout !== "gallery" || search.path || !doc) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Enter" || e.target !== document.body) return
+      e.preventDefault()
+      open(doc)
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  })
   const edit = (doc: ListedDoc) =>
     navigate({ path: doc.path, editor_open: true })
   const closeViewer = () =>
@@ -605,6 +625,9 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
     search.editor_open && search.path
       ? getEditTarget(selected ?? { sourcePath: search.path })
       : null
+  // The list view shows the selected document's history under the list,
+  // leaving the document the width
+  const [historyBox, setHistoryBox] = useState<HTMLDivElement | null>(null)
   const filterBg = useColorModeValue("gray.100", "gray.700")
   const activeBg = useColorModeValue("blackAlpha.100", "whiteAlpha.200")
   const heading =
@@ -648,6 +671,15 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
             </Portal>
           </Menu>
         )}
+        <ClearableInput
+          placeholder={`Search ${heading.toLowerCase()}…`}
+          aria-label={`Search ${heading.toLowerCase()}`}
+          size="sm"
+          maxW="220px"
+          value={query}
+          onValueChange={setQuery}
+          onKeyDown={onSearchKeyDown}
+        />
         <ButtonGroup
           size="sm"
           isAttached
@@ -689,21 +721,6 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
             />
           </Tooltip>
         </ButtonGroup>
-        <InputGroup size="sm" maxW="320px">
-          <InputLeftElement pointerEvents="none">
-            <Icon as={FiSearch} color="gray.400" />
-          </InputLeftElement>
-          <Input
-            ref={searchRef}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={onSearchKeyDown}
-            placeholder={`Search ${heading.toLowerCase()}`}
-            aria-label={`Search ${heading.toLowerCase()}`}
-            borderRadius="md"
-            autoComplete="off"
-          />
-        </InputGroup>
       </Flex>
       {isPending ? (
         <LoadingSpinner height="300px" />
@@ -829,11 +846,13 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
                 </Box>
               )
             })}
+            <Box ref={setHistoryBox} mt={2} />
           </PageMenu>
           {selected && !editTarget && (
             <DocumentViewer
               key={selected.path}
               inline
+              historyContainer={historyBox}
               doc={selected}
               ownerName={accountName}
               projectName={projectName}

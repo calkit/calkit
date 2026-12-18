@@ -41,6 +41,7 @@ import {
 } from "@tanstack/react-router"
 import type { AxiosError } from "axios"
 import { Fragment, useEffect, useMemo, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import { FaCodeBranch, FaSync } from "react-icons/fa"
 import {
   FiChevronDown,
@@ -717,6 +718,9 @@ interface DocumentViewerProps {
   // In the page beside a list rather than over it, which then lists a
   // folder's files itself
   inline?: boolean
+  // Where to show the history instead of beside the document, e.g., under
+  // the page's list
+  historyContainer?: HTMLElement | null
 }
 
 export default function DocumentViewer({
@@ -731,6 +735,7 @@ export default function DocumentViewer({
   onLabel,
   isLabeling,
   inline = false,
+  historyContainer,
 }: DocumentViewerProps) {
   const search = useSearch({ strict: false }) as ViewerSearch
   const navigate = useNavigate()
@@ -1214,7 +1219,9 @@ export default function DocumentViewer({
   )
   const body = (
     <>
+      {historyContainer && createPortal(history, historyContainer)}
       <VStack
+        display={historyContainer ? "none" : undefined}
         w="220px"
         flexShrink={0}
         overflowY="auto"

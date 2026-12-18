@@ -14,6 +14,52 @@ so they can be referred to anywhere in the project by name rather than by
 where they're stored.
 Not user-facing.
 
+## Status
+
+<!-- TODO: needs human review -->
+
+Parked on 2026-12-18.
+Collaborative document editing ships with paths and keys,
+plus the result names Quarto and Markdown already read.
+Names wait for a user problem that needs them,
+and nothing built meanwhile may take away room for them.
+These are decided:
+
+- **One slot takes a name or a path,** called `source` in every format.
+  A name has no `/` or `.`,
+  and a name wins over a root-level path written without its extension,
+  as Quarto and Markdown already resolve them.
+- **Link kinds say what something is, not its role:**
+  `figure`, `table`, `value`, and `values`.
+  Whether a set of values is a result or parameters depends on where it
+  sits in the pipeline, which changes,
+  e.g., one stage's result is the next one's input,
+  and a link in an emailed file shouldn't go wrong when it does.
+  The hub and CLI show the role, worked out from the pipeline.
+  The released `results` section, questions' `result` evidence,
+  and `kind: result` on a stage output keep the word.
+- **A value is linked by its own name,
+  or by a set's name or path with a key,**
+  as documents write it, e.g., `\ckvalue{fit-results}{rmse}`.
+- **A value and a set of values can't share a name,**
+  since allowing it later breaks nothing, and forbidding it later would.
+- **Values Calkit stores itself,**
+  rather than files a stage writes,
+  get a path under `.calkit/`,
+  so every entry keeps the `path` older CLIs require,
+  and people refer to them by name.
+- **Tools write a link's full form,**
+  `calkit://<hub>/<owner>/<project>/...`,
+  whenever the project is on a hub,
+  and only read the short form, `calkit:<path>`, for links typed by hand,
+  since a short link copied into another project would point at that
+  project's files.
+  The host says which hub, not a fixed address,
+  so a self-hosted hub or a new domain still reads old files.
+- **A value's format stays in its link,**
+  as it's an argument in documents, since how a number reads belongs to
+  where it's shown.
+
 ## Why
 
 A pipeline is a program built from smaller programs.
@@ -194,8 +240,9 @@ so one parser reads every carrier:
 calkit://calkit.io/owner/project?kind=figure&name=fit
 calkit://calkit.io/owner/project?kind=value&name=fit-slope&format=.2f
 calkit://calkit.io/owner/project/results/fit.json?kind=value&key=r2
-calkit://calkit.io/owner/project?kind=result&name=fit-results
-calkit://calkit.io/owner/project/results/fit.json?kind=result&key=fit
+calkit://calkit.io/owner/project?kind=value&name=fit-results&key=rmse
+calkit://calkit.io/owner/project?kind=values&name=fit-results
+calkit://calkit.io/owner/project/results/fit.json?kind=values&key=fit
 calkit://calkit.io/owner/project/data/params.json?kind=values
 calkit:figures/fit.png?kind=figure
 ```
@@ -206,33 +253,24 @@ calkit:figures/fit.png?kind=figure
   A component with a name is linked by it.
 - **The kind is always given,**
   with the text commands' names, so a figure is a figure in every format.
-- **The kinds are `figure`, `table`, `value`, `values`, and `result`.**
+- **The kinds are `figure`, `table`, `value`, and `values`,**
   <!-- TODO: needs human review -->
+  by what something is, not its role, as decided above.
   Others wait until a format needs to treat one differently.
-- **A result is its own kind,**
+- **One value is `kind=value`,**
   <!-- TODO: needs human review -->
-  shown like a set of values but not a kind of `values`,
-  alongside `kind=value` rather than replacing it,
-  and inserting one inserts all its values.
-  Like every kind, it's linked by a name or a path,
-  and its key, if any, picks a result nested inside,
-  e.g., `.../results/fit.json?kind=result&key=fit`.
-  A result link whose key lands on a single value is refused.
-  One value is always `kind=value`,
-  by its own name with no key (`kind=value&name=x`)
-  or by its file's path with a key (`.../results/fit.json?kind=value&key=y`),
-  so a value in a named result with no name of its own is linked by path.
-  Documents can't make that split without breaking references written
-  before values had names,
-  so there a result's name with a key still reads as the value at that
-  key.
-- **Any other set of named values is `kind=values`,**
+  by its own name with no key (`kind=value&name=x`),
+  or by a set's name or path with a key
+  (`kind=value&name=fit-results&key=rmse`,
+  `.../results/fit.json?kind=value&key=y`).
+- **A set of values is `kind=values`,**
   <!-- TODO: needs human review -->
-  e.g., a JSON file a stage reads, linked by a name or a path,
-  with a key picking values nested inside, and shown as rows of keys and
-  values.
-  A name finds only an entity of the link's kind,
-  so `kind=values&name=wake` doesn't find a result named `wake`.
+  whether a stage writes it or reads it,
+  linked by a name or a path,
+  with a key picking a set nested inside,
+  and shown as rows of keys and values;
+  inserting one inserts all its values.
+  A `values` link whose key lands on a single value is refused.
 - **Parameters have no link kind yet.**
   <!-- TODO: needs human review -->
   Documents reach them with `ckparam`, giving the stage for one scoped to
@@ -312,20 +350,3 @@ reading those would go through the same pinned import.
   An import could bring an entity's name with it,
   or take a new one in the importing project.
 - **Migrating comments** from the hub's database into `.calkit/comments`.
-- **`result` or `results`.**
-  <!-- TODO: needs human review -->
-  A stage's JSON of outputs might be declared `kind: results`,
-  leaving `result` for one output value.
-  Renaming the link kind is a line in each parser.
-- **A value in a named result, linked by the result's name.**
-  <!-- TODO: needs human review -->
-  Text documents write `\ckvalue[.2f]{fit-results}{rmse}`,
-  but `kind=value&name=fit-results&key=rmse` is refused,
-  since a named value takes no key.
-  With names unique within a kind, a link would have to say which kind
-  the name is, e.g., `kind=value&result=fit-results&key=rmse`.
-- **A value and a result with one name.**
-  <!-- TODO: needs human review -->
-  Names are meant to be unique within a kind,
-  but compiling still refuses a value and a result sharing one,
-  since a document's `ckvalue` with a key could mean either.

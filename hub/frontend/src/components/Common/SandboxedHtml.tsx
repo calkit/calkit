@@ -5,12 +5,18 @@ import { useRouter } from "@tanstack/react-router"
 import { useRef } from "react"
 
 import { ProjectsService } from "../../client"
+import { drawDiagrams } from "../../lib/diagrams"
 import { hasRelativeAssets, inlineRelativeAssets } from "../../lib/htmlAssets"
 import { decodeBase64Utf8 } from "../../lib/strings"
 import HeadingContents, {
   HEADINGS_SCRIPT,
   type SectionProps,
 } from "./HeadingContents"
+
+// Sends up how far through the page it's scrolled, and scrolls to a
+// fraction it's sent, without echoing that back
+const SCROLL_SCRIPT =
+  "let ckSyncing=0;const ckRange=()=>Math.max(1,document.documentElement.scrollHeight-innerHeight);addEventListener('scroll',()=>{if(Date.now()>ckSyncing)parent.postMessage({ckScroll:scrollY/ckRange()},'*')},{passive:true});addEventListener('message',e=>{if(typeof e.data?.ckScrollTo==='number'){ckSyncing=Date.now()+150;scrollTo(0,e.data.ckScrollTo*ckRange())}})"
 
 interface SandboxedHtmlProps {
   title: string
@@ -24,6 +30,9 @@ interface SandboxedHtmlProps {
   /** Where the page is in the project, so what it loads by relative path,
    * e.g., a Quarto page's styles and figures, can be embedded in it. */
   path?: string
+  /** Whether the page reports how far it's scrolled and scrolls when
+   * asked, e.g., to keep two versions side by side in step. */
+  scrollSync?: boolean
   /** Where to show the page's headings as a table of contents. */
   contentsContainer?: HTMLElement | null
   section?: SectionProps["section"]
@@ -84,6 +93,7 @@ function SandboxedHtml({
   contentsContainer,
   section,
   onSectionChange,
+  scrollSync,
 }: SandboxedHtmlProps) {
   const frameRef = useRef<HTMLIFrameElement>(null)
   // The project page it's on, if any: it's also shown outside a router
@@ -130,9 +140,23 @@ function SandboxedHtml({
     retry: false,
     staleTime: Number.POSITIVE_INFINITY,
   })
-  const doc = needsAssets
+  const assembled = needsAssets
     ? withAssets.data ?? (withAssets.isError ? raw : undefined)
     : raw
+  // Mermaid diagrams, e.g., Calkit's provenance, which the page's own
+  // loader can't reach from a frame
+  const hasDiagrams =
+    assembled != null && /<pre class="(?:ck-)?mermaid">/.test(assembled)
+  const drawn = useQuery({
+    queryKey: ["sandboxed-html-diagrams", assembled],
+    queryFn: () => drawDiagrams(assembled!),
+    enabled: hasDiagrams,
+    retry: false,
+    staleTime: Number.POSITIVE_INFINITY,
+  })
+  const doc = hasDiagrams
+    ? drawn.data ?? (drawn.isError ? assembled : undefined)
+    : assembled
   if (doc == null) {
     return (
       <Flex height={height} align="center" justify="center" color="gray.500">
@@ -147,8 +171,14 @@ function SandboxedHtml({
   // With somewhere to show them, the page sends up its headings, from the
   // end of its body, the last one, since an inlined script can hold the text
   const end = doc.lastIndexOf("</body>")
-  const script = `<script>${HEADINGS_SCRIPT}</script>`
-  const shown = !contentsContainer
+  const scripts = [
+    contentsContainer && HEADINGS_SCRIPT,
+    scrollSync && SCROLL_SCRIPT,
+  ]
+    .filter(Boolean)
+    .join(";")
+  const script = `<script>${scripts}</script>`
+  const shown = !scripts
     ? doc
     : end < 0
       ? doc + script

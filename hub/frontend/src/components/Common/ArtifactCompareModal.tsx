@@ -187,6 +187,7 @@ function ArtifactContent({
             content={item.content}
             url={item.url}
             path={path}
+            scrollSync
           />
         </Box>
       )
@@ -222,6 +223,7 @@ function ArtifactContent({
             content={pub.content}
             url={pub.url}
             path={path}
+            scrollSync
           />
         </Box>
       )
@@ -1534,6 +1536,24 @@ export function ArtifactCompareModal({
         syncingRef.current = false
       })
     }
+  // A page in a frame scrolls inside it, so it says how far, and the other
+  // side's is sent there
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (!syncScroll || typeof event.data?.ckScroll !== "number") return
+      const frames = [side1Ref, side2Ref].map((r) =>
+        r.current?.querySelector("iframe"),
+      )
+      const i = frames.findIndex((f) => f?.contentWindow === event.source)
+      if (i < 0) return
+      frames[1 - i]?.contentWindow?.postMessage(
+        { ckScrollTo: event.data.ckScroll },
+        "*",
+      )
+    }
+    window.addEventListener("message", onMessage)
+    return () => window.removeEventListener("message", onMessage)
+  }, [syncScroll])
   const hasLatexDiffs =
     kind === "publication" &&
     isComparing &&

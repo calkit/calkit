@@ -40,6 +40,7 @@ import {
   useSearch,
 } from "@tanstack/react-router"
 import type { AxiosError } from "axios"
+import mixpanel from "mixpanel-browser"
 import { Fragment, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { FaCodeBranch, FaSync } from "react-icons/fa"
@@ -170,6 +171,13 @@ function useHubComments(
     enabled,
   })
   const onSuccess = () => queryClient.invalidateQueries({ queryKey })
+  const track = (action: string) =>
+    mixpanel.track("Commented on document", {
+      project: `${ownerName}/${projectName}`,
+      doc_path: path,
+      action,
+      kept_in: "hub",
+    })
   const post = useMutation({
     mutationFn: (vars: { body: string; createIssue: boolean }) =>
       ProjectsService.postProjectComment({
@@ -182,7 +190,10 @@ function useHubComments(
           git_ref: gitRef ?? null,
         },
       }).then((response) => response.data),
-    onSuccess,
+    onSuccess: () => {
+      onSuccess()
+      track("add")
+    },
   })
   const reply = useMutation({
     mutationFn: (vars: { commentId: string; body: string }) =>
@@ -191,7 +202,10 @@ function useHubComments(
         comment_id: vars.commentId,
         commentReply: { body: vars.body },
       }).then((response) => response.data),
-    onSuccess,
+    onSuccess: () => {
+      onSuccess()
+      track("reply")
+    },
   })
   const resolve = useMutation({
     mutationFn: (vars: { commentId: string; resolved: boolean }) =>
@@ -200,7 +214,10 @@ function useHubComments(
         comment_id: vars.commentId,
         projectCommentPatch: { resolved: vars.resolved },
       }).then((response) => response.data),
-    onSuccess,
+    onSuccess: (_data, vars) => {
+      onSuccess()
+      track(vars.resolved ? "resolve" : "reopen")
+    },
   })
   return { query, post, reply, resolve }
 }
@@ -261,7 +278,7 @@ function useSourceComments(
     text,
   })
   // Throws, keeping the draft, when it can't be saved
-  const commit = async (change: (text: string) => string) => {
+  const commit = async (action: string, change: (text: string) => string) => {
     try {
       const text = await readSource()
       const next = change(text)
@@ -281,6 +298,12 @@ function useSourceComments(
       })
       setSource(next)
       setReloadKey((k) => k + 1)
+      mixpanel.track("Commented on document", {
+        project: `${ownerName}/${projectName}`,
+        doc_path: path,
+        action,
+        kept_in: "source",
+      })
     } catch (e) {
       showToast(
         "Comment not saved",
@@ -295,17 +318,23 @@ function useSourceComments(
     isLoading: enabled && source === null,
     reloadKey,
     post: (selected: string, n: number, body: string) =>
-      commit((text) => {
+      commit("add", (text) => {
         const range = findSelection(text, selected, n)
         if (!range) throw new Error("Selected text not found in source")
         return engine!.comments.add(text, range[0], range[1], newEntry(body))
       }),
     postOnDocument: (body: string) =>
-      commit((text) => engine!.comments.addToDocument(text, newEntry(body))),
+      commit("add_on_document", (text) =>
+        engine!.comments.addToDocument(text, newEntry(body)),
+      ),
     reply: (parentId: string, body: string) =>
-      commit((text) => engine!.comments.reply(text, parentId, newEntry(body))),
+      commit("reply", (text) =>
+        engine!.comments.reply(text, parentId, newEntry(body)),
+      ),
     resolve: (id: string, resolved: boolean) =>
-      commit((text) => engine!.comments.resolve(text, id, resolved)),
+      commit(resolved ? "resolve" : "reopen", (text) =>
+        engine!.comments.resolve(text, id, resolved),
+      ),
   }
 }
 
@@ -470,6 +499,10 @@ function DocInfo({
       })
     },
     onSuccess: () => {
+      mixpanel.track("Added PDF export", {
+        project: `${ownerName}/${projectName}`,
+        doc_path: doc.path,
+      })
       showToast("Success!", "PDF export added to pipeline.", "success")
       queryClient.invalidateQueries({
         queryKey: ["projects", ownerName, projectName],
@@ -745,6 +778,20 @@ export default function DocumentViewer({
       search: (prev: any) => ({ ...prev, ...change }),
     } as any)
   const { user } = useAuth()
+  const track = (event: string, props: Record<string, unknown> = {}) =>
+    mixpanel.track(event, {
+      project: `${ownerName}/${projectName}`,
+      doc_path: latestDoc.path,
+      ...props,
+    })
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each document opened
+  useEffect(() => {
+    track("Opened document", {
+      format: getFormatName(latestDoc.sourcePath ?? latestDoc.path),
+      category: latestDoc.category ?? null,
+      layout: inline ? "list" : "modal",
+    })
+  }, [latestDoc.path])
   const panelBg = useColorModeValue("white", "gray.800")
   const selectedBg = useColorModeValue("blue.50", "whiteAlpha.200")
   const hoverBg = useColorModeValue("gray.100", "whiteAlpha.100")
@@ -1106,13 +1153,19 @@ export default function DocumentViewer({
           <ButtonGroup size="sm" isAttached variant="outline">
             <Button
               isActive={mode === "built"}
-              onClick={() => setSearch({ view: undefined })}
+              onClick={() => {
+                track("Switched document view", { view: "built" })
+                setSearch({ view: undefined })
+              }}
             >
               Built
             </Button>
             <Button
               isActive={mode === "source"}
-              onClick={() => setSearch({ view: "source" })}
+              onClick={() => {
+                track("Switched document view", { view: "source" })
+                setSearch({ view: "source" })
+              }}
             >
               Source
             </Button>
@@ -1174,13 +1227,14 @@ export default function DocumentViewer({
               variant="ghost"
               aria-label="Compare versions"
               icon={<FaCodeBranch />}
-              onClick={() =>
+              onClick={() => {
+                track("Opened document compare")
                 setSearch({
                   compare_open: true,
                   base_ref: historyQuery.data?.find((c) => c.hash === at)
                     ?.short_hash,
                 })
-              }
+              }}
             />
           </Tooltip>
         }
@@ -1199,7 +1253,10 @@ export default function DocumentViewer({
             historyItem(
               c.hash,
               c.hash === at,
-              () => setSearch({ at: c.hash }),
+              () => {
+                track("Viewed document version")
+                setSearch({ at: c.hash })
+              },
               <>
                 <Text fontSize="xs" noOfLines={2} title={c.summary}>
                   {c.summary}
@@ -1363,7 +1420,10 @@ export default function DocumentViewer({
       initialRef2={search.compare_ref}
       initialArtifact={doc.publication ?? undefined}
       compareView={search.compare_view}
-      onCompareViewChange={(view) => setSearch({ compare_view: view })}
+      onCompareViewChange={(view) => {
+        track("Changed document compare view", { view })
+        setSearch({ compare_view: view })
+      }}
       onRefsChange={(r1, r2) => setSearch({ base_ref: r1, compare_ref: r2 })}
     />
   )

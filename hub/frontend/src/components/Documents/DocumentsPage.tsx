@@ -28,6 +28,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router"
 import type { AxiosError } from "axios"
+import mixpanel from "mixpanel-browser"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { FaPlus } from "react-icons/fa"
 import {
@@ -516,6 +517,10 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
     search.layout ??
     (localStorage.getItem(LAYOUT_STORAGE_KEY) === "list" ? "list" : "gallery")
   const setLayout = (value: Layout) => {
+    mixpanel.track("Switched documents layout", {
+      project: `${accountName}/${projectName}`,
+      layout: value,
+    })
     localStorage.setItem(LAYOUT_STORAGE_KEY, value)
     if (value === "gallery" && search.path) {
       // The gallery opens a selection over the page, so the list's becomes

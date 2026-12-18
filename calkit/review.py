@@ -1,0 +1,840 @@
+"""Merging a reviewed Word document back into its LaTeX source.
+
+Two steps, so the decisions can be made anywhere: ``plan`` reads the
+document and works out, per changed paragraph, piece of math, and comment
+thread, what merging would do to the source; ``apply`` does it for the
+items the caller accepted. The CLI accepts everything Word already
+settled; the hub shows the plan and lets the lead decide item by item.
+Both write the same merge record, and a decision to reject is remembered
+there so the next run doesn't offer it again.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import datetime
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+import calkit
+import calkit.docx
+import calkit.latex
+from calkit.models.docx import (
+    LatexDocxComment,
+    LatexDocxCommentEntry,
+    LatexDocxEdit,
+    LatexDocxMerge,
+    LatexDocxMergeChange,
+    LatexDocxMergeComment,
+)
+
+# Redoes an edit on its block as it reads so far: the block's new lines,
+# the same lines if the edit is already there, or None if it doesn't fit
+Redo = Callable[[calkit.latex.Block], "list[str] | None"]
+
+
+class NotAnExportError(ValueError):
+    """The document wasn't exported by Calkit, or lost its metadata."""
+
+
+@dataclass
+class MergePlan:
+    export_id: str
+    source: str
+    rev: str | None
+    docx: str
+    wdir: str
+    edits: list[LatexDocxEdit]
+    comments: list[LatexDocxComment]
+    media_changed: list[str]
+    authors: list[str]
+    last_modified_by: str | None
+    warnings: list[str] = field(default_factory=list)
+    files: dict[str, list[str]] = field(default_factory=dict, repr=False)
+    _blocks: dict[str, calkit.latex.Block] = field(
+        default_factory=dict, repr=False
+    )
+    _redo: dict[str, Redo] = field(default_factory=dict, repr=False)
+    _threads: dict[str, calkit.latex.TexComment] = field(
+        default_factory=dict, repr=False
+    )
+
+    @property
+    def paths(self) -> list[str]:
+        return sorted(self.files)
+
+
+def _block_lines(blk: calkit.latex.Block) -> list[str]:
+    return [ln.text for ln in blk.lines]
+
+
+def _same(a: list[str], b: list[str]) -> bool:
+    return [x.rstrip() for x in a if x.strip()] == [
+        x.rstrip() for x in b if x.strip()
+    ]
+
+
+def _with_lines(
+    blk: calkit.latex.Block, new_lines: list[str]
+) -> calkit.latex.Block:
+    return dataclasses.replace(
+        blk,
+        lines=[
+            calkit.latex.SourceLine(blk.path, blk.lineno + i, text)
+            for i, text in enumerate(new_lines)
+        ],
+    )
+
+
+def _record_paths(export_id: str, wdir: str | None = None) -> list[str]:
+    """Merge records of an export, oldest first, from this machine and
+    the project."""
+    found = []
+    for folder in (
+        calkit.latex.LOCAL_DOCX_MERGES_DIR,
+        calkit.latex.DOCX_MERGES_DIR,
+    ):
+        d = os.path.join(wdir or ".", folder)
+        if os.path.isdir(d):
+            found += [
+                (name, os.path.join(d, name))
+                for name in os.listdir(d)
+                if name.endswith(f"-{export_id}.json")
+            ]
+    return [p for _, p in sorted(found)]
+
+
+def previous_decisions(
+    export_id: str, wdir: str | None = None
+) -> tuple[set[str], set[str]]:
+    """Edits rejected and comments dismissed in earlier merges of an
+    export, by key."""
+    rejected: set[str] = set()
+    dismissed: set[str] = set()
+    for path in _record_paths(export_id, wdir):
+        try:
+            record = LatexDocxMerge.model_validate_json(
+                Path(path).read_text(encoding="utf-8")
+            )
+        except Exception:
+            continue
+        rejected |= {
+            c.key for c in record.changes if c.status == "rejected" and c.key
+        }
+        dismissed |= {
+            c.key for c in record.comments if c.status == "dismissed"
+        }
+    return rejected, dismissed
+
+
+def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
+    """What merging ``docx_path`` would do to the source as it is now.
+
+    Paths are relative to ``wdir``, the project root, which defaults to
+    the current directory.
+    """
+    import difflib
+    import glob
+    import json
+    import re
+    from typing import Any, Iterator
+
+    def locate(bookmark: str) -> tuple[str, int]:
+        parts = bookmark.split("_")
+        return path_for_hash.get(parts[1], ""), int(parts[2])
+
+    def place(
+        item: LatexDocxEdit, blk: calkit.latex.Block, redo: Redo | None
+    ) -> None:
+        """Work out an edit to ``blk`` on top of the placeable edits to it
+        before, so edits to its pieces, e.g., a table's cells, or its text
+        and its math, all apply."""
+        current = working.get(id(blk), blk)
+        item.path, item.lineno = blk.path, blk.lineno
+        item.source = _block_lines(current)
+        plan._blocks[item.key] = blk
+        if item.key in rejected:
+            item.status = "rejected"
+            return
+        if redo is None:
+            return
+        plan._redo[item.key] = redo
+        result = redo(current)
+        if result is None:
+            plan._redo.pop(item.key)
+            item.status = "unplaced"
+            return
+        if _same(result, item.source):
+            item.status = "already-applied"
+            return
+        item.result = result
+        working[id(blk)] = _with_lines(blk, result)
+
+    root = wdir or "."
+    doc = calkit.docx.Document(os.path.join(root, docx_path))
+    original = doc.read_original()
+    if original is None:
+        raise NotAnExportError(
+            f"{docx_path} was not exported by Calkit, or its metadata was "
+            "stripped by another application"
+        )
+    if not os.path.isfile(os.path.join(root, original.source)):
+        raise FileNotFoundError(f"Source {original.source} does not exist")
+    rejected, dismissed = previous_decisions(original.id, wdir)
+    # Figures come from the pipeline, so a picture swapped or edited in
+    # Word can't be merged; compared by content, since Word renumbers
+    # images when it saves
+    media = doc.media_hashes
+    media_changed = sorted(
+        {n for n, h in media.items() if h not in original.media.values()}
+        | {n for n, h in original.media.items() if h not in media.values()}
+    )
+    lines = calkit.latex.flatten(
+        original.source,
+        read=lambda p: calkit.latex.read_file(os.path.join(root, p)),
+    )
+    blks = calkit.latex.blocks(lines)
+    path_for_hash = {
+        calkit.latex.make_bookmark_name(p, 0).split("_")[1]: p
+        for p in {ln.path for ln in lines}
+    }
+    plan = MergePlan(
+        export_id=original.id,
+        source=original.source,
+        rev=original.rev,
+        docx=Path(docx_path).as_posix(),
+        wdir=root,
+        edits=[],
+        comments=[],
+        media_changed=media_changed,
+        authors=[],
+        last_modified_by=doc.last_modified_by,
+        files={
+            p: Path(root, p).read_text(encoding="utf-8").split("\n")
+            for p in {ln.path for ln in lines}
+        },
+    )
+    # Each block as it reads with the placeable edits to it so far
+    working: dict[int, calkit.latex.Block] = {}
+    paragraphs = doc.paragraphs
+    for para in paragraphs:
+        if para.bookmark is None or para.bookmark not in original.paragraphs:
+            continue
+        sent = original.paragraphs[para.bookmark]
+        if para.text == sent:
+            continue
+        path, lineno = locate(para.bookmark)
+        item = LatexDocxEdit(
+            key=para.bookmark,
+            path=path,
+            lineno=lineno,
+            status="pending" if para.pending else "applicable",
+            sent=sent,
+            proposed=para.text,
+            authors=list(para.authors),
+        )
+        plan.edits.append(item)
+        blk = calkit.latex.find_block(
+            blks, path, lineno, sent
+        ) or calkit.latex.find_block(blks, path, lineno, para.text)
+        if blk is None:
+            item.status = "unplaced"
+            item.reason = "The paragraph can't be found in the source"
+            continue
+        sent_tex = calkit.latex.from_word_text(sent)
+        new_tex = calkit.latex.from_word_text(para.text)
+
+        def redo_text(
+            cur: calkit.latex.Block, old: str = sent_tex, new: str = new_tex
+        ) -> list[str] | None:
+            if calkit.latex.already_applied(cur, old, new):
+                return _block_lines(cur)
+            return calkit.latex.apply_edit(cur, old, new)
+
+        place(item, blk, redo_text)
+        if item.status == "unplaced":
+            item.reason = (
+                "The edit touches markup the reviewer couldn't see; apply "
+                "it by hand"
+            )
+    # Inline math edited in Word goes back through the LaTeX the converter
+    # reads it as, to the same piece of the paragraph's math in the source.
+    # An export from before that was kept has each lined up with the
+    # source's math by order instead.
+    m_omath = calkit.docx._tag(calkit.docx.M, "oMath")
+    # Lined up by order only for Word's import, which converts the math as
+    # this does, going by the export's record on this machine
+    older_word_export = False
+    if not original.kept_inline:
+        for folder in (
+            calkit.latex.LOCAL_DOCX_EXPORTS_DIR,
+            calkit.latex.DOCX_EXPORTS_DIR,
+        ):
+            for record_path in glob.glob(
+                os.path.join(root, folder, f"*-{original.id}.json")
+            ):
+                try:
+                    with open(record_path, encoding="utf-8") as f:
+                        exported = json.load(f)
+                except (OSError, ValueError):
+                    continue
+                older_word_export |= exported.get("engine") == "word"
+    with_math: list[
+        tuple[calkit.docx.Paragraph, list[tuple[int, str]] | None, list[Any]]
+    ] = [
+        (
+            para,
+            original.inline.get(para.bookmark or ""),
+            [c for c in para.element if c.tag == m_omath],
+        )
+        for para in paragraphs
+        if para.element is not None
+        and (
+            para.bookmark in original.inline
+            or (older_word_export and para.bookmark in original.paragraphs)
+        )
+    ]
+    with_math = [w for w in with_math if w[2]]
+    all_math = [m for *_, math_els in with_math for m in math_els]
+    if all_math and calkit.docx.find_pandoc() is None:
+        plan.warnings.append(
+            "Pandoc isn't installed, so edits to inline math aren't "
+            "merged; run 'calkit install pandoc'"
+        )
+        with_math = []
+    converted_source: dict[int, list[str | None]] = {}
+    preamble = "\n".join(
+        ln.text
+        for ln in lines
+        if re.match(
+            r"\s*\\(newcommand|renewcommand|providecommand|"
+            r"DeclareMathOperator|def)\b",
+            ln.text,
+        )
+    )
+    math_back: Iterator[str | None] = iter(
+        calkit.docx.omml_to_latex(all_math) if with_math else []
+    )
+    for para, sent_maths, math_els in with_math:
+        math_now = [next(math_back) for _ in math_els]
+        assert para.bookmark is not None
+        path, lineno = locate(para.bookmark)
+        sent = original.paragraphs.get(para.bookmark, "")
+        blk = calkit.latex.find_block(
+            blks, path, lineno, sent
+        ) or calkit.latex.find_block(blks, path, lineno, para.text)
+        if sent_maths is None:
+            if blk is None or blk.display:
+                continue
+            # The source's math as the converter reads it back, as the
+            # export would have kept it
+            if id(blk) not in converted_source:
+                texs = [t for _, t, _ in blk.inline_math]
+                converted_source[id(blk)] = (
+                    calkit.docx.omml_to_latex(
+                        [
+                            m
+                            for m in calkit.docx.latex_to_omml(
+                                [f"${t}$" for t in texs], preamble
+                            )
+                            if m is not None
+                        ]
+                    )
+                    if texs
+                    else []
+                )
+            source_back = converted_source[id(blk)]
+            matcher = difflib.SequenceMatcher(
+                a=[
+                    tuple(calkit.latex.math_tokens(t)) if t else None
+                    for t in source_back
+                ],
+                b=[
+                    tuple(calkit.latex.math_tokens(t)) if t else None
+                    for t in math_now
+                ],
+                autojunk=False,
+            )
+            lined_up: dict[int, int] = {}
+            for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+                if tag == "equal" or (tag == "replace" and i2 - i1 == j2 - j1):
+                    lined_up.update(zip(range(j1, j2), range(i1, i2)))
+            keep = [j for j in range(len(math_now)) if j in lined_up]
+            sent_maths = [
+                (lined_up[j], source_back[lined_up[j]] or "") for j in keep
+            ]
+            math_now = [math_now[j] for j in keep]
+            math_els = [math_els[j] for j in keep]
+        edited_maths = [
+            (k, sent_m, edited_m)
+            for (k, sent_m), edited_m in zip(sent_maths, math_now)
+            if edited_m is None
+            or calkit.latex.math_tokens(edited_m)
+            != calkit.latex.math_tokens(sent_m)
+        ]
+        if not edited_maths and len(math_els) == len(sent_maths):
+            continue
+        tracked = any(
+            e.tag
+            in (
+                calkit.docx._tag(calkit.docx.W, "ins"),
+                calkit.docx._tag(calkit.docx.W, "del"),
+            )
+            for m in math_els
+            for e in m.iter()
+        )
+        if blk is None or len(math_els) != len(sent_maths):
+            edited_maths = [(0, "", None)]
+        for k, sent_m, edited_m in edited_maths:
+            item = LatexDocxEdit(
+                key=f"math:{para.bookmark}:{k}",
+                kind="math",
+                path=path,
+                lineno=lineno,
+                status="pending" if tracked else "applicable",
+                sent=sent_m,
+                proposed=edited_m or "",
+                authors=list(para.authors),
+            )
+            plan.edits.append(item)
+            if blk is None or len(math_els) != len(sent_maths):
+                item.status = "unplaced"
+                item.reason = (
+                    "Inline math was added or removed; apply it by hand"
+                )
+                break
+            if edited_m is None:
+                item.status = "unplaced"
+                item.reason = "The edited math can't be read back as LaTeX"
+                continue
+            edited_tex: str = edited_m
+
+            def redo_math(
+                cur: calkit.latex.Block,
+                k: int = k,
+                old: str = sent_m,
+                new: str = edited_tex,
+            ) -> list[str] | None:
+                src = "\n".join(ln.text for ln in cur.lines)
+                # The source's inline math in order, not counting any in
+                # comments
+                spans = [
+                    m.span(1) if m.group(1) is not None else m.span(2)
+                    for m in calkit.latex._INLINE_MATH_RE.finditer(src)
+                    if not re.search(
+                        r"(?<!\\)%",
+                        src[src.rfind("\n", 0, m.start()) + 1 : m.start()],
+                    )
+                ]
+                if k >= len(spans):
+                    return None
+                start, end = spans[k]
+                piece = calkit.latex.Block(
+                    [
+                        calkit.latex.SourceLine(
+                            cur.path, cur.lineno, src[start:end]
+                        )
+                    ]
+                )
+                if calkit.latex.math_similarity(
+                    piece, new
+                ) > calkit.latex.math_similarity(piece, old):
+                    return _block_lines(cur)
+                edited = calkit.latex.apply_math_edit(piece, old, new)
+                if edited is None:
+                    return None
+                return (src[:start] + "\n".join(edited) + src[end:]).split(
+                    "\n"
+                )
+
+            # Word's tracked changes inside math can't be read back
+            # reliably, so those wait until they're settled in Word
+            place(item, blk, None if tracked else redo_math)
+            if item.status == "unplaced":
+                item.reason = (
+                    "The math edit doesn't fit the source; apply it by hand"
+                )
+            elif tracked:
+                item.reason = (
+                    "Accept or reject the tracked change in Word and merge "
+                    "again"
+                )
+    # Equations edited in Word go back through the LaTeX the converter
+    # reads them as, applied to the source's own spelling; one that can't
+    # be placed that way goes in as a comment on the equation
+    found = doc.equations(list(original.equations))
+    if found and calkit.docx.find_pandoc() is None:
+        plan.warnings.append(
+            "Pandoc isn't installed, so edits to equations aren't merged; "
+            "run 'calkit install pandoc'"
+        )
+        found = {}
+    present = [m for m, _ in found.values() if m is not None]
+    eqs = iter(calkit.docx.omml_to_latex(present) if present else [])
+    now = {
+        n: (next(eqs) if m is not None else None, authors)
+        for n, (m, authors) in found.items()
+    }
+    for name, (eq_tex, pending) in now.items():
+        sent_eq = original.equations[name]
+        if eq_tex is not None and calkit.latex.math_tokens(
+            eq_tex
+        ) == calkit.latex.math_tokens(sent_eq):
+            continue
+        path, lineno = locate(name)
+        item = LatexDocxEdit(
+            key=f"eq:{name}",
+            kind="equation",
+            path=path,
+            lineno=lineno,
+            status="pending" if pending is not None else "applicable",
+            sent=sent_eq,
+            proposed=eq_tex or "",
+            authors=list(pending or []),
+        )
+        plan.edits.append(item)
+        blk = calkit.latex.find_display(blks, path, lineno, sent_eq)
+        if blk is None:
+            item.status = "unplaced"
+            item.reason = "The equation can't be found in the source"
+            continue
+        if pending is None and eq_tex is None:
+            item.status = "unplaced"
+            item.reason = "The equation was removed in Word"
+            place(item, blk, None)
+            continue
+
+        def redo_eq(
+            cur: calkit.latex.Block,
+            old: str = sent_eq,
+            new: str = eq_tex or "",
+        ) -> list[str] | None:
+            # Rows of one display are edited in turn on the same lines
+            if calkit.latex.math_similarity(
+                cur, new
+            ) > calkit.latex.math_similarity(cur, old):
+                return _block_lines(cur)
+            return calkit.latex.apply_math_edit(cur, old, new)
+
+        place(item, blk, None if pending is not None else redo_eq)
+        if pending is not None and item.status != "rejected":
+            item.reason = (
+                "Accept or reject the tracked change in Word and merge again"
+            )
+        if item.status != "unplaced":
+            continue
+        item.reason = (
+            "The equation edit doesn't fit the source, so it goes in "
+            "as a comment"
+        )
+        assert eq_tex is not None
+        tc = calkit.latex.TexComment(
+            [
+                calkit.latex.Entry(
+                    doc.last_modified_by or "Word",
+                    "Edited this equation to read: "
+                    + " ".join(eq_tex.split()),
+                )
+            ]
+        )
+        plan.comments.append(
+            _comment_item(plan, f"eqc:{name}", blk, tc, dismissed)
+        )
+    # Threads keyed by root, anchored through the root's bookmark
+    comments = doc.comments
+    by_id = {c.para_id: c for c in comments}
+    for root_c in comments:
+        if root_c.parent_id:
+            continue
+        thread = [root_c] + [
+            c
+            for c in comments
+            if c.parent_id and by_id.get(c.parent_id) is root_c
+        ]
+        tc = calkit.latex.TexComment(
+            [
+                calkit.latex.Entry(
+                    c.author, c.text, date=calkit.latex.word_date(c.date)
+                )
+                for c in thread
+            ],
+            highlight=root_c.highlight,
+            highlight_occ=root_c.highlight_occ,
+            resolved=root_c.done,
+        )
+        blk = None
+        path, lineno = "", 0
+        if root_c.bookmark is not None:
+            path, lineno = locate(root_c.bookmark)
+            blk = calkit.latex.find_block(
+                blks,
+                path,
+                lineno,
+                original.paragraphs.get(root_c.bookmark, ""),
+            )
+        c_item = _comment_item(plan, root_c.para_id, blk, tc, dismissed)
+        if blk is None:
+            c_item.path, c_item.lineno = path, lineno
+        plan.comments.append(c_item)
+    seen = {a for p in paragraphs for a in p.authors}
+    seen |= {c.author for c in comments}
+    plan.authors = sorted(seen)
+    return plan
+
+
+def _comment_item(
+    plan: MergePlan,
+    key: str,
+    blk: calkit.latex.Block | None,
+    tc: calkit.latex.TexComment,
+    dismissed: set[str],
+) -> LatexDocxComment:
+    """A thread to place above ``blk``, and whether the source has it."""
+    item = LatexDocxComment(
+        key=key,
+        path="",
+        lineno=0,
+        status="unplaced",
+        entries=[
+            LatexDocxCommentEntry(author=e.author, text=e.text, date=e.date)
+            for e in tc.entries
+        ],
+        highlight=tc.highlight,
+        resolved=tc.resolved,
+    )
+    if blk is None:
+        return item
+    item.path, item.lineno = blk.path, blk.lineno
+    item.source = _block_lines(blk)
+    plan._blocks[key] = blk
+    plan._threads[key] = tc
+    if key in dismissed:
+        item.status = "dismissed"
+        return item
+    existing = _existing_thread(plan.files[blk.path], tc)
+    if existing is None:
+        item.status = "new"
+    elif (
+        existing.messages() == tc.messages()
+        and existing.resolved == tc.resolved
+    ):
+        item.status = "unchanged"
+    else:
+        item.status = "updated"
+    return item
+
+
+def _existing_thread(
+    content: list[str], tc: calkit.latex.TexComment
+) -> calkit.latex.TexComment | None:
+    return next(
+        (
+            e
+            for e in calkit.latex.parse_comments(content)
+            if e.author == tc.author and e.text == tc.text
+        ),
+        None,
+    )
+
+
+def apply(
+    plan: MergePlan,
+    accept: set[str] | None = None,
+    reject: set[str] | None = None,
+    dismiss: set[str] | None = None,
+    write_comments: bool = True,
+) -> LatexDocxMerge:
+    """Write the accepted edits and the comments to the source.
+
+    With ``accept`` unset, every ``applicable`` edit is written and
+    ``pending`` ones are left alone, which is the CLI's reading of a
+    document the lead already went through in Word. Given explicitly, it
+    names the edits to write, pending or not, and ``reject`` those to
+    decline for good. ``dismiss`` names comment threads to keep out of
+    the source. Everything else is left for another run.
+    """
+    import calkit.git
+
+    reject = reject or set()
+    dismiss = dismiss or set()
+    # Accepted edits are redone in order on each block as it reads so far,
+    # so several to one block all land
+    working: dict[int, tuple[calkit.latex.Block, calkit.latex.Block]] = {}
+    changes: list[LatexDocxMergeChange] = []
+    for item in plan.edits:
+        change = LatexDocxMergeChange(
+            key=item.key,
+            path=item.path,
+            lineno=item.lineno,
+            status=item.status,
+            author=", ".join(item.authors) or None,
+        )
+        changes.append(change)
+        if item.key in reject and item.status != "rejected":
+            change.status = "rejected"
+            continue
+        redo = plan._redo.get(item.key)
+        if (
+            redo is None
+            or item.status not in ("applicable", "pending")
+            or not (
+                item.key in accept
+                if accept is not None
+                else item.status == "applicable"
+            )
+        ):
+            continue
+        blk = plan._blocks[item.key]
+        current = working.get(id(blk), (blk, blk))[1]
+        new_lines = redo(current)
+        if new_lines is None:
+            change.status = "unplaced"
+        elif _same(new_lines, _block_lines(current)):
+            change.status = "already-applied"
+        else:
+            working[id(blk)] = (blk, _with_lines(blk, new_lines))
+            change.status = "applied"
+    edits: dict[str, list[tuple[int, int, list[str]]]] = {}
+    for blk, current in working.values():
+        edits.setdefault(blk.path, []).append(
+            (blk.lineno, len(blk.lines), _block_lines(current))
+        )
+    files = {p: list(lines) for p, lines in plan.files.items()}
+    for path, updates in edits.items():
+        for lineno, count, new_lines in sorted(updates, reverse=True):
+            files[path][lineno - 1 : lineno - 1 + count] = new_lines
+    comments: list[LatexDocxMergeComment] = []
+    placed: list[tuple[calkit.latex.Block, calkit.latex.TexComment, str]] = []
+    for c_item in plan.comments:
+        record = LatexDocxMergeComment(
+            key=c_item.key,
+            path=c_item.path,
+            lineno=c_item.lineno,
+            status=c_item.status,
+            author=c_item.entries[0].author if c_item.entries else None,
+        )
+        comments.append(record)
+        if c_item.key in dismiss and c_item.status != "dismissed":
+            record.status = "dismissed"
+            continue
+        if not write_comments or c_item.status not in ("new", "updated"):
+            continue
+        placed.append(
+            (
+                plan._blocks[c_item.key],
+                plan._threads[c_item.key],
+                c_item.key,
+            )
+        )
+    # Edit each file from the bottom up so earlier line numbers stay valid
+    status_for = {c.key: c for c in comments}
+    for blk, tc, key in sorted(
+        placed, key=lambda x: (x[0].path, x[0].lineno), reverse=True
+    ):
+        content = files[blk.path]
+        at = blk.lineno
+        existing = _existing_thread(content, tc)
+        if existing is not None:
+            # Word can't carry these, so they come from the source
+            tc.id, tc.issue, tc.attrs = (
+                existing.id,
+                existing.issue,
+                existing.attrs,
+            )
+            # Word knows neither emails nor what the source already
+            # recorded, so carry those over for unchanged messages
+            known = {(e.author, e.text): e for e in existing.entries}
+            for e in tc.entries:
+                old_e = known.get((e.author, e.text))
+                if old_e is not None:
+                    e.email = old_e.email
+                    e.date = old_e.date or e.date
+            del content[
+                existing.lineno - 1 : existing.lineno - 1 + existing.nlines
+            ]
+            if existing.lineno < at:
+                at -= existing.nlines
+        content[at - 1 : at - 1] = tc.render()
+        status_for[key].status = "added" if existing is None else "updated"
+    for path, content in files.items():
+        new = "\n".join(content)
+        full = Path(plan.wdir, path)
+        if new != full.read_text(encoding="utf-8"):
+            calkit.write_text(full, new)
+    rev = None
+    try:
+        rev = calkit.git.get_repo(plan.wdir).head.commit.hexsha
+    except Exception:
+        pass
+    return LatexDocxMerge(
+        export_id=plan.export_id,
+        created=datetime.datetime.now(datetime.timezone.utc),
+        docx=plan.docx,
+        rev=rev,
+        authors=plan.authors,
+        last_modified_by=plan.last_modified_by,
+        changes=changes,
+        comments=comments,
+        comments_added=sum(1 for c in comments if c.status == "added"),
+        comments_updated=sum(1 for c in comments if c.status == "updated"),
+        files={
+            p: "md5:" + calkit.get_md5(os.path.join(plan.wdir, p))
+            for p in sorted(set(plan.files) | {plan.docx})
+        },
+    )
+
+
+def write_record(
+    record: LatexDocxMerge,
+    wdir: str | None = None,
+    dirs: list[str] | None = None,
+) -> list[str]:
+    """Save a merge record where ``previous_decisions`` will find it,
+    returning its paths relative to the project.
+
+    ``dirs`` are where, relative to the project: in it by default, or,
+    e.g., only on this machine with ``LOCAL_DOCX_MERGES_DIR``.
+    """
+    root = wdir or "."
+    dirs = dirs or [calkit.latex.DOCX_MERGES_DIR]
+    if calkit.latex.LOCAL_DOCX_MERGES_DIR in dirs:
+        calkit.ensure_local_dir(wdir)
+    stamp = (
+        record.created.replace(tzinfo=None)
+        .isoformat(timespec="seconds")
+        .replace(":", "-")
+    )
+    name = f"{stamp}-{record.export_id}"
+    # Within the same second, e.g., merging the same file twice, a count
+    # after the seconds keeps them in order
+    n = 1
+    while any(
+        os.path.exists(os.path.join(root, d, name + ".json")) for d in dirs
+    ):
+        n += 1
+        name = f"{stamp}.{n}-{record.export_id}"
+    paths = []
+    for d in dirs:
+        os.makedirs(os.path.join(root, d), exist_ok=True)
+        rel = os.path.join(d, name + ".json")
+        with open(
+            os.path.join(root, rel), "w", encoding="utf-8", newline="\n"
+        ) as f:
+            f.write(record.model_dump_json(indent=2))
+        paths.append(rel)
+    return paths
+
+
+def summary(record: LatexDocxMerge) -> str:
+    counts = {
+        s: sum(1 for c in record.changes if c.status == s)
+        for s in ("applied", "already-applied", "pending", "unplaced")
+    }
+    return (
+        f"Applied {counts['applied']} edits ({counts['already-applied']} "
+        f"already there, {counts['pending']} pending, {counts['unplaced']} "
+        f"unplaced); {record.comments_added} comments added, "
+        f"{record.comments_updated} updated"
+    )

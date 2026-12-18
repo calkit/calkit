@@ -40,6 +40,8 @@ nav:
   - Sharing and collaboration:
       - Calkit hub: hub/index.md
       - Running your own hub: hub/self-hosting.md
+      - Collaboration: collaboration.md
+      - Project management: project-management.md
       - Kits: kits.md
       - Releasing and archiving: releases.md
   - Use with AI tools: ai-tools.md

@@ -2826,6 +2826,71 @@ def test_run(tmp_dir):
     assert "stage_run_info" in res
 
 
+def test_run_indexes_workspace_once(
+    tmp_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import dvc.repo.index
+    from typer.testing import CliRunner
+
+    subprocess.check_call(["calkit", "init", "--no-commit"])
+    os.makedirs("../remote", exist_ok=True)
+    subprocess.check_call(
+        ["dvc", "remote", "add", "-d", "origin", "../remote"]
+    )
+    ck_info = calkit.load_calkit_info()
+    ck_info["pipeline"] = {
+        "stages": {
+            "write": {
+                "kind": "shell-command",
+                "environment": "_system",
+                "command": "echo output > output.txt",
+                "outputs": ["output.txt"],
+            },
+            "copy": {
+                "kind": "shell-command",
+                "environment": "_system",
+                "command": "cat output.txt > final.txt",
+                "inputs": ["output.txt"],
+                "outputs": ["final.txt"],
+            },
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    repo = git.Repo()
+    repo.git.add("-A")
+    repo.git.execute(
+        [
+            "git",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-m",
+            "Set up workspace index test",
+        ]
+    )
+    subprocess.check_call(["calkit", "run"])
+    subprocess.check_call(["dvc", "push"])
+    build_data_index = dvc.repo.index.build_data_index
+    indexed: list[int] = []
+
+    def count_index_builds(*args: Any, **kwargs: Any) -> Any:
+        indexed.append(1)
+        return build_data_index(*args, **kwargs)
+
+    monkeypatch.setattr(dvc.repo.index, "build_data_index", count_index_builds)
+    index_counts = []
+    runner = CliRunner()
+    for args in (["run", "--pull"], ["run"]):
+        os.remove("output.txt")
+        os.remove("final.txt")
+        indexed.clear()
+        result = runner.invoke(calkit_app, args)
+        assert result.exit_code == 0, result.output
+        index_counts.append(len(indexed))
+    assert index_counts == [1, 1]
+
+
 def test_run_dvc_repro_tolerates_teardown_failure(monkeypatch, capsys):
     import dvc.cli
 

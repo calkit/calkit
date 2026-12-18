@@ -4528,40 +4528,71 @@ def test_get_project_notebooks_finds_marimo_notebook(
         "    path: app/index.html\n"
         "    stage: app\n"
     )
-    (repo_dir / "notebook.py").write_text(
+    marimo_source = (
         'import marimo\n__generated_with = "0.19.4"\napp = marimo.App()\n'
     )
+    (repo_dir / "notebook.py").write_text(marimo_source)
+    # One no stage names is found by what it says, unlike any other module
+    (repo_dir / "extra").mkdir()
+    (repo_dir / "extra" / "explore.py").write_text(marimo_source)
+    (repo_dir / "extra" / "helper.py").write_text("x = 1\n")
     repo.git.add(["-A"])
-    repo.git.commit(["-m", "Add marimo notebook"])
-    with (
-        patch(
-            "app.api.routes.projects.core.app.projects.get_project",
-            return_value=SimpleNamespace(
-                path=None,
-                owner_account_name="test-owner",
-                address="test-project",
-                name="test-project",
-                is_public=True,
-                file_locks=[],
+    repo.git.commit(["-m", "Add marimo notebooks"])
+
+    def get_notebooks() -> list[dict]:
+        with (
+            patch(
+                "app.api.routes.projects.core.app.projects.get_project",
+                return_value=SimpleNamespace(
+                    path=None,
+                    owner_account_name="test-owner",
+                    address="test-project",
+                    name="test-project",
+                    is_public=True,
+                    file_locks=[],
+                ),
             ),
-        ),
-        patch(
-            "app.api.routes.projects.core.get_repo",
-            return_value=repo,
-        ),
-    ):
-        response = client.get("/projects/test-owner/test-project/notebooks")
-    assert response.status_code == 200
-    notebooks = response.json()
-    # A .py notebook can't be found by scanning for the .ipynb extension, so
-    # naming it in a stage has to be enough
-    assert [nb["path"] for nb in notebooks] == ["notebook.py"]
+            patch(
+                "app.api.routes.projects.core.get_repo",
+                return_value=repo,
+            ),
+        ):
+            response = client.get(
+                "/projects/test-owner/test-project/notebooks"
+            )
+        assert response.status_code == 200
+        return response.json()
+
+    notebooks = get_notebooks()
+    assert [nb["path"] for nb in notebooks] == [
+        "notebook.py",
+        "extra/explore.py",
+    ]
     nb = notebooks[0]
     assert nb["stage"] == "app"
     assert nb["app"] == "naca0012"
-    # There's no executed copy of a marimo notebook, so its source is shown
+    # Nothing saves a copy of the notebook, so its source is shown
     assert nb["output_format"] == "source"
     assert "marimo.App()" in base64.b64decode(nb["content"]).decode()
+    # Once a stage saves one, that's shown instead
+    ck_yaml_path = repo_dir / "calkit.yaml"
+    ck_yaml_path.write_text(
+        ck_yaml_path.read_text().replace(
+            "apps:\n",
+            "    html:\n"
+            "      kind: marimo-notebook\n"
+            "      notebook_path: notebook.py\n"
+            "      html_path: notebook.html\n"
+            "      html_storage: git\n"
+            "apps:\n",
+        )
+    )
+    (repo_dir / "notebook.html").write_text("<p>Saved</p>")
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Save notebook HTML"])
+    nb = get_notebooks()[0]
+    assert nb["output_format"] == "html"
+    assert base64.b64decode(nb["content"]) == b"<p>Saved</p>"
 
 
 def test_get_project_notebooks_respects_ref(

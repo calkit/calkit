@@ -96,6 +96,7 @@ def detect_stage(
     from git import InvalidGitRepositoryError
 
     import calkit.dvc
+    import calkit.environments.inline
     import calkit.git
     import calkit.notebooks
     from calkit.detect import (
@@ -111,11 +112,13 @@ def detect_stage(
     from calkit.environments import detect_env_for_stage
     from calkit.models.io import PathOutput
     from calkit.models.pipeline import (
+        INLINE_ENVIRONMENT_NAME,
         CommandStage,
         JuliaCommandStage,
         JuliaScriptStage,
         JupyterNotebookStage,
         LatexStage,
+        MarimoNotebookStage,
         MatlabCommandStage,
         MatlabScriptStage,
         PythonScriptStage,
@@ -124,6 +127,26 @@ def detect_stage(
         ShellScriptStage,
     )
     from calkit.pipeline.core import stages_are_similar
+
+    def is_new_marimo_notebook(path: str) -> bool:
+        """Whether a path is a marimo notebook no stage runs as a script
+        yet, which keeps that stage's kind.
+        """
+        if not path.lower().endswith(".py") or not os.path.isfile(path):
+            return False
+        with open(path, encoding="utf-8", errors="replace") as f:
+            head = f.read(calkit.notebooks.MARIMO_DETECT_N_BYTES)
+        if not calkit.notebooks.is_marimo_notebook(head):
+            return False
+        return not any(
+            isinstance(s, dict)
+            and s.get("kind") == "python-script"
+            and posixpath.normpath(
+                posixpath.join(s.get("wdir") or "", str(s.get("script_path")))
+            )
+            == posixpath.normpath(path.replace("\\", "/"))
+            for s in stages.values()
+        )
 
     def _determine_output_storage(
         path: str,
@@ -184,6 +207,9 @@ def detect_stage(
     first_arg = cmd[0]
     stage: dict[str, Any] = {}
     language = None
+    # Whether it runs in the environment its own '# /// script' block
+    # declares, as a marimo notebook in marimo's sandbox does
+    uses_inline_env = False
     cls: type[BaseModel]
     if first_arg == "docker":
         # Docker runs for entrypoint-mode allowlisted images are normalized
@@ -284,6 +310,17 @@ def detect_stage(
         if len(cmd) > 2:
             stage["args"] = cmd[2:]
         language = "python"
+    elif is_new_marimo_notebook(first_arg) and len(cmd) == 1:
+        cls = MarimoNotebookStage
+        stage["kind"] = "marimo-notebook"
+        stage["notebook_path"] = first_arg
+        language = "python"
+        # Python 3.10 has no TOML reader to read the block with
+        try:
+            metadata = calkit.environments.inline.get_metadata(first_arg) or {}
+        except ImportError:
+            metadata = {}
+        uses_inline_env = environment is None and "requires-python" in metadata
     elif first_arg.lower().endswith(".py"):
         cls = PythonScriptStage
         stage["kind"] = "python-script"
@@ -417,6 +454,11 @@ def detect_stage(
     # Detect or create environment for this stage
     if docker_override_env_result is not None:
         env_result = docker_override_env_result
+    elif uses_inline_env:
+        env_result = EnvForStageResult(
+            name=INLINE_ENVIRONMENT_NAME, env={}, exists=True
+        )
+        notes.append(f"Using the environment {first_arg} declares")
     else:
         env_result = detect_env_for_stage(
             stage=stage,
@@ -425,7 +467,9 @@ def detect_stage(
             language=language,
         )
     env_name = env_result.name
-    stage["environment"] = env_name
+    # The notebook's own environment is the default, so it isn't written
+    if not uses_inline_env:
+        stage["environment"] = env_name
     # Detect inputs and outputs if not disabled
     detected_inputs = list(docker_override_detected_inputs)
     detected_outputs = list(docker_override_detected_outputs)

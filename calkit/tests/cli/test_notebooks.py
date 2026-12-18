@@ -774,3 +774,184 @@ def test_cell_outputs(tmp_dir):
         assert out.returncode != 0
         assert message in out.stdout + out.stderr
         assert not os.path.isdir(".calkit/notebooks/outputs/fit.ipynb/_saving")
+
+
+def test_execute_marimo_notebook(tmp_dir):
+    from calkit.tests.test_notebooks import FAKE_MARIMO_NOTEBOOK
+
+    os.makedirs("nbs")
+    with open("nbs/fit.py", "w") as f:
+        f.write(FAKE_MARIMO_NOTEBOOK)
+    with open("nbs/helper.py", "w") as f:
+        f.write("K = 1.5\n")
+    with open("old.csv", "w") as f:
+        f.write("stale")
+
+    def run(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["calkit", "nb", "execute-marimo", "-e", "_system", *args],
+            capture_output=True,
+            text=True,
+        )
+
+    res = run(
+        "-o",
+        "kind=value,variable_name=k",
+        "-o",
+        "kind=table,variable_name=rows,output_path=old.csv",
+        "-o",
+        "kind=figure,variable_name=fig,output_path=figures/fit.pdf",
+        "nbs/fit.py",
+    )
+    assert res.returncode == 0, res.stderr
+    values_path = ".calkit/notebooks/outputs/nbs/fit.py/values.json"
+    with open(values_path) as f:
+        assert json.load(f) == {"k": 1.5}
+    with open("old.csv") as f:
+        assert f.read().splitlines() == ["T,k", "25,0.0309"]
+    assert os.path.isfile("figures/fit.pdf")
+    # Nothing's left in the scratch folder
+    assert os.listdir(os.path.dirname(values_path)) == ["values.json"]
+    # What's wrong is said before running anything
+    with open("script.py", "w") as f:
+        f.write("print('hi')\n")
+    # Without an environment, it runs in the one the notebook declares, once
+    # it's locked
+    shutil.copy("nbs/fit.py", "nbs/own.py")
+    with open("nbs/own.py") as f:
+        source = f.read()
+    with open("nbs/own.py", "w") as f:
+        f.write(
+            "# /// script\n"
+            f'# requires-python = ">={sys.version_info[0]}.'
+            f'{sys.version_info[1]}"\n'
+            "# dependencies = []\n"
+            "# ///\n" + source
+        )
+    res = subprocess.run(
+        ["calkit", "nb", "execute-marimo", "nbs/own.py"],
+        capture_output=True,
+        text=True,
+    )
+    assert "has no lock" in res.stdout + res.stderr
+    subprocess.check_call(["uv", "lock", "-q", "--script", "nbs/own.py"])
+    res = subprocess.run(
+        [
+            "calkit",
+            "nb",
+            "execute-marimo",
+            "-o",
+            "kind=value,variable_name=k",
+            "nbs/own.py",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    with open(".calkit/notebooks/outputs/nbs/own.py/values.json") as f:
+        assert json.load(f) == {"k": 1.5}
+    assert not os.path.isdir("nbs/__pycache__")
+    for args, message in [
+        (["script.py"], "script.py is not a marimo notebook"),
+        (["missing.py"], "Notebook does not exist"),
+        (
+            ["-o", "kind=value,cell_id=abc,variable_name=k", "nbs/fit.py"],
+            "by its variable alone",
+        ),
+        (
+            ["-o", "kind=value,variable_name=nope", "nbs/fit.py"],
+            "there's no variable 'nope'",
+        ),
+        (["--html", "fit.pdf", "nbs/fit.py"], "must end with .html"),
+    ]:
+        res = run(*args)
+        assert res.returncode != 0
+        assert message in res.stdout + res.stderr
+    # A failed run leaves no figure it saved, the last values as they were,
+    # and no empty outputs folder
+    res = run(
+        "-o",
+        "kind=figure,variable_name=fig,output_path=figures/fit.pdf",
+        "-o",
+        "kind=value,variable_name=nope",
+        "nbs/own.py",
+    )
+    assert res.returncode != 0
+    assert not os.path.exists("figures/fit.pdf")
+    with open(".calkit/notebooks/outputs/nbs/own.py/values.json") as f:
+        assert json.load(f) == {"k": 1.5}
+    shutil.rmtree(".calkit/notebooks/outputs/nbs/fit.py")
+    run("nbs/fit.py")
+    assert not os.path.exists(".calkit/notebooks/outputs/nbs/fit.py")
+    # It also saves HTML with a stand-in for marimo's export, run from this
+    # machine's PATH or, in the notebook's own environment, as
+    # 'python -m marimo' from here, which writes a session file beside the
+    # notebook, as marimo does
+    os.makedirs("bin")
+    os.makedirs("marimo")
+    stub = (
+        "import os, sys\n"
+        "args = sys.argv[1:]\n"
+        "nb_dir, nb_name = os.path.split(args[2])\n"
+        "session_dir = os.path.join(nb_dir, '__marimo__', 'session')\n"
+        "os.makedirs(session_dir, exist_ok=True)\n"
+        "with open(os.path.join(session_dir, nb_name + '.json'), 'w') as f:\n"
+        "    f.write('new')\n"
+        "with open(args[args.index('-o') + 1], 'w') as f:\n"
+        "    f.write(' '.join(args))\n"
+        "if 'fail' in args[2]:\n"
+        "    sys.exit(1)\n"
+    )
+    with open("marimo/__main__.py", "w") as f:
+        f.write(stub)
+    if sys.platform == "win32":
+        with open(os.path.join("bin", "marimo.bat"), "w") as f:
+            f.write(f'@"{sys.executable}" "%~dp0..\\marimo" %*\n')
+    else:
+        marimo_path = os.path.join("bin", "marimo")
+        with open(marimo_path, "w") as f:
+            f.write(f"#!{sys.executable}\n" + stub)
+        os.chmod(marimo_path, 0o755)
+    env = os.environ | {
+        "PATH": os.path.abspath("bin") + os.pathsep + os.environ["PATH"]
+    }
+
+    def run_html(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["calkit", "nb", "execute-marimo", *args],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+    res = run_html(
+        "-e",
+        "_system",
+        "--html",
+        "html/fit.html",
+        "--no-include-code",
+        "nbs/fit.py",
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    with open("html/fit.html") as f:
+        assert f.read() == (
+            "export html nbs/fit.py --no-sandbox -f -o html/fit.html "
+            "--no-include-code"
+        )
+    # The session file it wrote is gone, along with folders made for it
+    assert not os.path.exists("nbs/__marimo__")
+    # One that was there is put back as it was
+    os.makedirs("nbs/__marimo__/session")
+    with open("nbs/__marimo__/session/own.py.json", "w") as f:
+        f.write("old")
+    res = run_html("--html", "own.html", "nbs/own.py")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert os.path.isfile("own.html")
+    with open("nbs/__marimo__/session/own.py.json") as f:
+        assert f.read() == "old"
+    # marimo writes HTML when cells fail, which isn't kept
+    shutil.copy("nbs/fit.py", "nbs/fail.py")
+    res = run_html("-e", "_system", "--html", "fail.html", "nbs/fail.py")
+    assert res.returncode != 0
+    assert "Cells failed exporting nbs/fail.py" in res.stdout + res.stderr
+    assert not os.path.exists("fail.html")

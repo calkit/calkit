@@ -96,6 +96,10 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 RETURN_CONTENT_SIZE_LIMIT = 1_000_000
+# How many .py files listing notebooks reads the start of to find marimo ones
+MARIMO_SCAN_MAX_FILES = 200
+# Folders of installed packages, which hold no notebooks
+PACKAGE_DIR_NAMES = {"__pycache__", "node_modules", "site-packages"}
 
 
 class CkInfoAndOuts(NamedTuple):
@@ -2377,10 +2381,8 @@ def notebooks_from_ck_info(ck_info: dict[str, Any]) -> list[dict[str, Any]]:
     """Every notebook calkit.yaml knows about.
 
     That's the ``notebooks`` list plus any notebook a pipeline stage runs,
-    which belongs to the project whether or not it was declared separately.
-    The stage half is also the only way a marimo notebook is ever found: it
-    is a ``.py`` file, so scanning for the ``.ipynb`` extension can't turn
-    one up, and making people declare it twice would be a trap.
+    which belongs to the project whether or not it was declared separately,
+    since making people declare it twice would be a trap.
     """
     notebooks = ck_info.get("notebooks") or []
     if not isinstance(notebooks, list):
@@ -2401,16 +2403,24 @@ def notebooks_from_ck_info(ck_info: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def find_notebook_paths_in_tree(tree: RepoTree) -> list[str]:
-    """Every ``.ipynb`` file in a tree, outside hidden directories.
+    """Every ``.ipynb`` file and marimo notebook in a tree, outside hidden
+    directories.
 
     Walks the tree rather than the checkout, so an undeclared notebook is
     listed for the ref that was asked for. The working directory is
     whatever branch the cached clone happens to sit on, which is only
     coincidentally the one being browsed.
+
+    A marimo notebook is a ``.py`` file, so telling one from any other
+    module means reading its start. Only so many are read, and folders of
+    installed packages, e.g., a virtual environment, are skipped, so a
+    large package doesn't turn listing into reading the repo.
     """
     found: list[str] = []
+    n_py_read = 0
 
     def walk(dirname: str) -> None:
+        nonlocal n_py_read
         for name in sorted(tree.listdir(dirname or None)):
             # Skips .git, .dvc, .venv and .ipynb_checkpoints in one rule
             if name.startswith("."):
@@ -2421,12 +2431,45 @@ def find_notebook_paths_in_tree(tree: RepoTree) -> list[str]:
             if tree.is_symlink(path):
                 continue
             if tree.is_dir(path):
-                walk(path)
+                if name not in PACKAGE_DIR_NAMES and not tree.exists(
+                    posixpath.join(path, "pyvenv.cfg")
+                ):
+                    walk(path)
             elif name.endswith(".ipynb"):
                 found.append(path)
+            elif name.endswith(".py") and n_py_read < MARIMO_SCAN_MAX_FILES:
+                n_py_read += 1
+                head = tree.read_head(path, MARIMO_DETECT_N_BYTES)
+                if is_marimo_notebook(head.decode("utf-8", errors="replace")):
+                    found.append(path)
 
     walk("")
     return found
+
+
+def get_marimo_html_path(
+    notebook_path: str, ck_info: dict[str, Any]
+) -> str | None:
+    """The HTML a ``marimo-notebook`` stage saves a notebook as, if one
+    does, so it can be shown rather than the notebook's source.
+    """
+    stages = (ck_info.get("pipeline") or {}).get("stages", {}) or {}
+    notebook_path = posixpath.normpath(notebook_path)
+    for stage in stages.values():
+        if not (
+            isinstance(stage, dict)
+            and stage.get("kind") == "marimo-notebook"
+            and isinstance(stage.get("notebook_path"), str)
+            and isinstance(stage.get("html_path"), str)
+            and stage.get("html_storage", "dvc") is not None
+        ):
+            continue
+        # Paths in a stage are relative to its wdir
+        wdir = stage.get("wdir") or ""
+        path = posixpath.join(wdir, stage["notebook_path"])
+        if posixpath.normpath(path) == notebook_path:
+            return posixpath.normpath(posixpath.join(wdir, stage["html_path"]))
+    return None
 
 
 def link_notebook_to_stage_and_app(
@@ -2489,11 +2532,22 @@ def get_notebook_from_repo(
         path=path,
         ref=ref,
     )
-    # A marimo notebook is a Python module, and running it produces an app
-    # rather than an executed copy of itself, so there's no HTML export to
-    # look for and its source is what there is to show
+    # A marimo notebook shows the HTML a stage saves it as, if any, or else
+    # its source, since running it otherwise makes no copy of itself
     if item_is_marimo_notebook(path, item):
         notebook["output_format"] = "source"
+        marimo_html_path = get_marimo_html_path(path, ck_info)
+        if marimo_html_path is not None:
+            try:
+                html_item = get_contents_from_repo(
+                    project=project, repo=repo, path=marimo_html_path, ref=ref
+                )
+                # HTML in DVC that was never pushed has nothing to show
+                if html_item.content is not None or html_item.url is not None:
+                    item = html_item
+                    notebook["output_format"] = "html"
+            except HTTPException:
+                pass
     else:
         try:
             # If the notebook has HTML output, return that

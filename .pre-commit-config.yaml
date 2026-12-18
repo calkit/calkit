@@ -21,11 +21,12 @@ repos:
       # The example projects' results files and figures are stage outputs:
       # a stage writes them, and a formatted copy is a changed output that
       # makes the stage stale, so they are left exactly as written. Likewise
-      # .calkit/env-locks, which calkit writes and compares byte for byte.
+      # .calkit/env-locks, which calkit writes and compares byte for byte, and
+      # the values notebooks save to .calkit/notebooks/outputs.
       - id: end-of-file-fixer
-        exclude: ^hub/frontend/src/client/|(^|/)renv/activate\.R$|^examples/.*/(results|figures)/|(^|/)\.calkit/env-locks/
+        exclude: ^hub/frontend/src/client/|(^|/)renv/activate\.R$|^examples/.*/(results|figures|tables)/|(^|/)\.calkit/(env-locks|notebooks/outputs)/
       - id: trailing-whitespace
-        exclude: ^hub/frontend/src/client/|(^|/)renv/activate\.R$|^examples/.*/(results|figures)/|(^|/)\.calkit/env-locks/
+        exclude: ^hub/frontend/src/client/|(^|/)renv/activate\.R$|^examples/.*/(results|figures|tables)/|(^|/)\.calkit/(env-locks|notebooks/outputs)/
       - id: check-yaml
         args: ["--unsafe"]
       - id: check-json

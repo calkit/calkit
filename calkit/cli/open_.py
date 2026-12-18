@@ -55,6 +55,57 @@ def split_command(command: str, windows: bool | None = None) -> list[str]:
     ]
 
 
+def open_in_editor(
+    path: str, editor: str, file_paths: list[str] | None = None
+) -> None:
+    """Open a folder, and files in it, in an editor 'default_editor' can
+    name, or a command that takes the folder, giving editors built on VS Code
+    Calkit's extension if they don't have it.
+    """
+    import shutil
+    import subprocess
+
+    file_paths = file_paths or []
+    # Open it in the configured editor, which is either one we know the
+    # command for or a command itself
+    cmd = split_command(EDITOR_COMMANDS.get(editor, editor))
+    exe = shutil.which(cmd[0]) if cmd else None
+    if exe is None and editor == "vscode":
+        exe = find_or_install_vscode()
+    if exe is None:
+        warn(
+            f"The default editor's command ({' '.join(cmd)!r}) isn't on PATH, "
+            "so opening the folder instead; set another with 'calkit config "
+            "set default_editor'"
+        )
+        typer.launch(path)
+        return
+    # Calkit's extension is how the editor shows the project's pipeline
+    command_name = os.path.splitext(os.path.basename(cmd[0]))[0].lower()
+    if command_name in VSCODE_COMMANDS:
+        try:
+            listed = subprocess.run(
+                [exe, "--list-extensions"],
+                capture_output=True,
+                text=True,
+                stdin=subprocess.DEVNULL,
+                timeout=60,
+            ).stdout
+        except (OSError, subprocess.SubprocessError) as e:
+            warn(f"Couldn't check for Calkit's extension in {editor}: {e}")
+            listed = CALKIT_EXTENSION_ID
+        if CALKIT_EXTENSION_ID not in listed.lower().split():
+            calkit.echo(f"Installing Calkit's extension in {editor}")
+            subprocess.call([exe, "--install-extension", CALKIT_EXTENSION_ID])
+    calkit.echo(f"Opening {path} with {editor}")
+    # JupyterLab opens a file in the folder it's started from, where an
+    # editor like VS Code takes the folder, then the file
+    if editor == "jupyterlab" and file_paths:
+        subprocess.call([exe, *cmd[1:], *file_paths], cwd=path)
+    else:
+        subprocess.call([exe, *cmd[1:], path, *file_paths])
+
+
 @open_app.command(name="project")
 def open_project(
     project: Annotated[
@@ -129,9 +180,6 @@ def open_project(
     '--with'. Editors built on VS Code, e.g., Cursor, VSCodium, Positron,
     or Antigravity, get Calkit's extension if they don't have it.
     """
-    import shutil
-    import subprocess
-
     from calkit.core import is_tty
 
     # A hub only matters for cloning, since checkouts are found by owner and
@@ -209,44 +257,200 @@ def open_project(
         # A folder, e.g., a stage's data, is in the project as opened
         elif not os.path.isdir(full_path):
             raise_error(f"{file_path} isn't in {path}")
-    # Open it in the configured editor, which is either one we know the
-    # command for or a command itself
-    cmd = split_command(EDITOR_COMMANDS.get(editor, editor))
-    exe = shutil.which(cmd[0]) if cmd else None
-    if exe is None and editor == "vscode":
-        exe = find_or_install_vscode()
-    if exe is None:
-        warn(
-            f"The default editor's command ({' '.join(cmd)!r}) isn't on PATH, "
-            "so opening the folder instead; set another with 'calkit config "
-            "set default_editor'"
-        )
-        typer.launch(path)
-        return
-    # Calkit's extension is how the editor shows the project's pipeline
-    command_name = os.path.splitext(os.path.basename(cmd[0]))[0].lower()
-    if command_name in VSCODE_COMMANDS:
-        try:
-            listed = subprocess.run(
-                [exe, "--list-extensions"],
-                capture_output=True,
-                text=True,
-                stdin=subprocess.DEVNULL,
-                timeout=60,
-            ).stdout
-        except (OSError, subprocess.SubprocessError) as e:
-            warn(f"Couldn't check for Calkit's extension in {editor}: {e}")
-            listed = CALKIT_EXTENSION_ID
-        if CALKIT_EXTENSION_ID not in listed.lower().split():
-            calkit.echo(f"Installing Calkit's extension in {editor}")
-            subprocess.call([exe, "--install-extension", CALKIT_EXTENSION_ID])
-    calkit.echo(f"Opening {path} with {editor}")
-    # JupyterLab opens a file in the folder it's started from, where an
-    # editor like VS Code takes the folder, then the file
-    if editor == "jupyterlab" and extra_args:
-        subprocess.call([exe, *cmd[1:], *extra_args], cwd=path)
+    open_in_editor(path, editor, extra_args)
+
+
+# Kinds of environment a notebook's editor can run in on this machine
+NOTEBOOK_ENV_KINDS = ("uv", "uv-venv", "venv", "conda", "pixi")
+
+
+@open_app.command(name="notebook")
+def open_notebook(
+    path: Annotated[str, typer.Argument(help="Path of the notebook.")],
+    env_name: Annotated[
+        str | None,
+        typer.Option(
+            "--environment",
+            "-e",
+            help="Environment to open it in instead of its stage's.",
+        ),
+    ] = None,
+    with_editor: Annotated[
+        str | None,
+        typer.Option(
+            "--with",
+            "-w",
+            help=(
+                "Editor to open it with instead of marimo or JupyterLab, "
+                "e.g., 'vscode', or a command that takes the folder."
+            ),
+        ),
+    ] = None,
+    no_check: Annotated[
+        bool,
+        typer.Option(
+            "--no-check", help="Don't check the environment before opening."
+        ),
+    ] = False,
+    verbose: Annotated[
+        bool, typer.Option("--verbose", "-v", help="Print verbose output.")
+    ] = False,
+) -> None:
+    """Open a notebook in the environment its pipeline stage runs it in.
+
+    A marimo notebook opens in marimo, and a Jupyter notebook in JupyterLab
+    with a kernel for the environment, unless another editor is given. A
+    marimo notebook whose stage names no environment opens in marimo's
+    sandbox, in the environment its '# /// script' block declares.
+    """
+    import json
+    import posixpath
+    import shutil
+    import subprocess
+    import sys
+    import sysconfig
+    from pathlib import Path
+
+    import calkit.notebooks
+    from calkit.cli.check import check_environment
+    from calkit.cli.main import run_in_env
+    from calkit.core import find_project_dir
+    from calkit.models.pipeline import INLINE_ENVIRONMENT_NAME
+
+    # What kind of notebook it is
+    if not os.path.isfile(path):
+        raise_error(f"Notebook does not exist: {path}")
+    if path.endswith(".ipynb"):
+        kind = "jupyter"
     else:
-        subprocess.call([exe, *cmd[1:], path, *extra_args])
+        with open(path, encoding="utf-8") as f:
+            head = f.read(calkit.notebooks.MARIMO_DETECT_N_BYTES)
+        if not (
+            path.endswith(".py") and calkit.notebooks.is_marimo_notebook(head)
+        ):
+            raise_error(f"{path} isn't a Jupyter or marimo notebook")
+        kind = "marimo"
+    project_dir = find_project_dir(os.path.dirname(os.path.abspath(path)))
+    project_path = Path(
+        os.path.relpath(os.path.realpath(path), project_dir)
+    ).as_posix()
+    os.chdir(project_dir)
+    # Its stage, which runs it from its wdir
+    ck_info = calkit.load_calkit_info()
+    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    stage: dict = {}
+    for s in stages.values():
+        if (
+            isinstance(s, dict)
+            and s.get("kind")
+            in ("jupyter-notebook", "marimo-notebook", "marimo-html-wasm")
+            and isinstance(s.get("notebook_path"), str)
+            and posixpath.normpath(
+                posixpath.join(s.get("wdir") or "", s["notebook_path"])
+            )
+            == project_path
+        ):
+            # One that runs it over one exporting it
+            if not stage or stage.get("kind") == "marimo-html-wasm":
+                stage = s
+    wdir = stage.get("wdir") or "."
+    notebook_path = Path(os.path.relpath(project_path, wdir)).as_posix()
+    if env_name is None:
+        env_name = stage.get("environment")
+        if env_name is None and stage.get("kind") == "marimo-notebook":
+            env_name = INLINE_ENVIRONMENT_NAME
+        if env_name is None and kind == "marimo":
+            # Its own, if it declares one
+            from calkit.environments.inline import get_metadata
+
+            if get_metadata(project_path) is not None:
+                env_name = INLINE_ENVIRONMENT_NAME
+        if env_name is None:
+            raise_error(
+                f"No stage runs {project_path}; give an environment with -e"
+            )
+    assert env_name is not None
+    inline = env_name == INLINE_ENVIRONMENT_NAME
+    if not inline:
+        env = calkit.environments.get_env(
+            env_name, ck_info.get("environments") or {}
+        )
+        if env is None:
+            raise_error(f"Environment '{env_name}' does not exist")
+        if env.get("kind") not in NOTEBOOK_ENV_KINDS:
+            raise_error(
+                f"Can't open notebooks in {env.get('kind')} environments yet"
+            )
+    if not no_check:
+        check_environment(
+            env_name=project_path if inline else env_name, verbose=verbose
+        )
+    # Another editor opens the project and the notebook, after giving a
+    # Jupyter one its kernel below
+    editor = with_editor or ("marimo" if kind == "marimo" else "jupyterlab")
+    if kind == "jupyter" and editor == "marimo":
+        raise_error("marimo can't open Jupyter notebooks")
+    if kind == "marimo" and editor == "marimo":
+        if inline:
+            cmd = [shutil.which("uvx") or "uvx", "marimo", "edit"]
+            cmd += ["--sandbox", notebook_path]
+            calkit.echo(f"Opening {project_path} with marimo")
+            raise typer.Exit(subprocess.call(cmd, cwd=wdir))
+        calkit.echo(f"Opening {project_path} with marimo in {env_name}")
+        run_in_env(
+            ["marimo", "edit", notebook_path],
+            env_name=env_name,
+            wdir=wdir,
+            no_check=True,
+            verbose=verbose,
+        )
+        return
+    if kind == "jupyter":
+        from calkit.cli.notebooks import check_env_kernel
+        from calkit.detect import language_from_notebook
+
+        if inline:
+            raise_error("A Jupyter notebook needs an environment; give one")
+        language = language_from_notebook(project_path) or "python"
+        if language not in ("python", "julia", "r"):
+            raise_error(f"Can't open {language} notebooks yet")
+        kernel_name, display_name = check_env_kernel(
+            env_name=env_name,
+            no_check=True,
+            verbose=verbose,
+            language=language,
+        )
+        # Set to the environment's kernel, as running its stage does, only
+        # if it isn't already, so it isn't left changed for nothing
+        with open(project_path, encoding="utf-8") as f:
+            notebook = json.load(f)
+        kernelspec = notebook.setdefault("metadata", {}).setdefault(
+            "kernelspec", {}
+        )
+        if kernelspec.get("name") != kernel_name:
+            kernelspec |= {
+                "name": kernel_name,
+                "display_name": display_name,
+                "language": language,
+            }
+            with open(project_path, "w", encoding="utf-8", newline="\n") as f:
+                # As Jupyter writes it
+                json.dump(notebook, f, indent=1, ensure_ascii=False)
+                f.write("\n")
+        if editor == "jupyterlab":
+            # Calkit's own, with its extension, from the project's folder
+            env = os.environ.copy()
+            env["PATH"] = os.pathsep.join(
+                [sysconfig.get_path("scripts"), env.get("PATH", "")]
+            )
+            calkit.echo(f"Opening {project_path} with JupyterLab")
+            raise typer.Exit(
+                subprocess.call(
+                    [sys.executable, "-m", "jupyter", "lab", project_path],
+                    env=env,
+                )
+            )
+    open_in_editor(project_dir, editor, [os.path.abspath(project_path)])
 
 
 def find_or_install_vscode() -> str | None:

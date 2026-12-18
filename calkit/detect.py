@@ -1676,7 +1676,7 @@ def detect_io(stage: dict) -> dict[str, list[str]]:
     )
     environment = stage.get("environment", "_system")
     wdir = stage.get("wdir")
-    if stage_kind == "python-script" and script_path:
+    if stage_kind in ("python-script", "marimo-notebook") and script_path:
         return detect_python_script_io(script_path, wdir=wdir)
     elif stage_kind == "r-script" and script_path:
         return detect_r_script_io(script_path, wdir=wdir)

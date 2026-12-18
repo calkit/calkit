@@ -52,6 +52,39 @@ def test_detect_stage(tmp_path, monkeypatch):
     for name, kind in [("other.r", "r-script"), ("Other.PY", "python-script")]:
         (tmp_path / name).write_text("x = 1\n")
         assert detect_stage([name], ck_info).stage.stage["kind"] == kind
+    # A marimo notebook gets a stage that can save its outputs, unless a
+    # stage already runs it as a script
+    (tmp_path / "nb.py").write_text(
+        "import marimo\n\napp = marimo.App()\n\n\n@app.cell\n"
+        "def _():\n    import pandas as pd\n    return (pd,)\n"
+    )
+    detection = detect_stage(["nb.py"], ck_info)
+    assert detection.stage.stage["kind"] == "marimo-notebook"
+    assert detection.stage.stage["notebook_path"] == "nb.py"
+    assert "marimo" in detection.environment.dependencies
+    script_stage = {"kind": "python-script", "script_path": "nb.py"}
+    detection = detect_stage(
+        ["nb.py"], {"pipeline": {"stages": {"nb": script_stage}}}
+    )
+    assert detection.stage.stage["kind"] == "python-script"
+    # One with its own environment, as in marimo's sandbox, runs in it
+    text = (tmp_path / "nb.py").read_text()
+    (tmp_path / "nb.py").write_text(
+        '# /// script\n# requires-python = ">=3.12"\n'
+        '# dependencies = ["marimo"]\n# ///\n' + text
+    )
+    detection = detect_stage(["nb.py"], ck_info)
+    assert detection.stage.stage["kind"] == "marimo-notebook"
+    assert "environment" not in detection.stage.stage
+    assert detection.environment.exists
+    assert detection.stage.stage == {
+        "kind": "marimo-notebook",
+        "notebook_path": "nb.py",
+    } | {k: v for k, v in detection.stage.stage.items() if k == "inputs"}
+    with_env = {"environments": {"py": {"kind": "uv", "path": "x.toml"}}}
+    detection = detect_stage(["nb.py"], with_env, environment="py")
+    assert detection.stage.stage["environment"] == "py"
+    (tmp_path / "nb.py").unlink()
     # Declared paths are kept, and none found without looking
     detection = detect_stage(
         ["plot.py"], ck_info, inputs=["data"], detect_paths=False

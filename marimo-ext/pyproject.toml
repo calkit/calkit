@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "calkit-marimo"
+# Set from the release tag when published
+version = "0.0.0"
+description = "Run a Calkit project's pipeline and sync it with Overleaf from marimo notebooks."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+# Only marimo, since this goes in a notebook's environment, and Calkit is
+# called as the command installed on the machine
+dependencies = ["marimo>=0.10"]
+
+[project.urls]
+Homepage = "https://calkit.org"
+Documentation = "https://docs.calkit.org/notebooks/#marimo-notebooks"
+Source = "https://github.com/calkit/calkit/tree/main/marimo-ext"
+
+[tool.hatch.build.targets.wheel]
+packages = ["calkit_marimo"]
+
+# Its own, so the tests run from here without the workspace's settings
+[tool.pytest.ini_options]
+testpaths = ["tests"]

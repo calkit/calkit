@@ -548,7 +548,7 @@ def stages_are_similar(stage1: dict, stage2: dict) -> bool:
         if stage1.get("args", []) != stage2.get("args", []):
             return False
     # For notebook stages
-    elif kind == "jupyter-notebook":
+    elif kind in ["jupyter-notebook", "marimo-notebook"]:
         if stage1.get("notebook_path") != stage2.get("notebook_path"):
             return False
     # For latex, quarto, and myst
@@ -907,7 +907,9 @@ def get_stage_items(
         )
     field_names = ["environment", "requirements"]
     if calkit.environments.inline.get_stage_script_path(stage) is not None:
-        field_names.append("script_path")
+        field_names.append(
+            calkit.environments.inline.SCRIPT_PATH_FIELDS[stage["kind"]]
+        )
     fields = {
         field: stage[field]
         for field in field_names
@@ -2721,9 +2723,9 @@ def get_cell_output_paths(
     The project's parameters, in ``ck_info``, name the values file of a
     stage whose parameters use them.
     """
-    from calkit.notebooks import get_stage_values_path
+    from calkit.notebooks import CELL_OUTPUT_STAGE_KINDS, get_stage_values_path
 
-    if stage.get("kind") != "jupyter-notebook":
+    if stage.get("kind") not in CELL_OUTPUT_STAGE_KINDS:
         return []
     marks = [o for o in stage.get("cell_outputs") or [] if isinstance(o, dict)]
     paths = []
@@ -4530,6 +4532,8 @@ def to_dvc(
             outputs: list[str | PathOutput] = list(stage.outputs or [])
             if stage.kind == "jupyter-notebook":
                 outputs += stage.notebook_outputs
+            elif stage.kind == "marimo-notebook":
+                outputs += stage.cell_output_paths + stage.html_outputs
             elif stage.kind == "marimo-html-wasm":
                 outputs += stage.app_outputs
             elif stage.kind == "references-check":

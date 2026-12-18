@@ -591,6 +591,7 @@ class Stage(Model):
         "shell-command",
         "shell-script",
         "jupyter-notebook",
+        "marimo-notebook",
         "r-script",
         "julia-script",
         "julia-command",
@@ -3536,6 +3537,28 @@ def get_resolved_notebook_parameters(parameters: dict, params: dict) -> dict:
     return updated_params
 
 
+def check_cell_outputs_unique(
+    cell_outputs: list[NotebookCellOutput],
+    outputs: list[str | PathOutput],
+) -> None:
+    """Check a notebook stage saves each value and file once, and that
+    none of its files are in its ``outputs`` too.
+    """
+    values = [o.variable_name for o in cell_outputs if o.kind == "value"]
+    for name in set(values):
+        if values.count(name) > 1:
+            raise ValueError(f"Value '{name}' is saved more than once")
+    paths = [o.output_path for o in cell_outputs if o.output_path is not None]
+    declared = [o if isinstance(o, str) else o.path for o in outputs]
+    for path in paths:
+        if paths.count(path) > 1:
+            raise ValueError(f"{path} is saved from more than one cell")
+        if path in declared:
+            raise ValueError(
+                f"{path} is a cell output, so it can't be in 'outputs' too"
+            )
+
+
 class JupyterNotebookStage(Stage):
     """A stage that runs a Jupyter notebook.
 
@@ -3576,25 +3599,7 @@ class JupyterNotebookStage(Stage):
 
     @model_validator(mode="after")
     def check_cell_outputs(self) -> "JupyterNotebookStage":
-        values = [
-            o.variable_name for o in self.cell_outputs if o.kind == "value"
-        ]
-        for name in set(values):
-            if values.count(name) > 1:
-                raise ValueError(f"Value '{name}' is saved more than once")
-        paths = [
-            o.output_path
-            for o in self.cell_outputs
-            if o.output_path is not None
-        ]
-        declared = [o if isinstance(o, str) else o.path for o in self.outputs]
-        for path in paths:
-            if paths.count(path) > 1:
-                raise ValueError(f"{path} is saved from more than one cell")
-            if path in declared:
-                raise ValueError(
-                    f"{path} is a cell output, so it can't be in 'outputs' too"
-                )
+        check_cell_outputs_unique(self.cell_outputs, self.outputs)
         if self.cell_outputs and self.language not in (None, "python"):
             raise ValueError("Cell outputs are only saved from Python")
         return self
@@ -3725,6 +3730,188 @@ class JupyterNotebookStage(Stage):
             ),
             PathOutput(path=self.html_path, storage=self.html_storage),
         ] + self.cell_output_paths
+
+
+class MarimoStage(Stage):
+    """A stage that runs a marimo notebook, by default in the environment
+    its ``# /// script`` block declares.
+    """
+
+    notebook_path: RelativeChildPathString = Field(
+        description="Path to the marimo notebook to run."
+    )
+    environment: str = Field(
+        default=INLINE_ENVIRONMENT_NAME,
+        description=(
+            "Name of the environment in which to run this stage. Omit it to "
+            "run the notebook with uv in the environment its '# /// script' "
+            "block declares (PEP 723), as marimo's sandbox does, locked in "
+            "a '.lock' file beside it."
+        ),
+        json_schema_extra=_allow_null_without_default,
+    )
+    # The .python-version uv reads for a notebook's own environment, as seen
+    # from the stage's wdir, found when it's preprocessed
+    _python_version_path: str | None = PrivateAttr(default=None)
+
+    @field_validator("environment", mode="before")
+    @classmethod
+    def default_null_environment(cls, value: Any) -> Any:
+        return INLINE_ENVIRONMENT_NAME if value is None else value
+
+    @property
+    def uses_inline_environment(self) -> bool:
+        return self.environment == INLINE_ENVIRONMENT_NAME
+
+    @property
+    def dvc_deps(self) -> list[str]:
+        deps = [self.notebook_path]
+        if self.uses_inline_environment:
+            from calkit.environments.inline import get_lock_path
+
+            deps.append(get_lock_path(self.notebook_path))
+            if self._python_version_path is not None:
+                deps.append(self.path_from_wdir(self._python_version_path))
+        return deps + super().dvc_deps
+
+    def preprocess(
+        self,
+        project_dir: str | None,
+        is_output: Callable[[str], bool],
+        write_files: bool = False,
+        is_exact_output: Callable[[str], bool] | None = None,
+    ) -> None:
+        """Find the ``.python-version`` uv picks the interpreter for a
+        notebook's own environment with, checking another stage doesn't
+        make the notebook, since then there'd be no lock for it until that
+        ran.
+        """
+        from calkit.environments.inline import get_python_version_path
+
+        if not self.uses_inline_environment:
+            return
+        notebook_path = posixpath.normpath(
+            posixpath.join(self.wdir or "", self.notebook_path)
+        )
+        if is_output(notebook_path):
+            raise ValueError(
+                f"Stage '{self.name}' runs {notebook_path}, which another "
+                "stage makes, so it can't use the environment the notebook "
+                "declares; set the stage's environment"
+            )
+        self._python_version_path = get_python_version_path(
+            notebook_path, project_dir=project_dir or ""
+        )
+
+
+class MarimoNotebookStage(MarimoStage):
+    """A stage that runs a marimo notebook, saving values, figures, and
+    tables it defines, e.g., for a LaTeX document to cite.
+
+    marimo defines each global variable in one cell only, so a cell output
+    is named by its variable alone, and saved after the whole notebook
+    runs.
+    """
+
+    kind: Literal["marimo-notebook"] = "marimo-notebook"
+    cell_outputs: list[NotebookCellOutput] = Field(
+        default=[],
+        description="Values, figures, and tables the notebook defines, by "
+        "variable name, saved by Calkit when the notebook runs, so it "
+        "doesn't have to write them.",
+    )
+    html_path: str | None = Field(
+        default=None,
+        description="Path to also save the notebook to as static HTML, "
+        "showing each cell's output. marimo runs the notebook again to make "
+        "it.",
+    )
+    html_storage: Literal["git", "dvc"] | None = Field(
+        default="dvc", description="Where to store the HTML."
+    )
+    html_include_code: bool = Field(
+        default=True, description="Include the notebook's code in the HTML."
+    )
+
+    @field_validator("html_path")
+    @classmethod
+    def check_html_path(cls, value: str | None) -> str | None:
+        if value is not None and not value.endswith(".html"):
+            raise ValueError("HTML path must end with .html")
+        return value
+
+    @model_validator(mode="after")
+    def check_cell_outputs(self) -> "MarimoNotebookStage":
+        for o in self.cell_outputs:
+            if o.cell_id is not None:
+                raise ValueError(
+                    "A marimo notebook's outputs are named by variable, "
+                    "not cell"
+                )
+            if o.variable_name is None:
+                raise ValueError(
+                    f"Name the variable holding {o.output_path}, since "
+                    "marimo notebooks are saved by variable"
+                )
+        check_cell_outputs_unique(self.cell_outputs, self.outputs)
+        return self
+
+    @property
+    def values_path(self) -> str:
+        """Where the values it defines are saved."""
+        from calkit.notebooks import get_notebook_values_path
+
+        return get_notebook_values_path(self.notebook_path)
+
+    @property
+    def cell_output_paths(self) -> list[PathOutput]:
+        """The files its cell outputs are saved to: the values file, if
+        any are values, and each figure and table.
+        """
+        outs = []
+        if any(o.kind == "value" for o in self.cell_outputs):
+            outs.append(PathOutput(path=self.values_path, storage="git"))
+        for o in self.cell_outputs:
+            if o.output_path is not None:
+                outs.append(
+                    PathOutput(path=o.output_path, storage=o.stored_with)
+                )
+        return outs
+
+    @property
+    def html_outputs(self) -> list[PathOutput]:
+        """Return the HTML, if saved, so its storage can be respected."""
+        if self.html_path is None:
+            return []
+        return [PathOutput(path=self.html_path, storage=self.html_storage)]
+
+    @property
+    def dvc_outs(self) -> list[str | dict]:
+        outs = super().dvc_outs
+        for out in self.cell_output_paths:
+            outs.append({out.path: {"cache": out.storage == "dvc"}})
+        if self.html_path is not None and self.html_storage is not None:
+            outs.append(
+                {self.html_path: {"cache": self.html_storage == "dvc"}}
+            )
+        return outs
+
+    @property
+    def dvc_cmd(self) -> str:
+        # Without an environment, it runs in the one its notebook declares
+        cmd = "calkit nb execute-marimo --no-check"
+        if not self.uses_inline_environment:
+            cmd += f" --environment {self.inner_environment}"
+        for out in self.cell_outputs:
+            cmd += f' --output "{out.to_arg()}"'
+        if self.html_path is not None:
+            cmd += f' --html "{self.html_path}"'
+            if not self.html_include_code:
+                cmd += " --no-include-code"
+        cmd += f' "{self.notebook_path}"'
+        if self.scheduler is not None:
+            cmd = self.scheduler_cmd + " --command -- " + cmd
+        return cmd
 
 
 class WordToPdfStage(Stage):
@@ -4469,8 +4656,11 @@ class MarimoHtmlWasmStage(Stage):
     validate_notebook: bool = Field(
         default=True,
         description="Run the notebook before exporting, to catch one that "
-        "would fail in the browser.",
+        "would fail in the browser. Skipped when a 'marimo-notebook' stage "
+        "runs it.",
     )
+    # Whether another stage runs the notebook, found when it's preprocessed
+    _notebook_run_elsewhere: bool = PrivateAttr(default=False)
 
     @model_validator(mode="after")
     def check_include_paths_have_a_stable_dep(self) -> MarimoHtmlWasmStage:
@@ -4539,7 +4729,7 @@ class MarimoHtmlWasmStage(Stage):
             cmd += f" --mode {self.mode}"
         if self.show_code:
             cmd += " --show-code"
-        if not self.validate_notebook:
+        if not self.validate_notebook or self._notebook_run_elsewhere:
             cmd += " --no-validate"
         if self.layout_path is not None:
             cmd += f" --layout {shlex.quote(self.layout_path)}"
@@ -4860,6 +5050,7 @@ class Pipeline(Model):
                 | SBatchStage
                 | MapPathsStage
                 | MarimoHtmlWasmStage
+                | MarimoNotebookStage
                 | MarkdownStage
                 | SkipJsonSchema[_MarkdownPdfStage]
                 | ProcedureStage
@@ -5238,6 +5429,11 @@ class Pipeline(Model):
         An iterated stage's outputs are patterns, e.g., ``plot-{n}.png``,
         which match whatever each iteration makes.
         """
+
+        def get_project_notebook_path(stage: Any) -> str:
+            path = posixpath.join(stage.wdir or "", stage.notebook_path)
+            return posixpath.normpath(path.replace("\\", "/"))
+
         outputs: set[str] = set()
         patterns: list[re.Pattern[str]] = []
         for stage in self.stages.values():
@@ -5274,6 +5470,18 @@ class Pipeline(Model):
                 write_files=write_files,
                 is_exact_output=outputs.__contains__,
             )
+        # A WASM export needn't run a notebook to check it when another stage
+        # runs it anyway
+        run_notebook_paths = {
+            get_project_notebook_path(s)
+            for s in self.stages.values()
+            if isinstance(s, MarimoStage) and not s.frozen
+        }
+        for stage in self.stages.values():
+            if isinstance(stage, MarimoHtmlWasmStage):
+                stage._notebook_run_elsewhere = (
+                    get_project_notebook_path(stage) in run_notebook_paths
+                )
         # A Quarto document embedding a notebook another stage executes waits
         # for that stage, which writes outputs into it without declaring it
         # as an output, through one it does declare, and depends on the

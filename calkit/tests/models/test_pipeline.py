@@ -27,6 +27,7 @@ from calkit.models.pipeline import (
     ManualStepStage,
     MapPathsStage,
     MarimoHtmlWasmStage,
+    MarimoNotebookStage,
     MarkdownStage,
     MatlabCommandStage,
     MatlabScriptStage,
@@ -2237,6 +2238,153 @@ def test_marimohtmlwasmstage():
         validate_notebook=False,
     )
     assert " --no-validate" in s.dvc_cmd
+    # It's skipped when another stage runs the notebook anyway, as seen from
+    # each stage's wdir
+    for other in [
+        {"kind": "marimo-notebook", "notebook_path": "nbs/notebook.py"},
+        {"kind": "marimo-notebook", "notebook_path": "notebook.py"}
+        | {"wdir": "nbs"},
+        {"kind": "marimo-notebook", "notebook_path": "nbs\\notebook.py"},
+        {"kind": "marimo-notebook", "notebook_path": "other.py"},
+        # A frozen stage doesn't run it
+        {"kind": "marimo-notebook", "notebook_path": "nbs/notebook.py"}
+        | {"frozen": True},
+    ]:
+        pipeline = Pipeline.model_validate(
+            {
+                "stages": {
+                    "build-app": {
+                        "kind": "marimo-html-wasm",
+                        "environment": "py",
+                        "notebook_path": "nbs/notebook.py",
+                        "output_dir": "app",
+                    },
+                    "other": other,
+                }
+            }
+        )
+        pipeline.preprocess_stages(None)
+        skipped = other["notebook_path"] != "other.py" and not other.get(
+            "frozen"
+        )
+        assert (" --no-validate" in pipeline.stages["build-app"].dvc_cmd) is (
+            skipped
+        )
+
+
+def test_marimonotebookstage(tmp_path):
+    s = MarimoNotebookStage(
+        name="fit",
+        environment="py",
+        notebook_path="nbs/fit.py",
+        cell_outputs=[
+            {"kind": "value", "variable_name": "k"},
+            {
+                "kind": "figure",
+                "variable_name": "fig",
+                "output_path": "figures/fit.pdf",
+                "storage": "git",
+            },
+            {
+                "kind": "table",
+                "variable_name": "df",
+                "output_path": "tables/rates.tex",
+                "format": ".2f",
+            },
+        ],
+    )
+    sd = s.to_dvc()
+    assert sd["cmd"] == (
+        "calkit nb execute-marimo --no-check --environment py "
+        '--output "kind=value,variable_name=k" '
+        '--output "kind=figure,variable_name=fig,output_path=figures/fit.pdf" '
+        '--output "kind=table,variable_name=df,output_path=tables/rates.tex,'
+        'format=.2f" "nbs/fit.py"'
+    )
+    assert sd["deps"] == ["nbs/fit.py"]
+    # Values go in Git, beside where a Jupyter notebook's would
+    assert sd["outs"] == [
+        {".calkit/notebooks/outputs/nbs/fit.py/values.json": {"cache": False}},
+        {"figures/fit.pdf": {"cache": False}},
+        {"tables/rates.tex": {"cache": False}},
+    ]
+    # Without outputs, it just runs the notebook
+    s = MarimoNotebookStage(
+        name="fit", environment="py", notebook_path="fit.py"
+    )
+    assert s.dvc_cmd == (
+        'calkit nb execute-marimo --no-check --environment py "fit.py"'
+    )
+    assert s.dvc_outs == []
+    # It can save the notebook as HTML too, from marimo's own run
+    s = MarimoNotebookStage(
+        name="fit",
+        environment="py",
+        notebook_path="fit.py",
+        html_path="html/fit.html",
+        html_include_code=False,
+    )
+    assert s.dvc_cmd == (
+        "calkit nb execute-marimo --no-check --environment py "
+        '--html "html/fit.html" --no-include-code "fit.py"'
+    )
+    assert s.dvc_outs == [{"html/fit.html": {"cache": True}}]
+    assert s.html_outputs == [PathOutput(path="html/fit.html", storage="dvc")]
+    s.html_storage = "git"
+    assert s.dvc_outs == [{"html/fit.html": {"cache": False}}]
+    s.html_storage = None
+    assert s.dvc_outs == []
+    with pytest.raises(ValidationError, match="must end with .html"):
+        MarimoNotebookStage(
+            name="fit",
+            environment="py",
+            notebook_path="fit.py",
+            html_path="fit.pdf",
+        )
+    # Without an environment, it runs in the one its notebook declares, as
+    # marimo's sandbox does, locked beside it
+    for environment in [{}, {"environment": None}]:
+        s = MarimoNotebookStage.model_validate(
+            {"name": "fit", "notebook_path": "nbs/fit.py"} | environment
+        )
+        assert s.uses_inline_environment
+        assert s.dvc_cmd == 'calkit nb execute-marimo --no-check "nbs/fit.py"'
+        assert s.dvc_deps == ["nbs/fit.py", "nbs/fit.py.lock"]
+        assert "environment" not in s.to_ck_dict()
+    os.makedirs(tmp_path / "nbs")
+    (tmp_path / ".python-version").write_text("3.12\n")
+    s.preprocess(str(tmp_path), is_output=lambda p: False)
+    assert s.dvc_deps == ["nbs/fit.py", "nbs/fit.py.lock", ".python-version"]
+    with pytest.raises(ValueError, match="another stage makes"):
+        s.preprocess(str(tmp_path), is_output=lambda p: p == "nbs/fit.py")
+    # Outputs are named by variable, since marimo defines each in one cell
+    bad_outputs = [
+        [{"kind": "value", "variable_name": "k", "cell_id": "abc"}],
+        [{"kind": "figure", "cell_id": "abc", "output_path": "f.pdf"}],
+        [{"kind": "value", "variable_name": "k"}] * 2,
+    ]
+    for cell_outputs in bad_outputs:
+        with pytest.raises(ValidationError):
+            MarimoNotebookStage(
+                name="fit",
+                environment="py",
+                notebook_path="fit.py",
+                cell_outputs=cell_outputs,
+            )
+    with pytest.raises(ValidationError, match="can't be in 'outputs'"):
+        MarimoNotebookStage(
+            name="fit",
+            environment="py",
+            notebook_path="fit.py",
+            outputs=["f.pdf"],
+            cell_outputs=[
+                {
+                    "kind": "figure",
+                    "variable_name": "f",
+                    "output_path": "f.pdf",
+                }
+            ],
+        )
 
 
 def test_mappathsstage_rejects_paths_outside_the_project():

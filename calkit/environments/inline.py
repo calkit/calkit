@@ -118,17 +118,27 @@ def lock(script_path: str, force: bool = False, verbose: bool = False) -> str:
     return lock_path
 
 
+# The field holding the script of each stage kind that can run in the
+# environment its script declares
+SCRIPT_PATH_FIELDS = {
+    "python-script": "script_path",
+    "marimo-notebook": "notebook_path",
+}
+
+
 def get_stage_script_path(stage: dict) -> str | None:
     """Return the project-relative path of a stage's script, if it's a
-    Python script stage run in the environment the script declares.
+    Python script or marimo notebook stage run in the environment the
+    script declares.
     """
     from calkit.models.pipeline import INLINE_ENVIRONMENT_NAME
 
-    if stage.get("kind") != "python-script":
+    field = SCRIPT_PATH_FIELDS.get(str(stage.get("kind")))
+    if field is None:
         return None
     if stage.get("environment") not in (None, INLINE_ENVIRONMENT_NAME):
         return None
-    script_path = stage.get("script_path")
+    script_path = stage.get(field)
     if not script_path:
         return None
     return os.path.normpath(os.path.join(stage.get("wdir") or "", script_path))

@@ -1413,6 +1413,67 @@ def test_get_notebook_from_repo_marimo(
     assert nb.output_format != "source"
     assert nb.stage is None
     assert nb.app is None
+    # A notebook its stage saves as HTML shows that instead, once it's been
+    # saved
+    (repo_dir / "calkit.yaml").write_text(
+        "pipeline:\n"
+        "  stages:\n"
+        "    notebook-html:\n"
+        "      kind: marimo-notebook\n"
+        "      notebook_path: notebook.py\n"
+        "      html_path: notebook.html\n"
+        "      html_storage: git\n"
+        "      wdir: .\n"
+    )
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Add HTML stage"])
+    nb = app.projects.get_notebook_from_repo(
+        project=project, repo=repo, path="notebook.py"
+    )
+    assert nb.output_format == "source"
+    (repo_dir / "notebook.html").write_text("<p>Saved</p>")
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Save HTML"])
+    nb = app.projects.get_notebook_from_repo(
+        project=project, repo=repo, path="notebook.py"
+    )
+    assert nb.stage == "notebook-html"
+    assert nb.output_format == "html"
+    assert nb.content is not None
+    assert base64.b64decode(nb.content) == b"<p>Saved</p>"
+
+
+def test_get_marimo_html_path() -> None:
+    def make_ck_info(**stage: object) -> dict:
+        stage = {"kind": "marimo-notebook", "notebook_path": "nb.py"} | stage
+        return {"pipeline": {"stages": {"html": stage}}}
+
+    for path, ck_info, expected in [
+        ("nb.py", make_ck_info(html_path="html/nb.html"), "html/nb.html"),
+        ("./nb.py", make_ck_info(html_path="nb.html"), "nb.html"),
+        # Both paths are relative to the stage's wdir
+        (
+            "sub/nb.py",
+            make_ck_info(html_path="nb.html", wdir="sub"),
+            "sub/nb.html",
+        ),
+        ("nb.py", make_ck_info(html_path="nb.html", wdir="sub"), None),
+        # Without storage, the HTML isn't kept anywhere to show
+        ("nb.py", make_ck_info(html_path="nb.html", html_storage=None), None),
+        (
+            "nb.py",
+            make_ck_info(html_path="nb.html", notebook_path="o.py"),
+            None,
+        ),
+        (
+            "nb.py",
+            make_ck_info(html_path="nb.html", kind="marimo-html-wasm"),
+            None,
+        ),
+        ("nb.py", make_ck_info(), None),
+        ("nb.py", {}, None),
+    ]:
+        assert app.projects.get_marimo_html_path(path, ck_info) == expected
 
 
 def test_link_notebook_to_stage_and_app() -> None:
@@ -1501,7 +1562,9 @@ def test_notebooks_from_ck_info() -> None:
     )
 
 
-def test_find_notebook_paths_in_tree(tmp_path: Path) -> None:
+def test_find_notebook_paths_in_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     repo_dir = tmp_path / "repo"
     repo = git.Repo.init(repo_dir)
     repo.git.config(["user.name", "CI Test"])
@@ -1539,6 +1602,40 @@ def test_find_notebook_paths_in_tree(tmp_path: Path) -> None:
     # A symlinked directory pointing back up the tree doesn't hang the walk
     (repo_dir / "loop").symlink_to(repo_dir)
     assert "loop" not in str(
+        app.projects.find_notebook_paths_in_tree(
+            app.projects.get_repo_tree_for_ref(repo, None)
+        )
+    )
+    # A marimo notebook is found by what its start says, not its extension,
+    # outside folders of installed packages, and only so many .py files are
+    # read
+    (repo_dir / "loop").unlink()
+    repo.git.checkout(["main" if "main" in repo.heads else "master"])
+    marimo_source = "import marimo\napp = marimo.App()\n"
+    (repo_dir / "notebooks" / "explore.py").write_text(marimo_source)
+    (repo_dir / "notebooks" / "helper.py").write_text("x = 1\n")
+    (repo_dir / "big.py").write_text(marimo_source + "#" * 2_000_000)
+    for venv_path in ["venv/pyvenv.cfg", "node_modules/pkg/package.json"]:
+        (repo_dir / venv_path).parent.mkdir(parents=True)
+        (repo_dir / venv_path).write_text("")
+        (repo_dir / venv_path).with_name("nb.py").write_text(marimo_source)
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Add marimo notebook"])
+    tree = app.projects.get_repo_tree_for_ref(repo, None)
+    assert app.projects.find_notebook_paths_in_tree(tree) == [
+        "big.py",
+        "notebooks/explore.py",
+        "notebooks/nested.ipynb",
+        "top.ipynb",
+    ]
+    monkeypatch.setattr(app.projects, "MARIMO_SCAN_MAX_FILES", 2)
+    assert "notebooks/explore.py" in app.projects.find_notebook_paths_in_tree(
+        tree
+    )
+    (repo_dir / "a.py").write_text("x = 1\n")
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Add script read first"])
+    assert "notebooks/explore.py" not in (
         app.projects.find_notebook_paths_in_tree(
             app.projects.get_repo_tree_for_ref(repo, None)
         )

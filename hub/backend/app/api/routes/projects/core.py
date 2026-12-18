@@ -12260,7 +12260,7 @@ def get_project_notebooks(
     tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
     notebooks = app.projects.notebooks_from_ck_info(ck_info)
     declared_paths = {nb["path"] for nb in notebooks}
-    # Also detect undeclared .ipynb files not under hidden directories
+    # Also detect undeclared notebooks not under hidden directories
     try:
         for rel in app.projects.find_notebook_paths_in_tree(tree):
             if rel not in declared_paths:
@@ -12293,11 +12293,32 @@ def get_project_notebooks(
             )
         except HTTPException:
             continue
-        # A marimo notebook is a Python module, and running it produces an
-        # app rather than an executed copy of itself, so there's no HTML
-        # export to look for and its source is what there is to show
+        # A marimo notebook shows the HTML a stage saves it as, if any, or
+        # else its source, since running it otherwise makes no copy of itself
         if app.projects.item_is_marimo_notebook(notebook["path"], item):
             notebook["output_format"] = "source"
+            marimo_html_path = app.projects.get_marimo_html_path(
+                notebook["path"], ck_info
+            )
+            if marimo_html_path is not None:
+                try:
+                    html_item = app.projects.get_contents_from_tree(
+                        project=project,
+                        tree=tree,
+                        path=marimo_html_path,
+                        ck_info=ck_info_full,
+                        dvc_lock_outs=dvc_lock_outs,
+                        zip_path_map=zip_path_map,
+                    )
+                    # HTML in DVC that was never pushed has nothing to show
+                    if (
+                        html_item.content is not None
+                        or html_item.url is not None
+                    ):
+                        item = html_item
+                        notebook["output_format"] = "html"
+                except HTTPException:
+                    pass
         else:
             try:
                 # If the notebook has a pre-built HTML output, prefer that

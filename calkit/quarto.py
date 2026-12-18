@@ -1188,8 +1188,9 @@ local function get_results_path(source, kind)
   if kind ~= "path" and result_paths[source] ~= nil then
     path = result_paths[source]
   end
-  -- A notebook stands for the values the pipeline saves from its cells
-  if path:lower():match("%.ipynb$") then
+  -- A notebook, Jupyter or marimo, stands for the values the pipeline
+  -- saves from its cells
+  if path:lower():match("%.ipynb$") or path:lower():match("%.py$") then
     path = ".calkit/notebooks/outputs/" .. normpath(path) .. "/values.json"
   end
   -- As Calkit records it, e.g., without a leading ./, and an absolute

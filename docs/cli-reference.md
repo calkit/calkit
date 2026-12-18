@@ -2204,16 +2204,17 @@ Options:
 
 Work with computational notebooks.
 
-| Command                                                             | Description                                                                           |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| [`clean`](#subcommand-notebooks-nb-clean)                           | Clean notebook and place a copy in the cleaned notebooks directory.                   |
-| [`clean-all`](#subcommand-notebooks-nb-clean-all)                   | Clean all notebooks in the pipeline.                                                  |
-| [`check-kernel`](#subcommand-notebooks-nb-check-kernel)             | Check that an environment has a registered Jupyter kernel.                            |
-| [`execute`](#subcommand-notebooks-nb-execute)                       | Execute notebook and place a copy in the relevant directory.                          |
-| [`add-output`](#subcommand-notebooks-nb-add-output)                 | Save a value, figure, or table from a cell each time the pipeline runs the notebook.  |
-| [`remove-output`](#subcommand-notebooks-nb-remove-output)           | Stop saving a value, figure, or table from a notebook's cell.                         |
-| [`outputs`](#subcommand-notebooks-nb-outputs)                       | List values, figures, and tables saved from a notebook's cells, and how to cite each. |
-| [`export-marimo-wasm`](#subcommand-notebooks-nb-export-marimo-wasm) | Export a marimo notebook to a WebAssembly app.                                        |
+| Command                                                             | Description                                                                                                                                    |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`clean`](#subcommand-notebooks-nb-clean)                           | Clean notebook and place a copy in the cleaned notebooks directory.                                                                            |
+| [`clean-all`](#subcommand-notebooks-nb-clean-all)                   | Clean all notebooks in the pipeline.                                                                                                           |
+| [`check-kernel`](#subcommand-notebooks-nb-check-kernel)             | Check that an environment has a registered Jupyter kernel.                                                                                     |
+| [`execute`](#subcommand-notebooks-nb-execute)                       | Execute notebook and place a copy in the relevant directory.                                                                                   |
+| [`add-output`](#subcommand-notebooks-nb-add-output)                 | Save a value, figure, or table from a cell each time the pipeline runs the notebook.                                                           |
+| [`remove-output`](#subcommand-notebooks-nb-remove-output)           | Stop saving a value, figure, or table from a notebook's cell.                                                                                  |
+| [`outputs`](#subcommand-notebooks-nb-outputs)                       | List values, figures, and tables saved from a notebook's cells, and how to cite each.                                                          |
+| [`execute-marimo`](#subcommand-notebooks-nb-execute-marimo)         | Run a marimo notebook, saving values, figures, and tables it defines, e.g., for a LaTeX document to cite, and optionally the notebook as HTML. |
+| [`export-marimo-wasm`](#subcommand-notebooks-nb-export-marimo-wasm) | Export a marimo notebook to a WebAssembly app.                                                                                                 |
 
 <a id="subcommand-notebooks-nb-clean"></a>
 
@@ -2398,6 +2399,35 @@ Options:
 | Option   | Type    | Required | Default | Description         |
 | -------- | ------- | -------- | ------- | ------------------- |
 | `--json` | boolean | no       | False   | Print them as JSON. |
+
+<a id="subcommand-notebooks-nb-execute-marimo"></a>
+
+#### `calkit notebooks|nb execute-marimo`
+
+Run a marimo notebook, saving values, figures, and tables it defines, e.g., for a LaTeX document to cite, and optionally the notebook as HTML.
+
+Usage:
+
+```text
+calkit notebooks|nb execute-marimo [OPTIONS] PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                  |
+| -------- | ---- | -------- | ------- | ---------------------------- |
+| `path`   | str  | yes      |         | Path to the marimo notebook. |
+
+Options:
+
+| Option                | Type      | Required | Default | Description                                                                                                                                                               |
+| --------------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--environment`, `-e` | str       | no       |         | Environment to run the notebook in, which must include marimo; if not given, the one its '# /// script' block declares, locked beside it.                                 |
+| `--no-check`          | boolean   | no       | False   | Do not check environment before running.                                                                                                                                  |
+| `--output`, `-o`      | list[str] | no       |         | Value, figure, or table the notebook defines to save, e.g., 'kind=value,variable_name=k' or 'kind=figure,variable_name=fig,output_path=figures/fit.pdf'. Can be repeated. |
+| `--html`              | str       | no       |         | Also save the notebook as static HTML here, with marimo's 'export html', which runs it again.                                                                             |
+| `--no-include-code`   | boolean   | no       | False   | Leave the notebook's code out of HTML.                                                                                                                                    |
+| `--verbose`, `-v`     | boolean   | no       | False   | Print verbose output.                                                                                                                                                     |
 
 <a id="subcommand-notebooks-nb-export-marimo-wasm"></a>
 
@@ -3616,10 +3646,11 @@ Options:
 
 Open things.
 
-| Command                               | Description                                                  |
-| ------------------------------------- | ------------------------------------------------------------ |
-| [`project`](#subcommand-open-project) | Open a project on this machine in its editor, from anywhere. |
-| [`kit`](#subcommand-open-kit)         | Open the project in a file's calkit.                         |
+| Command                                 | Description                                                       |
+| --------------------------------------- | ----------------------------------------------------------------- |
+| [`project`](#subcommand-open-project)   | Open a project on this machine in its editor, from anywhere.      |
+| [`notebook`](#subcommand-open-notebook) | Open a notebook in the environment its pipeline stage runs it in. |
+| [`kit`](#subcommand-open-kit)           | Open the project in a file's calkit.                              |
 
 <a id="subcommand-open-project"></a>
 
@@ -3650,6 +3681,35 @@ Options:
 | `--with`, `-w` | str     | no       |         | Editor to open it with instead of the default, e.g., 'jupyterlab', or a command that takes the folder.                              |
 | `--checkout`   | str     | no       |         | Checkout to open, e.g., one of its Git worktrees, rather than finding one.                                                          |
 | `--hub`        | str     | no       |         | Hub to clone it from if it isn't here, e.g., https://calkit.example.edu, or localhost for a development hub. Defaults to calkit.io. |
+
+<a id="subcommand-open-notebook"></a>
+
+#### `calkit open notebook`
+
+Open a notebook in the environment its pipeline stage runs it in.
+
+A marimo notebook opens in marimo, and a Jupyter notebook in JupyterLab with a kernel for the environment, unless another editor is given. A marimo notebook whose stage names no environment opens in marimo's sandbox, in the environment its '# /// script' block declares.
+
+Usage:
+
+```text
+calkit open notebook [OPTIONS] PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description           |
+| -------- | ---- | -------- | ------- | --------------------- |
+| `path`   | str  | yes      |         | Path of the notebook. |
+
+Options:
+
+| Option                | Type    | Required | Default | Description                                                                                                 |
+| --------------------- | ------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------- |
+| `--environment`, `-e` | str     | no       |         | Environment to open it in instead of its stage's.                                                           |
+| `--with`, `-w`        | str     | no       |         | Editor to open it with instead of marimo or JupyterLab, e.g., 'vscode', or a command that takes the folder. |
+| `--no-check`          | boolean | no       | False   | Don't check the environment before opening.                                                                 |
+| `--verbose`, `-v`     | boolean | no       | False   | Print verbose output.                                                                                       |
 
 <a id="subcommand-open-kit"></a>
 

@@ -3166,7 +3166,7 @@ def _resolve_source(
 
     def get_results_path(source_path: str) -> str:
         source_path = Path(source_path).as_posix()
-        if source_path.lower().endswith(".ipynb"):
+        if source_path.lower().endswith((".ipynb", ".py")):
             return get_notebook_values_path(source_path)
         return source_path
 

@@ -1,0 +1,86 @@
+owner: calkit
+name: example-marimo
+hub: https://calkit.io
+title: marimo notebooks to LaTeX paper example
+description: >-
+  Two marimo notebooks, one processing data and one making figures, whose
+  values, figures, and table a LaTeX paper cites by name, ready to link to
+  Overleaf.
+
+requirements:
+  - docker
+  - uv
+
+environments:
+  tex:
+    kind: docker
+    image: ghcr.io/calkit/latex:0.1.8
+    description: Calkit's TeX Live image via Docker.
+
+pipeline:
+  stages:
+    process:
+      kind: marimo-notebook
+      notebook_path: notebooks/process.py
+      inputs:
+        - data/cooling.csv
+      outputs:
+        - path: results/cooling.csv
+          storage: git
+      cell_outputs:
+        - kind: value
+          variable_name: ambient_temp
+        - kind: value
+          variable_name: initial_temp
+        - kind: value
+          variable_name: cooling_rate
+        - kind: value
+          variable_name: time_constant
+        - kind: value
+          variable_name: rmse
+        - kind: value
+          variable_name: drinkable_temp
+        - kind: value
+          variable_name: drinkable_time
+    figures:
+      kind: marimo-notebook
+      notebook_path: notebooks/figures.py
+      inputs:
+        - results/cooling.csv
+      cell_outputs:
+        - kind: figure
+          variable_name: fig_cooling
+          output_path: figures/cooling.pdf
+          storage: git
+        - kind: figure
+          variable_name: fig_residuals
+          output_path: figures/residuals.pdf
+          storage: git
+        - kind: table
+          variable_name: checkpoints
+          output_path: tables/checkpoints.tex
+          format: .1f
+    build-paper:
+      kind: latex
+      target_path: paper/main.tex
+      environment: tex
+      pdf_storage: git
+
+publications:
+  - path: paper/main.pdf
+    kind: journal-article
+    title: How long until the coffee is cool enough to drink?
+    description: >-
+      A short paper citing the notebooks' values, figures, and table.
+    stage: build-paper
+
+figures:
+  - path: figures/cooling.pdf
+    title: Coffee cooling
+    description: Measured and modeled temperature of the coffee.
+    stage: figures
+  - path: figures/residuals.pdf
+    title: Cooling model residuals
+    description: Measured minus modeled temperature.
+    stage: figures
+git_repo_url: https://github.com/calkit/calkit

@@ -1,0 +1,62 @@
+name: Publish marimo extension
+
+# The default token needs no write access; jobs elevate as needed
+permissions:
+  contents: read
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  build:
+    name: Build distribution 📦
+    # Tags look like marimo-ext/vX.Y.Z, matching the other extensions'
+    # convention, so releasing one doesn't publish the others
+    if: startsWith(github.event.release.tag_name, 'marimo-ext/v')
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: marimo-ext
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Set the version from the release tag
+        env:
+          TAG_NAME: ${{ github.event.release.tag_name }}
+        # The tag is the source of truth, rather than something kept in sync
+        # by hand
+        run: |
+          version="${TAG_NAME#marimo-ext/v}"
+          sed -i "s/^version = .*/version = \"${version}\"/" pyproject.toml
+          grep -q "^version = \"${version}\"$" pyproject.toml
+      - name: Test
+        run: uv run --isolated --no-project --with pytest --with marimo --with-editable . pytest -p no:cacheprovider
+      - name: Build a binary wheel and a source tarball
+        run: uv build -o dist
+      - name: Store the distribution packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: marimo-ext-distributions
+          path: marimo-ext/dist/
+  publish-to-pypi:
+    name: Publish to PyPI
+    needs:
+      - build
+    runs-on: ubuntu-latest
+    # PyPI's trusted publisher for calkit-marimo names this workflow and
+    # environment
+    environment:
+      name: pypi
+      url: https://pypi.org/p/calkit-marimo
+    permissions:
+      id-token: write # Mandatory for trusted publishing
+    steps:
+      - name: Download all the dists
+        uses: actions/download-artifact@v8
+        with:
+          name: marimo-ext-distributions
+          path: dist/
+      - name: Publish distribution 📦 to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1

@@ -69,6 +69,30 @@ calkit new project my-package \
     --from https://github.com/calkit/calkit/examples/markdown-python
 ```
 
+<!-- TODO: needs human review -->
+
+## marimo notebooks to a LaTeX paper
+
+[GitHub repo](https://github.com/calkit/calkit/tree/main/examples/marimo)
+
+Features:
+
+- One marimo notebook for processing data and another for figures,
+  each running in the environment its script block declares
+- Values, figures, and a table cited by name in a LaTeX paper with
+  `calkit.sty`, with nothing copied into it by hand
+- A paper folder ready to link to Overleaf with
+  `calkit overleaf link paper --new`
+
+Create a copy with:
+
+```sh
+calkit new project my-project \
+    --from https://github.com/calkit/calkit/examples/marimo
+```
+
+See [the tutorial](tutorials/marimo-overleaf.md) for how it works.
+
 ## MATLAB
 
 [Project page](https://calkit.io/calkit/example-matlab) |

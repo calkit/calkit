@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import subprocess
+import sys
 import tempfile
 
 import pytest
@@ -149,6 +150,10 @@ def test_get_notebook_values_path():
     assert (
         calkit.notebooks.get_notebook_of_values_path("results/v.json") is None
     )
+    # A marimo notebook's are kept the same way
+    path = calkit.notebooks.get_notebook_values_path("nbs/fit.py")
+    assert path == ".calkit/notebooks/outputs/nbs/fit.py/values.json"
+    assert calkit.notebooks.get_notebook_of_values_path(path) == "nbs/fit.py"
 
 
 def test_cell_ids():
@@ -828,3 +833,146 @@ def test_add_cell_outputs_kept_in_dvc(tmp_dir):
     stage = calkit.load_calkit_info()["pipeline"]["stages"]["fit"]
     storage = {o["output_path"]: o["storage"] for o in stage["cell_outputs"]}
     assert storage == {"g.png": "dvc", "h.png": "git"}
+
+
+# Stands in for a marimo notebook, since marimo isn't installed for tests:
+# what marimo.App().run() returns, i.e., its outputs and what it defines
+FAKE_MARIMO_NOTEBOOK = """
+# Detected by its marimo.App() call, which is in this comment instead
+from helper import K
+
+
+class Fig:
+    def savefig(self, path, **kwargs):
+        with open(path, "w") as f:
+            f.write("figure")
+
+
+class App:
+    def run(self):
+        return (), {
+            "k": K,
+            "rates": {"25C": 0.0309, "bad": float("nan")},
+            "rows": [["T", "k"], [25, 0.0309]],
+            "fig": Fig(),
+            "obj": object(),
+        }
+
+
+app = App()
+"""
+
+
+def test_marimo_cell_outputs(tmp_path):
+    os.makedirs(tmp_path / "nbs")
+    (tmp_path / "nbs" / "fit.py").write_text(FAKE_MARIMO_NOTEBOOK)
+    # It imports from its own folder, as when run as a script
+    (tmp_path / "nbs" / "helper.py").write_text("K = 1.5\n")
+    outputs = [
+        {"kind": "value", "variable_name": "k"},
+        {"kind": "value", "variable_name": "rates"},
+        {"kind": "table", "variable_name": "rows", "output_path": "t.csv"},
+        {"kind": "figure", "variable_name": "fig", "output_path": "f/a.pdf"},
+    ]
+
+    def run(outputs: list[dict]) -> subprocess.CompletedProcess:
+        source = calkit.notebooks.get_marimo_runner_source(
+            "nbs/fit.py", outputs, "out/values.json", "out/tables"
+        )
+        (tmp_path / "run.py").write_text(source)
+        return subprocess.run(
+            [sys.executable, "run.py"],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+        )
+
+    res = run(outputs)
+    assert res.returncode == 0, res.stderr
+    with open(tmp_path / "out" / "values.json") as f:
+        assert json.load(f) == {
+            "k": 1.5,
+            "rates": {"25C": 0.0309, "bad": None},
+        }
+    with open(tmp_path / "out" / "tables" / "2.json") as f:
+        assert json.load(f)["data"] == [[25, 0.0309]]
+    assert (tmp_path / "f" / "a.pdf").read_text() == "figure"
+    # What can't be saved says why, without a traceback
+    for output, message in [
+        (
+            {"kind": "value", "variable_name": "nope"},
+            "there's no variable 'nope' after running the notebook",
+        ),
+        (
+            {"kind": "value", "variable_name": "obj"},
+            "can't save 'obj' after running the notebook, since it's an "
+            "object",
+        ),
+    ]:
+        res = run([output])
+        assert res.returncode == 1
+        assert res.stderr.strip().startswith(message.split(",")[0])
+        assert "Traceback" not in res.stderr
+    # A marimo notebook's outputs are added to its stage by variable alone
+    (tmp_path / "calkit.yaml").write_text(
+        "pipeline:\n"
+        "  stages:\n"
+        "    fit:\n"
+        "      kind: marimo-notebook\n"
+        "      notebook_path: nbs/fit.py\n"
+        "      environment: py\n"
+        "    other:\n"
+        "      kind: python-script\n"
+        "      script_path: other.py\n"
+        "      environment: py\n"
+    )
+    wdir = str(tmp_path)
+    added = calkit.notebooks.add_cell_outputs(
+        "nbs/fit.py", outputs[:2], wdir=wdir
+    )
+    assert added["stage"] == "fit"
+    assert added["citations"] == [
+        r"\ckvalue{nbs/fit.py}{k}",
+        r"\ckvalue{nbs/fit.py}{rates}",
+    ]
+    assert added["warning"] is None
+    added = calkit.notebooks.add_cell_outputs(
+        "nbs/fit.py", [outputs[3]], wdir=wdir
+    )
+    assert added["outputs"][0]["storage"] == "git"
+    for kwargs in [
+        {"outputs": [outputs[0] | {"cell_id": "abc"}]},
+        {"outputs": [outputs[0]], "cell_index": 0},
+    ]:
+        with pytest.raises(ValueError, match="named by variable"):
+            calkit.notebooks.add_cell_outputs(
+                "nbs/fit.py", wdir=wdir, **kwargs
+            )
+    with pytest.raises(ValueError, match="Name the variable"):
+        calkit.notebooks.add_cell_outputs(
+            "nbs/fit.py",
+            [{"kind": "figure", "output_path": "g.pdf"}],
+            wdir=wdir,
+        )
+    # One run as a script says how to save outputs from it
+    with pytest.raises(
+        ValueError, match="change its kind to 'marimo-notebook'"
+    ):
+        calkit.notebooks.add_cell_outputs("other.py", outputs[:1], wdir=wdir)
+    # Listed with what the last run saved
+    os.makedirs(tmp_path / ".calkit/notebooks/outputs/nbs/fit.py")
+    (tmp_path / ".calkit/notebooks/outputs/nbs/fit.py/values.json").write_text(
+        '{"k": 1.5}'
+    )
+    described = calkit.notebooks.list_cell_outputs("nbs/fit.py", wdir=wdir)
+    assert [(d["kind"], d.get("saved_value")) for d in described] == [
+        ("value", 1.5),
+        ("value", None),
+        ("figure", None),
+    ]
+    assert (
+        calkit.notebooks.remove_cell_outputs(
+            "nbs/fit.py", variable_name="rates", wdir=wdir
+        )
+        == 1
+    )

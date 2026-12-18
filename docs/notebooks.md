@@ -76,6 +76,13 @@ calkit new uv-venv \
 You can then start JupyterLab in this environment with
 `calkit xenv -n py jupyter lab`.
 
+<!-- TODO: needs human review -->
+
+Once a stage runs the notebook, as below,
+`calkit open notebook my-notebook.ipynb` opens it in JupyterLab
+with a kernel for the stage's environment,
+or in another editor with `--with`, e.g., `--with vscode`.
+
 Note the environment only needs to be created once per project.
 If the project is cloned onto a new machine,
 the environment does not need to be recreated,
@@ -442,3 +449,118 @@ pipeline:
 ```
 
 For more information, see [pipeline iteration](pipeline/index.md#iteration).
+
+<!-- TODO: needs human review -->
+
+## marimo notebooks
+
+A [marimo](https://marimo.io) notebook can save values, figures, and tables
+for a document the same way.
+Add it to the pipeline with `calkit xr`,
+which gives it a `marimo-notebook` stage:
+
+```sh
+calkit xr analysis.py
+```
+
+marimo defines each variable in one cell,
+so an output is named by its variable alone, without a cell:
+
+```sh
+calkit nb add-output analysis.py value -v k_25
+calkit nb add-output analysis.py figure -v fig -o figures/decay.pdf
+calkit nb add-output analysis.py table -v rates_df -o tables/rates.tex
+```
+
+```yaml
+pipeline:
+  stages:
+    analysis:
+      kind: marimo-notebook
+      notebook_path: analysis.py
+      cell_outputs:
+        - kind: value
+          variable_name: k_25
+        - kind: figure
+          variable_name: fig
+          output_path: figures/decay.pdf
+          storage: git
+```
+
+The stage runs the notebook as a script,
+from the project's folder,
+then saves what it names after every cell has run.
+A LaTeX document cites a value with the notebook's path,
+e.g., `\ckvalue[.3f]{analysis.py}{k_25}`,
+and a figure or table with `\ckfigure` or `\cktable`.
+
+Without an `environment`,
+the stage runs the notebook in the one its `# /// script` block declares,
+which is what `marimo edit --sandbox` writes,
+locked beside it, e.g., in `analysis.py.lock`,
+as for a [script that declares its own](environments.md#scripts-that-declare-their-own).
+`calkit xr` uses it when the block says `requires-python`.
+Otherwise, give the stage an environment that includes marimo.
+Either way, the notebook's environment needs marimo, but not Calkit.
+
+To edit the notebook in the environment its stage runs it in, run:
+
+```sh
+calkit open notebook analysis.py
+```
+
+For the environment its block declares, that's marimo's sandbox,
+which syncs it from the same lock.
+For one in `calkit.yaml`, marimo runs in that environment,
+which must include it.
+
+To keep the notebook as HTML showing what each cell output,
+e.g., to read without running it or to link to,
+give the stage an `html_path`:
+
+```yaml
+pipeline:
+  stages:
+    analysis:
+      kind: marimo-notebook
+      notebook_path: analysis.py
+      html_path: html/analysis.html
+      html_storage: git
+```
+
+marimo runs the notebook again to make it.
+Set `html_include_code: false` to leave the code out.
+On the Calkit Hub, the project's notebooks page shows this HTML,
+or the notebook's source without it.
+For an app that runs in the browser instead,
+see [apps](apps.md).
+
+To run the pipeline from the notebook,
+e.g., after changing a calculation,
+add `calkit-marimo` to the notebook's environment,
+e.g., with `uv add --script analysis.py calkit-marimo`.
+It depends only on marimo,
+and runs the `calkit` installed on your machine.
+Then add a button:
+
+```python
+import calkit_marimo as ckm
+
+run = ckm.run_button(overleaf=True)
+run
+```
+
+and in another cell:
+
+```python
+ckm.run_pipeline(run, overleaf=True)
+```
+
+Clicking it runs the pipeline,
+syncing with Overleaf before and after with `overleaf=True`,
+as `calkit run --overleaf` does,
+then lists what the notebook saves and how to cite each.
+The pipeline runs the notebook again in a process of its own,
+so what a document shows always comes from a pipeline run,
+not the open session.
+See [the tutorial](tutorials/marimo-overleaf.md) for the whole workflow.

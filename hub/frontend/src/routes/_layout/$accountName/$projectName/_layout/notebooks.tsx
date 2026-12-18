@@ -24,8 +24,8 @@ import { type Notebook, ProjectsService } from "../../../../../client"
 import { ArtifactCompareModal } from "../../../../../components/Common/ArtifactCompareModal"
 import PageMenu from "../../../../../components/Common/PageMenu"
 import NotebookRunLauncher from "../../../../../components/Notebooks/NotebookRunLauncher"
-import useProject from "../../../../../hooks/useProject"
 import NotebookView from "../../../../../components/Notebooks/NotebookView"
+import useProject from "../../../../../hooks/useProject"
 
 const notebookSearchSchema = z.object({
   ref: z.string().optional(),
@@ -277,8 +277,9 @@ function Notebooks() {
                 title="No notebooks found"
                 hint={
                   <>
-                    Add an <Code>.ipynb</Code> file to the repo, or declare one
-                    in <Code>calkit.yaml</Code> to show it here.
+                    Add an <Code>.ipynb</Code> file or marimo notebook to the
+                    repo, or declare one in <Code>calkit.yaml</Code> to show it
+                    here.
                   </>
                 }
                 docsUrl="https://docs.calkit.org/notebooks/"

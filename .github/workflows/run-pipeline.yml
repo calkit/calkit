@@ -24,7 +24,7 @@ concurrency:
 env:
   # The examples in this repo, not those in submodules, which have workflows
   # of their own, nor multi-hpc, whose stages need a cluster
-  EXAMPLES: '["latex-word","markdown","markdown-python","myst","quarto","subprojects"]'
+  EXAMPLES: '["latex-word","marimo","markdown","markdown-python","myst","quarto","subprojects"]'
 
 jobs:
   run:
@@ -194,6 +194,12 @@ jobs:
         uses: ./actions/run
         with:
           working_directory: examples/latex-word
+          login_ghcr: "false"
+      - name: Run marimo
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && contains(fromJSON(env.SELECTED || env.EXAMPLES), 'marimo') }}
+        uses: ./actions/run
+        with:
+          working_directory: examples/marimo
           login_ghcr: "false"
       - name: Run markdown
         if: ${{ !cancelled() && steps.install.outcome == 'success' && contains(fromJSON(env.SELECTED || env.EXAMPLES), 'markdown') }}

@@ -2264,6 +2264,10 @@ class RepoTree(ABC):
     def read_text(self, path: str, encoding: str = "utf-8") -> str:
         return self.read_bytes(path).decode(encoding)
 
+    def read_head(self, path: str, n_bytes: int) -> bytes:
+        """The first ``n_bytes`` of a file."""
+        return self.read_bytes(path)[:n_bytes]
+
     @abstractmethod
     def size(self, path: str) -> int: ...
 
@@ -2497,6 +2501,12 @@ class GitTree(RepoTree):
     def read_bytes(self, path: str) -> bytes:
         with self._lock:
             return self._get(path).data_stream.read()
+
+    def read_head(self, path: str, n_bytes: int) -> bytes:
+        # Streamed, so a big file isn't decompressed whole for its start
+        with self._lock:
+            head: bytes = self._get(path).data_stream.read(n_bytes)
+            return head
 
     def size(self, path: str) -> int:
         with self._lock:

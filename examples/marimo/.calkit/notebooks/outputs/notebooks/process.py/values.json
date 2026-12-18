@@ -1,0 +1,9 @@
+{
+  "ambient_temp": 21.0,
+  "initial_temp": 87.42682869662931,
+  "cooling_rate": 0.04460381534893945,
+  "time_constant": 22.419606757334876,
+  "rmse": 0.37938099563354394,
+  "drinkable_temp": 60.0,
+  "drinkable_time": 11.939323378902973
+}

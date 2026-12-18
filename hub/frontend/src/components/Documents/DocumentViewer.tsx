@@ -42,8 +42,7 @@ import {
 import type { AxiosError } from "axios"
 import mixpanel from "mixpanel-browser"
 import { Fragment, useEffect, useMemo, useRef, useState } from "react"
-import { createPortal } from "react-dom"
-import { FaCodeBranch, FaSync } from "react-icons/fa"
+import { FaHistory, FaSync } from "react-icons/fa"
 import {
   FiChevronDown,
   FiDownload,
@@ -114,6 +113,8 @@ export interface ViewerSearch {
   compare_view?: "side-by-side" | "latex-diff" | "source"
   // Commit of the document's history shown rather than the latest
   at?: string
+  // Heading or outline section scrolled to, by its title
+  section?: string
 }
 
 interface Commit {
@@ -751,9 +752,9 @@ interface DocumentViewerProps {
   // In the page beside a list rather than over it, which then lists a
   // folder's files itself
   inline?: boolean
-  // Where to show the history instead of beside the document, e.g., under
-  // the page's list
-  historyContainer?: HTMLElement | null
+  // Where to show the table of contents instead of beside the document,
+  // e.g., under the page's list
+  contentsContainer?: HTMLElement | null
 }
 
 export default function DocumentViewer({
@@ -768,7 +769,7 @@ export default function DocumentViewer({
   onLabel,
   isLabeling,
   inline = false,
-  historyContainer,
+  contentsContainer,
 }: DocumentViewerProps) {
   const search = useSearch({ strict: false }) as ViewerSearch
   const navigate = useNavigate()
@@ -793,8 +794,6 @@ export default function DocumentViewer({
     })
   }, [latestDoc.path])
   const panelBg = useColorModeValue("white", "gray.800")
-  const selectedBg = useColorModeValue("blue.50", "whiteAlpha.200")
-  const hoverBg = useColorModeValue("gray.100", "whiteAlpha.100")
   // The document as it was at a commit picked from its history, read-only
   const at = search.at
   const atQuery = useQuery({
@@ -925,6 +924,9 @@ export default function DocumentViewer({
   // documents scrolling, and Escape leaves it
   const centerRef = useRef<HTMLDivElement>(null)
   const [fullscreen, setFullscreen] = useState(false)
+  // The table of contents beside the document, unless the page has a place
+  const [contentsBox, setContentsBox] = useState<HTMLDivElement | null>(null)
+  const contentsTarget = contentsContainer ?? contentsBox
   useEffect(() => {
     const onChange = () =>
       setFullscreen(document.fullscreenElement === centerRef.current)
@@ -1067,6 +1069,9 @@ export default function DocumentViewer({
   } else if (mode === "built" && doc.built?.format === "pdf") {
     content = (
       <PdfAnnotator
+        contentsContainer={contentsTarget}
+        section={search.section}
+        onSectionChange={(section) => setSearch({ section })}
         defaultScale={
           doc.category === "presentation" ? undefined : "page-width"
         }
@@ -1086,10 +1091,20 @@ export default function DocumentViewer({
   } else if (mode === "built" && doc.presentation) {
     content = <PresentationView presentation={doc.presentation} />
   } else if (mode === "built" && doc.publication) {
-    content = <PublicationView publication={doc.publication} />
+    content = (
+      <PublicationView
+        publication={doc.publication}
+        contentsContainer={contentsTarget}
+        section={search.section}
+        onSectionChange={(section) => setSearch({ section })}
+      />
+    )
   } else if (mode === "source" && engine && sourcePath) {
     content = (
       <DocumentView
+        contentsContainer={contentsTarget}
+        section={search.section}
+        onSectionChange={(section) => setSearch({ section })}
         engine={engine}
         ownerName={ownerName}
         projectName={projectName}
@@ -1171,6 +1186,22 @@ export default function DocumentViewer({
             </Button>
           </ButtonGroup>
         )}
+        <Tooltip label="History">
+          <IconButton
+            size="sm"
+            variant="ghost"
+            aria-label="History"
+            icon={<FaHistory />}
+            onClick={() => {
+              track("Opened document compare")
+              setSearch({
+                compare_open: true,
+                base_ref: historyQuery.data?.find((c) => c.hash === at)
+                  ?.short_hash,
+              })
+            }}
+          />
+        </Tooltip>
         <Tooltip label="Full screen">
           <IconButton
             size="sm"
@@ -1194,92 +1225,11 @@ export default function DocumentViewer({
       </HStack>
     </>
   )
-  const historyItem = (
-    key: string,
-    selected: boolean,
-    onClick: () => void,
-    children: React.ReactNode,
-  ) => (
-    <Box
-      key={key}
-      px={2}
-      py={1}
-      borderRadius="md"
-      cursor="pointer"
-      bg={selected ? selectedBg : undefined}
-      _hover={{ bg: selected ? selectedBg : hoverBg }}
-      onClick={onClick}
-    >
-      {children}
-    </Box>
-  )
-  const history = (
-    <Box>
-      <Flex align="center" mb={1}>
-        <Text fontWeight="semibold" fontSize="sm">
-          History
-        </Text>
-        {
-          <Tooltip label="Compare versions">
-            <IconButton
-              ml="auto"
-              size="xs"
-              variant="ghost"
-              aria-label="Compare versions"
-              icon={<FaCodeBranch />}
-              onClick={() => {
-                track("Opened document compare")
-                setSearch({
-                  compare_open: true,
-                  base_ref: historyQuery.data?.find((c) => c.hash === at)
-                    ?.short_hash,
-                })
-              }}
-            />
-          </Tooltip>
-        }
-      </Flex>
-      <VStack align="stretch" spacing={0.5}>
-        {historyItem(
-          "latest",
-          !at,
-          () => setSearch({ at: undefined }),
-          <Text fontSize="xs">{pageRef ? pageRef : "Latest"}</Text>,
-        )}
-        {historyQuery.isPending ? (
-          <Spinner size="sm" color="ui.main" m={2} />
-        ) : (
-          historyQuery.data?.map((c) =>
-            historyItem(
-              c.hash,
-              c.hash === at,
-              () => {
-                track("Viewed document version")
-                setSearch({ at: c.hash })
-              },
-              <>
-                <Text fontSize="xs" noOfLines={2} title={c.summary}>
-                  {c.summary}
-                </Text>
-                <Text fontSize="2xs" color="gray.500" noOfLines={1}>
-                  <Code fontSize="2xs" mr={1}>
-                    {c.short_hash}
-                  </Code>
-                  {new Date(c.timestamp).toLocaleDateString()} · {c.author}
-                </Text>
-              </>,
-            ),
-          )
-        )}
-      </VStack>
-    </Box>
-  )
   const body = (
     <>
-      {historyContainer && createPortal(history, historyContainer)}
       <VStack
-        display={historyContainer ? "none" : undefined}
-        w="220px"
+        display={contentsContainer ? "none" : undefined}
+        w={files.length > 0 ? "220px" : undefined}
         flexShrink={0}
         overflowY="auto"
         align="stretch"
@@ -1309,7 +1259,7 @@ export default function DocumentViewer({
             ))}
           </Box>
         )}
-        {history}
+        <Box ref={setContentsBox} />
       </VStack>
       <Box
         ref={centerRef}

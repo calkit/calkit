@@ -477,6 +477,11 @@ interface PdfAnnotatorProps {
   toolbarAction?: ReactNode
   // Built from LaTeX, so comments live in its source rather than here
   latex?: boolean
+  // Where to show the PDF's outline rather than in its toolbar
+  contentsContainer?: HTMLElement | null
+  // The outline's section shown, by title, and when another is picked
+  section?: string
+  onSectionChange?: (title: string) => void
 }
 
 export default function PdfAnnotator({
@@ -492,6 +497,9 @@ export default function PdfAnnotator({
   externalScrollRef,
   toolbarAction,
   latex = false,
+  contentsContainer,
+  section,
+  onSectionChange,
 }: PdfAnnotatorProps) {
   const { user } = useAuth()
   const queryClient = useQueryClient()
@@ -778,6 +786,9 @@ export default function PdfAnnotator({
         source={artifactType}
         toolbarAction={toolbarAction}
         onLinkClick={openProjectLink}
+        contentsContainer={contentsContainer}
+        section={section}
+        onSectionChange={onSectionChange}
       />
       {figurePath && (
         <ArtifactCompareModal

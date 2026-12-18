@@ -12,9 +12,20 @@ interface PubViewProps {
   // button. Shown for PDF publications (the only type with a toolbar) and in
   // the no-content fallback, so an unbuilt publication can still be edited.
   toolbarAction?: ReactNode
+  // Where to show its table of contents, rather than in the viewer
+  contentsContainer?: HTMLElement | null
+  // The section shown, by title, and when another is picked
+  section?: string
+  onSectionChange?: (title: string) => void
 }
 
-function PublicationView({ publication, toolbarAction }: PubViewProps) {
+function PublicationView({
+  publication,
+  toolbarAction,
+  contentsContainer,
+  section,
+  onSectionChange,
+}: PubViewProps) {
   let contentView = <>Not set</>
   if (
     publication.path.endsWith(".pdf") &&
@@ -30,6 +41,9 @@ function PublicationView({ publication, toolbarAction }: PubViewProps) {
         source="showcase"
         defaultScale="page-width"
         toolbarAction={toolbarAction}
+        contentsContainer={contentsContainer}
+        section={section}
+        onSectionChange={onSectionChange}
       />
     )
   } else if (
@@ -42,6 +56,9 @@ function PublicationView({ publication, toolbarAction }: PubViewProps) {
         content={publication.content}
         url={publication.url}
         path={publication.path}
+        contentsContainer={contentsContainer}
+        section={section}
+        onSectionChange={onSectionChange}
       />
     )
   } else if (

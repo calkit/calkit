@@ -1791,12 +1791,15 @@ def plan_ck_components(
             problems.append(f"calkit.yaml names no value '{c.path}'")
             continue
         rel, problem, here = find(c)
+        # A percent-encoded file-parts path, e.g., for a reference key with
+        # a colon, would otherwise start a TeX comment
+        tex_rel = rel.replace("%", "\\%").replace("#", "\\#") if rel else rel
         if c.name:
-            link = f"results?path={rel}\\string&key={c.key}" if rel else ""
+            link = f"results?path={tex_rel}\\string&key={c.key}" if rel else ""
             lines.append(f"\\cksetname{{{c.name}}}{{{link}}}\n")
         elif c.label and rel:
             # What a name given a key links to
-            lines.append(f"\\cksetpath{{{c.label}}}{{{rel}}}\n")
+            lines.append(f"\\cksetpath{{{c.label}}}{{{tex_rel}}}\n")
         if rel is None:
             # A reference with no values recorded has no file of them
             problems.append(

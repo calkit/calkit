@@ -28,6 +28,14 @@ except ImportError:  # pragma: no cover - depends on the libyaml build
 logger = logging.getLogger(__name__)
 
 
+def get_cli_env() -> dict[str, str]:
+    """The environment to run the calkit CLI in a project's checkout with:
+    the hub's, with the project's ``.env`` ignored, since anyone who can push
+    to the project writes it, and no background upgrade check.
+    """
+    return {**os.environ, "CALKIT_NO_DOTENV": "1", "CI": "1"}
+
+
 def load_yaml_fast(data: str | bytes) -> Any:
     """Parse YAML we only read from and never write back.
 

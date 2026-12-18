@@ -5,6 +5,7 @@ import { useRouter } from "@tanstack/react-router"
 import { useRef } from "react"
 
 import { ProjectsService } from "../../client"
+import { drawDiagrams } from "../../lib/diagrams"
 import { hasRelativeAssets, inlineRelativeAssets } from "../../lib/htmlAssets"
 import { decodeBase64Utf8 } from "../../lib/strings"
 import HeadingContents, {
@@ -130,9 +131,23 @@ function SandboxedHtml({
     retry: false,
     staleTime: Number.POSITIVE_INFINITY,
   })
-  const doc = needsAssets
+  const assembled = needsAssets
     ? withAssets.data ?? (withAssets.isError ? raw : undefined)
     : raw
+  // Mermaid diagrams, e.g., Calkit's provenance, which the page's own
+  // loader can't reach from a frame
+  const hasDiagrams =
+    assembled != null && /<pre class="(?:ck-)?mermaid">/.test(assembled)
+  const drawn = useQuery({
+    queryKey: ["sandboxed-html-diagrams", assembled],
+    queryFn: () => drawDiagrams(assembled!),
+    enabled: hasDiagrams,
+    retry: false,
+    staleTime: Number.POSITIVE_INFINITY,
+  })
+  const doc = hasDiagrams
+    ? drawn.data ?? (drawn.isError ? assembled : undefined)
+    : assembled
   if (doc == null) {
     return (
       <Flex height={height} align="center" justify="center" color="gray.500">

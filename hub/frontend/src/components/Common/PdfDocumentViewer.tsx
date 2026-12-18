@@ -20,9 +20,6 @@ import {
   Text,
   useColorModeValue,
 } from "@chakra-ui/react"
-import LoadingSpinner from "./LoadingSpinner"
-import Tooltip from "./Tooltip"
-import { safeHref } from "../../lib/strings"
 import mixpanel from "mixpanel-browser"
 import type { PDFDocumentProxy } from "pdfjs-dist"
 import {
@@ -46,6 +43,9 @@ import {
   type Scaled,
   type ScaledPosition,
 } from "react-pdf-highlighter"
+import { safeHref } from "../../lib/strings"
+import LoadingSpinner from "./LoadingSpinner"
+import Tooltip from "./Tooltip"
 import "react-pdf-highlighter/dist/style.css"
 import {
   FiChevronDown,
@@ -219,6 +219,9 @@ interface PdfDocumentViewerProps {
   // then shows `downloadDisabledHint`.
   allowDownload?: boolean
   downloadDisabledHint?: ReactNode
+  // Handles a link clicked in the document, returning whether it did, e.g.,
+  // to open the project's figure over the page rather than in a new tab
+  onLinkClick?: (href: string) => boolean
 }
 
 const highlightSx = {
@@ -244,6 +247,7 @@ export default function PdfDocumentViewer({
   toolbarAction,
   allowDownload = true,
   downloadDisabledHint,
+  onLinkClick,
 }: PdfDocumentViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   // Gate rendering until the next animation frame. In React StrictMode dev,
@@ -271,6 +275,16 @@ export default function PdfDocumentViewer({
       display="flex"
       flexDirection="column"
       sx={highlightSx}
+      onClickCapture={(e) => {
+        // A modified click still opens a new tab
+        if (!onLinkClick || e.metaKey || e.ctrlKey || e.shiftKey) return
+        const link = (e.target as HTMLElement).closest?.("a[href]")
+        const href = link?.getAttribute("href")
+        if (href && onLinkClick(href)) {
+          e.preventDefault()
+          e.stopPropagation()
+        }
+      }}
     >
       {pdfReady && (
         <PdfLoader

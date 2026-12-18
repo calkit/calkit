@@ -42,6 +42,7 @@ import { ExternalLinkIcon } from "@chakra-ui/icons"
 import { FaCheck, FaGithub, FaUndo } from "react-icons/fa"
 
 import type { AxiosError } from "axios"
+import mixpanel from "mixpanel-browser"
 import {
   type CommentHighlight,
   type LatexCommentThread,
@@ -53,11 +54,13 @@ import useAuth from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import { handleError } from "../../lib/errors"
 import { safeHref } from "../../lib/strings"
+import { ArtifactCompareModal } from "../Common/ArtifactCompareModal"
 import type { PanelComment } from "../Common/CommentsPanel"
 import PdfDocumentViewer, {
   type HighlightTransform,
   type OnSelectionFinished,
 } from "../Common/PdfDocumentViewer"
+import ComponentModal, { type ComponentTarget } from "./ComponentModal"
 
 // ---------------------------------------------------------------------------
 // Highlight shape that extends IHighlight with our DB id / comment body
@@ -493,6 +496,35 @@ export default function PdfAnnotator({
   const { user } = useAuth()
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
+  // A project figure, table, or result the document links to, opened over
+  // it rather than in a new tab
+  const [figurePath, setFigurePath] = useState<string | null>(null)
+  const [component, setComponent] = useState<ComponentTarget | null>(null)
+  const openProjectLink = (href: string) => {
+    let url: URL
+    try {
+      url = new URL(href, window.location.href)
+    } catch {
+      return false
+    }
+    const [, owner, project, page] = url.pathname.split("/")
+    const path = url.searchParams.get("path")
+    if (
+      !path ||
+      owner?.toLowerCase() !== ownerName.toLowerCase() ||
+      project?.toLowerCase() !== projectName.toLowerCase() ||
+      !["figures", "tables", "results"].includes(page)
+    )
+      return false
+    mixpanel.track("Opened component from PDF", {
+      project: `${ownerName}/${projectName}`,
+      doc_path: publicationPath,
+      kind: page,
+    })
+    if (page === "figures") setFigurePath(path)
+    else setComponent({ path })
+    return true
+  }
   const latexComments = useLatexComments(
     ownerName,
     projectName,
@@ -733,17 +765,40 @@ export default function PdfAnnotator({
   )
 
   return (
-    <PdfDocumentViewer
-      url={url}
-      highlights={highlights}
-      highlightTransform={highlightTransform}
-      onSelectionFinished={onSelectionFinished}
-      enableAreaSelection={(e) => e.altKey}
-      externalScrollRef={externalScrollRef}
-      pagedNav={pagedNav}
-      defaultScale={defaultScale}
-      source={artifactType}
-      toolbarAction={toolbarAction}
-    />
+    <>
+      <PdfDocumentViewer
+        url={url}
+        highlights={highlights}
+        highlightTransform={highlightTransform}
+        onSelectionFinished={onSelectionFinished}
+        enableAreaSelection={(e) => e.altKey}
+        externalScrollRef={externalScrollRef}
+        pagedNav={pagedNav}
+        defaultScale={defaultScale}
+        source={artifactType}
+        toolbarAction={toolbarAction}
+        onLinkClick={openProjectLink}
+      />
+      {figurePath && (
+        <ArtifactCompareModal
+          isOpen
+          onClose={() => setFigurePath(null)}
+          ownerName={ownerName}
+          projectName={projectName}
+          path={figurePath}
+          kind="figure"
+        />
+      )}
+      {component && (
+        <ComponentModal
+          isOpen
+          onClose={() => setComponent(null)}
+          ownerName={ownerName}
+          projectName={projectName}
+          target={component}
+          onChanged={() => {}}
+        />
+      )}
+    </>
   )
 }

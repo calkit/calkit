@@ -844,3 +844,33 @@ def test_global_search_finds_subprojects(
         db.commit()
     db.delete(account)
     db.commit()
+
+
+def test_get_marimo_editor(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.notebooks
+
+    monkeypatch.setattr(settings, "FRONTEND_HOST", "https://app.example.com/x")
+    app.notebooks.get_marimo_editor_html.cache_clear()
+    response = client.get("/marimo/editor")
+    app.notebooks.get_marimo_editor_html.cache_clear()
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    html = response.text
+    # The notebook comes from the URL fragment, so none is in the page for
+    # marimo to read first
+    assert "<marimo-code" not in html
+    assert "notebookCode" not in html
+    assert 'data-version="' in html
+    # What marimo saves to the fragment goes to the web app's origin only
+    assert '"https://app.example.com",' in html
+    assert "__CALKIT_FRONTEND_ORIGIN__" not in html
+    assert '"hashchange"' in html
+    # And it's kept out of the origin's storage, which other pages there
+    # could read
+    assert 'if (key === "marimo:file") return' in html
+    # An origin can't be told from a host without a scheme
+    monkeypatch.setattr(settings, "FRONTEND_HOST", "app.example.com")
+    with pytest.raises(ValueError, match="not a URL"):
+        app.notebooks.get_frontend_origin()

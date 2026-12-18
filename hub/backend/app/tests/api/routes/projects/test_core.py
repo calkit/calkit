@@ -4573,6 +4573,7 @@ def test_get_project_notebooks_finds_marimo_notebook(
     assert nb["app"] == "naca0012"
     # Nothing saves a copy of the notebook, so its source is shown
     assert nb["output_format"] == "source"
+    assert nb["marimo"]
     assert "marimo.App()" in base64.b64decode(nb["content"]).decode()
     # Once a stage saves one, that's shown instead
     ck_yaml_path = repo_dir / "calkit.yaml"

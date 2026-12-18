@@ -1405,12 +1405,14 @@ def test_get_notebook_from_repo_marimo(
     # There's no executed copy of a marimo notebook to render, so its source
     # is what gets shown
     assert nb.output_format == "source"
+    assert nb.marimo
     assert nb.content is not None
     assert "marimo.App()" in base64.b64decode(nb.content).decode()
     nb = app.projects.get_notebook_from_repo(
         project=project, repo=repo, path="helper.py"
     )
     assert nb.output_format != "source"
+    assert not nb.marimo
     assert nb.stage is None
     assert nb.app is None
     # A notebook its stage saves as HTML shows that instead, once it's been
@@ -1439,6 +1441,7 @@ def test_get_notebook_from_repo_marimo(
     )
     assert nb.stage == "notebook-html"
     assert nb.output_format == "html"
+    assert nb.marimo
     assert nb.content is not None
     assert base64.b64decode(nb.content) == b"<p>Saved</p>"
 

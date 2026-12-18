@@ -147,6 +147,7 @@ function NotebookInfo({
           projectName={projectName}
           path={notebook.path}
           stage={notebook.stage}
+          marimo={Boolean(notebook.marimo)}
           source="notebooks-page"
           isOpen={Boolean(runOpen)}
           onOpenChange={onRunOpenChange}

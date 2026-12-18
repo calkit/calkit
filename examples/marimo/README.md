@@ -36,12 +36,37 @@ calkit new project my-project \
     --from https://github.com/calkit/calkit/examples/marimo
 ```
 
-Edit a notebook from the project's root folder,
-since they read and write paths relative to it:
+<!-- TODO: needs human review -->
+
+## Working on the notebooks
+
+You need [uv](https://docs.astral.sh/uv/) and
+[Calkit](https://docs.calkit.org/installation/).
+From the project's root folder,
+since the notebooks read and write paths relative to it, run:
 
 ```sh
 uvx marimo edit --sandbox notebooks/process.py
 ```
+
+`--sandbox` runs the notebook in the environment its script block declares,
+synced from the `.lock` file beside it,
+which is the same environment the pipeline runs it in.
+A package you add in marimo is added to the block too.
+Open `notebooks/figures.py` the same way in another terminal.
+It reads `results/cooling.csv`, which `process.py` writes,
+and which is committed, so it opens without running anything first.
+
+What marimo shows is your session; the paper only changes when the pipeline
+runs. After saving a notebook, run:
+
+```sh
+calkit run
+```
+
+which reruns the notebooks whose code or inputs changed,
+saves what they define for the paper,
+and rebuilds `paper/main.pdf`.
 
 To save another value, figure, or table, define it in a variable and add it
 to the notebook's stage, e.g.:

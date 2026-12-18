@@ -1,5 +1,6 @@
 import { Badge, Box, Code, HStack, IconButton, Text } from "@chakra-ui/react"
 import { useNavigate } from "@tanstack/react-router"
+import mixpanel from "mixpanel-browser"
 import { FiMaximize2 } from "react-icons/fi"
 import { MdEdit } from "react-icons/md"
 
@@ -31,7 +32,12 @@ function ProjectShowcase({
 }: ProjectShowcaseProps) {
   const { showcaseRequest } = useProject(ownerName, projectName, gitRef)
   const navigate = useNavigate()
-  const openDocument = (path: string, edit: boolean) =>
+  const openDocument = (path: string, edit: boolean) => {
+    mixpanel.track("Opened document from showcase", {
+      project: `${ownerName}/${projectName}`,
+      doc_path: path,
+      edit,
+    })
     navigate({
       to: "/$accountName/$projectName/documents",
       params: { accountName: ownerName, projectName },
@@ -41,6 +47,7 @@ function ProjectShowcase({
         ...(gitRef ? { ref: gitRef } : {}),
       },
     } as any)
+  }
   return (
     <>
       {showcaseRequest.isPending ? (

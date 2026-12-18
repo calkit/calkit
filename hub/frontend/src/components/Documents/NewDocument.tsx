@@ -19,6 +19,7 @@ import {
 } from "@chakra-ui/react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { AxiosError } from "axios"
+import mixpanel from "mixpanel-browser"
 import { useState } from "react"
 
 import type {
@@ -147,6 +148,12 @@ export default function NewDocument({
         },
       }).then((response) => response.data),
     onSuccess: (doc) => {
+      mixpanel.track("Created document", {
+        project: `${accountName}/${projectName}`,
+        format,
+        kind: kind || null,
+        template: template || null,
+      })
       // A type set declares it a publication or presentation
       for (const key of ["documents", "publications", "presentations"])
         queryClient.invalidateQueries({

@@ -1046,6 +1046,13 @@ const DocumentEditor = ({
     let next: string
     try {
       next = engine.comments.add(text, sel.from, sel.to, newEntry(body))
+      mixpanel.track("Commented on document", {
+        project: `${ownerName}/${projectName}`,
+        doc_path: docPath,
+        action: "add",
+        kept_in: "source",
+        in_editor: true,
+      })
     } catch (e) {
       showToast(
         "Comment not added",
@@ -1107,6 +1114,10 @@ const DocumentEditor = ({
         const result = await git.save(commitMessage)
         if (result === "busy") return
         if (result === "saved") {
+          mixpanel.track(`Saved ${engine.name} changes`, {
+            project: `${ownerName}/${projectName}`,
+            doc_path: docPath,
+          })
           setSavedHere(true)
           setCommitMessage(defaultMessage)
           commitModal.onClose()

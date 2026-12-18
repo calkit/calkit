@@ -325,8 +325,14 @@ def test_latex_comments(
         assert resp.status_code == 200, resp.text
         assert resp.json()["source"] == "notes/notes.typ"
         notes_lines = origin_file("notes/notes.typ").split("\n")
+        # A comment on the whole document goes in its own block at the top
+        assert notes_lines[0] == "// Comments on the whole document"
         assert notes_lines[1].startswith("// COMMENT id=")
-        assert notes_lines[3:5] == ["//     Typst too.", "= Notes"]
+        assert notes_lines[3:6] == [
+            "//     Typst too.",
+            "",
+            '#import "calkit.typ": *',
+        ]
 
 
 def test_post_project_latex_comments_move(

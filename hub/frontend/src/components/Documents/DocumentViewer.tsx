@@ -1416,6 +1416,7 @@ export default function DocumentViewer({
       // Without a publication's build, its source, as text
       path={doc.publication ? doc.path : historyPath}
       kind={doc.publication ? "publication" : "file"}
+      sourcePath={doc.built ? doc.sourcePath ?? undefined : undefined}
       initialRef={search.base_ref}
       initialRef2={search.compare_ref}
       initialArtifact={doc.publication ?? undefined}

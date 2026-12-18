@@ -1946,22 +1946,18 @@ def extract_embedded_paths(
     unless given as ``quarto_dir``, e.g., by a caller reading a Git tree.
     """
     document_path = posixpath.normpath(Path(document_path).as_posix())
-    paths = []
+    paths: dict[str, None] = {}
     for m in _EMBED_RE.finditer(text):
         path = m.group("path")
         if path.startswith("/"):
-            base = (
-                quarto_dir
-                if quarto_dir is not None
-                else get_quarto_dir(document_path, wdir)
-            )
+            if quarto_dir is None:
+                quarto_dir = get_quarto_dir(document_path, wdir)
+            base = quarto_dir
             path = path.lstrip("/")
         else:
             base = posixpath.dirname(document_path)
-        path = posixpath.normpath(posixpath.join(base, path))
-        if path not in paths:
-            paths.append(path)
-    return paths
+        paths[posixpath.normpath(posixpath.join(base, path))] = None
+    return list(paths)
 
 
 def check_values(
@@ -2148,7 +2144,10 @@ def write_components(document_path: str, wdir: str | None = None) -> None:
     It's the same for every document, so it's written whenever the pipeline
     is compiled and kept in Git.
     """
+    from calkit.core import is_path_within
+
     ext_dir = get_extension_dir(document_path, wdir)
+    project_dir = os.path.realpath(wdir or ".")
     contents = {
         posixpath.join(ext_dir, "_extension.yml"): EXTENSION_YML,
         posixpath.join(ext_dir, "calkit.lua"): SHORTCODE_LUA,
@@ -2157,6 +2156,12 @@ def write_components(document_path: str, wdir: str | None = None) -> None:
     }
     for rel_path, content in contents.items():
         fpath = os.path.join(wdir or "", rel_path)
+        # Never through a link, e.g., one committed to Git, which could
+        # point at someone's own file
+        if os.path.islink(fpath) or not is_path_within(
+            os.path.realpath(os.path.dirname(fpath)), project_dir
+        ):
+            continue
         try:
             with open(fpath, encoding="utf-8") as f:
                 if f.read() == content:
@@ -3652,6 +3657,9 @@ class QuartoComment:
         ) -> str:
             parts = [f"#{ident}"] if ident else []
             for key, value in attrs:
+                # On one line, and without a shortcode, which Quarto runs
+                # even in an attribute, e.g., {{< env HOME >}} in a name
+                value = " ".join(value.split()).replace("{{", "{\u200b{")
                 value = value.replace("\\", "\\\\").replace('"', '\\"')
                 parts.append(f'{key}="{value}"')
             return "{" + " ".join(parts) + "}" if parts else ""

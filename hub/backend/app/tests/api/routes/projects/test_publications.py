@@ -983,6 +983,13 @@ def test_post_project_typst_components(
         assert body["provenance"] is None
         assert body["files"] == ["calkit.yaml"]
         post(path="paper/paper.md", status=422)
+        # A path named many times is listed once, and more unsaved text
+        # than an editor sends is refused
+        body = post({"paper/paper.typ": '#ckfigure("figures/x.png")\n' * 50})
+        assert body["missing"] == ["figures/x.png"]
+        assert len(body["problems"]) == 1
+        post({f"paper/{i}.typ": "" for i in range(201)}, status=422)
+        post({"paper/paper.typ": "x" * 8_000_001}, status=422)
 
 
 def test_post_project_myst_components(

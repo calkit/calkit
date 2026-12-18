@@ -182,6 +182,19 @@ def test_values(tmp_path, monkeypatch):
     mtime = (ext / "calkit.lua").stat().st_mtime_ns
     calkit.quarto.write_components("pub/index.ipynb")
     assert (ext / "calkit.lua").stat().st_mtime_ns == mtime
+    # Nothing is written through a link, which could point at someone's
+    # own file, or a folder outside the project
+    outside = tmp_path.parent / f"{tmp_path.name}-outside"
+    outside.mkdir()
+    (outside / "victim.txt").write_text("mine")
+    (ext / "calkit.lua").unlink()
+    (ext / "calkit.lua").symlink_to(outside / "victim.txt")
+    (tmp_path / "linked").mkdir()
+    (tmp_path / "linked" / "_extensions").symlink_to(outside)
+    calkit.quarto.write_components("pub/index.ipynb")
+    calkit.quarto.write_components("linked/index.qmd")
+    assert (outside / "victim.txt").read_text() == "mine"
+    assert sorted(p.name for p in outside.iterdir()) == ["victim.txt"]
     # In one, at its root, relative to wdir
     (tmp_path / "site" / "pages").mkdir(parents=True)
     (tmp_path / "site" / "_quarto.yml").write_text(
@@ -1523,6 +1536,15 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     out, added = add_comment(doc, 1, new)
     assert out.startswith('# Intro[>> Why?]{#c-0000beef author="Me"} {#sec-a}')
     assert (added.line, added.start) == (1, 7)
+    # A name can't start a line or run a shortcode, which Quarto runs even
+    # in attributes
+    rendered = QuartoComment(
+        [CommentEntry("Eve\n{{< include ../x >}}", "Hi.", "{{< env HOME >}}")]
+    ).render()
+    assert "\n" not in rendered and "{{" not in rendered
+    assert parse_comments(f"A {rendered}.\n")[0].entries[0].author == (
+        "Eve {\u200b{< include ../x >}}"
+    )
     out, added = add_comment(
         doc, 2, QuartoComment([CommentEntry("Me", "Hm.")])
     )

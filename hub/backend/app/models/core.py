@@ -2,7 +2,15 @@
 
 import uuid
 from datetime import date, datetime
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Union, get_args
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    ClassVar,
+    Literal,
+    Union,
+    get_args,
+)
 from urllib.parse import urlparse
 
 import sqlalchemy
@@ -18,6 +26,7 @@ if TYPE_CHECKING:
     # a runtime circular import.
     from app.models.releases import Release
 from pydantic import (
+    AfterValidator,
     BaseModel,
     EmailStr,
     computed_field,
@@ -2142,6 +2151,26 @@ class PublicationComponents(BaseModel):
     n_unknown: int
 
 
+# More unsaved text than an editor sends, so a request can't tie the hub up
+MAX_UNSAVED_FILES = 200
+MAX_UNSAVED_CHARS = 8_000_000
+
+
+def _check_unsaved_sources(sources: dict[str, str]) -> dict[str, str]:
+    if len(sources) > MAX_UNSAVED_FILES or (
+        sum(len(k) + len(v) for k, v in sources.items()) > MAX_UNSAVED_CHARS
+    ):
+        raise ValueError("Too much unsaved text")
+    return sources
+
+
+# Text that differs from what's committed, e.g., an editor's unsaved
+# changes, by repo-relative path
+UnsavedSources = Annotated[
+    dict[str, str], AfterValidator(_check_unsaved_sources)
+]
+
+
 class LatexComponentsRequest(BaseModel):
     """A LaTeX document to bring calkit.sty's components in for."""
 
@@ -2149,7 +2178,7 @@ class LatexComponentsRequest(BaseModel):
     path: str
     # Text that differs from what's committed, e.g., an editor's unsaved
     # changes, by repo-relative path
-    sources: dict[str, str] = {}
+    sources: UnsavedSources = {}
 
 
 class LatexComponents(BaseModel):
@@ -2174,7 +2203,7 @@ class QuartoComponentsRequest(BaseModel):
     path: str
     # Text that differs from what's committed, e.g., an editor's unsaved
     # changes, by repo-relative path
-    sources: dict[str, str] = {}
+    sources: UnsavedSources = {}
 
 
 class QuartoComponents(BaseModel):
@@ -2198,7 +2227,7 @@ class QuartoComponents(BaseModel):
 class TypstComponentsRequest(BaseModel):
     path: str
     # Unsaved text, by project path, read instead of what's committed
-    sources: dict[str, str] = {}
+    sources: UnsavedSources = {}
 
 
 class TypstComponents(BaseModel):
@@ -2221,7 +2250,7 @@ class TypstComponents(BaseModel):
 class MystComponentsRequest(BaseModel):
     path: str
     # Unsaved text, by project path, read instead of what's committed
-    sources: dict[str, str] = {}
+    sources: UnsavedSources = {}
 
 
 class MystComponents(BaseModel):

@@ -2,9 +2,15 @@ import { Flex, Spinner, Text } from "@chakra-ui/react"
 import { useQuery } from "@tanstack/react-query"
 import { useRouter } from "@tanstack/react-router"
 
+import { useRef } from "react"
+
 import { ProjectsService } from "../../client"
 import { hasRelativeAssets, inlineRelativeAssets } from "../../lib/htmlAssets"
 import { decodeBase64Utf8 } from "../../lib/strings"
+import HeadingContents, {
+  HEADINGS_SCRIPT,
+  type SectionProps,
+} from "./HeadingContents"
 
 interface SandboxedHtmlProps {
   title: string
@@ -18,6 +24,10 @@ interface SandboxedHtmlProps {
   /** Where the page is in the project, so what it loads by relative path,
    * e.g., a Quarto page's styles and figures, can be embedded in it. */
   path?: string
+  /** Where to show the page's headings as a table of contents. */
+  contentsContainer?: HTMLElement | null
+  section?: SectionProps["section"]
+  onSectionChange?: SectionProps["onSectionChange"]
 }
 
 // A project file as base64, from wherever the hub keeps it
@@ -71,7 +81,11 @@ function SandboxedHtml({
   url,
   height = "100%",
   path,
+  contentsContainer,
+  section,
+  onSectionChange,
 }: SandboxedHtmlProps) {
+  const frameRef = useRef<HTMLIFrameElement>(null)
   // The project page it's on, if any: it's also shown outside a router
   const router = useRouter({ warn: false })
   const { accountName, projectName } = (router?.state.matches.at(-1)?.params ??
@@ -130,14 +144,32 @@ function SandboxedHtml({
       </Flex>
     )
   }
+  // With somewhere to show them, the page sends up its headings, from the
+  // end of its body, the last one, since an inlined script can hold the text
+  const end = doc.lastIndexOf("</body>")
+  const script = `<script>${HEADINGS_SCRIPT}</script>`
+  const shown = !contentsContainer
+    ? doc
+    : end < 0
+      ? doc + script
+      : doc.slice(0, end) + script + doc.slice(end)
   return (
-    <iframe
-      title={title}
-      style={{ height, width: "100%", border: "none" }}
-      sandbox="allow-scripts allow-popups"
-      referrerPolicy="no-referrer"
-      srcDoc={doc}
-    />
+    <>
+      <iframe
+        ref={frameRef}
+        title={title}
+        style={{ height, width: "100%", border: "none" }}
+        sandbox="allow-scripts allow-popups"
+        referrerPolicy="no-referrer"
+        srcDoc={shown}
+      />
+      <HeadingContents
+        frameRef={frameRef}
+        container={contentsContainer}
+        section={section}
+        onSectionChange={onSectionChange}
+      />
+    </>
   )
 }
 

@@ -43,6 +43,10 @@ import { load as yamlLoad } from "js-yaml"
 import mixpanel from "mixpanel-browser"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { FiFile, FiGrid, FiHash, FiImage } from "react-icons/fi"
+import HeadingContents, {
+  HEADINGS_SCRIPT,
+  type SectionProps,
+} from "../Common/HeadingContents"
 import Tooltip from "../Common/Tooltip"
 
 import {
@@ -129,7 +133,7 @@ function decoratePreview(html: string, y: number): string {
       style +
       html.slice(head.index + head[0].length)
     : style + html
-  const extra = `<script>addEventListener('load',()=>scrollTo(0,${Math.round(y)}));addEventListener('scroll',()=>parent.postMessage({ckPreviewScroll:scrollY},'*'),{passive:true});${PREVIEW_LINKS};${PREVIEW_SELECTION}</script>`
+  const extra = `<script>addEventListener('load',()=>scrollTo(0,${Math.round(y)}));addEventListener('scroll',()=>parent.postMessage({ckPreviewScroll:scrollY},'*'),{passive:true});${PREVIEW_LINKS};${PREVIEW_SELECTION};${HEADINGS_SCRIPT}</script>`
   // The last one, since an inlined script can hold the text too
   const end = styled.lastIndexOf("</body>")
   return end < 0
@@ -1766,6 +1770,10 @@ interface DocumentViewProps {
   reloadKey?: number
   // A branch, tag, or commit to show it at, rather than the project's head
   gitRef?: string
+  // Where to show its headings as a table of contents
+  contentsContainer?: HTMLElement | null
+  section?: SectionProps["section"]
+  onSectionChange?: SectionProps["onSectionChange"]
 }
 
 // A document as the editor's draft shows it, without the editor, e.g., on
@@ -1780,6 +1788,9 @@ export const DocumentView = ({
   find,
   reloadKey = 0,
   gitRef,
+  contentsContainer,
+  section,
+  onSectionChange,
 }: DocumentViewProps) => {
   const onSelectionRef = useRef(onSelection)
   onSelectionRef.current = onSelection
@@ -1899,6 +1910,12 @@ export const DocumentView = ({
           <Text fontSize="sm">Rendering</Text>
         </Flex>
       )}
+      <HeadingContents
+        frameRef={frameRef}
+        container={contentsContainer}
+        section={section}
+        onSectionChange={onSectionChange}
+      />
       {target && (
         <ComponentModal
           isOpen

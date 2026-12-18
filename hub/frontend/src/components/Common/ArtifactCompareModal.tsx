@@ -144,6 +144,8 @@ interface ArtifactCompareModalProps {
   /** Unset opens on the LaTeX diff when there is one, else side by side. */
   compareView?: CompareView
   onCompareViewChange?: (view: CompareView) => void
+  /** What a file is built from, to diff as text, e.g., a document's source. */
+  sourcePath?: string
 }
 
 /** Render the artifact content for a given kind/data. */
@@ -153,10 +155,13 @@ function ArtifactContent({
   data,
   missing,
   atRef,
+  renderHtml,
 }: {
   kind: ArtifactKind
   path: string
   data: Figure | Publication | Notebook | ContentsItem | undefined
+  /** Whether HTML shows as the page rather than its text. */
+  renderHtml?: boolean
   /** Whether the hub said there's nothing at this path. */
   missing?: boolean
   /** The version shown, when it isn't the current one. */
@@ -174,6 +179,17 @@ function ArtifactContent({
     const item = data as ContentsItem
     if (!item.content && !item.url)
       return <Text color="gray.500">No content found for this version.</Text>
+    if (renderHtml && path.endsWith(".html"))
+      return (
+        <Box height="70vh">
+          <SandboxedHtml
+            title={path}
+            content={item.content}
+            url={item.url}
+            path={path}
+          />
+        </Box>
+      )
     return <FileContent item={item} />
   }
 
@@ -197,17 +213,34 @@ function ArtifactContent({
 
   if (kind === "publication") {
     const pub = data as Publication
-    if (!pub.url)
-      return <Text color="gray.500">No URL for this publication.</Text>
-    if (path.endsWith(".pdf") || pub.url?.includes(".pdf")) {
+    // A small build in Git comes inline rather than as a link
+    if (path.endsWith(".html") && (pub.content || pub.url))
+      return (
+        <Box height="70vh">
+          <SandboxedHtml
+            title={path}
+            content={pub.content}
+            url={pub.url}
+            path={path}
+          />
+        </Box>
+      )
+    const url =
+      pub.url ??
+      (pub.content && path.endsWith(".pdf")
+        ? `data:application/pdf;base64,${pub.content}`
+        : null)
+    if (!url)
+      return <Text color="gray.500">No content found for this version.</Text>
+    if (path.endsWith(".pdf") || url.includes(".pdf")) {
       return (
         <Box height="75vh" width="100%">
-          <PdfDocumentViewer url={pub.url} source="compare" />
+          <PdfDocumentViewer url={url} source="compare" />
         </Box>
       )
     }
     return (
-      <Link href={safeHref(pub.url)} isExternal color="blue.500">
+      <Link href={safeHref(url)} isExternal color="blue.500">
         Open publication
       </Link>
     )
@@ -1308,6 +1341,7 @@ export function ArtifactCompareModal({
   onEditOpenChange,
   compareView,
   onCompareViewChange,
+  sourcePath: builtFrom,
 }: ArtifactCompareModalProps) {
   const borderColor = useColorModeValue("gray.200", "gray.600")
   const { colorMode } = useColorMode()
@@ -1452,7 +1486,8 @@ export function ArtifactCompareModal({
     kind === "publication" && (pub1 ?? initialArtifact)
       ? getSourcePath((pub1 ?? initialArtifact) as Publication)
       : null
-  const sourcePath = pubSource && pubSource !== path ? pubSource : null
+  const source = pubSource ?? builtFrom
+  const sourcePath = source && source !== path ? source : null
   const showSource =
     isComparing && Boolean(sourcePath) && compareView === "source"
   const readSource = (ref: string | undefined) => ({
@@ -1798,7 +1833,7 @@ export function ArtifactCompareModal({
               display="flex"
               flexDirection="column"
             >
-              {isComparing && kind !== "file" && (
+              {isComparing && (kind !== "file" || sourcePath) && (
                 <Flex align="center" gap={4} mb={2} flexShrink={0}>
                   {(latexDiff || sourcePath) && onCompareViewChange && (
                     <ButtonGroup size="xs" isAttached variant="outline">
@@ -1889,7 +1924,10 @@ export function ArtifactCompareModal({
                         source="compare"
                       />
                     </Box>
-                  ) : kind === "file" && displayData1 && artifact2Query.data ? (
+                  ) : kind === "file" &&
+                    !sourcePath &&
+                    displayData1 &&
+                    artifact2Query.data ? (
                     (() => {
                       const decode = (
                         d: Figure | Publication | Notebook | ContentsItem,
@@ -1945,6 +1983,7 @@ export function ArtifactCompareModal({
                             data={displayData1}
                             missing={missing1}
                             atRef={ref1}
+                            renderHtml={Boolean(sourcePath)}
                           />
                         )}
                       </Box>
@@ -1968,6 +2007,7 @@ export function ArtifactCompareModal({
                             data={artifact2Query.data}
                             missing={missing2}
                             atRef={ref2}
+                            renderHtml={Boolean(sourcePath)}
                           />
                         )}
                       </Box>
@@ -2021,6 +2061,7 @@ export function ArtifactCompareModal({
                           data={displayData1}
                           missing={missing1}
                           atRef={ref1}
+                          renderHtml={Boolean(sourcePath)}
                         />
                       )}
                     </Box>

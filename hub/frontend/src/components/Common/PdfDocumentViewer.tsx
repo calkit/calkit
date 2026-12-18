@@ -157,11 +157,9 @@ async function resolveOutline(
 
 function OutlineTree({
   nodes,
-  currentPage,
   onSelect,
 }: {
   nodes: OutlineNode[]
-  currentPage: number
   onSelect: (node: OutlineNode) => void
 }) {
   return (
@@ -179,7 +177,6 @@ function OutlineTree({
               py={0.5}
               noOfLines={2}
               cursor="pointer"
-              color={node.pageNumber === currentPage ? "ui.main" : undefined}
               _hover={{ color: "ui.main" }}
               onClick={() => onSelect(node)}
             >
@@ -191,11 +188,7 @@ function OutlineTree({
             </Text>
           )}
           {node.items.length > 0 && (
-            <OutlineTree
-              nodes={node.items}
-              currentPage={currentPage}
-              onSelect={onSelect}
-            />
+            <OutlineTree nodes={node.items} onSelect={onSelect} />
           )}
         </Box>
       ))}
@@ -1307,11 +1300,7 @@ function PdfViewerInner({
                 Contents
               </Text>
               <Box ml={-2}>
-                <OutlineTree
-                  nodes={outline}
-                  currentPage={pageNav.current}
-                  onSelect={handleSectionSelect}
-                />
+                <OutlineTree nodes={outline} onSelect={handleSectionSelect} />
               </Box>
             </Box>,
             contentsContainer,
@@ -1327,11 +1316,7 @@ function PdfViewerInner({
             py={2}
             pr={1}
           >
-            <OutlineTree
-              nodes={outline}
-              currentPage={pageNav.current}
-              onSelect={handleSectionSelect}
-            />
+            <OutlineTree nodes={outline} onSelect={handleSectionSelect} />
           </Box>
         )}
         <Box position="relative" flex="1" minW={0} overflow="hidden">

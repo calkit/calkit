@@ -76,6 +76,13 @@ calkit new uv-venv \
 You can then start JupyterLab in this environment with
 `calkit xenv -n py jupyter lab`.
 
+<!-- TODO: needs human review -->
+
+Once a stage runs the notebook, as below,
+`calkit open notebook my-notebook.ipynb` opens it in JupyterLab
+with a kernel for the stage's environment,
+or in another editor with `--with`, e.g., `--with vscode`.
+
 Note the environment only needs to be created once per project.
 If the project is cloned onto a new machine,
 the environment does not need to be recreated,
@@ -496,19 +503,16 @@ as for a [script that declares its own](environments.md#scripts-that-declare-the
 Otherwise, give the stage an environment that includes marimo.
 Either way, the notebook's environment needs marimo, but not Calkit.
 
-Edit the notebook in the environment its stage runs it in.
-For the one its block declares, that's marimo's sandbox,
-which syncs it from the same lock:
+To edit the notebook in the environment its stage runs it in, run:
 
 ```sh
-uvx marimo edit --sandbox analysis.py
+calkit open notebook analysis.py
 ```
 
-For an environment in `calkit.yaml`, e.g., `py`, run marimo in it:
-
-```sh
-calkit xenv -n py -- marimo edit analysis.py
-```
+For the environment its block declares, that's marimo's sandbox,
+which syncs it from the same lock.
+For one in `calkit.yaml`, marimo runs in that environment,
+which must include it.
 
 To keep the notebook as HTML showing what each cell output,
 e.g., to read without running it or to link to,

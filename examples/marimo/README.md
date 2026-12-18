@@ -42,19 +42,15 @@ calkit new project my-project \
 
 You need [uv](https://docs.astral.sh/uv/) and
 [Calkit](https://docs.calkit.org/installation/).
-From the project's root folder,
-since the notebooks read and write paths relative to it, run:
+Open a notebook in marimo with:
 
 ```sh
-uvx marimo edit --sandbox notebooks/process.py
+calkit open notebook notebooks/process.py
 ```
 
-`--sandbox` runs the notebook in the environment its script block declares,
+It runs in the environment the notebook's script block declares,
 synced from the `.lock` file beside it,
-which is the same environment the pipeline runs it in,
-since its stage names no environment from `calkit.yaml`.
-For a stage that does, e.g., `py`, use
-`calkit xenv -n py -- marimo edit notebooks/process.py` instead.
+which is the same environment the pipeline runs it in.
 A package you add in marimo is added to the block too.
 Open `notebooks/figures.py` the same way in another terminal.
 It reads `results/cooling.csv`, which `process.py` writes,

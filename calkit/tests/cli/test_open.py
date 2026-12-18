@@ -454,3 +454,163 @@ def test_open_kit(kit_project, tmp_path, monkeypatch):
     assert opened[-1]["hub"] == f"{hub.scheme}://{hub.netloc}"
     res = runner.invoke(app, ["open", "kit", kit_path, "--clone", "--hub"])
     assert res.exit_code != 0
+
+
+def test_open_notebook(tmp_path, monkeypatch):
+    import sys
+
+    import calkit.cli.check
+    import calkit.cli.main
+    import calkit.cli.notebooks
+    from calkit.tests.test_notebooks import FAKE_MARIMO_NOTEBOOK
+
+    proj = tmp_path / "proj"
+    os.makedirs(proj / "notebooks")
+    subprocess.check_call(["git", "init", "-q"], cwd=proj)
+    (proj / "calkit.yaml").write_text(
+        "environments:\n"
+        "  py:\n"
+        "    kind: uv-venv\n"
+        "    path: requirements.txt\n"
+        "  box:\n"
+        "    kind: docker\n"
+        "    image: python\n"
+        "pipeline:\n"
+        "  stages:\n"
+        "    process:\n"
+        "      kind: marimo-notebook\n"
+        "      notebook_path: notebooks/process.py\n"
+        "    named:\n"
+        "      kind: marimo-notebook\n"
+        "      notebook_path: named.py\n"
+        "      environment: py\n"
+        "      wdir: notebooks\n"
+        "    boxed:\n"
+        "      kind: marimo-notebook\n"
+        "      notebook_path: boxed.py\n"
+        "      environment: box\n"
+        "    fit:\n"
+        "      kind: jupyter-notebook\n"
+        "      notebook_path: notebooks/fit.ipynb\n"
+        "      environment: py\n"
+    )
+    for name in ["notebooks/process.py", "notebooks/named.py", "boxed.py"]:
+        (proj / name).write_text(FAKE_MARIMO_NOTEBOOK)
+    (proj / "notebooks" / "bare.py").write_text(FAKE_MARIMO_NOTEBOOK)
+    (proj / "notebooks" / "own.py").write_text(
+        "# /// script\n# dependencies = []\n# ///\n" + FAKE_MARIMO_NOTEBOOK
+    )
+    (proj / "script.py").write_text("print('hi')\n")
+    notebook = {"cells": [], "metadata": {"title": "Fit μ"}}
+    (proj / "notebooks" / "fit.ipynb").write_text(json.dumps(notebook))
+    # Nothing is checked, run, or launched for real
+    checked: list[str] = []
+    in_env: list[tuple] = []
+    launched: list[tuple] = []
+    monkeypatch.setattr(
+        calkit.cli.check,
+        "check_environment",
+        lambda env_name, verbose=False: checked.append(env_name),
+    )
+    monkeypatch.setattr(
+        calkit.cli.main,
+        "run_in_env",
+        lambda cmd, **kw: in_env.append((cmd, kw["env_name"], kw["wdir"])),
+    )
+    monkeypatch.setattr(
+        calkit.cli.notebooks,
+        "check_env_kernel",
+        lambda **kw: ("proj.py", "proj: py"),
+    )
+    real_which = shutil.which
+    monkeypatch.setattr(
+        "shutil.which",
+        lambda cmd, *a, **kw: (
+            f"/fake/bin/{cmd}" if cmd in ("code", "uvx") else real_which(cmd)
+        ),
+    )
+
+    def call(cmd, *args, **kwargs):
+        launched.append((cmd, kwargs.get("cwd")))
+        return 0
+
+    monkeypatch.setattr("subprocess.call", call)
+    monkeypatch.setattr(
+        "subprocess.run",
+        lambda cmd, *a, **kw: subprocess.CompletedProcess(
+            cmd, 0, "calkit.calkit-vscode", ""
+        ),
+    )
+
+    def run(*args):
+        checked.clear()
+        in_env.clear()
+        launched.clear()
+        monkeypatch.chdir(tmp_path)
+        return runner.invoke(app, ["open", "notebook", *args])
+
+    # A marimo notebook whose stage names no environment opens in marimo's
+    # sandbox, from where its stage runs it, after its lock is checked
+    result = run("proj/notebooks/process.py")
+    assert result.exit_code == 0, result.output
+    assert checked == ["notebooks/process.py"]
+    assert launched == [
+        (
+            ["/fake/bin/uvx", "marimo", "edit", "--sandbox"]
+            + ["notebooks/process.py"],
+            ".",
+        )
+    ]
+    # So does one no stage runs that declares its own
+    result = run("proj/notebooks/own.py", "--no-check")
+    assert result.exit_code == 0, result.output
+    assert checked == []
+    assert launched[0][0][-1] == "notebooks/own.py"
+    # One run in an environment in calkit.yaml opens in marimo there, from
+    # its stage's wdir
+    result = run("proj/notebooks/named.py")
+    assert result.exit_code == 0, result.output
+    assert checked == ["py"]
+    assert in_env == [(["marimo", "edit", "named.py"], "py", "notebooks")]
+    result = run("proj/notebooks/bare.py", "-e", "py")
+    assert result.exit_code == 0, result.output
+    assert in_env == [(["marimo", "edit", "notebooks/bare.py"], "py", ".")]
+    # A Jupyter notebook opens in Calkit's JupyterLab with its
+    # environment's kernel, which is set in it once
+    result = run("proj/notebooks/fit.ipynb")
+    assert result.exit_code == 0, result.output
+    assert launched == [
+        ([sys.executable, "-m", "jupyter", "lab", "notebooks/fit.ipynb"], None)
+    ]
+    text = (proj / "notebooks" / "fit.ipynb").read_text(encoding="utf-8")
+    assert "Fit μ" in text
+    assert json.loads(text)["metadata"]["kernelspec"]["name"] == "proj.py"
+    result = run("proj/notebooks/fit.ipynb")
+    assert result.exit_code == 0, result.output
+    assert (proj / "notebooks" / "fit.ipynb").read_text(
+        encoding="utf-8"
+    ) == text
+    # Or in another editor, with the project
+    result = run("proj/notebooks/fit.ipynb", "--with", "vscode")
+    assert result.exit_code == 0, result.output
+    assert launched == [
+        (
+            [
+                "/fake/bin/code",
+                os.path.realpath(proj),
+                os.path.realpath(proj / "notebooks" / "fit.ipynb"),
+            ],
+            None,
+        )
+    ]
+    for args, message in [
+        (["proj/notebooks/bare.py"], "No stage runs notebooks/bare.py"),
+        (["proj/boxed.py"], "Can't open notebooks in docker environments"),
+        (["proj/script.py"], "isn't a Jupyter or marimo notebook"),
+        (["proj/missing.py"], "Notebook does not exist"),
+        (["proj/notebooks/fit.ipynb", "-w", "marimo"], "can't open Jupyter"),
+        (["proj/notebooks/own.py", "-e", "nope"], "'nope' does not exist"),
+    ]:
+        result = run(*args)
+        assert result.exit_code != 0
+        assert message in result.output

@@ -3621,10 +3621,11 @@ Options:
 
 Open things.
 
-| Command                               | Description                                                  |
-| ------------------------------------- | ------------------------------------------------------------ |
-| [`project`](#subcommand-open-project) | Open a project on this machine in its editor, from anywhere. |
-| [`kit`](#subcommand-open-kit)         | Open the project in a file's calkit.                         |
+| Command                                 | Description                                                       |
+| --------------------------------------- | ----------------------------------------------------------------- |
+| [`project`](#subcommand-open-project)   | Open a project on this machine in its editor, from anywhere.      |
+| [`notebook`](#subcommand-open-notebook) | Open a notebook in the environment its pipeline stage runs it in. |
+| [`kit`](#subcommand-open-kit)           | Open the project in a file's calkit.                              |
 
 <a id="subcommand-open-project"></a>
 
@@ -3655,6 +3656,35 @@ Options:
 | `--with`, `-w` | str     | no       |         | Editor to open it with instead of the default, e.g., 'jupyterlab', or a command that takes the folder.                              |
 | `--checkout`   | str     | no       |         | Checkout to open, e.g., one of its Git worktrees, rather than finding one.                                                          |
 | `--hub`        | str     | no       |         | Hub to clone it from if it isn't here, e.g., https://calkit.example.edu, or localhost for a development hub. Defaults to calkit.io. |
+
+<a id="subcommand-open-notebook"></a>
+
+#### `calkit open notebook`
+
+Open a notebook in the environment its pipeline stage runs it in.
+
+A marimo notebook opens in marimo, and a Jupyter notebook in JupyterLab with a kernel for the environment, unless another editor is given. A marimo notebook whose stage names no environment opens in marimo's sandbox, in the environment its '# /// script' block declares.
+
+Usage:
+
+```text
+calkit open notebook [OPTIONS] PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description           |
+| -------- | ---- | -------- | ------- | --------------------- |
+| `path`   | str  | yes      |         | Path of the notebook. |
+
+Options:
+
+| Option                | Type    | Required | Default | Description                                                                                                 |
+| --------------------- | ------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------- |
+| `--environment`, `-e` | str     | no       |         | Environment to open it in instead of its stage's.                                                           |
+| `--with`, `-w`        | str     | no       |         | Editor to open it with instead of marimo or JupyterLab, e.g., 'vscode', or a command that takes the folder. |
+| `--no-check`          | boolean | no       | False   | Don't check the environment before opening.                                                                 |
+| `--verbose`, `-v`     | boolean | no       | False   | Print verbose output.                                                                                       |
 
 <a id="subcommand-open-kit"></a>
 

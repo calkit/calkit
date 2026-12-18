@@ -51,7 +51,10 @@ uvx marimo edit --sandbox notebooks/process.py
 
 `--sandbox` runs the notebook in the environment its script block declares,
 synced from the `.lock` file beside it,
-which is the same environment the pipeline runs it in.
+which is the same environment the pipeline runs it in,
+since its stage names no environment from `calkit.yaml`.
+For a stage that does, e.g., `py`, use
+`calkit xenv -n py -- marimo edit notebooks/process.py` instead.
 A package you add in marimo is added to the block too.
 Open `notebooks/figures.py` the same way in another terminal.
 It reads `results/cooling.csv`, which `process.py` writes,

@@ -496,6 +496,20 @@ as for a [script that declares its own](environments.md#scripts-that-declare-the
 Otherwise, give the stage an environment that includes marimo.
 Either way, the notebook's environment needs marimo, but not Calkit.
 
+Edit the notebook in the environment its stage runs it in.
+For the one its block declares, that's marimo's sandbox,
+which syncs it from the same lock:
+
+```sh
+uvx marimo edit --sandbox analysis.py
+```
+
+For an environment in `calkit.yaml`, e.g., `py`, run marimo in it:
+
+```sh
+calkit xenv -n py -- marimo edit analysis.py
+```
+
 To keep the notebook as HTML showing what each cell output,
 e.g., to read without running it or to link to,
 give the stage an `html_path`:

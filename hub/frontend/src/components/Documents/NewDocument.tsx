@@ -55,15 +55,17 @@ const FORMAT_EXTENSIONS: Record<Format, string> = {
   markdown: "md",
 }
 
-// Where a new document goes, from its title, e.g., my-paper/main.tex
+// Where a new document goes, in a folder named for its title, as its
+// tool names a main file: main.tex as on Overleaf, main.typ as in Typst's
+// app, and index for MyST, Quarto, and Markdown, which build to index.html
 function getDefaultPath(title: string, format: Format): string {
   const slug = title
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
   if (!slug) return ""
-  if (format === "latex") return `${slug}/main.tex`
-  return `${slug}/${slug}.${FORMAT_EXTENSIONS[format]}`
+  const name = format === "latex" || format === "typst" ? "main" : "index"
+  return `${slug}/${name}.${FORMAT_EXTENSIONS[format]}`
 }
 
 interface NewDocumentProps {

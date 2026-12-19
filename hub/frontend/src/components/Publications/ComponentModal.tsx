@@ -24,7 +24,7 @@ import {
 } from "@chakra-ui/react"
 import { useQuery } from "@tanstack/react-query"
 import { load as yamlLoad } from "js-yaml"
-import { useEffect, useMemo, useState } from "react"
+import { useMemo } from "react"
 
 import { type Figure, ProjectsService } from "../../client"
 import FigureEditLauncher from "../Figures/FigureEditLauncher"
@@ -160,18 +160,15 @@ const ComponentModal = ({
   const imageType = path
     ? IMAGE_TYPES[path.slice(path.lastIndexOf(".") + 1).toLowerCase()]
     : undefined
-  // Made and revoked together, which a memo can't do under StrictMode
-  const [imageUrl, setImageUrl] = useState<string | null>(null)
-  useEffect(() => {
-    if (!bytes || !imageType) {
-      setImageUrl(null)
-      return
+  // A data URL, not a blob one, which would share the hub's origin, so an
+  // SVG's script runs as the hub if the image is opened in a tab
+  const imageUrl = useMemo(() => {
+    if (!bytes || !imageType) return null
+    let bin = ""
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
     }
-    const url = URL.createObjectURL(
-      new Blob([bytes as BlobPart], { type: imageType }),
-    )
-    setImageUrl(url)
-    return () => URL.revokeObjectURL(url)
+    return `data:${imageType};base64,${btoa(bin)}`
   }, [bytes, imageType])
   const base = `/${ownerName}/${projectName}`
   const pageLink = imageType

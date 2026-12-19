@@ -576,7 +576,13 @@ const DocumentEditor = ({
       if (event.source !== frameRef.current?.contentWindow) return
       if (typeof event.data?.ckPreviewScroll === "number") {
         scrollRef.current = event.data.ckPreviewScroll
-      } else if (event.data?.ckPreviewOpen) {
+        return
+      }
+      // Only what the reader does in the page, not what its own script
+      // does, e.g., a project's, which could move the editor's selection
+      // while someone types
+      if (document.activeElement !== frameRef.current) return
+      if (event.data?.ckPreviewOpen) {
         const { path, stage } = event.data.ckPreviewOpen
         openTargetRef.current({
           path: typeof path === "string" ? path : undefined,
@@ -1778,7 +1784,13 @@ export const DocumentView = ({
       if (event.source !== frameRef.current?.contentWindow) return
       if (typeof event.data?.ckPreviewScroll === "number") {
         scrollRef.current = event.data.ckPreviewScroll
-      } else if (event.data?.ckPreviewOpen) {
+        return
+      }
+      // Only what the reader does in the page, not what its own script
+      // does, e.g., a project's, which could move the editor's selection
+      // while someone types
+      if (document.activeElement !== frameRef.current) return
+      if (event.data?.ckPreviewOpen) {
         const { path, stage } = event.data.ckPreviewOpen
         setTarget({
           path: typeof path === "string" ? path : undefined,

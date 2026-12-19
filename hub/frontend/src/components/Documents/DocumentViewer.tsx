@@ -899,7 +899,17 @@ export default function DocumentViewer({
       : getFirstFile(files)
     : undefined
   const sourcePath = file ?? doc.sourcePath
-  const engine = sourcePath && !gitRef ? getDraftEngine(sourcePath) : null
+  // Plain Markdown reads as it does among the files, at any ref; only a
+  // MyST stage's source renders with MyST
+  const isPlainMarkdown = Boolean(
+    sourcePath &&
+      /\.(md|markdown)$/i.test(sourcePath) &&
+      doc.stageKind !== "myst",
+  )
+  const engine =
+    sourcePath && !gitRef && !isPlainMarkdown
+      ? getDraftEngine(sourcePath)
+      : null
   const diff = doc.publication?.latex_diffs?.find((d) => d.path === search.diff)
   const canToggle = Boolean(doc.built && engine && doc.stale)
   const mode: "built" | "source" | "none" = diff
@@ -925,17 +935,26 @@ export default function DocumentViewer({
       }).then((response) => response.data as unknown as Commit[]),
     staleTime: 5 * 60 * 1000,
   })
-  // A document with no build, as its source was at a commit
+  // A document with no build, as its source was at a commit, or plain
+  // Markdown
+  const atSourceRef = at ?? gitRef
   const atSourceQuery = useQuery({
-    queryKey: ["projects", ownerName, projectName, "contents", sourcePath, at],
-    enabled: Boolean(at && !doc.built && sourcePath),
-    staleTime: Number.POSITIVE_INFINITY,
+    queryKey: [
+      "projects",
+      ownerName,
+      projectName,
+      "contents",
+      sourcePath,
+      atSourceRef,
+    ],
+    enabled: Boolean((at || isPlainMarkdown) && !doc.built && sourcePath),
+    staleTime: atSourceRef ? Number.POSITIVE_INFINITY : 0,
     queryFn: () =>
       ProjectsService.getProjectContents({
         owner_name: ownerName,
         project_name: projectName,
         path: sourcePath!,
-        ref: at,
+        ref: atSourceRef,
       }).then((response) => response.data),
   })
   // A PDF a latex or typst stage builds keeps its comments in its source,
@@ -1224,14 +1243,14 @@ export default function DocumentViewer({
         reloadKey={source.reloadKey}
       />
     )
-  } else if (at && !doc.built && sourcePath) {
+  } else if ((at || isPlainMarkdown) && !doc.built && sourcePath) {
     content = atSourceQuery.data ? (
       <Box h="100%" overflowY="auto" p={4}>
         <FileContent
           item={atSourceQuery.data}
           accountName={ownerName}
           projectName={projectName}
-          gitRef={at}
+          gitRef={atSourceRef}
         />
       </Box>
     ) : atSourceQuery.isError ? (

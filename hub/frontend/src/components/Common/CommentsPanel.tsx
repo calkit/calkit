@@ -384,7 +384,7 @@ export default function CommentsPanel({
         mb={3}
       >
         {isLoading ? (
-          <LoadingSpinner height="80px" />
+          <LoadingSpinner height="80px" size="sm" />
         ) : visible.length === 0 ? (
           <Text fontSize="sm" color="gray.500">
             {comments.length === 0 ? emptyText : "No open comments."}

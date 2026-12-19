@@ -49,6 +49,7 @@ const SETTINGS_PROJECT = "calkit.project";
 // The document property naming the project the deck was last updated in,
 // e.g., 'calkit://calkit.io/owner/name', which the CLI writes too
 const PROJECT_PROPERTY = "calkit-project";
+const SOURCES_PROPERTY = "calkit-sources";
 const SHAPE_PROPS =
   "items/id,items/name,items/type,items/altTextTitle,items/altTextDescription";
 // The picture's content hash, so an update can skip one already current
@@ -802,6 +803,31 @@ export class PowerPointHost implements PresentationHost {
       return { hub: "", owner: saved.owner, name: saved.name };
     }
     return null;
+  }
+
+  async getSources(): Promise<string | null> {
+    return PowerPoint.run(async (context) => {
+      const prop =
+        context.presentation.properties.customProperties.getItemOrNullObject(
+          SOURCES_PROPERTY,
+        );
+      prop.load("value");
+      await context.sync();
+      return prop.isNullObject ? null : String(prop.value);
+    });
+  }
+
+  async setSources(json: string): Promise<void> {
+    await PowerPoint.run(async (context) => {
+      const props = context.presentation.properties.customProperties;
+      const prop = props.getItemOrNullObject(SOURCES_PROPERTY);
+      await context.sync();
+      if (!prop.isNullObject) {
+        prop.delete();
+      }
+      props.add(SOURCES_PROPERTY, json);
+      await context.sync();
+    });
   }
 
   async setProject(project: LinkProject | null): Promise<void> {

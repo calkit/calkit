@@ -67,6 +67,12 @@ export interface PresentationHost {
    */
   getProject(): Promise<LinkProject | null>;
   setProject(project: LinkProject | null): Promise<void>;
+  /**
+   * What the files the presentation shows were when it was last filled,
+   * as JSON, as `calkit.presentations.get_sources` gives them, or null.
+   */
+  getSources(): Promise<string | null>;
+  setSources(json: string): Promise<void>;
   /** Where the presentation is saved, e.g., a local path, if it's known. */
   getDocumentUrl(): string | null;
   /** The presentation as it's open, unsaved changes included, base64. */

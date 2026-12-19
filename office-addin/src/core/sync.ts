@@ -152,7 +152,53 @@ export async function updateAll(
       );
     }
   }
+  // What the files shown were, so a copy can be checked for staleness,
+  // recorded once every shape shows them
+  if (linked.length && !report.errors.length) {
+    const hashes: Record<string, string> = {};
+    for (const shape of linked) {
+      const { path } = await files.resolve(shape.component);
+      hashes[path] ??= await getHash(await files.getBytes(path));
+    }
+    const sources = getSources(await host.getSources(), hashes);
+    if (sources !== null) {
+      await host.setSources(sources);
+    }
+  }
   return report;
+}
+
+async function getHash(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    bytes as Uint8Array<ArrayBuffer>,
+  );
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/**
+ * The sources record to write for files with these hashes, or null if the
+ * recorded one already has them, so its commit, which the add-in can't
+ * know, is kept until a file changes.
+ */
+export function getSources(
+  recorded: string | null,
+  hashes: Record<string, string>,
+): string | null {
+  const sorted = Object.fromEntries(
+    Object.entries(hashes).sort(([a], [b]) => (a < b ? -1 : 1)),
+  );
+  try {
+    const files = JSON.parse(recorded ?? "null")?.files;
+    if (JSON.stringify(files) === JSON.stringify(sorted)) {
+      return null;
+    }
+  } catch {
+    // An unreadable record is replaced
+  }
+  return JSON.stringify({ commit: null, dirty: null, files: sorted });
 }
 
 function updateShape(

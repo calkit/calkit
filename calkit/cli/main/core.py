@@ -44,6 +44,7 @@ from calkit import (
 from calkit.cli import (
     AliasGroup,
     complete_stage_names,
+    load_dotenv,
     print_sep,
     raise_error,
     run_cmd,
@@ -257,7 +258,7 @@ def main(
     # that happen to need a secret from it. Which hub a command targets
     # must not depend on that: 'calkit run' loaded it and 'calkit push'
     # didn't, so a CALKIT_HUB in .env sent the two to different hubs.
-    dotenv.load_dotenv(dotenv_path=".env")
+    load_dotenv()
     _warn_on_stale_calkit_env()
     calkit.upgrade.check(ctx.invoked_subcommand)
 
@@ -834,7 +835,7 @@ def get_status(
             return dict(pipeline_status.dvc_data_status)
         return dict(calkit.dvc.get_dvc_repo().data_status())
 
-    dotenv.load_dotenv(dotenv_path=".env")
+    load_dotenv()
     # Status only reads calkit.yaml, so skip the slower round-trip parser
     ck_info = calkit.load_calkit_info(read_only=True)
     # As 'calkit run' does, so requirements and switches see the same
@@ -4842,7 +4843,7 @@ def run(
     # stages execute locally; child processes inherit it via os.environ
     if mock_scheduler:
         os.environ[calkit.cli.scheduler.MOCK_ENV_VAR] = "1"
-    dotenv.load_dotenv(dotenv_path=".env", verbose=verbose)
+    load_dotenv(verbose=verbose)
     # Refuse to run anywhere that isn't a project. Everything below
     # initializes Git and DVC as needed, so without this check a mistyped
     # path or a wrong working directory would silently scatter a .dvc
@@ -6634,7 +6635,7 @@ def run_in_env(
         finally:
             os.chdir(orig_dir)
         return
-    dotenv.load_dotenv(dotenv_path=".env", verbose=verbose)
+    load_dotenv(verbose=verbose)
     ck_info = calkit.load_calkit_info()
     calkit.set_env_vars(ck_info=ck_info)
     try:
@@ -7391,7 +7392,7 @@ def open_env_shell(
             f"Already in a shell for environment '{active}'; run 'exit' to "
             "leave it first"
         )
-    dotenv.load_dotenv(dotenv_path=".env", verbose=verbose)
+    load_dotenv(verbose=verbose)
     ck_info = calkit.load_calkit_info()
     calkit.set_env_vars(ck_info=ck_info)
     envs = ck_info.get("environments") or {}

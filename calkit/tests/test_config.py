@@ -682,3 +682,29 @@ def test_forget_secret(monkeypatch):
     calkit.config.forget_secret("overleaf_session")
     assert calkit.config.get_secret("overleaf_session") == "abc"
     calkit.config.forget_secret("overleaf_session")
+
+
+def test_settings_dotenv(tmp_path):
+    import subprocess
+    import sys
+
+    (tmp_path / ".env").write_text("CALKIT_TEST_AUTO_UPGRADE=no-check\n")
+    code = "from calkit import config; print(config.read().auto_upgrade)"
+
+    def read(env: dict[str, str]) -> str:
+        return subprocess.check_output(
+            [sys.executable, "-c", code],
+            cwd=tmp_path,
+            env={
+                **os.environ,
+                "CALKIT_ENV": "test",
+                "CALKIT_USER_HOME": str(tmp_path / "home"),
+                **env,
+            },
+            text=True,
+        ).strip()
+
+    # Read from a project's .env, unless the hub, which runs the CLI in
+    # checkouts someone else wrote, says not to
+    assert read({}) == "no-check"
+    assert read({"CALKIT_NO_DOTENV": "1"}) == "True"

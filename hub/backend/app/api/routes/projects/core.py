@@ -107,6 +107,7 @@ from app.config import settings
 from app.core import (
     CATEGORIES_PLURAL_TO_SINGULAR,
     CATEGORIES_SINGULAR_TO_PLURAL,
+    get_cli_env,
     get_title_from_text,
     load_yaml_fast,
     normalize_artifact_path,
@@ -710,6 +711,7 @@ def post_project_upload(
             [sys.executable, "-m", "calkit", "add", "."],
             cwd=str(repo.working_dir),
             stdin=subprocess.DEVNULL,
+            env=get_cli_env(),
         )
     except subprocess.CalledProcessError as e:
         logger.exception(f"calkit add failed for uploaded project: {e}")
@@ -8577,7 +8579,12 @@ def post_project_document(
     untracked = set(repo.untracked_files)
     try:
         result = subprocess.run(
-            cmd, cwd=project_dir, capture_output=True, text=True, timeout=120
+            cmd,
+            cwd=project_dir,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            env=get_cli_env(),
         )
     except subprocess.TimeoutExpired:
         raise HTTPException(504, "Timed out creating document")
@@ -9404,7 +9411,11 @@ def post_project_publication(
         if environment is not None:
             cmd += ["--environment", environment]
         result = subprocess.run(
-            cmd, cwd=repo.working_dir, capture_output=True, text=True
+            cmd,
+            cwd=repo.working_dir,
+            capture_output=True,
+            text=True,
+            env=get_cli_env(),
         )
         if result.returncode != 0:
             # The CLI validates things like duplicate publication paths;
@@ -9898,7 +9909,9 @@ async def post_project_overleaf_publication(
     if not import_zip_mode:
         repo.git.add(calkit.overleaf.get_sync_info_fpath())
     subprocess.run(
-        ["calkit", "check", "pipeline", "--compile"], cwd=repo.working_dir
+        ["calkit", "check", "pipeline", "--compile"],
+        cwd=repo.working_dir,
+        env=get_cli_env(),
     )
     # Added after compiling, which manages the folder's .gitignore and the
     # repo's .gitattributes, so the commit holds what's on disk
@@ -13753,7 +13766,9 @@ def put_project_dev_container(
         project=project, user=current_user, session=session, ttl=None
     )
     subprocess.check_call(
-        ["calkit", "update", "devcontainer"], cwd=repo.working_dir
+        ["calkit", "update", "devcontainer"],
+        cwd=repo.working_dir,
+        env=get_cli_env(),
     )
     repo.git.add(".devcontainer")
     if repo.git.diff("--staged"):
@@ -14424,7 +14439,7 @@ def post_project_status(
     if req.message is not None:
         cmd += ["-m", req.message]
     try:
-        subprocess.check_call(cmd, cwd=repo.working_dir)
+        subprocess.check_call(cmd, cwd=repo.working_dir, env=get_cli_env())
         logger.info("Git pushing")
         push_and_expire(project, repo)
     except Exception as e:

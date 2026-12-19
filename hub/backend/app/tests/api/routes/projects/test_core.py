@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import ANY, MagicMock, patch
+from urllib.parse import urlsplit
 
 import git
 import pytest
@@ -1255,6 +1256,7 @@ def test_get_project_documents(client: TestClient) -> None:
             "not-a-mapping",
             {"title": "No path"},
             {"path": "guide", "title": "Guide"},
+            {"path": "docs/some-thing.md", "title": "Some thing"},
         ],
         tracked=[
             "guide/index.md",
@@ -1264,6 +1266,7 @@ def test_get_project_documents(client: TestClient) -> None:
             "docs/index.md",
             "docs/api/core.md",
             "docs/.hidden/x.md",
+            "docs/some-thing.md",
             "notes/field-notes.md",
         ],
     )
@@ -1300,8 +1303,15 @@ def test_get_project_documents(client: TestClient) -> None:
             "files": ["guide/index.md", "guide/setup.qmd"],
             "detected": False,
         },
-        # A docs folder shows without being declared, while notes/ is
-        # declared through a document in it
+        {
+            "path": "docs/some-thing.md",
+            "title": "Some thing",
+            "description": None,
+            "stage": None,
+        }
+        | no_files,
+        # A docs folder shows without being declared, though a document in
+        # it is, without that document, and notes/ has no other documents
         {
             "path": "docs",
             "title": "Docs",
@@ -7881,11 +7891,13 @@ def test_make_comment_issue_footer() -> None:
         f"{sha}/paper-project/paper/main.tex#L42) in `0123456`." in footer
     )
     assert "<!-- calkit-comment\n" in footer
-    assert "project: someone/paper\n" in footer
+    # Named with its hub, as calkit.yaml names one
+    hub = urlsplit(settings.frontend_host).netloc
+    assert f"project: {hub}/someone/paper\n" in footer
     assert "path: paper/main.pdf\n" in footer
     assert f"rev: {sha}\n" in footer
     assert "source: paper/main.tex\nline: 42\n" in footer
-    assert "comment-id: abc\n-->" in footer
+    assert "comment_id: abc\n-->" in footer
     # A comment on a PDF page, in a project at the root of its repo
     project.path = None
     footer = make_comment_issue_footer(

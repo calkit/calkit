@@ -9,8 +9,12 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from sqlmodel import Session
 
+from app import users
 from app.api.routes.projects import sessions
+from app.models import Project, UserCreate
+from app.tests import authentication_token_from_email
 
 
 class FakeGitHub:
@@ -18,8 +22,10 @@ class FakeGitHub:
     on them, forks, pull requests, and merges.
     """
 
-    def __init__(self) -> None:
-        self.refs: dict[str, dict[str, str]] = {"o/r": {"main": "m1"}}
+    def __init__(self, upstream: str) -> None:
+        self.upstream = upstream
+        self.refs: dict[str, dict[str, str]] = {upstream: {"main": "m1"}}
+        self.merged: set[int] = set()
         self.files: dict[tuple[str, str, str], str] = {}
         self.pulls: list[dict[str, Any]] = []
         self.commits: list[dict[str, Any]] = []
@@ -35,16 +41,9 @@ class FakeGitHub:
         repo = "/".join(parts[2:4])
         rest = "/" + "/".join(parts[4:]) if len(parts) > 4 else ""
         body = kwargs.get("json") or {}
-        if method == "GET" and rest == "":
-            if repo not in self.refs:
-                return self.status(404)
-            info: dict[str, Any] = {"full_name": repo, "fork": repo != "o/r"}
-            if repo != "o/r":
-                info["parent"] = {"full_name": "o/r"}
-            return self.ok(info)
         if method == "POST" and rest == "/forks":
             fork = f"{token.removesuffix('-token')}/r"
-            self.refs.setdefault(fork, dict(self.refs["o/r"]))
+            self.refs.setdefault(fork, dict(self.refs[self.upstream]))
             return self.status(202, {"full_name": fork})
         if method == "GET" and rest.startswith("/git/ref/heads/"):
             name = rest.removeprefix("/git/ref/heads/")
@@ -76,8 +75,14 @@ class FakeGitHub:
         if rest == "/pulls" and method == "GET":
             head = kwargs["params"]["head"]
             return self.ok([p for p in self.pulls if p["head"] == head])
+        if method == "GET" and rest.startswith("/pulls/"):
+            number = int(rest.removeprefix("/pulls/"))
+            merged = number in self.merged
+            return self.ok(
+                {"merged": merged, "state": "closed" if merged else "open"}
+            )
         if rest == "/pulls" and method == "POST":
-            pull = dict(body, number=7, html_url="https://pr/7")
+            pull = dict(body, number=7 + len(self.pulls))
             self.pulls.append(pull)
             return self.status(201, pull)
         if rest == "/merge-upstream":
@@ -104,145 +109,192 @@ class FakeGitHub:
         )
 
 
-def test_editing_session(
-    client: TestClient, normal_user_token_headers: dict[str, str]
+def test_contribution_sessions(
+    client: TestClient, db: Session, normal_user_token_headers: dict[str, str]
 ) -> None:
-    fake = FakeGitHub()
-    project = SimpleNamespace(
-        id=uuid.uuid4(),
-        github_repo="o/r",
-        path="sub",
-        current_user_access="read",
+    suffix = uuid.uuid4().hex[:8]
+    owner = users.create_user(
+        session=db,
+        user_create=UserCreate(
+            email=f"owner-{suffix}@example.com",
+            password="ownerpassword123",
+            account_name=f"owner{suffix}",
+        ),
     )
+    project = Project(
+        name=f"r{suffix}",
+        title="Sessions",
+        git_repo_url=f"https://github.com/o/r{suffix}",
+        owner_account_id=owner.account.id,
+        is_public=True,
+        path="sub",
+    )
+    db.add(project)
+    db.commit()
+    db.refresh(project)
+    upstream = f"o/r{suffix}"
+    fake = FakeGitHub(upstream)
     repo = MagicMock()
     repo.git.ls_remote.return_value = "m1\trefs/heads/main"
-    target: dict[str, Any] = {"value": ("app-token", "o", False)}
+    project.current_user_access = "read"
+    in_fork = {"value": False}
 
-    def get_target(*args: Any) -> Any:
-        if isinstance(target["value"], HTTPException):
-            raise target["value"]
-        return target["value"]
+    def get_target(*args: Any) -> tuple[str, str, bool]:
+        if in_fork["value"]:
+            return "guest-token", "guest", True
+        return "app-token", "o", False
 
-    base = "/projects/o/r/editing-session"
+    def get_token(name: str) -> Any:
+        return lambda *args, **kwargs: f"{name}-token"
+
+    base = f"/projects/{owner.account.name}/{project.name}/sessions"
     m = "app.api.routes.projects.sessions"
     with (
         patch(f"{m}.app.projects.get_project", return_value=project),
         patch(f"{m}.get_repo", return_value=repo),
         patch(f"{m}.get_default_branch", return_value="main"),
         patch(f"{m}._get_target", side_effect=get_target),
+        patch(f"{m}._get_app_token", side_effect=get_token("app")),
+        patch(f"{m}._get_user_token", side_effect=get_token("guest")),
         patch(f"{m}._call_github", fake),
         patch(f"{m}.expire_shared_read_clone"),
         patch(f"{m}._fetch_from_fork") as fetch_from_fork,
         patch(f"{m}.time.sleep"),
     ):
-        # Signed out, it builds on the default branch
-        resp = client.get(base)
+        headers = normal_user_token_headers
+        assert client.get(base).status_code == 401
+        # Starting one makes no branch until it's saved to, so it builds on
+        # the default branch
+        resp = client.post(base, json={"doc_path": "a.qmd"}, headers=headers)
         assert resp.status_code == 200, resp.text
-        assert resp.json()["head_sha"] == "m1"
-        assert resp.json()["branch"] is None
-        # With a grant, saving on what was loaded starts the session in the
-        # project's repo, with a pull request, and the file in the project's
-        # folder of the repo, credited to the editor
-        resp = client.get(base, headers=normal_user_token_headers)
-        state = resp.json()
-        assert state["exists"] is False and state["problem"] is None
-        branch = state["branch"]
+        sid = resp.json()["id"]
+        branch = resp.json()["branch"]
         assert branch.startswith("calkit/session/")
+        assert branch.endswith(sid.replace("-", "")[:7])
+        resp = client.get(f"{base}/{sid}", headers=headers)
+        state = resp.json()
+        assert state["exists"] is False and state["head_sha"] == "m1"
+        assert state["status"] == "open" and state["problem"] is None
+        # With a grant, saving on what was loaded makes its branch in the
+        # project's repo, with the file in the project's folder, credited to
+        # the editor, and no pull request yet
         body = {"path": "paper/a.qmd", "text": "Hi\n", "base": "m1"}
-        resp = client.post(
-            f"{base}/files", json=body, headers=normal_user_token_headers
-        )
+        resp = client.post(f"{base}/{sid}/files", json=body, headers=headers)
         assert resp.status_code == 200, resp.text
         state = resp.json()
         assert state["exists"] and state["head_sha"] == "c1"
-        assert state["fork"] is None
-        assert (state["pr_number"], state["pr_url"]) == (7, "https://pr/7")
-        assert fake.files[("o/r", branch, "sub/paper/a.qmd")] == "Hi\n"
+        assert state["fork"] is None and state["pr_number"] is None
+        assert fake.files[(upstream, branch, "sub/paper/a.qmd")] == "Hi\n"
         assert fake.commits[0]["message"] == "Edit paper/a.qmd"
         assert "author" in fake.commits[0]
-        assert fake.pulls[0]["base"] == "main"
-        assert fake.pulls[0]["head"] == f"o:{branch}"
+        assert not fake.pulls
         # Saving on a stale head is refused, so others' saves aren't
-        # replaced, and a later save goes on the same session and pull
-        # request
-        resp = client.post(
-            f"{base}/files", json=body, headers=normal_user_token_headers
-        )
+        # replaced, and a later save goes on the same branch
+        resp = client.post(f"{base}/{sid}/files", json=body, headers=headers)
         assert resp.status_code == 409, resp.text
         resp = client.post(
-            f"{base}/files",
+            f"{base}/{sid}/files",
             json=body | {"text": "Hey\n", "base": "c1", "message": "Tweak"},
-            headers=normal_user_token_headers,
+            headers=headers,
         )
         assert resp.status_code == 200, resp.text
         assert fake.commits[1]["message"] == "Tweak"
         assert fake.commits[1]["sha"] == "blob"
-        assert len(fake.pulls) == 1
+        # Not into Git's folder or workflows, which CI would run
+        for path in (".git/config", ".github/workflows/x.yml"):
+            resp = client.post(
+                f"{base}/{sid}/files",
+                json=body | {"path": path, "base": "c2"},
+                headers=headers,
+            )
+            assert resp.status_code == 400, resp.text
         # Pulling the default branch in, once it's moved
         fake.main_ahead = 2
-        resp = client.get(base, headers=normal_user_token_headers)
+        resp = client.get(f"{base}/{sid}", headers=headers)
         assert resp.json()["behind"] == 2
-        resp = client.post(f"{base}/pull", headers=normal_user_token_headers)
+        resp = client.post(f"{base}/{sid}/pull", headers=headers)
         assert resp.status_code == 200, resp.text
         assert resp.json()["head_sha"] == "merged"
         assert resp.json()["behind"] == 0
         fake.conflict = True
-        resp = client.post(f"{base}/pull", headers=normal_user_token_headers)
+        resp = client.post(f"{base}/{sid}/pull", headers=headers)
         assert resp.status_code == 409
         assert "resolve on GitHub" in resp.json()["detail"]
         fake.conflict = False
-        # Not into Git's folder or workflows, which CI would run
-        for path in (".git/config", ".github/workflows/x.yml"):
-            resp = client.post(
-                f"{base}/files",
-                json=body | {"path": path, "base": "merged"},
-                headers=normal_user_token_headers,
-            )
-            assert resp.status_code == 400, resp.text
-        # Without a grant, the session goes in a fork of the editor's, made
-        # on its first save with their own token, and committed as them
-        target["value"] = ("guest-token", "guest", True)
-        fake.pulls.clear()
-        resp = client.get(base, headers=normal_user_token_headers)
-        assert resp.json()["exists"] is False
-        assert resp.json()["fork"] is None
-        assert resp.json()["head_sha"] == "m1"
+        # Submitting opens the pull request, with a note to the owners
         resp = client.post(
-            f"{base}/files", json=body, headers=normal_user_token_headers
+            f"{base}/{sid}/submit",
+            json={"title": "Fix typos", "body": "Please check"},
+            headers=headers,
         )
         assert resp.status_code == 200, resp.text
         state = resp.json()
+        assert state["status"] == "submitted" and state["pr_number"] == 7
+        assert state["pr_url"] == f"https://github.com/{upstream}/pull/7"
+        assert fake.pulls[0]["head"] == f"o:{branch}"
+        assert fake.pulls[0]["title"] == "Fix typos"
+        assert fake.pulls[0]["body"].endswith("Please check")
+        # Without a grant, a session goes in a fork of the editor's, made on
+        # its first save with their own token, and committed as them
+        in_fork["value"] = True
+        resp = client.post(base, json={"doc_path": "a.qmd"}, headers=headers)
+        sid2 = resp.json()["id"]
+        branch2 = resp.json()["branch"]
+        assert branch2 != branch
+        resp = client.post(f"{base}/{sid2}/files", json=body, headers=headers)
+        assert resp.status_code == 200, resp.text
+        state = resp.json()
         assert state["fork"] == "guest/r" and state["exists"]
-        assert fake.files[("guest/r", branch, "sub/paper/a.qmd")] == "Hi\n"
+        assert fake.files[("guest/r", branch2, "sub/paper/a.qmd")] == "Hi\n"
         assert "author" not in fake.commits[-1]
-        assert fake.pulls[0]["head"] == f"guest:{branch}"
         assert {t for _, p, t in fake.calls if "guest/r" in p} == {
             "guest-token"
         }
         assert fetch_from_fork.call_args.args[1:] == (
             "guest/r",
-            branch,
+            branch2,
             state["head_sha"],
         )
         # Pulling in a fork catches its default branch up first
         fake.main_ahead = 1
-        resp = client.post(f"{base}/pull", headers=normal_user_token_headers)
+        resp = client.post(f"{base}/{sid2}/pull", headers=headers)
         assert resp.status_code == 200, resp.text
         assert ("POST", "/repos/guest/r/merge-upstream", "guest-token") in (
             fake.calls
         )
-        # When saving isn't possible, the editor's told why
-        target["value"] = HTTPException(409, "GitHub account needed to save")
-        resp = client.get(base, headers=normal_user_token_headers)
-        assert resp.json()["problem"] == "GitHub account needed to save"
         resp = client.post(
-            f"{base}/files", json=body, headers=normal_user_token_headers
+            f"{base}/{sid2}/submit", json={"title": "More"}, headers=headers
         )
-        assert resp.status_code == 409
-        # Writers save to the default branch instead
-        project.current_user_access = "write"
-        resp = client.get(base, headers=normal_user_token_headers)
+        assert resp.status_code == 200, resp.text
+        assert fake.pulls[-1]["head"] == f"guest:{branch2}"
+        # Listed while going, until its pull request is merged on GitHub,
+        # and writers see everyone's submitted ones
+        resp = client.post(base, json={"doc_path": "b.qmd"}, headers=headers)
+        sid3 = resp.json()["id"]
+        resp = client.get(base, headers=headers)
+        assert [s["id"] for s in resp.json()] == [sid3, sid2, sid]
+        fake.merged.add(7)
+        resp = client.get(base, headers=headers)
+        assert [s["id"] for s in resp.json()] == [sid3, sid2]
+        resp = client.get(f"{base}/{sid}", headers=headers)
+        assert resp.json()["status"] == "merged"
+        assert resp.json()["problem"] == "Session merged"
+        assert client.get(
+            f"{base}?everyone=true", headers=headers
+        ).status_code == (403)
+        # Closing one that wasn't submitted
+        resp = client.delete(f"{base}/{sid3}", headers=headers)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["status"] == "closed"
+        resp = client.get(base, headers=headers)
+        assert [s["id"] for s in resp.json()] == [sid2]
+        resp = client.delete(f"{base}/{sid}", headers=headers)
         assert resp.status_code == 400
+        # Someone else's isn't found
+        other = authentication_token_from_email(
+            client=client, email=owner.email, db=db
+        )
+        assert client.get(f"{base}/{sid2}", headers=other).status_code == 404
 
 
 def test_get_target() -> None:

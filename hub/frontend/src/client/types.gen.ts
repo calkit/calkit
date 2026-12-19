@@ -774,6 +774,176 @@ export type ContentsItem = {
 }
 
 /**
+ * ContributionSessionFile
+ */
+export type ContributionSessionFile = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Text
+   */
+  text: string
+  /**
+   * Message
+   */
+  message?: string | null
+  /**
+   * Base
+   */
+  base: string
+}
+
+/**
+ * ContributionSessionPost
+ */
+export type ContributionSessionPost = {
+  /**
+   * Doc Path
+   */
+  doc_path?: string | null
+  /**
+   * Title
+   */
+  title?: string | null
+}
+
+/**
+ * ContributionSessionPublic
+ */
+export type ContributionSessionPublic = {
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Title
+   */
+  title?: string | null
+  /**
+   * Doc Path
+   */
+  doc_path?: string | null
+  /**
+   * Status
+   */
+  status: "open" | "submitted" | "merged" | "closed"
+  /**
+   * Account Name
+   */
+  account_name: string
+  /**
+   * Branch
+   */
+  branch: string
+  /**
+   * Fork
+   */
+  fork?: string | null
+  /**
+   * Pr Number
+   */
+  pr_number?: number | null
+  /**
+   * Pr Url
+   */
+  pr_url?: string | null
+  /**
+   * Created
+   */
+  created: string
+  /**
+   * Updated
+   */
+  updated: string
+}
+
+/**
+ * ContributionSessionState
+ */
+export type ContributionSessionState = {
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Title
+   */
+  title?: string | null
+  /**
+   * Doc Path
+   */
+  doc_path?: string | null
+  /**
+   * Status
+   */
+  status: "open" | "submitted" | "merged" | "closed"
+  /**
+   * Account Name
+   */
+  account_name: string
+  /**
+   * Branch
+   */
+  branch: string
+  /**
+   * Fork
+   */
+  fork?: string | null
+  /**
+   * Pr Number
+   */
+  pr_number?: number | null
+  /**
+   * Pr Url
+   */
+  pr_url?: string | null
+  /**
+   * Created
+   */
+  created: string
+  /**
+   * Updated
+   */
+  updated: string
+  /**
+   * Exists
+   */
+  exists?: boolean
+  /**
+   * Head Sha
+   */
+  head_sha?: string | null
+  /**
+   * Default Branch
+   */
+  default_branch?: string | null
+  /**
+   * Behind
+   */
+  behind?: number
+  /**
+   * Problem
+   */
+  problem?: string | null
+}
+
+/**
+ * ContributionSessionSubmission
+ */
+export type ContributionSessionSubmission = {
+  /**
+   * Title
+   */
+  title: string
+  /**
+   * Body
+   */
+  body?: string | null
+}
+
+/**
  * CreatorPost
  *
  * Someone credited with creating a dataset.
@@ -1505,74 +1675,6 @@ export type DvcPipelineStage = {
    * Wdir
    */
   wdir?: string | null
-}
-
-/**
- * EditingSession
- */
-export type EditingSession = {
-  /**
-   * Branch
-   */
-  branch?: string | null
-  /**
-   * Exists
-   */
-  exists?: boolean
-  /**
-   * Head Sha
-   */
-  head_sha?: string | null
-  /**
-   * Default Branch
-   */
-  default_branch?: string | null
-  /**
-   * Fork
-   */
-  fork?: string | null
-  /**
-   * Behind
-   */
-  behind?: number
-  /**
-   * Pr Number
-   */
-  pr_number?: number | null
-  /**
-   * Pr Url
-   */
-  pr_url?: string | null
-  /**
-   * Compare Url
-   */
-  compare_url?: string | null
-  /**
-   * Problem
-   */
-  problem?: string | null
-}
-
-/**
- * EditingSessionFile
- */
-export type EditingSessionFile = {
-  /**
-   * Path
-   */
-  path: string
-  /**
-   * Text
-   */
-  text: string
-  /**
-   * Message
-   */
-  message?: string | null
-  /**
-   * Base
-   */
-  base: string
 }
 
 /**
@@ -18296,7 +18398,7 @@ export type PostProjectLatexCommentsMoveResponses = {
 export type PostProjectLatexCommentsMoveResponse =
   PostProjectLatexCommentsMoveResponses[keyof PostProjectLatexCommentsMoveResponses]
 
-export type GetProjectEditingSessionData = {
+export type GetProjectSessionsData = {
   body?: never
   path: {
     /**
@@ -18308,32 +18410,39 @@ export type GetProjectEditingSessionData = {
      */
     project_name: string
   }
-  query?: never
-  url: "/projects/{owner_name}/{project_name}/editing-session"
+  query?: {
+    /**
+     * Everyone
+     */
+    everyone?: boolean
+  }
+  url: "/projects/{owner_name}/{project_name}/sessions"
 }
 
-export type GetProjectEditingSessionErrors = {
+export type GetProjectSessionsErrors = {
   /**
    * Validation Error
    */
   422: HttpValidationError
 }
 
-export type GetProjectEditingSessionError =
-  GetProjectEditingSessionErrors[keyof GetProjectEditingSessionErrors]
+export type GetProjectSessionsError =
+  GetProjectSessionsErrors[keyof GetProjectSessionsErrors]
 
-export type GetProjectEditingSessionResponses = {
+export type GetProjectSessionsResponses = {
   /**
+   * Response Projects-Get Project Sessions
+   *
    * Successful Response
    */
-  200: EditingSession
+  200: Array<ContributionSessionPublic>
 }
 
-export type GetProjectEditingSessionResponse =
-  GetProjectEditingSessionResponses[keyof GetProjectEditingSessionResponses]
+export type GetProjectSessionsResponse =
+  GetProjectSessionsResponses[keyof GetProjectSessionsResponses]
 
-export type PostProjectEditingSessionFileData = {
-  body: EditingSessionFile
+export type PostProjectSessionData = {
+  body: ContributionSessionPost
   path: {
     /**
      * Owner Name
@@ -18345,30 +18454,30 @@ export type PostProjectEditingSessionFileData = {
     project_name: string
   }
   query?: never
-  url: "/projects/{owner_name}/{project_name}/editing-session/files"
+  url: "/projects/{owner_name}/{project_name}/sessions"
 }
 
-export type PostProjectEditingSessionFileErrors = {
+export type PostProjectSessionErrors = {
   /**
    * Validation Error
    */
   422: HttpValidationError
 }
 
-export type PostProjectEditingSessionFileError =
-  PostProjectEditingSessionFileErrors[keyof PostProjectEditingSessionFileErrors]
+export type PostProjectSessionError =
+  PostProjectSessionErrors[keyof PostProjectSessionErrors]
 
-export type PostProjectEditingSessionFileResponses = {
+export type PostProjectSessionResponses = {
   /**
    * Successful Response
    */
-  200: EditingSession
+  200: ContributionSessionPublic
 }
 
-export type PostProjectEditingSessionFileResponse =
-  PostProjectEditingSessionFileResponses[keyof PostProjectEditingSessionFileResponses]
+export type PostProjectSessionResponse =
+  PostProjectSessionResponses[keyof PostProjectSessionResponses]
 
-export type PostProjectEditingSessionPullData = {
+export type DeleteProjectSessionData = {
   body?: never
   path: {
     /**
@@ -18379,30 +18488,194 @@ export type PostProjectEditingSessionPullData = {
      * Project Name
      */
     project_name: string
+    /**
+     * Session Id
+     */
+    session_id: string
   }
   query?: never
-  url: "/projects/{owner_name}/{project_name}/editing-session/pull"
+  url: "/projects/{owner_name}/{project_name}/sessions/{session_id}"
 }
 
-export type PostProjectEditingSessionPullErrors = {
+export type DeleteProjectSessionErrors = {
   /**
    * Validation Error
    */
   422: HttpValidationError
 }
 
-export type PostProjectEditingSessionPullError =
-  PostProjectEditingSessionPullErrors[keyof PostProjectEditingSessionPullErrors]
+export type DeleteProjectSessionError =
+  DeleteProjectSessionErrors[keyof DeleteProjectSessionErrors]
 
-export type PostProjectEditingSessionPullResponses = {
+export type DeleteProjectSessionResponses = {
   /**
    * Successful Response
    */
-  200: EditingSession
+  200: ContributionSessionPublic
 }
 
-export type PostProjectEditingSessionPullResponse =
-  PostProjectEditingSessionPullResponses[keyof PostProjectEditingSessionPullResponses]
+export type DeleteProjectSessionResponse =
+  DeleteProjectSessionResponses[keyof DeleteProjectSessionResponses]
+
+export type GetProjectSessionData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * Session Id
+     */
+    session_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/sessions/{session_id}"
+}
+
+export type GetProjectSessionErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectSessionError =
+  GetProjectSessionErrors[keyof GetProjectSessionErrors]
+
+export type GetProjectSessionResponses = {
+  /**
+   * Successful Response
+   */
+  200: ContributionSessionState
+}
+
+export type GetProjectSessionResponse =
+  GetProjectSessionResponses[keyof GetProjectSessionResponses]
+
+export type PostProjectSessionFileData = {
+  body: ContributionSessionFile
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * Session Id
+     */
+    session_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/sessions/{session_id}/files"
+}
+
+export type PostProjectSessionFileErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectSessionFileError =
+  PostProjectSessionFileErrors[keyof PostProjectSessionFileErrors]
+
+export type PostProjectSessionFileResponses = {
+  /**
+   * Successful Response
+   */
+  200: ContributionSessionState
+}
+
+export type PostProjectSessionFileResponse =
+  PostProjectSessionFileResponses[keyof PostProjectSessionFileResponses]
+
+export type PostProjectSessionPullData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * Session Id
+     */
+    session_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/sessions/{session_id}/pull"
+}
+
+export type PostProjectSessionPullErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectSessionPullError =
+  PostProjectSessionPullErrors[keyof PostProjectSessionPullErrors]
+
+export type PostProjectSessionPullResponses = {
+  /**
+   * Successful Response
+   */
+  200: ContributionSessionState
+}
+
+export type PostProjectSessionPullResponse =
+  PostProjectSessionPullResponses[keyof PostProjectSessionPullResponses]
+
+export type PostProjectSessionSubmissionData = {
+  body: ContributionSessionSubmission
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * Session Id
+     */
+    session_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/sessions/{session_id}/submit"
+}
+
+export type PostProjectSessionSubmissionErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectSessionSubmissionError =
+  PostProjectSessionSubmissionErrors[keyof PostProjectSessionSubmissionErrors]
+
+export type PostProjectSessionSubmissionResponses = {
+  /**
+   * Successful Response
+   */
+  200: ContributionSessionState
+}
+
+export type PostProjectSessionSubmissionResponse =
+  PostProjectSessionSubmissionResponses[keyof PostProjectSessionSubmissionResponses]
 
 export type GetReferencesData = {
   body?: never

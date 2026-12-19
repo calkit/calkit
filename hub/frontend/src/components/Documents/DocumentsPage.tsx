@@ -47,6 +47,7 @@ import ClearableInput from "../Common/ClearableInput"
 import Tooltip from "../Common/Tooltip"
 
 import { ProjectsService } from "../../client"
+import useAuth from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import useProject, {
   useProjectPresentations,
@@ -89,6 +90,9 @@ export const documentsSearchSchema = z.object({
   editor_open: z.boolean().optional(),
   // Whether the editor is showing the comment threads in the source
   editor_comments: z.boolean().optional(),
+  // The session the editor saves suggested changes to, "new" for one
+  // started on the first save
+  session: z.string().optional(),
   new_open: z.boolean().optional(),
   compare_open: z.boolean().optional(),
   base_ref: z.string().optional(),
@@ -609,7 +613,23 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
       resolve_as: undefined,
     })
   const closeEditor = () =>
-    navigate({ editor_open: undefined, editor_comments: undefined })
+    navigate({
+      editor_open: undefined,
+      editor_comments: undefined,
+      session: undefined,
+    })
+  // The user's sessions still going, to resume
+  const { user } = useAuth()
+  const sessionsQuery = useQuery({
+    queryKey: ["projects", accountName, projectName, "sessions"],
+    queryFn: () =>
+      ProjectsService.getProjectSessions({
+        owner_name: accountName,
+        project_name: projectName,
+      }).then((response) => response.data),
+    enabled: Boolean(user) && !ref,
+  })
+  const sessions = sessionsQuery.data ?? []
   const labelMutation = useMutation({
     mutationFn: (vars: { path: string; category: DocCategory; kind: string }) =>
       ProjectsService.postProjectDocumentLabel({
@@ -687,6 +707,34 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
                 <MenuItem onClick={labelPub.onOpen}>
                   Label existing file
                 </MenuItem>
+              </MenuList>
+            </Portal>
+          </Menu>
+        )}
+        {sessions.length > 0 && (
+          <Menu>
+            <MenuButton as={Button} size="xs" variant="outline">
+              Sessions ({sessions.length})
+            </MenuButton>
+            <Portal>
+              <MenuList zIndex="popover">
+                {sessions.map((s) => (
+                  <MenuItem
+                    key={s.id}
+                    onClick={() =>
+                      s.status === "open"
+                        ? navigate({
+                            path: s.doc_path ?? undefined,
+                            editor_open: Boolean(s.doc_path) || undefined,
+                            session: s.id,
+                          })
+                        : window.open(s.pr_url ?? undefined, "_blank")
+                    }
+                  >
+                    {s.title || s.doc_path || "Untitled"} ·{" "}
+                    {s.status === "open" ? "Resume" : `PR #${s.pr_number}`}
+                  </MenuItem>
+                ))}
               </MenuList>
             </Portal>
           </Menu>
@@ -1021,7 +1069,10 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
         editTarget &&
         editTarget.kind !== "latex" && (
           <DocumentEditor
-            guest={!userHasWriteAccess}
+            key={search.session || !userHasWriteAccess ? "suggest" : "edit"}
+            canWrite={userHasWriteAccess}
+            session={search.session}
+            onSessionChange={(session) => navigate({ session }, true)}
             engine={getDraftEngine(editTarget.path)!}
             isOpen
             onClose={closeEditor}

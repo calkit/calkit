@@ -34,30 +34,40 @@ the one it'd be exported as, e.g., `paper/paper.pdf`,
 with the stage that builds it;
 one built into a site, e.g., with Quarto or MyST, is listed by its source.
 
-## Editing sessions
+## Editing and suggesting
 
 <!-- TODO: needs human review -->
 
 Anyone with the link to a public project can open its Quarto, Typst, MyST,
 and Markdown documents in the hub's editor, without signing in.
 Saving asks them to sign in and brings them back with their edits.
-Collaborators who can write to the project save to its default branch.
-Everyone else saves to a session of their own,
-a branch with a pull request for you to review and merge,
-and can pull the default branch into it when it has changes they don't
-have.
+Unsaved edits are kept in the browser between visits.
 
-By default, a session goes in a fork of the project's repo
-in the editor's own GitHub account,
+Collaborators who can write to the project are editing:
+they save to its default branch.
+They can switch to suggesting from the editor's toolbar.
+Everyone else is suggesting:
+they save to a session, a branch of their own,
+which they can pull the default branch into when it has changes
+they don't have.
+Comments made in the editor go in the session too,
+since they're kept in the document's source.
+When they're done, Submit opens a pull request for you to review and merge.
+Their open sessions are listed on the Documents page,
+where they can resume them.
+
+A session goes in a fork of the project's repo
+in its editor's own GitHub account,
 so your GitHub Actions treat it like any outsider's pull request,
 without your repo's secrets.
 This needs them to sign in with GitHub.
-To let someone without a GitHub account save,
+To let someone without a GitHub account suggest changes,
 add them as a collaborator, or send them an invite link,
 with Session access.
 Their sessions then go on a branch in your repo,
 which Calkit's GitHub App pushes,
-so your GitHub Actions run their edits with your repo's secrets:
+so once submitted, your GitHub Actions run their changes
+with your repo's secrets:
 only give Session access to people you trust.
 
 ## Citing project components

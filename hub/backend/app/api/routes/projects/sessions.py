@@ -1,15 +1,16 @@
-"""Editing sessions: someone without write access to a project, e.g., a
-collaborator on a public one who's never used Git, edits its documents on a
-branch of their own, with a pull request for the project's owners to
-review.
+"""Contribution sessions: suggesting changes to a project in the hub's
+editor, like suggesting in a shared document, rather than editing it
+directly, e.g., by someone who can't write to it, or doesn't know Git.
 
-The branch goes in a fork of the project's repo in the editor's own GitHub
-account, made with their token, so the project's CI treats it as any
-outsider's pull request, without its secrets. Someone the owner granted
-it, e.g., by an invite link for sessions, has the branch pushed to the
+Each session's saves are commits on a branch of its own, submitted as a
+pull request for the project's owners to review. The branch goes in a fork
+of the project's repo in the editor's own GitHub account, made with their
+token, so the project's CI treats it as any outsider's pull request,
+without its secrets. Those who can write to the project, or whom its owner
+granted it, e.g., by an invite link for sessions, have it pushed to the
 project's own repo by the hub's GitHub App instead, which needs no GitHub
-account of theirs, but runs their edits in the project's CI with its
-secrets.
+account of theirs, but runs their changes in the project's CI with its
+secrets once submitted.
 """
 
 import base64
@@ -17,19 +18,22 @@ import logging
 import posixpath
 import re
 import time
-from typing import Any
+import uuid
+from datetime import datetime
+from typing import Any, Literal
 
 import git
 import requests
 from fastapi import APIRouter, HTTPException
 from git.exc import GitCommandError
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
 
 import app.projects
 from app import github, users
-from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
+from app.api.deps import CurrentUser, SessionDep
 from app.api.routes.projects.core import _normalize_artifact_file_path
+from app.core import utcnow
 from app.git import (
     _FETCHED_REF_NS,
     GIT_FETCH_TIMEOUT,
@@ -37,7 +41,7 @@ from app.git import (
     get_default_branch,
     get_repo,
 )
-from app.models import Project, User, UserProjectAccess
+from app.models import ContributionSession, Project, User, UserProjectAccess
 
 logger = logging.getLogger(__name__)
 
@@ -46,45 +50,61 @@ router = APIRouter()
 GITHUB_API = "https://api.github.com"
 
 
-class EditingSession(BaseModel):
-    # The branch it's on, named for its editor, which exists once something
-    # is saved
-    branch: str | None = None
-    exists: bool = False
-    # What the editor builds on: the session's head, or, before anything's
-    # saved, the default branch's
-    head_sha: str | None = None
-    default_branch: str | None = None
+class ContributionSessionPublic(BaseModel):
+    id: uuid.UUID
+    title: str | None = None
+    doc_path: str | None = None
+    status: Literal["open", "submitted", "merged", "closed"]
+    # Who it's by, by Calkit account name
+    account_name: str
+    branch: str
     # The editor's fork it's in, or None when it's in the project's repo
     fork: str | None = None
-    # Commits on the default branch the session doesn't have
-    behind: int = 0
     pr_number: int | None = None
     pr_url: str | None = None
-    # Where to open a pull request by hand, if opening one failed
-    compare_url: str | None = None
+    created: datetime
+    updated: datetime
+
+
+class ContributionSessionState(ContributionSessionPublic):
+    # Whether its branch exists, once something's saved
+    exists: bool = False
+    # What the editor builds on: its head, or, before anything's saved, the
+    # default branch's
+    head_sha: str | None = None
+    default_branch: str | None = None
+    # Commits on the default branch it doesn't have
+    behind: int = 0
     # Why saving isn't possible, if it isn't
     problem: str | None = None
 
 
-class EditingSessionFile(BaseModel):
+class ContributionSessionPost(BaseModel):
+    doc_path: str | None = Field(default=None, max_length=1024)
+    title: str | None = Field(default=None, max_length=255)
+
+
+class ContributionSessionFile(BaseModel):
     path: str
     text: str
     message: str | None = None
-    # The session head the text was edited on, so others' saves aren't
-    # replaced
+    # The head the text was edited on, so others' saves aren't replaced
     base: str
 
 
-def get_branch_name(user: User) -> str:
-    slug = re.sub(r"[^a-z0-9-]+", "-", user.account.name.lower()).strip("-")
-    return f"calkit/session/{slug or 'user'}"
+class ContributionSessionSubmission(BaseModel):
+    title: str = Field(min_length=1, max_length=255)
+    # A note to the project's owners
+    body: str | None = None
 
 
 def has_push_grant(session: Session, project: Project, user: User) -> bool:
-    """Whether the owner let the user push sessions to the project's repo,
-    which subprojects share with the project they're in.
+    """Whether the user's sessions go in the project's repo: they can
+    write to it, or its owner let them, which subprojects share with the
+    project they're in.
     """
+    if project.current_user_access in ("write", "admin", "owner"):
+        return True
     return (
         session.exec(
             select(UserProjectAccess)
@@ -118,6 +138,27 @@ def _call_github(
         raise HTTPException(502, f"Couldn't reach GitHub: {e}")
 
 
+def _get_app_token(upstream: str) -> str:
+    owner, name = upstream.split("/", 1)
+    try:
+        return github.get_app_installation_token(owner, name)
+    except github.GitHubAppNotConfigured:
+        raise HTTPException(409, "Sessions aren't set up on this hub")
+    except HTTPException:
+        raise HTTPException(
+            409, f"Calkit's GitHub App isn't installed on {upstream}"
+        )
+
+
+def _get_user_token(session: Session, user: User) -> str:
+    if not user.github_username:
+        raise HTTPException(409, "GitHub account needed to save")
+    try:
+        return users.get_github_token(session=session, user=user)
+    except HTTPException:
+        raise HTTPException(409, "Reconnect GitHub to save")
+
+
 def _get_target(
     session: Session, project: Project, user: User
 ) -> tuple[str, str, bool]:
@@ -126,40 +167,8 @@ def _get_target(
     """
     upstream = str(project.github_repo)
     if has_push_grant(session, project, user):
-        owner, repo = upstream.split("/", 1)
-        try:
-            return github.get_app_installation_token(owner, repo), owner, False
-        except github.GitHubAppNotConfigured:
-            raise HTTPException(409, "Sessions aren't set up on this hub")
-        except HTTPException:
-            raise HTTPException(
-                409, f"Calkit's GitHub App isn't installed on {upstream}"
-            )
-    if not user.github_username:
-        raise HTTPException(409, "GitHub account needed to save")
-    try:
-        token = users.get_github_token(session=session, user=user)
-    except HTTPException:
-        raise HTTPException(409, "Reconnect GitHub to save")
-    return token, user.github_username, True
-
-
-def _find_fork(upstream: str, owner: str, token: str) -> str | None:
-    """The user's fork of the project's repo, if they have one by its name.
-
-    A fork they renamed isn't found, so the session starts over in it, which
-    GitHub returns when asked to fork again.
-    """
-    resp = _call_github(
-        "GET", f"/repos/{owner}/{upstream.split('/', 1)[1]}", token
-    )
-    if not resp.ok:
-        return None
-    info = resp.json()
-    parent = (info.get("parent") or {}).get("full_name", "")
-    if info.get("fork") and parent.lower() == upstream.lower():
-        return str(info["full_name"])
-    return None
+        return _get_app_token(upstream), upstream.split("/")[0], False
+    return _get_user_token(session, user), str(user.github_username), True
 
 
 def _fetch_from_fork(repo: git.Repo, fork: str, branch: str, sha: str) -> None:
@@ -183,78 +192,63 @@ def _fetch_from_fork(repo: git.Repo, fork: str, branch: str, sha: str) -> None:
         logger.warning(f"Couldn't fetch {branch} from {fork}: {e}")
 
 
-def _get_state(
-    project: Project,
-    user: User | None,
-    session: Session,
-    repo: git.Repo,
-) -> tuple[EditingSession, str | None, str | None]:
-    """The user's session, the token to change it with, and the repo its
-    branch is in, if any.
-    """
-    default = get_default_branch(repo)
-    try:
-        out = str(repo.git.ls_remote(["origin", f"refs/heads/{default}"]))
-    except GitCommandError:
-        out = ""
-    state = EditingSession(
-        default_branch=default,
-        head_sha=out.split()[0] if out.strip() else None,
-    )
-    if user is None:
-        return state, None, None
-    if not project.github_repo:
-        state.problem = "Project has no GitHub repo"
-        return state, None, None
-    try:
-        token, owner, in_fork = _get_target(session, project, user)
-    except HTTPException as e:
-        state.problem = str(e.detail)
-        return state, None, None
+def _to_public(
+    project: Project, record: ContributionSession
+) -> ContributionSessionPublic:
     upstream = project.github_repo
-    state.branch = get_branch_name(user)
-    where: str | None = upstream
-    if in_fork:
-        where = state.fork = _find_fork(upstream, owner, token)
-        if where is None:
-            return state, token, None
-    ref = _call_github(
-        "GET", f"/repos/{where}/git/ref/heads/{state.branch}", token
+    return ContributionSessionPublic(
+        id=record.id,
+        title=record.title,
+        doc_path=record.doc_path,
+        status=record.status,
+        account_name=record.user.account.name,
+        branch=record.branch,
+        fork=record.repo if record.repo != upstream else None,
+        pr_number=record.pr_number,
+        pr_url=(
+            f"https://github.com/{upstream}/pull/{record.pr_number}"
+            if record.pr_number
+            else None
+        ),
+        created=record.created,
+        updated=record.updated,
     )
-    if not ref.ok:
-        return state, token, where
-    state.exists = True
-    state.head_sha = ref.json()["object"]["sha"]
-    head = f"{owner}:{state.branch}"
-    compare = _call_github(
-        "GET", f"/repos/{upstream}/compare/{default}...{head}", token
-    )
-    if compare.ok:
-        state.behind = int(compare.json().get("behind_by") or 0)
-    pulls = _call_github(
+
+
+def _refresh_status(
+    session: Session, project: Project, record: ContributionSession
+) -> None:
+    """Catch a submitted session up with its pull request, merged or closed
+    on GitHub.
+    """
+    if record.status != "submitted" or not record.pr_number:
+        return
+    try:
+        token = _get_app_token(str(project.github_repo))
+    except HTTPException:
+        return
+    resp = _call_github(
         "GET",
-        f"/repos/{upstream}/pulls",
+        f"/repos/{project.github_repo}/pulls/{record.pr_number}",
         token,
-        params={"head": head, "state": "open"},
     )
-    if pulls.ok and pulls.json():
-        state.pr_number = pulls.json()[0]["number"]
-        state.pr_url = pulls.json()[0]["html_url"]
+    if not resp.ok:
+        return
+    pull = resp.json()
+    if pull.get("merged"):
+        record.status = "merged"
+    elif pull.get("state") == "closed":
+        record.status = "closed"
     else:
-        state.compare_url = (
-            f"https://github.com/{upstream}/compare/{default}...{head}"
-        )
-    if in_fork and where:
-        _fetch_from_fork(repo, where, state.branch, state.head_sha)
-    return state, token, where
+        return
+    session.add(record)
+    session.commit()
+    session.refresh(record)
 
 
 def _get_project(
-    owner_name: str,
-    project_name: str,
-    session: Session,
-    user: User | None,
-) -> tuple[Project, git.Repo]:
+    owner_name: str, project_name: str, session: Session, user: User
+) -> Project:
     project = app.projects.get_project(
         session=session,
         owner_name=owner_name,
@@ -262,67 +256,200 @@ def _get_project(
         current_user=user,
         min_access_level="read",
     )
-    if project.current_user_access in ("write", "admin", "owner"):
-        raise HTTPException(400, "Writers save to the default branch")
-    repo = get_repo(
-        project=project, user=user, session=session, read_only=True
-    )
-    return project, repo
+    if not project.github_repo:
+        raise HTTPException(409, "Project has no GitHub repo")
+    return project
 
 
-@router.get("/projects/{owner_name}/{project_name}/editing-session")
-def get_project_editing_session(
-    owner_name: str,
-    project_name: str,
-    session: SessionDep,
-    current_user: CurrentUserOptional,
-) -> EditingSession:
-    """Where the signed-in user's edits to a project they can't write to
-    go, and what the editor builds on.
+def _get_record(
+    session: Session, project: Project, user: User, session_id: uuid.UUID
+) -> ContributionSession:
+    record = session.get(ContributionSession, session_id)
+    if (
+        record is None
+        or record.project_id != project.id
+        or record.user_id != user.id
+    ):
+        raise HTTPException(404, "Session not found")
+    return record
+
+
+def _get_state(
+    session: Session,
+    project: Project,
+    user: User,
+    record: ContributionSession,
+    repo: git.Repo,
+) -> tuple[ContributionSessionState, str | None]:
+    """The session as it stands on GitHub, and the token to change it with,
+    if it can be.
     """
-    project, repo = _get_project(
-        owner_name, project_name, session, current_user
+    _refresh_status(session, project, record)
+    upstream = str(project.github_repo)
+    default = get_default_branch(repo)
+    try:
+        out = str(repo.git.ls_remote(["origin", f"refs/heads/{default}"]))
+    except GitCommandError:
+        out = ""
+    state = ContributionSessionState(
+        **_to_public(project, record).model_dump(),
+        default_branch=default,
+        head_sha=out.split()[0] if out.strip() else None,
     )
-    return _get_state(project, current_user, session, repo)[0]
+    token: str | None = None
+    try:
+        if record.repo is None:
+            token = _get_target(session, project, user)[0]
+        elif record.repo == upstream:
+            token = _get_app_token(upstream)
+        else:
+            token = _get_user_token(session, user)
+    except HTTPException as e:
+        state.problem = str(e.detail)
+    if record.status in ("merged", "closed"):
+        state.problem = f"Session {record.status}"
+    if record.repo is None or token is None:
+        return state, None if state.problem else token
+    ref = _call_github(
+        "GET", f"/repos/{record.repo}/git/ref/heads/{record.branch}", token
+    )
+    if ref.ok:
+        state.exists = True
+        state.head_sha = ref.json()["object"]["sha"]
+        head = f"{record.repo.split('/')[0]}:{record.branch}"
+        compare = _call_github(
+            "GET", f"/repos/{upstream}/compare/{default}...{head}", token
+        )
+        if compare.ok:
+            state.behind = int(compare.json().get("behind_by") or 0)
+        if record.repo != upstream and state.head_sha:
+            _fetch_from_fork(repo, record.repo, record.branch, state.head_sha)
+    return state, None if state.problem else token
 
 
-@router.post("/projects/{owner_name}/{project_name}/editing-session/files")
-def post_project_editing_session_file(
+@router.get("/projects/{owner_name}/{project_name}/sessions")
+def get_project_sessions(
     owner_name: str,
     project_name: str,
-    req: EditingSessionFile,
     session: SessionDep,
     current_user: CurrentUser,
-) -> EditingSession:
-    """Save a file to the user's session, starting it, with a fork if it
-    goes in one, and a pull request, on its first save.
+    everyone: bool = False,
+) -> list[ContributionSessionPublic]:
+    """The user's sessions on a project that are still going, or, for those
+    who can write to it, everyone's submitted for review.
     """
-    project, repo = _get_project(
-        owner_name, project_name, session, current_user
+    project = _get_project(owner_name, project_name, session, current_user)
+    query = select(ContributionSession).where(
+        ContributionSession.project_id == project.id
     )
+    if everyone:
+        if project.current_user_access not in ("write", "admin", "owner"):
+            raise HTTPException(403, "Only writers see everyone's sessions")
+        query = query.where(ContributionSession.status == "submitted")
+    else:
+        query = query.where(ContributionSession.user_id == current_user.id)
+        query = query.where(
+            col(ContributionSession.status).in_(["open", "submitted"])
+        )
+    records = session.exec(
+        query.order_by(col(ContributionSession.updated).desc())
+    ).all()
+    for record in records:
+        _refresh_status(session, project, record)
+    statuses = ["submitted"] if everyone else ["open", "submitted"]
+    return [_to_public(project, r) for r in records if r.status in statuses]
+
+
+@router.post("/projects/{owner_name}/{project_name}/sessions")
+def post_project_session(
+    owner_name: str,
+    project_name: str,
+    req: ContributionSessionPost,
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> ContributionSessionPublic:
+    """Start a session, whose branch is made on its first save."""
+    project = _get_project(owner_name, project_name, session, current_user)
+    record = ContributionSession(
+        project_id=project.id,
+        user_id=current_user.id,
+        title=req.title,
+        doc_path=req.doc_path,
+        branch="",
+    )
+    slug = re.sub(
+        r"[^a-z0-9-]+", "-", current_user.account.name.lower()
+    ).strip("-")
+    record.branch = f"calkit/session/{slug or 'user'}-{record.id.hex[:7]}"
+    session.add(record)
+    session.commit()
+    session.refresh(record)
+    return _to_public(project, record)
+
+
+@router.get("/projects/{owner_name}/{project_name}/sessions/{session_id}")
+def get_project_session(
+    owner_name: str,
+    project_name: str,
+    session_id: uuid.UUID,
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> ContributionSessionState:
+    """A session of the user's, and what the editor builds on."""
+    project = _get_project(owner_name, project_name, session, current_user)
+    record = _get_record(session, project, current_user, session_id)
+    repo = get_repo(
+        project=project, user=current_user, session=session, read_only=True
+    )
+    return _get_state(session, project, current_user, record, repo)[0]
+
+
+@router.post(
+    "/projects/{owner_name}/{project_name}/sessions/{session_id}/files"
+)
+def post_project_session_file(
+    owner_name: str,
+    project_name: str,
+    session_id: uuid.UUID,
+    req: ContributionSessionFile,
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> ContributionSessionState:
+    """Save a file to a session, making its branch, in a fork if it goes in
+    one, on its first save.
+    """
+    project = _get_project(owner_name, project_name, session, current_user)
+    record = _get_record(session, project, current_user, session_id)
     path = _normalize_artifact_file_path(req.path)
     # Workflows would run in the project's CI, or the editor's fork's
     if re.match(r"^\.(git|github)(/|$)", path):
         raise HTTPException(400, f"Can't save to {path}")
-    state, token, where = _get_state(project, current_user, session, repo)
-    if state.problem or token is None:
+    repo = get_repo(
+        project=project, user=current_user, session=session, read_only=True
+    )
+    state, token = _get_state(session, project, current_user, record, repo)
+    if token is None:
         raise HTTPException(409, state.problem or "Can't save")
     if state.head_sha != req.base:
         raise HTTPException(409, "Session changed since loading; pull first")
     upstream = str(project.github_repo)
-    branch = str(state.branch)
-    in_fork = where != upstream
-    if where is None:
-        resp = _call_github(
-            "POST",
-            f"/repos/{upstream}/forks",
-            token,
-            json={"default_branch_only": True},
-        )
-        if not resp.ok:
-            raise HTTPException(502, f"Couldn't fork {upstream}: {resp.text}")
-        where = str(resp.json()["full_name"])
     if not state.exists:
+        where = record.repo
+        if where is None:
+            token, _, in_fork = _get_target(session, project, current_user)
+            where = upstream
+            if in_fork:
+                resp = _call_github(
+                    "POST",
+                    f"/repos/{upstream}/forks",
+                    token,
+                    json={"default_branch_only": True},
+                )
+                if not resp.ok:
+                    raise HTTPException(
+                        502, f"Couldn't fork {upstream}: {resp.text}"
+                    )
+                where = str(resp.json()["full_name"])
         # A new fork takes a moment to be ready, and an old one may need
         # syncing to have the commit
         for attempt in range(10):
@@ -330,11 +457,11 @@ def post_project_editing_session_file(
                 "POST",
                 f"/repos/{where}/git/refs",
                 token,
-                json={"ref": f"refs/heads/{branch}", "sha": req.base},
+                json={"ref": f"refs/heads/{record.branch}", "sha": req.base},
             )
             if resp.ok:
                 break
-            if in_fork and attempt == 2:
+            if where != upstream and attempt == 2:
                 _call_github(
                     "POST",
                     f"/repos/{where}/merge-upstream",
@@ -344,6 +471,9 @@ def post_project_editing_session_file(
             time.sleep(2)
         else:
             raise HTTPException(502, f"Couldn't start session: {resp.text}")
+        record.repo = where
+    where = str(record.repo)
+    in_fork = where != upstream
     repo_path = posixpath.join((project.path or "").strip("/"), path).lstrip(
         "/"
     )
@@ -351,18 +481,17 @@ def post_project_editing_session_file(
         "GET",
         f"/repos/{where}/contents/{repo_path}",
         token,
-        params={"ref": branch},
+        params={"ref": record.branch},
     )
-    name = current_user.full_name or current_user.account.name
     body: dict[str, Any] = {
         "message": req.message or f"Edit {path}",
         "content": base64.b64encode(req.text.encode()).decode(),
-        "branch": branch,
+        "branch": record.branch,
     }
     # The App commits on the editor's behalf; in a fork it's them already
     if not in_fork:
         body["author"] = {
-            "name": name,
+            "name": current_user.full_name or current_user.account.name,
             "email": current_user.email
             or f"{current_user.github_username}@users.noreply.github.com",
         }
@@ -377,56 +506,37 @@ def post_project_editing_session_file(
         raise HTTPException(502, f"Couldn't save {path}: {resp.text}")
     if not in_fork:
         expire_shared_read_clone(
-            project, branch, head=resp.json()["commit"]["sha"]
+            project, record.branch, head=resp.json()["commit"]["sha"]
         )
-    state = _get_state(project, current_user, session, repo)[0]
-    if state.pr_number is None:
-        owner = where.split("/")[0]
-        resp = _call_github(
-            "POST",
-            f"/repos/{upstream}/pulls",
-            token,
-            json={
-                "title": f"Edits from {name}",
-                "head": f"{owner}:{branch}",
-                "base": state.default_branch,
-                "body": (
-                    f"Edits {name} made in a Calkit editing session, "
-                    f"starting with {path}. Merging brings them into "
-                    f"{state.default_branch}."
-                ),
-                "maintainer_can_modify": True,
-            },
-        )
-        if resp.ok:
-            state.pr_number = resp.json()["number"]
-            state.pr_url = resp.json()["html_url"]
-            state.compare_url = None
-        else:
-            # It's saved all the same, and can be opened by hand
-            logger.warning(
-                f"Couldn't open pull request for {owner}:{branch} on "
-                f"{upstream}: {resp.status_code} {resp.text}"
-            )
-    return state
+    record.updated = utcnow()
+    session.add(record)
+    session.commit()
+    session.refresh(record)
+    return _get_state(session, project, current_user, record, repo)[0]
 
 
-@router.post("/projects/{owner_name}/{project_name}/editing-session/pull")
-def post_project_editing_session_pull(
+@router.post(
+    "/projects/{owner_name}/{project_name}/sessions/{session_id}/pull"
+)
+def post_project_session_pull(
     owner_name: str,
     project_name: str,
+    session_id: uuid.UUID,
     session: SessionDep,
     current_user: CurrentUser,
-) -> EditingSession:
-    """Merge the default branch into the user's session, bringing in
-    changes made there since it started.
+) -> ContributionSessionState:
+    """Merge the default branch into a session, bringing in changes made
+    there since it started.
     """
-    project, repo = _get_project(
-        owner_name, project_name, session, current_user
+    project = _get_project(owner_name, project_name, session, current_user)
+    record = _get_record(session, project, current_user, session_id)
+    repo = get_repo(
+        project=project, user=current_user, session=session, read_only=True
     )
-    state, token, where = _get_state(project, current_user, session, repo)
-    if token is None or where is None or not state.exists:
-        raise HTTPException(400, "Nothing saved to session yet")
+    state, token = _get_state(session, project, current_user, record, repo)
+    if token is None or not state.exists:
+        raise HTTPException(400, state.problem or "Nothing saved yet")
+    where = str(record.repo)
     in_fork = where != project.github_repo
     # A fork's default branch is caught up first, as what's merged
     if in_fork:
@@ -447,7 +557,7 @@ def post_project_editing_session_pull(
         f"/repos/{where}/merges",
         token,
         json={
-            "base": state.branch,
+            "base": record.branch,
             "head": state.default_branch,
             "commit_message": f"Merge {state.default_branch} into session",
         },
@@ -460,6 +570,89 @@ def post_project_editing_session_pull(
         raise HTTPException(502, f"Couldn't pull: {resp.text}")
     if resp.status_code == 201 and not in_fork:
         expire_shared_read_clone(
-            project, str(state.branch), head=resp.json()["sha"]
+            project, record.branch, head=resp.json()["sha"]
         )
-    return _get_state(project, current_user, session, repo)[0]
+    return _get_state(session, project, current_user, record, repo)[0]
+
+
+@router.post(
+    "/projects/{owner_name}/{project_name}/sessions/{session_id}/submit"
+)
+def post_project_session_submission(
+    owner_name: str,
+    project_name: str,
+    session_id: uuid.UUID,
+    req: ContributionSessionSubmission,
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> ContributionSessionState:
+    """Submit a session for review as a pull request. Saving to it after
+    updates the pull request.
+    """
+    project = _get_project(owner_name, project_name, session, current_user)
+    record = _get_record(session, project, current_user, session_id)
+    repo = get_repo(
+        project=project, user=current_user, session=session, read_only=True
+    )
+    state, token = _get_state(session, project, current_user, record, repo)
+    if token is None or not state.exists:
+        raise HTTPException(400, state.problem or "Nothing saved yet")
+    upstream = str(project.github_repo)
+    head = f"{str(record.repo).split('/')[0]}:{record.branch}"
+    name = current_user.full_name or current_user.account.name
+    note = f"\n\n{req.body.strip()}" if req.body and req.body.strip() else ""
+    resp = _call_github(
+        "GET",
+        f"/repos/{upstream}/pulls",
+        token,
+        params={"head": head, "state": "open"},
+    )
+    if resp.ok and resp.json():
+        number = int(resp.json()[0]["number"])
+    else:
+        resp = _call_github(
+            "POST",
+            f"/repos/{upstream}/pulls",
+            token,
+            json={
+                "title": req.title,
+                "head": head,
+                "base": state.default_branch,
+                "body": f"Suggested by {name} in a Calkit session.{note}",
+                "maintainer_can_modify": True,
+            },
+        )
+        if not resp.ok:
+            raise HTTPException(502, f"Couldn't submit: {resp.text}")
+        number = int(resp.json()["number"])
+    record.title = req.title
+    record.pr_number = number
+    record.status = "submitted"
+    record.updated = utcnow()
+    session.add(record)
+    session.commit()
+    session.refresh(record)
+    return _get_state(session, project, current_user, record, repo)[0]
+
+
+@router.delete("/projects/{owner_name}/{project_name}/sessions/{session_id}")
+def delete_project_session(
+    owner_name: str,
+    project_name: str,
+    session_id: uuid.UUID,
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> ContributionSessionPublic:
+    """Close a session that wasn't submitted, leaving its branch, if any,
+    on GitHub.
+    """
+    project = _get_project(owner_name, project_name, session, current_user)
+    record = _get_record(session, project, current_user, session_id)
+    if record.status != "open":
+        raise HTTPException(400, "Close its pull request on GitHub instead")
+    record.status = "closed"
+    record.updated = utcnow()
+    session.add(record)
+    session.commit()
+    session.refresh(record)
+    return _to_public(project, record)

@@ -956,6 +956,9 @@ class Project(ProjectBase, table=True):
     google_files: list["ProjectGoogleFile"] = Relationship(
         back_populates="project", cascade_delete=True
     )
+    contribution_sessions: list["ContributionSession"] = Relationship(
+        back_populates="project", cascade_delete=True
+    )
     project_comments: list["ProjectComment"] = Relationship(
         back_populates="project", cascade_delete=True
     )
@@ -1924,6 +1927,34 @@ class OverleafLink(SQLModel, table=True):
     updated: datetime = Field(default_factory=utcnow)
     # Relationships
     project: Project = Relationship(back_populates="overleaf_links")
+
+
+class ContributionSession(SQLModel, table=True):
+    """Someone's suggested changes to a project, made in the hub's editor
+    and saved as commits on a branch of their own, which they submit as a
+    pull request for the project's owners to review.
+    """
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    project_id: uuid.UUID = Field(foreign_key="project.id", index=True)
+    user_id: uuid.UUID = Field(
+        foreign_key="user.id", ondelete="CASCADE", index=True
+    )
+    title: str | None = Field(default=None, max_length=255)
+    # The document it was started on, which resuming opens
+    doc_path: str | None = Field(default=None, max_length=1024)
+    branch: str = Field(max_length=255)
+    # The repo the branch is in, e.g., the user's fork, once it's pushed
+    repo: str | None = Field(default=None, max_length=255)
+    pr_number: int | None = None
+    status: Literal["open", "submitted", "merged", "closed"] = Field(
+        default="open", sa_type=sqlalchemy.String(16)
+    )
+    created: datetime = Field(default_factory=utcnow)
+    updated: datetime = Field(default_factory=utcnow)
+    # Relationships
+    project: Project = Relationship(back_populates="contribution_sessions")
+    user: User = Relationship()
 
 
 class ProjectGoogleFile(SQLModel, table=True):

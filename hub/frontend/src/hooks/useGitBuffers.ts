@@ -260,6 +260,27 @@ const useGitBuffers = ({
       setPulling(false)
     }
   }
+  // Unsaved text kept from an earlier visit, edited on `base`, merged with
+  // what the file has now, with conflict markers where they overlap
+  const restore = (path: string, base: string, text: string) => {
+    const current = baseBuffersRef.current.get(path)
+    if (current === undefined || readOnlyRef.current.has(path)) return
+    if (base === current) {
+      edit(path, text)
+      return
+    }
+    const r = diff3Merge(
+      text.split("\n"),
+      base.split("\n"),
+      current.split("\n"),
+      {
+        excludeFalseConflicts: true,
+        label: { a: "You (unsaved)", b: "Latest from others" },
+      },
+    )
+    edit(path, r.result.join("\n"))
+    if (r.conflict) setConflicts((c) => new Set(c).add(path))
+  }
   // Files with conflict markers left, which block saving
   const unresolved = () =>
     [...dirtyRef.current].filter((p) =>
@@ -369,6 +390,7 @@ const useGitBuffers = ({
     mergeNonce,
     addFiles,
     edit,
+    restore,
     fetchRemoteHead,
     behind,
     pullUpdates,

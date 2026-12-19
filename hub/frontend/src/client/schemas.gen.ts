@@ -1330,6 +1330,318 @@ export const ContentsItemSchema = {
   title: "ContentsItem",
 } as const
 
+export const ContributionSessionFileSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    text: {
+      type: "string",
+      title: "Text",
+    },
+    message: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Message",
+    },
+    base: {
+      type: "string",
+      title: "Base",
+    },
+  },
+  type: "object",
+  required: ["path", "text", "base"],
+  title: "ContributionSessionFile",
+} as const
+
+export const ContributionSessionPostSchema = {
+  properties: {
+    doc_path: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 1024,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Doc Path",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+  },
+  type: "object",
+  title: "ContributionSessionPost",
+} as const
+
+export const ContributionSessionPublicSchema = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+    doc_path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Doc Path",
+    },
+    status: {
+      type: "string",
+      enum: ["open", "submitted", "merged", "closed"],
+      title: "Status",
+    },
+    account_name: {
+      type: "string",
+      title: "Account Name",
+    },
+    branch: {
+      type: "string",
+      title: "Branch",
+    },
+    fork: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Fork",
+    },
+    pr_number: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Pr Number",
+    },
+    pr_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Pr Url",
+    },
+    created: {
+      type: "string",
+      format: "date-time",
+      title: "Created",
+    },
+    updated: {
+      type: "string",
+      format: "date-time",
+      title: "Updated",
+    },
+  },
+  type: "object",
+  required: ["id", "status", "account_name", "branch", "created", "updated"],
+  title: "ContributionSessionPublic",
+} as const
+
+export const ContributionSessionStateSchema = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+    doc_path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Doc Path",
+    },
+    status: {
+      type: "string",
+      enum: ["open", "submitted", "merged", "closed"],
+      title: "Status",
+    },
+    account_name: {
+      type: "string",
+      title: "Account Name",
+    },
+    branch: {
+      type: "string",
+      title: "Branch",
+    },
+    fork: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Fork",
+    },
+    pr_number: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Pr Number",
+    },
+    pr_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Pr Url",
+    },
+    created: {
+      type: "string",
+      format: "date-time",
+      title: "Created",
+    },
+    updated: {
+      type: "string",
+      format: "date-time",
+      title: "Updated",
+    },
+    exists: {
+      type: "boolean",
+      title: "Exists",
+      default: false,
+    },
+    head_sha: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Head Sha",
+    },
+    default_branch: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Default Branch",
+    },
+    behind: {
+      type: "integer",
+      title: "Behind",
+      default: 0,
+    },
+    problem: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Problem",
+    },
+  },
+  type: "object",
+  required: ["id", "status", "account_name", "branch", "created", "updated"],
+  title: "ContributionSessionState",
+} as const
+
+export const ContributionSessionSubmissionSchema = {
+  properties: {
+    title: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Title",
+    },
+    body: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Body",
+    },
+  },
+  type: "object",
+  required: ["title"],
+  title: "ContributionSessionSubmission",
+} as const
+
 export const CreatorPostSchema = {
   properties: {
     email: {
@@ -2620,142 +2932,6 @@ export const DvcPipelineStageSchema = {
   type: "object",
   required: ["cmd"],
   title: "DvcPipelineStage",
-} as const
-
-export const EditingSessionSchema = {
-  properties: {
-    branch: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Branch",
-    },
-    exists: {
-      type: "boolean",
-      title: "Exists",
-      default: false,
-    },
-    head_sha: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Head Sha",
-    },
-    default_branch: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Default Branch",
-    },
-    fork: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Fork",
-    },
-    behind: {
-      type: "integer",
-      title: "Behind",
-      default: 0,
-    },
-    pr_number: {
-      anyOf: [
-        {
-          type: "integer",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Pr Number",
-    },
-    pr_url: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Pr Url",
-    },
-    compare_url: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Compare Url",
-    },
-    problem: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Problem",
-    },
-  },
-  type: "object",
-  title: "EditingSession",
-} as const
-
-export const EditingSessionFileSchema = {
-  properties: {
-    path: {
-      type: "string",
-      title: "Path",
-    },
-    text: {
-      type: "string",
-      title: "Text",
-    },
-    message: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Message",
-    },
-    base: {
-      type: "string",
-      title: "Base",
-    },
-  },
-  type: "object",
-  required: ["path", "text", "base"],
-  title: "EditingSessionFile",
 } as const
 
 export const EmailChangeCodeSchema = {

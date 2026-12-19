@@ -129,6 +129,7 @@ from app.git import (
     get_ck_info,
     get_ck_info_from_repo,
     get_commit_history,
+    get_default_branch,
     get_file_history,
     get_overleaf_repo,
     get_project_dir,
@@ -2181,7 +2182,7 @@ def get_project_git_remote_head(
     owner_name: str,
     project_name: str,
     session: SessionDep,
-    current_user: CurrentUser,
+    current_user: CurrentUserOptional,
     branch: str | None = None,
 ) -> GitRemoteHead:
     """Return origin's current HEAD commit SHA for a branch.
@@ -2197,13 +2198,19 @@ def get_project_git_remote_head(
         current_user=current_user,
         min_access_level="read",
     )
+    # Someone signed out only reads, e.g., to edit a public project's
+    # documents before signing in to save
     repo = get_repo(
         project=project,
         user=current_user,
         session=session,
         ttl=FULL_HISTORY_REPO_TTL,
+        read_only=current_user is None,
     )
-    branch_name = branch or repo.active_branch.name
+    # The shared read-only checkout may not have a branch out
+    branch_name = branch or (
+        repo.active_branch.name if current_user else get_default_branch(repo)
+    )
     try:
         out = repo.git.ls_remote(["origin", branch_name])
     except GitCommandError:

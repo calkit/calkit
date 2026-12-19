@@ -29,6 +29,7 @@ import {
   ModalOverlay,
   Spinner,
   Text,
+  Textarea,
   VStack,
   useColorModeValue,
   useDisclosure,
@@ -88,9 +89,13 @@ interface DocumentEditorProps {
   onCommentsOpenChange?: (open: boolean) => void
   // What the pipeline last built from the document, if it's a publication
   publication?: Publication
-  // Saves to the user's own session, with a pull request, since they can't
-  // write to the project
-  guest?: boolean
+  // Whether saving can commit to the default branch, rather than only
+  // suggest changes
+  canWrite?: boolean
+  // The session suggested changes are saved to, "new" for one started on
+  // the first save, or none to edit directly, if allowed
+  session?: string
+  onSessionChange?: (session: string | undefined) => void
 }
 
 // How long typing pauses before the draft renders, unless the engine says,
@@ -446,7 +451,9 @@ const DocumentEditor = ({
   commentsOpen: commentsOpenProp,
   onCommentsOpenChange: onCommentsOpenChangeProp,
   publication,
-  guest = false,
+  canWrite = true,
+  session,
+  onSessionChange,
 }: DocumentEditorProps) => {
   const showToast = useCustomToast()
   const queryClient = useQueryClient()
@@ -513,40 +520,66 @@ const DocumentEditor = ({
   const previewPath = engine.getPreviewPath(activePath, docPath)
   const defaultMessage = `Update ${docPath}`
   const [commitMessage, setCommitMessage] = useState(defaultMessage)
-  // A guest's session, read and written through the hub's GitHub App, and
-  // its head, which the files load at, since a branch the hub just pushed
-  // may not be in its clone yet
-  const sessionKey = ["projects", ownerName, projectName, "editing-session"]
+  // Suggesting saves to a session of the user's: a branch, submitted as a
+  // pull request. Its files load at its head, since a branch just pushed
+  // may not be in the hub's clone yet.
+  const suggesting = !canWrite || session !== undefined
+  const initialSessionId = session && session !== "new" ? session : null
+  const [sessionId, setSessionId] = useState<string | null>(initialSessionId)
+  const sessionIdRef = useRef(sessionId)
+  sessionIdRef.current = sessionId
   const sessionHeadRef = useRef<string | null>(null)
+  const sessionKey = ["projects", ownerName, projectName, "sessions", sessionId]
   const fetchSession = async () => {
-    const state = await ProjectsService.getProjectEditingSession({
+    const state = await ProjectsService.getProjectSession({
       owner_name: ownerName,
       project_name: projectName,
+      session_id: sessionIdRef.current!,
     }).then((response) => response.data)
-    sessionHeadRef.current = state.head_sha ?? null
-    queryClient.setQueryData(sessionKey, state)
+    sessionHeadRef.current = state.exists ? state.head_sha ?? null : null
+    queryClient.setQueryData(
+      ["projects", ownerName, projectName, "sessions", state.id],
+      state,
+    )
     return state
   }
   const sessionQuery = useQuery({
     queryKey: sessionKey,
     queryFn: fetchSession,
-    enabled: guest && isOpen,
+    enabled: suggesting && isOpen && Boolean(sessionId),
     staleTime: 0,
   })
-  const editingSession = guest ? sessionQuery.data : undefined
+  const contribution = suggesting && sessionId ? sessionQuery.data : undefined
   const saveToSession = async (
     files: { path: string; text: string }[],
     message: string,
-    base: string | null,
+    savedOn: string | null,
   ) => {
-    for (const { path, text } of files) {
-      const state = await ProjectsService.postProjectEditingSessionFile({
+    let base = savedOn
+    if (!sessionIdRef.current) {
+      const created = await ProjectsService.postProjectSession({
         owner_name: ownerName,
         project_name: projectName,
-        editingSessionFile: { path, text, message, base: base ?? "" },
+        contributionSessionPost: { doc_path: docPath },
+      }).then((response) => response.data)
+      // Unsaved edits are kept under the session from here on
+      writeUnsaved(created.id)
+      sessionIdRef.current = created.id
+      setSessionId(created.id)
+      onSessionChange?.(created.id)
+    }
+    for (const { path, text } of files) {
+      const state = await ProjectsService.postProjectSessionFile({
+        owner_name: ownerName,
+        project_name: projectName,
+        session_id: sessionIdRef.current!,
+        contributionSessionFile: { path, text, message, base: base ?? "" },
       }).then((response) => response.data)
       sessionHeadRef.current = state.head_sha ?? null
-      queryClient.setQueryData(sessionKey, state)
+      queryClient.setQueryData(
+        ["projects", ownerName, projectName, "sessions", state.id],
+        state,
+      )
       base = state.head_sha ?? null
     }
   }
@@ -556,25 +589,56 @@ const DocumentEditor = ({
     enabled: ready && isOpen,
     isEditable: (path) => engine.editable.has(ext(path)),
     editorName: engine.name,
-    ...(guest && {
+    ...(suggesting && {
       saveFiles: saveToSession,
-      fetchHead: async () => (await fetchSession()).head_sha ?? null,
+      // Before the first save, it builds on the default branch
+      fetchHead: async () => {
+        if (sessionIdRef.current) {
+          const state = await fetchSession()
+          if (state.exists) return state.head_sha ?? null
+        }
+        const head = await ProjectsService.getProjectGitRemoteHead({
+          owner_name: ownerName,
+          project_name: projectName,
+        }).then((response) => response.data)
+        return head.sha ?? null
+      },
     }),
   })
   const loadFiles = (fresh?: boolean) =>
     loadLatexProject(ownerName, projectName, docPath, deps, {
       fresh,
       kinds: engine.kinds,
-      ref: guest ? sessionHeadRef.current ?? undefined : undefined,
+      ref: suggesting ? sessionHeadRef.current ?? undefined : undefined,
     })
-  // Unsaved edits kept while a guest signs in to save them
-  const stashKey = `guest_edits:${ownerName}/${projectName}/${docPath}`
-  const signInToSave = () => {
-    const edits: Record<string, string> = {}
+  // Unsaved edits, kept in the browser between visits, e.g., while signing
+  // in to save, with what they were edited on to merge them with what's
+  // there by the next
+  const getUnsavedKey = (id: string | null) =>
+    `calkit:unsaved:${ownerName}/${projectName}/${docPath}:${
+      id ?? (suggesting ? "new" : "edit")
+    }`
+  const writeUnsaved = (id: string | null = sessionIdRef.current) => {
+    const key = getUnsavedKey(id)
+    const edits: Record<string, { base: string; text: string }> = {}
     for (const path of git.dirtyRef.current) {
-      edits[path] = git.buffersRef.current.get(path) ?? ""
+      edits[path] = {
+        base: git.baseBuffersRef.current.get(path) ?? "",
+        text: git.buffersRef.current.get(path) ?? "",
+      }
     }
-    localStorage.setItem(stashKey, JSON.stringify(edits))
+    try {
+      if (Object.keys(edits).length) {
+        localStorage.setItem(key, JSON.stringify(edits))
+      } else {
+        localStorage.removeItem(key)
+      }
+    } catch {
+      // Full, or not allowed; they're still in the editor
+    }
+  }
+  const signInToSave = () => {
+    writeUnsaved()
     setGuestEditing()
     setPostLoginRedirect(`${window.location.pathname}${window.location.search}`)
     leavingRef.current = true
@@ -582,13 +646,55 @@ const DocumentEditor = ({
   }
   const pullMain = async () => {
     try {
-      await ProjectsService.postProjectEditingSessionPull({
+      await ProjectsService.postProjectSessionPull({
         owner_name: ownerName,
         project_name: projectName,
+        session_id: sessionIdRef.current!,
       })
       await pull()
     } catch (e) {
       handleError(e as AxiosError, showToast)
+    }
+  }
+  // Kept as they're made, and once they're saved, let go
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keeps whatever's unsaved while open
+  useEffect(() => {
+    if (!ready || !isOpen) return
+    const timer = window.setInterval(() => {
+      if (!leavingRef.current) writeUnsaved()
+    }, 2000)
+    return () => window.clearInterval(timer)
+  }, [ready, isOpen])
+  const submitModal = useDisclosure()
+  const [submitTitle, setSubmitTitle] = useState("")
+  const [submitNote, setSubmitNote] = useState("")
+  const [submitting, setSubmitting] = useState(false)
+  const submit = async () => {
+    setSubmitting(true)
+    try {
+      const state = await ProjectsService.postProjectSessionSubmission({
+        owner_name: ownerName,
+        project_name: projectName,
+        session_id: sessionIdRef.current!,
+        contributionSessionSubmission: {
+          title: submitTitle || `Suggestions for ${docPath}`,
+          body: submitNote || null,
+        },
+      }).then((response) => response.data)
+      queryClient.setQueryData(
+        ["projects", ownerName, projectName, "sessions", state.id],
+        state,
+      )
+      queryClient.invalidateQueries({
+        queryKey: ["projects", ownerName, projectName, "sessions"],
+        exact: true,
+      })
+      submitModal.onClose()
+      showToast("Submitted", `PR #${state.pr_number} opened`, "success")
+    } catch (e) {
+      handleError(e as AxiosError, showToast)
+    } finally {
+      setSubmitting(false)
     }
   }
   const {
@@ -604,6 +710,8 @@ const DocumentEditor = ({
       "document-project",
       engine.name,
       docPath,
+      // A session's files are at its own head
+      initialSessionId ?? (suggesting ? "new" : "edit"),
     ],
     // Fresh, at least as new as the commit read first, which is what saving
     // checks against. Without the document itself, nothing opens to edit,
@@ -626,12 +734,15 @@ const DocumentEditor = ({
     if (!projectFiles || initializedRef.current) return
     initializedRef.current = true
     git.addFiles(projectFiles.files, projectFiles.commitSha)
-    const stashed = localStorage.getItem(stashKey)
-    if (stashed) {
-      localStorage.removeItem(stashKey)
-      for (const [path, text] of Object.entries(JSON.parse(stashed))) {
-        if (git.buffersRef.current.has(path)) git.edit(path, String(text))
+    try {
+      const kept = JSON.parse(
+        localStorage.getItem(getUnsavedKey(sessionIdRef.current)) ?? "{}",
+      ) as Record<string, { base: string; text: string }>
+      for (const [path, { base, text }] of Object.entries(kept)) {
+        git.restore(path, base, text)
       }
+    } catch {
+      // Unreadable, so there's nothing to restore
     }
     setActivePath(docPath)
     setReady(true)
@@ -1136,7 +1247,7 @@ const DocumentEditor = ({
   const requestSaveRef = useRef(() => {})
   const requestSave = () => {
     if (git.saving || !ready) return
-    if (guest && !user) {
+    if (suggesting && !user) {
       if (git.dirtyRef.current.size > 0) signInToSave()
       return
     }
@@ -1182,7 +1293,7 @@ const DocumentEditor = ({
           commitModal.onClose()
           showToast(
             "Saved",
-            guest ? "Saved to session" : "Changes committed",
+            suggesting ? "Saved to session" : "Changes committed",
             "success",
           )
           return
@@ -1309,32 +1420,46 @@ const DocumentEditor = ({
                 ↻ Pull updates
               </Button>
             )}
-            {(editingSession?.pr_url || editingSession?.compare_url) && (
+            {canWrite && (
+              <Menu>
+                <MenuButton as={Button} size="sm" variant="ghost">
+                  {suggesting ? "Suggesting" : "Editing"} ▾
+                </MenuButton>
+                <MenuList zIndex="popover">
+                  <MenuItem
+                    onClick={() => onSessionChange?.(undefined)}
+                    isDisabled={!suggesting || git.dirty.size > 0}
+                  >
+                    Editing: save to {contribution?.default_branch ?? "main"}
+                  </MenuItem>
+                  <MenuItem
+                    onClick={() => onSessionChange?.("new")}
+                    isDisabled={suggesting || git.dirty.size > 0}
+                  >
+                    Suggesting: save to session for review
+                  </MenuItem>
+                </MenuList>
+              </Menu>
+            )}
+            {contribution?.pr_url && (
               <Link
-                href={editingSession.pr_url || editingSession.compare_url || ""}
+                href={contribution.pr_url}
                 isExternal
                 fontSize="sm"
                 whiteSpace="nowrap"
-                title={
-                  editingSession.fork
-                    ? `Your saves go to ${editingSession.fork} for the project's owners to review`
-                    : "Your saves go here for the project's owners to review"
-                }
               >
-                Session ·{" "}
-                {editingSession.pr_number
-                  ? `PR #${editingSession.pr_number}`
-                  : "Open PR"}
+                PR #{contribution.pr_number}
               </Link>
             )}
-            {(editingSession?.behind ?? 0) > 0 && (
+            {(contribution?.behind ?? 0) > 0 && (
               <Button
                 size="sm"
                 onClick={pullMain}
                 isLoading={git.pulling}
-                title={`${editingSession?.behind} new commit(s) on ${editingSession?.default_branch}`}
+                isDisabled={Boolean(contribution?.problem)}
+                title={`${contribution?.behind} new commit(s) on ${contribution?.default_branch}`}
               >
-                Pull {editingSession?.default_branch}
+                Pull {contribution?.default_branch}
               </Button>
             )}
             <Button
@@ -1344,12 +1469,30 @@ const DocumentEditor = ({
               isDisabled={
                 git.dirty.size === 0 ||
                 git.pulling ||
-                Boolean(editingSession?.problem)
+                Boolean(contribution?.problem)
               }
-              title={editingSession?.problem || undefined}
+              title={contribution?.problem || undefined}
             >
-              {guest && !user ? "Sign in to save" : "Save"}
+              {suggesting && !user ? "Sign in to save" : "Save"}
             </Button>
+            {contribution?.exists && contribution.status === "open" && (
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  setSubmitTitle(contribution.title ?? "")
+                  submitModal.onOpen()
+                }}
+                isDisabled={git.dirty.size > 0 || Boolean(contribution.problem)}
+                title={
+                  git.dirty.size > 0
+                    ? "Save first"
+                    : "Open PR for project's owners to review"
+                }
+              >
+                Submit
+              </Button>
+            )}
             <Text fontSize="xs" color="ui.dim" whiteSpace="nowrap">
               <Kbd>{IS_MAC ? "⌘" : "Ctrl"}</Kbd>+<Kbd>S</Kbd> to save
             </Text>
@@ -1740,6 +1883,49 @@ const DocumentEditor = ({
           </ModalFooter>
         </ModalContent>
       </Modal>
+      <Modal
+        isOpen={submitModal.isOpen}
+        onClose={submitModal.onClose}
+        size={{ base: "sm", md: "md" }}
+        isCentered
+        motionPreset="none"
+      >
+        <ModalOverlay />
+        <ModalContent
+          as="form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void submit()
+          }}
+        >
+          <ModalHeader>Submit for review</ModalHeader>
+          <ModalCloseButton />
+          <ModalBody>
+            <VStack align="stretch" spacing={3}>
+              <Input
+                autoComplete="off"
+                value={submitTitle}
+                onChange={(e) => setSubmitTitle(e.target.value)}
+                placeholder={`Suggestions for ${docPath}`}
+              />
+              <Textarea
+                value={submitNote}
+                onChange={(e) => setSubmitNote(e.target.value)}
+                placeholder="Note to project owners (optional)"
+                rows={4}
+              />
+            </VStack>
+          </ModalBody>
+          <ModalFooter gap={3}>
+            <Button onClick={submitModal.onClose} isDisabled={submitting}>
+              Cancel
+            </Button>
+            <Button variant="primary" type="submit" isLoading={submitting}>
+              Submit
+            </Button>
+          </ModalFooter>
+        </ModalContent>
+      </Modal>
       <DiscardChangesDialog
         isOpen={discardDialog.isOpen || blocker.status === "blocked"}
         onKeepEditing={() => {
@@ -1754,6 +1940,7 @@ const DocumentEditor = ({
             return
           }
           leavingRef.current = true
+          localStorage.removeItem(getUnsavedKey(sessionIdRef.current))
           if (blocker.status === "blocked") blocker.proceed()
           else close()
         }}

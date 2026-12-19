@@ -319,6 +319,24 @@ pipeline:
       kind: markdown
       target_path: images/latex/README.md
       environment: pipeline
+    overleaf-paper-tutorial:
+      kind: markdown
+      target_path: docs/tutorials/overleaf-paper.md
+      description: >-
+        Export the Overleaf paper tutorial's images from the Google files
+        they're drawn in.
+    caltech-2026-starter:
+      kind: python-script
+      script_path: training/caltech-2026/make-starter.py
+      requirements:
+        - libreoffice
+      description: >-
+        Make the dye-fading starter paper and analysis that the Caltech
+        workshop and the Overleaf paper tutorial start from, attached to the
+        workshop's GitHub release for download.
+      outputs:
+        - training/caltech-2026/starter-paper.zip
+        - training/caltech-2026/starter-analysis.zip
 
 figures:
   - path: docs/img/latex-word-round-trip.png

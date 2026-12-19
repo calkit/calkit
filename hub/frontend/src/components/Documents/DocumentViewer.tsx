@@ -547,7 +547,7 @@ function DocInfo({
         "Type",
         doc.category ? (
           <Badge>{getKindName(doc)}</Badge>
-        ) : canWrite && onLabel && !doc.detected ? (
+        ) : canWrite && onLabel && !doc.files ? (
           <Menu>
             <MenuButton
               as={Button}

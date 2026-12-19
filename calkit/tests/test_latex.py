@@ -1258,9 +1258,13 @@ def test_flatten(tmp_dir):
     assert calkit.latex.find_comment(mixed, id="typ", path="a.tex") is None
     assert calkit.latex.find_comment(mixed, id="typ") is not None
     # The project's documents: what stages build, including a MyST
-    # project's Markdown, and what's declared with a source path
+    # project's Markdown, Markdown in a docs folder, and what's declared
+    # with a source path
     os.makedirs("site/chapters/_build", exist_ok=True)
     for path in [
+        "docs/guide.md",
+        "docs/_drafts/x.md",
+        "docs/talk.qmd",
         "site/myst.yml",
         "site/index.md",
         "site/chapters/one.md",
@@ -1288,6 +1292,7 @@ def test_flatten(tmp_dir):
         "site/index.md",
         "site/chapters/one.md",
         "solo/a.md",
+        "docs/guide.md",
         "notes/n.typ",
         "p/p.tex",
         "talk/talk.markdown",

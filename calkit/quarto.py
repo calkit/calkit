@@ -4234,8 +4234,11 @@ def list_comments(
 
 def comment_documents(ck_info: dict) -> list[str]:
     """The ``.qmd`` documents whose threads, with those in the files they
-    include, are the project's: those the pipeline renders, and those
-    declared as documents, publications, or presentations."""
+    include, are the project's: those the pipeline renders, those in the
+    usual folders of documents, e.g., ``docs``, and those declared as
+    documents, publications, or presentations."""
+    from calkit.models.core import DOCUMENT_FOLDER_NAMES, is_detected_document
+
     out = []
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
     for stage in stages.values():
@@ -4247,6 +4250,13 @@ def comment_documents(ck_info: dict) -> list[str]:
             out.append(
                 posixpath.join(stage.get("wdir") or "", stage["target_path"])
             )
+    for folder in DOCUMENT_FOLDER_NAMES:
+        for root, dirs, files in os.walk(folder):
+            dirs[:] = sorted(d for d in dirs if not d.startswith((".", "_")))
+            for f in sorted(files):
+                path = posixpath.join(Path(root).as_posix(), f)
+                if f.lower().endswith(".qmd") and is_detected_document(path):
+                    out.append(path)
     for section in ("documents", "publications", "presentations"):
         for item in ck_info.get(section) or []:
             path = item.get("path") if isinstance(item, dict) else None

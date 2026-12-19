@@ -1745,6 +1745,13 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         }
     }
     assert comment_documents(ck_info) == ["doc.qmd"]
+    # And those in a docs folder
+    os.makedirs("docs/_drafts")
+    for path in ["docs/a.qmd", "docs/b.md", "docs/_drafts/c.qmd"]:
+        with open(path, "w") as f:
+            f.write("")
+    assert comment_documents(ck_info) == ["doc.qmd", "docs/a.qmd"]
+    shutil.rmtree(tmp_path / "docs")
     # And those declared, which may have no stage yet
     declared = ck_info | {
         "documents": [{"path": "notes/n.qmd"}, {"path": "notes/n.tex"}],

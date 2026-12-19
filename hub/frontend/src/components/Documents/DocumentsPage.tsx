@@ -421,11 +421,6 @@ function DocCard({
               {kindName}
             </Badge>
           )}
-          {doc.detected && (
-            <Badge fontSize="2xs" flexShrink={0}>
-              Detected
-            </Badge>
-          )}
           {onEdit && (
             <Tooltip label="Edit">
               <IconButton

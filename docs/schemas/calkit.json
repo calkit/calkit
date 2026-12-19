@@ -1508,7 +1508,7 @@
       "type": "object"
     },
     "Document": {
-      "description": "A document not yet labeled a publication or presentation.\n\nIts format is read from its extension, e.g., ``.tex`` for LaTeX or\n``.qmd`` for Quarto. Labeling it moves its entry into ``publications``\nor ``presentations``.",
+      "description": "A document not yet labeled a publication or presentation, declared\nwhen it needs a description, or when nothing else would find it, since\none in a usual folder of them, e.g., ``docs``, or built by a stage is\nfound without being declared.\n\nIts format is read from its extension, e.g., ``.tex`` for LaTeX or\n``.qmd`` for Quarto. Labeling it moves its entry into ``publications``\nor ``presentations``.",
       "properties": {
         "description": {
           "anyOf": [

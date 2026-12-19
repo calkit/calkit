@@ -443,3 +443,22 @@ def test_switch_env_model():
         SwitchEnvironment.model_validate(
             switch({"use": "a"}) | {"requirements": reqs}
         )
+
+
+def test_is_detected_document():
+    from calkit.models.core import is_detected_document
+
+    # In a usual folder of documents, at any depth, unless hidden
+    assert is_detected_document("docs/guide.md")
+    assert is_detected_document("notes/a/b.qmd")
+    assert is_detected_document("documentation/x.markdown")
+    assert not is_detected_document("docs/_build/guide.md")
+    assert not is_detected_document("docs/paper.tex")
+    assert not is_detected_document("docs")
+    assert not is_detected_document("guide/guide.md")
+    # Or a source a stage builds
+    assert not is_detected_document("paper/paper.typ")
+    assert is_detected_document("paper/paper.typ", staged=True)
+    assert is_detected_document("paper/main.tex", staged=True)
+    assert not is_detected_document("data/raw.csv", staged=True)
+    assert not is_detected_document(".hidden/paper.typ", staged=True)

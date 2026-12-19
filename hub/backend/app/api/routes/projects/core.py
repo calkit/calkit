@@ -107,6 +107,7 @@ from app.config import settings
 from app.core import (
     CATEGORIES_PLURAL_TO_SINGULAR,
     CATEGORIES_SINGULAR_TO_PLURAL,
+    get_title_from_text,
     load_yaml_fast,
     normalize_artifact_path,
     params_from_url,
@@ -254,6 +255,11 @@ from app.storage import (
     remove_gcs_content_type,
 )
 from calkit.models import ProjectStatus
+from calkit.models.core import (
+    DOCUMENT_FOLDER_NAMES,
+    FOLDER_DOCUMENT_EXTENSIONS,
+    is_detected_document,
+)
 from calkit.models.core import Dataset as CkDataset
 from calkit.models.core import Figure as CkFigure
 from calkit.models.core import ImportedDataset as CkImportedDataset
@@ -8316,9 +8322,9 @@ def post_project_import_update(
 
 # Folders shown on the Documents page without being declared, and what in
 # them is a document
-DOCUMENT_FOLDER_NAMES = ("docs", "documentation", "notes")
-FOLDER_DOCUMENT_EXTENSIONS = (".md", ".markdown", ".qmd")
 MAX_FOLDER_DOCUMENTS = 500
+# Kinds of stage whose source is a document, found without being declared
+DOCUMENT_STAGE_KINDS = ("latex", "typst", "quarto", "myst", "markdown")
 
 
 @router.get("/projects/{owner_name}/{project_name}/documents")
@@ -8391,10 +8397,69 @@ def get_project_documents(
             document.files = list_folder_documents(document.path) or None
         document.stage = document.stage or stage_names.get(document.path)
         resp.append(document)
+    # Documents stages build, by their sources, unless they're listed
+    # otherwise, e.g., in a folder of them, or labeled a publication or
+    # presentation, titled as they title themselves
+    declared = [d.path.strip("/") for d in resp]
+    labeled_paths, labeled_stages = set(), set()
+    for section in ["publications", "presentations"]:
+        for d in ck_info.get(section) or []:
+            if isinstance(d, dict):
+                labeled_paths.add(str(d.get("path")))
+                labeled_stages.add(str(d.get("stage")))
+
+    def read_text(path: str) -> str:
+        try:
+            if ref:
+                return str(repo.git.show(f"{ref}:{prefix}{path}"))[:20_000]
+            with open(
+                os.path.join(repo.working_dir, prefix + path),
+                encoding="utf-8",
+                errors="replace",
+            ) as f:
+                return f.read(20_000)
+        except Exception:
+            return ""
+
+    for name, stage in stages.items() if isinstance(stages, dict) else []:
+        if not isinstance(stage, dict) or not isinstance(
+            stage.get("target_path"), str
+        ):
+            continue
+        if stage.get("kind") not in DOCUMENT_STAGE_KINDS:
+            continue
+        path = posixpath.normpath(
+            posixpath.join(str(stage.get("wdir") or ""), stage["target_path"])
+        )
+        if (
+            path in declared
+            or path.lower() == "readme.md"
+            or path.startswith("../")
+            or name in labeled_stages
+            or {path, posixpath.splitext(path)[0] + ".pdf"} & labeled_paths
+            or any(
+                path.startswith(f"{p}/")
+                for p in declared
+                if not posixpath.splitext(p)[1]
+            )
+            # Listed in the folder it's in
+            or is_detected_document(path)
+            or not is_detected_document(path, staged=True)
+        ):
+            continue
+        declared.append(path)
+        resp.append(
+            Document(
+                path=path,
+                title=get_title_from_text(read_text(path), path)
+                or title_from_path(path),
+                stage=name,
+                detected=True,
+            )
+        )
     # Folders of documents by their usual names, shown until they're
     # declared, without the files in them declared on their own, which are
     # listed already
-    declared = [d.path.strip("/") for d in resp]
     for folder in DOCUMENT_FOLDER_NAMES:
         if any(p == folder or folder.startswith(f"{p}/") for p in declared):
             continue
@@ -8556,7 +8621,8 @@ def post_project_document_label(
     session: SessionDep,
 ) -> Message:
     """Label a document a publication or presentation, moving its entry in
-    calkit.yaml out of ``documents``.
+    calkit.yaml out of ``documents``, or, for one found without being
+    declared, adding one, titled as it titles itself, with its stage.
     """
     path = _normalize_artifact_file_path(req.path)
     kinds = get_args(
@@ -8594,7 +8660,29 @@ def post_project_document_label(
         ),
         None,
     )
-    if index is None:
+    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    stage_name = next(
+        (
+            name
+            for name, s in (stages.items() if isinstance(stages, dict) else [])
+            if isinstance(s, dict)
+            and isinstance(s.get("target_path"), str)
+            and posixpath.normpath(
+                posixpath.join(str(s.get("wdir") or ""), s["target_path"])
+            )
+            == path
+        ),
+        None,
+    )
+    fpath = os.path.join(project_dir, path)
+    if index is None and (
+        not (
+            is_detected_document(path, staged=stage_name is not None)
+            or path.lower() == "readme.md"
+        )
+        or not _inside(project_dir, fpath)
+        or not os.path.isfile(fpath)
+    ):
         raise HTTPException(404, "Document not found")
     section = req.category + "s"
     targets = ck_info.get(section)
@@ -8608,7 +8696,16 @@ def post_project_document_label(
     ):
         raise HTTPException(400, f"{path} is already a {req.category}")
     # Keep the document's fields, with the kind after its title
-    doc = documents.pop(index)
+    if index is None:
+        with open(fpath, encoding="utf-8", errors="replace") as f:
+            doc = {"path": path}
+            title = get_title_from_text(f.read(20_000), path)
+            if title:
+                doc["title"] = title
+        if stage_name:
+            doc["stage"] = stage_name
+    else:
+        doc = documents.pop(index)
     labeled: dict[str, Any] = {}
     for key, value in doc.items():
         if key == "kind":

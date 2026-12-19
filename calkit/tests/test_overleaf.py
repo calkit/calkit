@@ -357,6 +357,37 @@ def test_record_home(tmp_dir):
     for url in [str(tmp_dir / "upstream"), "git@gitlab.com:alice/x.git"]:
         calkit.overleaf.record_home(overleaf_dir, {}, "paper", url)
         assert len(calkit.overleaf.get_homes(overleaf_dir)) == 2
+    # Another clone's remote, e.g., SSH or a fork, doesn't replace the
+    # recorded repo URL, but one declared in calkit.yaml does
+    for url in ["git@gitlab.com:alice/wake.git", "https://github.com/b/wake"]:
+        calkit.overleaf.record_home(overleaf_dir, ck_info, "docs/paper", url)
+        assert calkit.overleaf.get_homes(overleaf_dir) == [other, moved]
+    declared = "https://gitlab.com/alice/wake"
+    ck_info["git_repo_url"] = declared
+    calkit.overleaf.record_home(overleaf_dir, ck_info, "docs/paper")
+    moved["git_repo_url"] = declared
+    assert calkit.overleaf.get_homes(overleaf_dir) == [other, moved]
+    # What this version doesn't know is kept, e.g., from a newer Calkit
+    with open(overleaf_dir / record_path) as f:
+        info = calkit.ryaml.load(f)
+    info["version"] = 2
+    info["homes"][1]["kind"] = "paper"
+    info["homes"].append({"repo": "https://example.org/x"})
+    with open(overleaf_dir / record_path, "w") as f:
+        calkit.ryaml.dump(info, f)
+    ck_info["name"] = "wake2"
+    calkit.overleaf.record_home(overleaf_dir, ck_info, "docs/paper")
+    with open(overleaf_dir / record_path) as f:
+        info = calkit.ryaml.load(f)
+    assert info["version"] == 2
+    assert info["homes"][1:] == [
+        moved
+        | {
+            "kind": "paper",
+            "project_url": "https://hub.example.org/alice/wake2",
+        },
+        {"repo": "https://example.org/x"},
+    ]
     # Something else written there reads as nothing
     for text in [
         "homes: [",

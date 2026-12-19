@@ -74,5 +74,13 @@ export function getHubProject(
   if (url.origin !== new URL(hubWebUrl).origin || !name || rest.length) {
     return null;
   }
-  return { owner: decodeURIComponent(owner), name: decodeURIComponent(name) };
+  try {
+    return {
+      owner: decodeURIComponent(owner),
+      name: decodeURIComponent(name),
+    };
+  } catch {
+    // A malformed escape, which URL accepts
+    return null;
+  }
 }

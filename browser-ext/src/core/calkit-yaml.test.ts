@@ -73,12 +73,12 @@ test("getHomes reads the projects a sync recorded", () => {
     null,
     null,
   ]);
-  expect(
-    getHubProject(
-      { projectUrl: "https://calkit.io/alice/wake/figures/a.png" },
-      HUBS.production.webUrl,
-    ),
-  ).toBeNull();
+  for (const projectUrl of [
+    "https://calkit.io/alice/wake/figures/a.png",
+    "https://calkit.io/%E0/wake",
+  ]) {
+    expect(getHubProject({ projectUrl }, HUBS.production.webUrl)).toBeNull();
+  }
   for (const other of [
     "",
     "homes: []\n",

@@ -2694,7 +2694,7 @@ def get_pipeline_env_names(
     """
     import calkit
     import calkit.markdown
-    from calkit.pipeline import get_stage_items
+    from calkit.pipeline import get_iteration_items, get_stage_items
 
     @functools.cache
     def outer_runs_elsewhere(env_name: str) -> bool:
@@ -2767,7 +2767,17 @@ def get_pipeline_env_names(
     stages = {
         k: v
         for k, v in items.items()
-        if k not in skip and k.split("@")[0] not in skip
+        if k not in skip
+        and k.split("@")[0] not in skip
+        and not (
+            any(s.startswith(k + "@") for s in skip)
+            and all(
+                f"{k}@{item_name}" in skip
+                for item_name in get_iteration_items(
+                    v, params=ck_info.get("parameters")
+                )
+            )
+        )
     }
     envs = ck_info.get("environments", {})
     # If any environments are composite environments, we need to split them

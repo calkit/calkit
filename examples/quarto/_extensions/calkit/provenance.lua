@@ -1,5 +1,5 @@
 ---@diagnostic disable: undefined-global
--- Written by Calkit; changes are overwritten when the pipeline compiles.
+-- Written by Calkit 0.55.5; changes are overwritten when the pipeline compiles.
 -- Shows a file from the project with ::: {.ckfigure src="figures/fit.png"},
 -- .cktable for a CSV or TSV file, or .ckinclude for anything else, with
 -- where it came from collapsed under it. Calkit decides what that says
@@ -512,7 +512,7 @@ local function get_table(path, rows)
     })})
   end
   local tbl = doc.blocks[1]
-  local limit = tonumber(rows) or 25
+  local limit = rows == "all" and math.huge or tonumber(rows) or 100
   local bodies = tbl.bodies
   local body = bodies[1] and bodies[1].body or {}
   local n_rows = #body

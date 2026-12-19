@@ -57,13 +57,13 @@ def test_directives(tmp_path: Path) -> None:
             "figures/plot.svg",
             "fig-plot",
             1,
-            25,
+            100,
             True,
         ),
         ("table", "data/clean.csv", "data/clean.csv", "tbl-data", 12, 2, True),
-        ("include", "notes.md", "notes.md", "", 23, 25, False),
+        ("include", "notes.md", "notes.md", "", 23, 100, False),
         # Included, once, however files include each other
-        ("table", "inc.csv", "inc.csv", "", 1, 25, True),
+        ("table", "inc.csv", "inc.csv", "", 1, 100, True),
     ]
     # Values from roles read as Quarto's shortcodes do, with their role and
     # content, as the plugin finds them, from what's included too

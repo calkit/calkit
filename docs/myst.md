@@ -122,7 +122,8 @@ e.g., `width`, and which Google file it's exported from, if any,
 e.g., `:google-slides: <URL>`
 (see [Google Workspace](google-workspace.md#showing-one-in-latex-quarto-or-myst)),
 `cktable` a CSV or TSV file as a numbered table,
-up to `:rows:` rows (25 by default),
+up to `:rows:` rows (100 by default, or `:rows: all`),
+with a note when it's cut short,
 and `ckinclude` a Markdown file's content, with its images found
 relative to it, or any other file by its path.
 `:name:` works as `:label:` does, and options can be lines or a YAML

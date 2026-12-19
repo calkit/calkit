@@ -363,6 +363,7 @@ def test_document(tmp_path):
         '#import "calkit.typ": *\n'
         '#ckfigure("figures/fit.svg", caption: [The fit.]) <fig-fit>\n'
         '#cktable("results/fits.csv", caption: [Fits.], rows: 2) <tbl-fits>\n'
+        '#cktable("results/fits.csv", rows: none)\n'
         "#metadata((\n"
         '  ckvalue("results/m.json", "fit.rms", format: ".3f"),\n'
         '  ckvalue("results/m.json", "fit.coeffs.-1"),\n'
@@ -404,10 +405,24 @@ def test_document(tmp_path):
     )
     assert len(tables[0]["columns"]) == 3
     assert len(tables[0]["children"]) == 1 + 2 * 3
+    # Or all of them, and a note says when it's cut short
+    assert len(tables[1]["children"]) == 1 + 3 * 3
+    notes = json.loads(
+        typst.query(
+            str(tmp_path / "paper" / "paper.typ"), "emph", root=str(tmp_path)
+        )
+    )
+    assert [n["body"]["text"] for n in notes] == [
+        "First 2 rows of results/fits.csv"
+    ]
     figures = typst.query(
         str(tmp_path / "paper" / "paper.typ"), "figure", root=str(tmp_path)
     )
-    assert [f["kind"] for f in json.loads(figures)] == ["image", "table"]
+    assert [f["kind"] for f in json.loads(figures)] == [
+        "image",
+        "table",
+        "table",
+    ]
     # In the hub's editor, a component links to where it came from
     svg = typst.compile(
         str(tmp_path / "paper" / "paper.typ"),

@@ -533,7 +533,7 @@ def test_provenance_records(tmp_path: Path) -> None:
         "```markdown\n::: {.ckfigure src=in-code.png}\n```\n"
         "::: {#tbl-data .cktable src='/data/clean.csv' rows=2} :::\n:::\n"
         "::: {.ckinclude src=notes.md provenance=false}\n:::\n"
-        "> ::: {.ckfigure src=quoted.png}\n> :::\n"
+        "> ::: {.ckfigure src=quoted.png rows=all}\n> :::\n"
         "::: {.callout-note src=other.png}\n:::\n"
         "::: {.ckfigure}\n:::\n"
         "````\n~~~~\n::: {.ckfigure src=in-code.png}\n````\n"
@@ -549,12 +549,13 @@ def test_provenance_records(tmp_path: Path) -> None:
             "figures/plot.svg",
             "fig-plot",
             1,
-            25,
+            100,
             True,
         ),
         ("table", "/data/clean.csv", "data/clean.csv", "tbl-data", 7, 2, True),
-        ("include", "notes.md", "notes.md", "", 9, 25, False),
-        ("figure", "quoted.png", "quoted.png", "", 11, 25, True),
+        ("include", "notes.md", "notes.md", "", 9, 100, False),
+        # All rows, though only a table uses them
+        ("figure", "quoted.png", "quoted.png", "", 11, None, True),
     ]
     assert calkit.quarto.has_components(text)
     assert not calkit.quarto.has_components("No components.")
@@ -1205,6 +1206,9 @@ def test_provenance_filter(tmp_path: Path) -> None:
     (tmp_path / "data" / "raw.csv").write_text("x,y\n1,2\n3,4\n")
     # With a byte order mark and something that isn't UTF-8
     (tmp_path / "data" / "bom.csv").write_bytes(b"\xef\xbb\xbfp,q\n\xff,2\n")
+    (tmp_path / "data" / "long.csv").write_text(
+        "n\n" + "".join(f"{i}\n" for i in range(150))
+    )
     (tmp_path / "scripts" / "clean.py").write_text(
         "import json, shutil\n"
         "shutil.copy('data/raw.csv', 'data/clean.csv')\n"
@@ -1297,6 +1301,10 @@ def test_provenance_filter(tmp_path: Path) -> None:
         "## Slope {{< ckvalue results/fit.json fit.slope .2f >}}\n\n"
         "::: {.cktable src=data/bom.csv #tbl-bom provenance=false} :::\n"
         "BOM.\n:::\n\n"
+        "::: {.cktable src=data/long.csv rows=all provenance=false}\n"
+        "All.\n:::\n\n"
+        "::: {.cktable src=data/long.csv provenance=false}\n"
+        "First 100.\n:::\n\n"
         "::: {.ckprovenance}\n:::\n"
     )
     # Without the filter listed, it fails before rendering, saying what to
@@ -1350,6 +1358,9 @@ def test_provenance_filter(tmp_path: Path) -> None:
     assert html.count('id="tbl-data"') == 1
     # A table's rows are read as it renders, as far as it says
     assert "First row of data/clean.csv" in html
+    # 100 by default, or all of them
+    assert html.count("First 100 rows of data/long.csv") == 1
+    assert html.count("<td>149</td>") == 1
     # Mermaid is only loaded when a view opens
     assert "mermaid.min.js" not in html
     libs = tmp_path / "report_files" / "libs" / "quarto-contrib"

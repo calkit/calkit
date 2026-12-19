@@ -529,7 +529,7 @@
   let rows = ()
   let pending = none
   for line in read(_path(src)).trim("\u{feff}", at: start).split("\n") {
-    if rows.len() >= n { break }
+    if n != none and rows.len() >= n { break }
     let record = if pending == none { line } else { pending + "\n" + line }
     if calc.odd(record.matches("\"").len()) {
       pending = record
@@ -545,23 +545,35 @@
 }
 
 // A CSV or TSV file from the project as a numbered table, up to rows rows
-// after its header, with short rows filled out
-#let cktable(src, caption: none, rows: 25, header: true, ..args) = {
+// after its header, or all of them with none, with short rows filled out
+// and a note when it's cut short
+#let cktable(src, caption: none, rows: 100, header: true, ..args) = {
   if src in _missing {
     return figure(_mark(src, _placeholder(src)), caption: caption, kind: table, ..args)
   }
   let delimiter = if _extension(src) == "tsv" { "\t" } else { "," }
-  let data = _read_rows(src, delimiter, rows + if header { 1 } else { 0 })
+  let n_head = if header { 1 } else { 0 }
+  // One more than it shows, to tell whether it's cut short
+  let data = _read_rows(src, delimiter, if rows != none { rows + n_head + 1 })
+  let cut = rows != none and data.len() > rows + n_head
+  if cut { data = data.slice(0, rows + n_head) }
   let n = calc.max(1, ..data.map(r => r.len()))
   let data = data.map(r => r + ("",) * (n - r.len()))
   let head = if header and data.len() > 0 { data.at(0) } else { none }
   let body = if head == none { data } else { data.slice(1) }
+  let shown = table(
+    columns: n,
+    ..if head != none { (table.header(..head.map(strong)),) },
+    ..body.flatten(),
+  )
+  if cut {
+    let first = if rows == 1 { "First row of " } else {
+      "First " + str(rows) + " rows of "
+    }
+    shown = stack(spacing: 0.65em, shown, emph(first + src))
+  }
   figure(
-    _mark(src, table(
-      columns: n,
-      ..if head != none { (table.header(..head.map(strong)),) },
-      ..body.flatten(),
-    )),
+    _mark(src, shown),
     caption: caption,
     kind: table,
     ..args,

@@ -4459,6 +4459,7 @@ Options:
 | -------------- | --------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--hypothesis` | str       | no       |         | New hypothesis.                                                                                                                                           |
 | `--approach`   | str       | no       |         | One sentence on how the question is answered.                                                                                                             |
+| `--rationale`  | str       | no       |         | Why the approach was chosen over the alternatives, e.g., 'Detrending first gives the same coefficients ({beta_detrended:.2f}).'                           |
 | `--answer`     | str       | no       |         | New answer. One that picks its wording from the evidence is written in calkit.yaml.                                                                       |
 | `--notes`      | str       | no       |         | New notes on the question.                                                                                                                                |
 | `--verify`     | str       | no       |         | Sign off that the pipeline stages behind the evidence implement the approach correctly, with what you checked, e.g., 'fit.py fits both models as stated.' |
@@ -5205,7 +5206,7 @@ Options:
 
 Write the project's questions and answers as a LaTeX command.
 
-Each question's text, hypothesis, answer, and notes are rendered from their evidence and exposed as, e.g., `\questions[staging.answer]`, keyed by the question's `name` or its 1-based position.
+Each question's text, hypothesis, approach, rationale, answer, and notes are rendered from their evidence and exposed as, e.g., `\questions[staging.answer]`, keyed by the question's `name` or its 1-based position.
 
 Usage:
 

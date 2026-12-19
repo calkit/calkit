@@ -2282,6 +2282,8 @@ class QuestionPublic(SQLModel):
     question: str
     hypothesis: str | None = None
     approach: str | None = None
+    # Why the approach was chosen over the alternatives
+    rationale: str | None = None
     answer: str | None = None
     evidence: list[QuestionEvidence] = []
     verifications: list[QuestionSignOff] = []
@@ -2293,6 +2295,7 @@ class QuestionPut(SQLModel):
     hypothesis: str | None = None
     # Left as is when not sent, so an older client can't clear it
     approach: str | None = None
+    rationale: str | None = None
     answer: str | None = None
     evidence: list[QuestionEvidencePost] = []
 

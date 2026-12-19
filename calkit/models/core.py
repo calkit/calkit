@@ -2416,6 +2416,11 @@ class Question(Model):
     publication, pointed at with a publication evidence entry and its
     ``section``.
 
+    Decisions live here too: the ``rationale`` says why the approach was
+    chosen over the alternatives, citing the alternatives' results, which
+    the pipeline produces like any other evidence, so a reader can see what
+    else was tried and how it compared.
+
     An answer is a claim about the evidence as it was when the answer was
     last edited, and Git records when that was. ``calkit check questions``
     reports evidence that has changed since that commit. People sign off on
@@ -2443,6 +2448,16 @@ class Question(Model):
             "One sentence on how the question is answered, e.g., the method "
             "the pipeline implements. The stages themselves aren't listed "
             "here, since they follow from the evidence the pipeline produces."
+        ),
+    )
+    rationale: str | None = Field(
+        default=None,
+        description=(
+            "Why the approach was chosen over the alternatives, e.g., a "
+            "robustness check or a method that was tried and gave a "
+            "different result. Alternatives belong in the pipeline, so "
+            "their results can be cited as evidence and templated into "
+            "the text, rather than only described."
         ),
     )
     answer: str | dict[str, str] | None = Field(
@@ -2480,9 +2495,9 @@ class Question(Model):
         description=(
             "Sign-offs that the approach suits the question and the evidence "
             "justifies the answer, i.e., the right thing was worked out. "
-            "Stale once the question, hypothesis, approach, answer, or "
-            "evidence changes. One per person; signing off again replaces "
-            "theirs."
+            "Stale once the question, hypothesis, approach, rationale, "
+            "answer, or evidence changes. One per person; signing off again "
+            "replaces theirs."
         ),
     )
 

@@ -47,7 +47,7 @@ PR_EXAMPLES = files="$$(git diff --name-only "$$(git merge-base HEAD origin/main
 		| sed -n 's|^examples/\([^/]*\)/.*|\1|p' | sort -u)"; \
 	fi; \
 	examples="$$(for e in $$examples; do \
-		case " $(EXAMPLES) " in *" $$e "*) echo $$e ;; esac; done)"
+		case " $(EXAMPLES) " in (*" $$e "*) echo $$e ;; esac; done)"
 
 .PHONY: pr
 pr: ## Get a pull request ready to pass: format, and run the pipelines.

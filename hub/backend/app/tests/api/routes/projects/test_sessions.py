@@ -29,6 +29,8 @@ class FakeGitHub:
         self.files: dict[tuple[str, str, str], str] = {}
         self.pulls: list[dict[str, Any]] = []
         self.commits: list[dict[str, Any]] = []
+        # What each branch has that the default branch doesn't
+        self.ahead: dict[tuple[str, str], list[str]] = {}
         self.calls: list[tuple[str, str, str]] = []
         self.main_ahead = 0
         self.conflict = False
@@ -69,9 +71,24 @@ class FakeGitHub:
             sha = f"c{len(self.commits) + 1}"
             self.commits.append(dict(body, repo=repo))
             self.refs[repo][body["branch"]] = sha
+            self.ahead.setdefault((repo, body["branch"]), []).append(sha)
             return self.ok({"commit": {"sha": sha}})
         if method == "GET" and rest.startswith("/compare/"):
-            return self.ok({"behind_by": self.main_ahead})
+            owner, branch = rest.split("...", 1)[1].split(":", 1)
+            shas = next(
+                (
+                    v
+                    for (r, b), v in self.ahead.items()
+                    if b == branch and r.split("/")[0] == owner
+                ),
+                [],
+            )
+            return self.ok(
+                {
+                    "behind_by": self.main_ahead,
+                    "commits": [{"sha": s} for s in shas],
+                }
+            )
         if rest == "/pulls" and method == "GET":
             head = kwargs["params"]["head"]
             return self.ok([p for p in self.pulls if p["head"] == head])
@@ -94,6 +111,7 @@ class FakeGitHub:
                 return self.status(204)
             self.main_ahead = 0
             self.refs[repo][body["base"]] = "merged"
+            self.ahead[(repo, body["base"])].append("merged")
             return self.status(201, {"sha": "merged"})
         raise AssertionError(f"Unexpected {method} {path}")
 
@@ -221,6 +239,10 @@ def test_project_sessions(
         assert resp.json()["head_sha"] == "merged"
         assert resp.json()["behind"] == 0
         assert resp.json()["n_commits"] == 3
+        # Commits made outside the hub count too, e.g., a maintainer's push
+        fake.ahead[(upstream, branch)].append("theirs")
+        resp = client.get(f"{base}/{sid}", headers=headers)
+        assert resp.json()["n_commits"] == 4
         fake.conflict = True
         resp = client.post(f"{base}/{sid}/pull", headers=headers)
         assert resp.status_code == 409

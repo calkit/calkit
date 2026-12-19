@@ -362,6 +362,19 @@ def _get_state(
         )
         if compare.ok:
             state.behind = int(compare.json().get("behind_by") or 0)
+            # The branch is the record of its commits, which can come from
+            # elsewhere, e.g., a maintainer's push to its pull request
+            commit_shas = [
+                str(c["sha"]) for c in compare.json().get("commits") or []
+            ]
+            if record.status in ("open", "submitted") and (
+                commit_shas != record.commit_shas
+            ):
+                record.commit_shas = commit_shas
+                session.add(record)
+                session.commit()
+                session.refresh(record)
+                state.n_commits = len(commit_shas)
         if record.repo != upstream and state.head_sha:
             _fetch_from_fork(repo, record.repo, record.branch, state.head_sha)
     return state, None if state.problem else token

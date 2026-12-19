@@ -1172,6 +1172,14 @@ class TexLiveEnvironment(Environment):
             "for 'release', e.g., a local mirror."
         ),
     )
+    pandoc: str | None = Field(
+        default=None,
+        description=(
+            "Pandoc version to include, e.g., '3.12', for Markdown built "
+            "into PDFs. Downloaded from pandoc's releases and pinned in "
+            "the lock."
+        ),
+    )
 
 
 class DockerEnvironment(Environment):

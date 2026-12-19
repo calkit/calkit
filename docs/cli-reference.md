@@ -928,6 +928,7 @@ Create a new Calkit object.
 | [`julia-script-stage`](#subcommand-new-create-julia-script-stage)         | Add a stage to the pipeline that runs a Julia script.                                                                                                        |
 | [`matlab-script-stage`](#subcommand-new-create-matlab-script-stage)       | Add a stage to the pipeline that runs a MATLAB script.                                                                                                       |
 | [`latex-stage`](#subcommand-new-create-latex-stage)                       | Add a stage to the pipeline that compiles a LaTeX document.                                                                                                  |
+| [`markdown-stage`](#subcommand-new-create-markdown-stage)                 | Add a stage to the pipeline from a Markdown file: its annotated code blocks, and optionally a PDF of it.                                                     |
 | [`typst-stage`](#subcommand-new-create-typst-stage)                       | Add a stage to the pipeline that compiles a Typst document.                                                                                                  |
 | [`quarto-stage`](#subcommand-new-create-quarto-stage)                     | Add a stage to the pipeline that renders a Quarto document.                                                                                                  |
 | [`myst-stage`](#subcommand-new-create-myst-stage)                         | Add a stage to the pipeline that builds a MyST project, or one document in it.                                                                               |
@@ -1756,6 +1757,7 @@ Options:
 | ------------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------------------------- |
 | `--name`, `-n`      | str     | no       | tex     | Environment name.                                                                                       |
 | `--release`         | int     | no       |         | TeX Live release; defaults to the latest frozen one, written out so it only changes when you change it. |
+| `--pandoc`          | str     | no       |         | Pandoc version to include, e.g., '3.12', for Markdown built into PDFs.                                  |
 | `--description`     | str     | no       |         | Description.                                                                                            |
 | `--overwrite`, `-f` | boolean | no       | False   | Overwrite an existing environment.                                                                      |
 | `--no-check`        | boolean | no       | False   | Don't lock and install it now.                                                                          |
@@ -2004,6 +2006,33 @@ Options:
 | `--overwrite`, `--force`, `-f` | boolean   | no       | False   | Overwrite an existing stage with this name if necessary.                                                       |
 | `--no-check`                   | boolean   | no       | False   | Do not check if the target, deps, environment, etc., exist.                                                    |
 | `--no-commit`                  | boolean   | no       | False   | Do not commit changes to Git.                                                                                  |
+
+<a id="subcommand-new-create-markdown-stage"></a>
+
+#### `calkit new|create markdown-stage`
+
+Add a stage to the pipeline from a Markdown file: its annotated code blocks, and optionally a PDF of it.
+
+Usage:
+
+```text
+calkit new|create markdown-stage [OPTIONS]
+```
+
+Options:
+
+| Option                         | Type      | Required | Default | Description                                                                                              |
+| ------------------------------ | --------- | -------- | ------- | -------------------------------------------------------------------------------------------------------- |
+| `--name`, `-n`                 | str       | yes      |         | Stage name, typically kebab-case.                                                                        |
+| `--target`                     | str       | yes      |         | Target Markdown file path.                                                                               |
+| `--environment`, `-e`          | str       | no       |         | Environment for code blocks that don't name one.                                                         |
+| `--pdf`                        | boolean   | no       | False   | Also build it into a PDF with pandoc and LaTeX.                                                          |
+| `--pdf-env`                    | str       | no       |         | Environment for the PDF; by default the project's TeX Live environment, with pandoc added, or a new one. |
+| `--pdf-path`                   | str       | no       |         | Where to write the PDF, beside it by default.                                                            |
+| `--input`, `-i`                | list[str] | no       |         | A path on which the stage depends.                                                                       |
+| `--overwrite`, `--force`, `-f` | boolean   | no       | False   | Overwrite an existing stage with this name if necessary.                                                 |
+| `--no-check`                   | boolean   | no       | False   | Do not check if the target, deps, environment, etc., exist.                                              |
+| `--no-commit`                  | boolean   | no       | False   | Do not commit changes to Git.                                                                            |
 
 <a id="subcommand-new-create-typst-stage"></a>
 

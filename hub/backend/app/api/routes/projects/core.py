@@ -8621,6 +8621,86 @@ def post_project_document(
     )
 
 
+class DocumentPdfExportPost(BaseModel):
+    # The Markdown document to build into a PDF
+    path: str
+
+
+class DocumentPdfExport(BaseModel):
+    stage: str
+
+
+@router.post("/projects/{owner_name}/{project_name}/documents/pdf-export")
+def post_project_document_pdf_export(
+    owner_name: str,
+    project_name: str,
+    req: DocumentPdfExportPost,
+    current_user: CurrentUser,
+    session: SessionDep,
+) -> DocumentPdfExport:
+    """Add a stage that builds a Markdown document into a PDF, in a TeX
+    Live environment with pandoc, so neither has to be installed where it
+    runs.
+    """
+    path = _normalize_artifact_file_path(req.path)
+    if not path.lower().endswith((".md", ".markdown")):
+        raise HTTPException(422, "Only Markdown documents can be exported")
+    project = app.projects.get_project(
+        session=session,
+        owner_name=owner_name,
+        project_name=project_name,
+        current_user=current_user,
+        min_access_level="write",
+    )
+    repo = get_repo(
+        project=project, user=current_user, session=session, ttl=None
+    )
+    project_dir = get_project_dir(repo, project.path)
+    if not os.path.isfile(os.path.join(project_dir, path)):
+        raise HTTPException(404, f"{path} not found")
+    git_dir = os.path.join(str(repo.working_dir), ".git")
+    ck_fpath = os.path.join(project_dir, "calkit.yaml")
+    if not _inside(project_dir, ck_fpath) or _inside(git_dir, ck_fpath):
+        raise HTTPException(400, "calkit.yaml is outside the project")
+    # Named after its folder, or the file at the root, e.g., readme
+    parts = path.split("/")
+    base = parts[-2] if len(parts) > 1 else posixpath.splitext(path)[0]
+    stage = re.sub(r"[^\w-]+", "-", base.lower()).strip("-") or "pdf"
+    cmd = [
+        "calkit",
+        "new",
+        "markdown-stage",
+        "--no-commit",
+        "--no-check",
+        "--pdf",
+        f"--name={stage}",
+        f"--target={path}",
+    ]
+    try:
+        result = subprocess.run(
+            cmd,
+            cwd=project_dir,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            env=get_cli_env(),
+        )
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "Timed out adding PDF export")
+    if result.returncode != 0:
+        lines = [
+            line.strip() for line in result.stderr.splitlines() if line.strip()
+        ]
+        detail = lines[-1] if lines else "Failed to add PDF export"
+        detail = detail.removeprefix("Error: ")
+        logger.warning(f"calkit new markdown-stage failed: {detail}")
+        raise HTTPException(400, detail)
+    repo.git.add(["--", posixpath.join(project.path or "", "calkit.yaml")])
+    repo.git.commit(["-m", f"Add PDF export for {path}"])
+    push_and_expire(project, repo, in_folder=True)
+    return DocumentPdfExport(stage=stage)
+
+
 class DocumentLabelPost(BaseModel):
     path: str
     category: Literal["publication", "presentation"]

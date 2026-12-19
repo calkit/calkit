@@ -774,3 +774,103 @@ def test_check_and_run(tmp_dir, texlive_user_home, monkeypatch, capsys):
         texlive.check("tex", env),
         ["pdflatex", "-interaction=nonstopmode", "doc5.tex"],
     )
+
+
+def test_pandoc(tmp_path, monkeypatch):
+    import platform
+    import zipfile
+
+    import requests
+
+    monkeypatch.setattr(texlive, "get_store_dir", lambda: str(tmp_path))
+    # Environments without pandoc lock and assemble as before it
+    env = {"release": 2025}
+    lock: dict = {"packages": {}}
+    assert texlive.calc_spec_hash(env) != texlive.calc_spec_hash(
+        env | {"pandoc": "3.12"}
+    )
+    assert texlive.calc_spec_hash(env) == texlive.calc_spec_hash(
+        env | {"pandoc": None}
+    )
+    view_hash = texlive.calc_view_hash(lock, "x86_64-linux")
+    assert view_hash != texlive.calc_view_hash(
+        lock | {"pandoc": {"version": "3.12"}}, "x86_64-linux"
+    )
+    # Each platform's build is pinned with its SHA-256 from GitHub's API
+    tar_buf = io.BytesIO()
+    with tarfile.open(fileobj=tar_buf, mode="w:gz") as tf:
+        data = b"#!/bin/sh\necho pandoc 3.12\n"
+        info = tarfile.TarInfo("pandoc-3.12/bin/pandoc")
+        info.size = len(data)
+        tf.addfile(info, io.BytesIO(data))
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w") as zf:
+        zf.writestr("pandoc-3.12-arm64/bin/pandoc", b"mac pandoc")
+    archives = {
+        "linux-amd64.tar.gz": tar_buf.getvalue(),
+        "arm64-macOS.zip": zip_buf.getvalue(),
+        "x86_64-macOS.zip": zip_buf.getvalue(),
+    }
+    assets = [
+        {
+            "name": f"pandoc-3.12-{suffix}",
+            "browser_download_url": f"https://x/{suffix}",
+            "digest": "sha256:" + hashlib.sha256(content).hexdigest(),
+        }
+        for suffix, content in archives.items()
+    ]
+    gets: list[str] = []
+
+    def fake_get(url, **kwargs):
+        gets.append(url)
+        resp = requests.Response()
+        resp.status_code = 200
+        if url == texlive.PANDOC_RELEASE_API.format("3.12"):
+            resp._content = json.dumps({"assets": assets}).encode()
+        elif url.startswith("https://x/"):
+            resp._content = archives[url.removeprefix("https://x/")]
+        else:
+            resp.status_code = 404
+        return resp
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    pandoc = texlive.lock_pandoc("3.12", ["x86_64-linux", "universal-darwin"])
+    assert pandoc["version"] == "3.12"
+    assert sorted(pandoc["files"]) == [
+        "arm64-macOS.zip",
+        "linux-amd64.tar.gz",
+        "x86_64-macOS.zip",
+    ]
+    with pytest.raises(ValueError, match="isn't a pandoc release"):
+        texlive.lock_pandoc("0.1", ["x86_64-linux"])
+    with pytest.raises(ValueError, match="no checksummed windows"):
+        texlive.lock_pandoc("3.12", ["windows"])
+    # Downloaded once into the store and linked among the programs; a Mac
+    # gets its own architecture's build
+    for plat, machine, expected in [
+        ("x86_64-linux", "x86_64", data),
+        ("universal-darwin", "arm64", b"mac pandoc"),
+    ]:
+        monkeypatch.setattr(platform, "machine", lambda: machine)
+        view_dir = str(tmp_path / plat)
+        gets.clear()
+        texlive.link_pandoc({"pandoc": pandoc}, view_dir, plat)
+        texlive.link_pandoc({"pandoc": pandoc}, view_dir, plat)
+        with open(os.path.join(view_dir, "bin", plat, "pandoc"), "rb") as f:
+            assert f.read() == expected
+        assert len(gets) == 1
+    # Nothing without pandoc in the lock, and a download that doesn't match
+    # its lock is refused
+    texlive.link_pandoc({}, str(tmp_path / "none"), "x86_64-linux")
+    assert not os.path.exists(tmp_path / "none")
+    bad = {
+        "version": "3.12",
+        "files": {
+            "linux-amd64.tar.gz": {
+                "url": "https://x/linux-amd64.tar.gz",
+                "sha256": "0" * 64,
+            }
+        },
+    }
+    with pytest.raises(ValueError, match="doesn't match"):
+        texlive.install_pandoc(bad, "x86_64-linux")

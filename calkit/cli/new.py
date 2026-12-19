@@ -4063,6 +4063,14 @@ def new_texlive_env(
             ),
         ),
     ] = None,
+    pandoc: Annotated[
+        str | None,
+        typer.Option(
+            "--pandoc",
+            help="Pandoc version to include, e.g., '3.12', for Markdown "
+            "built into PDFs.",
+        ),
+    ] = None,
     description: Annotated[
         str | None, typer.Option("--description", help="Description.")
     ] = None,
@@ -4100,6 +4108,8 @@ def new_texlive_env(
     env: dict = {"kind": "texlive", "release": release or DEFAULT_RELEASE}
     if packages:
         env["packages"] = packages
+    if pandoc is not None:
+        env["pandoc"] = pandoc
     if description is not None:
         env["description"] = description
     calkit.set_yaml_item(envs, name, env)
@@ -4982,6 +4992,122 @@ def new_latex_stage(
         no_check=no_check,
         no_commit=no_commit,
     )
+
+
+@new_app.command(name="markdown-stage")
+def new_markdown_stage(
+    name: StageArgs.name,
+    target_path: Annotated[
+        str, typer.Option("--target", help="Target Markdown file path.")
+    ],
+    environment: Annotated[
+        str | None,
+        typer.Option(
+            "--environment",
+            "-e",
+            help="Environment for code blocks that don't name one.",
+        ),
+    ] = None,
+    pdf: Annotated[
+        bool,
+        typer.Option(
+            "--pdf", help="Also build it into a PDF with pandoc and LaTeX."
+        ),
+    ] = False,
+    pdf_environment: Annotated[
+        str | None,
+        typer.Option(
+            "--pdf-env",
+            help="Environment for the PDF; by default the project's TeX Live "
+            "environment, with pandoc added, or a new one.",
+        ),
+    ] = None,
+    pdf_path: Annotated[
+        str | None,
+        typer.Option(
+            "--pdf-path", help="Where to write the PDF, beside it by default."
+        ),
+    ] = None,
+    inputs: StageArgs.inputs = [],
+    overwrite: StageArgs.overwrite = False,
+    no_check: StageArgs.no_check = False,
+    no_commit: StageArgs.no_commit = False,
+) -> None:
+    """Add a stage to the pipeline from a Markdown file: its annotated code
+    blocks, and optionally a PDF of it.
+    """
+    from calkit.environments.texlive import (
+        DEFAULT_ENVIRONMENT,
+        DEFAULT_PANDOC_VERSION,
+    )
+
+    if (pdf_environment or pdf_path) and not pdf:
+        raise_error("--pdf-env and --pdf-path need --pdf")
+    ck_info = calkit.load_calkit_info()
+    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    if name in stages and not overwrite:
+        raise_error(
+            f"Stage '{name}' already exists; consider using --overwrite"
+        )
+    ck_text = None
+    if os.path.isfile("calkit.yaml"):
+        with open("calkit.yaml", encoding="utf-8") as f:
+            ck_text = f.read()
+    pdf_cfg = None
+    if pdf:
+        # A TeX Live environment with pandoc, so neither has to be
+        # installed on the machine: the project's, else a new one
+        envs = ck_info.get("environments") or {}
+        if pdf_environment is None:
+            texlive = [
+                n for n, e in envs.items() if e.get("kind") == "texlive"
+            ]
+            with_pandoc = [n for n in texlive if envs[n].get("pandoc")]
+            if with_pandoc:
+                pdf_environment = with_pandoc[0]
+            elif texlive:
+                pdf_environment = texlive[0]
+                envs[pdf_environment]["pandoc"] = DEFAULT_PANDOC_VERSION
+            else:
+                pdf_environment = "tex"
+                n = 2
+                while pdf_environment in envs:
+                    pdf_environment = f"tex-{n}"
+                    n += 1
+                env = dict(DEFAULT_ENVIRONMENT)
+                env["pandoc"] = DEFAULT_PANDOC_VERSION
+                calkit.set_yaml_item(envs, pdf_environment, env)
+            ck_info["environments"] = envs
+            with open("calkit.yaml", "w", encoding="utf-8") as f:
+                ryaml.dump(ck_info, f)
+        elif not no_check and pdf_environment not in envs:
+            raise_error(f"Environment {pdf_environment} does not exist")
+        pdf_cfg = calkit.models.pipeline.MarkdownPdf(
+            environment=pdf_environment, output_path=pdf_path
+        )
+    try:
+        try:
+            stage = calkit.models.pipeline.MarkdownStage(
+                target_path=target_path,
+                inputs=inputs,  # type: ignore
+                pdf=pdf_cfg,
+                environment=environment or "_system",
+            )
+        except Exception as e:
+            raise_error(f"Invalid stage specification: {e}")
+        _save_stage(
+            stage=stage,
+            name=name,
+            overwrite=overwrite,
+            no_check=no_check,
+            no_commit=no_commit,
+        )
+    except BaseException:
+        # Without the environment changed for it
+        if ck_text is not None:
+            with open("calkit.yaml", "w", encoding="utf-8") as f:
+                f.write(ck_text)
+        raise
 
 
 @new_app.command(name="typst-stage")

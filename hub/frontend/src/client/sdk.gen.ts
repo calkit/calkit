@@ -93,6 +93,7 @@ import type {
   DeviceTokenRequest,
   DiscountCodePost,
   DocumentLabelPost,
+  DocumentPdfExportPost,
   DocumentPost,
   EmailChangeCode,
   EmailVerificationConfirm,
@@ -436,6 +437,8 @@ import type {
   PostProjectDocumentErrors,
   PostProjectDocumentLabelErrors,
   PostProjectDocumentLabelResponses,
+  PostProjectDocumentPdfExportErrors,
+  PostProjectDocumentPdfExportResponses,
   PostProjectDocumentResponses,
   PostProjectDvcFileErrors,
   PostProjectDvcFileResponses,
@@ -6283,6 +6286,57 @@ export class ProjectsService {
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
       url: "/projects/{owner_name}/{project_name}/documents",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Project Document Pdf Export
+   *
+   * Add a stage that builds a Markdown document into a PDF, in a TeX
+   * Live environment with pandoc, so neither has to be installed where it
+   * runs.
+   */
+  public static postProjectDocumentPdfExport<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      documentPdfExportPost: DocumentPdfExportPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectDocumentPdfExportResponses,
+    PostProjectDocumentPdfExportErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { key: "documentPdfExportPost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectDocumentPdfExportResponses,
+      PostProjectDocumentPdfExportErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/documents/pdf-export",
       ...options,
       ...params,
       headers: {

@@ -1541,6 +1541,18 @@ version of Calkit may change the next time it's locked.
 To drop packages a document no longer needs, delete the lock;
 the next build adds back the ones it still uses.
 
+<!-- TODO: needs human review -->
+
+For Markdown built into a PDF, e.g., a Markdown stage's `pdf`,
+give the environment a pandoc version, e.g., `pandoc: "3.12"`,
+or create it with `calkit new texlive-env --pandoc 3.12`.
+Calkit downloads that pandoc release once into `~/.calkit/texlive`,
+checks it against the SHA-256 the lock pins,
+and puts it among the environment's programs,
+so neither pandoc nor TeX has to be installed on your machine.
+`calkit new markdown-stage --pdf`, and Add PDF export on the hub,
+add pandoc to the project's TeX Live environment, or create one with it.
+
 Run any TeX program in it with `calkit xenv`, e.g.:
 
 ```sh
@@ -2244,6 +2256,7 @@ Model class: `TexLiveEnvironment`
 | packages       | list[str]                | no       | TeX Live packages to install, beyond the base set every TeX Live environment has (pdfLaTeX, LuaLaTeX, and latexmk). What they depend on comes with them, and packages a build finds missing are added to the lock, not here. |
 | platforms      | list[str]                | no       | TeX Live platforms to lock for. Defaults to macOS, Windows, and Linux on x86_64 and ARM.                                                                                                                                     |
 | repository_url | str                      | no       | TeX Live repository URL to install from instead of the one for 'release', e.g., a local mirror.                                                                                                                              |
+| pandoc         | str                      | no       | Pandoc version to include, e.g., '3.12', for Markdown built into PDFs. Downloaded from pandoc's releases and pinned in the lock.                                                                                             |
 | description    | str                      | no       | A description of the environment.                                                                                                                                                                                            |
 
 #### `uv`

@@ -1357,6 +1357,26 @@ export type DocumentLabelPost = {
 }
 
 /**
+ * DocumentPdfExport
+ */
+export type DocumentPdfExport = {
+  /**
+   * Stage
+   */
+  stage: string
+}
+
+/**
+ * DocumentPdfExportPost
+ */
+export type DocumentPdfExportPost = {
+  /**
+   * Path
+   */
+  path: string
+}
+
+/**
  * DocumentPost
  */
 export type DocumentPost = {
@@ -14592,6 +14612,42 @@ export type PostProjectDocumentResponses = {
 
 export type PostProjectDocumentResponse =
   PostProjectDocumentResponses[keyof PostProjectDocumentResponses]
+
+export type PostProjectDocumentPdfExportData = {
+  body: DocumentPdfExportPost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/documents/pdf-export"
+}
+
+export type PostProjectDocumentPdfExportErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectDocumentPdfExportError =
+  PostProjectDocumentPdfExportErrors[keyof PostProjectDocumentPdfExportErrors]
+
+export type PostProjectDocumentPdfExportResponses = {
+  /**
+   * Successful Response
+   */
+  200: DocumentPdfExport
+}
+
+export type PostProjectDocumentPdfExportResponse =
+  PostProjectDocumentPdfExportResponses[keyof PostProjectDocumentPdfExportResponses]
 
 export type PostProjectDocumentLabelData = {
   body: DocumentLabelPost

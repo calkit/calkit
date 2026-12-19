@@ -827,54 +827,6 @@ export const BoxAuthStartRequestSchema = {
   title: "BoxAuthStartRequest",
 } as const
 
-export const BuiltFileSchema = {
-  properties: {
-    path: {
-      type: "string",
-      title: "Path",
-    },
-    url: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Url",
-    },
-    content: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Content",
-    },
-    storage: {
-      anyOf: [
-        {
-          type: "string",
-          enum: ["git", "dvc", "dvc-zip"],
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Storage",
-    },
-  },
-  type: "object",
-  required: ["path"],
-  title: "BuiltFile",
-  description:
-    "What a stage builds from a document declared by its source, e.g.,\nthe PDF of a LaTeX document.",
-} as const
-
 export const CheckInSchema = {
   properties: {
     calkit_version: {
@@ -2367,6 +2319,17 @@ export const DocumentSchema = {
       type: "boolean",
       title: "Detected",
       default: false,
+    },
+    source_path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Source Path",
     },
   },
   type: "object",
@@ -7808,15 +7771,16 @@ export const PresentationSchema = {
       title: "Components",
       default: [],
     },
-    built: {
+    source_path: {
       anyOf: [
         {
-          $ref: "#/components/schemas/BuiltFile",
+          type: "string",
         },
         {
           type: "null",
         },
       ],
+      title: "Source Path",
     },
   },
   type: "object",
@@ -10143,15 +10107,16 @@ export const PublicationSchema = {
       title: "Latex Diffs",
       default: [],
     },
-    built: {
+    source_path: {
       anyOf: [
         {
-          $ref: "#/components/schemas/BuiltFile",
+          type: "string",
         },
         {
           type: "null",
         },
       ],
+      title: "Source Path",
     },
   },
   type: "object",

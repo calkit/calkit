@@ -29,6 +29,10 @@ Labeling a document a publication or presentation,
 with `calkit new publication` or `calkit new presentation`,
 or Label as on the hub,
 lists it under `publications` or `presentations` with its type.
+A document a stage builds into one file is listed by that file,
+the one it'd be exported as, e.g., `paper/paper.pdf`,
+with the stage that builds it;
+one built into a site, e.g., with Quarto or MyST, is listed by its source.
 
 ## Citing project components
 

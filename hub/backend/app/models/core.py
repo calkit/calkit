@@ -2079,6 +2079,9 @@ class Document(_DeclaredArtifact):
     files: list[str] | None = None
     # Found in the repo rather than declared, e.g., a docs/ folder
     detected: bool = False
+    # What it's written in, from the stage that builds it, if it builds
+    # one document
+    source_path: str | None = None
 
 
 # The kinds a publication can be are the CLI's: it's what writes and reads
@@ -2099,17 +2102,6 @@ class PublicationLatexDiff(BaseModel):
     stage: str | None = None
     content: str | None = None
     url: str | None = None
-    storage: Literal["git", "dvc", "dvc-zip"] | None = None
-
-
-class BuiltFile(BaseModel):
-    """What a stage builds from a document declared by its source, e.g.,
-    the PDF of a LaTeX document.
-    """
-
-    path: str
-    url: str | None = None
-    content: str | None = None
     storage: Literal["git", "dvc", "dvc-zip"] | None = None
 
 
@@ -2134,8 +2126,9 @@ class Publication(_DeclaredArtifact):
     storage: Literal["git", "dvc", "dvc-zip"] | None = None
     # From the diffs of the LaTeX stage that builds it
     latex_diffs: list[PublicationLatexDiff] = []
-    # What its stage builds, for one declared by its source
-    built: BuiltFile | None = None
+    # What it's written in, from the stage that builds it, if it builds
+    # one document
+    source_path: str | None = None
 
 
 class PublicationComponent(BaseModel):
@@ -2482,8 +2475,9 @@ class Presentation(_DeclaredArtifact):
     edit_url: str | None = None
     # The project figures, values, and tables it shows
     components: list[ArtifactComponent] = []
-    # What its stage builds, for one declared by its source
-    built: BuiltFile | None = None
+    # What it's written in, from the stage that builds it, if it builds
+    # one document
+    source_path: str | None = None
 
 
 class GoogleFile(BaseModel):

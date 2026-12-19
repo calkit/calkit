@@ -477,31 +477,6 @@ export type BoxAuthStartRequest = {
 }
 
 /**
- * BuiltFile
- *
- * What a stage builds from a document declared by its source, e.g.,
- * the PDF of a LaTeX document.
- */
-export type BuiltFile = {
-  /**
-   * Path
-   */
-  path: string
-  /**
-   * Url
-   */
-  url?: string | null
-  /**
-   * Content
-   */
-  content?: string | null
-  /**
-   * Storage
-   */
-  storage?: "git" | "dvc" | "dvc-zip" | null
-}
-
-/**
  * CheckIn
  *
  * What a machine reports each time it checks in.
@@ -1361,6 +1336,10 @@ export type Document = {
    * Detected
    */
   detected?: boolean
+  /**
+   * Source Path
+   */
+  source_path?: string | null
 }
 
 /**
@@ -4689,7 +4668,10 @@ export type Presentation = {
    * Components
    */
   components?: Array<ArtifactComponent>
-  built?: BuiltFile | null
+  /**
+   * Source Path
+   */
+  source_path?: string | null
 }
 
 /**
@@ -5877,7 +5859,10 @@ export type Publication = {
    * Latex Diffs
    */
   latex_diffs?: Array<PublicationLatexDiff>
-  built?: BuiltFile | null
+  /**
+   * Source Path
+   */
+  source_path?: string | null
 }
 
 /**

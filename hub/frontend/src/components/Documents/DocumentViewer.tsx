@@ -69,6 +69,8 @@ import {
   type ListedDoc,
   PRESENTATION_KINDS,
   PUBLICATION_KINDS,
+  getBuiltFormat,
+  getBuiltOutput,
   getDraftEngine,
   getFormatName,
   getKindName,
@@ -831,8 +833,44 @@ export default function DocumentViewer({
       )
     },
   })
-  const doc = (at && atQuery.data) || latestDoc
+  const listedDoc = (at && atQuery.data) || latestDoc
   const gitRef = at ?? pageRef
+  // A document declared by the file its stage builds, e.g., its PDF, shows
+  // that file, which the documents listing doesn't carry
+  const builtFileQuery = useQuery({
+    queryKey: [
+      "projects",
+      ownerName,
+      projectName,
+      "contents",
+      listedDoc.path,
+      gitRef,
+    ],
+    enabled: Boolean(
+      !listedDoc.built &&
+        !listedDoc.category &&
+        listedDoc.path !== listedDoc.sourcePath &&
+        getBuiltFormat(listedDoc.path),
+    ),
+    retry: false,
+    queryFn: () =>
+      ProjectsService.getProjectContents({
+        owner_name: ownerName,
+        project_name: projectName,
+        path: listedDoc.path,
+        ref: gitRef,
+      }).then((response) => response.data),
+  })
+  const doc: ListedDoc = builtFileQuery.data
+    ? {
+        ...listedDoc,
+        built: getBuiltOutput({
+          path: listedDoc.path,
+          url: builtFileQuery.data.url,
+          content: builtFileQuery.data.content,
+        }),
+      }
+    : listedDoc
   const canWrite = canWriteLatest && !at
   const [showResolved, setShowResolved] = useState(false)
   const [selection, setSelection] = useState<{

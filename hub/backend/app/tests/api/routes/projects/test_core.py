@@ -1275,6 +1275,8 @@ def test_get_project_documents(client: TestClient) -> None:
             {"title": "No path"},
             {"path": "guide", "title": "Guide"},
             {"path": "docs/some-thing.md", "title": "Some thing"},
+            # Declared by what its stage builds, as it'd be exported
+            {"path": "built/b.pdf", "title": "Built"},
         ],
         extra={
             "pipeline": {
@@ -1284,6 +1286,7 @@ def test_get_project_documents(client: TestClient) -> None:
                         "target_path": "paper/paper.typ",
                     },
                     "draft": {"kind": "latex", "target_path": "draft/d.tex"},
+                    "built": {"kind": "latex", "target_path": "built/b.tex"},
                     "talk": {
                         "kind": "quarto",
                         "wdir": "talks",
@@ -1323,7 +1326,7 @@ def test_get_project_documents(client: TestClient) -> None:
         ],
     )
     assert response.status_code == 200, response.text
-    no_files = {"files": None, "detected": False}
+    no_files = {"files": None, "detected": False, "source_path": None}
     assert response.json() == [
         {
             "path": "drafts/main.tex",
@@ -1354,6 +1357,7 @@ def test_get_project_documents(client: TestClient) -> None:
             "stage": None,
             "files": ["guide/index.md", "guide/setup.qmd"],
             "detected": False,
+            "source_path": None,
         },
         {
             "path": "docs/some-thing.md",
@@ -1362,6 +1366,16 @@ def test_get_project_documents(client: TestClient) -> None:
             "stage": None,
         }
         | no_files,
+        # With its stage and source, which isn't listed again
+        {
+            "path": "built/b.pdf",
+            "title": "Built",
+            "description": None,
+            "stage": "built",
+            "files": None,
+            "detected": False,
+            "source_path": "built/b.tex",
+        },
         # A document a stage builds, titled as it titles itself, or else by
         # its path, unless it's listed otherwise, e.g., labeled a
         # presentation, in a folder, or not a document
@@ -1372,6 +1386,7 @@ def test_get_project_documents(client: TestClient) -> None:
             "stage": "paper",
             "files": None,
             "detected": True,
+            "source_path": "paper/paper.typ",
         },
         {
             "path": "draft/d.tex",
@@ -1380,6 +1395,7 @@ def test_get_project_documents(client: TestClient) -> None:
             "stage": "draft",
             "files": None,
             "detected": True,
+            "source_path": "draft/d.tex",
         },
         # A docs folder shows without being declared, though a document in
         # it is, without that document, and notes/ has no other documents
@@ -1390,6 +1406,7 @@ def test_get_project_documents(client: TestClient) -> None:
             "stage": None,
             "files": ["docs/api/core.md", "docs/index.md"],
             "detected": True,
+            "source_path": None,
         },
         # The README of a project at the repo root
         {
@@ -1399,6 +1416,7 @@ def test_get_project_documents(client: TestClient) -> None:
             "stage": None,
             "files": None,
             "detected": True,
+            "source_path": None,
         },
     ]
     assert mock_get_repo.call_args.kwargs["ref"] == "some-branch"
@@ -7438,16 +7456,18 @@ def test_post_project_document_and_label(
     ck_info = ryaml.load(ck_text)
     # Each with a stage that builds it, but MyST without a myst.yml, so
     # none declared, being found by stage or, in notes/, folder, apart from
-    # those labeled
+    # those labeled, which are declared by what their stage builds, e.g.,
+    # a PDF, as they'd be exported, or Quarto's source, which builds no one
+    # file
     assert "documents" not in ck_info
     assert ck_info["publications"][1] == {
-        "path": "jfm/main.tex",
+        "path": "jfm/main.pdf",
         "title": "Flows",
         "kind": "journal-article",
         "stage": "jfm",
     }
     assert ck_info["publications"][2] == {
-        "path": "drafts/main.tex",
+        "path": "drafts/main.pdf",
         "title": "R&D",
         "kind": "journal-article",
         "description": "D",
@@ -7605,7 +7625,7 @@ def test_project_documents_access_and_repo_folder(
         ck_info = ryaml.load((repo_dir / "sub/calkit.yaml").read_text())
         assert ck_info["publications"] == [
             {
-                "path": "drafts/doc.typ",
+                "path": "drafts/doc.pdf",
                 "title": "Doc",
                 "kind": "report",
                 "stage": "drafts",

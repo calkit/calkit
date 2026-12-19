@@ -41,7 +41,6 @@ export type {
   BoxAccess,
   BoxAuthStart,
   BoxAuthStartRequest,
-  BuiltFile,
   CheckIn,
   CheckInResp,
   ClientOptions,

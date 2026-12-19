@@ -892,6 +892,27 @@ class Stage(Model):
             return path
         return posixpath.relpath(path, posixpath.normpath(self.wdir))
 
+    def get_project_path(self, path: str) -> str:
+        """A path relative to the stage's ``wdir``, relative to the
+        project.
+        """
+        return posixpath.normpath(posixpath.join(self.wdir or "", path))
+
+    @property
+    def source_document_path(self) -> str | None:
+        """The document it builds, relative to the project, e.g., a LaTeX
+        stage's source, if it builds one.
+        """
+        return None
+
+    @property
+    def built_document_path(self) -> str | None:
+        """The one file it builds its document into, relative to the
+        project, e.g., a LaTeX stage's PDF, which declares the document,
+        if it builds one.
+        """
+        return None
+
     @property
     def file_stem(self) -> str:
         """The stage's name as a file name, unique among stages."""
@@ -1697,6 +1718,14 @@ class LatexStage(Stage):
     )
 
     @property
+    def source_document_path(self) -> str | None:
+        return self.get_project_path(self.target_path)
+
+    @property
+    def built_document_path(self) -> str | None:
+        return self.get_project_path(self.pdf_path)
+
+    @property
     def diff_pairs(self) -> list[tuple[str, str]]:
         """The revisions to compare, oldest side first."""
         return calkit.latex.get_diff_pairs(self.diffs)
@@ -2154,6 +2183,10 @@ class QuartoStage(Stage):
     _embedded_paths: list[str] = PrivateAttr(default_factory=list)
 
     @property
+    def source_document_path(self) -> str | None:
+        return self.get_project_path(self.target_path)
+
+    @property
     def is_notebook(self) -> bool:
         return self.target_path.endswith(".ipynb")
 
@@ -2420,6 +2453,14 @@ class TypstStage(Stage):
     _missing_paths: list[str] = PrivateAttr(default_factory=list)
 
     @property
+    def source_document_path(self) -> str | None:
+        return self.get_project_path(self.target_path)
+
+    @property
+    def built_document_path(self) -> str | None:
+        return self.get_project_path(self.resolved_output_path)
+
+    @property
     def project_target_path(self) -> str:
         """The document's path relative to the project."""
         return posixpath.normpath(
@@ -2635,6 +2676,10 @@ class MystStage(Stage):
     # both were just worked out for, which preprocessing then uses once
     _documents: list[str] | None = PrivateAttr(default=None)
     _built_for: str | None = PrivateAttr(default=None)
+
+    @property
+    def source_document_path(self) -> str | None:
+        return self.get_project_path(self.target_path)
 
     @property
     def project_target_path(self) -> str:
@@ -3973,6 +4018,14 @@ class WordToPdfStage(Stage):
     environment: str = "_system"
 
     @property
+    def source_document_path(self) -> str | None:
+        return self.get_project_path(self.word_doc_path)
+
+    @property
+    def built_document_path(self) -> str | None:
+        return self.get_project_path(self.out_path)
+
+    @property
     def dvc_deps(self) -> list[str]:
         return [self.word_doc_path] + super().dvc_deps
 
@@ -5052,6 +5105,19 @@ class MarkdownStage(Stage):
         return v
 
     @property
+    def source_document_path(self) -> str | None:
+        return self.get_project_path(self.target_path)
+
+    @property
+    def built_document_path(self) -> str | None:
+        if self.pdf is None:
+            return None
+        return self.get_project_path(
+            self.pdf.output_path
+            or posixpath.splitext(self.target_path)[0] + ".pdf"
+        )
+
+    @property
     def markdown_path(self) -> str:
         return Path(self.target_path).as_posix()
 
@@ -5627,3 +5693,29 @@ class Pipeline(Model):
                 fpath = stage.path_from_wdir(fpath)
                 if fpath not in stage.inputs:
                     stage.inputs.append(fpath)
+
+
+def get_document_paths(stage: object) -> tuple[str | None, str | None]:
+    """The document a stage, as calkit.yaml defines it, builds and the one
+    file it builds it into, relative to the project, either None if it
+    doesn't build one, e.g., a Quarto site has no one file.
+    """
+    models: dict[str, type[Stage]] = {
+        "latex": LatexStage,
+        "quarto": QuartoStage,
+        "typst": TypstStage,
+        "myst": MystStage,
+        "markdown": MarkdownStage,
+        "word-to-pdf": WordToPdfStage,
+    }
+    if not isinstance(stage, dict) or stage.get("kind") not in models:
+        return None, None
+    # Its environment doesn't change its paths, so one left out of a
+    # hand-written stage doesn't hide its document
+    try:
+        model = models[stage["kind"]].model_validate(
+            {"environment": "_system"} | stage
+        )
+    except ValueError:
+        return None, None
+    return model.source_document_path, model.built_document_path

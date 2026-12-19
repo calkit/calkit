@@ -2,9 +2,12 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 
+import git
+import nbformat
 import pytest
 from typer.testing import CliRunner
 
@@ -1837,3 +1840,502 @@ def test_update_hub_in_a_repo_folder(tmp_dir, monkeypatch):
     assert result.exit_code == 0, result.output
     assert "already exists" in result.output
     assert calkit.load_calkit_info()["name"] == "demo"
+
+
+def test_update_stage_mark_repro(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    repo = git.Repo()
+    repo.git.config("user.name", "Ada Lovelace")
+    repo.git.config("user.email", "ada@example.com")
+    # A project whose results were made by hand, before it had a pipeline
+    os.makedirs("raw")
+    for case in ["a", "b"]:
+        with open(f"raw/{case}.txt", "w") as f:
+            f.write(f"{case} by hand\n")
+    with open("config.txt", "w") as f:
+        f.write("tilt = 6\n")
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                "sim": {
+                    "kind": "shell-command",
+                    "command": "echo {case} rerun > raw/{case}.txt",
+                    "environment": "_system",
+                    "iterate_over": [
+                        {"arg_name": "case", "values": ["a", "b", "c"]}
+                    ],
+                    "inputs": ["config.txt"],
+                    "outputs": [{"path": "raw/{case}.txt", "storage": None}],
+                },
+                "plot": {
+                    "kind": "shell-command",
+                    "command": "cat raw/a.txt raw/b.txt > plot.txt",
+                    "environment": "_system",
+                    "inputs": ["raw/a.txt", "raw/b.txt"],
+                    "outputs": [{"path": "plot.txt", "storage": "git"}],
+                },
+                "always": {
+                    "kind": "shell-command",
+                    "command": "true",
+                    "environment": "_system",
+                    "always_run": True,
+                },
+            }
+        }
+    }
+
+    def write_ck_info() -> None:
+        with open("calkit.yaml", "w") as f:
+            calkit.ryaml.dump(ck_info, f)
+
+    def mark(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["calkit", "update", "stage", *args],
+            capture_output=True,
+            text=True,
+        )
+
+    def get_stale() -> list[str]:
+        return calkit.pipeline.get_status().stale_stage_names
+
+    write_ck_info()
+    # Someone has to say why, for a stage that's there and can be vouched for
+    assert "Say why" in mark("sim", "--mark-repro", " ").stderr
+    for name, message in [
+        ("nope", "Stage 'nope' not found"),
+        ("sim@nope", "has no item 'nope'"),
+        ("sim@c", "vouch for from sim@c; missing raw/c.txt"),
+        ("always", "always runs"),
+    ]:
+        res = mark(name, "--mark-repro", "Because.")
+        assert res.returncode != 0
+        assert message in res.stderr
+    assert calkit.read_stage_runs() == {}
+    # Items with outputs are marked, without running or changing them, and
+    # the one that was never made is left out of date
+    res = mark("sim", "--mark-repro", "Made by hand with this config.")
+    assert res.returncode == 0, res.stderr
+    assert "Marked 'sim@a' up to date, never run here" in res.stdout
+    assert "Left 'sim@c' as it was" in res.stdout + res.stderr
+    with open("raw/a.txt") as f:
+        assert f.read() == "a by hand\n"
+    assert get_stale() == ["sim@c", "plot"]
+    run = calkit.read_stage_runs()["sim@a"]
+    assert run["attestation"]["by"] == {
+        "name": "Ada Lovelace",
+        "email": "ada@example.com",
+    }
+    assert run["attestation"]["notes"] == "Made by hand with this config."
+    assert run["attestation"]["overrode"] == {"never_run": True}
+    assert "last_run" not in run and "start_time" not in run
+    # The rest runs as usual, leaving those alone
+    subprocess.check_call(["calkit", "run"])
+    with open("plot.txt") as f:
+        assert f.read() == "a by hand\nb by hand\n"
+    assert get_stale() == []
+    assert "already up to date" in mark("sim", "--mark-repro", "Again.").stderr
+    # Whose word results rest on can be seen later
+    check = ["calkit", "check", "stage-runs"]
+    out = subprocess.check_output(check, text=True)
+    assert "Stage 'sim@a': Marked up to date without being run" in out
+    assert "by Ada Lovelace on" in out
+    assert "Made by hand with this config." in out
+    assert "sim@c" not in out and "besides 2 marked" in out
+    described = subprocess.check_output(
+        ["calkit", "describe", "file", "raw/a.txt"], text=True
+    )
+    assert "by Ada Lovelace" in described
+    # A change that matters is still caught
+    with open("config.txt", "w") as f:
+        f.write("tilt = 0\n")
+    assert get_stale() == ["sim@a", "sim@b", "sim@c"]
+    # and one that doesn't can be marked, saying what was overridden and
+    # what run made the outputs
+    c_run = calkit.read_stage_runs()["sim@c"]
+    res = mark("sim@c", "--mark-repro", "It doesn't read the tilt.")
+    assert "despite changes to config.txt" in res.stdout
+    assert get_stale() == ["sim@a", "sim@b"]
+    run = calkit.read_stage_runs()["sim@c"]
+    assert run["attestation"]["overrode"] == {
+        "modified_inputs": ["config.txt"]
+    }
+    assert run["last_run"] == c_run
+    # Marked again, it's still the run that made them
+    ck_info["pipeline"]["stages"]["sim"]["command"] = (
+        "echo {case}  rerun > raw/{case}.txt"
+    )
+    write_ck_info()
+    res = mark("sim@c", "--mark-repro", "Only whitespace.")
+    assert "despite changes to its command" in res.stdout
+    assert calkit.read_stage_runs()["sim@c"]["last_run"] == c_run
+    # Running one replaces its attestation, but a current one isn't run
+    subprocess.check_call(["calkit", "run"])
+    assert get_stale() == []
+    runs = calkit.read_stage_runs()
+    assert "attestation" not in runs["sim@a"]
+    assert "attestation" in runs["sim@c"]
+    subprocess.check_call(["calkit", "run", "--force"])
+    assert not any(
+        "attestation" in run for run in calkit.read_stage_runs().values()
+    )
+    out = subprocess.check_output(check, text=True)
+    assert out.strip() == "Every stage in dvc.lock matches its recorded run"
+    # One committed to dvc.lock without a word is caught, and can be given
+    # one
+    with open("plot.txt", "w") as f:
+        f.write("edited\n")
+    subprocess.check_call(["dvc", "commit", "-f", "-q", "plot"])
+    assert subprocess.run(check).returncode != 0
+    res = mark("plot", "--mark-repro", "Fixed a typo.")
+    assert res.returncode == 0, res.stderr
+    subprocess.check_call(check)
+    # A missing input can't be vouched for
+    os.remove("config.txt")
+    res = mark("sim", "--mark-repro", "Because.")
+    assert "sim@a is missing config.txt" in res.stderr
+    # Several can be marked at once, but only marked
+    with open("config.txt", "w") as f:
+        f.write("tilt = 1\n")
+    with open("plot.txt", "w") as f:
+        f.write("edited again\n")
+    res = mark("sim@a", "plot", "--mark-repro", "Both fine.")
+    assert "Marked 'sim@a'" in res.stdout and "Marked 'plot'" in res.stdout
+    assert get_stale() == ["sim@b", "sim@c"]
+    res = mark("sim", "plot", "--add-input", "x.txt")
+    assert "Only --mark-repro" in res.stderr
+
+
+def test_update_stage_mark_repro_notebook(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    nb = nbformat.v4.new_notebook(
+        cells=[
+            nbformat.v4.new_code_cell(
+                "print(1)",
+                execution_count=1,
+                outputs=[nbformat.v4.new_output("stream", text="1\n")],
+            ),
+            nbformat.v4.new_code_cell("print(2)"),
+            nbformat.v4.new_code_cell(""),
+        ]
+    )
+    nbformat.write(nb, "plot.ipynb")
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "pipeline": {
+                    "stages": {
+                        "plot": {
+                            "kind": "jupyter-notebook",
+                            "notebook_path": "plot.ipynb",
+                            "environment": "_system",
+                        }
+                    }
+                }
+            },
+            f,
+        )
+    cmd = ["calkit", "update", "stage", "plot", "--mark-repro", "Ran it."]
+    executed = ".calkit/notebooks/executed/plot.ipynb"
+    html = ".calkit/notebooks/html/plot.html"
+
+    def set_run(counts: list[int | None], text: str) -> None:
+        for cell, count in zip(nb.cells, counts):
+            cell.execution_count = count
+        nb.cells[0].outputs = [nbformat.v4.new_output("stream", text=text)]
+        nbformat.write(nb, "plot.ipynb")
+
+    def mark() -> subprocess.CompletedProcess:
+        return subprocess.run(cmd, capture_output=True, text=True)
+
+    # One with cells that weren't run, were run out of order, or failed
+    # can't stand in for a run
+    for counts, error in [([1, None], False), ([9, 3], False), ([1, 2], True)]:
+        set_run(counts, "1\n")
+        if error:
+            nb.cells[1].outputs = [
+                nbformat.v4.new_output("error", ename="E", evalue="")
+            ]
+            nbformat.write(nb, "plot.ipynb")
+        res = mark()
+        assert res.returncode == 1
+        assert f"missing {executed}" in res.stderr
+        assert not os.path.exists(executed)
+    nb.cells[1].outputs = []
+    # One run in Jupyter can, so the copies a run would save come from it
+    set_run([1, 2], "1\n")
+    res = mark()
+    assert res.returncode == 0, res.stderr
+    assert nbformat.read(executed, 4).cells[0].outputs[0].text == "1\n"
+    assert os.path.isfile(html)
+    assert not calkit.pipeline.get_status().stale_stages
+    # including ones from before it was changed and run again
+    nb.cells[0].source = "print(222)"
+    set_run([3, 4], "222\n")
+    assert mark().returncode == 0
+    assert nbformat.read(executed, 4).cells[0].outputs[0].text == "222\n"
+    with open(html, encoding="utf-8") as f:
+        assert "222" in f.read()
+    # but one whose outputs were cleared keeps them, like any other output
+    nb.cells[0].source = "print( 222 )"
+    nb.cells[0].outputs = []
+    nb.cells[0].execution_count = None
+    nbformat.write(nb, "plot.ipynb")
+    assert mark().returncode == 0
+    assert nbformat.read(executed, 4).cells[0].outputs[0].text == "222\n"
+
+
+def test_update_stage_mark_repro_failures(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    repo = git.Repo()
+
+    def make_stage(name: str, **kwargs) -> dict:
+        return {
+            "kind": "shell-command",
+            "command": f"cat in.txt > {name}.txt",
+            "environment": "_system",
+            "inputs": ["in.txt"],
+            "outputs": [f"{name}.txt"],
+        } | kwargs
+
+    def write_stages(stages: dict, **kwargs) -> None:
+        with open("calkit.yaml", "w") as f:
+            calkit.ryaml.dump({"pipeline": {"stages": stages}} | kwargs, f)
+
+    def write(path: str, text: str) -> None:
+        with open(path, "w") as f:
+            f.write(text)
+
+    def mark(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["calkit", "update", "stage", *args, "--mark-repro", "Fine."],
+            capture_output=True,
+            text=True,
+        )
+
+    def read(path: str) -> str | None:
+        if not os.path.exists(path):
+            return None
+        with open(path) as f:
+            return f.read()
+
+    stages = {"a": make_stage("a"), "b": make_stage("b")}
+    write_stages({"a": stages["a"]})
+    write("in.txt", "1\n")
+    subprocess.check_call(["calkit", "run"])
+    # An output Git tracks though DVC stores it is handed over, as in a run
+    write_stages(stages)
+    write("b.txt", "by hand\n")
+    repo.git.add("-f", "b.txt")
+    repo.git.add("-A")
+    repo.git.commit("-m", "Add results")
+    write("in.txt", "2\n")
+    res = mark("a", "b")
+    assert res.returncode == 0, res.stderr
+    assert "Stopped tracking b.txt with Git" in res.stdout + res.stderr
+    assert calkit.pipeline.get_status().stale_stage_names == []
+    # dvc.lock and the record of who vouched for it are staged together
+    staged = repo.git.diff("--cached", "--name-only").split()
+    assert {"dvc.lock", ".calkit/stage-runs.json"} <= set(staged)
+    # Once discarded, the stage really runs, rather than DVC bringing back
+    # what was vouched for
+    repo.git.reset("--hard")
+    write("in.txt", "2\n")
+    subprocess.check_call(["calkit", "run", "a"])
+    assert read("a.txt") == "2\n"
+    # If any can't be recorded, none are
+    write("in.txt", "3\n")
+    before = [read("dvc.lock"), read(".calkit/stage-runs.json")]
+    commit_path = calkit.dvc.commit_path
+
+    def fail_on_b(dvc_repo, path, **kwargs):
+        if path == "b":
+            raise RuntimeError("disk full")
+        commit_path(dvc_repo, path, **kwargs)
+
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(calkit.dvc, "commit_path", fail_on_b)
+        with pytest.raises(ValueError, match="disk full"):
+            calkit.pipeline.mark_stages_reproduced(["a", "b"], {"notes": ""})
+    assert [read("dvc.lock"), read(".calkit/stage-runs.json")] == before
+    # Nor is calkit.yaml changed
+    ck_yaml = read("calkit.yaml")
+    res = mark("a", "--add-input", "nope.txt")
+    assert "a is missing nope.txt" in res.stderr
+    assert read("calkit.yaml") == ck_yaml
+    # A subproject's stage is marked from its own folder, even if this
+    # project has one by the same name
+    os.makedirs("sub")
+    with open("sub/calkit.yaml", "w") as f:
+        calkit.ryaml.dump({"pipeline": {"stages": {"a": stages["a"]}}}, f)
+    write("sub/in.txt", "1\n")
+    assert (
+        "missing a.txt"
+        in subprocess.run(
+            ["calkit", "update", "stage", "a", "--mark-repro", "Fine."],
+            cwd="sub",
+            capture_output=True,
+            text=True,
+        ).stderr
+    )
+    write("sub/a.txt", "1\n")
+    subprocess.check_call(
+        ["calkit", "update", "stage", "a", "--mark-repro", "Fine."],
+        cwd="sub",
+    )
+    assert list(calkit.read_stage_runs("sub")) == ["a"]
+    shutil.rmtree("sub")
+    # An empty folder is nothing to vouch for
+    os.makedirs("empty")
+    write_stages(stages | {"c": make_stage("c", outputs=["empty"])})
+    assert "missing empty" in mark("c").stderr
+    # An environment that can't be checked leaves it unknown what's current
+    write("requirements.txt", "no-such-package-ck==99\n")
+    write_stages(
+        {"a": make_stage("a", environment="py")},
+        environments={
+            "py": {
+                "kind": "uv-venv",
+                "path": "requirements.txt",
+                "prefix": ".venv",
+            }
+        },
+    )
+    assert "Failed to check environments" in mark("a").stderr
+
+
+def test_update_stage_mark_repro_history(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    with open("in.txt", "w") as f:
+        f.write("1\n")
+
+    def write_spec(spec: str) -> None:
+        with open("calkit.yaml", "w") as f:
+            calkit.ryaml.dump(
+                {
+                    "pipeline": {
+                        "stages": {
+                            "a": {
+                                "kind": "shell-command",
+                                "command": "cat in.txt > a.txt",
+                                "environment": "_system",
+                                "requirements": [f"git{spec}"],
+                                "inputs": ["in.txt"],
+                                "outputs": ["a.txt"],
+                            }
+                        }
+                    }
+                },
+                f,
+            )
+
+    def mark(reason: str) -> dict:
+        subprocess.check_call(
+            ["calkit", "update", "stage", "a", "--mark-repro", reason]
+        )
+        return calkit.read_stage_runs()["a"]
+
+    write_spec(">=2")
+    subprocess.check_call(["calkit", "run"])
+    real_run = calkit.read_stage_runs()["a"]
+    # A change committed to dvc.lock without a word is noted, and the run
+    # before it kept
+    with open("in.txt", "w") as f:
+        f.write("2\n")
+    subprocess.check_call(["dvc", "commit", "-f", "-q", "a"])
+    run = mark("First.")
+    assert run["attestation"]["overrode"] == {"unrecorded_changes": True}
+    assert run["last_run"] == real_run
+    # Each mark since the stage last ran is kept, with what it overrode
+    with open("a.txt", "w") as f:
+        f.write("edited\n")
+    mark("Second.")
+    with open("in.txt", "w") as f:
+        f.write("3\n")
+    run = mark("Third.")
+    assert run["attestation"]["overrode"] == {"modified_inputs": ["in.txt"]}
+    earlier = run["earlier_attestations"]
+    assert [a["notes"] for a in earlier] == ["First.", "Second."]
+    assert earlier[1]["overrode"] == {"modified_outputs": ["a.txt"]}
+    assert run["last_run"] == real_run
+    assert "(marked 3 times" in calkit.pipeline.describe_attestation(run)
+    # A requirement its last run doesn't meet still puts it out of date,
+    # until that's vouched for too
+    assert calkit.pipeline.get_status().stale_stages == {}
+    write_spec(">=99")
+    assert "a" in calkit.pipeline.get_status().stale_stages
+    run = mark("Same output with any Git.")
+    assert run["attestation"]["overrode"]["unmet_requirements"]
+    assert calkit.pipeline.get_status().stale_stages == {}
+    write_spec(">=100")
+    assert "a" in calkit.pipeline.get_status().stale_stages
+    # Running it starts over
+    write_spec(">=2")
+    subprocess.check_call(["calkit", "run", "--force"])
+    assert "earlier_attestations" not in calkit.read_stage_runs()["a"]
+
+
+def test_sign_off_prompts_for_email(tmp_dir, monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    repo = git.Repo.init()
+
+    def get_email() -> str:
+        return repo.git.config("--get", "user.email", with_exceptions=False)
+
+    with open("a.txt", "w") as f:
+        f.write("By hand\n")
+    calkit.save_calkit_info(
+        {
+            "questions": [
+                {"question": "Why?", "approach": "Ask.", "answer": "Because."}
+            ],
+            "pipeline": {
+                "stages": {
+                    "a": {
+                        "kind": "shell-command",
+                        "command": "echo rerun > a.txt",
+                        "environment": "_system",
+                        "outputs": [{"path": "a.txt", "storage": "git"}],
+                    }
+                }
+            },
+        }
+    )
+    subprocess.check_call(["calkit", "dvc", "init"])
+    with open("calkit.yaml") as f:
+        before = f.read()
+    mark = ["stage", "a", "--mark-repro", "Fine."]
+    sign = ["question", "1", "--verify", "Read it.", "--validate", "So did I."]
+    # With nobody there to ask, it says how to set one
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: False)
+    for args in [mark, sign]:
+        res = runner.invoke(update_app, args, input="ada@example.com\n")
+        assert res.exit_code == 1
+        assert "git config user.email" in res.output
+    # Declining to give one records nothing
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: True)
+    for args in [mark, sign]:
+        res = runner.invoke(update_app, args, input="")
+        assert res.exit_code == 1
+        assert "Enter your email" in res.output
+    with open("calkit.yaml") as f:
+        assert f.read() == before
+    assert calkit.read_stage_runs() == {}
+    assert get_email() == ""
+    # It's asked for until it looks like one, then kept for next time, so
+    # two sign-offs only ask once
+    res = runner.invoke(update_app, sign, input="ada\nada@example.com\n")
+    assert res.exit_code == 0, res.output
+    assert res.output.count("Enter your email") == 2
+    assert get_email() == "ada@example.com"
+    q = calkit.load_calkit_info()["questions"][0]
+    for field in ["verifications", "validations"]:
+        assert q[field][0]["by"] == {"email": "ada@example.com"}
+    repo.git.config("--unset", "user.email")
+    res = runner.invoke(update_app, mark, input="bob@example.com\n")
+    assert res.exit_code == 0, res.output
+    attestation = calkit.read_stage_runs()["a"]["attestation"]
+    assert attestation["by"] == {"email": "bob@example.com"}
+    assert get_email() == "bob@example.com"
+    res = runner.invoke(update_app, mark)
+    assert "Enter your email" not in res.output

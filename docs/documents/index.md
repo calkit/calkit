@@ -54,7 +54,10 @@ Comments made in the editor go in the session too,
 since they're kept in the document's source.
 When they're done, Submit opens a pull request for you to review and merge.
 Their open sessions are listed on the Documents page,
-where they can resume them.
+where they can resume them,
+and all of them, numbered, on the project's Collaboration page,
+where they archive each once its work is done,
+which keeps it in the project's history of sessions.
 
 A session goes in a fork of the project's repo
 in its editor's own GitHub account,

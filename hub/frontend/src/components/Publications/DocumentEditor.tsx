@@ -560,7 +560,7 @@ const DocumentEditor = ({
       const created = await ProjectsService.postProjectSession({
         owner_name: ownerName,
         project_name: projectName,
-        contributionSessionPost: { doc_path: docPath },
+        sessionPost: { doc_path: docPath },
       }).then((response) => response.data)
       // Unsaved edits are kept under the session from here on
       writeUnsaved(created.id)
@@ -573,7 +573,7 @@ const DocumentEditor = ({
         owner_name: ownerName,
         project_name: projectName,
         session_id: sessionIdRef.current!,
-        contributionSessionFile: { path, text, message, base: base ?? "" },
+        sessionFile: { path, text, message, base: base ?? "" },
       }).then((response) => response.data)
       sessionHeadRef.current = state.head_sha ?? null
       queryClient.setQueryData(
@@ -676,7 +676,7 @@ const DocumentEditor = ({
         owner_name: ownerName,
         project_name: projectName,
         session_id: sessionIdRef.current!,
-        contributionSessionSubmission: {
+        sessionSubmission: {
           title: submitTitle || `Suggestions for ${docPath}`,
           body: submitNote || null,
         },

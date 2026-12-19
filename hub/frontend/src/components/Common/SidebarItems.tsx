@@ -88,8 +88,8 @@ export const projectNavItems: ProjectNavItem[] = [
   { icon: FiHardDrive, title: "Software", path: "/software", more: true },
   {
     icon: FiUsers,
-    title: "Collaborators",
-    path: "/collaborators",
+    title: "Collaboration",
+    path: "/collaboration",
     requiresLogin: true,
     more: true,
   },

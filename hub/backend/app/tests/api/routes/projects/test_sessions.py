@@ -109,7 +109,7 @@ class FakeGitHub:
         )
 
 
-def test_contribution_sessions(
+def test_project_sessions(
     client: TestClient, db: Session, normal_user_token_headers: dict[str, str]
 ) -> None:
     suffix = uuid.uuid4().hex[:8]
@@ -164,14 +164,16 @@ def test_contribution_sessions(
     ):
         headers = normal_user_token_headers
         assert client.get(base).status_code == 401
-        # Starting one makes no branch until it's saved to, so it builds on
-        # the default branch
+        # Starting one numbers it, and makes no branch until it's saved to,
+        # so it builds on the default branch
         resp = client.post(base, json={"doc_path": "a.qmd"}, headers=headers)
         assert resp.status_code == 200, resp.text
         sid = resp.json()["id"]
         branch = resp.json()["branch"]
-        assert branch.startswith("calkit/session/")
-        assert branch.endswith(sid.replace("-", "")[:7])
+        assert resp.json()["number"] == 1
+        assert branch == f"calkit/session/1-{sid.replace('-', '')[:7]}"
+        assert resp.json()["direct"] is False
+        assert resp.json()["machine_id"] is None
         resp = client.get(f"{base}/{sid}", headers=headers)
         state = resp.json()
         assert state["exists"] is False and state["head_sha"] == "m1"
@@ -201,6 +203,7 @@ def test_contribution_sessions(
         assert resp.status_code == 200, resp.text
         assert fake.commits[1]["message"] == "Tweak"
         assert fake.commits[1]["sha"] == "blob"
+        assert resp.json()["n_commits"] == 2
         # Not into Git's folder or workflows, which CI would run
         for path in (".git/config", ".github/workflows/x.yml"):
             resp = client.post(
@@ -217,6 +220,7 @@ def test_contribution_sessions(
         assert resp.status_code == 200, resp.text
         assert resp.json()["head_sha"] == "merged"
         assert resp.json()["behind"] == 0
+        assert resp.json()["n_commits"] == 3
         fake.conflict = True
         resp = client.post(f"{base}/{sid}/pull", headers=headers)
         assert resp.status_code == 409
@@ -241,7 +245,7 @@ def test_contribution_sessions(
         resp = client.post(base, json={"doc_path": "a.qmd"}, headers=headers)
         sid2 = resp.json()["id"]
         branch2 = resp.json()["branch"]
-        assert branch2 != branch
+        assert resp.json()["number"] == 2
         resp = client.post(f"{base}/{sid2}/files", json=body, headers=headers)
         assert resp.status_code == 200, resp.text
         state = resp.json()
@@ -268,27 +272,53 @@ def test_contribution_sessions(
         )
         assert resp.status_code == 200, resp.text
         assert fake.pulls[-1]["head"] == f"guest:{branch2}"
-        # Listed while going, until its pull request is merged on GitHub,
-        # and writers see everyone's submitted ones
+        # Listed, latest first, catching up with pull requests merged on
+        # GitHub, until archived, and only writers see everyone's
         resp = client.post(base, json={"doc_path": "b.qmd"}, headers=headers)
         sid3 = resp.json()["id"]
         resp = client.get(base, headers=headers)
         assert [s["id"] for s in resp.json()] == [sid3, sid2, sid]
         fake.merged.add(7)
         resp = client.get(base, headers=headers)
-        assert [s["id"] for s in resp.json()] == [sid3, sid2]
+        assert [s["status"] for s in resp.json()] == [
+            "open",
+            "submitted",
+            "merged",
+        ]
         resp = client.get(f"{base}/{sid}", headers=headers)
         assert resp.json()["status"] == "merged"
         assert resp.json()["problem"] == "Session merged"
         assert client.get(
             f"{base}?everyone=true", headers=headers
         ).status_code == (403)
-        # Closing one that wasn't submitted
+        # Archiving one whose work is done, which keeps it in the history,
+        # renaming, and bringing one back
+        resp = client.patch(
+            f"{base}/{sid}",
+            json={"archived": True, "title": "Typos"},
+            headers=headers,
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["archived"] and resp.json()["title"] == "Typos"
+        resp = client.get(base, headers=headers)
+        assert [s["id"] for s in resp.json()] == [sid3, sid2]
+        resp = client.get(f"{base}?archived=true", headers=headers)
+        assert [s["id"] for s in resp.json()] == [sid]
+        resp = client.patch(
+            f"{base}/{sid2}", json={"archived": True}, headers=headers
+        )
+        resp = client.patch(
+            f"{base}/{sid2}", json={"archived": False}, headers=headers
+        )
+        assert resp.json()["archived"] is None
+        # Closing one that wasn't submitted archives it
         resp = client.delete(f"{base}/{sid3}", headers=headers)
         assert resp.status_code == 200, resp.text
-        assert resp.json()["status"] == "closed"
+        assert resp.json()["status"] == "closed" and resp.json()["archived"]
         resp = client.get(base, headers=headers)
         assert [s["id"] for s in resp.json()] == [sid2]
+        resp = client.get(f"{base}?archived=true", headers=headers)
+        assert [s["id"] for s in resp.json()] == [sid3, sid]
         resp = client.delete(f"{base}/{sid}", headers=headers)
         assert resp.status_code == 400
         # Someone else's isn't found
@@ -296,6 +326,10 @@ def test_contribution_sessions(
             client=client, email=owner.email, db=db
         )
         assert client.get(f"{base}/{sid2}", headers=other).status_code == 404
+        resp = client.patch(
+            f"{base}/{sid2}", json={"archived": True}, headers=other
+        )
+        assert resp.status_code == 404
 
 
 def test_get_target() -> None:

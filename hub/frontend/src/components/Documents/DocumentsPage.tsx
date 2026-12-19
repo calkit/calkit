@@ -635,7 +635,10 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
       }).then((response) => response.data),
     enabled: Boolean(user) && !ref,
   })
-  const sessions = sessionsQuery.data ?? []
+  // Those still going, which resuming opens in the editor
+  const sessions = (sessionsQuery.data ?? []).filter(
+    (s) => s.status === "open" || s.status === "submitted",
+  )
   const labelMutation = useMutation({
     mutationFn: (vars: { path: string; category: DocCategory; kind: string }) =>
       ProjectsService.postProjectDocumentLabel({
@@ -728,19 +731,28 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
                   <MenuItem
                     key={s.id}
                     onClick={() =>
-                      s.status === "open"
-                        ? navigate({
-                            path: s.doc_path ?? undefined,
-                            editor_open: Boolean(s.doc_path) || undefined,
-                            session: s.id,
-                          })
-                        : window.open(s.pr_url ?? undefined, "_blank")
+                      navigate({
+                        path: s.doc_path ?? undefined,
+                        editor_open: Boolean(s.doc_path) || undefined,
+                        session: s.id,
+                      })
                     }
                   >
-                    {s.title || s.doc_path || "Untitled"} ·{" "}
-                    {s.status === "open" ? "Resume" : `PR #${s.pr_number}`}
+                    #{s.number} {s.title || s.doc_path || "Untitled"}
+                    {s.pr_number ? ` · PR #${s.pr_number}` : ""}
                   </MenuItem>
                 ))}
+                <MenuItem
+                  color="ui.dim"
+                  onClick={() =>
+                    routerNavigate({
+                      to: "/$accountName/$projectName/collaboration",
+                      params: { accountName, projectName },
+                    })
+                  }
+                >
+                  All sessions
+                </MenuItem>
               </MenuList>
             </Portal>
           </Menu>

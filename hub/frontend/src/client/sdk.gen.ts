@@ -29,9 +29,6 @@ import type {
   CheckIn,
   CommentReply,
   ContentPatch,
-  ContributionSessionFile,
-  ContributionSessionPost,
-  ContributionSessionSubmission,
   CreateReleaseGithubReleaseErrors,
   CreateReleaseGithubReleaseResponses,
   CreateReleaseShareErrors,
@@ -388,6 +385,8 @@ import type {
   PatchProjectLatexCommentErrors,
   PatchProjectLatexCommentResponses,
   PatchProjectResponses,
+  PatchProjectSessionErrors,
+  PatchProjectSessionResponses,
   PatchUserTokenErrors,
   PatchUserTokenResponses,
   PipelinePut,
@@ -672,6 +671,10 @@ import type {
   ServeProjectAppFileErrors,
   ServeProjectAppFileResponses,
   SessionCredentialsReq,
+  SessionFile,
+  SessionPatch,
+  SessionPost,
+  SessionSubmission,
   StageFromScriptOrNotebookPost,
   StagePost,
   SubscriptionUpdate,
@@ -10497,14 +10500,15 @@ export class ProjectsService {
   /**
    * Get Project Sessions
    *
-   * The user's sessions on a project that are still going, or, for those
-   * who can write to it, everyone's submitted for review.
+   * The user's sessions on a project, or, for those who can write to it,
+   * everyone's, either still going or archived, latest first.
    */
   public static getProjectSessions<ThrowOnError extends boolean = true>(
     parameters: {
       owner_name: string
       project_name: string
       everyone?: boolean
+      archived?: boolean
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
@@ -10520,6 +10524,7 @@ export class ProjectsService {
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
             { in: "query", key: "everyone" },
+            { in: "query", key: "archived" },
           ],
         },
       ],
@@ -10547,7 +10552,7 @@ export class ProjectsService {
     parameters: {
       owner_name: string
       project_name: string
-      contributionSessionPost: ContributionSessionPost
+      sessionPost: SessionPost
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
@@ -10562,7 +10567,7 @@ export class ProjectsService {
           args: [
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
-            { key: "contributionSessionPost", map: "body" },
+            { key: "sessionPost", map: "body" },
           ],
         },
       ],
@@ -10588,8 +10593,8 @@ export class ProjectsService {
   /**
    * Delete Project Session
    *
-   * Close a session that wasn't submitted, leaving its branch, if any,
-   * on GitHub.
+   * Close a session that wasn't submitted, archiving it, and leaving its
+   * branch, if any, on GitHub.
    */
   public static deleteProjectSession<ThrowOnError extends boolean = true>(
     parameters: {
@@ -10671,6 +10676,56 @@ export class ProjectsService {
   }
 
   /**
+   * Patch Project Session
+   *
+   * Rename a session, or archive it once its work is done, or bring it
+   * back.
+   */
+  public static patchProjectSession<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      session_id: string
+      sessionPatch: SessionPatch
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PatchProjectSessionResponses,
+    PatchProjectSessionErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "session_id" },
+            { key: "sessionPatch", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).patch<
+      PatchProjectSessionResponses,
+      PatchProjectSessionErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/sessions/{session_id}",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
    * Post Project Session File
    *
    * Save a file to a session, making its branch, in a fork if it goes in
@@ -10681,7 +10736,7 @@ export class ProjectsService {
       owner_name: string
       project_name: string
       session_id: string
-      contributionSessionFile: ContributionSessionFile
+      sessionFile: SessionFile
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
@@ -10697,7 +10752,7 @@ export class ProjectsService {
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
             { in: "path", key: "session_id" },
-            { key: "contributionSessionFile", map: "body" },
+            { key: "sessionFile", map: "body" },
           ],
         },
       ],
@@ -10776,7 +10831,7 @@ export class ProjectsService {
       owner_name: string
       project_name: string
       session_id: string
-      contributionSessionSubmission: ContributionSessionSubmission
+      sessionSubmission: SessionSubmission
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
@@ -10792,7 +10847,7 @@ export class ProjectsService {
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
             { in: "path", key: "session_id" },
-            { key: "contributionSessionSubmission", map: "body" },
+            { key: "sessionSubmission", map: "body" },
           ],
         },
       ],

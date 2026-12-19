@@ -774,176 +774,6 @@ export type ContentsItem = {
 }
 
 /**
- * ContributionSessionFile
- */
-export type ContributionSessionFile = {
-  /**
-   * Path
-   */
-  path: string
-  /**
-   * Text
-   */
-  text: string
-  /**
-   * Message
-   */
-  message?: string | null
-  /**
-   * Base
-   */
-  base: string
-}
-
-/**
- * ContributionSessionPost
- */
-export type ContributionSessionPost = {
-  /**
-   * Doc Path
-   */
-  doc_path?: string | null
-  /**
-   * Title
-   */
-  title?: string | null
-}
-
-/**
- * ContributionSessionPublic
- */
-export type ContributionSessionPublic = {
-  /**
-   * Id
-   */
-  id: string
-  /**
-   * Title
-   */
-  title?: string | null
-  /**
-   * Doc Path
-   */
-  doc_path?: string | null
-  /**
-   * Status
-   */
-  status: "open" | "submitted" | "merged" | "closed"
-  /**
-   * Account Name
-   */
-  account_name: string
-  /**
-   * Branch
-   */
-  branch: string
-  /**
-   * Fork
-   */
-  fork?: string | null
-  /**
-   * Pr Number
-   */
-  pr_number?: number | null
-  /**
-   * Pr Url
-   */
-  pr_url?: string | null
-  /**
-   * Created
-   */
-  created: string
-  /**
-   * Updated
-   */
-  updated: string
-}
-
-/**
- * ContributionSessionState
- */
-export type ContributionSessionState = {
-  /**
-   * Id
-   */
-  id: string
-  /**
-   * Title
-   */
-  title?: string | null
-  /**
-   * Doc Path
-   */
-  doc_path?: string | null
-  /**
-   * Status
-   */
-  status: "open" | "submitted" | "merged" | "closed"
-  /**
-   * Account Name
-   */
-  account_name: string
-  /**
-   * Branch
-   */
-  branch: string
-  /**
-   * Fork
-   */
-  fork?: string | null
-  /**
-   * Pr Number
-   */
-  pr_number?: number | null
-  /**
-   * Pr Url
-   */
-  pr_url?: string | null
-  /**
-   * Created
-   */
-  created: string
-  /**
-   * Updated
-   */
-  updated: string
-  /**
-   * Exists
-   */
-  exists?: boolean
-  /**
-   * Head Sha
-   */
-  head_sha?: string | null
-  /**
-   * Default Branch
-   */
-  default_branch?: string | null
-  /**
-   * Behind
-   */
-  behind?: number
-  /**
-   * Problem
-   */
-  problem?: string | null
-}
-
-/**
- * ContributionSessionSubmission
- */
-export type ContributionSessionSubmission = {
-  /**
-   * Title
-   */
-  title: string
-  /**
-   * Body
-   */
-  body?: string | null
-}
-
-/**
  * CreatorPost
  *
  * Someone credited with creating a dataset.
@@ -7737,6 +7567,246 @@ export type SessionCredentialsReq = {
    * Grant
    */
   grant: string
+}
+
+/**
+ * SessionFile
+ */
+export type SessionFile = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Text
+   */
+  text: string
+  /**
+   * Message
+   */
+  message?: string | null
+  /**
+   * Base
+   */
+  base: string
+}
+
+/**
+ * SessionPatch
+ */
+export type SessionPatch = {
+  /**
+   * Title
+   */
+  title?: string | null
+  /**
+   * Archived
+   */
+  archived?: boolean | null
+}
+
+/**
+ * SessionPost
+ */
+export type SessionPost = {
+  /**
+   * Doc Path
+   */
+  doc_path?: string | null
+  /**
+   * Title
+   */
+  title?: string | null
+}
+
+/**
+ * SessionPublic
+ */
+export type SessionPublic = {
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Number
+   */
+  number: number
+  /**
+   * Title
+   */
+  title?: string | null
+  /**
+   * Doc Path
+   */
+  doc_path?: string | null
+  /**
+   * Direct
+   */
+  direct?: boolean
+  /**
+   * Status
+   */
+  status: "open" | "submitted" | "merged" | "closed"
+  /**
+   * User Id
+   */
+  user_id: string
+  /**
+   * Account Name
+   */
+  account_name: string
+  /**
+   * Branch
+   */
+  branch: string
+  /**
+   * Fork
+   */
+  fork?: string | null
+  /**
+   * Pr Number
+   */
+  pr_number?: number | null
+  /**
+   * Pr Url
+   */
+  pr_url?: string | null
+  /**
+   * Machine Id
+   */
+  machine_id?: string | null
+  /**
+   * Workspace Path
+   */
+  workspace_path?: string | null
+  /**
+   * N Commits
+   */
+  n_commits?: number
+  /**
+   * Archived
+   */
+  archived?: string | null
+  /**
+   * Created
+   */
+  created: string
+  /**
+   * Updated
+   */
+  updated: string
+}
+
+/**
+ * SessionState
+ */
+export type SessionState = {
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Number
+   */
+  number: number
+  /**
+   * Title
+   */
+  title?: string | null
+  /**
+   * Doc Path
+   */
+  doc_path?: string | null
+  /**
+   * Direct
+   */
+  direct?: boolean
+  /**
+   * Status
+   */
+  status: "open" | "submitted" | "merged" | "closed"
+  /**
+   * User Id
+   */
+  user_id: string
+  /**
+   * Account Name
+   */
+  account_name: string
+  /**
+   * Branch
+   */
+  branch: string
+  /**
+   * Fork
+   */
+  fork?: string | null
+  /**
+   * Pr Number
+   */
+  pr_number?: number | null
+  /**
+   * Pr Url
+   */
+  pr_url?: string | null
+  /**
+   * Machine Id
+   */
+  machine_id?: string | null
+  /**
+   * Workspace Path
+   */
+  workspace_path?: string | null
+  /**
+   * N Commits
+   */
+  n_commits?: number
+  /**
+   * Archived
+   */
+  archived?: string | null
+  /**
+   * Created
+   */
+  created: string
+  /**
+   * Updated
+   */
+  updated: string
+  /**
+   * Exists
+   */
+  exists?: boolean
+  /**
+   * Head Sha
+   */
+  head_sha?: string | null
+  /**
+   * Default Branch
+   */
+  default_branch?: string | null
+  /**
+   * Behind
+   */
+  behind?: number
+  /**
+   * Problem
+   */
+  problem?: string | null
+}
+
+/**
+ * SessionSubmission
+ */
+export type SessionSubmission = {
+  /**
+   * Title
+   */
+  title: string
+  /**
+   * Body
+   */
+  body?: string | null
 }
 
 /**
@@ -18419,6 +18489,10 @@ export type GetProjectSessionsData = {
      * Everyone
      */
     everyone?: boolean
+    /**
+     * Archived
+     */
+    archived?: boolean
   }
   url: "/projects/{owner_name}/{project_name}/sessions"
 }
@@ -18439,14 +18513,14 @@ export type GetProjectSessionsResponses = {
    *
    * Successful Response
    */
-  200: Array<ContributionSessionPublic>
+  200: Array<SessionPublic>
 }
 
 export type GetProjectSessionsResponse =
   GetProjectSessionsResponses[keyof GetProjectSessionsResponses]
 
 export type PostProjectSessionData = {
-  body: ContributionSessionPost
+  body: SessionPost
   path: {
     /**
      * Owner Name
@@ -18475,7 +18549,7 @@ export type PostProjectSessionResponses = {
   /**
    * Successful Response
    */
-  200: ContributionSessionPublic
+  200: SessionPublic
 }
 
 export type PostProjectSessionResponse =
@@ -18515,7 +18589,7 @@ export type DeleteProjectSessionResponses = {
   /**
    * Successful Response
    */
-  200: ContributionSessionPublic
+  200: SessionPublic
 }
 
 export type DeleteProjectSessionResponse =
@@ -18555,14 +18629,54 @@ export type GetProjectSessionResponses = {
   /**
    * Successful Response
    */
-  200: ContributionSessionState
+  200: SessionState
 }
 
 export type GetProjectSessionResponse =
   GetProjectSessionResponses[keyof GetProjectSessionResponses]
 
+export type PatchProjectSessionData = {
+  body: SessionPatch
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * Session Id
+     */
+    session_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/sessions/{session_id}"
+}
+
+export type PatchProjectSessionErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PatchProjectSessionError =
+  PatchProjectSessionErrors[keyof PatchProjectSessionErrors]
+
+export type PatchProjectSessionResponses = {
+  /**
+   * Successful Response
+   */
+  200: SessionPublic
+}
+
+export type PatchProjectSessionResponse =
+  PatchProjectSessionResponses[keyof PatchProjectSessionResponses]
+
 export type PostProjectSessionFileData = {
-  body: ContributionSessionFile
+  body: SessionFile
   path: {
     /**
      * Owner Name
@@ -18595,7 +18709,7 @@ export type PostProjectSessionFileResponses = {
   /**
    * Successful Response
    */
-  200: ContributionSessionState
+  200: SessionState
 }
 
 export type PostProjectSessionFileResponse =
@@ -18635,14 +18749,14 @@ export type PostProjectSessionPullResponses = {
   /**
    * Successful Response
    */
-  200: ContributionSessionState
+  200: SessionState
 }
 
 export type PostProjectSessionPullResponse =
   PostProjectSessionPullResponses[keyof PostProjectSessionPullResponses]
 
 export type PostProjectSessionSubmissionData = {
-  body: ContributionSessionSubmission
+  body: SessionSubmission
   path: {
     /**
      * Owner Name
@@ -18675,7 +18789,7 @@ export type PostProjectSessionSubmissionResponses = {
   /**
    * Successful Response
    */
-  200: ContributionSessionState
+  200: SessionState
 }
 
 export type PostProjectSessionSubmissionResponse =

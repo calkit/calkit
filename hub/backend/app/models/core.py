@@ -956,7 +956,7 @@ class Project(ProjectBase, table=True):
     google_files: list["ProjectGoogleFile"] = Relationship(
         back_populates="project", cascade_delete=True
     )
-    contribution_sessions: list["ContributionSession"] = Relationship(
+    sessions: list["ProjectSession"] = Relationship(
         back_populates="project", cascade_delete=True
     )
     project_comments: list["ProjectComment"] = Relationship(
@@ -1929,20 +1929,32 @@ class OverleafLink(SQLModel, table=True):
     project: Project = Relationship(back_populates="overleaf_links")
 
 
-class ContributionSession(SQLModel, table=True):
-    """Someone's suggested changes to a project, made in the hub's editor
-    and saved as commits on a branch of their own, which they submit as a
-    pull request for the project's owners to review.
+class ProjectSession(SQLModel, table=True):
+    """A slice of work on a project by one person, from when they open it
+    until they archive it: saves straight to the default branch, or commits
+    on a branch of its own, submitted as a pull request for review, e.g.,
+    someone suggesting changes in the hub's editor.
+
+    Not ``Session``, which is SQLModel's database session.
     """
 
+    __table_args__ = (
+        sqlalchemy.UniqueConstraint(
+            "project_id", "number", name="uq_projectsession_project_number"
+        ),
+    )
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     project_id: uuid.UUID = Field(foreign_key="project.id", index=True)
     user_id: uuid.UUID = Field(
         foreign_key="user.id", ondelete="CASCADE", index=True
     )
+    # Counted per project, e.g., 12 for #12
+    number: int
     title: str | None = Field(default=None, max_length=255)
     # The document it was started on, which resuming opens
     doc_path: str | None = Field(default=None, max_length=1024)
+    # Whether it saves straight to the default branch, without review
+    direct: bool = False
     branch: str = Field(max_length=255)
     # The repo the branch is in, e.g., the user's fork, once it's pushed
     repo: str | None = Field(default=None, max_length=255)
@@ -1950,10 +1962,24 @@ class ContributionSession(SQLModel, table=True):
     status: Literal["open", "submitted", "merged", "closed"] = Field(
         default="open", sa_type=sqlalchemy.String(16)
     )
+    # Where it's worked on: a checkout on a machine, or else the hub
+    machine_id: uuid.UUID | None = Field(
+        default=None, foreign_key="machine.id", ondelete="SET NULL"
+    )
+    workspace_path: str | None = Field(default=None, max_length=4096)
+    # Commits it made, in order
+    commit_shas: list[str] = Field(
+        default_factory=list,
+        sa_column=sqlalchemy.Column(
+            sqlalchemy.JSON, nullable=False, server_default="[]"
+        ),
+    )
+    # When its owner said the work was done
+    archived: datetime | None = None
     created: datetime = Field(default_factory=utcnow)
     updated: datetime = Field(default_factory=utcnow)
     # Relationships
-    project: Project = Relationship(back_populates="contribution_sessions")
+    project: Project = Relationship(back_populates="sessions")
     user: User = Relationship()
 
 

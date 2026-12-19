@@ -473,42 +473,6 @@ export function addComment(
   return [...lines.slice(0, start - 1), ...rendered, ...lines.slice(start - 1)]
 }
 
-// Heads the comments on a whole document rather than a place in it, as
-// DOCUMENT_COMMENTS_HEADING in calkit/latex.py, which can be moved anywhere
-export const DOCUMENT_COMMENTS_HEADING = "Comments on the whole document"
-
-// A thread on the whole document, below the others in its block, wherever
-// that's been moved, or in a new block at the top, below any front matter
-// or, in LaTeX, at the start of the body
-export function addDocumentComment(
-  lines: string[],
-  thread: Omit<TexThread, "lineno" | "nlines">,
-): string[] {
-  const heading = thread.markdown
-    ? `<!-- ${DOCUMENT_COMMENTS_HEADING} -->`
-    : `${thread.typst ? "//" : "%"} ${DOCUMENT_COMMENTS_HEADING}`
-  const rendered = renderComment({ ...thread, lineno: 0, nlines: 0 })
-  const at = lines.findIndex((l) => l.trim() === heading)
-  if (at >= 0) {
-    // Below the threads already under the heading
-    const ext = thread.markdown ? ".md" : thread.typst ? ".typ" : ".tex"
-    const starts = new Map(
-      parseComments(lines, ext).map((t) => [t.lineno - 1, t.nlines]),
-    )
-    let pos = at + 1
-    while (starts.has(pos)) pos += starts.get(pos)!
-    return [...lines.slice(0, pos), ...rendered, ...lines.slice(pos)]
-  }
-  let pos = 0
-  if (thread.markdown && lines[0]?.trimEnd() === "---") {
-    const end = lines.findIndex((l, i) => i > 0 && l.trimEnd() === "---")
-    if (end > 0) pos = end + 1
-  } else if (!thread.markdown && !thread.typst) {
-    pos = lines.findIndex((l) => l.trim().startsWith("\\begin{document}")) + 1
-  }
-  return [...lines.slice(0, pos), heading, ...rendered, "", ...lines.slice(pos)]
-}
-
 // A thread changed, or removed with no change, giving it an ID if it had
 // none
 export function editComment(

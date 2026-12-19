@@ -1230,18 +1230,18 @@ Arguments:
 
 Options:
 
-| Option         | Type    | Required | Default | Description                                                                                                                                                        |
-| -------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--text`, `-m` | str     | yes      |         | The comment.                                                                                                                                                       |
-| `--line`, `-l` | int     | no       |         | A line in, or just above, the paragraph to comment on; for a PDF, the line number printed in its margin, if any. Without it, the comment is on the whole document. |
-| `--page`       | int     | no       |         | For a PDF, the page it's about.                                                                                                                                    |
-| `--highlight`  | str     | no       |         | Rendered text in the paragraph it's about.                                                                                                                         |
-| `--section`    | str     | no       |         | For a PDF, the review's comments section to add it to (e.g., major or minor), made if missing; defaults to the last.                                               |
-| `--occ`        | int     | no       | 0       | Which occurrence of the highlight text, from 0.                                                                                                                    |
-| `--column`     | int     | no       |         | Where the highlight starts on --line, from 0, to set --occ from; it's dropped where it can't go, e.g., in Quarto code.                                             |
-| `--author`     | str     | no       |         | Defaults to Git's user.name.                                                                                                                                       |
-| `--email`      | str     | no       |         | Defaults to Git's user.email.                                                                                                                                      |
-| `--json`       | boolean | no       | False   | Output the thread as JSON.                                                                                                                                         |
+| Option         | Type    | Required | Default | Description                                                                                                            |
+| -------------- | ------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `--text`, `-m` | str     | yes      |         | The comment.                                                                                                           |
+| `--line`, `-l` | int     | no       |         | A line in, or just above, the paragraph to comment on; for a PDF, the line number printed in its margin, if any.       |
+| `--page`       | int     | no       |         | For a PDF, the page it's about.                                                                                        |
+| `--highlight`  | str     | no       |         | Rendered text in the paragraph it's about.                                                                             |
+| `--section`    | str     | no       |         | For a PDF, the review's comments section to add it to (e.g., major or minor), made if missing; defaults to the last.   |
+| `--occ`        | int     | no       | 0       | Which occurrence of the highlight text, from 0.                                                                        |
+| `--column`     | int     | no       |         | Where the highlight starts on --line, from 0, to set --occ from; it's dropped where it can't go, e.g., in Quarto code. |
+| `--author`     | str     | no       |         | Defaults to Git's user.name.                                                                                           |
+| `--email`      | str     | no       |         | Defaults to Git's user.email.                                                                                          |
+| `--json`       | boolean | no       | False   | Output the thread as JSON.                                                                                             |
 
 <a id="subcommand-new-create-notebook-nb"></a>
 

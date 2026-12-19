@@ -3572,17 +3572,9 @@ def test_new_comment(tmp_dir):
     assert lines[3].startswith("<!-- COMMENT ")
     assert lines[9].startswith("<!-- COMMENT ")
     assert lines[13] == ":::{note}"
-    # Without a line, it's on the whole document, in a block at the top that
-    # the next joins
-    for _ in range(2):
-        ck("new", "comment", "main.tex", "-m", "Overall.", "--author", "C")
-    with open("main.tex") as f:
-        lines = f.read().split("\n")
-    assert lines[0] == calkit.latex.get_document_comments_heading("main.tex")
-    found = calkit.latex.parse_comments(lines, path="main.tex")
-    assert [t.lineno for t in found[:2]] == [2, 2 + found[0].nlines]
-    assert lines[1 + 2 * found[0].nlines] == ""
+    # A line is needed, except for a PDF
     for args in [
+        ["new", "comment", "main.tex", "-m", "Overall.", "--author", "C"],
         ["new", "comment", "main.tex", "-m", "x", "--highlight", "First"],
         ["new", "comment", "fm.md", "-l", "2", "-m", "x", "--author", "A"],
         ["new", "comment", "main.tex", "-l", "99", "-m", "x", "--author", "A"],

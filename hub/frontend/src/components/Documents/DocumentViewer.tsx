@@ -324,10 +324,6 @@ function useSourceComments(
         if (!range) throw new Error("Selected text not found in source")
         return engine!.comments.add(text, range[0], range[1], newEntry(body))
       }),
-    postOnDocument: (body: string) =>
-      commit("add_on_document", (text) =>
-        engine!.comments.addToDocument(text, newEntry(body)),
-      ),
     reply: (parentId: string, body: string) =>
       commit("reply", (text) =>
         engine!.comments.reply(text, parentId, newEntry(body)),
@@ -949,6 +945,8 @@ export default function DocumentViewer({
     ? hubComments.filter((c) => !c.parent_id).length
     : 0
   const canMove = !at && keptHereThreads > 0 && !!latex.query.data?.can_comment
+  const builtCanComment =
+    !at && (pdfThreadsInSource ? !!latex.query.data?.can_comment : !!user)
   const builtPanel = {
     comments: [
       ...(pdfThreadsInSource
@@ -960,8 +958,10 @@ export default function DocumentViewer({
       })),
     ],
     isLoading: pdfThreadsInSource ? latex.query.isPending : hub.query.isPending,
-    canComment:
-      !at && (pdfThreadsInSource ? !!latex.query.data?.can_comment : !!user),
+    // A PDF's start from text selected in it, as in Google Docs
+    canComment: builtCanComment && doc.built?.format !== "pdf",
+    canReply: builtCanComment,
+    canResolve: builtCanComment,
     showCreateIssueCheckbox: true,
     defaultCreateIssue: !pdfThreadsInSource,
     emptyText:
@@ -1005,16 +1005,18 @@ export default function DocumentViewer({
   const sourcePanel = {
     comments: source.comments,
     isLoading: source.isLoading,
-    canComment: canWrite,
+    // Always on some text, as in Google Docs
+    canComment: canWrite && !!selection,
+    canReply: canWrite,
+    canResolve: canWrite,
     emptyText: "No comments",
     onHighlightClick: (c: PanelComment) =>
       c.highlightText && setFind({ text: c.highlightText }),
-    // Without a selection, on the whole document
-    onPostComment: (body: string) =>
-      (selection
-        ? source.post(selection.text, selection.n, body)
-        : source.postOnDocument(body)
-      ).then(() => setSelection(null)),
+    onPostComment: async (body: string) => {
+      if (!selection) return
+      await source.post(selection.text, selection.n, body)
+      setSelection(null)
+    },
     onPostReply: (parentId: string, body: string) =>
       source.reply(parentId, body),
     onResolve: (id: string, resolved: boolean) => {
@@ -1332,16 +1334,16 @@ export default function DocumentViewer({
               </Button>
             </Box>
           )}
-          {mode === "source" && canWrite && selection && (
+          {mode === "source" && canWrite && (
             <Text fontSize="xs" color="gray.500" noOfLines={2}>
-              On “{selection.text}”
+              {selection ? `On “${selection.text}”` : "Select text to comment"}
             </Text>
           )}
           {mode !== "none" && (
             <CommentsPanel
               key={`${mode}:${sourcePath ?? doc.path}`}
               {...panel}
-              canResolve={panel.canComment}
+              canResolve={panel.canResolve ?? panel.canComment}
               showResolved={showResolved}
               onShowResolvedChange={setShowResolved}
             />

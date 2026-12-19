@@ -24,7 +24,6 @@ import {
 import {
   type TexThread,
   addComment,
-  addDocumentComment,
   editComment,
   markdownBlockStart,
   newCommentId,
@@ -295,17 +294,6 @@ export const mystEngine: DocumentEngine = {
         markdown: true,
       }).join("\n")
     },
-    addToDocument: (text, entry) =>
-      addDocumentComment(text.split("\n"), {
-        entries: [entry],
-        highlight: null,
-        occ: 0,
-        resolved: false,
-        id: newCommentId(),
-        issue: null,
-        attrs: [],
-        markdown: true,
-      }).join("\n"),
     reply: (text, key, entry) =>
       changeThread(text, key, (t) => ({
         ...t,

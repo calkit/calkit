@@ -959,8 +959,9 @@ def write_sync_info(
 
 def get_homes(overleaf_dir: str | PathLike) -> list[dict]:
     """The Calkit projects an Overleaf project says it's in, each with its
-    ``project``, e.g., 'calkit://calkit.io/alice/wake', and the ``path`` of
-    the folder there that syncs with it.
+    ``project_url`` on a hub, e.g., 'https://calkit.io/alice/wake', its
+    ``git_repo_url``, or both, and the ``path`` of the folder there that syncs
+    with it.
     """
     import yaml
 
@@ -975,40 +976,69 @@ def get_homes(overleaf_dir: str | PathLike) -> list[dict]:
     homes = info.get("homes") if isinstance(info, dict) else None
     if not isinstance(homes, list):
         return []
-    return [h for h in homes if isinstance(h, dict) and h.get("project")]
+    return [
+        h
+        for h in homes
+        if isinstance(h, dict)
+        and (h.get("project_url") or h.get("git_repo_url"))
+    ]
 
 
 def record_home(
-    overleaf_dir: str | PathLike, ck_info: dict, path_in_project: str
+    overleaf_dir: str | PathLike,
+    ck_info: dict,
+    path_in_project: str,
+    git_remote_url: str | None = None,
 ) -> None:
     """Write which project an Overleaf project is in among its own files, so
     someone with only the Overleaf project can find it.
 
-    Others it says it's in are kept, since each writes only its own. A
-    project whose ``calkit.yaml`` names no owner isn't written, since a Git
-    remote differs between clones.
+    It's named by its URL on its hub, if ``calkit.yaml`` gives an owner and
+    name, and by its Git repo's URL, from ``calkit.yaml`` or else
+    ``git_remote_url``, if that's a web URL. Others it says it's in are kept,
+    since each writes only its own.
     """
-    from urllib.parse import urlsplit
+    from urllib.parse import urlsplit, urlunsplit
 
     import yaml
 
     from calkit.config import normalize_hub_url
     from calkit.latex import COMPONENTS_DIR, PROJECT_FNAME
 
+    home: dict[str, str] = {}
     owner, name = ck_info.get("owner"), ck_info.get("name")
-    if not owner or not name:
+    if owner and name:
+        hub_url = normalize_hub_url(str(ck_info.get("hub") or "calkit.io"))
+        home["project_url"] = f"{hub_url}/{owner}/{name}"
+    # Only a web URL, without any credentials or local path a remote has
+    git_repo_url = calkit.normalize_git_url(
+        str(ck_info.get("git_repo_url") or git_remote_url or "")
+    ).removesuffix(".git")
+    parts = urlsplit(git_repo_url)
+    if parts.scheme in ("http", "https") and parts.hostname:
+        netloc = parts.hostname + (f":{parts.port}" if parts.port else "")
+        home["git_repo_url"] = urlunsplit(
+            (parts.scheme, netloc, parts.path.rstrip("/"), "", "")
+        )
+    if not home:
         return
-    hub = urlsplit(normalize_hub_url(str(ck_info.get("hub") or "calkit.io")))
-    home = {
-        "project": f"calkit://{hub.netloc.lower()}/{owner}/{name}",
-        "path": Path(path_in_project).as_posix(),
-    }
+    home["path"] = Path(path_in_project).as_posix()
     homes = get_homes(overleaf_dir)
     if home in homes:
         return
-    projects = [h["project"] for h in homes]
-    if home["project"] in projects:
-        homes[projects.index(home["project"])] = home
+    # An entry that shares either URL is this project's, e.g., from before
+    # it moved hubs or was given a name
+    same = [
+        i
+        for i, h in enumerate(homes)
+        if any(
+            home.get(key) and h.get(key) == home[key]
+            for key in ("project_url", "git_repo_url")
+        )
+    ]
+    homes = [h for i, h in enumerate(homes) if i not in same[1:]]
+    if same:
+        homes[same[0]] = home
     else:
         homes.append(home)
     fpath = os.path.join(overleaf_dir, COMPONENTS_DIR, PROJECT_FNAME)
@@ -2198,10 +2228,16 @@ def sync(
         file_path = os.path.join(overleaf_project_dir_abs, stale_path)
         if os.path.isfile(file_path):
             os.remove(file_path)
+    # The project pushes to its one remote, whatever it's called
+    remotes = {r.name: r for r in main_repo.remotes}
+    remote = remotes.get("origin") or (
+        next(iter(remotes.values())) if len(remotes) == 1 else None
+    )
     record_home(
         overleaf_project_dir_abs,
         ck_info=calkit.load_calkit_info(wdir=str(main_repo.working_dir)),
         path_in_project=path_in_project,
+        git_remote_url=remote.url if remote is not None else None,
     )
     # Stage the changes in the Overleaf project
     res["committed_overleaf"] = False

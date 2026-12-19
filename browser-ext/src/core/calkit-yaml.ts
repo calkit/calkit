@@ -30,19 +30,49 @@ export function hubUrlFromCalkitYaml(text: string): string {
 /** Where a sync writes which projects an Overleaf project is in. */
 export const HOMES_PATH = "_calkit/project.yaml";
 
-/** A project an Overleaf project is in. */
+/** A project an Overleaf project is in, by one URL or both. */
 export interface OverleafHome {
-  /** Its hub's host, e.g., `calkit.io`. */
-  hub: string;
-  owner: string;
-  name: string;
+  /** Its page on a hub, e.g., `https://calkit.io/alice/wake`. */
+  projectUrl?: string;
+  /** Its Git repo, e.g., `https://github.com/alice/wake`. */
+  gitRepoUrl?: string;
 }
 
 /** The projects an Overleaf project's `_calkit/project.yaml` names. */
 export function getHomes(text: string): OverleafHome[] {
-  return [
-    ...text.matchAll(
-      /^[ \t]*(?:-[ \t]+)?project:[ \t]*["']?calkit:\/\/([^/\s"']+)\/([^/\s"']+)\/([^/\s"']+)["']?[ \t]*$/gm,
-    ),
-  ].map(([, hub, owner, name]) => ({ hub: hub.toLowerCase(), owner, name }));
+  // Each list item, as Calkit writes it, starts with a dash
+  const items = text.split(/^[ \t]*-[ \t]+/m).slice(1);
+  const getUrl = (item: string, key: string): string | undefined => {
+    const match = item.match(
+      new RegExp(`^[ \\t]*${key}:[ \\t]*["']?([^"'\\s]+)["']?[ \\t]*$`, "m"),
+    );
+    try {
+      const url = new URL(match?.[1] ?? "");
+      return ["http:", "https:"].includes(url.protocol) ? url.href : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  return items
+    .map((item) => ({
+      projectUrl: getUrl(item, "project_url"),
+      gitRepoUrl: getUrl(item, "git_repo_url"),
+    }))
+    .filter((home) => home.projectUrl || home.gitRepoUrl);
+}
+
+/** The owner and name of a home that's a project on the given hub. */
+export function getHubProject(
+  home: OverleafHome,
+  hubWebUrl: string,
+): { owner: string; name: string } | null {
+  if (!home.projectUrl) {
+    return null;
+  }
+  const url = new URL(home.projectUrl);
+  const [owner, name, ...rest] = url.pathname.split("/").filter(Boolean);
+  if (url.origin !== new URL(hubWebUrl).origin || !name || rest.length) {
+    return null;
+  }
+  return { owner: decodeURIComponent(owner), name: decodeURIComponent(name) };
 }

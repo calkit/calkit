@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { getHomes, hubUrlFromCalkitYaml } from "./calkit-yaml";
+import { getHomes, getHubProject, hubUrlFromCalkitYaml } from "./calkit-yaml";
 import { HUBS } from "./hubs";
 
 describe("hubUrlFromCalkitYaml", () => {
@@ -52,20 +52,39 @@ test("getHomes reads the projects a sync recorded", () => {
   const text =
     "# Calkit projects this is in, written by Calkit on sync\n" +
     "homes:\n" +
-    "- project: calkit://calkit.io/alice/wake\n" +
+    "- project_url: https://calkit.io/alice/wake\n" +
+    "  git_repo_url: https://github.com/alice/wake\n" +
     "  path: paper\n" +
     "- path: tex\n" +
-    '  project: "calkit://Hub.example.org/bob/spectra"\n';
-  expect(getHomes(text)).toEqual([
-    { hub: "calkit.io", owner: "alice", name: "wake" },
-    { hub: "hub.example.org", owner: "bob", name: "spectra" },
+    '  project_url: "https://hub.example.org/bob/spectra"\n' +
+    "- git_repo_url: https://gitlab.com/carol/notes\n" +
+    "  path: .\n";
+  const homes = getHomes(text);
+  expect(homes).toEqual([
+    {
+      projectUrl: "https://calkit.io/alice/wake",
+      gitRepoUrl: "https://github.com/alice/wake",
+    },
+    { projectUrl: "https://hub.example.org/bob/spectra" },
+    { gitRepoUrl: "https://gitlab.com/carol/notes" },
   ]);
+  expect(homes.map((h) => getHubProject(h, HUBS.production.webUrl))).toEqual([
+    { owner: "alice", name: "wake" },
+    null,
+    null,
+  ]);
+  expect(
+    getHubProject(
+      { projectUrl: "https://calkit.io/alice/wake/figures/a.png" },
+      HUBS.production.webUrl,
+    ),
+  ).toBeNull();
   for (const other of [
     "",
     "homes: []\n",
-    "- project: https://calkit.io/alice/wake\n",
-    "- project: calkit://calkit.io/alice\n",
-    "- project: calkit://calkit.io/alice/wake/figures/a.png\n",
+    "- project: calkit://calkit.io/alice/wake\n",
+    "- project_url: calkit.io/alice/wake\n",
+    "- git_repo_url: file:///home/alice/wake\n",
   ]) {
     expect(getHomes(other)).toEqual([]);
   }

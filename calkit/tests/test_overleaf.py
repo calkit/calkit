@@ -306,14 +306,28 @@ def test_record_home(tmp_dir):
         sync_info.update(calkit.overleaf.get_sync_info()["paper"])
         return res
 
-    # A project with no owner has no name others could find it by
+    # A project with no owner or web remote has no URL others could find
     sync()
     assert calkit.git.ls_files(overleaf_repo) == ["main.tex"]
-    # One with an owner is recorded even if the document uses nothing from it
+    # A remote is recorded without its credentials, even if the document
+    # uses nothing from the project
+    repo.create_remote("origin", "https://x:secret@github.com/alice/wake.git")
+    assert sync()["committed_overleaf"]
+    repo_url = "https://github.com/alice/wake"
+    assert calkit.overleaf.get_homes(overleaf_dir) == [
+        {"git_repo_url": repo_url, "path": "paper"}
+    ]
+    # Naming the project adds its hub URL to the same entry
     assert sync(owner="alice", name="wake")["committed_overleaf"]
-    home = {"project": "calkit://calkit.io/alice/wake", "path": "paper"}
+    home = {
+        "project_url": "https://calkit.io/alice/wake",
+        "git_repo_url": repo_url,
+        "path": "paper",
+    }
     assert calkit.overleaf.get_homes(overleaf_dir) == [home]
     assert record_path in calkit.git.ls_files(overleaf_repo)
+    with open(overleaf_dir / record_path) as f:
+        assert "secret" not in f.read()
     # It's only on Overleaf, and neither deleted nor written again
     assert not os.path.exists(os.path.join("paper", record_path))
     status = calkit.overleaf.get_sync_status(
@@ -325,26 +339,32 @@ def test_record_home(tmp_dir):
     assert status["in_sync"], status
     assert not sync()["committed_overleaf"]
     # Another project's entry is kept, and this one's follows its hub
-    other = {"project": "calkit://calkit.io/bob/spectra", "path": "tex"}
+    other = {"project_url": "https://calkit.io/bob/spectra", "path": "tex"}
     with open(overleaf_dir / record_path, "w") as f:
         calkit.ryaml.dump({"homes": [other, home]}, f)
     _commit_all(overleaf_repo, "Sync with Calkit project")
     sync()
     assert calkit.overleaf.get_homes(overleaf_dir) == [other, home]
     sync(hub="https://hub.example.org")
-    assert calkit.overleaf.get_homes(overleaf_dir) == [
-        other,
-        home,
-        home | {"project": "calkit://hub.example.org/alice/wake"},
-    ]
+    moved = home | {"project_url": "https://hub.example.org/alice/wake"}
+    assert calkit.overleaf.get_homes(overleaf_dir) == [other, moved]
     # One folder for each project, so a moved paper's old one goes
-    ck_info = {"owner": "alice", "name": "wake"}
-    calkit.overleaf.record_home(overleaf_dir, ck_info, "docs/paper")
-    assert calkit.overleaf.get_homes(overleaf_dir)[1] == home | {
-        "path": "docs/paper"
-    }
+    ck_info = calkit.load_calkit_info()
+    calkit.overleaf.record_home(overleaf_dir, ck_info, "docs/paper", repo_url)
+    moved["path"] = "docs/paper"
+    assert calkit.overleaf.get_homes(overleaf_dir) == [other, moved]
+    # A remote that isn't a web URL isn't recorded
+    for url in [str(tmp_dir / "upstream"), "git@gitlab.com:alice/x.git"]:
+        calkit.overleaf.record_home(overleaf_dir, {}, "paper", url)
+        assert len(calkit.overleaf.get_homes(overleaf_dir)) == 2
     # Something else written there reads as nothing
-    for text in ["homes: [", "homes: alice/wake", "- a", "homes: [1, {}]"]:
+    for text in [
+        "homes: [",
+        "homes: alice/wake",
+        "- a",
+        "homes: [1, {}]",
+        "homes:\n- project: calkit://calkit.io/alice/wake\n",
+    ]:
         with open(overleaf_dir / record_path, "w") as f:
             f.write(text)
         assert calkit.overleaf.get_homes(overleaf_dir) == []

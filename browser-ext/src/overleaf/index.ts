@@ -4,7 +4,12 @@
  * draws is in the other modules here; editor.ts runs separately, inside
  * Overleaf's own page.
  */
-import { HOMES_PATH, type OverleafHome, getHomes } from "../core/calkit-yaml";
+import {
+  HOMES_PATH,
+  type OverleafHome,
+  getHomes,
+  getHubProject,
+} from "../core/calkit-yaml";
 import { getOverleafProjectId } from "../core/detect";
 import calkitLogo from "../../public/icons/calkit.svg?raw";
 import {
@@ -2148,7 +2153,33 @@ async function renderPicker(
       }),
     ]);
   const attachContainer = el("div");
-  const hubHost = new URL(hubWebUrl).host;
+  /** A row for a home: Open for a project on this hub, else a link. */
+  const homeRow = (home: OverleafHome) => {
+    const project = getHubProject(home, hubWebUrl);
+    if (project) {
+      return el("div", { class: "row" }, [
+        el("div", { class: "grow", text: `${project.owner}/${project.name}` }),
+        el("button", {
+          class: "action",
+          text: "Open",
+          onClick: () =>
+            void chooseProject({
+              owner_account_name: project.owner,
+              name: project.name,
+              title: "",
+            }),
+        }),
+      ]);
+    }
+    const url = new URL((home.projectUrl ?? home.gitRepoUrl) as string);
+    return el("div", { class: "row" }, [
+      el("a", {
+        text: `${url.host}${url.pathname.replace(/\/$/, "")}`,
+        href: url.href,
+        attrs: { target: "_blank" },
+      }),
+    ]);
+  };
   const start = el("div", {}, [
     el("div", {
       class: "dim small",
@@ -2156,30 +2187,7 @@ async function renderPicker(
         ? "This paper is in:"
         : "This paper isn't part of a Calkit project yet.",
     }),
-    ...homes.map((home) =>
-      el("div", { class: "row" }, [
-        el("div", { class: "grow" }, [
-          el("div", { text: `${home.owner}/${home.name}` }),
-          ...(home.hub === hubHost
-            ? []
-            : [el("div", { class: "dim small", text: `On ${home.hub}` })]),
-        ]),
-        ...(home.hub === hubHost
-          ? [
-              el("button", {
-                class: "action",
-                text: "Open",
-                onClick: () =>
-                  void chooseProject({
-                    owner_account_name: home.owner,
-                    name: home.name,
-                    title: "",
-                  }),
-              }),
-            ]
-          : []),
-      ]),
-    ),
+    ...homes.map(homeRow),
     el("div", { class: "actions" }, [
       el("button", {
         class: homes.length ? "action secondary" : "action",

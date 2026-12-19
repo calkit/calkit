@@ -334,12 +334,14 @@ so a coauthor with only the Overleaf project can find them:
 
 ```yaml
 homes:
-  - project: calkit://calkit.io/alice/wake
+  - project_url: https://calkit.io/alice/wake
+    git_repo_url: https://github.com/alice/wake
     path: paper
 ```
 
+A project is named by its page on the hub if `calkit.yaml` has an `owner` and
+`name`, and by its Git repo if it has a web URL, without any credentials.
 Anyone who can open the Overleaf project can read it.
-It's only written for a project with an `owner` and `name` in `calkit.yaml`.
 
 Everything else is treated as ignored and is never pushed to, pulled from,
 or deleted from Overleaf.

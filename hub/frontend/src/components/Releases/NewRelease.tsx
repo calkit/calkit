@@ -630,6 +630,9 @@ const NewRelease = ({
             )}
           </ModalBody>
           <ModalFooter gap={3}>
+            <Button type="button" onClick={handleClose}>
+              Cancel
+            </Button>
             <Button
               variant="primary"
               type="submit"
@@ -644,9 +647,6 @@ const NewRelease = ({
               }
             >
               {mode === "import" ? "Import" : "Save"}
-            </Button>
-            <Button type="button" onClick={handleClose}>
-              Cancel
             </Button>
           </ModalFooter>
         </ModalContent>

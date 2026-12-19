@@ -313,20 +313,20 @@ export function AddCommentTip({
       <Flex gap={2}>
         <Button
           size="xs"
+          variant="ghost"
+          onClick={onCancel}
+          isDisabled={saving}
+        >
+          Cancel
+        </Button>
+        <Button
+          size="xs"
           variant="primary"
           isDisabled={!text.trim()}
           isLoading={saving}
           onClick={() => void save()}
         >
           Save
-        </Button>
-        <Button
-          size="xs"
-          variant="ghost"
-          onClick={onCancel}
-          isDisabled={saving}
-        >
-          Cancel
         </Button>
       </Flex>
     </Box>

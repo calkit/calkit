@@ -289,6 +289,7 @@ export default function NewDocument({
           </FormControl>
         </ModalBody>
         <ModalFooter gap={3}>
+          <Button onClick={close}>Cancel</Button>
           <Button
             variant="primary"
             type="submit"
@@ -297,7 +298,6 @@ export default function NewDocument({
           >
             Create
           </Button>
-          <Button onClick={close}>Cancel</Button>
         </ModalFooter>
       </ModalContent>
     </Modal>

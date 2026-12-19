@@ -6200,6 +6200,50 @@ def test_run_skips_stages_that_cant_run_here(tmp_dir):
         assert f.read().split() == ["second", "second"]
 
 
+@pytest.mark.parametrize("duplicate", [True, False])
+def test_run_single_item_checks_iterated_outputs(tmp_dir, duplicate):
+    subprocess.check_call(["calkit", "init"])
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                "sweep": {
+                    "kind": "shell-command",
+                    "environment": "_system",
+                    "command": "echo sweep > {name}.txt",
+                    "outputs": ["{name}.txt"],
+                    "iterate_over": [
+                        {"arg_name": "name", "values": ["demo", "other"]}
+                    ],
+                },
+                "report": {
+                    "kind": "shell-command",
+                    "environment": "_system",
+                    "command": "echo report > report-marker.txt",
+                    "outputs": ["demo.txt" if duplicate else "report.txt"],
+                },
+            }
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    res = subprocess.run(
+        ["calkit", "run", "-s", "sweep@demo"],
+        capture_output=True,
+        text=True,
+    )
+    if duplicate:
+        assert res.returncode != 0, res.stdout
+        assert "output 'demo.txt' is specified in" in res.stderr
+        assert "sweep@demo" in res.stderr and "report" in res.stderr
+        assert not Path("demo.txt").exists()
+        assert not Path("dvc.lock").exists()
+    else:
+        assert res.returncode == 0, res.stderr
+        assert Path("demo.txt").read_text().strip() == "sweep"
+    assert not Path("other.txt").exists()
+    assert not Path("report-marker.txt").exists()
+
+
 def test_run_skip(tmp_dir):
     subprocess.check_call(["calkit", "init"])
     period_file = ".calkit/local/current-periods/1-day-utc.txt"

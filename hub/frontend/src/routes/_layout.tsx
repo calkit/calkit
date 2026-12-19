@@ -15,7 +15,7 @@ import {
   setAnalyticsConsent,
   subscribeAnalyticsConsent,
 } from "../lib/analytics"
-import { isAuthenticationError } from "../lib/auth"
+import { isAuthenticationError, isGuestEditing } from "../lib/auth"
 import { appName } from "../lib/core"
 import { setGitHubReturnTo } from "../lib/github"
 
@@ -106,6 +106,7 @@ function Layout() {
   // Check that GitHub users have at least one installation
   const ghAppNotInstalled =
     isGithubUser &&
+    !isGuestEditing() &&
     ghAppInstalledQuery.data &&
     !ghAppInstalledQuery.data.total_count
   if (ghAppNotInstalled) {
@@ -128,7 +129,8 @@ function Layout() {
           ) : (
             <>
               {/* If the user doesn't have a subscription, they need to pick one */}
-              {!user || user?.subscription ? (
+              {/* Guests saving edits needn't pick one first */}
+              {!user || user?.subscription || isGuestEditing() ? (
                 <Box>
                   <Topbar />
                   <Container px={0} maxW="full">

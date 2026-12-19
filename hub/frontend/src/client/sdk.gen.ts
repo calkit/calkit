@@ -72,6 +72,8 @@ import type {
   DeleteProjectReleaseErrors,
   DeleteProjectReleaseResponses,
   DeleteProjectResponses,
+  DeleteProjectSessionErrors,
+  DeleteProjectSessionResponses,
   DeleteReleaseShareErrors,
   DeleteReleaseShareResponses,
   DeleteUserErrors,
@@ -246,6 +248,10 @@ import type {
   GetProjectResultsErrors,
   GetProjectResultsResponses,
   GetProjectsErrors,
+  GetProjectSessionErrors,
+  GetProjectSessionResponses,
+  GetProjectSessionsErrors,
+  GetProjectSessionsResponses,
   GetProjectShowcaseErrors,
   GetProjectShowcaseResponses,
   GetProjectSoftwareErrors,
@@ -379,6 +385,8 @@ import type {
   PatchProjectLatexCommentErrors,
   PatchProjectLatexCommentResponses,
   PatchProjectResponses,
+  PatchProjectSessionErrors,
+  PatchProjectSessionResponses,
   PatchUserTokenErrors,
   PatchUserTokenResponses,
   PipelinePut,
@@ -514,6 +522,14 @@ import type {
   PostProjectResponses,
   PostProjectS3BucketErrors,
   PostProjectS3BucketResponses,
+  PostProjectSessionErrors,
+  PostProjectSessionFileErrors,
+  PostProjectSessionFileResponses,
+  PostProjectSessionPullErrors,
+  PostProjectSessionPullResponses,
+  PostProjectSessionResponses,
+  PostProjectSessionSubmissionErrors,
+  PostProjectSessionSubmissionResponses,
   PostProjectStageFromScriptOrNotebookErrors,
   PostProjectStageFromScriptOrNotebookResponses,
   PostProjectStatusErrors,
@@ -655,6 +671,10 @@ import type {
   ServeProjectAppFileErrors,
   ServeProjectAppFileResponses,
   SessionCredentialsReq,
+  SessionFile,
+  SessionPatch,
+  SessionPost,
+  SessionSubmission,
   StageFromScriptOrNotebookPost,
   StagePost,
   SubscriptionUpdate,
@@ -10467,6 +10487,379 @@ export class ProjectsService {
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
       url: "/projects/{owner_name}/{project_name}/latex-comments/move",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get Project Sessions
+   *
+   * The user's sessions on a project, or, for those who can write to it,
+   * everyone's, either still going or archived, latest first.
+   */
+  public static getProjectSessions<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      everyone?: boolean
+      archived?: boolean
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectSessionsResponses,
+    GetProjectSessionsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "query", key: "everyone" },
+            { in: "query", key: "archived" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectSessionsResponses,
+      GetProjectSessionsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/sessions",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Session
+   *
+   * Start a session, whose branch is made on its first save, if it could
+   * be saved.
+   */
+  public static postProjectSession<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      sessionPost: SessionPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectSessionResponses,
+    PostProjectSessionErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { key: "sessionPost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectSessionResponses,
+      PostProjectSessionErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/sessions",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Delete Project Session
+   *
+   * Close a session that wasn't submitted, archiving it, and leaving its
+   * branch, if any, on GitHub.
+   */
+  public static deleteProjectSession<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      session_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    DeleteProjectSessionResponses,
+    DeleteProjectSessionErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "session_id" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).delete<
+      DeleteProjectSessionResponses,
+      DeleteProjectSessionErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/sessions/{session_id}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Get Project Session
+   *
+   * A session of the user's, and what the editor builds on.
+   */
+  public static getProjectSession<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      session_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectSessionResponses,
+    GetProjectSessionErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "session_id" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectSessionResponses,
+      GetProjectSessionErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/sessions/{session_id}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Patch Project Session
+   *
+   * Rename a session, or archive it once its work is done, or bring it
+   * back.
+   */
+  public static patchProjectSession<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      session_id: string
+      sessionPatch: SessionPatch
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PatchProjectSessionResponses,
+    PatchProjectSessionErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "session_id" },
+            { key: "sessionPatch", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).patch<
+      PatchProjectSessionResponses,
+      PatchProjectSessionErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/sessions/{session_id}",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Project Session File
+   *
+   * Save a file to a session, making its branch, in a fork if it goes in
+   * one, on its first save.
+   */
+  public static postProjectSessionFile<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      session_id: string
+      sessionFile: SessionFile
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectSessionFileResponses,
+    PostProjectSessionFileErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "session_id" },
+            { key: "sessionFile", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectSessionFileResponses,
+      PostProjectSessionFileErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/sessions/{session_id}/files",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Project Session Pull
+   *
+   * Merge the default branch into a session, bringing in changes made
+   * there since it started.
+   */
+  public static postProjectSessionPull<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      session_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectSessionPullResponses,
+    PostProjectSessionPullErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "session_id" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectSessionPullResponses,
+      PostProjectSessionPullErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/sessions/{session_id}/pull",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Session Submission
+   *
+   * Submit a session for review as a pull request. Saving to it after
+   * updates the pull request.
+   */
+  public static postProjectSessionSubmission<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      session_id: string
+      sessionSubmission: SessionSubmission
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectSessionSubmissionResponses,
+    PostProjectSessionSubmissionErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "session_id" },
+            { key: "sessionSubmission", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectSessionSubmissionResponses,
+      PostProjectSessionSubmissionErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/sessions/{session_id}/submit",
       ...options,
       ...params,
       headers: {

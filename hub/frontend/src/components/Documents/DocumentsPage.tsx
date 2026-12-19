@@ -47,6 +47,7 @@ import ClearableInput from "../Common/ClearableInput"
 import Tooltip from "../Common/Tooltip"
 
 import { ProjectsService } from "../../client"
+import useAuth from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import useProject, {
   useProjectPresentations,
@@ -64,12 +65,14 @@ import {
   matchesQuery,
 } from "../../lib/documents"
 import { handleError } from "../../lib/errors"
+import { hasRelativeAssets, inlineRelativeAssets } from "../../lib/htmlAssets"
 import { decodeBase64Utf8 } from "../../lib/strings"
 import LoadingSpinner from "../Common/LoadingSpinner"
 import Markdown from "../Common/Markdown"
 import NoArtifactFound from "../Common/NoArtifactFound"
 import PageMenu from "../Common/PageMenu"
 import PdfCanvas from "../Common/PdfCanvas"
+import { readProjectFile } from "../Common/SandboxedHtml"
 import NewGoogleSlides from "../Presentations/NewGoogleSlides"
 import DocumentEditor from "../Publications/DocumentEditor"
 import ImportOverleaf from "../Publications/ImportOverleaf"
@@ -89,6 +92,9 @@ export const documentsSearchSchema = z.object({
   editor_open: z.boolean().optional(),
   // Whether the editor is showing the comment threads in the source
   editor_comments: z.boolean().optional(),
+  // The session the editor saves suggested changes to, "new" for one
+  // started on the first save
+  session: z.string().optional(),
   new_open: z.boolean().optional(),
   compare_open: z.boolean().optional(),
   base_ref: z.string().optional(),
@@ -207,10 +213,14 @@ function DocCard({
     staleTime: 5 * 60 * 1000,
     queryFn: async () => {
       if (built?.format === "html") {
-        if (built.src.startsWith("data:")) {
-          return decodeBase64Utf8(built.src.slice(built.src.indexOf(",") + 1))
-        }
-        return (await fetch(built.src, { credentials: "omit" })).text()
+        const html = built.src.startsWith("data:")
+          ? decodeBase64Utf8(built.src.slice(built.src.indexOf(",") + 1))
+          : await (await fetch(built.src, { credentials: "omit" })).text()
+        // The frame can't load the page's own files, e.g., its CSS
+        if (!hasRelativeAssets(html, doc.path)) return html
+        return inlineRelativeAssets(html, doc.path, (path) =>
+          readProjectFile(ownerName, projectName, path, gitRef),
+        ).catch(() => html)
       }
       const item = await ProjectsService.getProjectContents({
         owner_name: ownerName,
@@ -345,7 +355,7 @@ function DocCard({
             <Icon as={icon} fontSize="3xl" />
             {doc.category &&
               !built &&
-              !getDraftEngine(doc.sourcePath ?? "") && (
+              !getDraftEngine(doc.sourcePath ?? "", doc.stageKind) && (
                 <Text fontSize="xs" textAlign="center" px={3}>
                   Not built yet
                 </Text>
@@ -469,11 +479,24 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
       search: (prev: any) => ({ ...prev, ...change }),
       replace,
     } as any)
-  const { userHasWriteAccess } = useProject(accountName, projectName)
+  const { userHasWriteAccess, projectRequest } = useProject(
+    accountName,
+    projectName,
+  )
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
   // Changes are committed to the default branch, so not offered on another
   const canWrite = userHasWriteAccess && !ref
+  // Others can edit a public project's drafts in a session of their own
+  const isGuest =
+    !userHasWriteAccess && Boolean(projectRequest.data?.is_public) && !ref
+  const getEditableTarget = (doc: Parameters<typeof getEditTarget>[0]) => {
+    const target = getEditTarget(doc)
+    if (canWrite || (isGuest && target && target.kind !== "latex")) {
+      return target
+    }
+    return null
+  }
   const documentsQuery = useQuery({
     queryKey: ["projects", accountName, projectName, "documents", ref],
     queryFn: () =>
@@ -596,7 +619,26 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
       resolve_as: undefined,
     })
   const closeEditor = () =>
-    navigate({ editor_open: undefined, editor_comments: undefined })
+    navigate({
+      editor_open: undefined,
+      editor_comments: undefined,
+      session: undefined,
+    })
+  // The user's sessions still going, to resume
+  const { user } = useAuth()
+  const sessionsQuery = useQuery({
+    queryKey: ["projects", accountName, projectName, "sessions"],
+    queryFn: () =>
+      ProjectsService.getProjectSessions({
+        owner_name: accountName,
+        project_name: projectName,
+      }).then((response) => response.data),
+    enabled: Boolean(user) && !ref,
+  })
+  // Those still going, which resuming opens in the editor
+  const sessions = (sessionsQuery.data ?? []).filter(
+    (s) => s.status === "open" || s.status === "submitted",
+  )
   const labelMutation = useMutation({
     mutationFn: (vars: { path: string; category: DocCategory; kind: string }) =>
       ProjectsService.postProjectDocumentLabel({
@@ -673,6 +715,43 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
                 <MenuItem onClick={uploadPub.onOpen}>Upload</MenuItem>
                 <MenuItem onClick={labelPub.onOpen}>
                   Label existing file
+                </MenuItem>
+              </MenuList>
+            </Portal>
+          </Menu>
+        )}
+        {sessions.length > 0 && (
+          <Menu>
+            <MenuButton as={Button} size="xs" variant="outline">
+              Sessions ({sessions.length})
+            </MenuButton>
+            <Portal>
+              <MenuList zIndex="popover">
+                {sessions.map((s) => (
+                  <MenuItem
+                    key={s.id}
+                    onClick={() =>
+                      navigate({
+                        path: s.doc_path ?? undefined,
+                        editor_open: Boolean(s.doc_path) || undefined,
+                        session: s.id,
+                      })
+                    }
+                  >
+                    #{s.number} {s.title || s.doc_path || "Untitled"}
+                    {s.pr_number ? ` · PR #${s.pr_number}` : ""}
+                  </MenuItem>
+                ))}
+                <MenuItem
+                  color="ui.dim"
+                  onClick={() =>
+                    routerNavigate({
+                      to: "/$accountName/$projectName/collaboration",
+                      params: { accountName, projectName },
+                    })
+                  }
+                >
+                  All sessions
                 </MenuItem>
               </MenuList>
             </Portal>
@@ -868,9 +947,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
               userHasWriteAccess={userHasWriteAccess}
               onClose={closeViewer}
               onEdit={
-                canWrite && getEditTarget(selected)
-                  ? () => edit(selected)
-                  : undefined
+                getEditableTarget(selected) ? () => edit(selected) : undefined
               }
               onLabel={(labelCategory, kind) =>
                 labelMutation.mutate({
@@ -894,9 +971,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
               gitRef={ref}
               isActive={i === active}
               onOpen={() => open(doc)}
-              onEdit={
-                canWrite && getEditTarget(doc) ? () => edit(doc) : undefined
-              }
+              onEdit={getEditableTarget(doc) ? () => edit(doc) : undefined}
             />
           ))}
         </SimpleGrid>
@@ -981,9 +1056,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
           userHasWriteAccess={userHasWriteAccess}
           onClose={closeViewer}
           onEdit={
-            canWrite && getEditTarget(selected)
-              ? () => edit(selected)
-              : undefined
+            getEditableTarget(selected) ? () => edit(selected) : undefined
           }
           onLabel={(labelCategory, kind) =>
             labelMutation.mutate({
@@ -1010,25 +1083,33 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
           }
         />
       )}
-      {userHasWriteAccess && editTarget && editTarget.kind !== "latex" && (
-        <DocumentEditor
-          engine={getDraftEngine(editTarget.path)!}
-          isOpen
-          onClose={closeEditor}
-          ownerName={accountName}
-          projectName={projectName}
-          docPath={editTarget.path}
-          deps={
-            (selected?.publication ?? selected?.presentation)?.stage_info
-              ?.deps ?? undefined
-          }
-          publication={selected?.publication}
-          commentsOpen={Boolean(search.editor_comments)}
-          onCommentsOpenChange={(open) =>
-            navigate({ editor_comments: open || undefined })
-          }
-        />
-      )}
+      {(userHasWriteAccess || isGuest) &&
+        editTarget &&
+        editTarget.kind !== "latex" && (
+          <DocumentEditor
+            key={search.session || !userHasWriteAccess ? "suggest" : "edit"}
+            canWrite={userHasWriteAccess}
+            session={search.session}
+            onSessionChange={(session) => navigate({ session }, true)}
+            engine={getDraftEngine(editTarget.path, selected?.stageKind)!}
+            isOpen
+            onClose={closeEditor}
+            ownerName={accountName}
+            projectName={projectName}
+            docPath={editTarget.path}
+            stage={selected?.stage}
+            stageKind={selected?.stageKind}
+            deps={
+              (selected?.publication ?? selected?.presentation)?.stage_info
+                ?.deps ?? undefined
+            }
+            publication={selected?.publication}
+            commentsOpen={Boolean(search.editor_comments)}
+            onCommentsOpenChange={(open) =>
+              navigate({ editor_comments: open || undefined })
+            }
+          />
+        )}
     </Box>
   )
 }

@@ -22,6 +22,7 @@ from .pipeline import *  # noqa: F401,F403
 from .pipeline import router as pipeline_router
 from .provenance import *  # noqa: F401,F403
 from .provenance import router as provenance_router
+from .sessions import router as sessions_router
 
 router = APIRouter()
 router.include_router(core_router)
@@ -33,3 +34,4 @@ router.include_router(figures_router)
 router.include_router(datasets_router)
 router.include_router(activity_router)
 router.include_router(latex_comments_router)
+router.include_router(sessions_router)

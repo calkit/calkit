@@ -129,6 +129,7 @@ from app.git import (
     get_ck_info,
     get_ck_info_from_repo,
     get_commit_history,
+    get_default_branch,
     get_file_history,
     get_overleaf_repo,
     get_project_dir,
@@ -2181,7 +2182,7 @@ def get_project_git_remote_head(
     owner_name: str,
     project_name: str,
     session: SessionDep,
-    current_user: CurrentUser,
+    current_user: CurrentUserOptional,
     branch: str | None = None,
 ) -> GitRemoteHead:
     """Return origin's current HEAD commit SHA for a branch.
@@ -2197,13 +2198,19 @@ def get_project_git_remote_head(
         current_user=current_user,
         min_access_level="read",
     )
+    # Someone signed out only reads, e.g., to edit a public project's
+    # documents before signing in to save
     repo = get_repo(
         project=project,
         user=current_user,
         session=session,
         ttl=FULL_HISTORY_REPO_TTL,
+        read_only=current_user is None,
     )
-    branch_name = branch or repo.active_branch.name
+    # The shared read-only checkout may not have a branch out
+    branch_name = branch or (
+        repo.active_branch.name if current_user else get_default_branch(repo)
+    )
     try:
         out = repo.git.ls_remote(["origin", branch_name])
     except GitCommandError:
@@ -8340,9 +8347,10 @@ def get_project_documents(
             document.files = list_folder_documents(document.path) or None
         document.stage = document.stage or stage_names.get(document.path)
         if document.stage and isinstance(stages, dict):
-            document.source_path = get_document_paths(
-                stages.get(document.stage)
-            )[0]
+            stage = stages.get(document.stage)
+            document.source_path = get_document_paths(stage)[0]
+            if isinstance(stage, dict) and isinstance(stage.get("kind"), str):
+                document.stage_kind = stage["kind"]
         resp.append(document)
     # Documents stages build, by their sources, unless they're listed
     # otherwise, e.g., in a folder of them, or labeled a publication or
@@ -8403,6 +8411,7 @@ def get_project_documents(
                 title=get_title_from_text(read_text(path), path)
                 or title_from_path(path),
                 stage=name,
+                stage_kind=stage.get("kind"),
                 detected=True,
                 source_path=path,
             )
@@ -11088,12 +11097,16 @@ def get_project_collaborators(
             )
     # Native (GitHub-less) members granted via an invite or a direct add.
     native = session.exec(
-        select(User, UserProjectAccess.role_id)
+        select(
+            User,
+            UserProjectAccess.role_id,
+            UserProjectAccess.can_push_sessions,
+        )
         .join(UserProjectAccess, UserProjectAccess.user_id == User.id)  # type: ignore[arg-type]
         .where(UserProjectAccess.project_id == project.id)
         .where(UserProjectAccess.role_id.is_not(None))  # type: ignore
     ).all()
-    for user, role_id in native:
+    for user, role_id, can_push_sessions in native:
         if user.id in listed_user_ids:
             continue
         collabs.append(
@@ -11104,7 +11117,11 @@ def get_project_collaborators(
                     account_name=user.account.name,
                     full_name=user.full_name,
                     email=user.email,
-                    access_level=ROLE_NAMES[role_id],
+                    access_level=(
+                        "session"
+                        if can_push_sessions and role_id == ROLE_IDS["read"]
+                        else ROLE_NAMES[role_id]
+                    ),
                 )
             )
         )
@@ -11240,6 +11257,8 @@ def delete_project_collaborator(
 
 class NativeCollaboratorPost(BaseModel):
     email: str
+    # "session" is read access plus pushing editing sessions to the repo
+    role: Literal["session", "write"] = "write"
 
 
 @router.post("/projects/{owner_name}/{project_name}/collaborators/by-email")
@@ -11275,7 +11294,7 @@ def post_project_collaborator_by_email(
         )
     if user.id == project.owner_account.user_id:
         raise HTTPException(400, "That user already owns this project.")
-    write_role = ROLE_IDS["write"]
+    granted_role_id = ROLE_IDS["read" if req.role == "session" else "write"]
     existing = session.exec(
         select(UserProjectAccess)
         .where(UserProjectAccess.project_id == project.id)
@@ -11286,12 +11305,16 @@ def post_project_collaborator_by_email(
             UserProjectAccess(
                 user_id=user.id,
                 project_id=project.id,
-                role_id=write_role,
+                role_id=granted_role_id,
+                can_push_sessions=req.role == "session",
                 invited_by_user_id=current_user.id,
             )
         )
-    elif existing.role_id is None or existing.role_id < write_role:
-        existing.role_id = write_role
+    else:
+        if existing.role_id is None or existing.role_id < granted_role_id:
+            existing.role_id = granted_role_id
+        if req.role == "session":
+            existing.can_push_sessions = True
         if existing.invited_by_user_id is None:
             existing.invited_by_user_id = current_user.id
         session.add(existing)
@@ -11382,7 +11405,8 @@ def post_project_invitation(
     invitation = ProjectInvitation(
         project_id=project.id,
         token_hash=hash_refresh_token(token),
-        role_id=ROLE_IDS[req.role],
+        role_id=ROLE_IDS["read" if req.role == "session" else req.role],
+        can_push_sessions=req.role == "session",
         name=req.name,
         email=req.email,
         created_by_user_id=current_user.id,
@@ -11403,7 +11427,7 @@ def post_project_invitation(
             project_name=project.address,
             link=url,
             inviter=inviter,
-            role=req.role,
+            role="editing session" if req.role == "session" else req.role,
         )
         try:
             messaging.send_email(
@@ -11524,13 +11548,18 @@ def post_project_invitation_redemption(
                 user_id=current_user.id,
                 project_id=project.id,
                 role_id=granted_role_id,
+                can_push_sessions=invitation.can_push_sessions,
                 invited_by_user_id=invitation.created_by_user_id,
             )
         )
-    elif existing.role_id is None or granted_role_id > existing.role_id:
-        # Grant, or upgrade if the invite confers more than they already have
-        # (the row may have existed as GitHub-derived access with no role_id).
-        existing.role_id = granted_role_id
+    else:
+        if existing.role_id is None or granted_role_id > existing.role_id:
+            # Grant, or upgrade if the invite confers more than they already
+            # have (the row may have existed as GitHub-derived access with no
+            # role_id)
+            existing.role_id = granted_role_id
+        if invitation.can_push_sessions:
+            existing.can_push_sessions = True
         if existing.invited_by_user_id is None:
             existing.invited_by_user_id = invitation.created_by_user_id
         session.add(existing)

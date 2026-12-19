@@ -70,6 +70,9 @@ export interface SetupChange {
 export interface ComponentSyntax {
   // Those a file shows, in order
   find(text: string): ComponentRef[]
+  // Whether figures and tables take a label to refer to them by, which
+  // plain Markdown has no way to
+  labeled?: boolean
   // Source showing one, as a block or, for a value, inline
   figure(path: string, label: string, caption: string): string
   table(path: string, label: string, caption: string): string

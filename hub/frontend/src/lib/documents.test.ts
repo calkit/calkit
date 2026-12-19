@@ -3,11 +3,14 @@ import { describe, expect, it } from "vitest"
 import type { Presentation, Publication } from "../client"
 import {
   getBuiltOutput,
+  getDraftEngine,
   getFormatName,
   getSourcePath,
   listDocuments,
   matchesQuery,
 } from "./documents"
+import { markdownEngine } from "./markdownProject"
+import { mystEngine } from "./mystProject"
 
 describe("listDocuments", () => {
   it("lists every document in one shape with what shows and edits each", () => {
@@ -128,5 +131,21 @@ describe("matchesQuery and getFormatName", () => {
     expect(matchesQuery(doc, "thesis quarto")).toBe(false)
     expect(getFormatName("docs")).toBe("Folder")
     expect(getFormatName("a/b.QMD")).toBe("Quarto")
+  })
+})
+
+describe("getDraftEngine", () => {
+  it("renders Markdown with MyST only when a MyST stage builds it", () => {
+    expect(getDraftEngine("notes.md")).toBe(markdownEngine)
+    expect(getDraftEngine("notes.md", "quarto")).toBe(markdownEngine)
+    expect(getDraftEngine("paper/index.md", "myst")).toBe(mystEngine)
+    expect(getDraftEngine("paper.qmd")?.name).toBe("Quarto")
+    expect(getDraftEngine("paper.tex")).toBeNull()
+    // Images it shows, but not ones on the web
+    expect(
+      markdownEngine.syntax
+        .find("![Fit](figures/fit.png)\n![Logo](https://x.io/l.png)")
+        .map((r) => r.path),
+    ).toEqual(["figures/fit.png"])
   })
 })

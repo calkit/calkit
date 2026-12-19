@@ -956,6 +956,9 @@ class Project(ProjectBase, table=True):
     google_files: list["ProjectGoogleFile"] = Relationship(
         back_populates="project", cascade_delete=True
     )
+    sessions: list["ProjectSession"] = Relationship(
+        back_populates="project", cascade_delete=True
+    )
     project_comments: list["ProjectComment"] = Relationship(
         back_populates="project", cascade_delete=True
     )
@@ -1125,6 +1128,10 @@ class UserProjectAccess(SQLModel, table=True):
     # The permission GitHub reports for this user on the repo ("read"/"write"/
     # "admin"), or None if GitHub grants none. Cache and drift signal.
     github_access: str | None = Field(default=None, max_length=32)
+    # Whether the hub's GitHub App pushes their editing sessions to the
+    # project's own repo, where its CI runs them with its secrets, rather
+    # than to a fork of theirs
+    can_push_sessions: bool = Field(default=False)
     invited_by_user_id: uuid.UUID | None = Field(
         default=None, foreign_key="user.id"
     )
@@ -1399,12 +1406,17 @@ class ProjectInvitation(SQLModel, table=True):
     max_uses: int | None = Field(default=None)
     use_count: int = Field(default=0)
     revoked: bool = Field(default=False)
+    # Grants pushing editing sessions to the project's repo; see
+    # UserProjectAccess
+    can_push_sessions: bool = Field(default=False)
     # Relationships
     project: Project = Relationship(back_populates="invitations")
 
     @computed_field
     @property
     def role_name(self) -> str:
+        if self.can_push_sessions and self.role_id == ROLE_IDS["read"]:
+            return "session"
         return ROLE_NAMES[self.role_id]
 
     @property
@@ -1421,7 +1433,8 @@ class ProjectInvitation(SQLModel, table=True):
 class ProjectInvitationPost(SQLModel):
     # Invite links grant collaborator access only — never admin or owner.
     # Admins are added deliberately (not via a shareable link).
-    role: Literal["read", "write"] = "write"
+    # "session" is read access plus pushing editing sessions to the repo
+    role: Literal["read", "session", "write"] = "write"
     expires_days: int | None = Field(default=None, ge=1, le=365)
     max_uses: int | None = Field(default=None, ge=1)
     # Optional label; and an address to email the invite link to.
@@ -1916,6 +1929,84 @@ class OverleafLink(SQLModel, table=True):
     project: Project = Relationship(back_populates="overleaf_links")
 
 
+class ProjectSession(SQLModel, table=True):
+    """A slice of work on a project by one person, from when they open it
+    until they archive it: saves straight to the default branch, or commits
+    on a branch of its own, submitted as a pull request for review.
+
+    It's worked on in the hub's editor, e.g., by someone suggesting
+    changes, or in a workspace on a machine, e.g., a worktree that
+    ``calkit new session`` or the hub made for it, where the coding agents
+    and terminals running are the session's.
+
+    Not ``Session``, which is SQLModel's database session.
+    """
+
+    __table_args__ = (
+        sqlalchemy.UniqueConstraint(
+            "project_id", "number", name="uq_projectsession_project_number"
+        ),
+        # One open session per workspace, so what runs there, e.g., a coding
+        # agent its machine reports, is that session's
+        sqlalchemy.Index(
+            "uq_projectsession_open_workspace",
+            "machine_id",
+            "workspace_path",
+            unique=True,
+            postgresql_where=sqlalchemy.text(
+                "archived IS NULL AND machine_id IS NOT NULL"
+            ),
+        ),
+    )
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    project_id: uuid.UUID = Field(foreign_key="project.id", index=True)
+    user_id: uuid.UUID = Field(
+        foreign_key="user.id", ondelete="CASCADE", index=True
+    )
+    # Counted per project, e.g., 12 for #12
+    number: int
+    title: str | None = Field(default=None, max_length=255)
+    # The document it was started on, which resuming opens
+    doc_path: str | None = Field(default=None, max_length=1024)
+    # Whether it saves straight to the default branch, without review
+    direct: bool = False
+    branch: str = Field(max_length=255)
+    # The repo the branch is in, e.g., the user's fork, once it's pushed
+    repo: str | None = Field(default=None, max_length=255)
+    pr_number: int | None = None
+    status: Literal["open", "submitted", "merged", "closed"] = Field(
+        default="open", sa_type=sqlalchemy.String(16)
+    )
+    # Where it's worked on: a checkout on a machine, e.g., a worktree made
+    # for it, matching a MachineWorkspace by path, or else the hub
+    machine_id: uuid.UUID | None = Field(
+        default=None, foreign_key="machine.id", ondelete="SET NULL"
+    )
+    workspace_path: str | None = Field(default=None, max_length=4096)
+    # Coding agents that ran in it, e.g., {"tool": "claude", "id": ...,
+    # "name": ..., "started": ..., "ended": ...}, with the ID to resume one
+    agents: list[dict] = Field(
+        default_factory=list,
+        sa_column=sqlalchemy.Column(
+            sqlalchemy.JSON, nullable=False, server_default="[]"
+        ),
+    )
+    # Commits it made, in order
+    commit_shas: list[str] = Field(
+        default_factory=list,
+        sa_column=sqlalchemy.Column(
+            sqlalchemy.JSON, nullable=False, server_default="[]"
+        ),
+    )
+    # When its owner said the work was done
+    archived: datetime | None = None
+    created: datetime = Field(default_factory=utcnow)
+    updated: datetime = Field(default_factory=utcnow)
+    # Relationships
+    project: Project = Relationship(back_populates="sessions")
+    user: User = Relationship()
+
+
 class ProjectGoogleFile(SQLModel, table=True):
     """A Google Drive file linked to a project, e.g., a Google Slides
     presentation its pipeline exports, and who linked it.
@@ -2082,6 +2173,8 @@ class Document(_DeclaredArtifact):
     # What it's written in, from the stage that builds it, if it builds
     # one document
     source_path: str | None = None
+    # The kind of that stage, e.g., myst, which says how it's written
+    stage_kind: str | None = None
 
 
 # The kinds a publication can be are the CLI's: it's what writes and reads

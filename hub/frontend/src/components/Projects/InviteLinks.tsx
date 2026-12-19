@@ -6,6 +6,7 @@ import {
   Flex,
   FormControl,
   FormErrorMessage,
+  FormHelperText,
   FormLabel,
   HStack,
   Heading,
@@ -57,7 +58,7 @@ interface InviteLinksProps extends ProjectRef {
 interface CreateInviteForm {
   name: string
   email: string
-  role: "read" | "write"
+  role: "read" | "session" | "write"
   expires_days: string
   max_uses: string
 }
@@ -97,6 +98,7 @@ const CreateInviteModal = ({
     register,
     handleSubmit,
     reset,
+    watch,
     formState: { errors, isSubmitting },
   } = useForm<CreateInviteForm>({
     mode: "onBlur",
@@ -198,8 +200,15 @@ const CreateInviteModal = ({
             <FormLabel htmlFor="role">Access level</FormLabel>
             <Select id="role" {...register("role")}>
               <option value="read">Read</option>
+              <option value="session">Session</option>
               <option value="write">Write</option>
             </Select>
+            {watch("role") === "session" && (
+              <FormHelperText>
+                Edits go on branch in this project's repo, where its CI runs
+                them with its secrets. Only for people you trust.
+              </FormHelperText>
+            )}
           </FormControl>
           <FormControl mt={4} isInvalid={!!errors.expires_days}>
             <FormLabel htmlFor="expires_days">Expires in (days)</FormLabel>

@@ -1492,6 +1492,11 @@ export function ArtifactCompareModal({
   const sourcePath = source && source !== path ? source : null
   const showSource =
     isComparing && Boolean(sourcePath) && compareView === "source"
+  // Markdown reads rendered side by side, or as a diff of its text
+  const isMarkdown =
+    kind === "file" && !sourcePath && /\.(md|markdown|qmd)$/i.test(path)
+  const showTextDiff =
+    kind === "file" && !sourcePath && (!isMarkdown || compareView === "source")
   const readSource = (ref: string | undefined) => ({
     queryKey: ["projects", ownerName, projectName, "contents", sourcePath, ref],
     queryFn: () =>
@@ -1853,41 +1858,48 @@ export function ArtifactCompareModal({
               display="flex"
               flexDirection="column"
             >
-              {isComparing && (kind !== "file" || sourcePath) && (
+              {isComparing && (kind !== "file" || sourcePath || isMarkdown) && (
                 <Flex align="center" gap={4} mb={2} flexShrink={0}>
-                  {(latexDiff || sourcePath) && onCompareViewChange && (
-                    <ButtonGroup size="xs" isAttached variant="outline">
-                      <Button
-                        onClick={() => onCompareViewChange("side-by-side")}
-                        isActive={!showLatexDiff && !showSource}
-                      >
-                        Side by side
-                      </Button>
-                      {latexDiff && (
-                        <Tooltip
-                          label={`Built by the project: ${latexDiff.path}`}
+                  {(latexDiff || sourcePath || isMarkdown) &&
+                    onCompareViewChange && (
+                      <ButtonGroup size="xs" isAttached variant="outline">
+                        <Button
+                          onClick={() => onCompareViewChange("side-by-side")}
+                          isActive={
+                            !showLatexDiff &&
+                            !showSource &&
+                            !(isMarkdown && showTextDiff)
+                          }
                         >
-                          <Button
-                            onClick={() => onCompareViewChange("latex-diff")}
-                            isActive={showLatexDiff}
+                          Side by side
+                        </Button>
+                        {latexDiff && (
+                          <Tooltip
+                            label={`Built by the project: ${latexDiff.path}`}
                           >
-                            Built diff
-                          </Button>
-                        </Tooltip>
-                      )}
-                      {sourcePath && (
-                        <Tooltip label={sourcePath}>
-                          <Button
-                            onClick={() => onCompareViewChange("source")}
-                            isActive={showSource}
-                          >
-                            Source diff
-                          </Button>
-                        </Tooltip>
-                      )}
-                    </ButtonGroup>
-                  )}
-                  {!showLatexDiff && !showSource && (
+                            <Button
+                              onClick={() => onCompareViewChange("latex-diff")}
+                              isActive={showLatexDiff}
+                            >
+                              Built diff
+                            </Button>
+                          </Tooltip>
+                        )}
+                        {(sourcePath || isMarkdown) && (
+                          <Tooltip label={sourcePath ?? path}>
+                            <Button
+                              onClick={() => onCompareViewChange("source")}
+                              isActive={
+                                showSource || (isMarkdown && showTextDiff)
+                              }
+                            >
+                              Source diff
+                            </Button>
+                          </Tooltip>
+                        )}
+                      </ButtonGroup>
+                    )}
+                  {!showLatexDiff && !showSource && !showTextDiff && (
                     <Checkbox
                       size="sm"
                       isChecked={syncScroll}
@@ -1944,10 +1956,7 @@ export function ArtifactCompareModal({
                         source="compare"
                       />
                     </Box>
-                  ) : kind === "file" &&
-                    !sourcePath &&
-                    displayData1 &&
-                    artifact2Query.data ? (
+                  ) : showTextDiff && displayData1 && artifact2Query.data ? (
                     (() => {
                       const decode = (
                         d: Figure | Publication | Notebook | ContentsItem,

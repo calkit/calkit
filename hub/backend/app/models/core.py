@@ -2,7 +2,15 @@
 
 import uuid
 from datetime import date, datetime
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Union, get_args
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    ClassVar,
+    Literal,
+    Union,
+    get_args,
+)
 from urllib.parse import urlparse
 
 import sqlalchemy
@@ -18,6 +26,7 @@ if TYPE_CHECKING:
     # a runtime circular import.
     from app.models.releases import Release
 from pydantic import (
+    AfterValidator,
     BaseModel,
     EmailStr,
     computed_field,
@@ -1578,6 +1587,8 @@ class Result(SQLModel):
     # Which value inside the file this result is; null means the whole file.
     # Several results can share a path with different keys.
     key: str | None = None
+    # What documents can refer to it by, instead of its path
+    name: str | None = None
     stage_status: StageStatus | None = None
 
 
@@ -2055,6 +2066,24 @@ class _DeclaredArtifact(BaseModel):
         return data
 
 
+class Document(_DeclaredArtifact):
+    """A document declared in calkit.yaml, not yet labeled a publication or
+    presentation. Its format comes from its extension.
+    """
+
+    path: str
+    title: str
+    description: str | None = None
+    stage: str | None = None
+    # For a folder of documents, e.g., docs/, the ones in it
+    files: list[str] | None = None
+    # Found in the repo rather than declared, e.g., a docs/ folder
+    detected: bool = False
+    # What it's written in, from the stage that builds it, if it builds
+    # one document
+    source_path: str | None = None
+
+
 # The kinds a publication can be are the CLI's: it's what writes and reads
 # calkit.yaml, and a kind it can't parse is one the project can't use. Note
 # presentations and posters are presentations, not publications, so they're
@@ -2097,6 +2126,9 @@ class Publication(_DeclaredArtifact):
     storage: Literal["git", "dvc", "dvc-zip"] | None = None
     # From the diffs of the LaTeX stage that builds it
     latex_diffs: list[PublicationLatexDiff] = []
+    # What it's written in, from the stage that builds it, if it builds
+    # one document
+    source_path: str | None = None
 
 
 class PublicationComponent(BaseModel):
@@ -2125,6 +2157,26 @@ class PublicationComponents(BaseModel):
     n_unknown: int
 
 
+# More unsaved text than an editor sends, so a request can't tie the hub up
+MAX_UNSAVED_FILES = 200
+MAX_UNSAVED_CHARS = 8_000_000
+
+
+def _check_unsaved_sources(sources: dict[str, str]) -> dict[str, str]:
+    if len(sources) > MAX_UNSAVED_FILES or (
+        sum(len(k) + len(v) for k, v in sources.items()) > MAX_UNSAVED_CHARS
+    ):
+        raise ValueError("Too much unsaved text")
+    return sources
+
+
+# Text that differs from what's committed, e.g., an editor's unsaved
+# changes, by repo-relative path
+UnsavedSources = Annotated[
+    dict[str, str], AfterValidator(_check_unsaved_sources)
+]
+
+
 class LatexComponentsRequest(BaseModel):
     """A LaTeX document to bring calkit.sty's components in for."""
 
@@ -2132,7 +2184,7 @@ class LatexComponentsRequest(BaseModel):
     path: str
     # Text that differs from what's committed, e.g., an editor's unsaved
     # changes, by repo-relative path
-    sources: dict[str, str] = {}
+    sources: UnsavedSources = {}
 
 
 class LatexComponents(BaseModel):
@@ -2146,6 +2198,79 @@ class LatexComponents(BaseModel):
     values: str | None = None
     # Project paths to copy into _calkit, each at the same path under it
     copies: list[str] = []
+    problems: list[str] = []
+
+
+class QuartoComponentsRequest(BaseModel):
+    """A Quarto document to bring Calkit's extension and components in
+    for."""
+
+    # Repo-relative
+    path: str
+    # Text that differs from what's committed, e.g., an editor's unsaved
+    # changes, by repo-relative path
+    sources: UnsavedSources = {}
+
+
+class QuartoComponents(BaseModel):
+    """What rendering a Quarto document elsewhere needs for Calkit's
+    shortcodes and components, as ``calkit quarto render`` would write it.
+    """
+
+    # Files written for it, by project path: the extension from this hub's
+    # Calkit, and the values it quotes from references
+    extension: dict[str, str] = {}
+    # Project files its values and components read when it renders, for
+    # the caller to fetch
+    files: list[str] = []
+    # Where its components and values came from, and where the extension
+    # reads that, relative to the project
+    provenance_path: str | None = None
+    provenance: dict[str, Any] | None = None
+    problems: list[str] = []
+
+
+class TypstComponentsRequest(BaseModel):
+    path: str
+    # Unsaved text, by project path, read instead of what's committed
+    sources: UnsavedSources = {}
+
+
+class TypstComponents(BaseModel):
+    """What compiling a Typst document elsewhere needs for Calkit's
+    library, as the pipeline would write it."""
+
+    # Files written for it, by project path: Calkit's library from this
+    # hub's Calkit, and the values it quotes from references
+    written: dict[str, str] = {}
+    # Project files it reads, for the caller to fetch
+    files: list[str] = []
+    # Files it reads that the project doesn't have yet, e.g., a figure the
+    # pipeline hasn't made, which Typst stops at, so the caller can stand in
+    # for them
+    missing: list[str] = []
+    provenance: dict[str, Any] | None = None
+    problems: list[str] = []
+
+
+class MystComponentsRequest(BaseModel):
+    path: str
+    # Unsaved text, by project path, read instead of what's committed
+    sources: UnsavedSources = {}
+
+
+class MystComponents(BaseModel):
+    """What rendering a MyST document elsewhere needs for Calkit's roles and
+    directives, as ``calkit myst build`` would write it."""
+
+    # The plugin from this hub's Calkit, by project path
+    plugin: dict[str, str] = {}
+    # Project files it reads when it renders, for the caller to fetch
+    files: list[str] = []
+    # Where its components and values came from, with each value's text,
+    # and where the plugin reads that, relative to the project
+    provenance_path: str | None = None
+    provenance: dict[str, Any] | None = None
     problems: list[str] = []
 
 
@@ -2327,12 +2452,18 @@ class Presentation(_DeclaredArtifact):
     stage: str | None = None
     content: str | None = None
     stage_info: DvcPipelineStage | None = None
+    # Its stage as calkit.yaml declares it, and whether it's out of date
+    calkit_stage: dict | None = None
+    stage_status: StageStatus | None = None
     url: str | None = None
     storage: Literal["git", "dvc", "dvc-zip"] | None = None
     # Where it's edited, when that's somewhere else, e.g., Google Slides
     edit_url: str | None = None
     # The project figures, values, and tables it shows
     components: list[ArtifactComponent] = []
+    # What it's written in, from the stage that builds it, if it builds
+    # one document
+    source_path: str | None = None
 
 
 class GoogleFile(BaseModel):

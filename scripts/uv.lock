@@ -809,6 +809,7 @@ dev = [
     { name = "scipy", specifier = ">=1.15.3" },
     { name = "simpy", specifier = ">=4.1.1" },
     { name = "types-jsonschema" },
+    { name = "typst", specifier = ">=0.14" },
 ]
 
 [[package]]

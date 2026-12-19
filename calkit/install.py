@@ -280,6 +280,24 @@ INSTALLERS: dict[str, dict[Platform, Installer]] = {
             "path_add": "%ProgramFiles%\\GitHub CLI",
         },
     },
+    # A single binary, which a project can also take from conda-forge in a
+    # Pixi or Conda environment, pinning its version
+    "typst": {
+        "mac": {
+            "script": "brew install typst",
+            "path_add": _BREW_BINS,
+            "requires": ["brew"],
+        },
+        "linux": {
+            "script": "pixi global install typst",
+            "path_add": "~/.pixi/bin",
+            "requires": ["pixi"],
+        },
+        "windows": {
+            "script": _WINGET + "Typst.Typst --source winget",
+            "path_add": "%LOCALAPPDATA%\\Microsoft\\WinGet\\Links",
+        },
+    },
     # Buildkite's CLI. Homebrew's core formula named ``bk`` is an
     # unrelated EPUB reader, and its ``buildkite`` formula installs the
     # command as ``buildkite``, so macOS takes Buildkite's own tap.

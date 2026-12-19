@@ -282,7 +282,23 @@ export type Request =
       path?: string;
     }
   | {
+      /**
+       * Open a file an export stage reads, e.g., a slide deck, in its app
+       * on this machine to edit it.
+       */
+      type: "local.openInApp";
+      /** As "owner/name". */
+      project: string;
+      path: string;
+    }
+  | {
       type: "local.projectStatus";
+      /** As "owner/name". */
+      project: string;
+    }
+  | {
+      /** A project's shells still running here, to show in terminals again. */
+      type: "local.shells";
       /** As "owner/name". */
       project: string;
     }
@@ -373,6 +389,14 @@ export type Request =
       cell_id: string;
       variable_name: string;
     }
+  | {
+      /** Write a script that isn't in the project yet, never over one. */
+      type: "local.newScript";
+      /** As "owner/name". */
+      project: string;
+      path: string;
+      text: string;
+    }
   | { type: "local.openConnect" }
   /** Install the editor projects open in, i.e., VS Code. */
   | { type: "local.installEditor"; project: string }
@@ -444,7 +468,10 @@ export interface ResponseMap {
   "references.notes.put": { notes: ReferenceNote[] };
   "local.status": LocalStatus;
   "local.openProject": Record<string, never>;
+  /** The app it opened in, if known, e.g., PowerPoint. */
+  "local.openInApp": { app: string | null };
   "local.projectStatus": { checkouts: CheckoutStatus[] };
+  "local.shells": { id: string; name: string; created: string | null }[];
   "local.publicationSource": { path: string; text: string };
   "local.publicationSynctex": string | null;
   "local.chooseFolder": { path: string | null; empty: boolean };
@@ -465,6 +492,7 @@ export interface ResponseMap {
   };
   "local.createProject": { path: string; project: string };
   "local.createProgress": string | null;
+  "local.newScript": Record<string, never>;
   "local.openConnect": null;
   "local.installEditor": null;
   /**

@@ -92,6 +92,9 @@ import type {
   DeviceAuthRequest,
   DeviceTokenRequest,
   DiscountCodePost,
+  DocumentLabelPost,
+  DocumentPdfExportPost,
+  DocumentPost,
   EmailChangeCode,
   EmailVerificationConfirm,
   EmailVerificationToken,
@@ -162,6 +165,8 @@ import type {
   GetProjectDatasetResponses,
   GetProjectDatasetsErrors,
   GetProjectDatasetsResponses,
+  GetProjectDocumentsErrors,
+  GetProjectDocumentsResponses,
   GetProjectDvcFileErrors,
   GetProjectDvcFileResponses,
   GetProjectDvcOutputsErrors,
@@ -350,6 +355,7 @@ import type {
   MarkNotificationReadResponses,
   MetricsResponses,
   MiscArtifactPost,
+  MystComponentsRequest,
   NativeCollaboratorPost,
   NewPassword,
   OnboardingFlagPost,
@@ -426,6 +432,12 @@ import type {
   PostProjectDatasetResponses,
   PostProjectDatasetUploadErrors,
   PostProjectDatasetUploadResponses,
+  PostProjectDocumentErrors,
+  PostProjectDocumentLabelErrors,
+  PostProjectDocumentLabelResponses,
+  PostProjectDocumentPdfExportErrors,
+  PostProjectDocumentPdfExportResponses,
+  PostProjectDocumentResponses,
   PostProjectDvcFileErrors,
   PostProjectDvcFileResponses,
   PostProjectEnvironmentErrors,
@@ -473,6 +485,8 @@ import type {
   PostProjectMapPathsResponses,
   PostProjectMiscErrors,
   PostProjectMiscResponses,
+  PostProjectMystComponentsErrors,
+  PostProjectMystComponentsResponses,
   PostProjectOverleafPublicationErrors,
   PostProjectOverleafPublicationResponses,
   PostProjectOverleafSyncErrors,
@@ -487,6 +501,8 @@ import type {
   PostProjectPublicationResponses,
   PostProjectPushEventErrors,
   PostProjectPushEventResponses,
+  PostProjectQuartoComponentsErrors,
+  PostProjectQuartoComponentsResponses,
   PostProjectQuestionErrors,
   PostProjectQuestionResponses,
   PostProjectReferenceItemErrors,
@@ -504,6 +520,8 @@ import type {
   PostProjectStatusResponses,
   PostProjectSyncErrors,
   PostProjectSyncResponses,
+  PostProjectTypstComponentsErrors,
+  PostProjectTypstComponentsResponses,
   PostProjectUploadErrors,
   PostProjectUploadResponses,
   PostProjectZoteroImportErrors,
@@ -598,6 +616,7 @@ import type {
   PutUserSubscriptionAdminResponses,
   PutUserSubscriptionErrors,
   PutUserSubscriptionResponses,
+  QuartoComponentsRequest,
   QuestionPost,
   QuestionPut,
   ReadUserByIdErrors,
@@ -647,6 +666,7 @@ import type {
   TokenPut,
   TotpCode,
   TotpConfirm,
+  TypstComponentsRequest,
   UpdateCurrentUserErrors,
   UpdateCurrentUserPasswordErrors,
   UpdateCurrentUserPasswordResponses,
@@ -5881,6 +5901,178 @@ export class ProjectsService {
   }
 
   /**
+   * Post Project Quarto Components
+   *
+   * What a Quarto document needs for Calkit's shortcodes and components
+   * when it renders elsewhere, e.g., in the browser, as
+   * ``calkit quarto render`` would write it.
+   *
+   * The document is read from ``sources`` where given, e.g., an editor's
+   * unsaved text, and otherwise from the project at ``ref``. Files its values
+   * and components read are named for the caller to fetch, since one may be
+   * large or stored with DVC, and where each came from is worked out here,
+   * from the pipeline's status.
+   */
+  public static postProjectQuartoComponents<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      ref?: string | null
+      quartoComponentsRequest: QuartoComponentsRequest
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectQuartoComponentsResponses,
+    PostProjectQuartoComponentsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "query", key: "ref" },
+            { key: "quartoComponentsRequest", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectQuartoComponentsResponses,
+      PostProjectQuartoComponentsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/quarto-components",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Project Typst Components
+   *
+   * What a Typst document needs for Calkit's library when it compiles
+   * elsewhere, e.g., in the browser, as the pipeline would write it.
+   *
+   * The document is read from ``sources`` where given, e.g., an editor's
+   * unsaved text, and otherwise from the project at ``ref``. The library
+   * reads values and files itself, so they're named for the caller to
+   * fetch, since one may be large or stored with DVC, and where each came
+   * from is worked out here, from the pipeline's status.
+   */
+  public static postProjectTypstComponents<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      ref?: string | null
+      typstComponentsRequest: TypstComponentsRequest
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectTypstComponentsResponses,
+    PostProjectTypstComponentsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "query", key: "ref" },
+            { key: "typstComponentsRequest", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectTypstComponentsResponses,
+      PostProjectTypstComponentsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/typst-components",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Project Myst Components
+   *
+   * What a MyST document needs for Calkit's roles and directives when it
+   * renders elsewhere, e.g., in the browser, as ``calkit myst build`` would
+   * write it.
+   *
+   * The document is read from ``sources`` where given, e.g., an editor's
+   * unsaved text, and otherwise from the project at ``ref``. Values are
+   * read and formatted here, from Git or DVC storage, since MyST doesn't
+   * read results files. Files the plugin reads are named for the caller to
+   * fetch, since one may be large or stored with DVC.
+   */
+  public static postProjectMystComponents<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      ref?: string | null
+      mystComponentsRequest: MystComponentsRequest
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectMystComponentsResponses,
+    PostProjectMystComponentsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "query", key: "ref" },
+            { key: "mystComponentsRequest", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectMystComponentsResponses,
+      PostProjectMystComponentsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/myst-components",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
    * Post Project Misc
    *
    * Declare a misc artifact: attest to who made a file, or record where
@@ -5972,6 +6164,194 @@ export class ProjectsService {
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
       url: "/projects/{owner_name}/{project_name}/imports/update",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get Project Documents
+   */
+  public static getProjectDocuments<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      ref?: string | null
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectDocumentsResponses,
+    GetProjectDocumentsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "query", key: "ref" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectDocumentsResponses,
+      GetProjectDocumentsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/documents",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Document
+   *
+   * Create a document from a starter for its format, read from the
+   * path's extension.
+   */
+  public static postProjectDocument<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      documentPost: DocumentPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectDocumentResponses,
+    PostProjectDocumentErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { key: "documentPost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectDocumentResponses,
+      PostProjectDocumentErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/documents",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Project Document Pdf Export
+   *
+   * Add a stage that builds a Markdown document into a PDF, in a TeX
+   * Live environment with pandoc, so neither has to be installed where it
+   * runs.
+   */
+  public static postProjectDocumentPdfExport<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      documentPdfExportPost: DocumentPdfExportPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectDocumentPdfExportResponses,
+    PostProjectDocumentPdfExportErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { key: "documentPdfExportPost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectDocumentPdfExportResponses,
+      PostProjectDocumentPdfExportErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/documents/pdf-export",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Project Document Label
+   *
+   * Label a document a publication or presentation, moving its entry in
+   * calkit.yaml out of ``documents``, or, for one found without being
+   * declared, adding one, titled as it titles itself, with its stage.
+   */
+  public static postProjectDocumentLabel<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      documentLabelPost: DocumentLabelPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectDocumentLabelResponses,
+    PostProjectDocumentLabelErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { key: "documentLabelPost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectDocumentLabelResponses,
+      PostProjectDocumentLabelErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/documents/label",
       ...options,
       ...params,
       headers: {
@@ -9968,7 +10348,7 @@ export class ProjectsService {
    * Post Project Latex Comment
    *
    * Start a thread on some text selected in the PDF, in its source above
-   * the paragraph it's in, or on the whole document without a selection.
+   * the paragraph it's in, or at its top without a selection.
    */
   public static postProjectLatexComment<ThrowOnError extends boolean = true>(
     parameters: {

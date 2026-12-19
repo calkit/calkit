@@ -1,0 +1,3 @@
+# Quarto 2's WebAssembly build (~45 MB) isn't committed; it's downloaded at
+# build time by scripts/download-quarto-wasm.sh. Its glue is committed.
+*.wasm

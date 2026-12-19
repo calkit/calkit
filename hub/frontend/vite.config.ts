@@ -27,6 +27,9 @@ export default defineConfig({
     // If you run into websocket issues behind proxies, set explicit HMR host/port here.
     // hmr: { host: "localhost", port: 5173, protocol: "ws" },
   },
+  // Modules, so a worker can load what it needs lazily, e.g., sass for the
+  // Quarto preview
+  worker: { format: "es" },
   build: {
     rollupOptions: {
       output: {
@@ -41,6 +44,11 @@ export default defineConfig({
         assetFileNames: "[name]-[hash].[ext]",
         manualChunks(id) {
           if (!id.includes("node_modules")) {
+            return undefined
+          }
+
+          // Only the Quarto preview's worker loads it, lazily
+          if (id.includes("/node_modules/sass/")) {
             return undefined
           }
 

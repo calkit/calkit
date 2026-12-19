@@ -118,10 +118,13 @@ def detect_stage(
         LatexStage,
         MatlabCommandStage,
         MatlabScriptStage,
+        MystStage,
         PythonScriptStage,
+        QuartoStage,
         RScriptStage,
         ShellCommandStage,
         ShellScriptStage,
+        TypstStage,
     )
     from calkit.pipeline.core import stages_are_similar
 
@@ -183,6 +186,7 @@ def detect_stage(
     docker_override_detected_outputs: list[str] = []
     first_arg = cmd[0]
     stage: dict[str, Any] = {}
+    is_document = False
     language = None
     cls: type[BaseModel]
     if first_arg == "docker":
@@ -273,6 +277,20 @@ def detect_stage(
                 stage["pdf_storage"] = "dvc"
         except InvalidGitRepositoryError:
             stage["pdf_storage"] = "dvc"
+    elif first_arg.lower().endswith((".typ", ".qmd", ".md")):
+        # A document, built like 'calkit new document' builds one, with
+        # this machine's tools unless another environment is named
+        ext = os.path.splitext(first_arg)[1].lower()
+        stage["kind"] = {".typ": "typst", ".qmd": "quarto"}.get(ext, "myst")
+        if stage["kind"] == "typst":
+            cls = TypstStage
+        elif stage["kind"] == "quarto":
+            cls = QuartoStage
+        else:
+            cls = MystStage
+        stage["target_path"] = first_arg
+        # This machine's, unless an existing stage for it has another
+        is_document = True
     elif (
         first_arg == "python"
         and len(cmd) > 1
@@ -414,6 +432,8 @@ def detect_stage(
                 f"Reusing environment '{environment}' from existing "
                 f"stage '{stage_name}'"
             )
+    if environment is None and is_document:
+        environment = "_system"
     # Detect or create environment for this stage
     if docker_override_env_result is not None:
         env_result = docker_override_env_result

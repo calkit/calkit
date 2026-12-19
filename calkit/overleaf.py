@@ -957,6 +957,117 @@ def write_sync_info(
     return fpath
 
 
+def get_homes(overleaf_dir: str | PathLike) -> list[dict]:
+    """The Calkit projects an Overleaf project says it's in, each with its
+    ``project_url`` on a hub, e.g., 'https://calkit.io/alice/wake', its
+    ``git_repo_url``, or both, and the ``path`` of the folder there that syncs
+    with it.
+    """
+    import yaml
+
+    from calkit.latex import COMPONENTS_DIR, INFO_FNAME
+
+    fpath = os.path.join(overleaf_dir, COMPONENTS_DIR, INFO_FNAME)
+    try:
+        with open(fpath, encoding="utf-8") as f:
+            info = yaml.safe_load(f)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return []
+    homes = info.get("homes") if isinstance(info, dict) else None
+    if not isinstance(homes, list):
+        return []
+    return [
+        h
+        for h in homes
+        if isinstance(h, dict)
+        and (h.get("project_url") or h.get("git_repo_url"))
+    ]
+
+
+def record_home(
+    overleaf_dir: str | PathLike,
+    ck_info: dict,
+    path_in_project: str,
+    git_remote_url: str | None = None,
+) -> None:
+    """Write which project an Overleaf project is in among its own files, so
+    someone with only the Overleaf project can find it.
+
+    It's named by its URL on its hub, if ``calkit.yaml`` gives an owner and
+    name, and by its Git repo's URL, from ``calkit.yaml`` or else
+    ``git_remote_url``, if that's a web URL. Only this project's entry is
+    changed, and anything else in the file is kept as it is, e.g., others'
+    entries or keys a newer Calkit writes.
+    """
+    from urllib.parse import urlsplit, urlunsplit
+
+    import yaml
+
+    from calkit.config import normalize_hub_url
+    from calkit.latex import COMPONENTS_DIR, INFO_FNAME
+
+    home: dict[str, str] = {}
+    owner, name = ck_info.get("owner"), ck_info.get("name")
+    if owner and name:
+        hub_url = normalize_hub_url(str(ck_info.get("hub") or "calkit.io"))
+        home["project_url"] = f"{hub_url}/{owner}/{name}"
+    # Only a web URL, without any credentials or local path a remote has
+    declared_repo_url = ck_info.get("git_repo_url")
+    git_repo_url = calkit.normalize_git_url(
+        str(declared_repo_url or git_remote_url or "")
+    ).removesuffix(".git")
+    parts = urlsplit(git_repo_url)
+    if parts.scheme in ("http", "https") and parts.hostname:
+        netloc = parts.hostname + (f":{parts.port}" if parts.port else "")
+        home["git_repo_url"] = urlunsplit(
+            (parts.scheme, netloc, parts.path.rstrip("/"), "", "")
+        )
+    if not home:
+        return
+    home["path"] = Path(path_in_project).as_posix()
+    # Read what's there as is, starting over only if it isn't a mapping
+    fpath = os.path.join(overleaf_dir, COMPONENTS_DIR, INFO_FNAME)
+    try:
+        with open(fpath, encoding="utf-8") as f:
+            info = yaml.safe_load(f)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        info = None
+    if not isinstance(info, dict):
+        info = {}
+    homes = info.get("homes")
+    if not isinstance(homes, list):
+        homes = []
+    # An entry that shares either URL is this project's, e.g., from before
+    # it moved hubs or was given a name
+    same = [
+        i
+        for i, h in enumerate(homes)
+        if isinstance(h, dict)
+        and any(
+            home.get(key) and h.get(key) == home[key]
+            for key in ("project_url", "git_repo_url")
+        )
+    ]
+    if same:
+        entry = homes[same[0]]
+        # A remote only fills in a missing repo URL, since clones' remotes
+        # differ, e.g., SSH on one machine or a fork on another
+        if declared_repo_url is None and entry.get("git_repo_url"):
+            home.pop("git_repo_url", None)
+        merged = entry | home
+        if merged == entry and len(same) == 1:
+            return
+        homes = [h for i, h in enumerate(homes) if i not in same[1:]]
+        homes[same[0]] = merged
+    else:
+        homes.append(home)
+    info["homes"] = homes
+    os.makedirs(os.path.dirname(fpath), exist_ok=True)
+    with open(fpath, "w", encoding="utf-8", newline="\n") as f:
+        f.write("# Calkit projects this is in, written by Calkit on sync\n")
+        yaml.safe_dump(info, f, sort_keys=False)
+
+
 def get_conflict_fpath(wdir: str | PathLike | None = None) -> str:
     if wdir is None:
         wdir = ""
@@ -1490,6 +1601,10 @@ class OverleafSyncPaths:
         keep = set()
         prefix = calkit.latex.COMPONENTS_DIR + "/"
         for f in self.files_in_overleaf_last_sync:
+            # Only on Overleaf, and other projects may be in it
+            if f == prefix + calkit.latex.INFO_FNAME:
+                keep.add(f)
+                continue
             if f.startswith(prefix) and f not in self.mapped_files:
                 # Still included but not copied this time, e.g., a figure DVC
                 # stores that isn't pulled here, as on the hub, so Overleaf
@@ -2133,6 +2248,17 @@ def sync(
         file_path = os.path.join(overleaf_project_dir_abs, stale_path)
         if os.path.isfile(file_path):
             os.remove(file_path)
+    # The project pushes to its one remote, whatever it's called
+    remotes = {r.name: r for r in main_repo.remotes}
+    remote = remotes.get("origin") or (
+        next(iter(remotes.values())) if len(remotes) == 1 else None
+    )
+    record_home(
+        overleaf_project_dir_abs,
+        ck_info=calkit.load_calkit_info(wdir=str(main_repo.working_dir)),
+        path_in_project=path_in_project,
+        git_remote_url=remote.url if remote is not None else None,
+    )
     # Stage the changes in the Overleaf project
     res["committed_overleaf"] = False
     overleaf_repo.git.add(".")

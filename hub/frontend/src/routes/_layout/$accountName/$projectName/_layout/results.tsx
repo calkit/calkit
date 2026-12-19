@@ -7,7 +7,6 @@ import {
   Icon,
   Link,
   Text,
-  Tooltip,
   useColorModeValue,
 } from "@chakra-ui/react"
 import {
@@ -20,6 +19,7 @@ import { useEffect, useRef } from "react"
 import { FiBarChart2 } from "react-icons/fi"
 import { TiFlowMerge } from "react-icons/ti"
 import { z } from "zod"
+import Tooltip from "../../../../../components/Common/Tooltip"
 
 import type { Provenance, Result } from "../../../../../client"
 import LoadingSpinner from "../../../../../components/Common/LoadingSpinner"

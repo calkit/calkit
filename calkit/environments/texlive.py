@@ -248,7 +248,9 @@ def calc_spec_hash(env: dict) -> str:
         "platforms": get_lock_platforms(env),
         "lock_format": LOCK_FORMAT_VERSION,
     }
-    # Only when there is one, so locks from before pandoc stay current
+    # Only when there is one, so locks from before pandoc stay current, and
+    # true rather than the default it means, so a new default doesn't
+    # relock it
     if env.get("pandoc"):
         spec["pandoc"] = str(env["pandoc"])
     content = json.dumps(spec, sort_keys=True)
@@ -520,8 +522,16 @@ def create_lock(env: dict, added: list[str] | None = None) -> dict:
         "packages": {n: get_lock_entry(tlpdb, n) for n in names},
     }
     if env.get("pandoc"):
-        lock["pandoc"] = lock_pandoc(str(env["pandoc"]), platforms)
+        lock["pandoc"] = lock_pandoc(get_pandoc_version(env), platforms)
     return lock
+
+
+def get_pandoc_version(env: dict) -> str:
+    """Return the pandoc version an environment asks for, Calkit's default
+    for ``true``, which its lock then pins.
+    """
+    pandoc = env.get("pandoc")
+    return DEFAULT_PANDOC_VERSION if pandoc is True else str(pandoc)
 
 
 def lock_pandoc(version: str, platforms: list[str]) -> dict:
@@ -549,7 +559,7 @@ def lock_pandoc(version: str, platforms: list[str]) -> dict:
             name = f"pandoc-{version}-{suffix}"
             asset = assets.get(name)
             digest = (asset or {}).get("digest") or ""
-            if not digest.startswith("sha256:"):
+            if asset is None or not digest.startswith("sha256:"):
                 raise ValueError(
                     f"Pandoc {version} has no checksummed {suffix} build"
                 )

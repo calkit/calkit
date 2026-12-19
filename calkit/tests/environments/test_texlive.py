@@ -792,6 +792,11 @@ def test_pandoc(tmp_path, monkeypatch):
     assert texlive.calc_spec_hash(env) == texlive.calc_spec_hash(
         env | {"pandoc": None}
     )
+    # True means Calkit's default, which the lock pins
+    assert texlive.get_pandoc_version({"pandoc": True}) == (
+        texlive.DEFAULT_PANDOC_VERSION
+    )
+    assert texlive.get_pandoc_version({"pandoc": "3.10"}) == "3.10"
     view_hash = texlive.calc_view_hash(lock, "x86_64-linux")
     assert view_hash != texlive.calc_view_hash(
         lock | {"pandoc": {"version": "3.12"}}, "x86_64-linux"

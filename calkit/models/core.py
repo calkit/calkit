@@ -1172,12 +1172,12 @@ class TexLiveEnvironment(Environment):
             "for 'release', e.g., a local mirror."
         ),
     )
-    pandoc: str | None = Field(
+    pandoc: str | bool | None = Field(
         default=None,
         description=(
-            "Pandoc version to include, e.g., '3.12', for Markdown built "
-            "into PDFs. Downloaded from pandoc's releases and pinned in "
-            "the lock."
+            "Pandoc to include, for Markdown built into PDFs: a version, "
+            "e.g., '3.12', or true for Calkit's default. Downloaded from "
+            "pandoc's releases and pinned in the lock."
         ),
     )
 

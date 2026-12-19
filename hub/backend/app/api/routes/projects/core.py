@@ -8497,7 +8497,15 @@ def post_project_document(
             raise HTTPException(400, f"{rel} is outside the project")
     # The CLI writes the starter and declares it, refusing an unknown
     # format or a path already in use
-    cmd = ["calkit", "new", "document", "--no-commit", f"--title={req.title}"]
+    # A publication or presentation is created as one, with its kind
+    command = "document"
+    if req.kind:
+        command = (
+            "presentation"
+            if req.kind in get_args(PresentationKind)
+            else "publication"
+        )
+    cmd = ["calkit", "new", command, "--no-commit", f"--title={req.title}"]
     if req.description:
         cmd.append(f"--description={req.description}")
     if req.myst:

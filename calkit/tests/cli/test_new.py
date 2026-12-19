@@ -392,7 +392,7 @@ def test_new_presentation(tmp_dir):
     for args, message in [
         (["x", "-t", "latex/article"], "not for a presentation"),
         (["x", "-t", "latex/beamer", "--kind", "poster"], "not poster"),
-        (["x.pdf", "-e", "_system"], "only applies with --template"),
+        (["x.pdf", "-e", "_system"], "only applies when creating"),
     ]:
         res = runner.invoke(app, ["new", "pres", *args, "--title", "T"])
         assert res.exit_code != 0, args
@@ -401,8 +401,8 @@ def test_new_presentation(tmp_dir):
 
 
 def test_new_document(tmp_dir):
-    def new_document(*args: str):
-        return runner.invoke(app, ["new", "document", *args])
+    def new_document(*args: str, command: str = "document"):
+        return runner.invoke(app, ["new", command, *args])
 
     repo = git.Repo.init()
     repo.git.config(["user.email", "test@example.com"])
@@ -535,6 +535,7 @@ def test_new_document(tmp_dir):
         "journal-article",
         "--template",
         "latex/jfm",
+        command="publication",
     )
     assert res.exit_code == 0, res.output
     with open("jfm/main.tex") as f:
@@ -551,7 +552,9 @@ def test_new_document(tmp_dir):
     assert '  title: "Drag",\n' in typ
     assert '#import "calkit.typ": *' in typ
     assert os.path.isfile("ieee/calkit.typ")
-    res = new_document("deck/deck.qmd", "--title", "Talk", "--kind", "slides")
+    res = new_document(
+        "deck/deck.qmd", "--title", "Talk", "--kind", "slides", command="pres"
+    )
     assert res.exit_code == 0, res.output
     ck_info = calkit.load_calkit_info()
     assert ck_info["publications"][-1] == {
@@ -576,18 +579,9 @@ def test_new_document(tmp_dir):
         if p.startswith(("jfm/", "ieee/", "deck/"))
     ]
     for args, message in [
-        (["x/x.tex", "--kind", "novel"], "Unknown document kind"),
         (["x/x.qmd", "--template", "latex/jfm"], "No .qmd template"),
         (["x/x.typ", "--template", "latex/jfm"], "No .typ template"),
         (["x/x.tex", "--template", "latex/nope"], "No .tex template"),
-        (
-            ["x/x.tex", "--kind", "slides", "--template", "latex/article"],
-            "is for journal-article",
-        ),
-        (
-            ["x/x.typ", "--kind", "poster", "--template", "typst/slides"],
-            "not poster",
-        ),
         (["x/calkit.typ"], "Calkit's Typst library"),
         (["x/x.md", "--stage", "x"], "Plain Markdown has no stage"),
         (["x/x.md", "--myst", "--stage", "x"], "needs a myst.yml"),
@@ -598,6 +592,28 @@ def test_new_document(tmp_dir):
         res = new_document(*args, "--title", "T")
         assert res.exit_code != 0
         assert message in res.output
+    # A kind is given by creating a publication or presentation, which
+    # checks it against the template
+    for command, args, message in [
+        ("document", ["x/x.tex", "--kind", "slides"], "--kind"),
+        ("pub", ["x/x.tex", "--kind", "novel"], "Unknown publication kind"),
+        (
+            "pub",
+            ["x/x.tex", "--kind", "journal-article", "-t", "latex/beamer"],
+            "is for slides, not journal-article",
+        ),
+        (
+            "pres",
+            ["x/x.typ", "--kind", "poster", "--template", "typst/slides"],
+            "not poster",
+        ),
+        ("pres", ["x/x.typ"], "--kind is required"),
+        ("pres", ["x/x.pdf", "--myst"], "--myst only"),
+        ("pub", ["x/x.pdf", "--kind", "report", "--myst"], "--myst only"),
+    ]:
+        res = new_document(*args, "--title", "T", command=command)
+        assert res.exit_code != 0, args
+        assert message in res.output, res.output
     assert not os.path.exists("x")
     # Nothing is written through a symlink out of the project, or into Git's
     # folder
@@ -621,12 +637,16 @@ def test_new_document(tmp_dir):
     assert not os.path.exists("tpl/main.tex")
     # Slides and posters start from their format's starter, and a title
     # that isn't ASCII is written as UTF-8 everywhere
-    res = new_document("beam/talk.tex", "--title", "Café", "--kind", "slides")
+    res = new_document(
+        "beam/talk.tex", "--title", "Café", "--kind", "slides", command="pres"
+    )
     assert res.exit_code == 0, res.output
     with open("beam/talk.tex", encoding="utf-8") as f:
         tex = f.read()
     assert "\\documentclass{beamer}" in tex and "\\title{Café}" in tex
-    res = new_document("tslides/s.typ", "--title", "Café", "--kind", "slides")
+    res = new_document(
+        "tslides/s.typ", "--title", "Café", "--kind", "slides", command="pres"
+    )
     assert res.exit_code == 0, res.output
     with open("tslides/s.typ", encoding="utf-8") as f:
         typ = f.read()
@@ -642,6 +662,7 @@ def test_new_document(tmp_dir):
         "poster",
         "--template",
         "latex/beamerposter",
+        command="pres",
     )
     assert res.exit_code == 0, res.output
     with open("calkit.yaml", encoding="utf-8") as f:

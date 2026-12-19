@@ -613,7 +613,9 @@ def test_new_document(tmp_dir):
     ]:
         res = new_document(*args, "--title", "T", command=command)
         assert res.exit_code != 0, args
-        assert message in res.output, res.output
+        # Without colors, which split an option's name on CI
+        output = re.sub(r"\x1b\[[0-9;]*m", "", res.output)
+        assert message in output, output
     assert not os.path.exists("x")
     # Nothing is written through a symlink out of the project, or into Git's
     # folder

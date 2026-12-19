@@ -72,84 +72,84 @@
     }
   },
   "latex-image-readme/sizes": {
-    "start_time": "2026-12-19T04:08:34.316000",
-    "end_time": "2026-12-19T04:08:43.452000",
+    "start_time": "2026-12-19T14:33:18.316000",
+    "end_time": "2026-12-19T14:34:31.451000",
     "environment": "pipeline",
-    "git_rev": "99772a11c863d86d0e4823083b725f865e1b0555",
+    "git_rev": "6d1c0d073f2cd4c0c8c53338e8f57098b00d4e2e",
     "git_dirty": false,
-    "dvc_lock_hash": "sha256:cdc5848ff7d231cf51ded060bb59cc0de1b66aad38b20d0ad27c078c3fae65ab",
-    "calkit_version": "0.55.5.dev192+g99772a11c",
-    "calkit_git_rev": "99772a11c863d86d0e4823083b725f865e1b0555",
+    "dvc_lock_hash": "sha256:d34fe01fc654233808bbc82f741ae29f32abf4d2c9a912e74a4c4176b45f2e82",
+    "calkit_version": "0.55.5.dev238+g6d1c0d073",
+    "calkit_git_rev": "6d1c0d073f2cd4c0c8c53338e8f57098b00d4e2e",
     "system": {
-      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
-      "os": "Darwin",
-      "os_version": "27.2.0",
-      "machine": "arm64",
-      "processor": "arm",
-      "cpu_count": 10,
-      "memory_gb": 64.0
+      "machine_id": "ec28a92fa12827722ba43796aecf148f",
+      "os": "Linux",
+      "os_version": "7.0.0-1021-aws",
+      "machine": "x86_64",
+      "processor": "",
+      "cpu_count": 4,
+      "memory_gb": 15.3
     }
   },
   "latex-word-round-trip": {
-    "start_time": "2026-12-19T04:41:33.425000",
-    "end_time": "2026-12-19T04:41:57.161000",
+    "start_time": "2026-12-19T14:32:46.517000",
+    "end_time": "2026-12-19T14:33:12.505000",
     "environment": "pipeline",
-    "git_rev": "3377fc0b997048a72ef1fc4fde237545b02c6686",
+    "git_rev": "6d1c0d073f2cd4c0c8c53338e8f57098b00d4e2e",
     "git_dirty": false,
-    "dvc_lock_hash": "sha256:a17c4ac456ff023956909f616101061a9b116ae1ce596d5e9e9e6d3dbcb8e2f5",
-    "calkit_version": "0.55.5.dev201+g3377fc0b9",
-    "calkit_git_rev": "3377fc0b997048a72ef1fc4fde237545b02c6686",
+    "dvc_lock_hash": "sha256:c527db236c744b8773cf0aef73713c3b13eae13783f75a342046e93f48734768",
+    "calkit_version": "0.55.5.dev238+g6d1c0d073",
+    "calkit_git_rev": "6d1c0d073f2cd4c0c8c53338e8f57098b00d4e2e",
     "system": {
-      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
-      "os": "Darwin",
-      "os_version": "27.2.0",
-      "machine": "arm64",
-      "processor": "arm",
-      "cpu_count": 10,
-      "memory_gb": 64.0
+      "machine_id": "ec28a92fa12827722ba43796aecf148f",
+      "os": "Linux",
+      "os_version": "7.0.0-1021-aws",
+      "machine": "x86_64",
+      "processor": "",
+      "cpu_count": 4,
+      "memory_gb": 15.3
     },
     "requirements": {
       "apps": {
-        "libreoffice": "26.8.3.1",
-        "pandoc": "3.14"
+        "libreoffice": "26.2.7.3",
+        "pandoc": "3.13"
       }
     }
   },
   "latex-word-round-trip-docx-pdf": {
-    "start_time": "2026-12-19T03:14:46.948000",
-    "end_time": "2026-12-19T03:14:50.261000",
+    "start_time": "2026-12-19T14:33:12.505000",
+    "end_time": "2026-12-19T14:33:13.573000",
     "environment": "libreoffice",
-    "git_rev": "973c635b496a4aafd1f630a0f29fc6ddb700ba0c",
+    "git_rev": "6d1c0d073f2cd4c0c8c53338e8f57098b00d4e2e",
     "git_dirty": false,
-    "dvc_lock_hash": "sha256:029dbcfa972c82a79560a8e26eebe93a8bf3d121815c2ef9e1d6dbf65e9639cf",
-    "calkit_version": "0.55.5.dev186+g973c635b4",
-    "calkit_git_rev": "973c635b496a4aafd1f630a0f29fc6ddb700ba0c",
+    "dvc_lock_hash": "sha256:77d7c6e26740959e1e5c88f4b9ccffbb58d22647cd70f49eea94e18e647322df",
+    "calkit_version": "0.55.5.dev238+g6d1c0d073",
+    "calkit_git_rev": "6d1c0d073f2cd4c0c8c53338e8f57098b00d4e2e",
     "system": {
-      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
-      "os": "Darwin",
-      "os_version": "27.2.0",
-      "machine": "arm64",
-      "processor": "arm",
-      "cpu_count": 10,
-      "memory_gb": 64.0
+      "machine_id": "ec28a92fa12827722ba43796aecf148f",
+      "os": "Linux",
+      "os_version": "7.0.0-1021-aws",
+      "machine": "x86_64",
+      "processor": "",
+      "cpu_count": 4,
+      "memory_gb": 15.3
     }
   },
   "latex-word-round-trip-figure": {
-    "start_time": "2026-12-19T03:14:50.261000",
-    "end_time": "2026-12-19T03:14:51.526000",
-    "git_rev": "973c635b496a4aafd1f630a0f29fc6ddb700ba0c",
+    "start_time": "2026-12-19T14:33:13.573000",
+    "end_time": "2026-12-19T14:33:15.236000",
+    "git_rev": "6d1c0d073f2cd4c0c8c53338e8f57098b00d4e2e",
     "git_dirty": false,
-    "dvc_lock_hash": "sha256:b8f08b80265401ce3e25da1d169266b659f254a271e728235a246bebb5a1f719",
-    "calkit_version": "0.55.5.dev186+g973c635b4",
-    "calkit_git_rev": "973c635b496a4aafd1f630a0f29fc6ddb700ba0c",
+    "dvc_lock_hash": "sha256:c0fb31e2d937b609b9af9074662d283e7bd5584ecc9a908d9f6bcecb965a8c96",
+    "calkit_version": "0.55.5.dev238+g6d1c0d073",
+    "calkit_git_rev": "6d1c0d073f2cd4c0c8c53338e8f57098b00d4e2e",
     "system": {
-      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
-      "os": "Darwin",
-      "os_version": "27.2.0",
-      "machine": "arm64",
-      "processor": "arm",
-      "cpu_count": 10,
-      "memory_gb": 64.0
+      "machine_id": "ec28a92fa12827722ba43796aecf148f",
+      "os": "Linux",
+      "os_version": "7.0.0-1021-aws",
+      "machine": "x86_64",
+      "processor": "",
+      "cpu_count": 4,
+      "memory_gb": 15.3
     }
   },
   "one-pager-font": {
@@ -172,22 +172,22 @@
     }
   },
   "one-pager/pdf": {
-    "start_time": "2026-12-17T17:55:09.246000",
-    "end_time": "2026-12-17T17:55:14.519000",
+    "start_time": "2026-12-19T14:33:15.268000",
+    "end_time": "2026-12-19T14:33:18.316000",
     "environment": "tex",
-    "git_rev": "ffa068d5e22bfe73dffcbf17e02ba196d8181de1",
+    "git_rev": "6d1c0d073f2cd4c0c8c53338e8f57098b00d4e2e",
     "git_dirty": false,
-    "dvc_lock_hash": "sha256:9454d059ac3517daa09037c8a5d232720f4976b2c89ebcd982302a36bf432503",
-    "calkit_version": "0.55.5.dev137+gffa068d5e",
-    "calkit_git_rev": "ffa068d5e22bfe73dffcbf17e02ba196d8181de1",
+    "dvc_lock_hash": "sha256:9a7828b345547c948ee293fca1f8a9b5a04653702243c7aed1ca67d02daaf27f",
+    "calkit_version": "0.55.5.dev238+g6d1c0d073",
+    "calkit_git_rev": "6d1c0d073f2cd4c0c8c53338e8f57098b00d4e2e",
     "system": {
-      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
-      "os": "Darwin",
-      "os_version": "27.2.0",
-      "machine": "arm64",
-      "processor": "arm",
-      "cpu_count": 10,
-      "memory_gb": 64.0
+      "machine_id": "ec28a92fa12827722ba43796aecf148f",
+      "os": "Linux",
+      "os_version": "7.0.0-1021-aws",
+      "machine": "x86_64",
+      "processor": "",
+      "cpu_count": 4,
+      "memory_gb": 15.3
     }
   },
   "research-flow": {

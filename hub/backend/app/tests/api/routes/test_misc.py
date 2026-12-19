@@ -134,7 +134,13 @@ def test_get_templates(client: TestClient) -> None:
         "description": calkit.templates.find_template(
             "latex/article"
         ).description,
+        "document_kinds": calkit.templates.find_template(
+            "latex/article"
+        ).get_document_kinds(),
     }
+    # What a template starts, so slides only offer slides' templates
+    beamer = next(t for t in latex if t["name"] == "latex/beamer")
+    assert beamer["document_kinds"] == ["slides"]
     assert all(t["kind"] == "latex" and t["title"] for t in latex)
     # A project template is named the way a hub names a project, since that
     # is what gets sent back to create one -- not `project/example-r`
@@ -144,6 +150,7 @@ def test_get_templates(client: TestClient) -> None:
     assert projects[0]["name"] == "calkit/example-basic"
     assert {t["kind"] for t in projects} == {"project"}
     assert all(t["title"] and t["description"] for t in projects)
+    assert all(t["document_kinds"] is None for t in projects)
     # Registry order, so the list is offered in the order it was written
     assert [t["name"] for t in projects] == [
         t.ref for t in calkit.templates.get_templates(kind="project")

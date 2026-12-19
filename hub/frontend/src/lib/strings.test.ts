@@ -37,6 +37,11 @@ describe("trimForSave", () => {
     )
     // With no original, everything is trimmed as before
     expect(trimForSave("one  \ntwo  \n")).toBe("one\ntwo\n")
+    // Markdown keeps a new hard break, but not stray spaces or tabs
+    const md = { markdown: true }
+    expect(trimForSave("one  \ntwo \nthree\t\n  \n", "", md)).toBe(
+      "one  \ntwo\nthree\n",
+    )
   })
 })
 

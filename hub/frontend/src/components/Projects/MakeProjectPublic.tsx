@@ -121,18 +121,18 @@ const MakeProjectPublic = ({
             </AlertDialogBody>
             <AlertDialogFooter gap={3}>
               <Button
-                variant="danger"
-                type="submit"
-                isLoading={isSubmitting || mutation.isPending}
-              >
-                Make public
-              </Button>
-              <Button
                 ref={cancelRef}
                 onClick={onClose}
                 isDisabled={isSubmitting}
               >
                 Cancel
+              </Button>
+              <Button
+                variant="danger"
+                type="submit"
+                isLoading={isSubmitting || mutation.isPending}
+              >
+                Make public
               </Button>
             </AlertDialogFooter>
           </AlertDialogContent>

@@ -308,7 +308,7 @@ def list_comments(
         typer.Argument(
             help="Document to list threads from, including files it inputs, "
             "or a PDF, to list its review file's comments. Defaults to every "
-            "document the pipeline builds into a PDF."
+            "document the pipeline builds or calkit.yaml declares."
         ),
     ] = None,
     unresolved: Annotated[
@@ -319,7 +319,8 @@ def list_comments(
         bool, typer.Option("--json", help="Output result as JSON.")
     ] = False,
 ) -> None:
-    """List review comment threads in LaTeX and Markdown documents."""
+    """List review comment threads in LaTeX, Typst, Markdown, and Quarto
+    documents."""
     import os
 
     import calkit.latex
@@ -348,18 +349,27 @@ def list_comments(
                 typer.echo(f'  On "{c["highlight"]["text"]}"')
             typer.echo(f"  {c['messages'][0]['text']}")
         return
-    docs = (
-        [path]
-        if path is not None
-        else calkit.latex.comment_documents(calkit.load_calkit_info())
-    )
+    if path is not None:
+        docs = [path]
+    else:
+        import calkit.quarto
+
+        ck_info = calkit.load_calkit_info()
+        docs = calkit.latex.comment_documents(ck_info)
+        docs += calkit.quarto.comment_documents(ck_info)
     # Documents can input the same files
     out = []
     seen = set()
     for doc in docs:
         if not os.path.isfile(doc):
             continue
-        for c in calkit.latex.list_comments(doc):
+        if doc.lower().endswith(".qmd"):
+            import calkit.quarto
+
+            threads = calkit.quarto.list_comments(doc)
+        else:
+            threads = calkit.latex.list_comments(doc)
+        for c in threads:
             key = (c["path"], c["line"])
             if key not in seen and not (unresolved and c["resolved"]):
                 seen.add(key)

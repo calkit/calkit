@@ -10,13 +10,13 @@
 import {
   Avatar,
   Box,
-  Portal,
   Button,
   Checkbox,
   Flex,
   Icon,
   IconButton,
   Link,
+  Portal,
   Spinner,
   Text,
   Textarea,
@@ -42,22 +42,25 @@ import { ExternalLinkIcon } from "@chakra-ui/icons"
 import { FaCheck, FaGithub, FaUndo } from "react-icons/fa"
 
 import type { AxiosError } from "axios"
+import mixpanel from "mixpanel-browser"
 import {
   type CommentHighlight,
-  type LatexComments,
   type LatexCommentThread,
+  type LatexComments,
   type ProjectComment,
   ProjectsService,
 } from "../../client"
 import useAuth from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import { handleError } from "../../lib/errors"
+import { safeHref } from "../../lib/strings"
+import { ArtifactCompareModal } from "../Common/ArtifactCompareModal"
 import type { PanelComment } from "../Common/CommentsPanel"
 import PdfDocumentViewer, {
   type HighlightTransform,
   type OnSelectionFinished,
 } from "../Common/PdfDocumentViewer"
-import { safeHref } from "../../lib/strings"
+import ComponentModal, { type ComponentTarget } from "./ComponentModal"
 
 // ---------------------------------------------------------------------------
 // Highlight shape that extends IHighlight with our DB id / comment body
@@ -142,6 +145,8 @@ export function useLatexComments(
   path: string,
   gitRef: string | null | undefined,
   enabled: boolean,
+  // What hub comments to move into the source are kept as
+  artifactType: "publication" | "presentation" = "publication",
 ) {
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
@@ -213,7 +218,7 @@ export function useLatexComments(
     mutationFn: () =>
       ProjectsService.postProjectLatexCommentsMove({
         ...ids,
-        latexCommentsMove: { path, ref },
+        latexCommentsMove: { path, ref, artifact_type: artifactType },
       }).then((response) => response.data),
     onSuccess: (data: LatexComments) => {
       queryClient.setQueryData(queryKey, data)
@@ -308,20 +313,20 @@ export function AddCommentTip({
       <Flex gap={2}>
         <Button
           size="xs"
+          variant="ghost"
+          onClick={onCancel}
+          isDisabled={saving}
+        >
+          Cancel
+        </Button>
+        <Button
+          size="xs"
           variant="primary"
           isDisabled={!text.trim()}
           isLoading={saving}
           onClick={() => void save()}
         >
           Save
-        </Button>
-        <Button
-          size="xs"
-          variant="ghost"
-          onClick={onCancel}
-          isDisabled={saving}
-        >
-          Cancel
         </Button>
       </Flex>
     </Box>
@@ -457,12 +462,14 @@ interface PdfAnnotatorProps {
   ownerName: string
   projectName: string
   publicationPath: string
-  artifactType?: "publication" | "presentation"
+  artifactType?: "publication" | "presentation" | "release"
   gitRef?: string | null
   showResolved?: boolean
   // When true, render page-by-page navigation (prev/next arrows + arrow keys)
   // like a slide carousel. Used for presentation PDFs; off for publications.
   pagedNav?: boolean
+  // Initial zoom, e.g., "page-width"
+  defaultScale?: string
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   externalScrollRef?: MutableRefObject<(h: any) => void>
   // Optional element rendered in the viewer toolbar, e.g. an "Edit LaTeX"
@@ -470,6 +477,11 @@ interface PdfAnnotatorProps {
   toolbarAction?: ReactNode
   // Built from LaTeX, so comments live in its source rather than here
   latex?: boolean
+  // Where to show the PDF's outline rather than in its toolbar
+  contentsContainer?: HTMLElement | null
+  // The outline's section shown, by title, and when another is picked
+  section?: string
+  onSectionChange?: (title: string) => void
 }
 
 export default function PdfAnnotator({
@@ -481,19 +493,53 @@ export default function PdfAnnotator({
   gitRef,
   showResolved = false,
   pagedNav = false,
+  defaultScale,
   externalScrollRef,
   toolbarAction,
   latex = false,
+  contentsContainer,
+  section,
+  onSectionChange,
 }: PdfAnnotatorProps) {
   const { user } = useAuth()
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
+  // A project figure, table, or result the document links to, opened over
+  // it rather than in a new tab
+  const [figurePath, setFigurePath] = useState<string | null>(null)
+  const [component, setComponent] = useState<ComponentTarget | null>(null)
+  const openProjectLink = (href: string) => {
+    let url: URL
+    try {
+      url = new URL(href, window.location.href)
+    } catch {
+      return false
+    }
+    const [, owner, project, page] = url.pathname.split("/")
+    const path = url.searchParams.get("path")
+    if (
+      !path ||
+      owner?.toLowerCase() !== ownerName.toLowerCase() ||
+      project?.toLowerCase() !== projectName.toLowerCase() ||
+      !["figures", "tables", "results"].includes(page)
+    )
+      return false
+    mixpanel.track("Opened component from PDF", {
+      project: `${ownerName}/${projectName}`,
+      doc_path: publicationPath,
+      kind: page,
+    })
+    if (page === "figures") setFigurePath(path)
+    else setComponent({ path })
+    return true
+  }
   const latexComments = useLatexComments(
     ownerName,
     projectName,
     publicationPath,
     gitRef,
     latex,
+    artifactType === "presentation" ? "presentation" : "publication",
   )
 
   const commentsQuery = useQuery({
@@ -727,16 +773,43 @@ export default function PdfAnnotator({
   )
 
   return (
-    <PdfDocumentViewer
-      url={url}
-      highlights={highlights}
-      highlightTransform={highlightTransform}
-      onSelectionFinished={onSelectionFinished}
-      enableAreaSelection={(e) => e.altKey}
-      externalScrollRef={externalScrollRef}
-      pagedNav={pagedNav}
-      source={artifactType}
-      toolbarAction={toolbarAction}
-    />
+    <>
+      <PdfDocumentViewer
+        url={url}
+        highlights={highlights}
+        highlightTransform={highlightTransform}
+        onSelectionFinished={onSelectionFinished}
+        enableAreaSelection={(e) => e.altKey}
+        externalScrollRef={externalScrollRef}
+        pagedNav={pagedNav}
+        defaultScale={defaultScale}
+        source={artifactType}
+        toolbarAction={toolbarAction}
+        onLinkClick={openProjectLink}
+        contentsContainer={contentsContainer}
+        section={section}
+        onSectionChange={onSectionChange}
+      />
+      {figurePath && (
+        <ArtifactCompareModal
+          isOpen
+          onClose={() => setFigurePath(null)}
+          ownerName={ownerName}
+          projectName={projectName}
+          path={figurePath}
+          kind="figure"
+        />
+      )}
+      {component && (
+        <ComponentModal
+          isOpen
+          onClose={() => setComponent(null)}
+          ownerName={ownerName}
+          projectName={projectName}
+          target={component}
+          onChanged={() => {}}
+        />
+      )}
+    </>
   )
 }

@@ -112,6 +112,7 @@ const EditProject = ({ project, isOpen, onClose }: EditProjectProps) => {
             </FormControl>
           </ModalBody>
           <ModalFooter gap={3}>
+            <Button onClick={onCancel}>Cancel</Button>
             <Button
               variant="primary"
               type="submit"
@@ -120,7 +121,6 @@ const EditProject = ({ project, isOpen, onClose }: EditProjectProps) => {
             >
               Save
             </Button>
-            <Button onClick={onCancel}>Cancel</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>

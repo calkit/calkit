@@ -108,6 +108,7 @@ import {
   type PipelineLatexDiff,
 } from "./latex/core";
 import { PDF_REVIEW_VIEW_TYPE, PdfReviewProvider } from "./latex/review";
+import { SourceComments } from "./comments/editor";
 import {
   FigureSourceCodeLensProvider,
   openFiguresCarousel,
@@ -540,6 +541,17 @@ export function activate(context: vscode.ExtensionContext): {
       }),
   });
   pdfReviewProvider = pdfReview;
+  context.subscriptions.push(
+    new SourceComments({
+      promptUpgrade: (message) =>
+        void promptCalkitInstallOrUpgrade({
+          mode: "upgrade",
+          title: "Calkit CLI upgrade required",
+          message,
+        }),
+      log,
+    }),
+  );
   context.subscriptions.push(
     vscode.window.registerCustomEditorProvider(
       PDF_REVIEW_VIEW_TYPE,

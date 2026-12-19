@@ -1108,9 +1108,9 @@ const DocumentEditor = ({
     }
   }
   requestSaveRef.current = requestSave
-  // Cmd/Ctrl+S here, not in an editor opened over this one, which saves
-  // its own file
-  // biome-ignore lint/correctness/useExhaustiveDependencies: requestSave reads refs
+  // Cmd/Ctrl+S anywhere here, e.g., in the comments, not in an editor
+  // opened over this one, which saves its own file; through the ref, since
+  // this is set up before the files load
   useEffect(() => {
     if (!isOpen) return
     const handler = (e: KeyboardEvent) => {
@@ -1120,7 +1120,7 @@ const DocumentEditor = ({
         return
       }
       e.preventDefault()
-      requestSave()
+      requestSaveRef.current()
     }
     document.addEventListener("keydown", handler, true)
     return () => document.removeEventListener("keydown", handler, true)

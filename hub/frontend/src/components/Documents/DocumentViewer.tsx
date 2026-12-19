@@ -85,10 +85,12 @@ import CommentsPanel, {
 } from "../Common/CommentsPanel"
 import InputsRow, { type InputLink } from "../Common/InputsRow"
 import NotBuiltAlert from "../Common/NotBuiltAlert"
+import type { HtmlSelection } from "../Common/SandboxedHtml"
 import FileContent from "../Files/FileContent"
 import PresentationView from "../Presentations/PresentationView"
 import { DocumentView } from "../Publications/DocumentEditor"
 import PdfAnnotator, {
+  AddCommentTip,
   type AnnotationHighlight,
   commentToHighlight,
   latexThreadToHighlight,
@@ -180,7 +182,12 @@ function useHubComments(
       kept_in: "hub",
     })
   const post = useMutation({
-    mutationFn: (vars: { body: string; createIssue: boolean }) =>
+    mutationFn: (vars: {
+      body: string
+      createIssue: boolean
+      // The text it's on, e.g., selected in an HTML build
+      text?: string
+    }) =>
       ProjectsService.postProjectComment({
         ...ids,
         projectCommentPost: {
@@ -189,11 +196,15 @@ function useHubComments(
           comment: vars.body,
           create_github_issue: vars.createIssue,
           git_ref: gitRef ?? null,
+          highlight: vars.text
+            ? { content: { text: vars.text }, position: { kind: "text" } }
+            : null,
         },
       }).then((response) => response.data),
+    // Settled once the comments are back, so a spinner covers the refetch
     onSuccess: () => {
-      onSuccess()
       track("add")
+      return onSuccess()
     },
   })
   const reply = useMutation({
@@ -204,8 +215,8 @@ function useHubComments(
         commentReply: { body: vars.body },
       }).then((response) => response.data),
     onSuccess: () => {
-      onSuccess()
       track("reply")
+      return onSuccess()
     },
   })
   const resolve = useMutation({
@@ -216,8 +227,8 @@ function useHubComments(
         projectCommentPatch: { resolved: vars.resolved },
       }).then((response) => response.data),
     onSuccess: (_data, vars) => {
-      onSuccess()
       track(vars.resolved ? "resolve" : "reopen")
+      return onSuccess()
     },
   })
   return { query, post, reply, resolve }
@@ -834,6 +845,9 @@ export default function DocumentViewer({
     n: number
   } | null>(null)
   const [find, setFind] = useState<{ text: string } | null>(null)
+  // Text selected in an HTML build, which a comment starts from
+  const [htmlSelection, setHtmlSelection] = useState<HtmlSelection | null>(null)
+  const [htmlFind, setHtmlFind] = useState<{ text: string } | null>(null)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const pdfScrollRef = useRef<(h: any) => void>(() => {})
   // What to show: the build when there is one, unless the source is asked
@@ -947,6 +961,8 @@ export default function DocumentViewer({
   const canMove = !at && keptHereThreads > 0 && !!latex.query.data?.can_comment
   const builtCanComment =
     !at && (pdfThreadsInSource ? !!latex.query.data?.can_comment : !!user)
+  const selectableBuild =
+    doc.built?.format === "pdf" || doc.built?.format === "html"
   const builtPanel = {
     comments: [
       ...(pdfThreadsInSource
@@ -958,17 +974,21 @@ export default function DocumentViewer({
       })),
     ],
     isLoading: pdfThreadsInSource ? latex.query.isPending : hub.query.isPending,
-    // A PDF's start from text selected in it, as in Google Docs
-    canComment: builtCanComment && doc.built?.format !== "pdf",
+    // A PDF's or HTML page's start from text selected in it, as in Google
+    // Docs
+    canComment: builtCanComment && !selectableBuild,
     canReply: builtCanComment,
     canResolve: builtCanComment,
     showCreateIssueCheckbox: true,
     defaultCreateIssue: !pdfThreadsInSource,
-    emptyText:
-      doc.built?.format === "pdf" && !at
-        ? "Select text in PDF to comment"
-        : "No comments",
+    emptyText: "No comments",
+    viewOnlyText:
+      builtCanComment && selectableBuild ? "Select text to comment" : undefined,
     onHighlightClick: (c: PanelComment) => {
+      if (doc.built?.format === "html") {
+        if (c.highlightText) setHtmlFind({ text: c.highlightText })
+        return
+      }
       const h = pdfHighlights.find((x) => x.dbId === c.id)
       if (h) pdfScrollRef.current(h)
     },
@@ -1019,9 +1039,7 @@ export default function DocumentViewer({
     },
     onPostReply: (parentId: string, body: string) =>
       source.reply(parentId, body),
-    onResolve: (id: string, resolved: boolean) => {
-      void source.resolve(id, resolved).catch(() => {})
-    },
+    onResolve: (id: string, resolved: boolean) => source.resolve(id, resolved),
   }
   const panel = mode === "source" ? sourcePanel : builtPanel
   const editAction = onEdit && (
@@ -1095,12 +1113,41 @@ export default function DocumentViewer({
     content = <PresentationView presentation={doc.presentation} />
   } else if (mode === "built" && doc.publication) {
     content = (
-      <PublicationView
-        publication={doc.publication}
-        contentsContainer={contentsTarget}
-        section={search.section}
-        onSectionChange={(section) => setSearch({ section })}
-      />
+      <>
+        <PublicationView
+          publication={doc.publication}
+          contentsContainer={contentsTarget}
+          section={search.section}
+          onSectionChange={(section) => setSearch({ section })}
+          htmlComments={{
+            onSelection: builtCanComment ? setHtmlSelection : undefined,
+            highlights: hubComments
+              .filter((c) => showResolved || !c.resolved)
+              .map(
+                (c) =>
+                  (c.highlight as { content?: { text?: string } } | null)
+                    ?.content?.text,
+              )
+              .filter((t): t is string => !!t),
+            find: htmlFind,
+          }}
+        />
+        {htmlSelection && builtCanComment && (
+          <AddCommentTip
+            key={htmlSelection.text}
+            anchor={htmlSelection.rect}
+            onConfirm={async (text, createIssue) => {
+              await hub.post.mutateAsync({
+                body: text,
+                createIssue,
+                text: htmlSelection.text,
+              })
+              setHtmlSelection(null)
+            }}
+            onCancel={() => setHtmlSelection(null)}
+          />
+        )}
+      </>
     )
   } else if (mode === "source" && engine && sourcePath) {
     content = (

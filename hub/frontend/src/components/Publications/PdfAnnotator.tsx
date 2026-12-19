@@ -462,7 +462,7 @@ interface PdfAnnotatorProps {
   ownerName: string
   projectName: string
   publicationPath: string
-  artifactType?: "publication" | "presentation"
+  artifactType?: "publication" | "presentation" | "release"
   gitRef?: string | null
   showResolved?: boolean
   // When true, render page-by-page navigation (prev/next arrows + arrow keys)

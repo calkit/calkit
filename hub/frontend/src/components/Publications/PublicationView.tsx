@@ -4,7 +4,7 @@ import type { ReactNode } from "react"
 import type { Publication } from "../../client"
 import NotBuiltAlert from "../Common/NotBuiltAlert"
 import PdfDocumentViewer from "../Common/PdfDocumentViewer"
-import SandboxedHtml from "../Common/SandboxedHtml"
+import SandboxedHtml, { type HtmlSelection } from "../Common/SandboxedHtml"
 
 interface PubViewProps {
   publication: Publication
@@ -17,6 +17,12 @@ interface PubViewProps {
   // The section shown, by title, and when another is picked
   section?: string
   onSectionChange?: (title: string) => void
+  // For comments on text selected in an HTML build
+  htmlComments?: {
+    onSelection?: (selection: HtmlSelection | null) => void
+    highlights?: string[]
+    find?: { text: string } | null
+  }
 }
 
 function PublicationView({
@@ -25,6 +31,7 @@ function PublicationView({
   contentsContainer,
   section,
   onSectionChange,
+  htmlComments,
 }: PubViewProps) {
   let contentView = <>Not set</>
   if (
@@ -59,6 +66,7 @@ function PublicationView({
         contentsContainer={contentsContainer}
         section={section}
         onSectionChange={onSectionChange}
+        {...htmlComments}
       />
     )
   } else if (

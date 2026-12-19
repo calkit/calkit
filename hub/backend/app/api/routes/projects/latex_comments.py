@@ -585,7 +585,7 @@ def post_project_latex_comment(
     current_user: CurrentUser,
 ) -> LatexComments:
     """Start a thread on some text selected in the PDF, in its source above
-    the paragraph it's in, or on the whole document without a selection."""
+    the paragraph it's in, or at its top without a selection."""
     doc = _open_document(
         owner_name,
         project_name,
@@ -638,9 +638,9 @@ def post_project_latex_comment(
 
     def edit(read: Read) -> dict[str, str]:
         if paragraph is None:
-            # On the whole document, with the others on it
+            # Without a place, at the top, as from an older client
             lines = (read(doc.source) or "").split("\n")
-            calkit.latex.add_document_comment(doc.source, lines, tc)
+            calkit.latex.add_comment_at_top(doc.source, lines, tc)
             where["path"] = doc.source
             return {doc.source: "\n".join(lines)}
         blk = calkit.latex.locate_block(doc.source, text=paragraph, read=read)
@@ -868,7 +868,7 @@ def post_project_latex_comments_move(
                 # Keep what it was about, since where can't be found
                 tc.entries[0].text = f'On "{quote}": {tc.entries[0].text}'
                 tc.highlight, tc.highlight_occ = None, 0
-            # Without a place, it's on the whole document, added below
+            # Without a place, it goes at the top
             if blk is None:
                 whole.append(tc)
             else:
@@ -883,13 +883,11 @@ def post_project_latex_comments_move(
                 files[path] = (read(path) or "").split("\n")
             tc.typst = calkit.latex.is_typst(path)
             calkit.latex.add_comment(files[path], lineno, tc)
-        # Last, since they may be anywhere in the file, in creation order
+        # Last, so the places above don't move, in creation order
         for tc in whole:
             if doc.source not in files:
                 files[doc.source] = (read(doc.source) or "").split("\n")
-            calkit.latex.add_document_comment(
-                doc.source, files[doc.source], tc
-            )
+            calkit.latex.add_comment_at_top(doc.source, files[doc.source], tc)
         return {path: "\n".join(lines) for path, lines in files.items()}
 
     commit = _commit(

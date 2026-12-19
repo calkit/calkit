@@ -188,8 +188,8 @@ def test_latex_comments(
         ]
         assert origin_file("paper/main.tex").endswith("% An unrelated edit\n")
         assert "resolved=true" in origin_file("paper/intro.tex")
-        # A comment without a selection is on the whole document, under a
-        # heading at the top of its body
+        # A comment without a selection, as from an older client, goes at
+        # the top of its body
         resp = client.post(
             URL,
             json={"path": "paper/main.pdf", "comment": "Nice paper."},
@@ -199,11 +199,9 @@ def test_latex_comments(
         main = origin_file("paper/main.tex").split("\n")
         tc = calkit.latex.parse_comments(main)[0]
         assert tc.text == "Nice paper." and tc.highlight is None
-        assert main[tc.lineno - 3 : tc.lineno - 1] == [
-            "\\begin{document}",
-            calkit.latex.get_document_comments_heading("paper/main.tex"),
-        ]
-        assert main[tc.lineno + tc.nlines] == "\\section{Introduction}"
+        # At the top of the body, right above its first line
+        assert main[tc.lineno - 2] == "\\begin{document}"
+        assert main[tc.lineno - 1 + tc.nlines] == "\\section{Introduction}"
         # An equation, which has no words to find it by, is found by its
         # symbols
         hits = layout.find("\u0394u = \u03b1mc2")
@@ -325,12 +323,10 @@ def test_latex_comments(
         assert resp.status_code == 200, resp.text
         assert resp.json()["source"] == "notes/notes.typ"
         notes_lines = origin_file("notes/notes.typ").split("\n")
-        # A comment on the whole document goes in its own block at the top
-        assert notes_lines[0] == "// Comments on the whole document"
-        assert notes_lines[1].startswith("// COMMENT id=")
-        assert notes_lines[3:6] == [
+        # One without a selection goes at the top
+        assert notes_lines[0].startswith("// COMMENT id=")
+        assert notes_lines[2:4] == [
             "//     Typst too.",
-            "",
             '#import "calkit.typ": *',
         ]
 
@@ -442,12 +438,12 @@ def test_post_project_latex_comments_move(
     assert tc.entries[0].email == owner.email
     assert src[tc.lineno - 1 + tc.nlines].startswith("The model fits")
     assert texts["How quickly?"]["position"] is not None
-    # One whose paragraph is gone goes on the whole document, quoting what
-    # it was about, still resolved
+    # One whose paragraph is gone goes at the top, quoting what it was
+    # about, still resolved
     tc = next(t for t in threads if t.text.endswith("Cut this?"))
     assert tc.text == 'On "A final paragraph": Cut this?'
     assert tc.resolved and tc.highlight is None
-    # Those on the whole document go at the top of its body, in order
+    # Those without a place go at the top of its body, in order
     top = [
         t.text
         for t in threads

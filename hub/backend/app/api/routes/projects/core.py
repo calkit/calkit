@@ -5534,7 +5534,12 @@ def make_comment_issue_footer(
     """The end of an issue made from a comment, saying where the comment is,
     as a link to the file at the commit it was made on and as fields in an
     HTML comment that tooling can read, so the issue leads back to it.
+
+    The project is named with its hub, e.g., ``calkit.io/someone/paper``,
+    as calkit.yaml's ``hub`` names one, and keys are snake case.
     """
+    from urllib.parse import urlsplit
+
     target = source_path or path
     # Paths are the project's, which may be in a folder of its repo
     repo_target = (
@@ -5550,14 +5555,15 @@ def make_comment_issue_footer(
         if page:
             where += f", page {page}"
         lines.append(f"At [{where}]({url}) in `{rev[:7]}`.")
+    hub = urlsplit(settings.frontend_host).netloc or settings.frontend_host
     fields = {
-        "project": f"{project.owner_account_name}/{project.name}",
+        "project": f"{hub}/{project.owner_account_name}/{project.name}",
         "path": path,
         "rev": rev,
         "source": source_path,
         "line": line,
         "page": page,
-        "comment-id": comment_id,
+        "comment_id": comment_id,
     }
     lines.append(
         "<!-- calkit-comment\n"
@@ -8385,12 +8391,14 @@ def get_project_documents(
             document.files = list_folder_documents(document.path) or None
         document.stage = document.stage or stage_names.get(document.path)
         resp.append(document)
-    # Folders of documents by their usual names, shown until declared
+    # Folders of documents by their usual names, shown until they're
+    # declared, without the files in them declared on their own, which are
+    # listed already
     declared = [d.path.strip("/") for d in resp]
     for folder in DOCUMENT_FOLDER_NAMES:
-        if any(p == folder or p.startswith(f"{folder}/") for p in declared):
+        if any(p == folder or folder.startswith(f"{p}/") for p in declared):
             continue
-        files = list_folder_documents(folder)
+        files = [f for f in list_folder_documents(folder) if f not in declared]
         if files:
             resp.append(
                 Document(

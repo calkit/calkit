@@ -28,8 +28,7 @@ pipeline:
 <!-- TODO: needs human review -->
 
 `calkit new document report/report.qmd --title "My report"` writes a
-starter with the title in its front matter and declares it in
-`calkit.yaml`.
+starter with the title in its front matter.
 Add `--kind`, e.g., `report`, to declare it a publication,
 or `--kind slides` for a Reveal.js presentation.
 It gets a stage that renders it, named for its folder, e.g., `report`,

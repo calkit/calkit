@@ -437,24 +437,26 @@ def test_new_document(tmp_dir):
         assert f.read() == "# Plain\n"
     assert repo.is_dirty(untracked_files=True)
     assert repo.head.commit.message.strip() == "Add document notes/myst.md"
-    # Neither Markdown document gets a stage, MyST having no myst.yml
-    paths = [
-        (d["path"], d.get("stage"))
-        for d in calkit.load_calkit_info()["documents"]
-    ]
-    assert paths == [
-        ("drafts/main.tex", "drafts"),
-        ("talk/talk.qmd", "talk"),
-        ("paper/paper.typ", "paper"),
-        ("notes/myst.md", None),
-        ("notes/plain.md", None),
-    ]
+    # Only the one with a description is declared, since the others are
+    # found by the stages building them or, in notes/, their folder, which
+    # gives neither Markdown document a stage, MyST having no myst.yml
+    ck_info = calkit.load_calkit_info()
+    assert [d["path"] for d in ck_info["documents"]] == ["drafts/main.tex"]
+    assert {
+        name: s["target_path"]
+        for name, s in ck_info["pipeline"]["stages"].items()
+    } == {
+        "drafts": "drafts/main.tex",
+        "talk": "talk/talk.qmd",
+        "paper": "paper/paper.typ",
+    }
     # Refusals: unknown extension, --myst on a non-Markdown file, a path
     # already declared anywhere, an existing file, and a path outside
     for args, message in [
         (["notes/doc.docx"], "Unknown document format"),
         (["notes/doc.tex", "--myst"], "--myst only applies"),
         (["drafts/main.tex", "-f"], "already declared as a document"),
+        (["talk/talk.qmd", "-f"], "already built by stage 'talk'"),
         (["notes/README"], "Unknown document format"),
         (["../outside.md"], "inside the project"),
     ]:
@@ -475,7 +477,8 @@ def test_new_document(tmp_dir):
     with open("paper/paper.tex") as f:
         assert "\\title{T}" in f.read()
     # Its folder's name taken, its stage's is numbered
-    assert calkit.load_calkit_info()["documents"][-1]["stage"] == "paper-2"
+    stages = calkit.load_calkit_info()["pipeline"]["stages"]
+    assert stages["paper-2"]["target_path"] == "paper/paper.tex"
     # So is a path declared as a publication or presentation
     with open("calkit.yaml") as f:
         ck_yaml = f.read()
@@ -528,7 +531,10 @@ def test_new_document(tmp_dir):
         "kind": "slides",
         "stage": "deck",
     }
-    assert ck_info["documents"][-1]["path"] == "ieee/paper.typ"
+    assert ck_info["documents"][-1]["path"] == "drafts/main.tex"
+    assert ck_info["pipeline"]["stages"]["ieee"]["target_path"] == (
+        "ieee/paper.typ"
+    )
     assert not [
         p
         for p in repo.untracked_files
@@ -617,7 +623,7 @@ def test_new_document(tmp_dir):
         "environment": "_system",
         "target_path": "built/paper.typ",
     }
-    assert ck_info["documents"][-1]["stage"] == "built-paper"
+    assert ck_info["documents"][-1]["path"] == "drafts/main.tex"
     res = new_document(
         "built/talk.qmd", "--title", "T", "--stage", "built-paper"
     )
@@ -640,6 +646,13 @@ def test_new_document(tmp_dir):
     assert res.exit_code == 0, res.output
     with open("notes/other.markdown") as f:
         assert f.read() == "# Other\n"
+    # One nothing else would find is declared
+    res = new_document("loose/plain.md", "--title", "Loose")
+    assert res.exit_code == 0, res.output
+    assert calkit.load_calkit_info()["documents"][-1] == {
+        "path": "loose/plain.md",
+        "title": "Loose",
+    }
 
 
 def test_new_publication(tmp_dir):

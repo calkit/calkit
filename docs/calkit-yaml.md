@@ -331,7 +331,10 @@ addressing can be added without reshaping what a result is.
 
 #### `Document`
 
-A document not yet labeled a publication or presentation.
+A document not yet labeled a publication or presentation, declared
+when it needs a description, or when nothing else would find it, since
+one in a usual folder of them, e.g., `docs`, or built by a stage is
+found without being declared.
 
 Its format is read from its extension, e.g., `.tex` for LaTeX or
 `.qmd` for Quarto. Labeling it moves its entry into `publications`

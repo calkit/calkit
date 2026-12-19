@@ -575,8 +575,39 @@ class Table(_CalkitObject):
     """
 
 
+# Folders whose Markdown and Quarto files are documents without being
+# declared
+DOCUMENT_FOLDER_NAMES = ("docs", "documentation", "notes")
+FOLDER_DOCUMENT_EXTENSIONS = (".md", ".markdown", ".qmd")
+# Sources a stage builds that are documents without being declared
+STAGE_DOCUMENT_EXTENSIONS = (".tex", ".typ", ".qmd", ".md", ".markdown")
+
+
+def is_detected_document(path: str, staged: bool = False) -> bool:
+    """Whether a document is found without being declared: in one of the
+    usual folders of them, or, if a stage builds it, as that stage's
+    source.
+    """
+    import posixpath
+
+    parts = posixpath.normpath(path).split("/")
+    ext = posixpath.splitext(path)[1].lower()
+    if any(p.startswith((".", "_")) for p in parts):
+        return False
+    if (
+        len(parts) > 1
+        and parts[0] in DOCUMENT_FOLDER_NAMES
+        and ext in FOLDER_DOCUMENT_EXTENSIONS
+    ):
+        return True
+    return staged and ext in STAGE_DOCUMENT_EXTENSIONS
+
+
 class Document(_CalkitObject):
-    """A document not yet labeled a publication or presentation.
+    """A document not yet labeled a publication or presentation, declared
+    when it needs a description, or when nothing else would find it, since
+    one in a usual folder of them, e.g., ``docs``, or built by a stage is
+    found without being declared.
 
     Its format is read from its extension, e.g., ``.tex`` for LaTeX or
     ``.qmd`` for Quarto. Labeling it moves its entry into ``publications``

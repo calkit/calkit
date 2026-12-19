@@ -35,8 +35,8 @@ import {
 } from "@chakra-ui/react"
 import { Transaction } from "@codemirror/state"
 import { hoverTooltip, keymap } from "@codemirror/view"
-import { useQuery } from "@tanstack/react-query"
-import { useBlocker } from "@tanstack/react-router"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useBlocker, useNavigate } from "@tanstack/react-router"
 import type { AxiosError } from "axios"
 import { EditorView } from "codemirror"
 import { load as yamlLoad } from "js-yaml"
@@ -63,6 +63,7 @@ import {
   getLabel,
 } from "../../lib/documentEngine"
 import type { DocumentPreview } from "../../lib/documentPreview"
+import { setGuestEditing, setPostLoginRedirect } from "../../lib/auth"
 import { handleError } from "../../lib/errors"
 import { commentDate } from "../../lib/latexComments"
 import { type ProjectFile, ext, loadLatexProject } from "../../lib/latexProject"
@@ -87,6 +88,9 @@ interface DocumentEditorProps {
   onCommentsOpenChange?: (open: boolean) => void
   // What the pipeline last built from the document, if it's a publication
   publication?: Publication
+  // Saves to the user's own session, with a pull request, since they can't
+  // write to the project
+  guest?: boolean
 }
 
 // How long typing pauses before the draft renders, unless the engine says,
@@ -442,8 +446,11 @@ const DocumentEditor = ({
   commentsOpen: commentsOpenProp,
   onCommentsOpenChange: onCommentsOpenChangeProp,
   publication,
+  guest = false,
 }: DocumentEditorProps) => {
   const showToast = useCustomToast()
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
   // Kept here when the page doesn't keep it, e.g., in its address
   const [ownCommentsOpen, setOwnCommentsOpen] = useState(false)
   const commentsOpen = onCommentsOpenChangeProp
@@ -506,18 +513,84 @@ const DocumentEditor = ({
   const previewPath = engine.getPreviewPath(activePath, docPath)
   const defaultMessage = `Update ${docPath}`
   const [commitMessage, setCommitMessage] = useState(defaultMessage)
+  // A guest's session, read and written through the hub's GitHub App, and
+  // its head, which the files load at, since a branch the hub just pushed
+  // may not be in its clone yet
+  const sessionKey = ["projects", ownerName, projectName, "editing-session"]
+  const sessionHeadRef = useRef<string | null>(null)
+  const fetchSession = async () => {
+    const state = await ProjectsService.getProjectEditingSession({
+      owner_name: ownerName,
+      project_name: projectName,
+    }).then((response) => response.data)
+    sessionHeadRef.current = state.head_sha ?? null
+    queryClient.setQueryData(sessionKey, state)
+    return state
+  }
+  const sessionQuery = useQuery({
+    queryKey: sessionKey,
+    queryFn: fetchSession,
+    enabled: guest && isOpen,
+    staleTime: 0,
+  })
+  const editingSession = guest ? sessionQuery.data : undefined
+  const saveToSession = async (
+    files: { path: string; text: string }[],
+    message: string,
+    base: string | null,
+  ) => {
+    for (const { path, text } of files) {
+      const state = await ProjectsService.postProjectEditingSessionFile({
+        owner_name: ownerName,
+        project_name: projectName,
+        editingSessionFile: { path, text, message, base: base ?? "" },
+      }).then((response) => response.data)
+      sessionHeadRef.current = state.head_sha ?? null
+      queryClient.setQueryData(sessionKey, state)
+      base = state.head_sha ?? null
+    }
+  }
   const git = useGitBuffers({
     ownerName,
     projectName,
     enabled: ready && isOpen,
     isEditable: (path) => engine.editable.has(ext(path)),
     editorName: engine.name,
+    ...(guest && {
+      saveFiles: saveToSession,
+      fetchHead: async () => (await fetchSession()).head_sha ?? null,
+    }),
   })
   const loadFiles = (fresh?: boolean) =>
     loadLatexProject(ownerName, projectName, docPath, deps, {
       fresh,
       kinds: engine.kinds,
+      ref: guest ? sessionHeadRef.current ?? undefined : undefined,
     })
+  // Unsaved edits kept while a guest signs in to save them
+  const stashKey = `guest_edits:${ownerName}/${projectName}/${docPath}`
+  const signInToSave = () => {
+    const edits: Record<string, string> = {}
+    for (const path of git.dirtyRef.current) {
+      edits[path] = git.buffersRef.current.get(path) ?? ""
+    }
+    localStorage.setItem(stashKey, JSON.stringify(edits))
+    setGuestEditing()
+    setPostLoginRedirect(`${window.location.pathname}${window.location.search}`)
+    leavingRef.current = true
+    navigate({ to: "/login" })
+  }
+  const pullMain = async () => {
+    try {
+      await ProjectsService.postProjectEditingSessionPull({
+        owner_name: ownerName,
+        project_name: projectName,
+      })
+      await pull()
+    } catch (e) {
+      handleError(e as AxiosError, showToast)
+    }
+  }
   const {
     data: projectFiles,
     error: loadError,
@@ -553,6 +626,13 @@ const DocumentEditor = ({
     if (!projectFiles || initializedRef.current) return
     initializedRef.current = true
     git.addFiles(projectFiles.files, projectFiles.commitSha)
+    const stashed = localStorage.getItem(stashKey)
+    if (stashed) {
+      localStorage.removeItem(stashKey)
+      for (const [path, text] of Object.entries(JSON.parse(stashed))) {
+        if (git.buffersRef.current.has(path)) git.edit(path, String(text))
+      }
+    }
     setActivePath(docPath)
     setReady(true)
   }, [projectFiles, docPath])
@@ -1056,6 +1136,10 @@ const DocumentEditor = ({
   const requestSaveRef = useRef(() => {})
   const requestSave = () => {
     if (git.saving || !ready) return
+    if (guest && !user) {
+      if (git.dirtyRef.current.size > 0) signInToSave()
+      return
+    }
     const unresolved = git.unresolved()
     if (unresolved.length > 0) {
       showToast(
@@ -1096,7 +1180,11 @@ const DocumentEditor = ({
           setSavedHere(true)
           setCommitMessage(defaultMessage)
           commitModal.onClose()
-          showToast("Saved", "Changes committed", "success")
+          showToast(
+            "Saved",
+            guest ? "Saved to session" : "Changes committed",
+            "success",
+          )
           return
         }
       }
@@ -1221,13 +1309,39 @@ const DocumentEditor = ({
                 ↻ Pull updates
               </Button>
             )}
+            {editingSession?.pr_url && (
+              <Link
+                href={editingSession.pr_url}
+                isExternal
+                fontSize="sm"
+                whiteSpace="nowrap"
+                title="Your saves go here for the project's owners to review"
+              >
+                Session · PR #{editingSession.pr_number}
+              </Link>
+            )}
+            {(editingSession?.behind ?? 0) > 0 && (
+              <Button
+                size="sm"
+                onClick={pullMain}
+                isLoading={git.pulling}
+                title={`${editingSession?.behind} new commit(s) on ${editingSession?.default_branch}`}
+              >
+                Pull {editingSession?.default_branch}
+              </Button>
+            )}
             <Button
               size="sm"
               onClick={requestSave}
               isLoading={git.saving}
-              isDisabled={git.dirty.size === 0 || git.pulling}
+              isDisabled={
+                git.dirty.size === 0 ||
+                git.pulling ||
+                Boolean(editingSession?.problem)
+              }
+              title={editingSession?.problem || undefined}
             >
-              Save
+              {guest && !user ? "Sign in to save" : "Save"}
             </Button>
             <Text fontSize="xs" color="ui.dim" whiteSpace="nowrap">
               <Kbd>{IS_MAC ? "⌘" : "Ctrl"}</Kbd>+<Kbd>S</Kbd> to save

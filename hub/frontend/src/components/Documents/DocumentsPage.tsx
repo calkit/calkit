@@ -469,11 +469,24 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
       search: (prev: any) => ({ ...prev, ...change }),
       replace,
     } as any)
-  const { userHasWriteAccess } = useProject(accountName, projectName)
+  const { userHasWriteAccess, projectRequest } = useProject(
+    accountName,
+    projectName,
+  )
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
   // Changes are committed to the default branch, so not offered on another
   const canWrite = userHasWriteAccess && !ref
+  // Others can edit a public project's drafts in a session of their own
+  const isGuest =
+    !userHasWriteAccess && Boolean(projectRequest.data?.is_public) && !ref
+  const getEditableTarget = (doc: Parameters<typeof getEditTarget>[0]) => {
+    const target = getEditTarget(doc)
+    if (canWrite || (isGuest && target && target.kind !== "latex")) {
+      return target
+    }
+    return null
+  }
   const documentsQuery = useQuery({
     queryKey: ["projects", accountName, projectName, "documents", ref],
     queryFn: () =>
@@ -868,9 +881,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
               userHasWriteAccess={userHasWriteAccess}
               onClose={closeViewer}
               onEdit={
-                canWrite && getEditTarget(selected)
-                  ? () => edit(selected)
-                  : undefined
+                getEditableTarget(selected) ? () => edit(selected) : undefined
               }
               onLabel={(labelCategory, kind) =>
                 labelMutation.mutate({
@@ -894,9 +905,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
               gitRef={ref}
               isActive={i === active}
               onOpen={() => open(doc)}
-              onEdit={
-                canWrite && getEditTarget(doc) ? () => edit(doc) : undefined
-              }
+              onEdit={getEditableTarget(doc) ? () => edit(doc) : undefined}
             />
           ))}
         </SimpleGrid>
@@ -981,9 +990,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
           userHasWriteAccess={userHasWriteAccess}
           onClose={closeViewer}
           onEdit={
-            canWrite && getEditTarget(selected)
-              ? () => edit(selected)
-              : undefined
+            getEditableTarget(selected) ? () => edit(selected) : undefined
           }
           onLabel={(labelCategory, kind) =>
             labelMutation.mutate({
@@ -1010,25 +1017,28 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
           }
         />
       )}
-      {userHasWriteAccess && editTarget && editTarget.kind !== "latex" && (
-        <DocumentEditor
-          engine={getDraftEngine(editTarget.path)!}
-          isOpen
-          onClose={closeEditor}
-          ownerName={accountName}
-          projectName={projectName}
-          docPath={editTarget.path}
-          deps={
-            (selected?.publication ?? selected?.presentation)?.stage_info
-              ?.deps ?? undefined
-          }
-          publication={selected?.publication}
-          commentsOpen={Boolean(search.editor_comments)}
-          onCommentsOpenChange={(open) =>
-            navigate({ editor_comments: open || undefined })
-          }
-        />
-      )}
+      {(userHasWriteAccess || isGuest) &&
+        editTarget &&
+        editTarget.kind !== "latex" && (
+          <DocumentEditor
+            guest={!userHasWriteAccess}
+            engine={getDraftEngine(editTarget.path)!}
+            isOpen
+            onClose={closeEditor}
+            ownerName={accountName}
+            projectName={projectName}
+            docPath={editTarget.path}
+            deps={
+              (selected?.publication ?? selected?.presentation)?.stage_info
+                ?.deps ?? undefined
+            }
+            publication={selected?.publication}
+            commentsOpen={Boolean(search.editor_comments)}
+            onCommentsOpenChange={(open) =>
+              navigate({ editor_comments: open || undefined })
+            }
+          />
+        )}
     </Box>
   )
 }

@@ -34,6 +34,22 @@ the one it'd be exported as, e.g., `paper/paper.pdf`,
 with the stage that builds it;
 one built into a site, e.g., with Quarto or MyST, is listed by its source.
 
+## Editing sessions
+
+<!-- TODO: needs human review -->
+
+Anyone with the link to a public project can open its Quarto, Typst, MyST,
+and Markdown documents in the hub's editor, without signing in.
+Saving asks them to sign in, with GitHub, Google, or email,
+and brings them back with their edits.
+Collaborators who can write to the project save to its default branch.
+Everyone else saves to a session of their own:
+a branch Calkit's GitHub App pushes to the project's repo,
+with a pull request for you to review and merge.
+They can pull the default branch into their session
+when it has changes they don't have.
+Sessions need Calkit's GitHub App installed on the project's repo.
+
 ## Citing project components
 
 <!-- TODO: needs human review -->

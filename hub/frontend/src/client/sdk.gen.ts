@@ -95,6 +95,7 @@ import type {
   DocumentLabelPost,
   DocumentPdfExportPost,
   DocumentPost,
+  EditingSessionFile,
   EmailChangeCode,
   EmailVerificationConfirm,
   EmailVerificationToken,
@@ -173,6 +174,8 @@ import type {
   GetProjectDvcOutputsResponses,
   GetProjectDvcOutputTextDiffErrors,
   GetProjectDvcOutputTextDiffResponses,
+  GetProjectEditingSessionErrors,
+  GetProjectEditingSessionResponses,
   GetProjectEnvironmentsErrors,
   GetProjectEnvironmentsResponses,
   GetProjectErrors,
@@ -440,6 +443,10 @@ import type {
   PostProjectDocumentResponses,
   PostProjectDvcFileErrors,
   PostProjectDvcFileResponses,
+  PostProjectEditingSessionFileErrors,
+  PostProjectEditingSessionFileResponses,
+  PostProjectEditingSessionPullErrors,
+  PostProjectEditingSessionPullResponses,
   PostProjectEnvironmentErrors,
   PostProjectEnvironmentResponses,
   PostProjectErrors,
@@ -10474,6 +10481,140 @@ export class ProjectsService {
         ...options?.headers,
         ...params.headers,
       },
+    })
+  }
+
+  /**
+   * Get Project Editing Session
+   *
+   * Where the signed-in user's edits to a project they can't write to
+   * go, and what the editor builds on.
+   */
+  public static getProjectEditingSession<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectEditingSessionResponses,
+    GetProjectEditingSessionErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectEditingSessionResponses,
+      GetProjectEditingSessionErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/editing-session",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Editing Session File
+   *
+   * Save a file to the user's session, starting it, with a pull request,
+   * if this is its first save.
+   */
+  public static postProjectEditingSessionFile<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      editingSessionFile: EditingSessionFile
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectEditingSessionFileResponses,
+    PostProjectEditingSessionFileErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { key: "editingSessionFile", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectEditingSessionFileResponses,
+      PostProjectEditingSessionFileErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/editing-session/files",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Project Editing Session Pull
+   *
+   * Merge the default branch into the user's session, bringing in
+   * changes made there since it started.
+   */
+  public static postProjectEditingSessionPull<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectEditingSessionPullResponses,
+    PostProjectEditingSessionPullErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectEditingSessionPullResponses,
+      PostProjectEditingSessionPullErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/editing-session/pull",
+      ...options,
+      ...params,
     })
   }
 }

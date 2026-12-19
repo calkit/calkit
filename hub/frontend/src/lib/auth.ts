@@ -152,6 +152,20 @@ export const forceRefreshAccessToken = async (): Promise<string | null> => {
   }
 }
 
+/**
+ * Marks this browser session as signing in to save edits to a project the
+ * user can't write to, so it goes back to them rather than to installing
+ * the GitHub App, which a guest has no use for.
+ */
+export const setGuestEditing = (): void => {
+  if (typeof window === "undefined") return
+  sessionStorage.setItem("guest_editing", "1")
+}
+
+export const isGuestEditing = (): boolean =>
+  typeof window !== "undefined" &&
+  sessionStorage.getItem("guest_editing") === "1"
+
 /** Where to land after the next login; read back by popPostLoginRedirect. */
 export const setPostLoginRedirect = (target: string): void => {
   if (typeof window === "undefined") return

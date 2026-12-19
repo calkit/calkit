@@ -2622,6 +2622,120 @@ export const DvcPipelineStageSchema = {
   title: "DvcPipelineStage",
 } as const
 
+export const EditingSessionSchema = {
+  properties: {
+    branch: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Branch",
+    },
+    exists: {
+      type: "boolean",
+      title: "Exists",
+      default: false,
+    },
+    head_sha: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Head Sha",
+    },
+    default_branch: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Default Branch",
+    },
+    behind: {
+      type: "integer",
+      title: "Behind",
+      default: 0,
+    },
+    pr_number: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Pr Number",
+    },
+    pr_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Pr Url",
+    },
+    problem: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Problem",
+    },
+  },
+  type: "object",
+  title: "EditingSession",
+} as const
+
+export const EditingSessionFileSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    text: {
+      type: "string",
+      title: "Text",
+    },
+    message: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Message",
+    },
+    base: {
+      type: "string",
+      title: "Base",
+    },
+  },
+  type: "object",
+  required: ["path", "text", "base"],
+  title: "EditingSessionFile",
+} as const
+
 export const EmailChangeCodeSchema = {
   properties: {
     email: {

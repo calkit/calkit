@@ -1508,6 +1508,66 @@ export type DvcPipelineStage = {
 }
 
 /**
+ * EditingSession
+ */
+export type EditingSession = {
+  /**
+   * Branch
+   */
+  branch?: string | null
+  /**
+   * Exists
+   */
+  exists?: boolean
+  /**
+   * Head Sha
+   */
+  head_sha?: string | null
+  /**
+   * Default Branch
+   */
+  default_branch?: string | null
+  /**
+   * Behind
+   */
+  behind?: number
+  /**
+   * Pr Number
+   */
+  pr_number?: number | null
+  /**
+   * Pr Url
+   */
+  pr_url?: string | null
+  /**
+   * Problem
+   */
+  problem?: string | null
+}
+
+/**
+ * EditingSessionFile
+ */
+export type EditingSessionFile = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Text
+   */
+  text: string
+  /**
+   * Message
+   */
+  message?: string | null
+  /**
+   * Base
+   */
+  base: string
+}
+
+/**
  * EmailChangeCode
  */
 export type EmailChangeCode = {
@@ -18223,6 +18283,114 @@ export type PostProjectLatexCommentsMoveResponses = {
 
 export type PostProjectLatexCommentsMoveResponse =
   PostProjectLatexCommentsMoveResponses[keyof PostProjectLatexCommentsMoveResponses]
+
+export type GetProjectEditingSessionData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/editing-session"
+}
+
+export type GetProjectEditingSessionErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectEditingSessionError =
+  GetProjectEditingSessionErrors[keyof GetProjectEditingSessionErrors]
+
+export type GetProjectEditingSessionResponses = {
+  /**
+   * Successful Response
+   */
+  200: EditingSession
+}
+
+export type GetProjectEditingSessionResponse =
+  GetProjectEditingSessionResponses[keyof GetProjectEditingSessionResponses]
+
+export type PostProjectEditingSessionFileData = {
+  body: EditingSessionFile
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/editing-session/files"
+}
+
+export type PostProjectEditingSessionFileErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectEditingSessionFileError =
+  PostProjectEditingSessionFileErrors[keyof PostProjectEditingSessionFileErrors]
+
+export type PostProjectEditingSessionFileResponses = {
+  /**
+   * Successful Response
+   */
+  200: EditingSession
+}
+
+export type PostProjectEditingSessionFileResponse =
+  PostProjectEditingSessionFileResponses[keyof PostProjectEditingSessionFileResponses]
+
+export type PostProjectEditingSessionPullData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/editing-session/pull"
+}
+
+export type PostProjectEditingSessionPullErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectEditingSessionPullError =
+  PostProjectEditingSessionPullErrors[keyof PostProjectEditingSessionPullErrors]
+
+export type PostProjectEditingSessionPullResponses = {
+  /**
+   * Successful Response
+   */
+  200: EditingSession
+}
+
+export type PostProjectEditingSessionPullResponse =
+  PostProjectEditingSessionPullResponses[keyof PostProjectEditingSessionPullResponses]
 
 export type GetReferencesData = {
   body?: never

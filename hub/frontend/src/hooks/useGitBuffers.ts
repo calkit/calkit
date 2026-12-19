@@ -27,7 +27,13 @@ interface Options {
   // Whether a text file can be edited and saved, rather than only read
   isEditable: (path: string) => boolean
   // Commits files, by default to the branch being edited
-  saveFiles?: (files: SavedFile[], message: string) => Promise<void>
+  saveFiles?: (
+    files: SavedFile[],
+    message: string,
+    base: string | null,
+  ) => Promise<void>
+  // What saving builds on, by default origin's head of that branch
+  fetchHead?: () => Promise<string | null>
   // For analytics, e.g., "Quarto"
   editorName: string
 }
@@ -44,6 +50,7 @@ const useGitBuffers = ({
   enabled,
   isEditable,
   saveFiles,
+  fetchHead,
   editorName,
 }: Options) => {
   const showToast = useCustomToast()
@@ -104,6 +111,7 @@ const useGitBuffers = ({
   }
   const fetchRemoteHead = async (): Promise<string | null> => {
     try {
+      if (fetchHead) return await fetchHead()
       const head = await ProjectsService.getProjectGitRemoteHead({
         owner_name: ownerName,
         project_name: projectName,
@@ -315,7 +323,7 @@ const useGitBuffers = ({
             result = "behind"
             break
           }
-          await (saveFiles ?? commitFiles)([file], message)
+          await (saveFiles ?? commitFiles)([file], message, baseShaRef.current)
           baseBuffersRef.current.set(file.path, file.text)
           // TODO: have the hub say which commit it made, and on what, since
           // a push landing between it and this read is taken as ours

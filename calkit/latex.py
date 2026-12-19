@@ -16,7 +16,12 @@ from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
-from calkit.core import LOCAL_DIR, OUTPUT_SOURCE_DATE_EPOCH, ensure_local_dir
+from calkit.core import (
+    LOCAL_DIR,
+    OUTPUT_SOURCE_DATE_EPOCH,
+    ensure_local_dir,
+    is_path_within,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -1581,13 +1586,6 @@ def _make_writable(path: str) -> None:
         os.chmod(path, os.stat(path).st_mode | stat.S_IWUSR)
 
 
-def _is_within(path: str, base: str) -> bool:
-    try:
-        return os.path.commonpath([path, base]) == base
-    except ValueError:
-        return False
-
-
 def _within_project(path: str, root: str) -> bool:
     """Whether a file is really in the project, rather than reached through
     a link out of it, e.g., a symlink committed to Git, so nothing outside
@@ -1596,7 +1594,7 @@ def _within_project(path: str, root: str) -> bool:
     """
     real = os.path.realpath(path)
     real_root = os.path.realpath(root)
-    if _is_within(real, real_root):
+    if is_path_within(real, real_root):
         return True
     # A cache kept elsewhere, only looked for when a link leaves the project
     dvc_dir = os.path.join(real_root, ".dvc")
@@ -1614,7 +1612,7 @@ def _within_project(path: str, root: str) -> bool:
         )
         if match:
             cache = os.path.realpath(os.path.join(dvc_dir, match.group(1)))
-            if _is_within(real, cache):
+            if is_path_within(real, cache):
                 return True
     return False
 
@@ -1827,7 +1825,7 @@ def map_ck_components(
         it, removing a link where the file goes.
         """
         parent = os.path.realpath(os.path.dirname(dest))
-        if not _is_within(parent, real_out):
+        if not is_path_within(parent, real_out):
             return False
         if os.path.islink(dest):
             os.remove(dest)
@@ -3888,9 +3886,14 @@ class TexComment:
     def render(self) -> list[str]:
         import json
 
-        # Text that would end a Markdown thread's HTML comment early
+        # On one line, since any line break, e.g., U+2028, which Typst
+        # takes as one, would end a line comment, and without what would
+        # end a Markdown thread's HTML comment early, e.g., --!>
         def safe(text: str) -> str:
-            return text.replace("-->", "-- >") if self.markdown else text
+            text = " ".join(text.split())
+            return (
+                re.sub(r"--(!?)>", r"-- \1>", text) if self.markdown else text
+            )
 
         def fmt(value: Any) -> str:
             if isinstance(value, dict):

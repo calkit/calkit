@@ -82,6 +82,27 @@ def test_extract_components():
         "paper/refs.bib",
         "more.yml",
     ]
+    # Nothing outside the project, e.g., a drive or another machine's share,
+    # which Windows would reach
+    outside = [
+        calkit.typst.Component("figure", src, None, None, 1)
+        for src in ["/C:/Users/x.png", "\\\\host\\share\\x.png", "../x.png"]
+    ]
+    assert [calkit.typst.get_component_path(c) for c in outside] == [None] * 3
+    assert (
+        calkit.typst.get_library_paths(
+            '#import "/C:/Users/me/calkit.typ": *', "paper.typ"
+        )
+        == []
+    )
+    # Unclosed calls take no longer than closed ones, rather than each
+    # scanning to the end
+    import time
+
+    start = time.perf_counter()
+    found = calkit.typst.extract_components('#ckvalue("a", "b"' * 20000)
+    assert len(found) == 20000
+    assert time.perf_counter() - start < 5
 
 
 def test_extract_loaded_paths(tmp_path):
@@ -134,6 +155,12 @@ def test_write_library(tmp_path):
         "linked/calkit.typ", wdir=str(tmp_path)
     )
     assert (tmp_path / "target.typ").read_text() == "x"
+    # Or through a linked folder
+    outside = tmp_path.parent / f"{tmp_path.name}-outside"
+    outside.mkdir()
+    (tmp_path / "lib").symlink_to(outside)
+    assert not calkit.typst.write_library("lib/calkit.typ", wdir=str(tmp_path))
+    assert not (outside / "calkit.typ").exists()
 
 
 def test_library(tmp_path):

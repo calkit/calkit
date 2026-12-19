@@ -239,20 +239,10 @@ def update_release(
                 ),
             )
             typer.echo(f"Created GitHub release at: {resp['url']}")
-    if delete:
-        try:
-            calkit.invenio.delete(
-                f"/records/{record_id}/draft", service=publisher
-            )
-        except Exception as e:
-            raise_error(f"Failed to delete release draft: {e}")
-        ck_info["releases"].pop(name)
-        calkit.save_calkit_info(ck_info)
-        repo.git.add("calkit.yaml")
-        if "calkit.yaml" in calkit.git.get_staged_files():
-            repo.git.commit(["calkit.yaml", "-m", f"Delete release {name}"])
-        # TODO: Delete release files, GitHub release, DVC MD5s, etc.
-        typer.echo(f"Deleted release '{name}'")
+    if delete and name is not None:
+        from calkit.cli.delete import delete_release
+
+        delete_release(name=name, no_commit=False)
     if reupload:
         # Regenerate archive data and reupload
         path = release["path"]

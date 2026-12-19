@@ -2280,16 +2280,37 @@ def get_status(
             # long-running `dvc pull`/`push` or a concurrent `calkit run`. We
             # genuinely cannot compute status until it releases, so state what
             # is running plainly rather than surfacing an alarming error (e.g.
-            # to the VS Code extension's status poller). The holder PID is
-            # reliable here because we just failed to acquire the lock. We've
-            # already chdir'd into wdir above, so read the lock from the cwd
-            # rather than re-joining the (possibly relative) wdir.
+            # to the VS Code extension's status poller). The recorded PID is
+            # the holder's if the repo lock is what we failed on, but DVC
+            # releases that lock while a stage's command runs, so the failure
+            # may be on the stage's own paths instead, with this process's
+            # PID left in the file. We've already chdir'd into wdir above, so
+            # read the lock from the cwd rather than re-joining the (possibly
+            # relative) wdir.
             holder = calkit.dvc.get_dvc_lock_holder()
+            # While a stage's command runs, DVC holds only the stage's paths
+            runs = (
+                [] if holder else calkit.dvc.get_running_pipeline_processes()
+            )
             if holder is not None and holder.get("cmd"):
                 result["errors"].append(
                     f"A DVC process is in progress (PID {holder['pid']}: "
                     f"{holder['cmd']}). Status will be available once it "
                     "finishes."
+                )
+            elif runs:
+                described = "; ".join(
+                    f"PID {run['pid']}: {run['cmd']}" for run in runs
+                )
+                what = (
+                    "A pipeline run is"
+                    if len(runs) == 1
+                    else f"{len(runs)} pipeline runs are"
+                )
+                result["errors"].append(
+                    f"{what} in progress ({described}). Status will be "
+                    "available once "
+                    + ("it finishes." if len(runs) == 1 else "they finish.")
                 )
             else:
                 result["errors"].append(
@@ -4080,6 +4101,7 @@ def to_dvc(
     guest_names = {name: get_guest_names(name) for name in sorted(used_envs)}
     for names in guest_names.values():
         used_envs.update(names)
+    env_dvcignores: list[str] = []
     for env_name, env in environments.items():
         if env_name not in used_envs:
             continue
@@ -4135,6 +4157,11 @@ def to_dvc(
             ):
                 if source_path not in env_lock_fpaths[env_name]:
                     env_lock_fpaths[env_name].append(source_path)
+                # Running a stage writes bytecode here, which would make
+                # every stage in the environment stale as soon as it ran
+                pattern = f"/{source_path}/**/__pycache__/"
+                if language == "python" and pattern not in env_dvcignores:
+                    env_dvcignores.append(pattern)
     for host_name, names in guest_names.items():
         for name in names:
             for lock_path in env_lock_fpaths.get(name, []):
@@ -4591,16 +4618,19 @@ def to_dvc(
             if manage_gitignore:
                 _ensure_latex_aux_gitignore(stage, wdir=wdir)
     # Written whenever compiling writes, even for a status check, since what
-    # .dvcignore excludes changes the outputs' hashes
+    # .dvcignore excludes changes the hashes of outputs and package source
     if write:
-        for fname, lines in [
-            (".dvcignore", output_dvcignores),
-            (".gitignore", output_gitignores),
+        for fname, marker, lines in [
+            (".dvcignore", "calkit output ignores", output_dvcignores),
+            (".gitignore", "calkit output ignores", output_gitignores),
+            (
+                ".dvcignore",
+                "calkit environment source ignores",
+                env_dvcignores,
+            ),
         ]:
             _write_managed_gitignore_block(
-                os.path.join(wdir or ".", fname),
-                marker="calkit output ignores",
-                lines=lines,
+                os.path.join(wdir or ".", fname), marker=marker, lines=lines
             )
     # Now process any inputs from stage outputs
     for stage_name, stage in pipeline.stages.items():

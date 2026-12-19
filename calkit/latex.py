@@ -4282,9 +4282,11 @@ def list_comments(
 def comment_documents(ck_info: dict) -> list[str]:
     """The documents whose threads, with those in the files they input, are
     the project's: each latex, typst, and MyST stage's, each markdown
-    stage's with a PDF, and the LaTeX, Typst, and Markdown files declared
-    as documents, publications, or presentations."""
+    stage's with a PDF, the Markdown files in the usual folders of
+    documents, e.g., ``docs``, and the LaTeX, Typst, and Markdown files
+    declared as documents, publications, or presentations."""
     import calkit.myst
+    from calkit.models.core import DOCUMENT_FOLDER_NAMES, is_detected_document
 
     out = []
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
@@ -4318,6 +4320,15 @@ def comment_documents(ck_info: dict) -> list[str]:
         else:
             continue
         out.append(target.as_posix())
+    for folder in DOCUMENT_FOLDER_NAMES:
+        for root, dirs, files in os.walk(folder):
+            dirs[:] = sorted(d for d in dirs if not d.startswith((".", "_")))
+            out += [
+                Path(root, f).as_posix()
+                for f in sorted(files)
+                if is_markdown(f)
+                and is_detected_document(Path(root, f).as_posix())
+            ]
     for section in ("documents", "publications", "presentations"):
         for item in ck_info.get(section) or []:
             path = item.get("path") if isinstance(item, dict) else None

@@ -76,8 +76,8 @@ or the environment is `_system`.
 <!-- TODO: needs human review -->
 
 `calkit new document site/paper.md --title "My paper" --myst` writes a
-starter with the title in its front matter and declares it in
-`calkit.yaml`; without `--myst`, a `.md` file starts as plain Markdown.
+starter with the title in its front matter;
+without `--myst`, a `.md` file starts as plain Markdown.
 Add `--kind`, e.g., `journal-article`, to declare it a publication.
 With a `myst.yml` in its folder or one above, e.g., from `myst init`,
 it gets a stage that builds the document, named for its folder,

@@ -1110,9 +1110,11 @@ def _get_declared_at_ref(
     declared: list,
     extra: dict | None = None,
     tracked: list[str] | None = None,
+    contents: dict[str, str] | None = None,
 ):
     """GET an artifact listing at a ref with ``declared`` in calkit.yaml,
-    along with anything else in ``extra``, and ``tracked`` files in Git.
+    along with anything else in ``extra``, and ``tracked`` files in Git,
+    with their ``contents``.
     """
     fake_project = SimpleNamespace(
         path=None,
@@ -1133,7 +1135,8 @@ def _get_declared_at_ref(
                 for f in tracked or []
                 if args[2] == "some-branch"
                 and (f == args[-1] or f.startswith(f"{args[-1]}/"))
-            )
+            ),
+            show=lambda spec: (contents or {})[spec.split(":", 1)[1]],
         ),
     )
     with (
@@ -1258,6 +1261,39 @@ def test_get_project_documents(client: TestClient) -> None:
             {"path": "guide", "title": "Guide"},
             {"path": "docs/some-thing.md", "title": "Some thing"},
         ],
+        extra={
+            "pipeline": {
+                "stages": {
+                    "paper": {
+                        "kind": "typst",
+                        "target_path": "paper/paper.typ",
+                    },
+                    "draft": {"kind": "latex", "target_path": "draft/d.tex"},
+                    "talk": {
+                        "kind": "quarto",
+                        "wdir": "talks",
+                        "target_path": "t.qmd",
+                    },
+                    "setup": {
+                        "kind": "myst",
+                        "target_path": "guide/setup.qmd",
+                    },
+                    "docs": {
+                        "kind": "markdown",
+                        "target_path": "docs/index.md",
+                    },
+                    "plot": {
+                        "kind": "python-script",
+                        "target_path": "plot.py",
+                    },
+                    "up": {"kind": "latex", "target_path": "../x.tex"},
+                }
+            },
+            "presentations": [{"path": "talks/t.pdf", "kind": "slides"}],
+        },
+        contents={
+            "paper/paper.typ": '#set document(title: "A \\"Typst\\" paper")\n',
+        },
         tracked=[
             "guide/index.md",
             "guide/setup.qmd",
@@ -1310,6 +1346,25 @@ def test_get_project_documents(client: TestClient) -> None:
             "stage": None,
         }
         | no_files,
+        # A document a stage builds, titled as it titles itself, or else by
+        # its path, unless it's listed otherwise, e.g., labeled a
+        # presentation, in a folder, or not a document
+        {
+            "path": "paper/paper.typ",
+            "title": 'A "Typst" paper',
+            "description": None,
+            "stage": "paper",
+            "files": None,
+            "detected": True,
+        },
+        {
+            "path": "draft/d.tex",
+            "title": "D",
+            "description": None,
+            "stage": "draft",
+            "files": None,
+            "detected": True,
+        },
         # A docs folder shows without being declared, though a document in
         # it is, without that document, and notes/ has no other documents
         {
@@ -7463,6 +7518,20 @@ def test_project_documents_access_and_repo_folder(
         assert (repo_dir / "sub/drafts/doc.typ").is_file()
         assert (repo_dir / "sub/drafts/calkit.typ").is_file()
         assert not (repo_dir / "drafts").exists()
+        # Found by its stage rather than declared, titled as it titles
+        # itself, which labeling it declares
+        ck_info = ryaml.load((repo_dir / "sub/calkit.yaml").read_text())
+        assert "documents" not in ck_info
+        listed = client.get(f"{base}/documents", headers=headers).json()
+        assert [
+            (d["path"], d["title"], d["stage"], d["detected"]) for d in listed
+        ] == [("drafts/doc.typ", "Doc", "drafts", True)]
+        resp = client.post(
+            f"{base}/documents/label",
+            json=label | {"path": "drafts/calkit.typ"},
+            headers=headers,
+        )
+        assert resp.status_code == 404, resp.text
         resp = client.post(
             f"{base}/documents/label", json=label, headers=headers
         )

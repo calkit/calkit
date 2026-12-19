@@ -1121,7 +1121,11 @@ def new_document(
     import calkit.templates
     import calkit.typst
     from calkit.latex import escape_tex
-    from calkit.models.core import PresentationKind, PublicationKind
+    from calkit.models.core import (
+        PresentationKind,
+        PublicationKind,
+        is_detected_document,
+    )
 
     def check_inside(rel: str) -> None:
         # Where it resolves, since a symlink could send a write anywhere
@@ -1242,6 +1246,15 @@ def new_document(
             if isinstance(obj, dict) and obj.get("path") == path:
                 singular = section.removesuffix("s")
                 raise_error(f"{path} is already declared as a {singular}")
+    # Or a document a stage builds, which isn't declared
+    for name, s in (
+        (ck_info.get("pipeline") or {}).get("stages") or {}
+    ).items():
+        target = s.get("target_path") if isinstance(s, dict) else None
+        if isinstance(target, str) and posixpath.normpath(
+            posixpath.join(str(s.get("wdir") or ""), target)
+        ) == posixpath.normpath(path):
+            raise_error(f"{path} is already built by stage '{name}'")
     if os.path.exists(path) and not overwrite:
         raise_error(f"{path} already exists")
     # Write the starter file, or the template's, with its other files beside
@@ -1312,7 +1325,7 @@ def new_document(
         for lib in calkit.typst.get_library_paths(content, path):
             if calkit.typst.write_library(lib):
                 added.append(lib)
-    # Declare it in calkit.yaml, as a publication or presentation if it's
+    # Its entry in calkit.yaml, as a publication or presentation if it's
     # one, with the stage building it
     doc = dict(path=path, title=title)
     if kind is not None:
@@ -1346,9 +1359,17 @@ def new_document(
         if not isinstance(pipeline.get("stages"), dict):
             pipeline["stages"] = {}
         pipeline["stages"][stage_name] = stage.to_ck_dict()
-    docs = ck_info.get(declared_in) or []
-    docs.append(doc)
-    ck_info[declared_in] = docs
+    # A plain document is found from its folder or stage, titled as it
+    # titles itself, so it's only declared when nothing else would find it
+    # or it has a description
+    if (
+        kind is not None
+        or description is not None
+        or not is_detected_document(path, staged="stage" in doc)
+    ):
+        docs = ck_info.get(declared_in) or []
+        docs.append(doc)
+        ck_info[declared_in] = docs
     with open("calkit.yaml", "w", encoding="utf-8") as f:
         ryaml.dump(ck_info, f)
     if not no_commit:

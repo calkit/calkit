@@ -1,0 +1,187 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  getComponent,
+  resolveComponent,
+  locateInlineValue,
+  readInlineValues,
+  shiftInlineValues,
+  writeInlineValues,
+  getFigureTag,
+  getMarker,
+  getTag,
+  getProjectUri,
+  getValueTag,
+  normPath,
+  parseProjectUri,
+  readTag,
+} from "./tags";
+
+describe("tags", () => {
+  it("are URIs naming a kind, a path, and for a value, its key and format", () => {
+    expect(getFigureTag("figures/./a.png")).toBe(
+      "calkit:figures/a.png?kind=figure",
+    );
+    expect(getFigureTag("figures/a b.png")).toBe(
+      "calkit:figures/a%20b.png?kind=figure",
+    );
+    expect(getFigureTag("r/t.csv")).toBe("calkit:r/t.csv?kind=table");
+    const tag = getValueTag("results/wake.json", "mean_deficit", ".2f");
+    expect(tag).toBe(
+      "calkit:results/wake.json?kind=value&key=mean_deficit&format=.2f",
+    );
+    // Encoded as Python's urlencode does, so both write the same link
+    expect(getValueTag("r.json", "x", "+.2f")).toBe(
+      "calkit:r.json?kind=value&key=x&format=%2B.2f",
+    );
+    expect(getValueTag("r.json", "x", "{value:.1f} m/s")).toBe(
+      "calkit:r.json?kind=value&key=x&format=%7Bvalue%3A.1f%7D+m%2Fs",
+    );
+    expect(getMarker(tag)).toBe("{{" + tag + "}}");
+  });
+
+  it("say what kind they are, and stay in the project", () => {
+    const tag =
+      "calkit:results/wake.json?kind=value&key=mean_deficit&format=.2f";
+    expect(getComponent(tag)).toEqual({
+      kind: "value",
+      path: "results/wake.json",
+      key: "mean_deficit",
+      format: ".2f",
+      name: null,
+      options: [],
+      project: null,
+    });
+    expect(getTag(getComponent(tag))).toBe(tag);
+    expect(getComponent("calkit:./t.TSV?kind=table")).toMatchObject({
+      kind: "table",
+      path: "t.TSV",
+    });
+    expect(getComponent("calkit:a/../b.png?kind=figure").path).toBe("b.png");
+    expect(getComponent("calkit:figures/a%20b.png?kind=figure").path).toBe(
+      "figures/a b.png",
+    );
+    // Unknown settings are kept, in a fixed order after the known ones
+    const reordered = getComponent(
+      "calkit:r.json?rows=3&format=.1f&key=x&kind=value",
+    );
+    expect(reordered.options).toEqual([["rows", "3"]]);
+    expect(getTag(reordered)).toBe(
+      "calkit:r.json?kind=value&key=x&format=.1f&rows=3",
+    );
+    // A named component is linked by its name rather than its path, and a
+    // named value needs no key
+    const names = {
+      result: { wake: ["results/wake.json", null] as [string, null] },
+      value: { u: ["results/wake.json", "case.u"] as [string, string] },
+    };
+    const named = getComponent("calkit:?kind=result&name=wake");
+    expect(named).toMatchObject({ kind: "result", path: "", name: "wake" });
+    expect(resolveComponent(named, names)).toMatchObject({
+      path: "results/wake.json",
+      key: null,
+    });
+    expect(getTag(resolveComponent(named, names))).toBe(
+      "calkit:?kind=result&name=wake",
+    );
+    expect(() => resolveComponent(named, {})).toThrow("no result is named");
+    // Names are unique within a kind, so a result's isn't values'
+    expect(() =>
+      resolveComponent(getComponent("calkit:?kind=values&name=wake"), names),
+    ).toThrow("no values is named");
+    const value = resolveComponent(
+      getComponent("calkit:?kind=value&name=u&format=.1f"),
+      names,
+    );
+    expect(value).toMatchObject({ path: "results/wake.json", key: "case.u" });
+    expect(getTag(value)).toBe("calkit:?kind=value&name=u&format=.1f");
+    // Values are also linked by their file's path, with a key picking those
+    // nested in it
+    expect(
+      getComponent("calkit:results/wake.json?kind=values&key=case"),
+    ).toMatchObject({ kind: "values", path: "results/wake.json", key: "case" });
+    // A link names its project, and is read as the deck's own only if
+    // that's what its project is called, or was
+    const here = { hub: "calkit.io", owner: "alice", name: "wake" };
+    const absolute = getFigureTag("figures/a.png", here);
+    expect(absolute).toBe(
+      "calkit://calkit.io/alice/wake/figures/a.png?kind=figure",
+    );
+    expect(getComponent(absolute, [here])).toMatchObject({
+      kind: "figure",
+      path: "figures/a.png",
+      project: here,
+    });
+    expect(getTag(getComponent(absolute, [here]))).toBe(absolute);
+    expect(
+      getComponent("calkit://Calkit.IO/alice/wake/figures/a.png?kind=figure", [
+        here,
+      ]).path,
+    ).toBe("figures/a.png");
+    expect(() => getComponent(absolute)).toThrow("another project");
+    const namedHere = "calkit://calkit.io/alice/wake?kind=result&name=w";
+    expect(getTag(getComponent(namedHere, [here]))).toBe(namedHere);
+    expect(parseProjectUri(getProjectUri(here))).toEqual(here);
+    for (const uri of [null, "", "calkit://calkit.io/alice", "calkit:a/w"]) {
+      expect(parseProjectUri(uri)).toBeNull();
+    }
+    for (const bad of [
+      "Photo of the tank",
+      "calkit:",
+      "calkit:figures/a.png",
+      "calkit:figures/a.png?kind=plot",
+      "calkit:r.json?kind=figure&key=x",
+      "calkit:r.json?kind=value",
+      "calkit:../secret.csv?kind=table",
+      "calkit:a/../../b.png?kind=figure",
+      "calkit:/etc/passwd?kind=value&key=x",
+      "calkit:C:/x.png?kind=figure",
+      "calkit:..?kind=figure",
+      "calkit:results/wake.json#mean_deficit:.2f",
+      "calkit://calkit.io/alice?kind=figure",
+      "calkit://calkit.io/alice/wake/../b.png?kind=figure",
+      // Never both a name and a path
+      "calkit:r.json?kind=values&name=wake",
+      "calkit:a.png?kind=figure&name=a",
+      // A named value has its own key
+      "calkit:?kind=value&name=u&key=x",
+      "calkit:?kind=values",
+      "calkit:?kind=figure&key=x",
+      "calkit:r.json?kind=values&format=.2f",
+      "calkit:?kind=result",
+      "calkit:r.json?kind=result&name=wake",
+      "calkit:?kind=parameters",
+    ]) {
+      expect(() => getComponent(bad, [here]), bad).toThrow();
+    }
+    expect(normPath("a/./b/../c")).toBe("a/c");
+    expect(normPath("../a/../../b")).toBe("../../b");
+  });
+
+  it("are read from the alt text title only", () => {
+    expect(readTag(" calkit:a.png?kind=figure ")).toBe(
+      "calkit:a.png?kind=figure",
+    );
+    expect(readTag("A plot")).toBeNull();
+    expect(readTag(null)).toBeNull();
+  });
+
+  it("record values in sentences, found where they were", () => {
+    const tag = getValueTag("a.json", "k");
+    const value = { tag, text: "0.45", start: 9 };
+    expect(readInlineValues(writeInlineValues([value]))).toEqual([value]);
+    expect(readInlineValues('[{"tag": "x", "text": "1", "start": 0}]')).toEqual(
+      [],
+    );
+    expect(readInlineValues("not json")).toEqual([]);
+    expect(readInlineValues(null)).toEqual([]);
+    expect(locateInlineValue("0.45 and 0.45", value)).toBe(9);
+    expect(locateInlineValue("xx 0.45 and", value)).toBe(3);
+    expect(locateInlineValue("0.46", value)).toBe(-1);
+    expect(
+      shiftInlineValues([value, { ...value, start: 2 }], 5, 3).map(
+        (v) => v.start,
+      ),
+    ).toEqual([12, 2]);
+  });
+});

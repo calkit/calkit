@@ -19,9 +19,11 @@ from calkit.presentations import (
     TABLE_KINDS,
     TEXT_KINDS,
     Component,
+    InlineValue,
     Names,
     ProjectRef,
     get_component,
+    get_marker_pattern,
     get_rows,
     get_text,
 )
@@ -32,6 +34,10 @@ R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 PKG_REL = "http://schemas.openxmlformats.org/package/2006/relationships"
 CT = "http://schemas.openxmlformats.org/package/2006/content-types"
 IMAGE_REL = R + "/image"
+TAGS_REL = R + "/tags"
+TAGS_TYPE = (
+    "application/vnd.openxmlformats-officedocument.presentationml.tags+xml"
+)
 # Where a deck says which project its links are relative to
 CUSTOM_PROPS_PART = "docProps/custom.xml"
 CUSTOM_NS = (
@@ -55,11 +61,13 @@ IMAGE_TYPES = {
     ".gif": "image/gif",
 }
 # Typed in a slide's text to show a value there, which becomes a field
-MARKER_RE = re.compile(r"\{\{\s*(calkit:[^{}]*?)\s*\}\}")
+MARKER_RE = re.compile(get_marker_pattern())
 # What each deck's shapes are linked to, read again when it changes
 LINKS_CACHE_FPATH = os.path.join(".calkit", "local", "pptx-links.json")
 # Placeholders a template puts on every slide, rather than what it shows
 TEMPLATE_PLACEHOLDERS = {"dt", "ftr", "sldNum"}
+# What PowerPoint counts as a shape, groups included, in a slide's order
+SHAPE_TAGS = ("sp", "pic", "graphicFrame", "grpSp", "cxnSp")
 
 
 def _tag(ns: str, name: str) -> str:
@@ -98,15 +106,6 @@ class LinkedShape:
     def where(self) -> str:
         return f"slide {self.slide}'s '{self.name}'"
 
-    def set_tag(self, tag: str) -> None:
-        """Change the link on the shape or field."""
-        if self.inline:
-            self.element.set("type", tag)
-            return
-        props = self.element.find(f"./*/{_tag(P, 'cNvPr')}")
-        assert props is not None
-        props.set("title", tag)
-
 
 @dataclasses.dataclass
 class Placement:
@@ -131,6 +130,12 @@ class Presentation:
         self._xml: dict[str, ET.Element] = {}
         # Images a figure replaced, dropped on save if nothing else shows them
         self._unlinked: set[str] = set()
+        # Whether values recorded in shapes' tags became fields, which is
+        # worth saving even if nothing else changed
+        self.converted = False
+        # Values recorded in shapes' tags whose text was edited away, by
+        # where they were
+        self.unmatched: list[tuple[str, InlineValue]] = []
         main = next(
             _target_part("", r.get("Target", ""))
             for r in ET.fromstring(self.parts["_rels/.rels"])
@@ -186,33 +191,294 @@ class Presentation:
                 continue
             tree.remove(shape)
 
+    def get_shapes(self, number: int) -> list[ET.Element]:
+        """A slide's shapes, groups included, in the order PowerPoint lists
+        them, i.e., each group before what's in it.
+        """
+        tags = {_tag(P, t) for t in SHAPE_TAGS}
+        root = self.xml(self.slide(number))
+        return [el for el in root.iter() if el.tag in tags]
+
+    def get_shape(self, number: int, name: str, index: int = 0) -> ET.Element:
+        """A shape on a slide by its name in PowerPoint's selection pane,
+        and which of those with that name it is, from 0.
+        """
+        named = [el for el in self.get_shapes(number) if _get_name(el) == name]
+        if not 0 <= index < len(named):
+            raise ValueError(f"Slide {number} has no shape '{name}'")
+        return named[index]
+
+    def get_shape_tags(
+        self, number: int, shape: ET.Element
+    ) -> ET.Element | None:
+        """The hidden tags an add-in set on a shape, as their list's XML,
+        or None if it has none.
+        """
+        slide = self.slide(number)
+        ref = shape.find(
+            f"./*/{_tag(P, 'nvPr')}/{_tag(P, 'custDataLst')}/{_tag(P, 'tags')}"
+        )
+        if ref is None:
+            return None
+        target = {
+            r.get("Id"): _target_part(slide, r.get("Target", ""))
+            for r in self.xml(_rels_part(slide))
+            if r.get("Type") == TAGS_REL
+        }.get(ref.get(_tag(R, "id")))
+        if target is None or target not in self.parts:
+            return None
+        return self.xml(target)
+
+    def link(
+        self,
+        number: int,
+        shape: ET.Element,
+        tag: str,
+        start: int | None = None,
+        text: str | None = None,
+    ) -> None:
+        """Link a shape to what it shows by its alt text, or, given where
+        a value is in its text, that value, as a field.
+
+        Raises ``ValueError`` if the value's text isn't there, e.g., it's
+        already a field.
+        """
+        from calkit.presentations import (
+            COMPONENT_TAG,
+            is_tag,
+            locate_inline_value,
+        )
+
+        if start is None:
+            props = shape.find(f"./*/{_tag(P, 'cNvPr')}")
+            if props is None:
+                raise ValueError("It can't be linked")
+            if is_tag(props.get("title")):
+                props.attrib.pop("title")
+            self._set_shape_tag(number, shape, COMPONENT_TAG, tag)
+            return
+        tx_body = shape.find(_tag(P, "txBody"))
+        value = InlineValue(tag, text or "", start)
+        at = (
+            None
+            if tx_body is None
+            else locate_inline_value(
+                _get_shape_text(tx_body, mask_fields=True)[0], value
+            )
+        )
+        if (
+            tx_body is None
+            or at is None
+            or not _shape_span_to_field(tx_body, at, at + len(value.text), tag)
+        ):
+            raise ValueError(
+                f"Slide {number}'s '{_get_name(shape)}' doesn't show "
+                f"'{value.text}' outside a field"
+            )
+
+    def _get_shape_tag(
+        self, number: int, shape: ET.Element, name: str
+    ) -> ET.Element | None:
+        """One of a shape's hidden tags, by its name, or None if it has
+        none by that name.
+        """
+        tags = self.get_shape_tags(number, shape)
+        return (
+            None
+            if tags is None
+            else next(
+                (
+                    t
+                    for t in tags.findall(_tag(P, "tag"))
+                    if (t.get("name") or "").upper() == name
+                ),
+                None,
+            )
+        )
+
+    def get_component_tag(self, number: int, shape: ET.Element) -> str | None:
+        """The link to the component a shape shows: one in its alt text
+        title, as an agent or Google Slides writes it, or else its hidden
+        tag's, or None.
+
+        Calkit moves a title's into the tag on saving, so one there is newer.
+        """
+        from calkit.presentations import COMPONENT_TAG, is_tag
+
+        props = shape.find(f"./*/{_tag(P, 'cNvPr')}")
+        title = None if props is None else props.get("title")
+        if is_tag(title):
+            return title.strip()
+        tag_el = self._get_shape_tag(number, shape, COMPONENT_TAG)
+        value = None if tag_el is None else tag_el.get("val")
+        return value.strip() if is_tag(value) else None
+
+    def _convert_inline_values(self, number: int) -> None:
+        """Turn the values in sentences recorded in shapes' tags, as the
+        add-in records them, into fields, so every deck converges on one
+        way of showing them, keeping those whose text was edited away.
+        """
+        from calkit.presentations import (
+            INLINE_VALUES_TAG,
+            locate_inline_value,
+            read_inline_values,
+        )
+
+        for shape in self.get_shapes(number):
+            tag_el = self._get_shape_tag(number, shape, INLINE_VALUES_TAG)
+            tx_body = shape.find(_tag(P, "txBody"))
+            if tag_el is None or tx_body is None:
+                continue
+            values = _get_unfielded(
+                read_inline_values(tag_el.get("val")), _get_fields(tx_body)
+            )
+            where = f"slide {number}'s '{_get_name(shape)}'"
+            for value in values:
+                text = _get_shape_text(tx_body, mask_fields=True)[0]
+                at = locate_inline_value(text, value)
+                if at is not None and _shape_span_to_field(
+                    tx_body, at, at + len(value.text), value.tag
+                ):
+                    self.converted = True
+                else:
+                    self.unmatched.append((where, value))
+
+    def record_components(self) -> bool:
+        """Keep each shape's links in its hidden tags, out of sight, and
+        say whether any changed.
+
+        A link in a shape's alt text title moves to its component tag, since
+        PowerPoint on a Mac shows the title as the alt text people read. The
+        values fields show are recorded alongside any recorded values whose
+        text was edited away, since the add-in can read tags but not fields.
+        """
+        from calkit.presentations import (
+            COMPONENT_TAG,
+            INLINE_VALUES_TAG,
+            is_tag,
+            read_inline_values,
+            write_inline_values,
+        )
+
+        changed = False
+        for number in range(1, len(self.slides) + 1):
+            for shape in self.get_shapes(number):
+                props = shape.find(f"./*/{_tag(P, 'cNvPr')}")
+                if props is not None and is_tag(props.get("title")):
+                    self._set_shape_tag(
+                        number,
+                        shape,
+                        COMPONENT_TAG,
+                        props.attrib.pop("title").strip(),
+                    )
+                    changed = True
+                tx_body = shape.find(_tag(P, "txBody"))
+                if tx_body is None:
+                    continue
+                tag_el = self._get_shape_tag(number, shape, INLINE_VALUES_TAG)
+                old = None if tag_el is None else tag_el.get("val")
+                fields = _get_fields(tx_body)
+                values = sorted(
+                    fields
+                    + _get_unfielded(
+                        read_inline_values(old) if old else [], fields
+                    ),
+                    key=lambda v: v.start,
+                )
+                new = write_inline_values(values) if values else None
+                if new != old:
+                    self._set_shape_tag(number, shape, INLINE_VALUES_TAG, new)
+                    changed = True
+        return changed
+
+    def _set_shape_tag(
+        self, number: int, shape: ET.Element, name: str, value: str | None
+    ) -> None:
+        """Set one of a shape's hidden tags, adding the part holding its
+        tags if it has none, or remove it given None.
+        """
+        tag_el = self._get_shape_tag(number, shape, name)
+        if tag_el is not None:
+            if value is None:
+                self.get_shape_tags(number, shape).remove(tag_el)
+            else:
+                tag_el.set("val", value)
+            return
+        if value is None:
+            return
+        tags = self.get_shape_tags(number, shape)
+        if tags is None:
+            n = 1
+            while f"ppt/tags/tag{n}.xml" in self.parts:
+                n += 1
+            part = f"ppt/tags/tag{n}.xml"
+            self.parts[part] = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+                f'<p:tagLst xmlns:p="{P}"/>'
+            ).encode()
+            ET.SubElement(
+                self.xml("[Content_Types].xml"),
+                _tag(CT, "Override"),
+                {"PartName": "/" + part, "ContentType": TAGS_TYPE},
+            )
+            slide = self.slide(number)
+            rels = self.xml(_rels_part(slide))
+            ids = {r.get("Id") for r in rels}
+            rel_id = next(
+                f"rId{i}"
+                for i in range(1, len(ids) + 2)
+                if f"rId{i}" not in ids
+            )
+            ET.SubElement(
+                rels,
+                _tag(PKG_REL, "Relationship"),
+                {
+                    "Id": rel_id,
+                    "Type": TAGS_REL,
+                    "Target": f"../tags/tag{n}.xml",
+                },
+            )
+            nv_pr = shape.find(f"./*/{_tag(P, 'nvPr')}")
+            data = nv_pr.find(_tag(P, "custDataLst"))
+            if data is None:
+                data = ET.Element(_tag(P, "custDataLst"))
+                # It goes before any extension list, as the schema orders
+                ext = nv_pr.find(_tag(P, "extLst"))
+                nv_pr.insert(
+                    len(nv_pr) if ext is None else list(nv_pr).index(ext),
+                    data,
+                )
+            ET.SubElement(data, _tag(P, "tags"), {_tag(R, "id"): rel_id})
+            tags = self.xml(part)
+        ET.SubElement(tags, _tag(P, "tag"), {"name": name, "val": value})
+
     def get_linked_shapes(
         self,
         names: Names | None = None,
         local: Iterable[ProjectRef] = (),
     ) -> list[LinkedShape]:
-        """The shapes whose alt text title is a Calkit link, e.g.,
-        'calkit://calkit.io/alice/wake/figures/rates.png?kind=figure', and
-        the values in their text, in slide order, with names looked up in
-        ``names``, and links to projects in ``local`` read as links to the
-        one holding the deck.
-
-        The title is where Google Slides keeps one too, leaving the
-        description for alt text people read.
+        """The shapes linked to a component, e.g.,
+        'calkit://calkit.io/alice/wake/figures/rates.png?kind=figure', by
+        :meth:`get_component_tag`, and the values in their text, in slide
+        order, with names looked up in ``names``, and links to projects in
+        ``local`` read as links to the one holding the deck.
 
         A value in a shape's text is a field whose type is its link, which
         PowerPoint keeps and shows the text of. One typed in braces, e.g.,
         '{{calkit:results/wake.json?kind=value&key=mean_deficit}}', becomes
-        a field here, in the style of where it was typed.
+        a field here, in the style of where it was typed, as does one the
+        add-in recorded in the shape's hidden tags, since it can't make
+        fields.
 
         Raises ``ValueError`` for a link that names no file in the project,
         one to another project, or a shape that can't show what it names,
         e.g., a figure in a text box.
         """
-        from calkit.presentations import TAG_PREFIX
+        from calkit.presentations import is_tag
 
         local = tuple(local)
         found = []
+        self.unmatched = []
         kinds = {
             _tag(P, "pic"): "figure",
             _tag(P, "sp"): "value",
@@ -222,11 +488,10 @@ class Presentation:
             root = self.xml(part)
             for para in list(root.iter(_tag(A, "p"))):
                 _convert_markers(para)
+            self._convert_inline_values(number)
             parents = {c: p for p in root.iter() for c in p}
             for el in root.iter():
-                if el.tag == _tag(A, "fld") and el.get("type", "").startswith(
-                    TAG_PREFIX
-                ):
+                if el.tag == _tag(A, "fld") and is_tag(el.get("type")):
                     shape = el
                     while shape in parents and shape.tag not in kinds:
                         shape = parents[shape]
@@ -253,8 +518,8 @@ class Presentation:
                 if props is None:
                     continue
                 name = props.get("name", "")
-                tag = (props.get("title") or "").strip()
-                if not tag.startswith(TAG_PREFIX):
+                tag = self.get_component_tag(number, el)
+                if tag is None:
                     continue
                 where = f"slide {number}'s '{name}'"
                 try:
@@ -583,6 +848,7 @@ class Presentation:
         """
         from calkit.docx import _dump
 
+        self.record_components()
         self._drop_unlinked_media()
         for part, root in self._xml.items():
             self.parts[part] = _dump(root, self.parts[part])
@@ -636,67 +902,182 @@ def _read_figure(path: str, dpi: int) -> tuple[bytes, str, tuple[int, int]]:
         return data, ext, image.size
 
 
+def _get_name(shape: ET.Element) -> str:
+    """A shape's name in PowerPoint's selection pane."""
+    props = shape.find(f"./*/{_tag(P, 'cNvPr')}")
+    return "" if props is None else props.get("name", "")
+
+
+def _get_para_items(para: ET.Element) -> list[tuple[ET.Element, str]]:
+    """The runs, fields, and line breaks in a paragraph, with the text each
+    shows.
+    """
+    return [
+        (
+            el,
+            "\n"
+            if el.tag == _tag(A, "br")
+            else el.findtext(_tag(A, "t")) or "",
+        )
+        for el in para
+        if el.tag in (_tag(A, "r"), _tag(A, "fld"), _tag(A, "br"))
+    ]
+
+
+def _span_to_field(
+    para: ET.Element,
+    start: int,
+    end: int,
+    tag: str,
+    text: str | None = None,
+) -> bool:
+    """Turn a paragraph's text from ``start`` to ``end`` into a field
+    showing a value, in the style of the run it starts in, with ``text``
+    or what it showed, and say whether it could, i.e., it's all in runs.
+
+    PowerPoint can split text into runs, e.g., where it checks spelling, so
+    a value can span several.
+    """
+    pos = 0
+    covered: list[tuple[ET.Element, int, str]] = []
+    for el, shown in _get_para_items(para):
+        el_start, pos = pos, pos + len(shown)
+        if not shown or pos <= start or el_start >= end:
+            continue
+        if el.tag != _tag(A, "r"):
+            return False
+        covered.append((el, el_start, shown))
+    if (
+        not covered
+        or covered[0][1] > start
+        or covered[-1][1] + len(covered[-1][2]) < end
+    ):
+        return False
+    first, first_start, first_text = covered[0]
+    last, last_start, last_text = covered[-1]
+    index = list(para).index(first)
+    new = []
+    for run, part in [
+        (first, first_text[: start - first_start]),
+        (None, None),
+        (last, last_text[end - last_start :]),
+    ]:
+        if run is None:
+            field = ET.Element(
+                _tag(A, "fld"),
+                {"id": "{" + str(uuid.uuid4()).upper() + "}", "type": tag},
+            )
+            props = first.find(_tag(A, "rPr"))
+            if props is not None:
+                field.append(copy.deepcopy(props))
+            shown = "".join(t for _, _, t in covered)[
+                start - first_start : end - first_start
+            ]
+            ET.SubElement(field, _tag(A, "t")).text = (
+                shown if text is None else text
+            )
+            new.append(field)
+        elif part:
+            run = copy.deepcopy(run)
+            t = run.find(_tag(A, "t"))
+            assert t is not None
+            t.text = part
+            new.append(run)
+    for el, _, _ in covered:
+        para.remove(el)
+    for k, el in enumerate(new):
+        para.insert(index + k, el)
+    return True
+
+
+def _get_shape_text(
+    tx_body: ET.Element, mask_fields: bool = False
+) -> tuple[str, list[tuple[ET.Element, int]]]:
+    """A shape's or cell's text as it shows, with a line per paragraph or
+    line break, and where each paragraph starts in it, which counts as
+    PowerPoint counts, e.g., where a selection starts.
+
+    With ``mask_fields``, what fields show is blanked out, so a search
+    finds only plain text.
+    """
+    text = ""
+    starts = []
+    for i, para in enumerate(tx_body.findall(_tag(A, "p"))):
+        if i:
+            text += "\n"
+        starts.append((para, len(text)))
+        for el, shown in _get_para_items(para):
+            masked = mask_fields and el.tag == _tag(A, "fld")
+            text += "\0" * len(shown) if masked else shown
+    return text, starts
+
+
+def _get_fields(tx_body: ET.Element) -> list[InlineValue]:
+    """The values a shape's fields show, each with where its text starts."""
+    from calkit.presentations import is_tag
+
+    text, starts = _get_shape_text(tx_body)
+    found = []
+    for para, at in starts:
+        for el, shown in _get_para_items(para):
+            if el.tag == _tag(A, "fld") and is_tag(el.get("type")):
+                found.append(InlineValue(el.get("type"), shown, at))
+            at += len(shown)
+    return found
+
+
+def _get_unfielded(
+    values: list[InlineValue], fields: list[InlineValue]
+) -> list[InlineValue]:
+    """The recorded values no field shows, pairing each with the nearest
+    unpaired field with its link, whose text may have been updated since,
+    and whose link may name the project differently, e.g., once updating
+    has named it.
+    """
+    from calkit.presentations import parse_tag
+
+    def get_key(tag: str) -> object:
+        try:
+            return dataclasses.replace(parse_tag(tag), project=None)
+        except ValueError:
+            return tag
+
+    left = list(fields)
+    unfielded = []
+    for value in values:
+        key = get_key(value.tag)
+        same = [f for f in left if get_key(f.tag) == key]
+        if same:
+            left.remove(min(same, key=lambda f: abs(f.start - value.start)))
+        else:
+            unfielded.append(value)
+    return unfielded
+
+
+def _shape_span_to_field(
+    tx_body: ET.Element, start: int, end: int, tag: str
+) -> bool:
+    """:func:`_span_to_field` for a span of a shape's text, which can't
+    cross paragraphs.
+    """
+    for para, para_start in reversed(_get_shape_text(tx_body)[1]):
+        if para_start <= start:
+            return _span_to_field(
+                para, start - para_start, end - para_start, tag
+            )
+    return False
+
+
 def _convert_markers(para: ET.Element) -> bool:
     """Turn the values typed in braces in a paragraph, e.g.,
     '{{calkit:results/wake.json?kind=value&key=deficit}}', into fields,
     each in the style of the run it starts in, and say whether there were
     any.
-
-    PowerPoint can split what's typed into runs, e.g., where it checks
-    spelling, so a value can span several.
     """
+    text = "".join(shown for _, shown in _get_para_items(para))
     changed = False
-    i = 0
-    while i < len(para):
-        if para[i].tag != _tag(A, "r"):
-            i += 1
-            continue
-        j = i
-        while j < len(para) and para[j].tag == _tag(A, "r"):
-            j += 1
-        runs = list(para)[i:j]
-        texts = [r.findtext(_tag(A, "t")) or "" for r in runs]
-        joined = "".join(texts)
-        if MARKER_RE.search(joined) is None:
-            i = j
-            continue
-        # Which run each character came from, so the rest keep their style
-        owner = [k for k, t in enumerate(texts) for _ in t]
-        new: list[ET.Element] = []
-
-        def add_text(start: int, end: int) -> None:
-            while start < end:
-                k = owner[start]
-                stop = start
-                while stop < end and owner[stop] == k:
-                    stop += 1
-                run = copy.deepcopy(runs[k])
-                t = run.find(_tag(A, "t"))
-                assert t is not None
-                t.text = joined[start:stop]
-                new.append(run)
-                start = stop
-
-        pos = 0
-        for m in MARKER_RE.finditer(joined):
-            add_text(pos, m.start())
-            field = ET.Element(
-                _tag(A, "fld"),
-                {"id": "{" + str(uuid.uuid4()).upper() + "}", "type": m[1]},
-            )
-            props = runs[owner[m.start()]].find(_tag(A, "rPr"))
-            if props is not None:
-                field.append(copy.deepcopy(props))
-            ET.SubElement(field, _tag(A, "t")).text = m[0]
-            new.append(field)
-            pos = m.end()
-        add_text(pos, len(joined))
-        for r in runs:
-            para.remove(r)
-        for k, el in enumerate(new):
-            para.insert(i + k, el)
-        i += len(new)
-        changed = True
+    for m in reversed(list(MARKER_RE.finditer(text))):
+        changed |= _span_to_field(para, m.start(), m.end(), m[1], m[0])
     return changed
 
 
@@ -735,16 +1116,7 @@ def _get_text(tx_body: ET.Element) -> str:
     """A shape's or cell's text as it shows, with a line per paragraph or
     line break.
     """
-    return "\n".join(
-        "".join(
-            "\n"
-            if el.tag == _tag(A, "br")
-            else el.findtext(_tag(A, "t")) or ""
-            for el in p
-            if el.tag in (_tag(A, "r"), _tag(A, "fld"), _tag(A, "br"))
-        )
-        for p in tx_body.findall(_tag(A, "p"))
-    )
+    return _get_shape_text(tx_body)[0]
 
 
 def _set_text(tx_body: ET.Element, text: str) -> bool:
@@ -925,38 +1297,54 @@ def update_components(
     output: str | None = None,
     project_dir: str = ".",
     dpi: int = 300,
+    unmatched: list[tuple[str, InlineValue]] | None = None,
 ) -> list[tuple[LinkedShape, bool]]:
     """Put the figures, values, and tables a deck's shapes are linked to in
     them, from the project in ``project_dir``.
 
     Writes ``output``, or ``source`` itself if anything changed, and
-    returns each linked shape and whether what it shows changed. If the
-    project has an owner and name, links to it are rewritten to name it as
-    it is now, e.g., in a fork, with its hub, so they still lead to it from
-    a copy kept elsewhere, and it's recorded as the project the deck was
-    updated in. What the files it shows were is recorded too, so a copy can
-    be checked for staleness. Raises ``ValueError`` before writing anything
-    if a shape can't be filled.
+    returns each linked shape and whether what it shows changed, adding to
+    ``unmatched`` the values in sentences whose text was edited away. If
+    the project has an owner and name, links to it are rewritten to name it
+    as it is now, e.g., in a fork, with its hub, so they still lead to it
+    from a copy kept elsewhere, and it's recorded as the project the deck
+    was updated in. What the files it shows were is recorded too, so a copy
+    can be checked for staleness. Raises ``ValueError`` before writing
+    anything if a shape can't be filled.
     """
     from calkit.presentations import get_project_ref, get_sources
 
     pres = Presentation(source)
     done = pres.fill(project_dir=project_dir, dpi=dpi)
+    if unmatched is not None:
+        unmatched += pres.unmatched
     here = get_project_ref(project_dir)
     relinked = False
     if here is not None:
         for linked, _ in done:
             tag = dataclasses.replace(linked.component, project=here).tag
-            if tag != linked.component.tag:
-                linked.set_tag(tag)
-                relinked = True
+            if tag == linked.component.tag:
+                continue
+            if linked.inline:
+                linked.element.set("type", tag)
+            else:
+                pres.link(linked.slide, linked.element, tag)
+            relinked = True
     recorded = here is not None and pres.set_project(here.uri)
     if done:
         paths = (s.component.path for s, _ in done)
         recorded = (
             pres.set_sources(get_sources(paths, project_dir)) or recorded
         )
-    if output is not None or relinked or recorded or any(c for _, c in done):
+    recorded_components = pres.record_components()
+    if (
+        output is not None
+        or pres.converted
+        or relinked
+        or recorded
+        or recorded_components
+        or any(changed for _, changed in done)
+    ):
         pres.save(output)
     return done
 
@@ -1023,15 +1411,21 @@ def get_linked_components(
             ]
         except TypeError:
             pass
+    unmatched: list[Component] = []
     try:
         pres = Presentation(full_path)
-        shapes = pres.get_linked_shapes(
-            names, pres.get_local_projects(project_dir or ".")
-        )
+        local = pres.get_local_projects(project_dir or ".")
+        shapes = pres.get_linked_shapes(names, local)
+        # One edited away still says what the deck was meant to show
+        for _, value in pres.unmatched:
+            try:
+                unmatched.append(get_component(value.tag, names, local))
+            except ValueError:
+                pass
     except Exception:
         # Exporting says what's wrong
         shapes = []
-    components = list(dict.fromkeys(s.component for s in shapes))
+    components = list(dict.fromkeys([s.component for s in shapes] + unmatched))
     cache[path] = {
         "signature": signature,
         "components": [dataclasses.asdict(c) for c in components],

@@ -481,6 +481,181 @@ def test_get_linked_components(tmp_path: Path) -> None:
     assert get_linked_components("missing.pptx", str(tmp_path)) == []
 
 
+def add_inline_values(deck: Path, text: str, entries: list) -> None:
+    from calkit.presentations import InlineValue, write_inline_values
+
+    with zipfile.ZipFile(deck) as z:
+        parts = {n: z.read(n) for n in z.namelist()}
+    slide = parts["ppt/slides/slide1.xml"].decode()
+    shape = (
+        '<p:cNvPr id="4" name="TextBox 3" descr="A note about the figure"/>'
+    )
+    slide = slide.replace(
+        shape + '<p:cNvSpPr txBox="1"/><p:nvPr/>',
+        shape + '<p:cNvSpPr txBox="1"/><p:nvPr><p:custDataLst>'
+        '<p:tags r:id="rId99"/></p:custDataLst></p:nvPr>',
+    ).replace("Not linked", text)
+    parts["ppt/slides/slide1.xml"] = slide.encode()
+    rels = parts["ppt/slides/_rels/slide1.xml.rels"].decode()
+    parts["ppt/slides/_rels/slide1.xml.rels"] = rels.replace(
+        "</Relationships>",
+        '<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/'
+        'officeDocument/2006/relationships/tags" Target="../tags/tag1.xml"/>'
+        "</Relationships>",
+    ).encode()
+    from xml.sax.saxutils import quoteattr
+
+    values = write_inline_values([InlineValue(*e) for e in entries])
+    parts["ppt/tags/tag1.xml"] = (
+        f'<p:tagLst xmlns:p="{P}"><p:tag name="CALKIT_VALUES" '
+        f"val={quoteattr(values)}/></p:tagLst>"
+    ).encode()
+    types = parts["[Content_Types].xml"].decode()
+    parts["[Content_Types].xml"] = types.replace(
+        "</Types>",
+        '<Override PartName="/ppt/tags/tag1.xml" ContentType="application/'
+        'vnd.openxmlformats-officedocument.presentationml.tags+xml"/></Types>',
+    ).encode()
+    with zipfile.ZipFile(deck, "w") as z:
+        for name, data in parts.items():
+            z.writestr(name, data)
+
+
+def test_inline_values_and_link(tmp_path: Path) -> None:
+    from calkit.pptx import get_linked_components
+    from calkit.presentations import get_figure_tag, get_value_tag
+
+    deck = tmp_path / "deck.pptx"
+    shutil.copy(
+        os.path.join(os.path.dirname(FIXTURE), "components.pptx"), deck
+    )
+    (tmp_path / "figures").mkdir()
+    (tmp_path / "results").mkdir()
+    Image.new("RGB", (600, 200), "orange").save(tmp_path / "figures/plot.png")
+    (tmp_path / "results/stats.json").write_text('{"gain": 1.5}')
+    (tmp_path / "results/cases.csv").write_text("a,b\n1,2\n")
+    tag = get_value_tag("results/stats.json", "gain", ".2f")
+    # Values the add-in recorded in a shape's tags, the second occurrence
+    # of its text and one edited away
+    add_inline_values(
+        deck,
+        "Gain is 1.33, then 1.33",
+        [
+            (tag, "1.33", 19),
+            (get_value_tag("results/stats.json", "n"), "9.99", 0),
+        ],
+    )
+    pres = Presentation(str(deck))
+    linked = pres.get_linked_shapes()
+    assert [
+        (s.component.tag, s.inline) for s in linked if s.name == "TextBox 3"
+    ] == [(tag, True)]
+    assert pres.converted
+    assert [(w, v.text) for w, v in pres.unmatched] == [
+        ("slide 1's 'TextBox 3'", "9.99")
+    ]
+    # They become fields, filled, and the one edited away stays recorded
+    unmatched: list = []
+    update_components(
+        str(deck), project_dir=str(tmp_path), unmatched=unmatched
+    )
+    assert len(unmatched) == 1
+    with zipfile.ZipFile(deck) as z:
+        slide = ET.fromstring(z.read("ppt/slides/slide1.xml"))
+        tags = z.read("ppt/tags/tag1.xml").decode()
+    para = next(
+        p
+        for p in slide.iter(f"{{{A}}}p")
+        if "Gain is" in "".join(t.text or "" for t in p.iter(f"{{{A}}}t"))
+    )
+    assert [
+        (el.tag.split("}")[1], el.findtext(f"{{{A}}}t")) for el in para
+    ] == [
+        ("r", "Gain is 1.33, then "),
+        ("fld", "1.50"),
+    ]
+    assert "9.99" in tags and "1.33" not in tags
+    # The field is recorded alongside, so the add-in can see it
+    from calkit.presentations import InlineValue, read_inline_values
+
+    values = read_inline_values(
+        ET.fromstring(tags).find(f"{{{P}}}tag").get("val")
+    )
+    assert InlineValue(tag, "1.50", 19) in values and len(values) == 2
+    assert "results/stats.json" in [
+        c.path for c in get_linked_components("deck.pptx", str(tmp_path))
+    ]
+    # Linking a value in a sentence makes a field, and a shape its tag
+    pres = Presentation(str(deck))
+    note = pres.get_shape(1, "TextBox 3")
+    pres.link(1, note, tag, start=8, text="1.33")
+    with pytest.raises(ValueError, match="doesn't show '1.33'"):
+        pres.link(1, note, tag, start=8, text="1.33")
+    pic = pres.get_shape(1, "Picture 1")
+    other = get_figure_tag("figures/other.png")
+    pres.link(1, pic, other)
+    assert pres.get_component_tag(1, pic) == other
+    assert "title" not in pic.find(f"{{{P}}}nvPicPr/{{{P}}}cNvPr").attrib
+    with pytest.raises(ValueError, match="no shape 'Nope'"):
+        pres.get_shape(1, "Nope")
+
+
+def test_record_components(tmp_path: Path) -> None:
+    from calkit.presentations import (
+        COMPONENT_TAG,
+        INLINE_VALUES_TAG,
+        read_inline_values,
+    )
+
+    deck = tmp_path / "deck.pptx"
+    shutil.copy(
+        os.path.join(os.path.dirname(FIXTURE), "components.pptx"), deck
+    )
+    (tmp_path / "figures").mkdir()
+    (tmp_path / "results").mkdir()
+    Image.new("RGB", (600, 200), "orange").save(tmp_path / "figures/plot.png")
+    (tmp_path / "results/stats.json").write_text('{"gain": 1.5}')
+    (tmp_path / "results/cases.csv").write_text("a,b\n1,2\n")
+
+    def get_values() -> list:
+        pres = Presentation(str(deck))
+        found = []
+        for number in range(1, len(pres.slides) + 1):
+            for shape in pres.get_shapes(number):
+                el = pres._get_shape_tag(number, shape, INLINE_VALUES_TAG)
+                if el is not None:
+                    found += read_inline_values(el.get("val"))
+        return [(v.text, v.start) for v in found]
+
+    # A value typed in braces becomes a field, recorded in a new tags part,
+    # and links in alt text titles move to shapes' tags
+    update_components(str(deck), project_dir=str(tmp_path))
+    assert get_values() == [("+1.50", 6)]
+    pres = Presentation(str(deck))
+    pic = pres.get_shape(1, "Picture 1")
+    props = pic.find(f"{{{P}}}nvPicPr/{{{P}}}cNvPr")
+    assert "title" not in props.attrib
+    tag_el = pres._get_shape_tag(1, pic, COMPONENT_TAG)
+    assert tag_el.get("val") == "calkit:figures/plot.png?kind=figure"
+    assert len(pres.get_linked_shapes()) == 4
+    # A title written since is newer, so it wins
+    props.set("title", "calkit:figures/other.png?kind=figure")
+    assert (
+        pres.get_component_tag(1, pic)
+        == "calkit:figures/other.png?kind=figure"
+    )
+    assert pres.record_components()
+    assert tag_el.get("val") == "calkit:figures/other.png?kind=figure"
+    assert not pres.record_components()
+    before = deck.read_bytes()
+    update_components(str(deck), project_dir=str(tmp_path))
+    assert deck.read_bytes() == before
+    # A field's record follows its value
+    (tmp_path / "results/stats.json").write_text('{"gain": 12.25}')
+    update_components(str(deck), project_dir=str(tmp_path))
+    assert get_values() == [("+12.25", 6)]
+
+
 def test_projects(tmp_path: Path) -> None:
     import shutil
 

@@ -29,15 +29,20 @@ To add figures, values, and tables to a deck:
 
 - **With the Calkit add-in for PowerPoint**,
   open its task pane, pick a figure, value, or table from the project,
-  and select **Insert**.
+  and select **Insert**,
+  with an empty placeholder selected to fill it.
   For a value in a sentence, put the cursor in the text and select
   **In text**.
+- **After the fact**, for a deck with plots pasted in and numbers typed,
+  select **Find components** in the add-in,
+  or close the deck and run `calkit office link-pptx` on it,
+  which finds what matches the project's files and links it.
 - **With an agent**, e.g., Claude Code with the Calkit plugin,
   ask for slides of the results, or run `/calkit:build-pptx`.
   It lays out a deck whose shapes are linked to what they show,
   and adds a stage to export it.
 
-Either way, each linked shape is marked in its alt text title
+Either way, each linked shape is marked in a hidden tag
 with a link naming this project, the file, and what it shows,
 e.g.,
 `calkit://calkit.io/calkit/example-powerpoint/figures/cp-curve.png?kind=figure`

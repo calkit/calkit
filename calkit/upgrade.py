@@ -321,16 +321,19 @@ def run_after_exit(cmds: list[list[str]], pids: list[int]) -> list[str]:
     the waiting can't be done by Calkit's own Python. Running hub links
     hold them too, so they stop once idle and those installed as a service
     start again afterwards; the hub keys of those stopped are returned.
+    The PowerPoint add-in's link is stopped, and started again if it
+    starts at login.
     """
     log_fpath = get_log_fpath()
     if sys.platform == "win32":
+        from calkit import office_link
         from calkit.hub import link as hub_link
 
         def quote(s: str) -> str:
             return "'" + s.replace("'", "''") + "'"
 
         stopped = hub_link.request_restarts(stop=True)
-        pids = pids + [pid for _, pid in stopped]
+        pids = pids + [pid for _, pid in stopped] + office_link.stop()
         script = "".join(
             f"Wait-Process -Id {pid} -ErrorAction SilentlyContinue; "
             for pid in pids
@@ -343,8 +346,13 @@ def run_after_exit(cmds: list[list[str]], pids: list[int]) -> list[str]:
                 + f" *>> {quote(log_fpath)}; $failed = $LASTEXITCODE }}; "
             )
         # Whether or not the upgrade worked
-        for key, _ in stopped:
-            fpath = hub_link._windows_startup_path(key)
+        startup_paths = [
+            hub_link._windows_startup_path(key) for key, _ in stopped
+        ]
+        office_login_path = office_link.get_login_path()
+        if office_login_path is not None:
+            startup_paths.append(office_login_path)
+        for fpath in startup_paths:
             if os.path.isfile(fpath):
                 script += f"& wscript {quote(fpath)}; "
         script += "exit $failed"

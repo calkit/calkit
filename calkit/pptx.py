@@ -50,6 +50,8 @@ CUSTOM_PROPS_TYPE = (
 )
 CUSTOM_PROPS_FMTID = "{D5CDD505-2E9C-101B-9397-08002B2CF9AE}"
 PROJECT_PROPERTY = "calkit-project"
+# What the files a deck shows were when it was last filled, as JSON
+SOURCES_PROPERTY = "calkit-sources"
 # Where PowerPoint keeps an SVG, beside the PNG older versions show
 SVG_BLIP_URI = "{96DAC541-7B7A-43D3-8B79-37D633B846F1}"
 IMAGE_TYPES = {
@@ -749,18 +751,53 @@ class Presentation:
         """The project the deck was last updated in, e.g.,
         'calkit://calkit.io/calkit/example-powerpoint', if it says.
         """
-        if CUSTOM_PROPS_PART not in self.parts:
-            return None
-        for prop in self.xml(CUSTOM_PROPS_PART):
-            if prop.get("name") == PROJECT_PROPERTY:
-                return "".join(prop.itertext()).strip() or None
-        return None
+        return self._get_property(PROJECT_PROPERTY) or None
 
     def set_project(self, uri: str) -> bool:
         """Record the project the deck was updated in, as a custom
         document property, and say whether it changed.
         """
-        if self.get_project() == uri:
+        return self._set_property(PROJECT_PROPERTY, uri)
+
+    def get_sources(self) -> dict | None:
+        """What the files the deck shows were when it was last filled, as
+        ``calkit.presentations.get_sources`` gives them, if it says.
+        """
+        import json
+
+        text = self._get_property(SOURCES_PROPERTY)
+        try:
+            sources = json.loads(text) if text else None
+        except ValueError:
+            return None
+        return sources if isinstance(sources, dict) else None
+
+    def set_sources(self, sources: dict) -> bool:
+        """Record what the files the deck shows were, unless they're the
+        files and contents it already records, and say whether it changed.
+
+        The commit isn't compared, so updating a deck after an unrelated
+        commit doesn't change it, which would need another commit.
+        """
+        import json
+
+        recorded = self.get_sources()
+        if recorded is not None and recorded.get("files") == sources["files"]:
+            return False
+        return self._set_property(
+            SOURCES_PROPERTY, json.dumps(sources, separators=(",", ":"))
+        )
+
+    def _get_property(self, name: str) -> str | None:
+        if CUSTOM_PROPS_PART not in self.parts:
+            return None
+        for prop in self.xml(CUSTOM_PROPS_PART):
+            if prop.get("name") == name:
+                return "".join(prop.itertext()).strip()
+        return None
+
+    def _set_property(self, name: str, value: str) -> bool:
+        if self._get_property(name) == value:
             return False
         if CUSTOM_PROPS_PART not in self.parts:
             self.parts[CUSTOM_PROPS_PART] = (
@@ -793,20 +830,16 @@ class Presentation:
             )
         props = self.xml(CUSTOM_PROPS_PART)
         for prop in list(props):
-            if prop.get("name") == PROJECT_PROPERTY:
+            if prop.get("name") == name:
                 props.remove(prop)
         # Property IDs start at 2 and are unique in the part
         pid = max([int(p.get("pid", 1)) for p in props] + [1]) + 1
         prop = ET.SubElement(
             props,
             _tag(CUSTOM_NS, "property"),
-            {
-                "fmtid": CUSTOM_PROPS_FMTID,
-                "pid": str(pid),
-                "name": PROJECT_PROPERTY,
-            },
+            {"fmtid": CUSTOM_PROPS_FMTID, "pid": str(pid), "name": name},
         )
-        ET.SubElement(prop, _tag(VT_NS, "lpwstr")).text = uri
+        ET.SubElement(prop, _tag(VT_NS, "lpwstr")).text = value
         return True
 
     def save(self, path: str | None = None) -> None:
@@ -1275,10 +1308,11 @@ def update_components(
     the project has an owner and name, links to it are rewritten to name it
     as it is now, e.g., in a fork, with its hub, so they still lead to it
     from a copy kept elsewhere, and it's recorded as the project the deck
-    was updated in. Raises ``ValueError`` before writing anything if a
-    shape can't be filled.
+    was updated in. What the files it shows were is recorded too, so a copy
+    can be checked for staleness. Raises ``ValueError`` before writing
+    anything if a shape can't be filled.
     """
-    from calkit.presentations import get_project_ref
+    from calkit.presentations import get_project_ref, get_sources
 
     pres = Presentation(source)
     done = pres.fill(project_dir=project_dir, dpi=dpi)
@@ -1297,6 +1331,11 @@ def update_components(
                 pres.link(linked.slide, linked.element, tag)
             relinked = True
     recorded = here is not None and pres.set_project(here.uri)
+    if done:
+        paths = (s.component.path for s, _ in done)
+        recorded = (
+            pres.set_sources(get_sources(paths, project_dir)) or recorded
+        )
     recorded_components = pres.record_components()
     if (
         output is not None

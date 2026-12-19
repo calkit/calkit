@@ -468,6 +468,40 @@ def get_names(
     return names
 
 
+def get_sources(
+    paths: Iterable[str], project_dir: str = "."
+) -> dict[str, Any]:
+    """What the files a copy shows were when it was filled: each one's
+    SHA-256, so a copy kept anywhere can be checked for staleness against
+    the project, and the commit they were filled at, for the context, which
+    is ``dirty`` if any of them differed from it, e.g., uncommitted.
+
+    The commit is None outside a Git repo.
+    """
+    import hashlib
+
+    import calkit.git
+
+    files = {}
+    for path in sorted(set(paths)):
+        with open(os.path.join(project_dir, path), "rb") as f:
+            files[path] = hashlib.sha256(f.read()).hexdigest()
+    commit_sha = None
+    dirty = None
+    try:
+        repo = calkit.git.get_repo(project_dir)
+        commit_sha = repo.head.commit.hexsha
+        full_paths = [
+            os.path.abspath(os.path.join(project_dir, p)) for p in files
+        ]
+        dirty = bool(full_paths) and bool(
+            repo.git.status("--porcelain", "--", *full_paths).strip()
+        )
+    except Exception:
+        pass
+    return {"commit": commit_sha, "dirty": dirty, "files": files}
+
+
 def _get_text(value: Any, fmt: str | None = None) -> str:
     """A value as text, formatted as the ``ckvalue`` shortcode formats one,
     with a list's items separated by commas.

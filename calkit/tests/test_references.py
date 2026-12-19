@@ -1070,6 +1070,7 @@ def test_a_pdf_with_no_source_is_checked_against_its_list(
 def test_typst_citations_are_found(tmp_dir: Path) -> None:
     (tmp_dir / "paper").mkdir()
     (tmp_dir / "paper" / "main.typ").write_text(
+        '#import "@preview/charged-ieee:0.1.4": ieee\n'
         "= Intro <intro>\n"
         "As @real2020thing and #cite(<thin2021venue>) show, see @intro.\n"
         '#cite(label("tool2024software")) // @commented\n'

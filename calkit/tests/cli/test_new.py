@@ -417,7 +417,7 @@ def test_new_document(tmp_dir):
     repo.git.add(["-A"])
     repo.git.commit(["-m", "Start"])
     # LaTeX, with the title escaped, folders created, a stage named for its
-    # folder, and committed
+    # folder, in a new TeX Live environment, and committed
     res = new_document(
         "drafts/main.tex", "--title", "50% of R&D", "--description", "Notes"
     )
@@ -438,9 +438,12 @@ def test_new_document(tmp_dir):
     ]
     assert calkit.load_calkit_info()["pipeline"]["stages"]["drafts"] == {
         "kind": "latex",
-        "environment": "_system",
+        "environment": "tex",
         "target_path": "drafts/main.tex",
     }
+    assert calkit.load_calkit_info()["environments"]["tex"] == (
+        calkit.environments.texlive.DEFAULT_ENVIRONMENT
+    )
     assert repo.head.commit.message.strip() == "Add document drafts/main.tex"
     assert not repo.is_dirty(untracked_files=True)
     # Quarto gets YAML front matter with the title quoted
@@ -669,6 +672,36 @@ def test_new_document(tmp_dir):
     assert res.exit_code == 0, res.output
     with open("calkit.yaml", encoding="utf-8") as f:
         assert "title: Café" in f.read()
+    # An existing source, with no template, is only declared, as before
+    # documents could be created, kept as it is
+    os.makedirs("mine")
+    for name in ["mine.tex", "talk.typ"]:
+        with open(f"mine/{name}", "w") as f:
+            f.write("Mine.\n")
+    for command, args in [
+        (
+            "pub",
+            ["mine/mine.tex", "--kind", "journal-article", "--stage", "mine"],
+        ),
+        ("pres", ["mine/talk.typ"]),
+    ]:
+        res = new_document(*args, "--title", "M", command=command)
+        assert res.exit_code == 0, res.output
+    ck_info = calkit.load_calkit_info()
+    assert {
+        "path": "mine/mine.tex",
+        "kind": "journal-article",
+        "title": "M",
+        "stage": "mine",
+    } in ck_info["publications"]
+    assert {"path": "mine/talk.typ", "title": "M"} in [
+        {k: v for k, v in p.items() if v is not None}
+        for p in ck_info["presentations"]
+    ]
+    assert "mine" not in ck_info["pipeline"]["stages"]
+    for name in ["mine.tex", "talk.typ"]:
+        with open(f"mine/{name}") as f:
+            assert f.read() == "Mine.\n"
     # With a stage that builds it, in this machine's environment by
     # default, which the document's entry names
     res = new_document(
@@ -1750,6 +1783,8 @@ def test_new_document_stages(tmp_dir):
     ck_info = calkit.load_calkit_info()
     assert ck_info["environments"]["tex"]["pandoc"] == DEFAULT_PANDOC_VERSION
     assert ck_info["pipeline"]["stages"]["n2"]["pdf"] == {"environment": "tex"}
+    # Saying which stages rerun for it
+    assert "its stages will rerun once: readme" in res.output
     # Refused, leaving calkit.yaml as it was
     with open("calkit.yaml") as f:
         before = f.read()

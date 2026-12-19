@@ -1103,6 +1103,26 @@ class _EmptyTree:
         return []
 
 
+def _ls_tree(tracked: list[str], *args: str) -> str:
+    """List ``tracked`` files like ``git ls-tree`` at ``some-branch``."""
+    from git.exc import GitCommandError
+
+    opts = [a for a in args if a.startswith("-")]
+    ref, *paths = [a for a in args if not a.startswith("-")]
+    if "" in paths:
+        raise GitCommandError("ls-tree", 128, "empty string is not valid")
+    if ref != "some-branch":
+        return ""
+    if not paths:
+        return "\n".join(f for f in tracked if "-r" in opts or "/" not in f)
+    return "\n".join(
+        f
+        for f in tracked
+        for p in paths
+        if f == p.rstrip("/") or f.startswith(p.rstrip("/") + "/")
+    )
+
+
 def _get_declared_at_ref(
     client: TestClient,
     endpoint: str,
@@ -1130,12 +1150,7 @@ def _get_declared_at_ref(
         head=SimpleNamespace(commit=SimpleNamespace(tree=_EmptyTree())),
         # Listed at the ref, which the test reads at
         git=SimpleNamespace(
-            ls_tree=lambda *args: "\n".join(
-                f
-                for f in tracked or []
-                if args[2] == "some-branch"
-                and (f == args[-1] or f.startswith(f"{args[-1]}/"))
-            ),
+            ls_tree=lambda *args: _ls_tree(tracked or [], *args),
             show=lambda spec: (contents or {})[spec.split(":", 1)[1]],
         ),
     )
@@ -1304,6 +1319,7 @@ def test_get_project_documents(client: TestClient) -> None:
             "docs/.hidden/x.md",
             "docs/some-thing.md",
             "notes/field-notes.md",
+            "README.md",
         ],
     )
     assert response.status_code == 200, response.text
@@ -1373,6 +1389,15 @@ def test_get_project_documents(client: TestClient) -> None:
             "description": None,
             "stage": None,
             "files": ["docs/api/core.md", "docs/index.md"],
+            "detected": True,
+        },
+        # The README of a project at the repo root
+        {
+            "path": "README.md",
+            "title": "README",
+            "description": None,
+            "stage": None,
+            "files": None,
             "detected": True,
         },
     ]
@@ -7449,12 +7474,15 @@ def test_post_project_document_and_label(
     # A Markdown document's PDF export builds in a TeX Live environment
     # with pandoc, not on the machine
     (repo_dir / "README.md").write_text("# P\n\nText.\n")
-    repo.git.add(["README.md"])
+    (repo_dir / "drafts" / "notes.md").write_text("# Notes\n")
+    repo.git.add(["README.md", "drafts/notes.md"])
     repo.git.commit(["-m", "Add README"])
     with patch("app.api.routes.projects.core.get_repo", return_value=repo):
         for body, status, message in [
             ({"path": "README.md"}, 200, None),
             ({"path": "README.md"}, 400, "already exists"),
+            # Beside a document whose stage is named for the folder
+            ({"path": "drafts/notes.md"}, 200, None),
             ({"path": "drafts/main.tex"}, 422, "Markdown"),
             ({"path": "nope.md"}, 404, "not found"),
         ]:
@@ -7463,7 +7491,11 @@ def test_post_project_document_and_label(
             if message:
                 assert message in resp.json()["detail"]
             elif status == 200:
-                assert resp.json() == {"stage": "readme"}
+                assert resp.json() == {
+                    "stage": "drafts-2"
+                    if "drafts" in body["path"]
+                    else "readme"
+                }
     ck_info = ryaml.load((repo_dir / "calkit.yaml").read_text())
     stage = ck_info["pipeline"]["stages"]["readme"]
     assert stage == {
@@ -7473,7 +7505,12 @@ def test_post_project_document_and_label(
     }
     env = ck_info["environments"][stage["pdf"]["environment"]]
     assert env["kind"] == "texlive" and env["pandoc"]
-    assert repo.head.commit.message.strip() == "Add PDF export for README.md"
+    assert ck_info["pipeline"]["stages"]["drafts-2"]["target_path"] == (
+        "drafts/notes.md"
+    )
+    assert repo.head.commit.message.strip() == (
+        "Add PDF export for drafts/notes.md"
+    )
     assert remote.head.commit.hexsha == repo.head.commit.hexsha
     assert not repo.is_dirty(untracked_files=True)
 

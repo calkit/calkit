@@ -186,6 +186,7 @@ def detect_stage(
     docker_override_detected_outputs: list[str] = []
     first_arg = cmd[0]
     stage: dict[str, Any] = {}
+    is_document = False
     language = None
     cls: type[BaseModel]
     if first_arg == "docker":
@@ -288,7 +289,8 @@ def detect_stage(
         else:
             cls = MystStage
         stage["target_path"] = first_arg
-        environment = environment or "_system"
+        # This machine's, unless an existing stage for it has another
+        is_document = True
     elif (
         first_arg == "python"
         and len(cmd) > 1
@@ -430,6 +432,8 @@ def detect_stage(
                 f"Reusing environment '{environment}' from existing "
                 f"stage '{stage_name}'"
             )
+    if environment is None and is_document:
+        environment = "_system"
     # Detect or create environment for this stage
     if docker_override_env_result is not None:
         env_result = docker_override_env_result

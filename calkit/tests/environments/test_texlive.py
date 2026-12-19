@@ -879,3 +879,37 @@ def test_pandoc(tmp_path, monkeypatch):
     }
     with pytest.raises(ValueError, match="doesn't match"):
         texlive.install_pandoc(bad, "x86_64-linux")
+    # Adding pandoc to a locked environment keeps its packages' revisions,
+    # rather than resolving them again, as does changing its version
+    monkeypatch.setattr(texlive, "get_platform", lambda: "x86_64-linux")
+    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
+
+    def fail_relock(*args, **kwargs):
+        raise AssertionError("relocked")
+
+    monkeypatch.setattr(texlive, "relock", fail_relock)
+    project = tmp_path / "project"
+    project.mkdir()
+    env = {"kind": "texlive", "release": 2025}
+    old = {
+        "lock_format": texlive.LOCK_FORMAT_VERSION,
+        "spec_hash": texlive.calc_spec_hash(env),
+        "platforms": ["x86_64-linux"],
+        "packages": {"amsmath": {"revision": 1, "size": 1, "sha512": "x"}},
+    }
+    lock_fpath = texlive.get_lock_fpath("tex", env, wdir=str(project))
+    for pandoc in [True, "3.12"]:
+        texlive.write_lock(old, lock_fpath)
+        env_now = env | {"pandoc": pandoc}
+        view_dir = texlive.get_view_dir(
+            old | {"pandoc": {"version": "3.12"}}, "x86_64-linux"
+        )
+        os.makedirs(view_dir, exist_ok=True)
+        open(os.path.join(view_dir, texlive.COMPLETE_MARKER), "w").close()
+        texlive.check("tex", env_now, wdir=str(project))
+        new = texlive.read_lock(lock_fpath)
+        assert new is not None
+        assert new["packages"] == old["packages"]
+        assert new["spec_hash"] == texlive.calc_spec_hash(env_now)
+        assert new["pandoc"]["version"] == "3.12"
+        old = new

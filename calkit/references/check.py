@@ -174,7 +174,8 @@ _MD_FENCE_RE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})")
 # Typst's citations, e.g., @key, #cite(<key>), or #cite(label("key")),
 # where @ references a label the document defines too, e.g., <fig-fit>
 _TYPST_CITE_RE = re.compile(
-    r"(?<![\w.@])@([\w][\w:.-]*[\w]|\w)"
+    # Not a package in an import, e.g., "@preview/charged-ieee:0.1.4"
+    r"(?<![\w.@\"/])@([\w][\w:.-]*[\w]|\w)(?![\w:.-]*/)"
     r"|\bcite\(\s*(?:<([\w:.-]+)>|label\(\s*\"([^\"\n]+)\"\s*\))"
 )
 _TYPST_LABEL_RE = re.compile(r"<([\w][\w:.-]*)>")

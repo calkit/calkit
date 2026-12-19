@@ -977,6 +977,19 @@ def test_post_project_typst_components(
         )
         assert body["files"] == ["calkit.yaml", "figures/plot.png"]
         assert set(body["provenance"]["components"]) == {"figures/plot.png"}
+        # The library goes wherever a file imports it from, too
+        body = post(
+            {
+                "paper/paper.typ": '#import "/calkit.typ": *\n'
+                '#include "parts/x.typ"\n',
+                "paper/parts/x.typ": '#import "calkit.typ": *\n',
+            }
+        )
+        assert sorted(body["written"]) == [
+            "calkit.typ",
+            "paper/calkit.typ",
+            "paper/parts/calkit.typ",
+        ]
         # A document showing nothing from the project needs only the
         # library
         body = post({"paper/paper.typ": "Just text.\n"})

@@ -136,11 +136,13 @@ export function getSourcePath(
   )
 }
 
-// What the pipeline built, if it's there to show
+// What the pipeline built, if it's there to show: its own file, or what its
+// stage builds from it when it's declared by its source
 export function getBuiltOutput(
   artifact: Publication | Presentation,
 ): BuiltOutput | null {
-  const ext = artifact.path.split(".").pop()?.toLowerCase() ?? ""
+  const built = artifact.built ?? artifact
+  const ext = built.path.split(".").pop()?.toLowerCase() ?? ""
   const formats: Record<string, BuiltOutput["format"]> = {
     pdf: "pdf",
     html: "html",
@@ -154,15 +156,15 @@ export function getBuiltOutput(
   }
   const format = formats[ext]
   if (!format) return null
-  if (artifact.url) return { format, src: String(artifact.url) }
-  if (!artifact.content) return null
+  if (built.url) return { format, src: String(built.url) }
+  if (!built.content) return null
   const types: Record<BuiltOutput["format"], string> = {
     pdf: "application/pdf",
     html: "text/html",
     image: ext === "svg" ? "image/svg+xml" : `image/${ext}`,
     pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   }
-  return { format, src: `data:${types[format]};base64,${artifact.content}` }
+  return { format, src: `data:${types[format]};base64,${built.content}` }
 }
 
 function getStageKind(artifact: Publication | Presentation): string | null {

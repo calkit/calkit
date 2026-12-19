@@ -1503,7 +1503,23 @@ def check(
     """
     lock_fpath = get_lock_fpath(env_name, env, wdir=wdir)
     lock = read_lock(lock_fpath)
-    if lock is None or lock.get("spec_hash") != calc_spec_hash(env):
+    spec_hash = calc_spec_hash(env)
+    # Only pandoc changed, so the packages' revisions are kept
+    old_pandoc = (lock or {}).get("pandoc") or {}
+    if lock is not None and lock.get("spec_hash") != spec_hash:
+        if any(
+            calc_spec_hash(env | {"pandoc": p}) == lock.get("spec_hash")
+            for p in [None, True, old_pandoc.get("version")]
+        ):
+            with get_lock_mutex(lock_fpath):
+                lock = dict(lock, spec_hash=spec_hash)
+                lock.pop("pandoc", None)
+                if env.get("pandoc"):
+                    lock["pandoc"] = lock_pandoc(
+                        get_pandoc_version(env), lock["platforms"]
+                    )
+                write_lock(lock, lock_fpath)
+    if lock is None or lock.get("spec_hash") != spec_hash:
         print(f"Locking TeX Live environment '{env_name}'", file=sys.stderr)
         lock = relock(env_name, env, wdir=wdir)
     platform = get_platform()

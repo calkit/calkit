@@ -640,6 +640,8 @@ def test_expand_ck_components(tmp_dir):
         f.write("name\tx\tnote\na_1\t0.25\t50%\n")
     with open("data/tables/d.csv", "w") as f:
         f.write("1,2\n3,4\n")
+    with open("data/tables/long.csv", "w") as f:
+        f.write("i\n" + "".join(f"{i}\n" for i in range(150)))
     os.makedirs("data/figures")
     with open("data/figures/plot.png", "wb") as fb:
         fb.write(b"png")
@@ -659,6 +661,7 @@ def test_expand_ck_components(tmp_dir):
             "{tables/c.tsv}\n"
             "\\cktable[header=false]{tables/d.csv}\n"
             "\\cktable[header=false, rows=1]{tables/d.csv}\n"
+            "\\cktable{tables/long.csv}\n"
             "Split: \\ckvalue{results/m.json}\n  {rmse}.\n"
             "Missing: \\ckvalue{results/m.json}{nope}.\n"
             "% \\ckvalue{results/m.json}{rmse}\n"
@@ -704,6 +707,9 @@ def test_expand_ck_components(tmp_dir):
         "\\ifdefined\\bottomrule\\bottomrule\\else\\hline\\fi\n"
         "\\multicolumn{2}{l}{\\emph{First row of \\texttt{tables/d.csv}}} \\\\\n"
     ) in text
+    # All of them by default
+    assert "\\cknum[]{149} \\\\\n" in text
+    assert "tables/long.csv}}" not in text
     # What can't be found is left to print as ??, and comments alone
     assert "\\ckvalue{results/m.json}{nope}" in text
     assert "% \\ckvalue{results/m.json}{rmse}" in text

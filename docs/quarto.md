@@ -192,7 +192,8 @@ and can say which Google file it's exported from,
 e.g., `google-slides="<URL>"`;
 see [Google Workspace](google-workspace.md#showing-one-in-latex-quarto-or-myst).
 `cktable` shows a CSV or TSV file as a numbered table,
-up to `rows` rows (25 by default), read from the file as it renders.
+up to `rows` rows (100 by default, or `rows=all`), read from the file as it
+renders, with a note when it's cut short.
 `ckinclude` includes a Markdown file's content,
 and shows any other file by its path.
 Each is an input to the document's stage, whether or not it's shown,

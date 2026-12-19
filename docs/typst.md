@@ -110,7 +110,8 @@ as [quoting values from references](references.md#quoting-values-from-references
 describes.
 `ckfigure` shows an image as a numbered figure, taking Typst's `figure`
 options, and `cktable` a CSV or TSV file as a numbered table, up to `rows`
-rows after its header (25 by default).
+rows after its header (100 by default, or all with `rows: none`), with a
+note when it's cut short.
 `ckinclude` includes a Typst file's content, shows an image, and shows any
 other file as text.
 Each file they read is an input to the document's stage, as is any Typst

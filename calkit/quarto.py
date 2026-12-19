@@ -654,7 +654,7 @@ local function get_table(path, rows)
     })})
   end
   local tbl = doc.blocks[1]
-  local limit = tonumber(rows) or 25
+  local limit = rows == "all" and math.huge or tonumber(rows) or 100
   local bodies = tbl.bodies
   local body = bodies[1] and bodies[1].body or {}
   local n_rows = #body
@@ -2232,8 +2232,9 @@ COMPONENT_KINDS = {
     "ckinclude": "include",
 }
 TABLE_DELIMITERS = {".csv": ",", ".tsv": "\t"}
-# Rows of a table shown before it's cut short, unless it says with rows=
-TABLE_ROW_LIMIT = 25
+# Rows of a table shown before it's cut short, unless it says otherwise with
+# rows=, e.g., rows=all
+TABLE_ROW_LIMIT = 100
 # What a component is called where its provenance is described
 _NOUNS = {"figure": "Figure", "table": "Table", "include": "File"}
 # Files an included one is read as Markdown from
@@ -2270,7 +2271,8 @@ class Component:
     label: str = ""
     # 1-indexed line of the document
     line: int = 0
-    rows: int = TABLE_ROW_LIMIT
+    # None for all of them
+    rows: int | None = TABLE_ROW_LIMIT
     # Whether to show where it came from
     provenance: bool = True
     # As given, e.g., google-slides=<URL> for where a figure is exported from
@@ -2302,10 +2304,12 @@ def get_component(
     src = src.strip()
     if kind is None or not src:
         return None
+    rows: int | None
     try:
         rows = int(options.get("rows", TABLE_ROW_LIMIT))
     except ValueError:
-        rows = TABLE_ROW_LIMIT
+        all_rows = str(options.get("rows")).strip().lower() == "all"
+        rows = None if all_rows else TABLE_ROW_LIMIT
     entity = (entities or {}).get(kind, {}).get(src)
     return Component(
         kind=kind,

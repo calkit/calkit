@@ -115,6 +115,7 @@ def render(
     Quarto extension that shows them is written.
     """
     import calkit
+    import calkit.entities
     import calkit.environments
     import calkit.quarto
     from calkit.cli.main.core import run_in_env
@@ -198,7 +199,9 @@ def render(
         # Where its components and values came from is decided now, from
         # the pipeline as it stands, for the extension to show
         components = (
-            calkit.quarto.extract_components(text)
+            calkit.quarto.extract_components(
+                text, calkit.entities.get_entities(ck_info)
+            )
             if calkit.quarto.has_components(text)
             else []
         )

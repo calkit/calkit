@@ -435,3 +435,77 @@ def test_describe_file(kit_project, tmp_path):
         res = runner.invoke(app, ["describe", "file", path])
         assert res.exit_code != 0
         assert message in res.stdout + str(res.stderr)
+
+
+def test_describe_value(tmp_dir):
+    os.makedirs("results")
+    with open("results/fit.json", "w") as f:
+        json.dump({"fit": {"slope": 2.5}}, f)
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "results": [
+                    {
+                        "path": "results/fit.json",
+                        "key": "fit.slope",
+                        "name": "slope",
+                        "title": "Fit slope",
+                    }
+                ]
+            },
+            f,
+        )
+    runner = CliRunner()
+    result = runner.invoke(app, ["desc", "value", "slope", "--json"])
+    assert result.exit_code == 0, result.output
+    desc = json.loads(result.output)
+    assert (desc["path"], desc["key"], desc["value"], desc["title"]) == (
+        "results/fit.json",
+        "fit.slope",
+        2.5,
+        "Fit slope",
+    )
+    result = runner.invoke(app, ["desc", "value", "slope"])
+    assert "value: 2.5" in result.output
+    assert "results/fit.json" in result.output
+    result = runner.invoke(app, ["desc", "value", "nope"])
+    assert result.exit_code != 0
+    assert "No value named nope (named values: slope)" in result.output
+
+
+def test_describe_project(tmp_dir):
+    os.makedirs("figures")
+    with open("figures/a.png", "wb") as f:
+        f.write(b"png")
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "name": "p",
+                "title": "A project",
+                "figures": [{"path": "figures/a.png", "name": "a"}],
+                "results": [{"path": "r.json", "key": "k", "name": "k"}],
+                "publications": [{"path": "paper.pdf"}],
+                "presentations": [{"path": "talk.pdf"}],
+                "pipeline": {
+                    "stages": {"s": {"kind": "command", "command": "true"}}
+                },
+            },
+            f,
+        )
+    runner = CliRunner()
+    result = runner.invoke(app, ["desc", "proj", "--json"])
+    assert result.exit_code == 0, result.output
+    desc = json.loads(result.output)
+    assert (desc["name"], desc["title"]) == ("p", "A project")
+    assert desc["figures"] == {"count": 1, "named": 1}
+    assert desc["values"] == 1
+    assert desc["documents"] == {
+        "publications": 1,
+        "presentations": 1,
+        "documents": 0,
+    }
+    assert desc["stages"] == 1
+    result = runner.invoke(app, ["describe", "project"])
+    assert "p: A project" in result.output
+    assert "Figures:" in result.output and "1, 1 named" in result.output
+    assert "2 (1 publication, 1 presentation)" in result.output

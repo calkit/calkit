@@ -6,6 +6,7 @@ import re
 
 import pytest
 
+import calkit.entities
 import calkit.typst
 from calkit.markdown import format_value
 
@@ -54,6 +55,15 @@ def test_extract_components():
         ".calkit/local/file-parts/calkit.yaml/reference-values/smith2020.json",
         ".calkit/notebooks/outputs/fit.ipynb/values.json",
     ]
+    # A figure or table by the name calkit.yaml gives it
+    named = calkit.typst.Component("figure", "fit", None, None, 1)
+    entities = calkit.entities.get_entities(
+        {"figures": [{"name": "fit", "path": "figures/fit.png"}]}
+    )
+    assert calkit.typst.get_component_path(named, None, entities) == (
+        "figures/fit.png"
+    )
+    assert calkit.typst.get_component_path(named) == "fit"
     assert calkit.typst.imports_library(text)
     assert not calkit.typst.imports_library('#import "other.typ": *')
     assert calkit.typst.imports_library('#import "../calkit.typ": ckvalue')
@@ -345,6 +355,13 @@ def test_document(tmp_path):
     calkit.typst.write_library("paper/calkit.typ", wdir=str(tmp_path))
     (tmp_path / "calkit.yaml").write_text(
         "results:\n  - name: metrics\n    path: results/metrics.yaml\n"
+        "  - name: rms\n    path: results/m.json\n    key: fit.rms\n"
+        "figures:\n  - name: fit\n    path: figures/fit.svg\n"
+        "pipeline:\n  stages:\n    s:\n      outputs:\n"
+        "        - path: results/fits.csv\n          kind: table\n"
+        "          name: fits\n"
+        "        - path: results/m.json\n          values:\n"
+        "            - name: n\n              key: n\n"
     )
     (tmp_path / "results").mkdir()
     (tmp_path / "results" / "m.json").write_text(
@@ -373,6 +390,8 @@ def test_document(tmp_path):
         '  ckvalue("results/m.json", "n", format: ",d"),\n'
         '  ckvalue("metrics", "speed", format: ".2r"),\n'
         '  ckvalue("results/m.json", "missing"),\n'
+        '  ckvalue("rms", format: ".2f"),\n'
+        '  ckvalue("n", format: ",d"),\n'
         # Exactly as JSON has it, which Typst's own JSON reader gets wrong
         '  ckvalue("results/m.json", "x"),\n'
         # A key with dots, as resolve_key finds it
@@ -380,6 +399,8 @@ def test_document(tmp_path):
         '  ckvalue("results/m.json", "none"),\n'
         ")) <out>\n"
         "@fig-fit and @tbl-fits\n"
+        '#ckfigure("fit") <fig-named>\n'
+        '#cktable("fits", rows: 1) <tbl-named>\n'
     )
     got = json.loads(
         typst.query(
@@ -396,6 +417,8 @@ def test_document(tmp_path):
         "1,200",
         "3.5",
         "??",
+        "0.01",
+        "1,200",
         "-943.3050469559873",
         "3",
         "null",
@@ -426,7 +449,8 @@ def test_document(tmp_path):
         )
     )
     assert [n["body"]["text"] for n in notes] == [
-        "First 2 rows of results/fits.csv"
+        "First 2 rows of results/fits.csv",
+        "First row of results/fits.csv",
     ]
     figures = typst.query(
         str(tmp_path / "paper" / "paper.typ"), "figure", root=str(tmp_path)
@@ -434,6 +458,8 @@ def test_document(tmp_path):
     assert [f["kind"] for f in json.loads(figures)] == [
         "image",
         "table",
+        "table",
+        "image",
         "table",
     ]
     # In the hub's editor, a component links to where it came from
@@ -462,7 +488,7 @@ def test_document(tmp_path):
             },
         )
     )
-    assert got == ["??", "??", "??", "3.5", "??", "??", "??", "??"]
+    assert got == ["??", "??", "??", "3.5"] + ["??"] * 6
     # As the typst stage says it
     got = json.loads(
         typst.query(
@@ -474,4 +500,4 @@ def test_document(tmp_path):
             sys_inputs={"calkit-missing": "figures/fit.svg:results/m.json"},
         )
     )
-    assert got == ["??", "??", "??", "3.5", "??", "??", "??", "??"]
+    assert got == ["??", "??", "??", "3.5"] + ["??"] * 6

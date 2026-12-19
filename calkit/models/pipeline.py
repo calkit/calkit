@@ -2023,8 +2023,13 @@ class LatexStage(Stage):
             if rel is None:
                 continue
             paths.append(rel)
+            # A CSV or TSV table's cells go in values.tex, not a copy
             if (
                 c.kind != "value"
+                and not (
+                    c.kind == "table"
+                    and rel.lower().endswith((".csv", ".tsv"))
+                )
                 and exists(rel)
                 and not exists(rel + ".dvc")
                 and not is_output(rel)
@@ -2052,7 +2057,9 @@ class LatexStage(Stage):
             calkit.latex.map_ck_components(document)
 
     def get_google_figures(
-        self, project_dir: str | None, results: dict[str, str] | None = None
+        self,
+        project_dir: str | None,
+        results: dict[str, str | tuple[str, str]] | None = None,
     ) -> list[calkit.google.Figure]:
         """The figures its document shows from Google files, e.g., with
         ``\\ckfigure[google-slides=<URL>]{figures/setup.png}``.
@@ -2226,7 +2233,9 @@ class QuartoStage(Stage):
         return get_cleaned_notebook_path(self.project_target_path)
 
     def get_google_figures(
-        self, project_dir: str | None, results: dict[str, str] | None = None
+        self,
+        project_dir: str | None,
+        results: dict[str, str | tuple[str, str]] | None = None,
     ) -> list[calkit.google.Figure]:
         """The figures its document shows from Google files, e.g., with
         ``::: {.ckfigure src="figures/setup.png" google-slides="<URL>"}``.
@@ -2275,6 +2284,7 @@ class QuartoStage(Stage):
         compiling.
         """
         import calkit
+        import calkit.entities
         import calkit.quarto
         from calkit.markdown import MarkdownParseError, results_by_name
 
@@ -2296,11 +2306,15 @@ class QuartoStage(Stage):
                 if exists(p) or is_output(p)
             ]
         # The files its components show, which it renders after
-        divs = (
-            calkit.quarto.extract_components(text)
-            if calkit.quarto.has_components(text)
-            else []
-        )
+        divs = []
+        if calkit.quarto.has_components(text):
+            try:
+                entities = calkit.entities.get_entities(
+                    calkit.load_calkit_info(wdir=project_dir, read_only=True)
+                )
+            except ValueError:
+                entities = {}
+            divs = calkit.quarto.extract_components(text, entities)
         # Except what it makes itself, e.g., a figure its code draws
         own_paths = [
             posixpath.normpath(posixpath.join(self.wdir or "", p))
@@ -2477,6 +2491,7 @@ class TypstStage(Stage):
         same on every clone.
         """
         import calkit
+        import calkit.entities
         import calkit.typst
         from calkit.markdown import results_by_name
 
@@ -2516,18 +2531,22 @@ class TypstStage(Stage):
             for t in texts.values()
             for c in calkit.typst.extract_components(t)
         ]
-        results: dict[str, str] = {}
-        if any(c.kind == "value" for c in components):
+        results: dict[str, str | tuple[str, str]] = {}
+        entities: dict = {}
+        if components:
             try:
-                results = results_by_name(
-                    calkit.load_calkit_info(wdir=project_dir, read_only=True)
+                ck_info = calkit.load_calkit_info(
+                    wdir=project_dir, read_only=True
                 )
+                results = results_by_name(ck_info)
+                entities = calkit.entities.get_entities(ck_info)
             except ValueError:
                 pass
         component_paths = [
             p
             for p in (
-                calkit.typst.get_component_path(c, results) for c in components
+                calkit.typst.get_component_path(c, results, entities)
+                for c in components
             )
             if p
         ]
@@ -2724,7 +2743,9 @@ class MystStage(Stage):
         ]
 
     def get_google_figures(
-        self, project_dir: str | None, results: dict[str, str] | None = None
+        self,
+        project_dir: str | None,
+        results: dict[str, str | tuple[str, str]] | None = None,
     ) -> list[calkit.google.Figure]:
         """The figures its documents show from Google files, e.g., with a
         ``ckfigure`` directive's ``:google-slides: <URL>`` option.
@@ -2805,6 +2826,7 @@ class MystStage(Stage):
         compiling.
         """
         import calkit
+        import calkit.entities
         import calkit.myst
         import calkit.quarto
         from calkit.markdown import MarkdownParseError, results_by_name
@@ -2840,6 +2862,7 @@ class MystStage(Stage):
                 [document] if document is not None else self._documents or []
             )
             results = None
+            entities = None
             for document in documents:
                 paths.append(document)
                 text = read_text(document)
@@ -2850,8 +2873,13 @@ class MystStage(Stage):
                         wdir=project_dir, read_only=True
                     )
                     results = results_by_name(ck_info)
+                    entities = calkit.entities.get_entities(ck_info)
                 components, roles, included = calkit.myst.extract_document(
-                    text, document, read_text=read_text, results=results
+                    text,
+                    document,
+                    read_text=read_text,
+                    results=results,
+                    entities=entities,
                 )
                 shows = shows or bool(components or roles)
                 paths += [c.path for c in components if c.path]

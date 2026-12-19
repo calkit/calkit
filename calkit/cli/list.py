@@ -178,6 +178,104 @@ def list_results(
     _list_artifacts("results", json_output, declared_only, status)
 
 
+@list_app.command(name="values|vals")
+def list_values(
+    status: Annotated[
+        bool,
+        typer.Option(
+            "--status",
+            "-s",
+            help="Also say whether each value's stage is up to date.",
+        ),
+    ] = False,
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Output result as JSON.")
+    ] = False,
+) -> None:
+    """List the values calkit.yaml names, with what each is now.
+
+    Documents show these by name, e.g., \\ckvalue{fit-slope}. Any other
+    value is shown by its file and key.
+    """
+    import calkit.entities
+    import calkit.pipeline
+    from calkit.questions import read_evidence_file, resolve_key
+
+    ck_info = calkit.load_calkit_info()
+    try:
+        named = calkit.entities.get_entities(ck_info).get("value", {})
+    except ValueError as e:
+        raise_error(str(e))
+    values = []
+    for name, entity in named.items():
+        value: dict = {"path": entity.path, "name": name, "key": entity.key}
+        for field in ("title", "description"):
+            if getattr(entity, field):
+                value[field] = getattr(entity, field)
+        try:
+            value["value"] = resolve_key(
+                read_evidence_file(entity.path), entity.key or ""
+            )
+        except Exception:
+            # Not made yet, or not a file values are read from directly
+            pass
+        values.append(value)
+    try:
+        calkit.pipeline.annotate_artifacts(
+            values, ck_info=ck_info, status=status
+        )
+    except RuntimeError as e:
+        raise_error(f"Failed to determine status: {e}")
+    if json_output:
+        echo_json(values)
+        return
+    for value in values:
+        _echo_object(value)
+
+
+@list_app.command(name="documents|docs")
+def list_documents(
+    status: Annotated[
+        bool,
+        typer.Option(
+            "--status",
+            "-s",
+            help="Also say whether each document's stage is up to date.",
+        ),
+    ] = False,
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Output result as JSON.")
+    ] = False,
+) -> None:
+    """List documents in the project, including publications and
+    presentations, each with which it is.
+    """
+    import calkit.pipeline
+
+    ck_info = calkit.load_calkit_info()
+    documents = [
+        {**obj, "type": doc_type}
+        for section, doc_type in (
+            ("publications", "publication"),
+            ("presentations", "presentation"),
+            ("documents", "document"),
+        )
+        for obj in ck_info.get(section) or []
+        if isinstance(obj, dict)
+    ]
+    try:
+        calkit.pipeline.annotate_artifacts(
+            documents, ck_info=ck_info, status=status
+        )
+    except RuntimeError as e:
+        raise_error(f"Failed to determine status: {e}")
+    if json_output:
+        echo_json(documents)
+        return
+    for document in documents:
+        _echo_object(document)
+
+
 @list_app.command(name="presentations|pres")
 def list_presentations(
     json_output: Annotated[

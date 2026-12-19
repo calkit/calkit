@@ -776,6 +776,19 @@
           "description": "Where this came from, if imported.",
           "title": "Imported From"
         },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What documents and links refer to it by instead of its path, unique among its kind in the project, e.g., 'fit'.",
+          "title": "Name"
+        },
         "path": {
           "description": "Path to the file, relative to the project root.",
           "title": "Path",
@@ -1510,6 +1523,19 @@
           "description": "A longer description.",
           "title": "Description"
         },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What documents and links refer to it by instead of its path, unique among its kind in the project, e.g., 'fit'.",
+          "title": "Name"
+        },
         "path": {
           "description": "Path to the file, relative to the project root.",
           "title": "Path",
@@ -1784,6 +1810,19 @@
           "default": null,
           "description": "Where this came from, if imported.",
           "title": "Imported From"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What documents and links refer to it by instead of its path, unique among its kind in the project, e.g., 'fit'.",
+          "title": "Name"
         },
         "path": {
           "description": "Path to the file, relative to the project root.",
@@ -3222,6 +3261,19 @@
           "title": "Delete Before Run",
           "type": "boolean"
         },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A longer description.",
+          "title": "Description"
+        },
         "ignore": {
           "anyOf": [
             {
@@ -3237,6 +3289,38 @@
           "default": null,
           "description": "Files to leave out of this output directory (neither stored nor hashed), as .gitignore patterns relative to it.",
           "title": "Ignore"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "figure",
+                "table",
+                "dataset",
+                "result"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What it is, so it can be named and listed with the project's others of that kind.",
+          "title": "Kind"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What documents and links refer to it by instead of its path, unique among its kind in the project. Needs 'kind'.",
+          "title": "Name"
         },
         "path": {
           "description": "Path to the output file or directory.",
@@ -3273,6 +3357,35 @@
           "default": "dvc",
           "description": "Where to store this output. Use null to leave it untracked.",
           "title": "Storage"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A human-readable title.",
+          "title": "Title"
+        },
+        "values": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/NamedValue"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Values in this output file that documents show by name, e.g., [{name: fit-slope, key: fit.slope}], which makes it a result.",
+          "title": "Values"
         }
       },
       "required": [
@@ -8320,6 +8433,19 @@
           "description": "Where this came from, if imported.",
           "title": "Imported From"
         },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What documents and links refer to it by instead of its path, unique among its kind in the project, e.g., 'fit'.",
+          "title": "Name"
+        },
         "path": {
           "description": "Path to the file, relative to the project root.",
           "title": "Path",
@@ -8631,6 +8757,28 @@
         "target_path"
       ],
       "title": "MystStage",
+      "type": "object"
+    },
+    "NamedValue": {
+      "additionalProperties": false,
+      "description": "A value in an output file, named so documents can show it by the\nname alone.",
+      "properties": {
+        "key": {
+          "description": "Where it is in the file, e.g., 'fit.slope'.",
+          "title": "Key",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name of the value, e.g., 'fit-slope'.",
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "key"
+      ],
+      "title": "NamedValue",
       "type": "object"
     },
     "NixEnvironment": {
@@ -9368,6 +9516,19 @@
           "title": "Delete Before Run",
           "type": "boolean"
         },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A longer description.",
+          "title": "Description"
+        },
         "ignore": {
           "anyOf": [
             {
@@ -9383,6 +9544,38 @@
           "default": null,
           "description": "Files to leave out of this output directory (neither stored nor hashed), as .gitignore patterns relative to it.",
           "title": "Ignore"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "figure",
+                "table",
+                "dataset",
+                "result"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What it is, so it can be named and listed with the project's others of that kind.",
+          "title": "Kind"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What documents and links refer to it by instead of its path, unique among its kind in the project. Needs 'kind'.",
+          "title": "Name"
         },
         "path": {
           "description": "Path to the output file or directory.",
@@ -9406,6 +9599,35 @@
           "default": "dvc",
           "description": "Where to store this output. Use null to leave it untracked.",
           "title": "Storage"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A human-readable title.",
+          "title": "Title"
+        },
+        "values": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/NamedValue"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Values in this output file that documents show by name, e.g., [{name: fit-slope, key: fit.slope}], which makes it a result.",
+          "title": "Values"
         }
       },
       "required": [
@@ -9945,6 +10167,19 @@
           "default": null,
           "description": "What kind of presentation this is.",
           "title": "Kind"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What documents and links refer to it by instead of its path, unique among its kind in the project, e.g., 'fit'.",
+          "title": "Name"
         },
         "path": {
           "description": "Path to the file, relative to the project root.",
@@ -10510,6 +10745,19 @@
           ],
           "default": null,
           "title": "Kind"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What documents and links refer to it by instead of its path, unique among its kind in the project, e.g., 'fit'.",
+          "title": "Name"
         },
         "path": {
           "description": "Path to the file, relative to the project root.",
@@ -13026,7 +13274,7 @@
             }
           ],
           "default": null,
-          "description": "A short handle for referring to this result, which stays stable if the file is renamed. Optional, since the path and key already identify it.",
+          "description": "A short handle for referring to this result, which stays stable if the file is renamed. With a key, it names that value, which documents show by the name alone. Optional, since the path and key already identify it.",
           "title": "Name"
         },
         "path": {
@@ -14397,6 +14645,19 @@
           "title": "Delete Before Run",
           "type": "boolean"
         },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A longer description.",
+          "title": "Description"
+        },
         "ignore": {
           "anyOf": [
             {
@@ -14412,6 +14673,38 @@
           "default": null,
           "description": "Files to leave out of this output directory (neither stored nor hashed), as .gitignore patterns relative to it.",
           "title": "Ignore"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "figure",
+                "table",
+                "dataset",
+                "result"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What it is, so it can be named and listed with the project's others of that kind.",
+          "title": "Kind"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What documents and links refer to it by instead of its path, unique among its kind in the project. Needs 'kind'.",
+          "title": "Name"
         },
         "path": {
           "description": "Path to the output file or directory.",
@@ -14454,6 +14747,35 @@
           "default": "dvc",
           "description": "Where to store this output. Use null to leave it untracked.",
           "title": "Storage"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A human-readable title.",
+          "title": "Title"
+        },
+        "values": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/NamedValue"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Values in this output file that documents show by name, e.g., [{name: fit-slope, key: fit.slope}], which makes it a result.",
+          "title": "Values"
         }
       },
       "required": [
@@ -15593,6 +15915,19 @@
           "default": null,
           "description": "A longer description.",
           "title": "Description"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What documents and links refer to it by instead of its path, unique among its kind in the project, e.g., 'fit'.",
+          "title": "Name"
         },
         "path": {
           "description": "Path to the file, relative to the project root.",

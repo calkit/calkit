@@ -1,21 +1,21 @@
 {
   "build-paper": {
-    "start_time": "2026-12-19T15:04:29.648000",
-    "end_time": "2026-12-19T15:04:31.373000",
+    "start_time": "2026-12-19T15:11:21.186000",
+    "end_time": "2026-12-19T15:11:30.500000",
     "environment": "tex",
-    "git_rev": "e69329fe417ffe55a6462d4c3babd84d6c33fffe",
-    "git_dirty": true,
-    "dvc_lock_hash": "sha256:9b650e14c30394dc1c3571a43d7a5decaa3fdb808a08f0998dbd27c18aa10934",
-    "calkit_version": "0.55.5.dev162+ge69329fe4",
-    "calkit_git_rev": "e69329fe417ffe55a6462d4c3babd84d6c33fffe",
+    "git_rev": "b5cf641ec95d11bdf90fcb0be9a33e3c881cc495",
+    "git_dirty": false,
+    "dvc_lock_hash": "sha256:e46027e12e2cc75efe4ec1c19d263ab7f705a01d2dbf89fcd2ef2a7f32b7e137",
+    "calkit_version": "0.55.5.dev246+gb5cf641ec",
+    "calkit_git_rev": "b5cf641ec95d11bdf90fcb0be9a33e3c881cc495",
     "system": {
-      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
-      "os": "Darwin",
-      "os_version": "27.2.0",
-      "machine": "arm64",
-      "processor": "arm",
-      "cpu_count": 10,
-      "memory_gb": 64.0
+      "machine_id": "5ccdd1910c0641b2af53aac32049f007",
+      "os": "Linux",
+      "os_version": "7.0.0-1024-azure",
+      "machine": "x86_64",
+      "processor": "",
+      "cpu_count": 4,
+      "memory_gb": 15.6
     }
   },
   "figs-to-paper": {

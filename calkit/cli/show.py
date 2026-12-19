@@ -289,7 +289,7 @@ def show_latex_diff(
 
 @show_app.command(name="table|tbl")
 def show_table(
-    path: Annotated[str, typer.Argument(help="Path to the table.")],
+    path: Annotated[str, typer.Argument(help="Name or path of the table.")],
     columns: Annotated[
         list[str] | None,
         typer.Option(
@@ -367,9 +367,14 @@ def show_table(
     old commit for DVC to hash, and what it couldn't check is reported
     rather than assumed current.
     """
+    import calkit.entities
     import calkit.pipeline
     import calkit.tables
 
+    if os.path.isfile("calkit.yaml"):
+        path = calkit.entities.resolve_path(
+            calkit.load_calkit_info(), "table", path
+        )
     content = None
     if git_ref is not None:
         try:
@@ -513,7 +518,7 @@ def _is_number(value: str) -> bool:
 
 @show_app.command(name="result|res")
 def show_result(
-    path: Annotated[str, typer.Argument(help="Path to the result.")],
+    path: Annotated[str, typer.Argument(help="Name or path of the result.")],
     keys: Annotated[
         list[str] | None,
         typer.Option(
@@ -567,9 +572,14 @@ def show_result(
     whether the stage that writes the result has been run since its inputs
     last changed.
     """
+    import calkit.entities
     import calkit.pipeline
     import calkit.results
 
+    if os.path.isfile("calkit.yaml"):
+        path = calkit.entities.resolve_path(
+            calkit.load_calkit_info(), "result", path
+        )
     content = None
     if git_ref is not None:
         try:

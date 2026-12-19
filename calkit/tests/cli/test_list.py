@@ -702,3 +702,68 @@ def test_list_kits(kit_project, tmp_path):
     res = runner.invoke(app, ["list", "kits", "--json"])
     assert res.exit_code == 0, res.stdout
     assert json.loads(res.stdout)[0]["name"] == tag_name
+
+
+def test_list_values_and_documents(tmp_dir):
+    os.makedirs("results")
+    with open("results/fit.json", "w") as f:
+        json.dump({"fit": {"slope": 2.5}, "r2": 0.9}, f)
+    with open("fit.png", "wb") as f:
+        f.write(b"png")
+    ck_info = {
+        "results": [{"path": "results/fit.json", "key": "r2", "name": "r2"}],
+        "publications": [{"path": "paper/main.pdf", "kind": "report"}],
+        "presentations": [{"path": "talk.pdf", "kind": "slides"}],
+        "documents": [{"path": "notes.md"}],
+        "pipeline": {
+            "stages": {
+                "fit": {
+                    "kind": "command",
+                    "command": "true",
+                    "outputs": [
+                        {
+                            "path": "results/fit.json",
+                            "name": "fit",
+                            "title": "Fit",
+                            "values": [{"name": "slope", "key": "fit.slope"}],
+                        },
+                        {
+                            "path": "fit.png",
+                            "kind": "figure",
+                            "name": "fit-plot",
+                            "title": "The fit",
+                        },
+                    ],
+                }
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    runner = CliRunner()
+    result = runner.invoke(calkit_app, ["list", "vals", "--json"])
+    assert result.exit_code == 0, result.output
+    values = json.loads(result.output)
+    assert [
+        (v["name"], v["key"], v["value"], v["stages"]) for v in values
+    ] == [
+        ("r2", "r2", 0.9, ["fit"]),
+        ("slope", "fit.slope", 2.5, ["fit"]),
+    ]
+    result = runner.invoke(calkit_app, ["ls", "docs", "--json"])
+    assert result.exit_code == 0, result.output
+    assert [(d["path"], d["type"]) for d in json.loads(result.output)] == [
+        ("paper/main.pdf", "publication"),
+        ("talk.pdf", "presentation"),
+        ("notes.md", "document"),
+    ]
+    # A figure named and titled on its stage's output is listed so
+    result = runner.invoke(calkit_app, ["list", "figures", "--json"])
+    (fig,) = [f for f in json.loads(result.output) if f["path"] == "fit.png"]
+    assert (fig["name"], fig["title"]) == ("fit-plot", "The fit")
+    # Shown by name
+    result = runner.invoke(calkit_app, ["show", "result", "fit", "--json"])
+    assert result.exit_code == 0, result.output
+    assert {"key": "r2", "value": "0.9", "type": "float"} in json.loads(
+        result.output
+    )

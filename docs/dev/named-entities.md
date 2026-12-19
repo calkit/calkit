@@ -14,6 +14,52 @@ so they can be referred to anywhere in the project by name rather than by
 where they're stored.
 Not user-facing.
 
+## Status
+
+<!-- TODO: needs human review -->
+
+Parked on 2026-12-18.
+Collaborative document editing ships with paths and keys,
+plus the result names Quarto and Markdown already read.
+Names wait for a user problem that needs them,
+and nothing built meanwhile may take away room for them.
+These are decided:
+
+- **One slot takes a name or a path,** called `source` in every format.
+  A name has no `/` or `.`,
+  and a name wins over a root-level path written without its extension,
+  as Quarto and Markdown already resolve them.
+- **Link kinds say what something is, not its role:**
+  `figure`, `table`, `value`, and `values`.
+  Whether a set of values is a result or parameters depends on where it
+  sits in the pipeline, which changes,
+  e.g., one stage's result is the next one's input,
+  and a link in an emailed file shouldn't go wrong when it does.
+  The hub and CLI show the role, worked out from the pipeline.
+  The released `results` section, questions' `result` evidence,
+  and `kind: result` on a stage output keep the word.
+- **A value is linked by its own name,
+  or by a set's name or path with a key,**
+  as documents write it, e.g., `\ckvalue{fit-results}{rmse}`.
+- **A value and a set of values can't share a name,**
+  since allowing it later breaks nothing, and forbidding it later would.
+- **Values Calkit stores itself,**
+  rather than files a stage writes,
+  get a path under `.calkit/`,
+  so every entry keeps the `path` older CLIs require,
+  and people refer to them by name.
+- **Tools write a link's full form,**
+  `calkit://<hub>/<owner>/<project>/...`,
+  whenever the project is on a hub,
+  and only read the short form, `calkit:<path>`, for links typed by hand,
+  since a short link copied into another project would point at that
+  project's files.
+  The host says which hub, not a fixed address,
+  so a self-hosted hub or a new domain still reads old files.
+- **A value's format stays in its link,**
+  as it's an argument in documents, since how a number reads belongs to
+  where it's shown.
+
 ## Why
 
 A pipeline is a program built from smaller programs.
@@ -42,14 +88,16 @@ reached by path as now.
 ## What's named today
 
 - **By name already:** stages, environments, subprojects, and references,
-  as keys in calkit.yaml.
-- **By path, with an optional name:** results, i.e., entries in `results`
-  with a `name`, a `path`, and an optional `key`.
-  Documents' `ckvalue` calls accept a result's name in place of its path,
-  e.g., `#ckvalue("metrics", "n")`,
-  but still take the key separately, and ignore the entry's own `key`.
-- **By path only:** figures, tables, datasets, and documents, i.e.,
-  publications and presentations.
+as keys in calkit.yaml.
+<!-- TODO: needs human review -->
+- **By path, with an optional name:** figures, tables, datasets,
+  documents, and results, in their sections or on the stage output that
+  makes them, and values, i.e., entries in `results` with a `key`, or an
+  output's `values`.
+  A value's name is shown alone, e.g., `#ckvalue("fit-slope")`;
+  a result's name with a key is the value at that key,
+  e.g., `#ckvalue("metrics", "n")`, as before values had names;
+  a value's name with a key reads its file the same way.
 - **By kind, without a name:** a notebook's `cell_outputs`,
   which say each is a `value`, `figure`, or `table`.
 - **Comments:** threads in a document's source, with stable IDs;
@@ -65,12 +113,25 @@ reached by path as now.
 
 An entity is identified by its kind and a name unique among that kind in
 the project, e.g., `figure:fit` and `value:fit-slope` can both exist.
+The kinds are the objects in [Concepts](../concepts.md).
 A path is where an entity is stored, if it's stored on its own:
 
-- **A value** is a path and a key, e.g., `results/fit.json` and
+- **A result**
+  <!-- TODO: needs human review -->
+  is a set of keys, each with one value, like a pandas
+  Series, e.g., `n_samples` 55, `mean` 55.445, and `std` 544.343,
+  stored as a file, e.g., JSON, or as a key within one, since a result
+  can nest others.
+- **A table** is rows and columns, like a DataFrame.
+- **A value** is one key into a result, e.g., `results/fit.json` and
   `fit.slope`, so it's a first-class entity without a file of its own.
-- **A result** stays the whole file, a collection of values,
-  which a document could show as a table of keys and values.
+- **Parameters**
+  <!-- TODO: needs human review -->
+  are the project's inputs, shaped like a result,
+  in calkit.yaml's `parameters`,
+  and **a parameter** is one of them, by name.
+  A notebook stage's own `parameters` are scoped to it,
+  and may be templates over the project's, e.g., `'{name}'`.
 - **A comment** is an entity whose target is another entity,
   with an anchor within it, e.g., a highlight in a document, a region of a
   PDF, or a notebook cell.
@@ -105,9 +166,14 @@ figures:
     imported_from: ...
 ```
 
-Compiling fails on two entities of one kind with the same name,
+<!-- TODO: needs human review -->
+
+Two entities of one kind with the same name are an error,
 as DVC fails on two stages writing one path,
-and on a reference to a name nothing declares.
+and so are one thing with two names, and a result and a value sharing one,
+since `ckvalue` looks in both.
+A document showing a name nothing declares shows `??`,
+and compiling it reports the name.
 A notebook's `cell_outputs` could take a `name` the same way.
 
 ### Referring
@@ -131,6 +197,11 @@ The slope is #ckvalue("fit-slope").
 
 One argument is a name; a path and a key still work, so nothing written
 today breaks.
+
+<!-- TODO: needs human review -->
+
+A name has no `/` or `.`, so whether an argument is a name or a path is
+plain from the argument itself, in every format.
 Whether new documents may still use paths is open, below.
 
 ### Listing and renaming
@@ -169,6 +240,10 @@ so one parser reads every carrier:
 calkit://calkit.io/owner/project?kind=figure&name=fit
 calkit://calkit.io/owner/project?kind=value&name=fit-slope&format=.2f
 calkit://calkit.io/owner/project/results/fit.json?kind=value&key=r2
+calkit://calkit.io/owner/project?kind=value&name=fit-results&key=rmse
+calkit://calkit.io/owner/project?kind=values&name=fit-results
+calkit://calkit.io/owner/project/results/fit.json?kind=values&key=fit
+calkit://calkit.io/owner/project/data/params.json?kind=values
 calkit:figures/fit.png?kind=figure
 ```
 
@@ -178,6 +253,30 @@ calkit:figures/fit.png?kind=figure
   A component with a name is linked by it.
 - **The kind is always given,**
   with the text commands' names, so a figure is a figure in every format.
+- **The kinds are `figure`, `table`, `value`, and `values`,**
+  <!-- TODO: needs human review -->
+  by what something is, not its role, as decided above.
+  Others wait until a format needs to treat one differently.
+- **One value is `kind=value`,**
+  <!-- TODO: needs human review -->
+  by its own name with no key (`kind=value&name=x`),
+  or by a set's name or path with a key
+  (`kind=value&name=fit-results&key=rmse`,
+  `.../results/fit.json?kind=value&key=y`).
+- **A set of values is `kind=values`,**
+  <!-- TODO: needs human review -->
+  whether a stage writes it or reads it,
+  linked by a name or a path,
+  with a key picking a set nested inside,
+  and shown as rows of keys and values;
+  inserting one inserts all its values.
+  A `values` link whose key lands on a single value is refused.
+- **Parameters have no link kind yet.**
+  <!-- TODO: needs human review -->
+  Documents reach them with `ckparam`, giving the stage for one scoped to
+  a notebook stage.
+  How a parameter given as a list or range, for iterating a stage,
+  shows as one value is still open.
 - **Names and paths are normalized the same way,**
   and anything leaving the project is refused.
 - **Names resolve in the project holding the file,**
@@ -250,12 +349,4 @@ reading those would go through the same pinned import.
 - **Names across connected projects.**
   An import could bring an entity's name with it,
   or take a new one in the importing project.
-- **A result's name with a key.**
-  Today a name in a value link or `ckvalue` is a result's,
-  i.e., a file, and the key is given beside it,
-  e.g., `?kind=value&name=wake&key=deficit`.
-  With named values, `name` could mean a value's name alone,
-  with a name and a key read as a result and a key for compatibility,
-  or results could become their own kind, e.g., `kind=result`,
-  which would also be how a document shows a whole result as a table.
 - **Migrating comments** from the hub's database into `.calkit/comments`.

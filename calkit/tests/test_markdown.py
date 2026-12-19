@@ -1882,6 +1882,76 @@ def test_compact_value_markers(tmp_path, monkeypatch):
                 ]
             }
         )
+    # A named value is its file and key, shown by name alone, with a second
+    # argument as its format, and a path still takes a key
+    named = results_by_name(
+        {
+            "results": [
+                {"name": "fit", "path": "fit.json"},
+                {"name": "r2", "path": "fit.json", "key": "r2"},
+            ],
+            "pipeline": {
+                "stages": {
+                    "s": {
+                        "outputs": [
+                            {
+                                "path": "fit.json",
+                                "values": [{"name": "slope", "key": "a.b"}],
+                            }
+                        ]
+                    }
+                }
+            },
+        }
+    )
+    assert named == {
+        "fit": "fit.json",
+        "r2": ("fit.json", "r2"),
+        "slope": ("fit.json", "a.b"),
+    }
+    found = extract_values(
+        "<!-- ckvalue slope format=.2f -->?<!-- /ckvalue -->"
+        " <!-- ckvalue r2 -->?<!-- /ckvalue -->"
+        " <!-- ckvalue fit n -->?<!-- /ckvalue -->"
+        " <!-- ckvalue r2 other -->?<!-- /ckvalue -->",
+        "README.md",
+        results=named,
+    )
+    # A value's name given a key is its file, as before values had names
+    assert [(v.path, v.key, v.format) for v in found] == [
+        ("fit.json", "a.b", "{:.2f}"),
+        ("fit.json", "r2", None),
+        ("fit.json", "n", None),
+        ("fit.json", "other", None),
+    ]
+    # Names results gave before they were checked are still results'
+    assert results_by_name(
+        {
+            "results": [
+                {"name": "x", "path": "a.json"},
+                {"name": "x", "path": "a.json", "key": "k"},
+                {"name": "Mean drag", "path": "b.json", "key": "m"},
+            ]
+        }
+    ) == {"x": "a.json", "Mean drag": "b.json"}
+    with pytest.raises(ValueError, match="names both a result"):
+        results_by_name(
+            {
+                "results": [{"name": "fit", "path": "a.json"}],
+                "pipeline": {
+                    "stages": {
+                        "s": {
+                            "outputs": [
+                                {
+                                    "path": "b.json",
+                                    "values": [{"name": "fit", "key": "k"}],
+                                }
+                            ]
+                        }
+                    }
+                },
+            }
+        )
 
 
 def test_expand_ck_info_one_stage_per_file(tmp_path, monkeypatch):

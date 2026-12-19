@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 import calkit.dvc
+import calkit.entities
 import calkit.quarto
 from calkit.core import stamp_version
 from calkit.markdown import MarkdownParseError
@@ -538,6 +539,14 @@ def test_provenance_records(tmp_path: Path) -> None:
         "::: {.ckfigure}\n:::\n"
         "````\n~~~~\n::: {.ckfigure src=in-code.png}\n````\n"
     )
+    # A file by the name calkit.yaml gives it
+    named = calkit.quarto.extract_components(
+        "::: {.ckfigure src=fit}\n:::\n",
+        calkit.entities.get_entities(
+            {"figures": [{"name": "fit", "path": "figures/fit.png"}]}
+        ),
+    )
+    assert [(c.src, c.path) for c in named] == [("fit", "figures/fit.png")]
     components = calkit.quarto.extract_components(text)
     assert [
         (c.kind, c.src, c.path, c.label, c.line, c.rows, c.provenance)

@@ -1334,12 +1334,17 @@ since a stage rewritten back to calkit.yaml (see
 
 #### `PathOutput`
 
-| Parameter           | Type                                     | Required | Default | Description                                                                                                     |
-| ------------------- | ---------------------------------------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------- |
-| `path`              | str                                      | yes      |         | Path to the output file or directory.                                                                           |
-| `storage`           | Literal['git', 'dvc', 'dvc-zip'] \| None | no       | 'dvc'   | Where to store this output. Use null to leave it untracked.                                                     |
-| `delete_before_run` | bool                                     | no       | True    | Delete this output before the stage runs.                                                                       |
-| `ignore`            | list[str] \| None                        | no       | null    | Files to leave out of this output directory (neither stored nor hashed), as .gitignore patterns relative to it. |
+| Parameter           | Type                                                    | Required | Default | Description                                                                                                                 |
+| ------------------- | ------------------------------------------------------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `path`              | str                                                     | yes      |         | Path to the output file or directory.                                                                                       |
+| `kind`              | Literal['figure', 'table', 'dataset', 'result'] \| None | no       | null    | What it is, so it can be named and listed with the project's others of that kind.                                           |
+| `name`              | str \| None                                             | no       | null    | What documents and links refer to it by instead of its path, unique among its kind in the project. Needs 'kind'.            |
+| `title`             | str \| None                                             | no       | null    | A human-readable title.                                                                                                     |
+| `description`       | str \| None                                             | no       | null    | A longer description.                                                                                                       |
+| `values`            | list[NamedValue] \| None                                | no       | null    | Values in this output file that documents show by name, e.g., [{name: fit-slope, key: fit.slope}], which makes it a result. |
+| `storage`           | Literal['git', 'dvc', 'dvc-zip'] \| None                | no       | 'dvc'   | Where to store this output. Use null to leave it untracked.                                                                 |
+| `delete_before_run` | bool                                                    | no       | True    | Delete this output before the stage runs.                                                                                   |
+| `ignore`            | list[str] \| None                                       | no       | null    | Files to leave out of this output directory (neither stored nor hashed), as .gitignore patterns relative to it.             |
 
 #### `StageIteration`
 
@@ -1617,13 +1622,18 @@ name as its key instead.
 A file exported from a Google Slides presentation, and which slide it
 shows, if only one.
 
-| Parameter           | Type                                     | Required | Default | Description                                                                                                                               |
-| ------------------- | ---------------------------------------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `path`              | str                                      | yes      |         | Path to the output file or directory.                                                                                                     |
-| `storage`           | Literal['git', 'dvc', 'dvc-zip'] \| None | no       | 'dvc'   | Where to store this output. Use null to leave it untracked.                                                                               |
-| `delete_before_run` | bool                                     | no       | True    | Delete this output before the stage runs.                                                                                                 |
-| `ignore`            | list[str] \| None                        | no       | null    | Files to leave out of this output directory (neither stored nor hashed), as .gitignore patterns relative to it.                           |
-| `slide`             | str \| None                              | no       | null    | ID of the slide it shows, cropped to what's drawn on it, which is the end of the slide's URL after 'slide=id.'; every slide if not given. |
+| Parameter           | Type                                                    | Required | Default | Description                                                                                                                               |
+| ------------------- | ------------------------------------------------------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`              | str                                                     | yes      |         | Path to the output file or directory.                                                                                                     |
+| `kind`              | Literal['figure', 'table', 'dataset', 'result'] \| None | no       | null    | What it is, so it can be named and listed with the project's others of that kind.                                                         |
+| `name`              | str \| None                                             | no       | null    | What documents and links refer to it by instead of its path, unique among its kind in the project. Needs 'kind'.                          |
+| `title`             | str \| None                                             | no       | null    | A human-readable title.                                                                                                                   |
+| `description`       | str \| None                                             | no       | null    | A longer description.                                                                                                                     |
+| `values`            | list[NamedValue] \| None                                | no       | null    | Values in this output file that documents show by name, e.g., [{name: fit-slope, key: fit.slope}], which makes it a result.               |
+| `storage`           | Literal['git', 'dvc', 'dvc-zip'] \| None                | no       | 'dvc'   | Where to store this output. Use null to leave it untracked.                                                                               |
+| `delete_before_run` | bool                                                    | no       | True    | Delete this output before the stage runs.                                                                                                 |
+| `ignore`            | list[str] \| None                                       | no       | null    | Files to leave out of this output directory (neither stored nor hashed), as .gitignore patterns relative to it.                           |
+| `slide`             | str \| None                                             | no       | null    | ID of the slide it shows, cropped to what's drawn on it, which is the end of the slide's URL after 'slide=id.'; every slide if not given. |
 
 #### `NotebookCellOutput`
 
@@ -1724,13 +1734,28 @@ versions are pinned with it.
 
 A file exported from slides, and which ones it shows.
 
-| Parameter           | Type                                     | Required | Default | Description                                                                                                                                        |
-| ------------------- | ---------------------------------------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `path`              | str                                      | yes      |         | Path to the output file or directory.                                                                                                              |
-| `storage`           | Literal['git', 'dvc', 'dvc-zip'] \| None | no       | 'dvc'   | Where to store this output. Use null to leave it untracked.                                                                                        |
-| `delete_before_run` | bool                                     | no       | True    | Delete this output before the stage runs.                                                                                                          |
-| `ignore`            | list[str] \| None                        | no       | null    | Files to leave out of this output directory (neither stored nor hashed), as .gitignore patterns relative to it.                                    |
-| `slide`             | int \| list[int] \| None                 | no       | null    | The slide it shows, numbered from 1 and counting hidden ones, or a list for a PDF of several; every slide if not given, which only a PDF can show. |
+| Parameter           | Type                                                    | Required | Default | Description                                                                                                                                        |
+| ------------------- | ------------------------------------------------------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`              | str                                                     | yes      |         | Path to the output file or directory.                                                                                                              |
+| `kind`              | Literal['figure', 'table', 'dataset', 'result'] \| None | no       | null    | What it is, so it can be named and listed with the project's others of that kind.                                                                  |
+| `name`              | str \| None                                             | no       | null    | What documents and links refer to it by instead of its path, unique among its kind in the project. Needs 'kind'.                                   |
+| `title`             | str \| None                                             | no       | null    | A human-readable title.                                                                                                                            |
+| `description`       | str \| None                                             | no       | null    | A longer description.                                                                                                                              |
+| `values`            | list[NamedValue] \| None                                | no       | null    | Values in this output file that documents show by name, e.g., [{name: fit-slope, key: fit.slope}], which makes it a result.                        |
+| `storage`           | Literal['git', 'dvc', 'dvc-zip'] \| None                | no       | 'dvc'   | Where to store this output. Use null to leave it untracked.                                                                                        |
+| `delete_before_run` | bool                                                    | no       | True    | Delete this output before the stage runs.                                                                                                          |
+| `ignore`            | list[str] \| None                                       | no       | null    | Files to leave out of this output directory (neither stored nor hashed), as .gitignore patterns relative to it.                                    |
+| `slide`             | int \| list[int] \| None                                | no       | null    | The slide it shows, numbered from 1 and counting hidden ones, or a list for a PDF of several; every slide if not given, which only a PDF can show. |
+
+#### `NamedValue`
+
+A value in an output file, named so documents can show it by the
+name alone.
+
+| Parameter | Type | Required | Default | Description                                 |
+| --------- | ---- | -------- | ------- | ------------------------------------------- |
+| `name`    | str  | yes      |         | Name of the value, e.g., 'fit-slope'.       |
+| `key`     | str  | yes      |         | Where it is in the file, e.g., 'fit.slope'. |
 
 #### `RangeIteration`
 

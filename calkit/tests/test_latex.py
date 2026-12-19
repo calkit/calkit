@@ -103,6 +103,97 @@ def test_localize_synctex(tmp_dir):
     )
 
 
+def test_ck_component_names(tmp_dir):
+    os.makedirs("figures")
+    os.makedirs("results")
+    os.makedirs("paper")
+    with open("figures/fit.png", "wb") as f:
+        f.write(b"png")
+    with open("results/fit.json", "w") as f:
+        f.write('{"fit": {"slope": 2.5}, "r2": 0.96}')
+    with open("calkit.yaml", "w") as f:
+        f.write(
+            "figures:\n"
+            "  - path: figures/fit.png\n"
+            "    name: fit\n"
+            "results:\n"
+            "  - path: results/fit.json\n"
+            "    key: r2\n"
+            "    name: r2\n"
+            "  - path: results/fit.json\n"
+            "    name: fit-results\n"
+            "pipeline:\n"
+            "  stages:\n"
+            "    fit:\n"
+            "      kind: command\n"
+            "      command: 'true'\n"
+            "      outputs:\n"
+            "        - path: results/fit.json\n"
+            "          values:\n"
+            "            - name: slope\n"
+            "              key: fit.slope\n"
+        )
+    with open("paper/main.tex", "w") as f:
+        f.write(
+            "\\documentclass{article}\n"
+            "\\usepackage{calkit}\n"
+            "\\begin{document}\n"
+            "\\ckfigure{fit}\n"
+            "Slope \\ckvalue[.2f]{slope} {and text}, "
+            "r2 \\ckvalue{r2}, by path \\ckvalue{results/fit.json}{r2}, "
+            "by result \\ckvalue{fit-results}{fit.slope} and path "
+            "\\ckvalue{results/fit.json}{fit.slope}, "
+            "and \\ckvalue{nobody}, a name's file "
+            "\\ckvalue{r2}{fit.slope}, and a path's key past a space "
+            "\\ckvalue{results/fit.json} {r2}.\n"
+            "\\end{document}\n"
+        )
+    # Names resolve to paths, a brace group after one is left alone, and an
+    # undeclared one has no key
+    _, components = calkit.latex.read_ck_usage("paper/main.tex")
+    assert [(c.kind, c.path, c.key, c.format, c.name) for c in components] == [
+        ("figure", "figures/fit.png", None, "", "fit"),
+        ("value", "results/fit.json", "fit.slope", ".2f", "slope"),
+        ("value", "results/fit.json", "r2", "", "r2"),
+        ("value", "results/fit.json", "r2", "", None),
+        ("value", "results/fit.json", "fit.slope", "", None),
+        ("value", "results/fit.json", "fit.slope", "", None),
+        ("value", "nobody", None, "", "nobody"),
+        ("value", "results/fit.json", "fit.slope", "", None),
+    ]
+    # calkit.sty finds a name's file and value by the name
+    plan = calkit.latex.plan_ck_components(
+        components, os.path.isfile, lambda p: open(p).read()
+    )
+    assert "\\cksetfile{fit}{figures/fit.png}\n" in plan.values
+    assert (
+        "\\cksetname{slope}{results?path=results/fit.json\\string&key=fit.slope}"
+        in plan.values
+    )
+    assert "\\cksetvalue{slope}{}{n}{2.5}\n" in plan.values
+    assert "\\cksetvalue{results/fit.json}{r2}{n}{0.96}\n" in plan.values
+    assert "\\cksetvalue{fit-results}{fit.slope}{n}{2.5}\n" in plan.values
+    assert "\\cksetvalue{results/fit.json}{fit.slope}{n}{2.5}\n" in plan.values
+    assert "\\cksetpath{fit-results}{results/fit.json}\n" in plan.values
+    assert "\\cksetvalue{r2}{fit.slope}{n}{2.5}\n" in plan.values
+    # A name nothing declares still takes no key in a PDF bookmark
+    assert "\\cksetname{nobody}{}\n" in plan.values
+    assert plan.problems == ["calkit.yaml names no value 'nobody'"]
+    # A figure and a table can share a name, but not in one document
+    plan = calkit.latex.plan_ck_components(
+        [
+            calkit.latex.CkComponent("figure", "figures/fit.png", name="fit"),
+            calkit.latex.CkComponent("table", "results/fit.json", name="fit"),
+        ],
+        os.path.isfile,
+        lambda p: open(p).read(),
+    )
+    assert plan.problems == [
+        "'fit' names both figures/fit.png and results/fit.json; give them "
+        "different names"
+    ]
+
+
 def test_ck_components(tmp_dir):
     with open("calkit.yaml", "w") as f:
         f.write("name: test\n")

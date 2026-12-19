@@ -80,6 +80,7 @@ def build(
     the environment is `_system`, i.e., this machine.
     """
     import calkit
+    import calkit.entities
     import calkit.environments
     import calkit.myst
     import calkit.quarto
@@ -182,6 +183,7 @@ def build(
                         os.path.join(project_dir, p)
                     ),
                     results=results_by_name(ck_info),
+                    entities=calkit.entities.get_entities(ck_info),
                 )
                 if text is not None
                 else ([], [], [])

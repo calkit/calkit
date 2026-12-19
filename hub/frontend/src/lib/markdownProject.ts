@@ -64,6 +64,7 @@ export const markdownEngine: DocumentEngine = {
   comments: mystEngine.comments,
   syntax: {
     find: findImages,
+    labeled: false,
     figure: (path, _label, caption) => `![${caption}](${path})`,
     table: (path, _label, caption) => `[${caption}](${path})`,
     value: (path, key) => `[${key}](${path})`,

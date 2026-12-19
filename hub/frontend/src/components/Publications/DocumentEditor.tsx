@@ -13,6 +13,8 @@ import {
   Button,
   ButtonGroup,
   Flex,
+  FormControl,
+  FormLabel,
   Input,
   Kbd,
   Link,
@@ -42,7 +44,7 @@ import type { AxiosError } from "axios"
 import { EditorView } from "codemirror"
 import { load as yamlLoad } from "js-yaml"
 import mixpanel from "mixpanel-browser"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import { FiFile, FiGrid, FiHash, FiImage } from "react-icons/fi"
 import { drawDiagrams } from "../../lib/diagrams"
 import HeadingContents, {
@@ -218,6 +220,16 @@ function InsertComponentModal({
   onClose: () => void
 }) {
   const selectedBg = useColorModeValue("gray.100", "whiteAlpha.200")
+  // An input with what it's for above it, since its placeholder goes once
+  // it's filled in
+  const field = (label: string, input: ReactNode) => (
+    <FormControl>
+      <FormLabel fontSize="xs" color="ui.dim" mb={0.5}>
+        {label}
+      </FormLabel>
+      {input}
+    </FormControl>
+  )
   const [query, setQuery] = useState("")
   const [path, setPath] = useState("")
   const [caption, setCaption] = useState("")
@@ -346,21 +358,24 @@ function InsertComponentModal({
             )}
           </Box>
           <VStack align="stretch" spacing={2}>
-            <Input
-              size="sm"
-              placeholder={`Path, e.g., ${
-                kind === "value"
-                  ? "results/fit.json"
-                  : kind === "table"
-                    ? "results/fits.csv"
-                    : "figures/fit.png"
-              }`}
-              value={path}
-              onChange={(e) => {
-                setPath(e.target.value)
-                setName(null)
-              }}
-            />
+            {field(
+              "Path",
+              <Input
+                size="sm"
+                placeholder={`e.g., ${
+                  kind === "value"
+                    ? "results/fit.json"
+                    : kind === "table"
+                      ? "results/fits.csv"
+                      : "figures/fit.png"
+                }`}
+                value={path}
+                onChange={(e) => {
+                  setPath(e.target.value)
+                  setName(null)
+                }}
+              />,
+            )}
             {kind === "value" ? (
               <>
                 {valuesQuery.data && valuesQuery.data.length > 0 && (
@@ -392,35 +407,48 @@ function InsertComponentModal({
                   </Box>
                 )}
                 <Flex gap={2}>
-                  <Input
-                    size="sm"
-                    placeholder="Key, e.g., fit.slope"
-                    value={key}
-                    onChange={(e) => setKey(e.target.value)}
-                  />
-                  <Input
-                    size="sm"
-                    width="140px"
-                    placeholder="Format, e.g., .3f"
-                    value={format}
-                    onChange={(e) => setFormat(e.target.value)}
-                  />
+                  {field(
+                    "Key",
+                    <Input
+                      size="sm"
+                      placeholder="e.g., fit.slope"
+                      value={key}
+                      onChange={(e) => setKey(e.target.value)}
+                    />,
+                  )}
+                  <Box width="140px" flexShrink={0}>
+                    {field(
+                      "Format",
+                      <Input
+                        size="sm"
+                        placeholder="e.g., .3f"
+                        value={format}
+                        onChange={(e) => setFormat(e.target.value)}
+                      />,
+                    )}
+                  </Box>
                 </Flex>
               </>
             ) : (
               <>
-                <Input
-                  size="sm"
-                  placeholder="Caption"
-                  value={caption}
-                  onChange={(e) => setCaption(e.target.value)}
-                />
-                <Input
-                  size="sm"
-                  placeholder={`Label, e.g., ${kind === "figure" ? "fig" : "tbl"}-fit`}
-                  value={label}
-                  onChange={(e) => setLabel(e.target.value)}
-                />
+                {field(
+                  "Caption",
+                  <Input
+                    size="sm"
+                    value={caption}
+                    onChange={(e) => setCaption(e.target.value)}
+                  />,
+                )}
+                {engine.syntax.labeled !== false &&
+                  field(
+                    "Label, for cross-references",
+                    <Input
+                      size="sm"
+                      placeholder={`e.g., ${kind === "figure" ? "fig" : "tbl"}-fit`}
+                      value={label}
+                      onChange={(e) => setLabel(e.target.value)}
+                    />,
+                  )}
               </>
             )}
           </VStack>

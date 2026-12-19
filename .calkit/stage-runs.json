@@ -90,6 +90,31 @@
       "memory_gb": 64.0
     }
   },
+  "latex-word-round-trip": {
+    "start_time": "2026-12-19T00:31:29.036000",
+    "end_time": "2026-12-19T00:31:45.550000",
+    "environment": "pipeline",
+    "git_rev": "fd508017864fc3f66a3f97971ea6e90d783ee020",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:2f83174453add7c8d31b5beeb6f07dfc62f2eeaa5f7e7587a5847c88b10495a7",
+    "calkit_version": "0.55.5.dev9+gfd5080178.d20261219",
+    "calkit_git_rev": "fd508017864fc3f66a3f97971ea6e90d783ee020",
+    "system": {
+      "machine_id": "680295DC-2853-59C0-82C9-87907FA3FEDB",
+      "os": "Darwin",
+      "os_version": "27.3.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 14,
+      "memory_gb": 24.0
+    },
+    "requirements": {
+      "apps": {
+        "libreoffice": "26.8.3.1",
+        "pandoc": "3.12.1"
+      }
+    }
+  },
   "latex-word-round-trip-docx-pdf": {
     "start_time": "2026-12-12T15:58:09.511000",
     "end_time": "2026-12-12T15:58:12.998000",

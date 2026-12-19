@@ -1615,7 +1615,7 @@ def test_new_document_stages(tmp_dir):
             "kind": "typst",
             "environment": "_system",
             "target_path": "paper/paper.typ",
-            "pdf_path": "build/paper.pdf",
+            "output_path": "build/paper.pdf",
             "args": ["--input", "draft=true"],
         },
         "report": {

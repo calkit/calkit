@@ -14,6 +14,7 @@ import pytest
 
 import calkit.dvc
 import calkit.quarto
+from calkit.core import stamp_version
 from calkit.markdown import MarkdownParseError
 
 
@@ -174,11 +175,31 @@ def test_values(tmp_path, monkeypatch):
     (tmp_path / "pub").mkdir()
     calkit.quarto.write_components("pub/index.ipynb")
     ext = tmp_path / "pub" / "_extensions" / "calkit"
-    assert (ext / "calkit.lua").read_text(
-        encoding="utf-8"
-    ) == calkit.quarto.SHORTCODE_LUA
+    lua = (ext / "calkit.lua").read_text(encoding="utf-8")
+    assert lua == stamp_version(calkit.quarto.SHORTCODE_LUA)
+    assert "-- Written by Calkit 0." in lua
     assert "calkit.lua" in (ext / "_extension.yml").read_text(encoding="utf-8")
     assert not (tmp_path / "pub" / "_calkit").exists()
+    mtime = (ext / "calkit.lua").stat().st_mtime_ns
+    calkit.quarto.write_components("pub/index.ipynb")
+    assert (ext / "calkit.lua").stat().st_mtime_ns == mtime
+    # Even when only the version that wrote it differs, and one a newer
+    # Calkit wrote is kept, with a warning, though an older one's is replaced
+    newer = re.sub("Calkit [^;]+", "Calkit 99.0.0", lua, count=1)
+    (ext / "calkit.lua").write_text(newer, encoding="utf-8")
+    with pytest.warns(UserWarning, match="newer Calkit"):
+        calkit.quarto.write_components("pub/index.ipynb")
+    assert (ext / "calkit.lua").read_text(encoding="utf-8") == newer
+    (ext / "calkit.lua").write_text(
+        newer.replace("99.0.0", "0.0.1").replace("Shows", "Showed"),
+        encoding="utf-8",
+    )
+    calkit.quarto.write_components("pub/index.ipynb")
+    assert (ext / "calkit.lua").read_text(encoding="utf-8") == lua
+    (ext / "calkit.lua").write_text(
+        re.sub("Calkit [^;]+", "Calkit 0.0.1", lua, count=1),
+        encoding="utf-8",
+    )
     mtime = (ext / "calkit.lua").stat().st_mtime_ns
     calkit.quarto.write_components("pub/index.ipynb")
     assert (ext / "calkit.lua").stat().st_mtime_ns == mtime

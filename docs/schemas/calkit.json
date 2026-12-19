@@ -15897,6 +15897,37 @@
           "description": "The stage's name, which must match its key if set.",
           "title": "Name"
         },
+        "output_path": {
+          "anyOf": [
+            {
+              "pattern": "(?i)\\.pdf$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to write the PDF to. Defaults to the target's, with a .pdf extension.",
+          "title": "Output Path"
+        },
+        "output_storage": {
+          "anyOf": [
+            {
+              "enum": [
+                "git",
+                "dvc"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "dvc",
+          "description": "Where to store the resulting PDF.",
+          "title": "Output Storage"
+        },
         "outputs": {
           "anyOf": [
             {
@@ -15919,36 +15950,6 @@
           "default": [],
           "description": "Paths this stage produces.",
           "title": "Outputs"
-        },
-        "pdf_path": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to write the PDF to. Defaults to the target's, with a .pdf extension.",
-          "title": "Pdf Path"
-        },
-        "pdf_storage": {
-          "anyOf": [
-            {
-              "enum": [
-                "git",
-                "dvc"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": "dvc",
-          "description": "Where to store the resulting PDF.",
-          "title": "Pdf Storage"
         },
         "requirements": {
           "default": [],

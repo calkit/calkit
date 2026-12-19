@@ -1193,6 +1193,44 @@ def is_path_within(path: str, base: str) -> bool:
         return False
 
 
+# Calkit's version, at the top of a file it writes into projects, e.g.,
+# "// Written by Calkit 0.56.0; ...", so an older Calkit leaves it alone
+_WRITTEN_BY_RE = re.compile(
+    r"^(?P<prefix>\W*Written by Calkit)(?: (?P<version>[^\s;]+))?;", re.M
+)
+
+
+def stamp_version(text: str) -> str:
+    """A generated file's text with this Calkit's version after the "Written
+    by Calkit" near its top, replacing any there, without a development
+    build's suffix, so the file doesn't change with each commit.
+    """
+    from packaging.version import Version
+
+    version = Version(calkit.__version__).base_version
+    return _WRITTEN_BY_RE.sub(
+        lambda m: f"{m.group('prefix')} {version};", text, count=1
+    )
+
+
+def written_by_newer(text: str) -> bool:
+    """Whether a generated file was written by a newer Calkit than this one,
+    which must leave it alone, so no one is held back by a collaborator's
+    older version.
+    """
+    from packaging.version import InvalidVersion, Version
+
+    match = _WRITTEN_BY_RE.search(text, 0, 1000)
+    if match is None or match.group("version") is None:
+        return False
+    try:
+        return Version(match.group("version")) > Version(
+            Version(calkit.__version__).base_version
+        )
+    except InvalidVersion:
+        return False
+
+
 def get_user_home() -> str:
     """The home directory Calkit keeps its own files in."""
     return os.environ.get(USER_HOME_ENV_VAR) or os.path.expanduser("~")

@@ -17,8 +17,8 @@ pipeline:
 ```
 
 The PDF goes beside the document, e.g., `paper/paper.pdf`, unless
-`pdf_path` says otherwise, and is stored with DVC, or in Git with
-`pdf_storage: git`.
+`output_path` says otherwise, and is stored with DVC, or in Git with
+`output_storage: git`.
 Extra arguments for `typst compile` go in `args`,
 e.g., `[--input, draft=true]`.
 It compiles with the project's folder as Typst's root,
@@ -117,9 +117,12 @@ Each file they read is an input to the document's stage, as is any Typst
 file it imports or includes, so the document compiles after the stages
 that make them, and again whenever one changes.
 
+<!-- TODO: needs human review -->
+
 When the pipeline compiles, Calkit writes the library as `calkit.typ`
 wherever the document, or a Typst file it includes, imports it from,
-e.g., beside the document, but never over a `calkit.typ` it didn't write.
+e.g., beside the document, but never over a `calkit.typ` it didn't write,
+or one a newer Calkit wrote, which it warns you to upgrade to.
 Keep it in Git, so the document compiles the same without Calkit, e.g.,
 with `typst compile --root . paper/paper.typ` from the project's folder,
 as long as the files it reads are on this machine.

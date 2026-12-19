@@ -4811,7 +4811,7 @@ def new_typst_stage(
     target_path: Annotated[
         str, typer.Option("--target", help="Target .typ file path.")
     ],
-    pdf_path: Annotated[
+    output_path: Annotated[
         str | None,
         typer.Option(
             "--pdf", help="Path to write the PDF to, beside it by default."
@@ -4846,7 +4846,7 @@ def new_typst_stage(
         stage = calkit.models.pipeline.TypstStage(
             environment=environment,
             target_path=target_path,
-            pdf_path=pdf_path,
+            output_path=output_path,
             args=typst_args,
             inputs=inputs,  # type: ignore
             outputs=_to_ck_outs(

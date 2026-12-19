@@ -24,13 +24,15 @@ const SCROLL_SCRIPT =
 // scrolls to and selects one it's asked to find
 const SELECTION_SCRIPT =
   "const ckRange=t=>{const q=String(t).replace(/\\s+/g,'');if(!q)return null;const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);const m=[];let s='',n;while(n=w.nextNode()){const p=n.parentElement;if(p&&/^(SCRIPT|STYLE|NOSCRIPT)$/.test(p.tagName))continue;const d=n.data;for(let i=0;i<d.length;i++)if(!/\\s/.test(d[i])){s+=d[i];m.push([n,i])}}const i=s.indexOf(q);if(i<0)return null;const r=document.createRange();const e=m[i+q.length-1];r.setStart(m[i][0],m[i][1]);r.setEnd(e[0],e[1]+1);return r};" +
-  "const ckSend=()=>{const s=getSelection();const t=String(s).trim();if(!t||!s.rangeCount){parent.postMessage({ckSelect:null},'*');return}const b=s.getRangeAt(0).getBoundingClientRect();parent.postMessage({ckSelect:{text:t.slice(0,2000),rect:{left:b.left,top:b.top,width:b.width,height:b.height}}},'*')};" +
+  "const ckSend=()=>{const s=getSelection();const t=String(s).trim();if(!t||!s.rangeCount){parent.postMessage({ckSelect:null},'*');return}const g=s.getRangeAt(0);const b=g.getBoundingClientRect();const r=document.createRange();r.setStart(document.body,0);r.setEnd(g.startContainer,g.startOffset);const before=r.toString();let n=0,i=-1;while((i=before.indexOf(t,i+1))>=0)n++;parent.postMessage({ckSelect:{text:t.slice(0,2000),n,rect:{left:b.left,top:b.top,width:b.width,height:b.height}}},'*')};" +
   "addEventListener('mouseup',()=>setTimeout(ckSend,0));addEventListener('keyup',e=>{if(e.shiftKey)ckSend()});addEventListener('scroll',()=>{if(!getSelection().isCollapsed)ckSend()},{passive:true});document.addEventListener('selectionchange',()=>{if(getSelection().isCollapsed)parent.postMessage({ckSelect:null},'*')});" +
   "const ckStyle=document.createElement('style');ckStyle.textContent='::highlight(ck){background:rgba(250,204,21,.45)}';document.head.appendChild(ckStyle);" +
-  "addEventListener('message',e=>{const d=e.data||{};if(Array.isArray(d.ckHighlights)&&window.CSS&&CSS.highlights)CSS.highlights.set('ck',new Highlight(...d.ckHighlights.map(ckRange).filter(Boolean)));if(typeof d.ckFind==='string'){const r=ckRange(d.ckFind);if(r){r.startContainer.parentElement?.scrollIntoView({block:'center'});const s=getSelection();s.removeAllRanges();s.addRange(r)}}})"
+  "addEventListener('message',e=>{const d=e.data||{};if(Array.isArray(d.ckHighlights)&&window.CSS&&CSS.highlights)CSS.highlights.set('ck',new Highlight(...d.ckHighlights.map(ckRange).filter(Boolean)));if(d.ckDeselect)getSelection().removeAllRanges();if(typeof d.ckFind==='string'){const r=ckRange(d.ckFind);if(r){r.startContainer.parentElement?.scrollIntoView({block:'center'});const s=getSelection();s.removeAllRanges();s.addRange(r)}}})"
 
 export interface HtmlSelection {
   text: string
+  // How many times it appears before it on the page
+  n: number
   // Where it is on this page, rather than in the frame
   rect: DOMRect
 }
@@ -60,6 +62,8 @@ interface SandboxedHtmlProps {
   highlights?: string[]
   /** Text to scroll to and select, sent again whenever it's a new object. */
   find?: { text: string } | null
+  /** Clears the page's selection whenever it changes. */
+  deselectKey?: number
 }
 
 // A project file as base64, from wherever the hub keeps it
@@ -120,6 +124,7 @@ function SandboxedHtml({
   onSelection,
   highlights,
   find,
+  deselectKey,
 }: SandboxedHtmlProps) {
   const frameRef = useRef<HTMLIFrameElement>(null)
   const onSelectionRef = useRef(onSelection)
@@ -142,6 +147,7 @@ function SandboxedHtml({
       const { left, top, width, height } = sel.rect ?? {}
       onSelectionRef.current?.({
         text: sel.text,
+        n: Number(sel.n) || 0,
         rect: new DOMRect(
           frame.left + Number(left),
           frame.top + Number(top),
@@ -161,6 +167,10 @@ function SandboxedHtml({
   useEffect(() => {
     if (find) post({ ckFind: find.text })
   }, [find])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: sent when asked
+  useEffect(() => {
+    if (deselectKey) post({ ckDeselect: true })
+  }, [deselectKey])
   // The project page it's on, if any: it's also shown outside a router
   const router = useRouter({ warn: false })
   const { accountName, projectName } = (router?.state.matches.at(-1)?.params ??

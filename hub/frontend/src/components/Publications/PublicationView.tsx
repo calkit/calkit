@@ -22,6 +22,7 @@ interface PubViewProps {
     onSelection?: (selection: HtmlSelection | null) => void
     highlights?: string[]
     find?: { text: string } | null
+    deselectKey?: number
   }
 }
 

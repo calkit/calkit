@@ -1231,6 +1231,50 @@ def written_by_newer(text: str) -> bool:
         return False
 
 
+def write_generated(
+    path: str, content: str, project_dir: str = ".", keep_others: bool = False
+) -> bool:
+    """Write a file Calkit generates into a project, e.g., Calkit's Typst
+    library, with this Calkit's version, returning whether Calkit's is
+    there.
+
+    It's never written through a link, which could point outside the
+    project, e.g., one committed to Git, nor over a newer Calkit's, which is
+    warned about, nor, with ``keep_others``, over a file Calkit didn't
+    write. It's left alone if only the version that wrote it differs, so
+    its timestamp doesn't change.
+    """
+    content = stamp_version(content)
+    if os.path.islink(path) or not is_path_within(
+        os.path.realpath(os.path.dirname(path) or "."),
+        os.path.realpath(project_dir),
+    ):
+        return False
+    try:
+        with open(path, encoding="utf-8") as f:
+            existing: str | None = f.read()
+    except FileNotFoundError:
+        existing = None
+    except (OSError, UnicodeDecodeError):
+        if keep_others:
+            return False
+        existing = None
+    if existing is not None:
+        if keep_others and _WRITTEN_BY_RE.search(existing, 0, 1000) is None:
+            return False
+        if written_by_newer(existing):
+            warnings.warn(
+                f"{path} was written by a newer Calkit; run 'calkit upgrade'"
+            )
+            return True
+        if stamp_version(existing) == content:
+            return True
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(content)
+    return True
+
+
 def get_user_home() -> str:
     """The home directory Calkit keeps its own files in."""
     return os.environ.get(USER_HOME_ENV_VAR) or os.path.expanduser("~")

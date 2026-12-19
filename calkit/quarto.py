@@ -2140,51 +2140,25 @@ def get_extension_dir(document_path: str, wdir: str | None = None) -> str:
 def write_components(document_path: str, wdir: str | None = None) -> None:
     """Write the extension for a document, leaving files whose content is
     already right alone so their timestamps don't change, as well as any a
-    newer Calkit wrote.
+    newer Calkit wrote, and never writing through a link.
 
     It's the same for every document, so it's written whenever the pipeline
     is compiled and kept in Git.
     """
-    import warnings
-
-    from calkit.core import is_path_within, stamp_version, written_by_newer
+    from calkit.core import write_generated
 
     ext_dir = get_extension_dir(document_path, wdir)
-    project_dir = os.path.realpath(wdir or ".")
-    contents = {
-        posixpath.join(ext_dir, "_extension.yml"): EXTENSION_YML,
-        posixpath.join(ext_dir, "calkit.lua"): SHORTCODE_LUA,
-        posixpath.join(ext_dir, "provenance.lua"): PROVENANCE_LUA,
-        posixpath.join(ext_dir, "provenance.js"): PROVENANCE_JS,
-    }
-    for rel_path, content in contents.items():
-        fpath = os.path.join(wdir or "", rel_path)
-        # Never through a link, e.g., one committed to Git, which could
-        # point at someone's own file
-        if os.path.islink(fpath) or not is_path_within(
-            os.path.realpath(os.path.dirname(fpath)), project_dir
-        ):
-            continue
-        content = stamp_version(content)
-        try:
-            with open(fpath, encoding="utf-8") as f:
-                existing = f.read()
-        except (OSError, UnicodeDecodeError):
-            existing = None
-        if existing is not None:
-            # Left as a newer Calkit wrote it, and alone if only the version
-            # that wrote it differs
-            if written_by_newer(existing):
-                warnings.warn(
-                    f"{fpath} was written by a newer Calkit; "
-                    "run 'calkit upgrade'"
-                )
-                continue
-            if stamp_version(existing) == content:
-                continue
-        os.makedirs(os.path.dirname(fpath), exist_ok=True)
-        with open(fpath, "w", encoding="utf-8", newline="\n") as f:
-            f.write(content)
+    for name, content in [
+        ("_extension.yml", EXTENSION_YML),
+        ("calkit.lua", SHORTCODE_LUA),
+        ("provenance.lua", PROVENANCE_LUA),
+        ("provenance.js", PROVENANCE_JS),
+    ]:
+        write_generated(
+            os.path.join(wdir or "", ext_dir, name),
+            content,
+            project_dir=wdir or ".",
+        )
 
 
 # What each component's class, or directive in MyST, shows its file as, as

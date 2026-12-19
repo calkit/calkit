@@ -14,7 +14,6 @@ from dataclasses import dataclass
 # Git, so the document compiles the same without Calkit
 LIBRARY_FNAME = "calkit.typ"
 # How the library starts, which says a file is Calkit's to rewrite
-_LIBRARY_MARKER = "// Written by Calkit"
 COMPONENT_KINDS = ("value", "refval", "figure", "table", "include")
 # A string literal, with Typst's escapes
 _STRING = r'"((?:[^"\\\n]|\\.)*)"'
@@ -292,42 +291,12 @@ def write_library(path: str, wdir: str | None = None) -> bool:
     """Write the library at a path, unless something other than Calkit
     wrote what's there, e.g., someone's own ``calkit.typ``, or it's a link,
     returning whether it's there.
-
-    It's left alone if it's already right, apart from the version that
-    wrote it, so its timestamp doesn't change, or if a newer Calkit wrote it.
     """
-    import warnings
+    from calkit.core import write_generated
 
-    from calkit.core import is_path_within, stamp_version, written_by_newer
-
-    fpath = os.path.join(wdir or "", path)
-    content = get_library_text()
-    # Never through a link, which could point outside the project
-    if os.path.islink(fpath) or not is_path_within(
-        os.path.realpath(os.path.dirname(fpath) or "."),
-        os.path.realpath(wdir or "."),
-    ):
-        return False
-    try:
-        with open(fpath, encoding="utf-8") as f:
-            existing = f.read()
-    except FileNotFoundError:
-        existing = None
-    except (OSError, UnicodeDecodeError):
-        return False
-    if existing == content:
-        return True
-    if existing is not None:
-        if not existing.startswith(_LIBRARY_MARKER):
-            return False
-        if written_by_newer(existing):
-            warnings.warn(
-                f"{fpath} was written by a newer Calkit; run 'calkit upgrade'"
-            )
-            return True
-        if stamp_version(existing) == content:
-            return True
-    os.makedirs(os.path.dirname(fpath) or ".", exist_ok=True)
-    with open(fpath, "w", encoding="utf-8", newline="\n") as f:
-        f.write(content)
-    return True
+    return write_generated(
+        os.path.join(wdir or "", path),
+        get_library_text(),
+        project_dir=wdir or ".",
+        keep_others=True,
+    )

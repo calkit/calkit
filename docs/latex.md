@@ -266,6 +266,8 @@ The options are:
   an empty one keeping the file's.
   One with a comma goes in braces.
 - `colspec`: the `tabular` column spec, e.g., `lrr`.
+- `rows`: how many rows to show, 100 by default, or `all`,
+  with a note under the table when it's cut short.
 
 Rules are `booktabs`' if the document loads it, else `\hline`.
 Calkit writes the table's cells to `_calkit/values.tex`,

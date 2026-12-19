@@ -145,7 +145,6 @@ from app.git import (
 )
 from app.models import (
     Account,
-    BuiltFile,
     ContentsItem,
     Dataset,
     DatasetForImport,
@@ -267,7 +266,7 @@ from calkit.models.io import InputsFromStageOutputs
 from calkit.models.pipeline import LatexStage as CkLatexStage
 from calkit.models.pipeline import Pipeline as CkPipeline
 from calkit.models.pipeline import Stage as CkStage
-from calkit.models.pipeline import TypstStage as CkTypstStage
+from calkit.models.pipeline import get_document_paths
 from calkit.reproducibility import ReproCheck, check_reproducibility
 
 logging.basicConfig(level=logging.INFO)
@@ -6622,29 +6621,6 @@ def post_project_dataset_upload(
     )
 
 
-def get_built_path(path: str, ck_stage: object) -> str | None:
-    """What a LaTeX or Typst stage builds from a document declared by its
-    source, relative to the project, or None.
-    """
-    if not isinstance(ck_stage, dict):
-        return None
-    ext = posixpath.splitext(path)[1].lower()
-    try:
-        if ext == ".tex" and ck_stage.get("kind") == "latex":
-            stage: CkLatexStage | CkTypstStage = CkLatexStage.model_validate(
-                ck_stage
-            )
-            built = stage.pdf_path
-        elif ext == ".typ" and ck_stage.get("kind") == "typst":
-            stage = CkTypstStage.model_validate(ck_stage)
-            built = stage.resolved_output_path
-        else:
-            return None
-    except ValueError:
-        return None
-    return posixpath.normpath(posixpath.join(stage.wdir or "", built))
-
-
 @router.get("/projects/{owner_name}/{project_name}/publications")
 def get_project_publications(
     owner_name: str,
@@ -6783,29 +6759,8 @@ def get_project_publications(
                 logger.warning(
                     f"Failed to get publication at path {pub['path']}: {e}"
                 )
-        # And the PDF its stage builds, once built, for one declared by its
-        # source
-        built_path = get_built_path(pub["path"], pub.get("calkit_stage"))
-        if built_path is not None:
-            try:
-                item = app.projects.get_contents_from_tree(
-                    project=project,
-                    tree=tree,
-                    path=built_path,
-                    ck_info=ck_info_full,
-                    dvc_lock_outs=dvc_lock_outs,
-                    zip_path_map=zip_path_map,
-                )
-                pub["built"] = BuiltFile(
-                    path=built_path,
-                    url=item.url,
-                    content=item.content
-                    if include_content or not item.url
-                    else None,
-                    storage=item.storage,
-                )
-            except HTTPException:
-                pass
+        # What it's written in, from the stage that builds it, or itself
+        pub["source_path"] = get_document_paths(pub.get("calkit_stage"))[0]
         # Diffs of the LaTeX stage that builds it, matched by name, or by
         # its PDF for a publication that doesn't name its stage
         latex_stage_name = next(
@@ -8361,13 +8316,14 @@ def get_project_documents(
             and not any(p.startswith((".", "_")) for p in f.split("/"))
         )[:MAX_FOLDER_DOCUMENTS]
 
-    # A document without a stage gets the one building it, e.g., one added
-    # to export a README to PDF
+    # A document without a stage gets the one building it, by its source
+    # or what it builds, e.g., one added to export a README to PDF
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
     stage_names = {
-        str(s.get("target_path")): name
+        p: name
         for name, s in (stages.items() if isinstance(stages, dict) else [])
-        if isinstance(s, dict) and s.get("target_path")
+        for p in get_document_paths(s)
+        if p is not None
     }
     # calkit.yaml is hand-written, so skip entries that can't be documents
     # rather than failing the whole listing
@@ -8383,11 +8339,17 @@ def get_project_documents(
         if not posixpath.splitext(document.path)[1]:
             document.files = list_folder_documents(document.path) or None
         document.stage = document.stage or stage_names.get(document.path)
+        if document.stage and isinstance(stages, dict):
+            document.source_path = get_document_paths(
+                stages.get(document.stage)
+            )[0]
         resp.append(document)
     # Documents stages build, by their sources, unless they're listed
     # otherwise, e.g., in a folder of them, or labeled a publication or
     # presentation, titled as they title themselves
     declared = [d.path.strip("/") for d in resp]
+    declared += [d.source_path for d in resp if d.source_path]
+    declared_stages = {d.stage for d in resp if d.stage}
     labeled_paths, labeled_stages = set(), set()
     for section in ["publications", "presentations"]:
         for d in ck_info.get(section) or []:
@@ -8422,7 +8384,7 @@ def get_project_documents(
             path in declared
             or path.lower() == "readme.md"
             or path.startswith("../")
-            or name in labeled_stages
+            or name in labeled_stages | declared_stages
             or {path, posixpath.splitext(path)[0] + ".pdf"} & labeled_paths
             or any(
                 path.startswith(f"{p}/")
@@ -8442,6 +8404,7 @@ def get_project_documents(
                 or title_from_path(path),
                 stage=name,
                 detected=True,
+                source_path=path,
             )
         )
     # Folders of documents by their usual names, shown until they're
@@ -8737,6 +8700,20 @@ def post_project_document_label(
         raise HTTPException(400, "calkit.yaml is outside the project")
     # Round-trip parsed, so the rewrite keeps comments and quoting
     ck_info = get_ck_info_from_repo(repo, path=project.path)
+    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    stage_name = next(
+        (
+            name
+            for name, s in (stages.items() if isinstance(stages, dict) else [])
+            if get_document_paths(s)[0] == path
+        ),
+        None,
+    )
+    # Declared by the file its stage builds it into, e.g., its PDF, the one
+    # it'd be exported as, or by itself without one
+    built_path = (
+        get_document_paths(stages.get(stage_name))[1] if stage_name else None
+    )
     documents = ck_info.get("documents")
     if not isinstance(documents, list):
         documents = []
@@ -8746,21 +8723,7 @@ def post_project_document_label(
             for i, doc in enumerate(documents)
             if isinstance(doc, dict)
             and isinstance(doc.get("path"), str)
-            and normalize_artifact_path(doc["path"]) == path
-        ),
-        None,
-    )
-    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
-    stage_name = next(
-        (
-            name
-            for name, s in (stages.items() if isinstance(stages, dict) else [])
-            if isinstance(s, dict)
-            and isinstance(s.get("target_path"), str)
-            and posixpath.normpath(
-                posixpath.join(str(s.get("wdir") or ""), s["target_path"])
-            )
-            == path
+            and normalize_artifact_path(doc["path"]) in [path, built_path]
         ),
         None,
     )
@@ -8781,7 +8744,7 @@ def post_project_document_label(
     if any(
         isinstance(t, dict)
         and isinstance(t.get("path"), str)
-        and normalize_artifact_path(t["path"]) == path
+        and normalize_artifact_path(t["path"]) in [path, built_path]
         for t in targets
     ):
         raise HTTPException(400, f"{path} is already a {req.category}")
@@ -8800,7 +8763,7 @@ def post_project_document_label(
     for key, value in doc.items():
         if key == "kind":
             continue
-        labeled[key] = value
+        labeled[key] = built_path if key == "path" and built_path else value
         if key == "title":
             labeled["kind"] = req.kind
     labeled.setdefault("kind", req.kind)
@@ -9047,25 +9010,7 @@ def get_project_presentations(
                 logger.warning(
                     f"Failed to get presentation at path {pres['path']}: {e}"
                 )
-        built_path = get_built_path(pres["path"], pres.get("calkit_stage"))
-        if built_path is not None:
-            try:
-                item = app.projects.get_contents_from_tree(
-                    project=project,
-                    tree=tree,
-                    path=built_path,
-                    ck_info=ck_info_full,
-                    dvc_lock_outs=dvc_lock_outs,
-                    zip_path_map=zip_path_map,
-                )
-                pres["built"] = BuiltFile(
-                    path=built_path,
-                    url=item.url,
-                    content=item.content,
-                    storage=item.storage,
-                )
-            except HTTPException:
-                pass
+        pres["source_path"] = get_document_paths(pres.get("calkit_stage"))[0]
         resp.append(Presentation.model_validate(pres))
     return resp
 

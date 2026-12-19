@@ -1380,11 +1380,22 @@ def _new_document(
                     env["packages"] = list(template_obj.packages)
                 calkit.set_yaml_item(envs, stage_env, env)
                 ck_info["environments"] = envs
+    # Declared by the file its stage builds it into, e.g., its PDF, the
+    # one it'd be exported as, or by itself without one
+    built_path = None
+    if stage_kind is not None:
+        from calkit.models.pipeline import get_document_paths
+
+        built_path = get_document_paths(
+            {"kind": stage_kind, "environment": stage_env, "target_path": path}
+        )[1]
     for section in ["documents", "publications", "presentations"]:
         for obj in ck_info.get(section) or []:
-            if isinstance(obj, dict) and obj.get("path") == path:
+            if isinstance(obj, dict) and obj.get("path") in [path, built_path]:
                 singular = section.removesuffix("s")
-                raise_error(f"{path} is already declared as a {singular}")
+                raise_error(
+                    f"{obj['path']} is already declared as a {singular}"
+                )
     # Or a document a stage builds, which isn't declared
     for name, s in (
         (ck_info.get("pipeline") or {}).get("stages") or {}
@@ -1466,7 +1477,7 @@ def _new_document(
                 added.append(lib)
     # Its entry in calkit.yaml, as a publication or presentation if it's
     # one, with the stage building it
-    doc = dict(path=path, title=title)
+    doc = dict(path=built_path or path, title=title)
     if kind is not None:
         doc["kind"] = kind
     if description is not None:

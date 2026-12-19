@@ -1456,14 +1456,17 @@ PLUGIN_CSS_PATH = "_plugins/calkit.css"
 def write_plugin(myst_dir: str, wdir: str | None = None) -> None:
     """Write the plugin and its stylesheet beside a MyST project's
     ``myst.yml``, leaving them alone if they're already right, so their
-    timestamps don't change.
+    timestamps don't change, as well as any a newer Calkit wrote, and never
+    writing through a link.
     """
-    import calkit
+    from calkit.core import write_generated
 
     for path, content in [
         (PLUGIN_PATH, PLUGIN_JS),
         (PLUGIN_CSS_PATH, PLUGIN_CSS),
     ]:
-        fpath = os.path.join(wdir or "", myst_dir, *path.split("/"))
-        os.makedirs(os.path.dirname(fpath), exist_ok=True)
-        calkit.core.write_if_changed(fpath, content)
+        write_generated(
+            os.path.join(wdir or "", myst_dir, *path.split("/")),
+            content,
+            project_dir=wdir or ".",
+        )

@@ -730,6 +730,7 @@ def test_expand_ck_components(tmp_dir):
             "\\cktable[format=.1f, headers={Name, {$x$ [m]}}, colspec=lcl]"
             "{tables/c.tsv}\n"
             "\\cktable[header=false]{tables/d.csv}\n"
+            "\\cktable[header=false, rows=1]{tables/d.csv}\n"
             "Split: \\ckvalue{results/m.json}\n  {rmse}.\n"
             "Missing: \\ckvalue{results/m.json}{nope}.\n"
             "% \\ckvalue{results/m.json}{rmse}\n"
@@ -768,6 +769,12 @@ def test_expand_ck_components(tmp_dir):
         "\\ifdefined\\toprule\\toprule\\else\\hline\\fi\n"
         "\\cknum[]{1} & \\cknum[]{2} \\\\\n"
         "\\cknum[]{3} & \\cknum[]{4} \\\\\n"
+    ) in text
+    # Up to its rows, saying when it's cut short
+    assert (
+        "\\cknum[]{1} & \\cknum[]{2} \\\\\n"
+        "\\ifdefined\\bottomrule\\bottomrule\\else\\hline\\fi\n"
+        "\\multicolumn{2}{l}{\\emph{First row of \\texttt{tables/d.csv}}} \\\\\n"
     ) in text
     # What can't be found is left to print as ??, and comments alone
     assert "\\ckvalue{results/m.json}{nope}" in text

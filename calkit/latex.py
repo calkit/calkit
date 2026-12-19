@@ -1552,9 +1552,12 @@ def tex_table(name: str, rows: list[list[str]]) -> str:
     )
 
 
-def render_table(rows: list[list[str]], option: str = "") -> str:
+def render_table(
+    rows: list[list[str]], option: str = "", name: str = ""
+) -> str:
     """A CSV or TSV table as a ``tabular``, as calkit.sty lays it out with
-    ``\\cktable``'s options, so latexdiff can mark changed cells.
+    ``\\cktable``'s options and the path as written, so latexdiff can mark
+    changed cells.
     """
 
     def strip_braces(value: str) -> str:
@@ -1587,6 +1590,15 @@ def render_table(rows: list[list[str]], option: str = "") -> str:
     for i, heading in enumerate(given):
         if heading and i < len(headings):
             headings[i] = heading
+    # 100 rows by default, as calkit.sty shows, or rows=all
+    limit_option = options.get("rows", "100").strip()
+    try:
+        limit = None if limit_option.lower() == "all" else int(limit_option)
+    except ValueError:
+        limit = 100
+    cut = limit is not None and len(cells) > limit
+    if cut:
+        cells = cells[:limit]
     rule = "\\ifdefined\\{0}rule\\{0}rule\\else\\hline\\fi\n"
     lines = [f"\\begin{{tabular}}{{{spec}}}\n", rule.format("top")]
     if has_header or any(given):
@@ -1599,7 +1611,14 @@ def render_table(rows: list[list[str]], option: str = "") -> str:
             )
             + " \\\\\n"
         )
-    lines.append(rule.format("bottom") + "\\end{tabular}")
+    lines.append(rule.format("bottom"))
+    if cut:
+        first = "First row of" if limit == 1 else f"First {limit} rows of"
+        lines.append(
+            f"\\multicolumn{{{len(headings)}}}{{l}}"
+            f"{{\\emph{{{first} \\texttt{{{escape_tex(name)}}}}}}} \\\\\n"
+        )
+    lines.append("\\end{tabular}")
     return "".join(lines)
 
 
@@ -2141,7 +2160,7 @@ def expand_ck_components(
                     rows = calkit.tables.read_rows(f.read(), rel)
             except Exception:
                 return None
-            return render_table(rows, option or "")
+            return render_table(rows, option or "", c.path)
         if kind in ("table", "include"):
             return _read_leniently(os.path.join(data_root, rel)) or ""
         try:

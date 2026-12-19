@@ -377,13 +377,14 @@ def test_new_presentation(tmp_dir):
     assert res.exit_code == 0, res.output
     ck_info = calkit.load_calkit_info()
     assert ck_info["presentations"][1:] == [
+        # Declared by the PDF its stage builds, as it'd be exported
         {
-            "path": "beamer/slides.tex",
+            "path": "beamer/slides.pdf",
             "title": "Talk",
             "kind": "slides",
             "stage": "beamer",
         },
-        {"path": "p/p.typ", "title": "P", "kind": "poster", "stage": "p"},
+        {"path": "p/p.pdf", "title": "P", "kind": "poster", "stage": "p"},
     ]
     assert "\\documentclass{beamer}" in open("beamer/slides.tex").read()
     assert os.path.isfile("p/calkit.typ")
@@ -411,7 +412,7 @@ def test_new_document(tmp_dir):
         f.write(
             "name: docs\n"
             "publications:\n"
-            "  - path: paper/paper.pdf\n"
+            "  - path: old/paper.pdf\n"
             "    kind: journal-article\n"
         )
     repo.git.add(["-A"])
@@ -428,9 +429,10 @@ def test_new_document(tmp_dir):
     assert "\\title{50\\% of R\\&D}" in tex
     assert "\\maketitle" in tex
     assert tex.rstrip().endswith("\\end{document}")
+    # Declared by the PDF its stage builds, as it'd be exported
     assert calkit.load_calkit_info()["documents"] == [
         {
-            "path": "drafts/main.tex",
+            "path": "drafts/main.pdf",
             "title": "50% of R&D",
             "description": "Notes",
             "stage": "drafts",
@@ -479,7 +481,7 @@ def test_new_document(tmp_dir):
     # found by the stages building them or, in notes/, their folder, which
     # gives neither Markdown document a stage, MyST having no myst.yml
     ck_info = calkit.load_calkit_info()
-    assert [d["path"] for d in ck_info["documents"]] == ["drafts/main.tex"]
+    assert [d["path"] for d in ck_info["documents"]] == ["drafts/main.pdf"]
     assert {
         name: s["target_path"]
         for name, s in ck_info["pipeline"]["stages"].items()
@@ -561,7 +563,7 @@ def test_new_document(tmp_dir):
     assert res.exit_code == 0, res.output
     ck_info = calkit.load_calkit_info()
     assert ck_info["publications"][-1] == {
-        "path": "jfm/main.tex",
+        "path": "jfm/main.pdf",
         "title": "Flow & drag",
         "kind": "journal-article",
         "stage": "jfm",
@@ -572,7 +574,7 @@ def test_new_document(tmp_dir):
         "kind": "slides",
         "stage": "deck",
     }
-    assert ck_info["documents"][-1]["path"] == "drafts/main.tex"
+    assert ck_info["documents"][-1]["path"] == "drafts/main.pdf"
     assert ck_info["pipeline"]["stages"]["ieee"]["target_path"] == (
         "ieee/paper.typ"
     )
@@ -591,6 +593,8 @@ def test_new_document(tmp_dir):
         (["x/x.typ", "--stage", "x", "-e", "nope"], "'nope' does not exist"),
         (["x/x.typ", "-e", "nope"], "'nope' does not exist"),
         (["x/x.typ", "--stage", "x", "--no-stage"], "only one of"),
+        # Building into a PDF already declared
+        (["old/paper.typ"], "old/paper.pdf is already declared"),
     ]:
         res = new_document(*args, "--title", "T")
         assert res.exit_code != 0
@@ -714,7 +718,7 @@ def test_new_document(tmp_dir):
         "environment": "_system",
         "target_path": "built/paper.typ",
     }
-    assert ck_info["documents"][-1]["path"] == "drafts/main.tex"
+    assert ck_info["documents"][-1]["path"] == "drafts/main.pdf"
     res = new_document(
         "built/talk.qmd", "--title", "T", "--stage", "built-paper"
     )

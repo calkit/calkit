@@ -91,16 +91,20 @@ describe("getSourcePath and getBuiltOutput", () => {
     } as Publication
     expect(getSourcePath(typst)).toBe("typst-paper/paper.typ")
     expect(getSourcePath({ path: "a/b.typ", title: "B" })).toBe("a/b.typ")
+    expect(getBuiltOutput({ path: "fig.svg", content: "PHN2Zy8+" })).toEqual({
+      format: "image",
+      src: "data:image/svg+xml;base64,PHN2Zy8+",
+    })
+    expect(getBuiltOutput({ path: "a.docx", url: "x" })).toBeNull()
+    // The hub's source for it comes first
     expect(
-      getBuiltOutput({ path: "fig.svg", title: "F", content: "PHN2Zy8+" }),
-    ).toEqual({ format: "image", src: "data:image/svg+xml;base64,PHN2Zy8+" })
-    expect(getBuiltOutput({ path: "a.docx", title: "A", url: "x" })).toBeNull()
-    // One declared by its source shows what its stage built, once built
-    const tex = { path: "paper/main.tex", title: "P", content: "\\doc" }
-    expect(getBuiltOutput(tex)).toBeNull()
-    expect(
-      getBuiltOutput({ ...tex, built: { path: "paper/main.pdf", url: "u" } }),
-    ).toEqual({ format: "pdf", src: "u" })
+      getSourcePath({
+        path: "d.pdf",
+        title: "D",
+        source_path: "d.docx",
+        calkit_stage: { kind: "word-to-pdf", word_doc_path: "d.docx" },
+      }),
+    ).toBe("d.docx")
   })
 })
 

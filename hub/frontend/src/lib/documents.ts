@@ -125,6 +125,7 @@ export function getKindName(doc: ListedDoc): string | null {
 export function getSourcePath(
   artifact: Publication | Presentation,
 ): string | null {
+  if (artifact.source_path) return artifact.source_path
   if (getEditorKind(artifact.path)) return artifact.path
   // Presentations carry the same stage fields
   const pub = artifact as Publication
@@ -136,13 +137,9 @@ export function getSourcePath(
   )
 }
 
-// What the pipeline built, if it's there to show: its own file, or what its
-// stage builds from it when it's declared by its source
-export function getBuiltOutput(
-  artifact: Publication | Presentation,
-): BuiltOutput | null {
-  const built = artifact.built ?? artifact
-  const ext = built.path.split(".").pop()?.toLowerCase() ?? ""
+// How a built file shows, from its extension, if it can
+export function getBuiltFormat(path: string): BuiltOutput["format"] | null {
+  const ext = path.split(".").pop()?.toLowerCase() ?? ""
   const formats: Record<string, BuiltOutput["format"]> = {
     pdf: "pdf",
     html: "html",
@@ -154,17 +151,25 @@ export function getBuiltOutput(
     pptx: "pptx",
     ppt: "pptx",
   }
-  const format = formats[ext]
+  return formats[ext] ?? null
+}
+
+// What the pipeline built, if it's there to show
+export function getBuiltOutput(
+  artifact: Pick<Publication, "path" | "url" | "content">,
+): BuiltOutput | null {
+  const ext = artifact.path.split(".").pop()?.toLowerCase() ?? ""
+  const format = getBuiltFormat(artifact.path)
   if (!format) return null
-  if (built.url) return { format, src: String(built.url) }
-  if (!built.content) return null
+  if (artifact.url) return { format, src: String(artifact.url) }
+  if (!artifact.content) return null
   const types: Record<BuiltOutput["format"], string> = {
     pdf: "application/pdf",
     html: "text/html",
     image: ext === "svg" ? "image/svg+xml" : `image/${ext}`,
     pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   }
-  return { format, src: `data:${types[format]};base64,${built.content}` }
+  return { format, src: `data:${types[format]};base64,${artifact.content}` }
 }
 
 function getStageKind(artifact: Publication | Presentation): string | null {
@@ -185,8 +190,15 @@ export function listDocuments(
         title: d.title,
         description: d.description,
         category: null,
-        sourcePath: getEditorKind(d.path) ? d.path : null,
+        sourcePath: d.source_path ?? (getEditorKind(d.path) ? d.path : null),
         stage: d.stage,
+        // Declared by what its stage builds, e.g., a LaTeX document's PDF
+        stageKind:
+          d.source_path && d.source_path !== d.path
+            ? { tex: "latex", typ: "typst" }[
+                d.source_path.split(".").pop()?.toLowerCase() ?? ""
+              ] ?? null
+            : null,
         stale: false,
         built: null,
         files: d.files,

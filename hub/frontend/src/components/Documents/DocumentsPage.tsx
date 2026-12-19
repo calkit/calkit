@@ -619,10 +619,12 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
   const labelPub = useDisclosure()
   const newGoogleSlides = useDisclosure()
   // What's open: the editor, else the viewer. A document just created may
-  // not be listed yet, and its path is its source.
+  // not be listed yet, and its path is its source, as a link to one may be
+  // when it's declared by what its stage builds, e.g., once labeled.
   // The list always shows one, the first by default
   const selected = search.path
-    ? docs.find((d) => d.path === search.path)
+    ? docs.find((d) => d.path === search.path) ??
+      docs.find((d) => d.sourcePath === search.path)
     : layout === "list"
       ? shown[0]
       : undefined

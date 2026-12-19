@@ -2764,3 +2764,44 @@ def test_references_check_stage(tmp_path, monkeypatch):
     assert stage.outputs == []
     assert [out.path for out in stage.check_outputs] == [report, responses]
     assert custom.check_outputs == []
+
+
+def test_get_document_paths():
+    from calkit.models.pipeline import get_document_paths
+
+    for stage, expected in [
+        (
+            {"kind": "latex", "target_path": "paper/main.tex", "wdir": "w"},
+            ("w/paper/main.tex", "w/paper/main.pdf"),
+        ),
+        (
+            {"kind": "latex", "target_path": "a.tex", "output_dir": "build"},
+            ("a.tex", "build/a.pdf"),
+        ),
+        ({"kind": "typst", "target_path": "t.typ"}, ("t.typ", "t.pdf")),
+        (
+            {"kind": "typst", "target_path": "t.typ", "output_path": "o.pdf"},
+            ("t.typ", "o.pdf"),
+        ),
+        (
+            {"kind": "word-to-pdf", "word_doc_path": "d.docx"},
+            ("d.docx", "d.pdf"),
+        ),
+        # Quarto and MyST build no one file, and Markdown only with a PDF
+        ({"kind": "quarto", "target_path": "q.qmd"}, ("q.qmd", None)),
+        ({"kind": "myst", "target_path": "m.md"}, ("m.md", None)),
+        ({"kind": "markdown", "target_path": "R.md"}, ("R.md", None)),
+        (
+            {
+                "kind": "markdown",
+                "target_path": "R.md",
+                "pdf": {"environment": "t"},
+            },
+            ("R.md", "R.pdf"),
+        ),
+        # Not a document, or not a stage
+        ({"kind": "python-script", "script_path": "x.py"}, (None, None)),
+        ({"kind": "latex"}, (None, None)),
+        ("latex", (None, None)),
+    ]:
+        assert get_document_paths(stage) == expected, stage

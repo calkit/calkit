@@ -423,10 +423,7 @@ function InsertComponentModal({
             )}
           </VStack>
         </ModalBody>
-        <ModalFooter>
-          <Button size="sm" variant="ghost" mr={2} onClick={onClose}>
-            Cancel
-          </Button>
+        <ModalFooter gap={3}>
           <Button
             size="sm"
             variant="primary"
@@ -434,6 +431,9 @@ function InsertComponentModal({
             onClick={insert}
           >
             Insert
+          </Button>
+          <Button size="sm" onClick={onClose}>
+            Cancel
           </Button>
         </ModalFooter>
       </ModalContent>

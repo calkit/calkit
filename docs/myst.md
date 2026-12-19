@@ -75,7 +75,7 @@ or the environment is `_system`.
 
 <!-- TODO: needs human review -->
 
-`calkit new document site/paper.md --title "My paper" --myst` writes a
+`calkit new document site/index.md --title "My paper" --myst` writes a
 starter with the title in its front matter;
 without `--myst`, a `.md` file starts as plain Markdown.
 For a publication, use `calkit new publication` the same way,

@@ -2349,6 +2349,30 @@ export const DocumentLabelPostSchema = {
   title: "DocumentLabelPost",
 } as const
 
+export const DocumentPdfExportSchema = {
+  properties: {
+    stage: {
+      type: "string",
+      title: "Stage",
+    },
+  },
+  type: "object",
+  required: ["stage"],
+  title: "DocumentPdfExport",
+} as const
+
+export const DocumentPdfExportPostSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+  },
+  type: "object",
+  required: ["path"],
+  title: "DocumentPdfExportPost",
+} as const
+
 export const DocumentPostSchema = {
   properties: {
     path: {

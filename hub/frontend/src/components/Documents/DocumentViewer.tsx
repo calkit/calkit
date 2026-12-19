@@ -492,29 +492,15 @@ function DocInfo({
     !doc.stage &&
     !doc.category &&
     /\.(md|markdown)$/i.test(doc.sourcePath ?? "")
+  // Built in a TeX Live environment with pandoc, which the CLI creates or
+  // adds pandoc to, rather than with whatever this machine has
   const addPdf = useMutation({
-    mutationFn: () => {
-      const source = doc.sourcePath ?? doc.path
-      const parts = source.split("/")
-      const base = (parts.length > 1 ? parts[parts.length - 2] : source)
-        .replace(/\.[^.]+$/, "")
-        .toLowerCase()
-        .replace(/[^\w-]+/g, "-")
-      return ProjectsService.postProjectPipelineStage({
+    mutationFn: () =>
+      ProjectsService.postProjectDocumentPdfExport({
         owner_name: ownerName,
         project_name: projectName,
-        stagePost: {
-          name: base,
-          stage: {
-            kind: "markdown",
-            target_path: source,
-            environment: "_system",
-            pdf: { environment: "_system" },
-          },
-          message: `Add PDF export for ${source}`,
-        },
-      })
-    },
+        documentPdfExportPost: { path: doc.sourcePath ?? doc.path },
+      }),
     onSuccess: () => {
       mixpanel.track("Added PDF export", {
         project: `${ownerName}/${projectName}`,

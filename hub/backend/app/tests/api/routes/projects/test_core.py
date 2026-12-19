@@ -7446,6 +7446,36 @@ def test_post_project_document_and_label(
         "Label talk/talk.qmd as presentation (slides)"
     )
     assert remote.head.commit.hexsha == repo.head.commit.hexsha
+    # A Markdown document's PDF export builds in a TeX Live environment
+    # with pandoc, not on the machine
+    (repo_dir / "README.md").write_text("# P\n\nText.\n")
+    repo.git.add(["README.md"])
+    repo.git.commit(["-m", "Add README"])
+    with patch("app.api.routes.projects.core.get_repo", return_value=repo):
+        for body, status, message in [
+            ({"path": "README.md"}, 200, None),
+            ({"path": "README.md"}, 400, "already exists"),
+            ({"path": "drafts/main.tex"}, 422, "Markdown"),
+            ({"path": "nope.md"}, 404, "not found"),
+        ]:
+            resp = client.post(f"{url}/pdf-export", json=body, headers=headers)
+            assert resp.status_code == status, resp.text
+            if message:
+                assert message in resp.json()["detail"]
+            elif status == 200:
+                assert resp.json() == {"stage": "readme"}
+    ck_info = ryaml.load((repo_dir / "calkit.yaml").read_text())
+    stage = ck_info["pipeline"]["stages"]["readme"]
+    assert stage == {
+        "kind": "markdown",
+        "target_path": "README.md",
+        "pdf": {"environment": stage["pdf"]["environment"]},
+    }
+    env = ck_info["environments"][stage["pdf"]["environment"]]
+    assert env["kind"] == "texlive" and env["pandoc"]
+    assert repo.head.commit.message.strip() == "Add PDF export for README.md"
+    assert remote.head.commit.hexsha == repo.head.commit.hexsha
+    assert not repo.is_dirty(untracked_files=True)
 
 
 def test_project_documents_access_and_repo_folder(

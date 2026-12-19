@@ -1221,9 +1221,9 @@ def test_new_texlive_env(tmp_dir, texlive_user_home, monkeypatch):
     # A name already taken is refused unless overwriting it
     cmd = ["calkit", "new", "texlive-env", "--no-check", "--release", "2024"]
     assert subprocess.run(cmd, capture_output=True).returncode != 0
-    subprocess.check_call(cmd + ["-f"])
+    subprocess.check_call(cmd + ["-f", "--pandoc", "3.12"])
     env = calkit.load_calkit_info()["environments"]["tex"]
-    assert env == {"kind": "texlive", "release": 2024}
+    assert env == {"kind": "texlive", "release": 2024, "pandoc": "3.12"}
 
 
 def test_new_matlab_env(tmp_dir):
@@ -1707,6 +1707,61 @@ def test_new_document_stages(tmp_dir):
     assert res.exit_code != 0 and "no myst.yml" in res.output
     res = new("typst-stage", "-n", "x", "-e", "nope", "--target", "x.typ")
     assert res.exit_code != 0 and "nope does not exist" in res.output
+    # A Markdown file's PDF builds in a TeX Live environment with pandoc:
+    # a new one when the project has none, else the project's, given pandoc
+    from calkit.environments.texlive import (
+        DEFAULT_PANDOC_VERSION,
+        DEFAULT_RELEASE,
+    )
+
+    res = new("markdown-stage", "-n", "notes", "--target", "notes.md")
+    assert res.exit_code == 0, res.output
+    res = new(
+        "markdown-stage",
+        "-n",
+        "readme",
+        "--target",
+        "README.md",
+        "--pdf",
+        "--pdf-path",
+        "build/README.pdf",
+    )
+    assert res.exit_code == 0, res.output
+    ck_info = calkit.load_calkit_info()
+    assert ck_info["environments"]["tex"] == {
+        "kind": "texlive",
+        "release": DEFAULT_RELEASE,
+        "description": "TeX Live, installed by Calkit.",
+        "pandoc": DEFAULT_PANDOC_VERSION,
+    }
+    assert ck_info["pipeline"]["stages"]["notes"] == {
+        "kind": "markdown",
+        "target_path": "notes.md",
+    }
+    assert ck_info["pipeline"]["stages"]["readme"] == {
+        "kind": "markdown",
+        "target_path": "README.md",
+        "pdf": {"environment": "tex", "output_path": "build/README.pdf"},
+    }
+    del ck_info["environments"]["tex"]["pandoc"]
+    calkit.save_calkit_info(ck_info)
+    res = new("markdown-stage", "-n", "n2", "--target", "n2.md", "--pdf")
+    assert res.exit_code == 0, res.output
+    ck_info = calkit.load_calkit_info()
+    assert ck_info["environments"]["tex"]["pandoc"] == DEFAULT_PANDOC_VERSION
+    assert ck_info["pipeline"]["stages"]["n2"]["pdf"] == {"environment": "tex"}
+    # Refused, leaving calkit.yaml as it was
+    with open("calkit.yaml") as f:
+        before = f.read()
+    for args, message in [
+        (["-n", "readme", "--target", "x.md", "--pdf"], "already exists"),
+        (["-n", "x", "--target", "x.md", "--pdf-env", "tex"], "need --pdf"),
+        (["-n", "x", "--target", "x.md", "--pdf", "--pdf-env", "no"], "no "),
+    ]:
+        res = new("markdown-stage", *args)
+        assert res.exit_code != 0 and message in res.output, res.output
+    with open("calkit.yaml") as f:
+        assert f.read() == before
 
 
 def test_new_latex_stage(tmp_dir):

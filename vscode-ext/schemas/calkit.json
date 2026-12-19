@@ -15730,6 +15730,19 @@
           "title": "Packages",
           "type": "array"
         },
+        "pandoc": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Pandoc version to include, e.g., '3.12', for Markdown built into PDFs. Downloaded from pandoc's releases and pinned in the lock.",
+          "title": "Pandoc"
+        },
         "platforms": {
           "anyOf": [
             {

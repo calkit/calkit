@@ -284,7 +284,7 @@
       \str_if_eq:nnTF {#1} { all }
         { \int_set:Nn \l__calkit_table_rows_int { -1 } }
         { \int_set:Nn \l__calkit_table_rows_int {#1} } ,
-    rows .initial:n = 100 ,
+    rows .initial:n = all ,
   }
 \cs_new_protected:Npn \ck@cell #1#2
   {
@@ -537,7 +537,7 @@
 % header=false for a file whose first row isn't headings,
 % headers={<heading>, ...} to replace the file's headings, and
 % colspec=<spec> for the tabular's column spec, and rows=<n> for how many
-% rows to show (100 by default), or rows=all. Empty ones in a list keep
+% rows to show (all by default). Empty ones in a list keep
 % what they'd be. Rules are booktabs' if it's loaded.
 \newcommand\cktable[2][]{%
   \ck@if@table{#2}%

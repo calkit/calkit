@@ -1704,6 +1704,11 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             "---\nfilters:\n  - at: pre-ast\n    path: calkit\n  - other\n---\n",
             False,
         ),
+        (
+            "---\nfilters:\n- other\ntitle: T\n---\n",
+            "---\nfilters:\n- at: pre-ast\n  path: calkit\n- other\ntitle: T\n---\n",
+            False,
+        ),
         ("---\nfilters: [calkit]\n---\n", None, False),
         ("---\nfilters: [other]\n---\n", None, True),
         (

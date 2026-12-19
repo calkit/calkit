@@ -29,7 +29,9 @@ _FORMAT_RE = re.compile(r"\bformat:\s*" + _STRING)
 # A local file imported or included, not a package, e.g., @preview/x
 _LOAD_RE = re.compile(r"#?\b(?:import|include)\s+" + r'"([^"@\n][^"\n]*)"')
 _IMPORTS_LIBRARY_RE = re.compile(
-    r"#?\bimport\s+\"([^\"@\n][^\"\n]*/)?" + re.escape(LIBRARY_FNAME) + r"\""
+    r"#?\bimport\s+\"((?:[^\"@\n][^\"\n]*)?/)?"
+    + re.escape(LIBRARY_FNAME)
+    + r"\""
 )
 # Typst's own functions reading a file, given its path
 READ_FUNCTIONS = (

@@ -68,6 +68,21 @@ def test_detect_stage(tmp_path, monkeypatch):
         )
         assert detection.stage.stage["kind"] == kind
         assert detection.stage.stage["target_path"] == cmd
+    # Again, it keeps the environment of the stage already building it
+    existing = {
+        "environments": {"typ": {"kind": "pixi", "path": "pixi.toml"}},
+        "pipeline": {
+            "stages": {
+                "paper": {
+                    "kind": "typst",
+                    "target_path": "paper.typ",
+                    "environment": "typ",
+                }
+            }
+        },
+    }
+    detection = detect_stage(["paper.typ"], existing, detect_paths=False)
+    assert detection.environment.name == "typ"
     # Declared paths are kept, and none found without looking
     detection = detect_stage(
         ["plot.py"], ck_info, inputs=["data"], detect_paths=False

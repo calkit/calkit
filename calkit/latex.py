@@ -1592,12 +1592,12 @@ def render_table(
     for i, heading in enumerate(given):
         if heading and i < len(headings):
             headings[i] = heading
-    # 100 rows by default, as calkit.sty shows, or rows=all
-    limit_option = options.get("rows", "100").strip()
+    # All rows by default, as calkit.sty shows, or rows=<n>
+    limit_option = options.get("rows", "all").strip()
     try:
         limit = None if limit_option.lower() == "all" else int(limit_option)
     except ValueError:
-        limit = 100
+        limit = None
     cut = limit is not None and len(cells) > limit
     if cut:
         cells = cells[:limit]

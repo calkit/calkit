@@ -113,12 +113,14 @@ const useGitBuffers = ({
       return null
     }
   }
-  // Poll origin for others' pushes
+  // Poll origin for others' pushes, and check at once when something done
+  // in the app may have pushed, e.g., a comment made in the document viewer,
+  // or when coming back to the page from elsewhere
   // biome-ignore lint/correctness/useExhaustiveDependencies: polls for this project while enabled
   useEffect(() => {
     if (!enabled) return
     let cancelled = false
-    const timer = window.setInterval(async () => {
+    const check = async () => {
       const sha = await fetchRemoteHead()
       if (
         !cancelled &&
@@ -128,10 +130,22 @@ const useGitBuffers = ({
       ) {
         setUpdatesAvailable(true)
       }
-    }, POLL_MS)
+    }
+    const timer = window.setInterval(check, POLL_MS)
+    const unsubscribe = queryClient.getMutationCache().subscribe((event) => {
+      if (event.type === "updated" && event.action.type === "success") {
+        void check()
+      }
+    })
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void check()
+    }
+    document.addEventListener("visibilitychange", onVisible)
     return () => {
       cancelled = true
       window.clearInterval(timer)
+      unsubscribe()
+      document.removeEventListener("visibilitychange", onVisible)
     }
   }, [enabled, ownerName, projectName])
   // Others' changes merged into the buffers, keeping local edits: clean

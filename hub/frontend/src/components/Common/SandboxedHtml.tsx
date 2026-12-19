@@ -2,7 +2,7 @@ import { Flex, Spinner, Text } from "@chakra-ui/react"
 import { useQuery } from "@tanstack/react-query"
 import { useRouter } from "@tanstack/react-router"
 
-import { useRef } from "react"
+import { useEffect, useRef } from "react"
 
 import { ProjectsService } from "../../client"
 import { drawDiagrams } from "../../lib/diagrams"
@@ -17,6 +17,23 @@ import HeadingContents, {
 // fraction it's sent, without echoing that back
 const SCROLL_SCRIPT =
   "let ckSyncing=0;const ckRange=()=>Math.max(1,document.documentElement.scrollHeight-innerHeight);addEventListener('scroll',()=>{if(Date.now()>ckSyncing)parent.postMessage({ckScroll:scrollY/ckRange()},'*')},{passive:true});addEventListener('message',e=>{if(typeof e.data?.ckScrollTo==='number'){ckSyncing=Date.now()+150;scrollTo(0,e.data.ckScrollTo*ckRange())}})"
+
+// Finds text in the page ignoring whitespace, which a selection's text and
+// the page's differ in, e.g., between paragraphs; sends up what's selected
+// and where; highlights texts it's sent, e.g., those commented on; and
+// scrolls to and selects one it's asked to find
+const SELECTION_SCRIPT =
+  "const ckRange=t=>{const q=String(t).replace(/\\s+/g,'');if(!q)return null;const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);const m=[];let s='',n;while(n=w.nextNode()){const p=n.parentElement;if(p&&/^(SCRIPT|STYLE|NOSCRIPT)$/.test(p.tagName))continue;const d=n.data;for(let i=0;i<d.length;i++)if(!/\\s/.test(d[i])){s+=d[i];m.push([n,i])}}const i=s.indexOf(q);if(i<0)return null;const r=document.createRange();const e=m[i+q.length-1];r.setStart(m[i][0],m[i][1]);r.setEnd(e[0],e[1]+1);return r};" +
+  "const ckSend=()=>{const s=getSelection();const t=String(s).trim();if(!t||!s.rangeCount){parent.postMessage({ckSelect:null},'*');return}const b=s.getRangeAt(0).getBoundingClientRect();parent.postMessage({ckSelect:{text:t.slice(0,2000),rect:{left:b.left,top:b.top,width:b.width,height:b.height}}},'*')};" +
+  "addEventListener('mouseup',()=>setTimeout(ckSend,0));addEventListener('keyup',e=>{if(e.shiftKey)ckSend()});addEventListener('scroll',()=>{if(!getSelection().isCollapsed)ckSend()},{passive:true});document.addEventListener('selectionchange',()=>{if(getSelection().isCollapsed)parent.postMessage({ckSelect:null},'*')});" +
+  "const ckStyle=document.createElement('style');ckStyle.textContent='::highlight(ck){background:rgba(250,204,21,.45)}';document.head.appendChild(ckStyle);" +
+  "addEventListener('message',e=>{const d=e.data||{};if(Array.isArray(d.ckHighlights)&&window.CSS&&CSS.highlights)CSS.highlights.set('ck',new Highlight(...d.ckHighlights.map(ckRange).filter(Boolean)));if(typeof d.ckFind==='string'){const r=ckRange(d.ckFind);if(r){r.startContainer.parentElement?.scrollIntoView({block:'center'});const s=getSelection();s.removeAllRanges();s.addRange(r)}}})"
+
+export interface HtmlSelection {
+  text: string
+  // Where it is on this page, rather than in the frame
+  rect: DOMRect
+}
 
 interface SandboxedHtmlProps {
   title: string
@@ -37,6 +54,12 @@ interface SandboxedHtmlProps {
   contentsContainer?: HTMLElement | null
   section?: SectionProps["section"]
   onSectionChange?: SectionProps["onSectionChange"]
+  /** Called with text selected in the page, and null once it's not. */
+  onSelection?: (selection: HtmlSelection | null) => void
+  /** Texts highlighted in the page, e.g., those commented on. */
+  highlights?: string[]
+  /** Text to scroll to and select, sent again whenever it's a new object. */
+  find?: { text: string } | null
 }
 
 // A project file as base64, from wherever the hub keeps it
@@ -94,8 +117,50 @@ function SandboxedHtml({
   section,
   onSectionChange,
   scrollSync,
+  onSelection,
+  highlights,
+  find,
 }: SandboxedHtmlProps) {
   const frameRef = useRef<HTMLIFrameElement>(null)
+  const onSelectionRef = useRef(onSelection)
+  onSelectionRef.current = onSelection
+  const highlightsKey = JSON.stringify(highlights ?? [])
+  const post = (message: unknown) =>
+    frameRef.current?.contentWindow?.postMessage(message, "*")
+  const selectable = Boolean(onSelection)
+  useEffect(() => {
+    if (!selectable) return
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== frameRef.current?.contentWindow) return
+      if (!("ckSelect" in (event.data ?? {}))) return
+      const sel = event.data.ckSelect
+      const frame = frameRef.current?.getBoundingClientRect()
+      if (!sel || !frame || typeof sel.text !== "string") {
+        onSelectionRef.current?.(null)
+        return
+      }
+      const { left, top, width, height } = sel.rect ?? {}
+      onSelectionRef.current?.({
+        text: sel.text,
+        rect: new DOMRect(
+          frame.left + Number(left),
+          frame.top + Number(top),
+          Number(width),
+          Number(height),
+        ),
+      })
+    }
+    window.addEventListener("message", onMessage)
+    return () => window.removeEventListener("message", onMessage)
+  }, [selectable])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: sent when they change
+  useEffect(() => {
+    if (highlights) post({ ckHighlights: highlights })
+  }, [highlightsKey])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: sent when asked
+  useEffect(() => {
+    if (find) post({ ckFind: find.text })
+  }, [find])
   // The project page it's on, if any: it's also shown outside a router
   const router = useRouter({ warn: false })
   const { accountName, projectName } = (router?.state.matches.at(-1)?.params ??
@@ -174,6 +239,7 @@ function SandboxedHtml({
   const scripts = [
     contentsContainer && HEADINGS_SCRIPT,
     scrollSync && SCROLL_SCRIPT,
+    (onSelection || highlights) && SELECTION_SCRIPT,
   ]
     .filter(Boolean)
     .join(";")
@@ -192,6 +258,7 @@ function SandboxedHtml({
         sandbox="allow-scripts allow-popups"
         referrerPolicy="no-referrer"
         srcDoc={shown}
+        onLoad={() => highlights && post({ ckHighlights: highlights })}
       />
       <HeadingContents
         frameRef={frameRef}

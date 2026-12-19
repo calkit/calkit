@@ -21,7 +21,7 @@ from typing_extensions import Annotated
 
 import calkit
 import calkit.latex
-from calkit.cli import raise_error, warn
+from calkit.cli import load_dotenv, raise_error, warn
 
 latex_app = typer.Typer(no_args_is_help=True)
 
@@ -461,8 +461,6 @@ def _get_texlive_env(
     variables are set first, since a switch can pick by them, and a
     switch's machine lock is checked.
     """
-    import dotenv
-
     from calkit.environments import SWITCH_KIND, get_env
     from calkit.environments import texlive as env_texlive
 
@@ -474,7 +472,7 @@ def _get_texlive_env(
             dict(env_texlive.DEFAULT_ENVIRONMENT),
         )
     ck_info = calkit.load_calkit_info()
-    dotenv.load_dotenv(dotenv_path=".env")
+    load_dotenv()
     calkit.set_env_vars(ck_info=ck_info)
     texlive_env = env_texlive.get_selected_env(environment)
     envs = ck_info.get("environments", {})

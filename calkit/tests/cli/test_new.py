@@ -1285,7 +1285,7 @@ def test_new_uv_venv(tmp_dir):
     ck_info = calkit.load_calkit_info_object()
     envs = ck_info.environments
     env = envs["my-uv-venv"]
-    assert isinstance(env, calkit.models.UvVenvEnvironment)
+    assert isinstance(env, calkit.models.environments.UvVenvEnvironment)
     assert env.path == "requirements.txt"
     # No prefix is pinned by default; it is resolved on the fly to .venv
     assert env.prefix is None
@@ -1308,7 +1308,7 @@ def test_new_uv_venv(tmp_dir):
     ck_info = calkit.load_calkit_info_object()
     envs = ck_info.environments
     env = envs["my-uv-venv2"]
-    assert isinstance(env, calkit.models.UvVenvEnvironment)
+    assert isinstance(env, calkit.models.environments.UvVenvEnvironment)
     assert env.path == "requirements-2.txt"
     assert env.prefix == ".venv2"
     assert env.kind == "uv-venv"

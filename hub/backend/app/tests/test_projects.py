@@ -1921,3 +1921,36 @@ def test_dvc_dir_out_resolves_after_being_pushed(
     )
     assert res.ck_info == {}
     assert res.dvc_lock_outs["app/index.html"]["md5"] == file_md5
+
+
+def test_get_figure_from_repo_fills_missing_title(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    figures = [
+        {"path": "figures/my-plot.png"},
+        {"path": "figures/other.png", "title": "Given"},
+    ]
+    monkeypatch.setattr(
+        app.projects,
+        "get_ck_info_for_ref",
+        lambda **kwargs: {"figures": figures},
+    )
+    monkeypatch.setattr(
+        app.projects,
+        "get_contents_from_repo",
+        lambda **kwargs: SimpleNamespace(
+            content="abc", url=None, storage="git"
+        ),
+    )
+    project = _make_project()
+    fig = app.projects.get_figure_from_repo(
+        project=project, repo=None, path="figures/my-plot.png"
+    )
+    assert fig.title == "My plot"
+    assert fig.content == "abc"
+    fig = app.projects.get_figure_from_repo(
+        project=project, repo=None, path="figures/other.png"
+    )
+    assert fig.title == "Given"

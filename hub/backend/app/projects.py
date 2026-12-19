@@ -47,6 +47,7 @@ from app.core import (
     load_yaml_fast,
     normalize_artifact_path,
     params_from_url,
+    title_from_path,
     utcnow,
 )
 from app.db import engine
@@ -2321,6 +2322,9 @@ def get_figure_from_repo(
             fig["content"] = item.content
             fig["url"] = item.url
             fig["storage"] = item.storage
+            # A declared figure may omit its title, which the model requires
+            if not fig.get("title"):
+                fig["title"] = title_from_path(fig["path"])
             return Figure.model_validate(fig)
     raise HTTPException(404, "Figure not found")
 

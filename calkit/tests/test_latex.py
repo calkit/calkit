@@ -357,6 +357,25 @@ def test_ck_components(tmp_dir):
         "only JSON, "
         "YAML, and TOML results files are supported",
     ]
+    # A format calkit.sty doesn't know is warned about once, unlike its
+    # own and siunitx options
+    plan = calkit.latex.plan_ck_components(
+        [
+            calkit.latex.CkComponent("value", "r.json", "x", format=fmt)
+            for fmt in [".2f", ",d", ".2r", "round-mode=places", ".2q", ".2q"]
+        ]
+        + [
+            calkit.latex.CkComponent(
+                "value", "ref:liu", "s", format="abc", ref=("liu", "s")
+            )
+        ],
+        is_file=lambda rel: True,
+        read_text=lambda rel: '{"x": 1}',
+    )
+    assert [p for p in plan.problems if "format" in p] == [
+        "Unknown format '.2q' for x from r.json; shown unformatted",
+        "Unknown format 'abc' for 's' quoted from 'liu'; shown unformatted",
+    ]
     # Nothing is read through a link out of the project, e.g., one committed
     # to Git, though one within it is fine, as is one into DVC's cache,
     # wherever that's kept, and a name Calkit uses in _calkit can't be

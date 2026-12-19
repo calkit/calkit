@@ -11,6 +11,25 @@ The pages in this section cover each tool:
 and [Office](../tutorials/office.md).
 This page covers what they share, and where they differ.
 
+## Finding documents
+
+<!-- TODO: needs human review -->
+
+Calkit finds a project's documents without them being listed in `calkit.yaml`:
+the source of each stage that builds a document,
+e.g., `paper/paper.tex` for a LaTeX stage,
+Markdown and Quarto files in a `docs`, `documentation`, or `notes` folder,
+and the project's README.
+Each takes its title from the document itself,
+e.g., `\title{}` in LaTeX or `title` in front matter.
+
+List a document under `documents` in `calkit.yaml` to give it a description,
+or when nothing above finds it, e.g., Markdown elsewhere with no stage.
+Labeling a document a publication or presentation,
+with `calkit new publication` or `calkit new presentation`,
+or Label as on the hub,
+lists it under `publications` or `presentations` with its type.
+
 ## Citing project components
 
 <!-- TODO: needs human review -->

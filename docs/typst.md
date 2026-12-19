@@ -34,10 +34,12 @@ e.g., `#image("/figures/fit.png")`.
 with Calkit's library beside it.
 Add `--template typst/ieee` for an IEEE paper, or `--template typst/arxiv`
 for a preprint in the style of arXiv papers, each a starter for a template
-on [Typst Universe](https://typst.app/universe), and `--kind`, e.g.,
-`journal-article`, to declare it a publication.
-`--kind slides` or `--kind poster` starts from Calkit's slides or poster
-starter instead, unless `--template` names another.
+on [Typst Universe](https://typst.app/universe).
+For a publication, use `calkit new publication` the same way,
+with `--kind`, e.g., `journal-article`.
+`calkit new presentation` with `--kind slides` or `--kind poster`
+starts from Calkit's slides or poster starter,
+unless `--template` names another.
 The hub's New document button on the Documents page does the same.
 
 A new document gets a stage that compiles it, named for its folder,

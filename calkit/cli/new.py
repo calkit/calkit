@@ -1028,9 +1028,17 @@ def new_presentation(
         typer.Option(
             "--environment",
             "-e",
-            help="Environment for its stage, with a template.",
+            help="Environment for its stage, when creating it.",
         ),
     ] = None,
+    myst: Annotated[
+        bool,
+        typer.Option(
+            "--myst",
+            help="Start a .md source as MyST (front matter) rather than "
+            "plain Markdown.",
+        ),
+    ] = False,
     no_commit: Annotated[bool, typer.Option("--no-commit")] = False,
     overwrite: Annotated[
         bool,
@@ -1046,15 +1054,26 @@ def new_presentation(
 
     if kind is not None and kind not in ["slides", "poster"]:
         raise_error("Presentation kind must be either 'slides' or 'poster'")
-    if template is not None:
+    is_source = posixpath.splitext(path)[1].lower() in [
+        ".tex",
+        ".typ",
+        ".qmd",
+        ".md",
+        ".markdown",
+    ]
+    if is_source and template is None and kind is None:
+        raise_error("--kind is required to create a presentation")
+    if template is not None or is_source:
         import calkit.templates
 
-        try:
-            template_obj = calkit.templates.get_template(template)
-        except ValueError:
-            raise_error(f"Template '{template}' does not exist")
+        template_obj = None
+        if template is not None:
+            try:
+                template_obj = calkit.templates.get_template(template)
+            except ValueError:
+                raise_error(f"Template '{template}' does not exist")
         # Its kind, if not given, is the one presentation kind it's for
-        if kind is None:
+        if kind is None and template_obj is not None:
             kinds = [
                 k
                 for k in template_obj.get_document_kinds()
@@ -1067,10 +1086,11 @@ def new_presentation(
         target = getattr(template_obj, "target", None)
         if not posixpath.splitext(path)[1] and target:
             path = posixpath.join(path, target)
-        new_document(
+        _new_document(
             path=path,
             title=title,
             description=description,
+            myst=myst,
             kind=kind,
             template=template,
             stage_name=stage_name,
@@ -1080,7 +1100,9 @@ def new_presentation(
         )
         return
     if environment is not None:
-        raise_error("--environment only applies with --template")
+        raise_error("--environment only applies when creating its source")
+    if myst:
+        raise_error("--myst only applies to a .md source")
     _new_simple_artifact(
         "presentations",
         path,
@@ -1120,25 +1142,14 @@ def new_document(
             "plain Markdown.",
         ),
     ] = False,
-    kind: Annotated[
-        str | None,
-        typer.Option(
-            "--kind",
-            help=(
-                "What it is, e.g., 'journal-article' or 'phd-thesis', which "
-                "declares it a publication, or 'slides' or 'poster', a "
-                "presentation."
-            ),
-        ),
-    ] = None,
     template: Annotated[
         str | None,
         typer.Option(
             "--template",
+            "-t",
             help=(
                 "Template to start from, of the document's format, e.g., "
-                "'latex/jfm' or 'typst/ieee'. Slides and posters start from "
-                "their format's starter, if it has one."
+                "'latex/article' or 'typst/arxiv'."
             ),
         ),
     ] = None,
@@ -1176,7 +1187,42 @@ def new_document(
         ),
     ] = False,
 ) -> None:
-    """Create a new document and a stage that builds it."""
+    """Create a new document and a stage that builds it.
+
+    For a publication or presentation, use 'calkit new publication' or
+    'calkit new presentation' with its source as the path.
+    """
+    _new_document(
+        path=path,
+        title=title,
+        description=description,
+        myst=myst,
+        template=template,
+        stage_name=stage_name,
+        no_stage=no_stage,
+        environment=environment,
+        no_commit=no_commit,
+        overwrite=overwrite,
+    )
+
+
+def _new_document(
+    path: str,
+    title: str,
+    description: str | None = None,
+    myst: bool = False,
+    kind: str | None = None,
+    template: str | None = None,
+    stage_name: str | None = None,
+    no_stage: bool = False,
+    environment: str | None = None,
+    no_commit: bool = False,
+    overwrite: bool = False,
+) -> None:
+    """Create a document from a starter for its format, or a template, with
+    a stage that builds it, declared as a publication or presentation of a
+    kind, if given, or otherwise only if it'd not be found without being.
+    """
     import json
     import posixpath
     import tempfile
@@ -2463,8 +2509,9 @@ def new_publication(
         str,
         typer.Argument(
             help=(
-                "Path for the publication. "
-                "If using a template, this could be a directory."
+                "Path for the publication: its source, e.g., paper/main.tex, "
+                "to create it, with a stage that builds it, or its output, "
+                "e.g., a PDF, or, with a template, a folder for it."
             )
         ),
     ],
@@ -2518,6 +2565,14 @@ def new_publication(
             help="Name of the build environment to create, if desired.",
         ),
     ] = None,
+    myst: Annotated[
+        bool,
+        typer.Option(
+            "--myst",
+            help="Start a .md source as MyST (front matter) rather than "
+            "plain Markdown.",
+        ),
+    ] = False,
     no_commit: Annotated[
         bool,
         typer.Option(
@@ -2533,10 +2588,70 @@ def new_publication(
         ),
     ] = False,
 ) -> None:
+    from typing import get_args
+
+    from calkit.models.core import PublicationKind
     from calkit.models.pipeline import LatexStage
     from calkit.templates import LatexTemplate
 
     ck_info = calkit.load_calkit_info()
+    # A source is created as 'calkit new document' creates one, declared
+    # as a publication
+    if pathlib.PurePosixPath(path).suffix.lower() in [
+        ".tex",
+        ".typ",
+        ".qmd",
+        ".md",
+        ".markdown",
+    ]:
+        if kind not in get_args(PublicationKind):
+            kinds = ", ".join(get_args(PublicationKind))
+            raise_error(
+                f"Unknown publication kind '{kind}'; use one of: {kinds}"
+            )
+        if deps or outs_from_stage:
+            raise_error(
+                "Dependencies are detected from a new publication's source"
+            )
+        envs = ck_info.get("environments") or {}
+        with open("calkit.yaml", encoding="utf-8") as f:
+            ck_text = f.read()
+        if env_name is not None and env_name not in envs:
+            if not path.lower().endswith(".tex"):
+                raise_error(f"Environment '{env_name}' does not exist")
+            # Created as for a template's folder, below
+            from calkit.environments.texlive import DEFAULT_ENVIRONMENT
+
+            env = dict(DEFAULT_ENVIRONMENT)
+            # An unknown template is refused below
+            found = calkit.templates.find_template(template or "")
+            if isinstance(found, LatexTemplate) and found.packages:
+                env["packages"] = list(found.packages)
+            calkit.set_yaml_item(envs, env_name, env)
+            ck_info["environments"] = envs
+            with open("calkit.yaml", "w", encoding="utf-8") as f:
+                calkit.ryaml.dump(ck_info, f)
+        try:
+            _new_document(
+                path=path,
+                title=title,
+                description=description,
+                myst=myst,
+                kind=kind,
+                template=template,
+                stage_name=stage_name,
+                environment=env_name,
+                no_commit=no_commit,
+                overwrite=overwrite,
+            )
+        except BaseException:
+            # Without the environment created for it
+            with open("calkit.yaml", "w", encoding="utf-8") as f:
+                f.write(ck_text)
+            raise
+        return
+    if myst:
+        raise_error("--myst only applies to a .md source")
     pubs = ck_info.get("publications", [])
     envs = ck_info.get("environments", {})
     pub_paths = [p.get("path") for p in pubs]

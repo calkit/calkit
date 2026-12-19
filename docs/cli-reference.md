@@ -1064,7 +1064,8 @@ Options:
 | `--kind`              | str     | no       |         | Kind of presentation, either 'slides' or 'poster'.                                                                   |
 | `--stage`             | str     | no       |         | Name of the pipeline stage that generates this presentation.                                                         |
 | `--template`, `-t`    | str     | no       |         | Template to start its source from, e.g., 'latex/beamer', with a stage that builds it, as 'calkit new document' does. |
-| `--environment`, `-e` | str     | no       |         | Environment for its stage, with a template.                                                                          |
+| `--environment`, `-e` | str     | no       |         | Environment for its stage, when creating it.                                                                         |
+| `--myst`              | boolean | no       | False   | Start a .md source as MyST (front matter) rather than plain Markdown.                                                |
 | `--no-commit`         | boolean | no       | False   |                                                                                                                      |
 | `--overwrite`, `-f`   | boolean | no       | False   | Overwrite existing presentation if one exists.                                                                       |
 
@@ -1073,6 +1074,8 @@ Options:
 #### `calkit new|create document|doc`
 
 Create a new document and a stage that builds it.
+
+For a publication or presentation, use 'calkit new publication' or 'calkit new presentation' with its source as the path.
 
 Usage:
 
@@ -1088,18 +1091,17 @@ Arguments:
 
 Options:
 
-| Option                | Type    | Required | Default | Description                                                                                                                                               |
-| --------------------- | ------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--title`             | str     | yes      |         | Title of the document.                                                                                                                                    |
-| `--description`       | str     | no       |         | Description of the document.                                                                                                                              |
-| `--myst`              | boolean | no       | False   | Start a .md document as MyST (front matter) rather than plain Markdown.                                                                                   |
-| `--kind`              | str     | no       |         | What it is, e.g., 'journal-article' or 'phd-thesis', which declares it a publication, or 'slides' or 'poster', a presentation.                            |
-| `--template`          | str     | no       |         | Template to start from, of the document's format, e.g., 'latex/jfm' or 'typst/ieee'. Slides and posters start from their format's starter, if it has one. |
-| `--stage`             | str     | no       |         | Name of the pipeline stage to add that builds it, e.g., 'paper'; its folder's name, or with none, its own, by default.                                    |
-| `--no-stage`          | boolean | no       | False   | Don't add a stage that builds it.                                                                                                                         |
-| `--environment`, `-e` | str     | no       |         | Environment for its stage, which should provide its format's tool; this machine's (`_system`) by default.                                                 |
-| `--no-commit`         | boolean | no       | False   | Do not commit resulting changes to the repo.                                                                                                              |
-| `--overwrite`, `-f`   | boolean | no       | False   | Overwrite the file if it exists.                                                                                                                          |
+| Option                | Type    | Required | Default | Description                                                                                                            |
+| --------------------- | ------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `--title`             | str     | yes      |         | Title of the document.                                                                                                 |
+| `--description`       | str     | no       |         | Description of the document.                                                                                           |
+| `--myst`              | boolean | no       | False   | Start a .md document as MyST (front matter) rather than plain Markdown.                                                |
+| `--template`, `-t`    | str     | no       |         | Template to start from, of the document's format, e.g., 'latex/article' or 'typst/arxiv'.                              |
+| `--stage`             | str     | no       |         | Name of the pipeline stage to add that builds it, e.g., 'paper'; its folder's name, or with none, its own, by default. |
+| `--no-stage`          | boolean | no       | False   | Don't add a stage that builds it.                                                                                      |
+| `--environment`, `-e` | str     | no       |         | Environment for its stage, which should provide its format's tool; this machine's (`_system`) by default.              |
+| `--no-commit`         | boolean | no       | False   | Do not commit resulting changes to the repo.                                                                           |
+| `--overwrite`, `-f`   | boolean | no       | False   | Overwrite the file if it exists.                                                                                       |
 
 <a id="subcommand-new-create-google-slides"></a>
 
@@ -1390,9 +1392,9 @@ calkit new|create publication|pub [OPTIONS] PATH
 
 Arguments:
 
-| Argument | Type | Required | Default | Description                                                               |
-| -------- | ---- | -------- | ------- | ------------------------------------------------------------------------- |
-| `path`   | str  | yes      |         | Path for the publication. If using a template, this could be a directory. |
+| Argument | Type | Required | Default | Description                                                                                                                                                              |
+| -------- | ---- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `path`   | str  | yes      |         | Path for the publication: its source, e.g., paper/main.tex, to create it, with a stage that builds it, or its output, e.g., a PDF, or, with a template, a folder for it. |
 
 Options:
 
@@ -1406,6 +1408,7 @@ Options:
 | `--deps-from-stage-outs` | str       | no       |         | Stage name from which to add outputs as dependencies.                                  |
 | `--template`, `-t`       | str       | no       |         | Template with which to create the source files. Should be in the format {type}/{name}. |
 | `--environment`          | str       | no       |         | Name of the build environment to create, if desired.                                   |
+| `--myst`                 | boolean   | no       | False   | Start a .md source as MyST (front matter) rather than plain Markdown.                  |
 | `--no-commit`            | boolean   | no       | False   | Do not commit resulting changes to the repo.                                           |
 | `--overwrite`, `-f`      | boolean   | no       | False   | Overwrite existing objects if they already exist.                                      |
 

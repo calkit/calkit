@@ -61,6 +61,7 @@ def upgrade():
             sqlmodel.sql.sqltypes.AutoString(length=4096),
             nullable=True,
         ),
+        sa.Column("agents", sa.JSON(), nullable=False, server_default="[]"),
         sa.Column(
             "commit_shas", sa.JSON(), nullable=False, server_default="[]"
         ),
@@ -87,9 +88,21 @@ def upgrade():
         "projectsession",
         ["user_id"],
     )
+    op.create_index(
+        "uq_projectsession_open_workspace",
+        "projectsession",
+        ["machine_id", "workspace_path"],
+        unique=True,
+        postgresql_where=sa.text(
+            "archived IS NULL AND machine_id IS NOT NULL"
+        ),
+    )
 
 
 def downgrade():
+    op.drop_index(
+        "uq_projectsession_open_workspace", table_name="projectsession"
+    )
     op.drop_index(
         op.f("ix_projectsession_user_id"),
         table_name="projectsession",

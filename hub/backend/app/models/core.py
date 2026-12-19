@@ -1932,8 +1932,12 @@ class OverleafLink(SQLModel, table=True):
 class ProjectSession(SQLModel, table=True):
     """A slice of work on a project by one person, from when they open it
     until they archive it: saves straight to the default branch, or commits
-    on a branch of its own, submitted as a pull request for review, e.g.,
-    someone suggesting changes in the hub's editor.
+    on a branch of its own, submitted as a pull request for review.
+
+    It's worked on in the hub's editor, e.g., by someone suggesting
+    changes, or in a workspace on a machine, e.g., a worktree that
+    ``calkit new session`` or the hub made for it, where the coding agents
+    and terminals running are the session's.
 
     Not ``Session``, which is SQLModel's database session.
     """
@@ -1941,6 +1945,17 @@ class ProjectSession(SQLModel, table=True):
     __table_args__ = (
         sqlalchemy.UniqueConstraint(
             "project_id", "number", name="uq_projectsession_project_number"
+        ),
+        # One open session per workspace, so what runs there, e.g., a coding
+        # agent its machine reports, is that session's
+        sqlalchemy.Index(
+            "uq_projectsession_open_workspace",
+            "machine_id",
+            "workspace_path",
+            unique=True,
+            postgresql_where=sqlalchemy.text(
+                "archived IS NULL AND machine_id IS NOT NULL"
+            ),
         ),
     )
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
@@ -1962,11 +1977,20 @@ class ProjectSession(SQLModel, table=True):
     status: Literal["open", "submitted", "merged", "closed"] = Field(
         default="open", sa_type=sqlalchemy.String(16)
     )
-    # Where it's worked on: a checkout on a machine, or else the hub
+    # Where it's worked on: a checkout on a machine, e.g., a worktree made
+    # for it, matching a MachineWorkspace by path, or else the hub
     machine_id: uuid.UUID | None = Field(
         default=None, foreign_key="machine.id", ondelete="SET NULL"
     )
     workspace_path: str | None = Field(default=None, max_length=4096)
+    # Coding agents that ran in it, e.g., {"tool": "claude", "id": ...,
+    # "name": ..., "started": ..., "ended": ...}, with the ID to resume one
+    agents: list[dict] = Field(
+        default_factory=list,
+        sa_column=sqlalchemy.Column(
+            sqlalchemy.JSON, nullable=False, server_default="[]"
+        ),
+    )
     # Commits it made, in order
     commit_shas: list[str] = Field(
         default_factory=list,

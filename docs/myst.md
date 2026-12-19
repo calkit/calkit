@@ -71,6 +71,23 @@ this machine,
 unless the project lists `myst` as a [requirement](requirements.md)
 or the environment is `_system`.
 
+## Creating a document
+
+<!-- TODO: needs human review -->
+
+`calkit new document site/index.md --title "My paper" --myst` writes a
+starter with the title in its front matter;
+without `--myst`, a `.md` file starts as plain Markdown.
+For a publication, use `calkit new publication` the same way,
+with `--kind`, e.g., `journal-article`.
+With a `myst.yml` in its folder or one above, e.g., from `myst init`,
+it gets a stage that builds the document, named for its folder,
+unless `--stage` names another or `--no-stage` leaves it out;
+without one, add a stage later with, e.g.,
+`calkit new myst-stage -n site -e _system --target site`
+to build the whole MyST project.
+The hub's New document button on the Documents page does the same.
+
 ## Figures, tables, files, and values from the pipeline
 
 <!-- TODO: needs human review -->
@@ -106,7 +123,8 @@ e.g., `width`, and which Google file it's exported from, if any,
 e.g., `:google-slides: <URL>`
 (see [Google Workspace](google-workspace.md#showing-one-in-latex-quarto-or-myst)),
 `cktable` a CSV or TSV file as a numbered table,
-up to `:rows:` rows (25 by default),
+up to `:rows:` rows (100 by default, or `:rows: all`),
+with a note when it's cut short,
 and `ckinclude` a Markdown file's content, with its images found
 relative to it, or any other file by its path.
 `:name:` works as `:label:` does, and options can be lines or a YAML

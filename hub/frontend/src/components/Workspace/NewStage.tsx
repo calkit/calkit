@@ -381,6 +381,7 @@ const NewStage = ({ isOpen, onClose, request, onDone }: NewStageProps) => {
             )}
           </ModalBody>
           <ModalFooter gap={3}>
+            <Button onClick={onClose}>Cancel</Button>
             <Button
               variant="primary"
               type="submit"
@@ -388,7 +389,6 @@ const NewStage = ({ isOpen, onClose, request, onDone }: NewStageProps) => {
             >
               Save
             </Button>
-            <Button onClick={onClose}>Cancel</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>

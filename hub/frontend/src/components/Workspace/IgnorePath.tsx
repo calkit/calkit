@@ -111,6 +111,7 @@ const IgnorePath = ({ path, request, onDone }: IgnorePathProps) => {
             </Flex>
           </ModalBody>
           <ModalFooter gap={3}>
+            <Button onClick={modalDisclosure.onClose}>Cancel</Button>
             <Button
               variant="primary"
               type="submit"
@@ -118,7 +119,6 @@ const IgnorePath = ({ path, request, onDone }: IgnorePathProps) => {
             >
               Save
             </Button>
-            <Button onClick={modalDisclosure.onClose}>Cancel</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>

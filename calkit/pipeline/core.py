@@ -30,6 +30,7 @@ from calkit.models.pipeline import (
     ShellCommandStage,
     Stage,
     StageIteration,
+    TypstStage,
     compile_output_template,
     is_flag_and_value,
 )
@@ -551,8 +552,8 @@ def stages_are_similar(stage1: dict, stage2: dict) -> bool:
     elif kind == "jupyter-notebook":
         if stage1.get("notebook_path") != stage2.get("notebook_path"):
             return False
-    # For latex, quarto, and myst
-    elif kind in ["latex", "quarto", "myst"]:
+    # For documents
+    elif kind in ["latex", "quarto", "myst", "typst"]:
         if stage1.get("target_path") != stage2.get("target_path"):
             return False
     # For command stages, check the command
@@ -1662,7 +1663,7 @@ def get_gated_stages(
             requirements.append(_BINARIES[kind]["submit"])
         return requirements
 
-    def requirements_problem(
+    def find_requirements_problem(
         requirements: list, machine_name: str | None, machine: dict
     ) -> tuple[str | None, bool]:
         """Why these requirements can't be met where the stage runs."""
@@ -1853,7 +1854,7 @@ def get_gated_stages(
                 )
             reason, is_error = check(
                 ["requirements", machine_name, requirements],
-                lambda: requirements_problem(
+                lambda: find_requirements_problem(
                     requirements, machine_name, machine
                 ),
             )
@@ -1883,7 +1884,7 @@ def get_gated_stages(
                 and local_machines
                 and check(
                     ["requirements", None, dict(resolved)[local_machines[0]]],
-                    lambda: requirements_problem(
+                    lambda: find_requirements_problem(
                         machine_requirements(
                             dict(resolved)[local_machines[0]]
                         ),
@@ -1918,7 +1919,7 @@ def get_gated_stages(
             if implied_apps and (
                 check(
                     ["requirements", None, implied_apps],
-                    lambda: requirements_problem(implied_apps, None, {}),
+                    lambda: find_requirements_problem(implied_apps, None, {}),
                 )[0]
                 is not None
             ):
@@ -3007,8 +3008,8 @@ def find_document_stages(
     """Find the project a document is in and the stages that build it.
 
     A stage builds a document if it's the stage's source, e.g., a latex
-    stage's ``target_path``, under its ``wdir``, or for a latex stage, the
-    PDF it writes. With ``inside``, ``path`` is a folder, and a stage builds
+    stage's ``target_path``, under its ``wdir``, or for a latex or typst
+    stage, the PDF it writes. With ``inside``, ``path`` is a folder, and a stage builds
     it if its source is in it. Paths are compared as real paths, so ``path``
     can be relative to anywhere in the project, and the project is the
     nearest folder at or above it with a ``calkit.yaml``.
@@ -3022,6 +3023,7 @@ def find_document_stages(
         "latex": (LatexStage, "target_path"),
         "quarto": (QuartoStage, "target_path"),
         "jupyter-notebook": (JupyterNotebookStage, "notebook_path"),
+        "typst": (TypstStage, "target_path"),
     }
     real_path = os.path.realpath(path)
     target = os.path.normcase(real_path)
@@ -3046,6 +3048,8 @@ def find_document_stages(
         paths = [getattr(s, field)]
         if isinstance(s, LatexStage) and not inside:
             paths.append(s.pdf_path)
+        elif isinstance(s, TypstStage) and not inside:
+            paths.append(s.resolved_output_path)
         for p in paths:
             built = os.path.normcase(
                 os.path.realpath(os.path.join(project_dir, s.wdir or "", p))
@@ -3895,11 +3899,11 @@ def to_dvc(
     ck_info = calkit.questions.expand_questions_stages(ck_info)
     # The project model isn't validated on every load, so this rule is
     # enforced where stages are compiled
-    from calkit.models.core import env_requirements_problem
+    from calkit.models.environments import get_requirements_problem
 
     for env_name, env in (ck_info.get("environments") or {}).items():
         if isinstance(env, dict) and (
-            problem := env_requirements_problem(env)
+            problem := get_requirements_problem(env)
         ):
             raise ValueError(f"Environment '{env_name}': {problem}")
     if write and markdown.environments:
@@ -4661,7 +4665,7 @@ def to_dvc(
                             stage_output_paths.append(out)
                             dvc_stages[stage_name]["deps"].append(out)
         # What a document reads from a folder those stages make is covered
-        if stage_output_paths and isinstance(stage, LatexStage):
+        if stage_output_paths and isinstance(stage, (LatexStage, TypstStage)):
             folders = tuple(p.rstrip("/") + "/" for p in stage_output_paths)
             found = set(stage.found_paths)
             dvc_stages[stage_name]["deps"] = [

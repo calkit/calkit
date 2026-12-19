@@ -95,6 +95,7 @@ const AddMember = ({ isOpen, onClose, orgName }: AddMemberProps) => {
             </FormControl>
           </ModalBody>
           <ModalFooter gap={3}>
+            <Button onClick={onClose}>Cancel</Button>
             <Button
               variant="primary"
               type="submit"
@@ -102,7 +103,6 @@ const AddMember = ({ isOpen, onClose, orgName }: AddMemberProps) => {
             >
               Add
             </Button>
-            <Button onClick={onClose}>Cancel</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>

@@ -13,6 +13,7 @@ DOCUMENT_STAGE_KINDS = (
     "latex",
     "quarto",
     "myst",
+    "typst",
     "markdown",
     "markdown-pdf",
     "word-to-pdf",

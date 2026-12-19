@@ -299,7 +299,10 @@ function makeComponent(name, kind, options) {
       };
       const out = [];
       if (kind === "figure") {
-        const image = { type: "image", url };
+        // Named, for a viewer that knows the project to open what made it
+        const image = {
+          type: "image", url, data: { hProperties: { "data-ck-path": relPath } },
+        };
         for (const key of ["width", "align", "alt"]) {
           if (opts[key]) {
             image[key] = opts[key];
@@ -307,7 +310,9 @@ function makeComponent(name, kind, options) {
         }
         out.push(container([image]));
       } else if (kind === "table") {
-        const content = getTable(projectDir, relPath, opts.rows || 25);
+        const limit = String(opts.rows).toLowerCase() === "all"
+          ? Infinity : Number(opts.rows) || 100;
+        const content = getTable(projectDir, relPath, limit);
         out.push(container([content[0]]), ...content.slice(1));
       } else {
         let content = null;
@@ -525,7 +530,7 @@ export default {
       "stage-name": { type: String, doc: "Export stage name." },
     }),
     makeComponent("cktable", "table", {
-      rows: { type: Number, doc: "Rows to show (25)." },
+      rows: { type: String, doc: "Rows to show (100), or all." },
     }),
     makeComponent("ckinclude", "include", {}),
   ],

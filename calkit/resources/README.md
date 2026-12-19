@@ -12,6 +12,7 @@ See [`__init__.py`](__init__.py) for how to read them.
 | [`vscode`](vscode)                   | `calkit update vscode-config`  |
 | [`github-actions`](github-actions)   | `calkit update github-actions` |
 | [`latex`](latex)                     | `calkit latex build`, Overleaf sync |
+| [`typst`](typst)                     | `typst` stages, `calkit new document` |
 
 Two of these are generated, so edit the source rather than the copy here,
 then run `make sync-resources` (or `make format`).

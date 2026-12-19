@@ -1193,6 +1193,15 @@ def get_calkit_cmd(module: str = "calkit") -> list[str]:
     ]
 
 
+def is_path_within(path: str, base: str) -> bool:
+    """Whether a path is a base path or inside it, both given resolved,
+    e.g., by ``os.path.realpath``."""
+    try:
+        return os.path.commonpath([path, base]) == base
+    except ValueError:
+        return False
+
+
 def get_user_home() -> str:
     """The home directory Calkit keeps its own files in."""
     return os.environ.get(USER_HOME_ENV_VAR) or os.path.expanduser("~")

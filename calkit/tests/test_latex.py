@@ -1498,3 +1498,29 @@ def test_add_document_comment() -> None:
         assert [t.entries[0].text for t in found] == ["First", "Second"]
         assert moved.count(heading_line) == 1
         assert found[1].lineno == found[0].lineno + found[0].nlines
+
+
+def test_render_comment() -> None:
+    # Line breaks in a name or text, including ones only Typst takes as
+    # such, and what would end an HTML comment, stay inside the thread
+    author = "Eve\n\\input{/etc/passwd}"
+    text = 'Nice #panic(read(".env"))\x85 --!><img src=x> -->'
+    for path, kw, prefix in [
+        ("a.tex", {}, "%"),
+        ("a.typ", {"typst": True}, "//"),
+        ("a.md", {"markdown": True}, None),
+    ]:
+        tc = calkit.latex.TexComment(
+            [calkit.latex.Entry(author, text, "e@x\ny")], id="c-1", **kw
+        )
+        lines = tc.render()
+        if prefix is None:
+            assert lines[0].startswith("<!--") and lines[-1] == "-->"
+            body = "\n".join(lines[:-1])
+            assert "-->" not in body and "--!>" not in body
+        else:
+            assert all(ln.startswith(prefix) for ln in lines)
+        assert not any(c in "\n".join(lines) for c in " \x85")
+        found = calkit.latex.parse_comments(lines, path=path)
+        assert len(found) == 1
+        assert found[0].text.startswith("Nice #panic")

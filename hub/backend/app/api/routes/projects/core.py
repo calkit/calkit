@@ -7540,11 +7540,14 @@ def post_project_quarto_components(
     page = posixpath.splitext(doc_path)[0] + ".html"
     if re.search(r"^```+\s*\{[a-zA-Z]", text, re.M) and is_file(page):
         embedded.append(page)
+    # A set, since a request's text can name a path many times
+    seen = set(files)
     for path in (
         [v.path for v in values] + [c.path for c in components] + embedded
     ):
-        if path in files or path in extension:
+        if path in seen or path in extension:
             continue
+        seen.add(path)
         if is_file(path):
             files.append(path)
         else:
@@ -7727,6 +7730,8 @@ def post_project_typst_components(
     files = ["calkit.yaml"] if tree.is_file("calkit.yaml") else []
     files += [p for p in loaded if p not in sources]
     missing: list[str] = []
+    # A set, since a request's text can name a path many times
+    seen = set(files)
     values = []
     components = []
     for document, c in found:
@@ -7758,8 +7763,9 @@ def post_project_typst_components(
                     document="" if document == doc_path else document,
                 )
             )
-        if path in files or path in written or path in missing:
+        if path in seen or path in written:
             continue
+        seen.add(path)
         if is_file(path):
             files.append(path)
         else:
@@ -7927,13 +7933,16 @@ def post_project_myst_components(
     }
     values = [v for _, _, v in roles]
     files = ["calkit.yaml"] if tree.is_file("calkit.yaml") else []
+    # A set, since a request's text can name a path many times
+    seen = set(files)
     for path in (
         [v.path for v in values if not v.ref]
         + [c.path for c in components]
         + included
     ):
-        if path in files:
+        if path in seen:
             continue
+        seen.add(path)
         if is_file(path):
             files.append(path)
         else:

@@ -76,24 +76,39 @@ def _resolve(target: str, folder: str) -> str | None:
     """A path as Typst resolves it from a file in a folder, relative to the
     project, its root, or None if it's outside.
     """
-    rel = posixpath.normpath(
+    return _get_project_path(
         target.lstrip("/")
         if target.startswith("/")
         else posixpath.join(folder, target)
     )
-    return None if rel == ".." or rel.startswith("../") else rel
+
+
+def _get_project_path(path: str) -> str | None:
+    """A path relative to the project, normalized, or None if it could
+    reach outside, e.g., with .., a drive, or a backslash, which Windows
+    takes as a separator, e.g., in a UNC path to another machine.
+    """
+    rel = posixpath.normpath(path)
+    if (
+        rel == ".."
+        or rel.startswith(("../", "/"))
+        or "\\" in rel
+        or re.match(r"[A-Za-z]:", rel)
+    ):
+        return None
+    return rel
 
 
 def get_library_paths(text: str, path: str) -> list[str]:
     """Where a Typst file at a path, relative to the project, imports
     Calkit's library from.
     """
-    found = []
+    found: dict[str, None] = {}
     for m in _IMPORTS_LIBRARY_RE.finditer(_strip_comments(text)):
         rel = _resolve(m.group(0).split('"')[1], posixpath.dirname(path))
-        if rel is not None and rel not in found:
-            found.append(rel)
-    return found
+        if rel is not None:
+            found[rel] = None
+    return list(found)
 
 
 def extract_read_paths(
@@ -115,12 +130,12 @@ def extract_read_paths(
         rf"(?<![\w.-])(?:{names})\(\s*\(([^()]*)\)", stripped
     ):
         targets += [_unescape(s) for s in _STRING_RE.findall(m.group(1))]
-    found = []
+    found: dict[str, None] = {}
     for target in targets:
         rel = _resolve(target, posixpath.dirname(path)) if target else None
-        if rel is not None and rel not in found:
-            found.append(rel)
-    return found
+        if rel is not None:
+            found[rel] = None
+    return list(found)
 
 
 def _unescape(text: str) -> str:
@@ -152,14 +167,16 @@ def extract_components(text: str) -> list[Component]:
     can span lines.
     """
 
-    def get_call_end(start: int) -> int:
-        # Where the call's parentheses close, past any in strings
+    def get_call_end(start: int, limit: int) -> int:
+        # Where the call's parentheses close, past any in strings, looking
+        # no further than the next call, so a document full of unclosed
+        # ones takes no longer than one
         depth = 0
         i = start
-        while i < len(stripped):
+        while i < limit:
             c = stripped[i]
             if c == '"':
-                m = _STRING_RE.match(stripped, i)
+                m = _STRING_RE.match(stripped, i, limit)
                 i = m.end() if m else i + 1
                 continue
             if c in "([{":
@@ -169,12 +186,14 @@ def extract_components(text: str) -> list[Component]:
                 if depth == 0:
                     return i
             i += 1
-        return len(stripped)
+        return limit
 
     stripped = _strip_comments(text)
     found = []
-    for m in _CALL_RE.finditer(stripped):
-        end = get_call_end(m.start("kind") + len(m.group("kind")))
+    calls = list(_CALL_RE.finditer(stripped))
+    for m, after in zip(calls, calls[1:] + [None]):
+        limit = len(stripped) if after is None else after.start()
+        end = get_call_end(m.start("kind") + len(m.group("kind")), limit)
         fmt = _FORMAT_RE.search(stripped, m.end(), end)
         found.append(
             Component(
@@ -190,9 +209,9 @@ def extract_components(text: str) -> list[Component]:
 
 def get_results_path(
     source: str, results: dict[str, str | tuple[str, str]] | None = None
-) -> str:
+) -> str | None:
     """The file a value reads, from its source as written, as the library
-    finds it.
+    finds it, or None if it's outside the project.
     """
     path = source
     ext = posixpath.splitext(source)[1].lower()
@@ -205,7 +224,7 @@ def get_results_path(
             + posixpath.normpath(path)
             + "/values.json"
         )
-    return posixpath.normpath(path.lstrip("/"))
+    return _get_project_path(path.lstrip("/"))
 
 
 def get_component_path(
@@ -229,8 +248,8 @@ def get_component_path(
         )
     entity = (entities or {}).get(component.kind, {}).get(component.source)
     if entity is not None:
-        return entity.path
-    return posixpath.normpath(component.source.lstrip("/"))
+        return _get_project_path(entity.path)
+    return _get_project_path(component.source.lstrip("/"))
 
 
 def extract_loaded_paths(
@@ -246,6 +265,7 @@ def extract_loaded_paths(
     project, where given, e.g., from a Git tree, or else from ``wdir``.
     """
     found: list[str] = []
+    seen: set[str] = set()
 
     def read_file(rel: str) -> str | None:
         if read is not None:
@@ -259,16 +279,14 @@ def extract_loaded_paths(
     def walk(text: str, path: str) -> None:
         folder = posixpath.dirname(path)
         for m in _LOAD_RE.finditer(_strip_comments(text)):
-            target = m.group(1)
-            rel = posixpath.normpath(
-                target.lstrip("/")
-                if target.startswith("/")
-                else posixpath.join(folder, target)
-            )
-            if posixpath.basename(rel) == LIBRARY_FNAME or rel in found:
+            rel = _resolve(m.group(1), folder)
+            if (
+                rel is None
+                or posixpath.basename(rel) == LIBRARY_FNAME
+                or rel in seen
+            ):
                 continue
-            if rel == ".." or rel.startswith("../"):
-                continue
+            seen.add(rel)
             found.append(rel)
             loaded = read_file(rel)
             if loaded is not None:
@@ -285,9 +303,15 @@ def write_library(path: str, wdir: str | None = None) -> bool:
 
     It's left alone if it's already right, so its timestamp doesn't change.
     """
+    from calkit.core import is_path_within
+
     fpath = os.path.join(wdir or "", path)
     content = get_library_text()
-    if os.path.islink(fpath):
+    # Never through a link, which could point outside the project
+    if os.path.islink(fpath) or not is_path_within(
+        os.path.realpath(os.path.dirname(fpath) or "."),
+        os.path.realpath(wdir or "."),
+    ):
         return False
     try:
         with open(fpath, encoding="utf-8") as f:

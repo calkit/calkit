@@ -4843,6 +4843,7 @@ def run(
     ):
         merge_remote_changes(commit_first=True)
     ck_info = calkit.load_calkit_info()
+    calkit.usage.note_stage_kinds(ck_info)
     # Set env vars
     calkit.set_env_vars(ck_info=ck_info)
     # Stages that can't run here are skipped, keeping their outputs, and

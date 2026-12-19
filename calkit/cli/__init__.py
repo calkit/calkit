@@ -49,7 +49,7 @@ def run() -> None:
         ):
             app()
         else:
-            _only_invoked(app, sys.argv[1:])()
+            _run_recorded(app, sys.argv[1:])
     except ImportError as e:
         # GitPython can't be imported without Git, which a new machine,
         # e.g., on Windows, may not have
@@ -84,8 +84,51 @@ def run() -> None:
         sys.exit(subprocess.call([*get_calkit_cmd(), *sys.argv[1:]]))
 
 
+def _run_recorded(app: typer.Typer, args: list[str]) -> None:
+    """Run the command ``args`` invoke, noting it for those who share usage."""
+    import os
+    import time
+
+    from calkit import usage
+
+    found: list[str] = []
+    narrowed = _only_invoked(app, args, found=found)
+    # A pipeline's stages call Calkit themselves, which nobody asked for, and
+    # showing help isn't using the command
+    own_args = args[: args.index("--")] if "--" in args else args
+    counted = (
+        bool(found)
+        and not os.environ.get("CALKIT_PIPELINE_RUNNING")
+        and "--help" not in own_args
+        and "-h" not in own_args
+    )
+    source = usage.get_source()
+    started = time.monotonic()
+    outcome: usage.Outcome = "ok"
+    try:
+        narrowed()
+    except BaseException as e:
+        code = e.code if isinstance(e, SystemExit) else 1
+        if isinstance(e, KeyboardInterrupt) or code == 130:
+            outcome = "interrupted"
+        elif code not in (None, 0):
+            outcome = "error"
+        raise
+    finally:
+        if counted:
+            usage.record(
+                " ".join(found),
+                outcome=outcome,
+                seconds=time.monotonic() - started,
+                source=source,
+            )
+
+
 def _only_invoked(
-    app: typer.Typer, args: list[str], top: bool = True
+    app: typer.Typer,
+    args: list[str],
+    top: bool = True,
+    found: list[str] | None = None,
 ) -> typer.Typer:
     """Narrow ``app`` to the command or group ``args`` invoke.
 
@@ -94,6 +137,9 @@ def _only_invoked(
     that won't run. Anything else, e.g., ``--help`` or a misspelled command,
     keeps them all, so help and suggestions list everything.
     decisions/calkit.yaml has a question on how much that saves.
+
+    The names of the group and command found are added to ``found``, as
+    Calkit has them, whichever alias was used.
     """
     import copy
     import re
@@ -115,14 +161,21 @@ def _only_invoked(
     for cmd in app.registered_commands:
         default = cmd.callback and get_command_name(cmd.callback.__name__)
         if name in names(cmd.name or default):
+            if found is not None:
+                found.append(names(cmd.name or default)[0])
             narrowed.registered_commands = [cmd]
             narrowed.registered_groups = []
             return narrowed
     for group in app.registered_groups:
         sub_app = group.typer_instance
-        if sub_app and name in names(solve_typer_info_defaults(group).name):
+        group_names = names(solve_typer_info_defaults(group).name)
+        if sub_app and name in group_names:
+            if found is not None:
+                found.append(group_names[0])
             group = copy.copy(group)
-            group.typer_instance = _only_invoked(sub_app, rest, top=False)
+            group.typer_instance = _only_invoked(
+                sub_app, rest, top=False, found=found
+            )
             narrowed.registered_commands = []
             narrowed.registered_groups = [group]
             return narrowed

@@ -121,6 +121,19 @@ CONCURRENT_REQUEST_TYPES = (
     "shell.close",
     "shells.list",
 )
+# What's done from the browser without running a command, noted for those who
+# share usage, leaving out what its pages ask for on their own
+COUNTED_REQUESTS = {
+    "draft.open",
+    "draft.run",
+    "project.addCellOutput",
+    "project.addExportStage",
+    "project.moveExternalData",
+    "project.newScript",
+    "project.openInApp",
+    "project.recordOrigin",
+    "shell.open",
+}
 # How many of a project's finished jobs are kept
 MAX_JOBS_KEPT = 20
 # How much of a PDF goes in each message, which base64 makes a third
@@ -3834,11 +3847,20 @@ def serve(stdin: BinaryIO, stdout: BinaryIO) -> None:
         import calkit.pipeline  # noqa: F401
 
     def answer(msg: dict) -> None:
-        if msg.get("type") in CONCURRENT_REQUEST_TYPES:
+        kind = msg.get("type")
+        started = time.monotonic()
+        if kind in CONCURRENT_REQUEST_TYPES:
             reply = get_reply(msg)
         else:
             with turn_lock:
                 reply = get_reply(msg)
+        if kind in COUNTED_REQUESTS:
+            calkit.usage.record(
+                f"browser-link {kind}",
+                outcome="ok" if reply.get("ok") else "error",
+                seconds=time.monotonic() - started,
+                source="browser",
+            )
         with write_lock:
             try:
                 write_message(stdout, reply)
@@ -4310,6 +4332,9 @@ def main() -> None:
     browser, which names the extension connecting.
     """
     if sys.argv[1:2] == ["job"]:
+        # Not set while answering the browser, since an editor opened then
+        # would pass it on to its terminals
+        os.environ[calkit.usage.CLIENT_ENV_VAR] = "browser"
         run_job(sys.argv[2])
         return
     if sys.argv[1:2] == ["shell"]:

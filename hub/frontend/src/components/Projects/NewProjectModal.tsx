@@ -202,8 +202,13 @@ function NewProjectForm({
           ? data.overleaf_project_url || null
           : null,
       }
+      // A folder's project is named for the folder, unless its calkit.yaml
+      // names it, which the API reads
+      const folderName = post.path?.replace(/\/+$/, "").split("/").at(-1)
       const gitName = String(post.git_repo_url).split("/").at(-1)
-      if (gitName) {
+      if (folderName && folderName !== ".") {
+        post.name = folderName.toLowerCase()
+      } else if (gitName) {
         post.name = gitName.toLowerCase().replace(/\.git$/, "")
       }
       return ProjectsService.postProject({ projectPost: post }).then(

@@ -2269,6 +2269,189 @@ export const DiscountCodePublicSchema = {
   title: "DiscountCodePublic",
 } as const
 
+export const DocumentSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    stage: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Stage",
+    },
+    files: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Files",
+    },
+    detected: {
+      type: "boolean",
+      title: "Detected",
+      default: false,
+    },
+    source_path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Source Path",
+    },
+  },
+  type: "object",
+  required: ["path", "title"],
+  title: "Document",
+  description:
+    "A document declared in calkit.yaml, not yet labeled a publication or\npresentation. Its format comes from its extension.",
+} as const
+
+export const DocumentLabelPostSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    category: {
+      type: "string",
+      enum: ["publication", "presentation"],
+      title: "Category",
+    },
+    kind: {
+      type: "string",
+      title: "Kind",
+    },
+  },
+  type: "object",
+  required: ["path", "category", "kind"],
+  title: "DocumentLabelPost",
+} as const
+
+export const DocumentPdfExportSchema = {
+  properties: {
+    stage: {
+      type: "string",
+      title: "Stage",
+    },
+  },
+  type: "object",
+  required: ["stage"],
+  title: "DocumentPdfExport",
+} as const
+
+export const DocumentPdfExportPostSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+  },
+  type: "object",
+  required: ["path"],
+  title: "DocumentPdfExportPost",
+} as const
+
+export const DocumentPostSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    myst: {
+      type: "boolean",
+      title: "Myst",
+      default: false,
+    },
+    kind: {
+      anyOf: [
+        {
+          type: "string",
+          enum: [
+            "journal-article",
+            "conference-paper",
+            "proposal",
+            "report",
+            "blog",
+            "book",
+            "thesis",
+            "phd-thesis",
+          ],
+        },
+        {
+          type: "string",
+          enum: ["slides", "poster"],
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Kind",
+    },
+    template: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Template",
+    },
+  },
+  type: "object",
+  required: ["path", "title"],
+  title: "DocumentPost",
+} as const
+
 export const DvcForeachStageSchema = {
   properties: {
     foreach: {
@@ -5254,6 +5437,12 @@ export const LatexCommentsMoveSchema = {
       ],
       title: "Ref",
     },
+    artifact_type: {
+      type: "string",
+      enum: ["publication", "presentation"],
+      title: "Artifact Type",
+      default: "publication",
+    },
   },
   type: "object",
   required: ["path"],
@@ -6017,6 +6206,82 @@ export const MiscArtifactPostSchema = {
   title: "MiscArtifactPost",
   description:
     "A path to attribute, either to whoever made it here or to where it\ncame from, for a file that isn't a figure, dataset, or publication.",
+} as const
+
+export const MystComponentsSchema = {
+  properties: {
+    plugin: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Plugin",
+      default: {},
+    },
+    files: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Files",
+      default: [],
+    },
+    provenance_path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provenance Path",
+    },
+    provenance: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provenance",
+    },
+    problems: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Problems",
+      default: [],
+    },
+  },
+  type: "object",
+  title: "MystComponents",
+  description:
+    "What rendering a MyST document elsewhere needs for Calkit's roles and\ndirectives, as ``calkit myst build`` would write it.",
+} as const
+
+export const MystComponentsRequestSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    sources: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Sources",
+      default: {},
+    },
+  },
+  type: "object",
+  required: ["path"],
+  title: "MystComponentsRequest",
 } as const
 
 export const NativeCollaboratorPostSchema = {
@@ -7387,6 +7652,28 @@ export const PresentationSchema = {
         },
       ],
     },
+    calkit_stage: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Calkit Stage",
+    },
+    stage_status: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/StageStatus",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     url: {
       anyOf: [
         {
@@ -7428,6 +7715,17 @@ export const PresentationSchema = {
       type: "array",
       title: "Components",
       default: [],
+    },
+    source_path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Source Path",
     },
   },
   type: "object",
@@ -9754,6 +10052,17 @@ export const PublicationSchema = {
       title: "Latex Diffs",
       default: [],
     },
+    source_path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Source Path",
+    },
   },
   type: "object",
   required: ["path", "title"],
@@ -9990,6 +10299,84 @@ export const PublicationOverleafSchema = {
   type: "object",
   required: ["project_id"],
   title: "PublicationOverleaf",
+} as const
+
+export const QuartoComponentsSchema = {
+  properties: {
+    extension: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Extension",
+      default: {},
+    },
+    files: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Files",
+      default: [],
+    },
+    provenance_path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provenance Path",
+    },
+    provenance: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provenance",
+    },
+    problems: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Problems",
+      default: [],
+    },
+  },
+  type: "object",
+  title: "QuartoComponents",
+  description:
+    "What rendering a Quarto document elsewhere needs for Calkit's\nshortcodes and components, as ``calkit quarto render`` would write it.",
+} as const
+
+export const QuartoComponentsRequestSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    sources: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Sources",
+      default: {},
+    },
+  },
+  type: "object",
+  required: ["path"],
+  title: "QuartoComponentsRequest",
+  description:
+    "A Quarto document to bring Calkit's extension and components in\nfor.",
 } as const
 
 export const QuestionSchema = {
@@ -12484,6 +12871,17 @@ export const ResultSchema = {
       ],
       title: "Key",
     },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+    },
     stage_status: {
       anyOf: [
         {
@@ -13780,6 +14178,20 @@ export const TemplatePublicSchema = {
       ],
       title: "Description",
     },
+    document_kinds: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Document Kinds",
+    },
   },
   type: "object",
   required: ["name", "kind", "title"],
@@ -14049,6 +14461,79 @@ export const TokenRespSchema = {
   type: "object",
   required: ["access_token", "user_id", "expires", "is_active"],
   title: "TokenResp",
+} as const
+
+export const TypstComponentsSchema = {
+  properties: {
+    written: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Written",
+      default: {},
+    },
+    files: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Files",
+      default: [],
+    },
+    missing: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Missing",
+      default: [],
+    },
+    provenance: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provenance",
+    },
+    problems: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Problems",
+      default: [],
+    },
+  },
+  type: "object",
+  title: "TypstComponents",
+  description:
+    "What compiling a Typst document elsewhere needs for Calkit's\nlibrary, as the pipeline would write it.",
+} as const
+
+export const TypstComponentsRequestSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    sources: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Sources",
+      default: {},
+    },
+  },
+  type: "object",
+  required: ["path"],
+  title: "TypstComponentsRequest",
 } as const
 
 export const UpdatePasswordSchema = {

@@ -6,6 +6,7 @@ import os
 import random
 import subprocess
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -310,8 +311,8 @@ def test_project_in_repo_subfolder(tmp_path):
             app.git.get_repo_tree_for_ref(repo, None, path=link)
         assert e.value.status_code == 404
     assert app.git.get_project_dir(repo, path) == str(sub)
-    # Writes aren't scoped to the folder yet, so they're refused, and a
-    # commit made for one is dropped rather than left in the checkout
+    # Writes that aren't scoped to the folder are refused, and a commit made
+    # for one is dropped rather than left in the checkout
     origin_dir = tmp_path / "origin.git"
     git.Repo.init(str(origin_dir), bare=True)
     writer = git.Repo.clone_from(str(origin_dir), str(tmp_path / "writer"))
@@ -327,17 +328,24 @@ def test_project_in_repo_subfolder(tmp_path):
             app.git.push_and_expire(project, writer)
         assert e.value.status_code == 409
         assert writer.head.commit.hexsha == before
-        with pytest.raises(HTTPException) as e:
-            app.git.commit_to_branch(
-                project,
-                writer,
-                base=before,
-                files={"calkit.yaml": "name: oops\n"},
-                message="Edit",
-                author=("CI Test", "ci-test@example.com"),
-                branch="edit",
-            )
-        assert e.value.status_code == 409
+        # Files committed without a checkout are put in the project's folder,
+        # and none can be put outside it
+        commit = partial(
+            app.git.commit_to_branch,
+            project,
+            writer,
+            base=before,
+            message="Edit",
+            author=("CI Test", "ci-test@example.com"),
+            branch="edit",
+        )
+        sha = commit(files={"calkit.yaml": "name: demo\n"})
+        assert writer.git.show(f"{sha}:{path}/calkit.yaml") == "name: demo"
+        assert writer.git.show(f"{sha}:notes.txt") == "one"
+        for bad in ["../calkit.yaml", "a/../../x", "/etc/x"]:
+            with pytest.raises(HTTPException) as e:
+                commit(files={bad: "x"})
+            assert e.value.status_code == 400
 
 
 def test_get_ck_info_from_repo_malformed_yaml(tmp_path):

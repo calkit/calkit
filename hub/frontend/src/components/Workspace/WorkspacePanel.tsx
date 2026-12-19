@@ -505,6 +505,9 @@ export default function WorkspacePanel({
             )}{" "}
             on {ws.machine_name}?
           </Text>
+          <Button size="xs" onClick={clearConfirmRun}>
+            Cancel
+          </Button>
           <Button
             size="xs"
             variant="primary"
@@ -515,9 +518,6 @@ export default function WorkspacePanel({
             }}
           >
             Run
-          </Button>
-          <Button size="xs" onClick={clearConfirmRun}>
-            Cancel
           </Button>
         </Alert>
       )}

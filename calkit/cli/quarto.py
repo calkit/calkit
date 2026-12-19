@@ -15,6 +15,8 @@ from typing_extensions import Annotated
 from calkit.cli.core import raise_error, warn
 
 if TYPE_CHECKING:
+    import calkit.latex
+    import calkit.quarto
     from calkit.models.pipeline import QuartoStage
 
 # Runs a command in a directory, finding it on PATH as a shell would, e.g.,
@@ -272,3 +274,54 @@ def render(
             )
         finally:
             os.chdir(wdir)
+
+
+def find_comment_file(path: str | None, id: str | None) -> str | None:
+    """The Quarto document a comment command is for, or None if it's for
+    another kind of document."""
+    import calkit
+    import calkit.quarto
+
+    if path is not None:
+        return path if path.lower().endswith(".qmd") else None
+    if id is None:
+        return None
+    return calkit.quarto.find_comment_path(calkit.load_calkit_info(), id)
+
+
+def edit_comment(
+    path: str,
+    id: str | None,
+    line: int | None,
+    reply: calkit.latex.Entry | None = None,
+    resolved: bool | None = None,
+    delete: bool = False,
+) -> calkit.quarto.QuartoComment:
+    """Reply to, resolve or reopen, or delete one thread in a Quarto
+    document and write it back, giving the thread an ID if it had none."""
+    import calkit
+    import calkit.quarto
+
+    if (id is None) == (line is None):
+        raise_error("Specify one of --id or --line")
+    if not os.path.isfile(path):
+        raise_error(f"{path} does not exist")
+    text = Path(path).read_text(encoding="utf-8")
+    comment = calkit.quarto.find_comment(text, id=id, line=line)
+    if comment is None:
+        raise_error(f"No comment thread in {path} at {id or line}")
+    if delete:
+        text = calkit.quarto.delete_comment(text, comment)
+    else:
+        if reply is not None:
+            comment.entries.append(
+                calkit.quarto.CommentEntry(
+                    reply.author, reply.text, reply.email, reply.date
+                )
+            )
+        if resolved is not None:
+            comment.resolved = resolved
+        comment.id = comment.id or calkit.quarto.new_comment_id()
+        text = calkit.quarto.write_comment(text, comment)
+    calkit.write_text(path, text)
+    return comment

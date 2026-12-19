@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import posixpath
@@ -37,10 +38,12 @@ _YAML_MARKDOWN_RE = re.compile(r"[*\\<>`$^]|~~|\]\(|  |^\s|\s$")
 # A field of a format written as a template, e.g., "{value:.1f} m/s"
 _FORMAT_FIELD_RE = re.compile(r"\{([^{}]*)\}")
 # A shortcode written {{</* ckvalue */>}} is Quarto's escaped form, shown
-# literally, so it doesn't match
-_SHORTCODE_RE = re.compile(r"\{\{<\s*ckvalue\s+(?P<args>.*?)\s*>\}\}")
+# literally, so it doesn't match. Its arguments stop at the next shortcode,
+# so a long line, e.g., of spaces, matches in linear time
+_SHORTCODE_ARGS = r"\s(?P<args>(?:(?!\{\{<|>\}\}).)*)>\}\}"
+_SHORTCODE_RE = re.compile(r"\{\{<\s*ckvalue" + _SHORTCODE_ARGS)
 # {{< ckrefval key name format >}}, a value quoted from a reference
-_REFVAL_SHORTCODE_RE = re.compile(r"\{\{<\s*ckrefval\s+(?P<args>.*?)\s*>\}\}")
+_REFVAL_SHORTCODE_RE = re.compile(r"\{\{<\s*ckrefval" + _SHORTCODE_ARGS)
 # Quarto's own shortcode for a cell's output from another document, e.g.,
 # {{< embed analysis.ipynb#fig-decay >}}
 _EMBED_RE = re.compile(r"\{\{<\s*embed\s+[\"']?(?P<path>[^\s#\"'>]+)")
@@ -163,6 +166,19 @@ local function words(value)
   return out
 end
 
+-- The project file or stage a node names, for a viewer that knows the
+-- project, e.g., the hub's editor, to open
+local function named(node)
+  local attributes = {}
+  if node.path then
+    table.insert(attributes, {"data-ck-path", node.path})
+  end
+  if node.stage then
+    table.insert(attributes, {"data-ck-stage", node.stage})
+  end
+  return pandoc.Attr("", {}, attributes)
+end
+
 local function inline(node)
   local kind = node.type
   if kind == "text" then
@@ -172,10 +188,10 @@ local function inline(node)
   elseif kind == "emphasis" then
     return pandoc.Inlines({pandoc.Emph(inlines(node.children))})
   elseif kind == "inlineCode" then
-    return pandoc.Inlines({pandoc.Code(node.value or "")})
+    return pandoc.Inlines({pandoc.Code(node.value or "", named(node))})
   elseif kind == "link" then
     return pandoc.Inlines({
-      pandoc.Link(inlines(node.children), node.url or ""),
+      pandoc.Link(inlines(node.children), node.url or "", "", named(node)),
     })
   end
   quarto.log.warning("Calkit provenance: unknown inline " .. tostring(kind))
@@ -191,31 +207,40 @@ inlines = function(nodes)
 end
 
 local function data_table(node)
-  local head, body, columns = {}, {}, 0
+  local rows, columns = {}, 0
+  local header = false
   for index, row in ipairs(node.children or {}) do
-    local cells, header = {}, false
+    local cells = {}
     for _, item in ipairs(row.children or {}) do
-      if item.header then
+      if index == 1 and item.header then
         header = true
       end
-      table.insert(cells, {pandoc.Plain(inlines(item.children))})
+      table.insert(cells, pandoc.Plain(inlines(item.children)))
     end
-    if #cells > columns then
-      columns = #cells
-    end
-    if index == 1 and header then
-      head = cells
-    else
-      table.insert(body, cells)
-    end
+    columns = math.max(columns, #cells)
+    table.insert(rows, cells)
   end
-  local aligns, widths = {}, {}
-  for index = 1, columns do
-    aligns[index] = pandoc.AlignDefault
-    widths[index] = 0
+  -- Not pandoc.SimpleTable, which Quarto 2 doesn't implement
+  local function to_row(cells)
+    local out = {}
+    for j = 1, columns do
+      table.insert(out, pandoc.Cell({cells[j] or pandoc.Plain({})}))
+    end
+    return pandoc.Row(out)
   end
-  return pandoc.utils.from_simple_table(
-    pandoc.SimpleTable({}, aligns, widths, head, body)
+  local colspecs, head, body = {}, {}, {}
+  for _ = 1, columns do
+    table.insert(colspecs, {pandoc.AlignDefault, nil})
+  end
+  for index, cells in ipairs(rows) do
+    table.insert(index == 1 and header and head or body, to_row(cells))
+  end
+  return pandoc.Table(
+    pandoc.Caption(),
+    colspecs,
+    pandoc.TableHead(head),
+    {{attr = pandoc.Attr(), body = body, head = {}, row_head_columns = 0}},
+    pandoc.TableFoot()
   )
 end
 
@@ -492,6 +517,8 @@ local function get_image(el, url)
     end
   end
   table.sort(attributes, function(a, b) return a[1] < b[1] end)
+  local src = (el.attributes.src or ""):gsub("^/+", "")
+  table.insert(attributes, {"data-ck-path", normpath(src)})
   local alt = el.attributes.alt and words(el.attributes.alt)
     or pandoc.Inlines({})
   return pandoc.Image(alt, url, "", pandoc.Attr("", el.classes, attributes))
@@ -536,6 +563,75 @@ end
 -- A CSV or TSV file's rows, read when the document renders, so they're
 -- what the file has now, up to as many as it says
 local function get_table(path, rows)
+  -- Rows of fields, quoted as RFC 4180 says, for where Pandoc has no CSV
+  -- reader, e.g., Quarto 2
+  local function read_delimited(text, sep)
+    local out, row, field = {}, {}, {}
+    local i, quoted = 1, false
+    while i <= #text do
+      local c = text:sub(i, i)
+      if quoted then
+        if c == '"' and text:sub(i + 1, i + 1) == '"' then
+          table.insert(field, '"')
+          i = i + 1
+        elseif c == '"' then
+          quoted = false
+        else
+          table.insert(field, c)
+        end
+      elseif c == '"' and #field == 0 then
+        quoted = true
+      elseif c == sep then
+        table.insert(row, table.concat(field))
+        field = {}
+      elseif c == "\n" or c == "\r" then
+        if c == "\r" and text:sub(i + 1, i + 1) == "\n" then
+          i = i + 1
+        end
+        table.insert(row, table.concat(field))
+        table.insert(out, row)
+        row, field = {}, {}
+      else
+        table.insert(field, c)
+      end
+      i = i + 1
+    end
+    if #field > 0 or #row > 0 then
+      table.insert(row, table.concat(field))
+      table.insert(out, row)
+    end
+    return out
+  end
+  -- A table with the first row as its header, as Pandoc's reader makes
+  local function to_table(fields)
+    local width = 0
+    for _, r in ipairs(fields) do
+      width = math.max(width, #r)
+    end
+    local function to_row(r)
+      local cells = {}
+      for j = 1, width do
+        table.insert(cells, pandoc.Cell({
+          pandoc.Plain(pandoc.Inlines(r[j] or "")),
+        }))
+      end
+      return pandoc.Row(cells)
+    end
+    local colspecs, body = {}, {}
+    for _ = 1, width do
+      table.insert(colspecs, {pandoc.AlignDefault, nil})
+    end
+    for k = 2, #fields do
+      table.insert(body, to_row(fields[k]))
+    end
+    return pandoc.Table(
+      pandoc.Caption(),
+      colspecs,
+      pandoc.TableHead({to_row(fields[1] or {})}),
+      {{attr = pandoc.Attr(), body = body, head = {}, row_head_columns = 0}},
+      pandoc.TableFoot()
+    )
+  end
   local _, ext = pandoc.path.split_extension(path)
   local reader = TABLE_READERS[ext:lower()] or "csv"
   local text = read_file(pandoc.path.join({find_project_dir(), path}), "rb")
@@ -547,13 +643,19 @@ local function get_table(path, rows)
   -- Without a byte order mark, and with what isn't UTF-8 replaced
   text = to_utf8((text:gsub("^\239\187\191", "")))
   local ok, doc = pcall(pandoc.read, text, reader)
+  if not ok then
+    local fields = read_delimited(text, reader == "tsv" and "\t" or ",")
+    if #fields > 0 then
+      ok, doc = true, pandoc.Pandoc({to_table(fields)})
+    end
+  end
   if not ok or #doc.blocks == 0 or doc.blocks[1].t ~= "Table" then
     return pandoc.Blocks({pandoc.Para({
       pandoc.Emph(words("Can't read " .. path)),
     })})
   end
   local tbl = doc.blocks[1]
-  local limit = tonumber(rows) or 25
+  local limit = rows == "all" and math.huge or tonumber(rows) or 100
   local bodies = tbl.bodies
   local body = bodies[1] and bodies[1].body or {}
   local n_rows = #body
@@ -585,7 +687,8 @@ local function get_provenance(provenance, changed, path)
     local out = pandoc.Blocks({
       pandoc.RawBlock(
         "html",
-        '<details class="' .. classes .. '"><summary aria-label="'
+        '<details class="' .. classes .. '" data-ck-path="' .. escape(path)
+          .. '"><summary aria-label="'
           .. escape("Where " .. path .. " came from: "
             .. pandoc.utils.stringify(summary))
           .. '">' .. to_html({pandoc.Plain(summary)}) .. "</summary>"
@@ -610,7 +713,7 @@ local function get_provenance(provenance, changed, path)
   return pandoc.Blocks({})
 end
 
-local function unrecorded()
+local function unrecorded(path)
   if not quarto.doc.is_format("html:js") then
     return pandoc.Blocks({})
   end
@@ -618,7 +721,8 @@ local function unrecorded()
   return pandoc.Blocks({
     pandoc.RawBlock(
       "html",
-      '<details class="ck-provenance ck-missing"><summary>'
+      '<details class="ck-provenance ck-missing" data-ck-path="'
+        .. escape(path) .. '"><summary>'
         .. "⚠️ No provenance recorded</summary>"
     ),
     pandoc.Para({
@@ -677,12 +781,107 @@ local function component_div(el, kind)
           .. "place 'calkit quarto render' doesn't look, e.g., an include?"
       )
     end
-    out:extend(unrecorded())
+    out:extend(unrecorded(path))
   elseif record.provenance then
     local changed = get_changed(data, path, record.sha1)
     out:extend(get_provenance(record.provenance, changed, path))
   end
   return out
+end
+
+-- Comment marks, e.g., [>> Why?], removed, keeping text a [!! ...] mark
+-- highlights, since only Quarto 2 reads them. Pandoc reads one with
+-- attributes as a span starting with >>, and one without as text.
+local QUARTO_2 = quarto.version ~= nil and quarto.version[1] >= 2
+
+local function strip_marks(inlines)
+  local out = pandoc.Inlines({})
+  local mode, depth, skip_space = nil, 0, false
+  local mark_i, mark_len = 0, 0
+  local function add(el)
+    if el.t == "Space" and (#out == 0 or out[#out].t == "Space") then
+      return
+    end
+    out:insert(el)
+  end
+  for i, el in ipairs(inlines) do
+    local start_len = #out
+    local first = el.t == "Span" and el.content[1] or nil
+    local marker = first and first.t == "Str" and first.text or nil
+    if skip_space and el.t == "Space" then
+      skip_space = false
+    elseif mode == nil and el.t == "Span"
+      and el.classes:includes("quarto-edit-comment") then
+      skip_space = false
+    elseif mode == nil and el.t == "Span"
+      and el.classes:includes("quarto-highlight") then
+      out:extend(el.content)
+    elseif mode == nil and (marker == ">>" or marker == "!!")
+      and (el.content[2] == nil or el.content[2].t == "Space") then
+      if marker == "!!" then
+        out:extend({table.unpack(el.content, 3)})
+      end
+    elseif el.t == "Str" then
+      local s, p, kept = el.text, 1, {}
+      while p <= #s do
+        if mode == nil then
+          local a = s:find("[", p, true)
+          local next_el = inlines[i + 1]
+          local m = a and s:sub(a + 1, a + 2)
+          if a == nil then
+            table.insert(kept, s:sub(p))
+            break
+          elseif (m == ">>" or m == "!!") and a + 2 == #s
+            and next_el and next_el.t == "Space" then
+            table.insert(kept, s:sub(p, a - 1))
+            mode = m == ">>" and "comment" or "highlight"
+            depth, skip_space = 1, true
+            mark_i, mark_len = i, start_len
+            p = a + 3
+          else
+            table.insert(kept, s:sub(p, a))
+            p = a + 1
+          end
+        else
+          local a = s:find("[%[%]]", p)
+          if a == nil then
+            if mode == "highlight" then
+              table.insert(kept, s:sub(p))
+            end
+            break
+          end
+          depth = depth + (s:sub(a, a) == "[" and 1 or -1)
+          if mode == "highlight" then
+            table.insert(kept, s:sub(p, depth == 0 and a - 1 or a))
+          end
+          if depth == 0 then
+            mode = nil
+          end
+          p = a + 1
+        end
+      end
+      local text = table.concat(kept)
+      if text ~= "" then
+        add(pandoc.Str(text))
+      end
+    elseif mode ~= "comment" then
+      add(el)
+    end
+  end
+  -- A bracket that never closed wasn't a mark
+  if mode ~= nil then
+    local reverted = pandoc.Inlines({table.unpack(out, 1, mark_len)})
+    reverted:extend({table.unpack(inlines, mark_i)})
+    return reverted
+  end
+  return out
+end
+
+local function handle_inlines(inlines)
+  if QUARTO_2 then
+    return nil
+  end
+  return strip_marks(inlines)
 end
 
 local function handle(el)
@@ -708,7 +907,7 @@ local function handle(el)
   return nil
 end
 
-return {{Div = handle}}
+return {{Inlines = handle_inlines}, {Div = handle}}
 """
 )
 
@@ -825,6 +1024,19 @@ SHORTCODE_LUA = (
     + PROVENANCE_LUA_COMMON
     + VALUE_PROVENANCE_LUA
     + r"""
+-- A decimal number's value, read as JSON where it can be, since Quarto 2's
+-- WebAssembly build reads them in Lua inexactly
+local function to_float(text)
+  -- With what JSON leaves out, e.g., 1. and .5, filled in
+  local json = text:gsub("^%+", ""):gsub("^(-?)%.", "%10.")
+    :gsub("%.$", ".0"):gsub("%.([eE])", ".0%1")
+  local ok, value = pcall(quarto.json.decode, json)
+  if ok and type(value) == "number" then
+    return value
+  end
+  return tonumber(text)
+end
+
 -- A number as YAML writes it, which Pandoc's metadata gives as text
 local yaml_specials = {
   [".inf"] = math.huge, ["+.inf"] = math.huge, ["-.inf"] = -math.huge,
@@ -839,7 +1051,7 @@ local function get_yaml_number(text)
     return math.tointeger(tonumber((text:gsub("_", ""))))
   end
   if text:match("^[-+]?[%d_]*%.?[%d_]*[eE]?[-+]?%d*$") and text:match("%d") then
-    return tonumber((text:gsub("_", "")))
+    return to_float((text:gsub("_", "")))
   end
   return nil
 end
@@ -1116,7 +1328,10 @@ local function load_toml(text)
     if base ~= nil then
       return math.tointeger(tonumber(plain:sub(3), base))
     end
-    return tonumber(plain) or token
+    if plain:match("^[-+]?%d+$") then
+      return tonumber(plain)
+    end
+    return to_float(plain) or token
   end
   while true do
     skip_blank()
@@ -1218,21 +1433,98 @@ local function lookup(data, key)
   return value
 end
 
+-- A finite, nonnegative float's digits rounded to n significant figures,
+-- without trailing zeros, and the exponent of the first. From %g, since
+-- Quarto 2's WebAssembly build writes %e and %f as is.
+local function round_digits(v, n)
+  local s = string.format("%." .. n .. "g", v)
+  local int, frac, exp = s:match("^(%d*)%.?(%d*)e?([-+]?%d*)$")
+  local digits = int .. frac
+  local lead = digits:find("[1-9]")
+  if lead == nil then
+    return "0", 0
+  end
+  return (digits:sub(lead):gsub("0+$", "")), (tonumber(exp) or 0) + #int - lead
+end
+
+local function sign_of(v)
+  return (v < 0 or (v == 0 and 1 / v < 0)) and "-" or ""
+end
+
 -- A finite number's sign, digits, and exponent, as Python's repr writes it
 local function repr_digits(v)
-  local s
-  for p = 0, 16 do
-    s = string.format("%." .. p .. "e", v)
-    if tonumber(s) == v then
-      break
+  local p = 1
+  while p < 17 and to_float(string.format("%." .. p .. "g", v)) ~= v do
+    p = p + 1
+  end
+  local digits, exp = round_digits(math.abs(v), p)
+  return sign_of(v), digits, exp
+end
+
+-- Whether string.format writes %f and %e, which Quarto 2's WebAssembly
+-- build doesn't
+local native_fe = string.format("%.2f", 1.5) == "1.50"
+
+-- A number as C's printf writes it with a flag, a precision, and one of
+-- fFeEgG, with f and e built from g's digits where they aren't native
+local function format_float(flag, prec, kind, v)
+  local lower = kind:lower()
+  -- Uppercased after, since Lua has no %F
+  local function upper(text)
+    return kind == lower and text or text:upper()
+  end
+  if native_fe or lower == "g" then
+    return upper(string.format("%" .. flag .. "." .. prec .. lower, v))
+  elseif v ~= v or v == math.huge or v == -math.huge then
+    return upper(string.format("%" .. flag .. "." .. prec .. "g", v))
+  end
+  local a = math.abs(v)
+  local digits, exp = "0", 0
+  local text
+  if lower == "e" then
+    if a > 0 then
+      digits, exp = round_digits(a, prec + 1)
+    end
+    digits = digits .. string.rep("0", prec + 1 - #digits)
+    text = digits:sub(1, 1)
+    if prec > 0 then
+      text = text .. "." .. digits:sub(2, prec + 1)
+    end
+    text = text .. string.format("e%s%02d", exp < 0 and "-" or "+",
+      math.abs(exp))
+  else
+    if a > 0 then
+      local first_digits, first = round_digits(a, 17)
+      local figures = first + 1 + prec
+      if figures > 0 then
+        -- Past what Lua formats, which only huge numbers need
+        digits, exp = round_digits(a, math.min(figures, 99))
+      elseif figures == 0 and tonumber(first_digits:sub(1, 1)) >= 5
+        and not (prec == 0 and a == 0.5) then
+        -- Rounds up to one in the last place shown
+        digits, exp = "1", -prec
+      end
+    end
+    if exp >= 0 then
+      digits = digits .. string.rep("0", exp + 1 + prec - #digits)
+      text = digits:sub(1, exp + 1)
+      if prec > 0 then
+        text = text .. "." .. digits:sub(exp + 2, exp + 1 + prec)
+      end
+    else
+      text = "0"
+      if prec > 0 then
+        text = text .. "." .. (string.rep("0", -exp - 1) .. digits
+          .. string.rep("0", prec)):sub(1, prec)
+      end
     end
   end
-  local sign, int, frac, exp_text = s:match("^(-?)(%d)%.?(%d*)e([-+]%d+)$")
-  local digits = (int .. frac):gsub("0+$", "")
-  if digits == "" then
-    digits = "0"
+  text = upper(text)
+  local sign = sign_of(v)
+  if sign == "" and flag == "+" then
+    sign = "+"
   end
-  return sign, digits, tonumber(exp_text) or 0
+  return sign .. text
 end
 
 -- A float as Python's repr writes it, which is how JSON does
@@ -1359,7 +1651,7 @@ local function format_spec(value, spec)
     elseif kind == "d" then
       text = string.format("%" .. sign .. "d", n)
     elseif kind == "%" then
-      text = string.format("%" .. sign .. "." .. prec .. "f", n * 100) .. "%"
+      text = format_float(sign, tonumber(prec), "f", n * 100) .. "%"
     elseif kind == "r" then
       text = to_figures(n, math.max(tonumber(prec), 1))
       if sign == "+" and text:sub(1, 1) ~= "-" then
@@ -1375,14 +1667,14 @@ local function format_spec(value, spec)
           text = "+" .. text
         end
       else
-        local s, mantissa, exp = string.format(
-          "%" .. sign .. "." .. prec .. "e", n
+        local s, mantissa, exp = format_float(
+          sign, tonumber(prec), "e", n
         ):match("^([+-]?)([%d.]+)e([-+]%d+)$")
         text = "\2" .. s .. mantissa .. " \\times 10^{"
           .. math.tointeger(tonumber(exp)) .. "}\3"
       end
     else
-      text = string.format("%" .. sign .. "." .. prec .. kind, n)
+      text = format_float(sign, tonumber(prec), kind, n)
     end
   end
   if sep ~= "" then
@@ -1587,7 +1879,7 @@ def extract_values(
     for i, line in enumerate(text.splitlines()):
         found = []
         for m in _SHORTCODE_RE.finditer(line):
-            args, provenance = _split_provenance_arg(m.group("args"))
+            args, provenance = _split_provenance_arg(m.group("args").strip())
             got = _ckvalue_args(args, path, i + 1)
             found.append(
                 (
@@ -1613,7 +1905,7 @@ def extract_values(
             )
         # A citation key, a name, and a format, read the same way
         for m in _REFVAL_SHORTCODE_RE.finditer(line):
-            args, provenance = _split_provenance_arg(m.group("args"))
+            args, provenance = _split_provenance_arg(m.group("args").strip())
             got = _ckvalue_args(args, path, i + 1)
             if got["kind"]:
                 raise MarkdownParseError(
@@ -1641,27 +1933,31 @@ def extract_values(
 
 
 def extract_embedded_paths(
-    text: str, document_path: str, wdir: str | None = None
+    text: str,
+    document_path: str,
+    wdir: str | None = None,
+    quarto_dir: str | None = None,
 ) -> list[str]:
     """The documents a document embeds cells' outputs from, in order, as
     POSIX paths relative to ``wdir``, like ``document_path``.
 
     Quarto reads an embedded path relative to the document, or to the
-    Quarto project if it starts with a ``/``.
+    Quarto project if it starts with a ``/``, which is found from ``wdir``
+    unless given as ``quarto_dir``, e.g., by a caller reading a Git tree.
     """
     document_path = posixpath.normpath(Path(document_path).as_posix())
-    paths = []
+    paths: dict[str, None] = {}
     for m in _EMBED_RE.finditer(text):
         path = m.group("path")
         if path.startswith("/"):
-            base = get_quarto_dir(document_path, wdir)
+            if quarto_dir is None:
+                quarto_dir = get_quarto_dir(document_path, wdir)
+            base = quarto_dir
             path = path.lstrip("/")
         else:
             base = posixpath.dirname(document_path)
-        path = posixpath.normpath(posixpath.join(base, path))
-        if path not in paths:
-            paths.append(path)
-    return paths
+        paths[posixpath.normpath(posixpath.join(base, path))] = None
+    return list(paths)
 
 
 def check_values(
@@ -1669,15 +1965,21 @@ def check_values(
     document_path: str,
     wdir: str | None = None,
     math_style: Literal["markdown", "unicode", "marked"] = "markdown",
+    read_bytes: Callable[[str], bytes | None] | None = None,
 ) -> list[str]:
     """Each value's text, as the shortcode shows it when the document
     renders, checking it can, with math, e.g., from ``.2m``, written as
     ``math_style`` says, as for ``calkit.results.format_with_spec``.
 
+    ``read_bytes`` reads a project path, or returns None if it's missing,
+    instead of reading from ``wdir``, e.g., at a Git ref.
+
     A missing or unreadable results file, a missing key, or a format the
     shortcode can't apply the way Python does raises
     ``calkit.markdown.MarkdownParseError`` naming the shortcode's line.
     """
+    from ruamel.yaml.error import YAMLError
+
     from calkit.markdown import (
         MarkdownParseError,
         _ck_format,
@@ -1708,12 +2010,24 @@ def check_values(
                     line=value.line,
                 )
 
+    def read(path: str) -> bytes | None:
+        if read_bytes is not None:
+            return read_bytes(path)
+        fpath = os.path.join(wdir, path) if wdir else path
+        if not os.path.isfile(fpath):
+            return None
+        with open(fpath, "rb") as f:
+            return f.read()
+
     data_by_path: dict[str, Any] = {}
+    contents: dict[str, bytes | None] = {}
     texts = []
     for value in values:
         check_format(value)
-        fpath = os.path.join(wdir, value.path) if wdir else value.path
-        if value.ref is not None and not os.path.isfile(fpath):
+        if value.path not in contents:
+            contents[value.path] = read(value.path)
+        content = contents[value.path]
+        if value.ref is not None and content is None:
             raise MarkdownParseError(
                 f"calkit.yaml records no value '{value.ref[1]}' quoted "
                 f"from '{value.ref[0]}'",
@@ -1721,7 +2035,7 @@ def check_values(
                 line=value.line,
             )
         if value.path not in data_by_path:
-            if not os.path.isfile(fpath):
+            if content is None:
                 notebook_path = get_notebook_of_values_path(value.path)
                 raise MarkdownParseError(
                     f"No values saved from {notebook_path} yet; add "
@@ -1734,8 +2048,10 @@ def check_values(
                     line=value.line,
                 )
             try:
-                data_by_path[value.path] = load_result(fpath)
-            except ValueError as e:
+                data_by_path[value.path] = load_result(
+                    value.path, content=content
+                )
+            except (ValueError, YAMLError) as e:
                 raise MarkdownParseError(
                     str(e), path=document_path, line=value.line
                 )
@@ -1823,29 +2139,26 @@ def get_extension_dir(document_path: str, wdir: str | None = None) -> str:
 
 def write_components(document_path: str, wdir: str | None = None) -> None:
     """Write the extension for a document, leaving files whose content is
-    already right alone so their timestamps don't change.
+    already right alone so their timestamps don't change, as well as any a
+    newer Calkit wrote, and never writing through a link.
 
     It's the same for every document, so it's written whenever the pipeline
     is compiled and kept in Git.
     """
+    from calkit.core import write_generated
+
     ext_dir = get_extension_dir(document_path, wdir)
-    contents = {
-        posixpath.join(ext_dir, "_extension.yml"): EXTENSION_YML,
-        posixpath.join(ext_dir, "calkit.lua"): SHORTCODE_LUA,
-        posixpath.join(ext_dir, "provenance.lua"): PROVENANCE_LUA,
-        posixpath.join(ext_dir, "provenance.js"): PROVENANCE_JS,
-    }
-    for rel_path, content in contents.items():
-        fpath = os.path.join(wdir or "", rel_path)
-        try:
-            with open(fpath, encoding="utf-8") as f:
-                if f.read() == content:
-                    continue
-        except OSError:
-            pass
-        os.makedirs(os.path.dirname(fpath), exist_ok=True)
-        with open(fpath, "w", encoding="utf-8", newline="\n") as f:
-            f.write(content)
+    for name, content in [
+        ("_extension.yml", EXTENSION_YML),
+        ("calkit.lua", SHORTCODE_LUA),
+        ("provenance.lua", PROVENANCE_LUA),
+        ("provenance.js", PROVENANCE_JS),
+    ]:
+        write_generated(
+            os.path.join(wdir or "", ext_dir, name),
+            content,
+            project_dir=wdir or ".",
+        )
 
 
 # What each component's class, or directive in MyST, shows its file as, as
@@ -1856,8 +2169,9 @@ COMPONENT_KINDS = {
     "ckinclude": "include",
 }
 TABLE_DELIMITERS = {".csv": ",", ".tsv": "\t"}
-# Rows of a table shown before it's cut short, unless it says with rows=
-TABLE_ROW_LIMIT = 25
+# Rows of a table shown before it's cut short, unless it says otherwise with
+# rows=, e.g., rows=all
+TABLE_ROW_LIMIT = 100
 # What a component is called where its provenance is described
 _NOUNS = {"figure": "Figure", "table": "Table", "include": "File"}
 # Files an included one is read as Markdown from
@@ -1868,9 +2182,12 @@ _DIV_OPEN_RE = re.compile(
     r"^\s*(?:>\s*)*:{3,}\s*(?:\{(?P<attrs>[^}]*)\}|(?P<cls>[\w-]+))"
     r"(?:\s*:+)?\s*$"
 )
+# A key starts where a word does, which matches what it would otherwise,
+# without rescanning a long word from each of its characters
 _DIV_ATTR_RE = re.compile(
     r"\.(?P<cls>[\w-]+)|#(?P<id>[\w:.-]+)"
-    r"|(?P<key>[\w-]+)=(?:\"(?P<dq>[^\"]*)\"|'(?P<sq>[^']*)'|(?P<bare>\S+))"
+    r"|(?<![\w-])(?P<key>[\w-]+)="
+    r"(?:\"(?P<dq>[^\"]*)\"|'(?P<sq>[^']*)'|(?P<bare>\S+))"
 )
 _CODE_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 
@@ -1891,7 +2208,8 @@ class Component:
     label: str = ""
     # 1-indexed line of the document
     line: int = 0
-    rows: int = TABLE_ROW_LIMIT
+    # None for all of them
+    rows: int | None = TABLE_ROW_LIMIT
     # Whether to show where it came from
     provenance: bool = True
     # As given, e.g., google-slides=<URL> for where a figure is exported from
@@ -1918,10 +2236,12 @@ def get_component(
     src = src.strip()
     if kind is None or not src:
         return None
+    rows: int | None
     try:
         rows = int(options.get("rows", TABLE_ROW_LIMIT))
     except ValueError:
-        rows = TABLE_ROW_LIMIT
+        all_rows = str(options.get("rows")).strip().lower() == "all"
+        rows = None if all_rows else TABLE_ROW_LIMIT
     return Component(
         kind=kind,
         src=src,
@@ -2117,11 +2437,30 @@ def get_provenance_records(
     def make_emphasis(value: str) -> dict:
         return {"type": "emphasis", "children": [make_text(value)]}
 
-    def make_code(value: str) -> dict:
-        return {"type": "inlineCode", "value": value}
+    def mark(node: dict, path: str | None, stage: str | None) -> dict:
+        # The project file or stage a node names, so a viewer that knows
+        # the project, e.g., the hub's editor, can open it; ``data`` is how
+        # MyST passes attributes through to HTML
+        props = {}
+        if path is not None:
+            node["path"] = props["data-ck-path"] = path
+        if stage is not None:
+            node["stage"] = props["data-ck-stage"] = stage
+        if props:
+            node["data"] = {"hProperties": props}
+        return node
 
-    def make_link(url: str, *children: dict) -> dict:
-        return {"type": "link", "url": url, "children": list(children)}
+    def make_code(
+        value: str, path: str | None = None, stage: str | None = None
+    ) -> dict:
+        return mark({"type": "inlineCode", "value": value}, path, stage)
+
+    def make_link(url: str, *children: dict, path: str | None = None) -> dict:
+        return mark(
+            {"type": "link", "url": url, "children": list(children)},
+            path,
+            None,
+        )
 
     def make_paragraph(*children: dict) -> dict:
         return {"type": "paragraph", "children": list(children)}
@@ -2262,15 +2601,15 @@ def get_provenance_records(
             return [make_link("#" + labels[path], make_code(path))]
         url = get_file_url(path, commit_sha)
         if url:
-            return [make_link(url, make_code(path))]
+            return [make_link(url, make_code(path), path=path)]
         if lock_md5s.get(path) and (
             path in dvc_cached or is_file(path + ".dvc")
         ):
             return [
-                make_code(path),
+                make_code(path, path=path),
                 make_text(f" (DVC md5 {lock_md5s[path][:7]})"),
             ]
-        return [make_code(path)]
+        return [make_code(path, path=path)]
 
     def get_environment_nodes(stage: str) -> list[dict]:
         ck_stage = ck_stages.get(stage.split("@")[0]) or {}
@@ -2361,7 +2700,11 @@ def get_provenance_records(
         commit_sha = (
             str(run["git_rev"]) if run and run.get("git_rev") else None
         )
-        head = [make_strong("Stage"), make_text(" "), make_code(name)]
+        head = [
+            make_strong("Stage"),
+            make_text(" "),
+            make_code(name, stage=name.split("@")[0]),
+        ]
         if ck_stage.get("kind"):
             head.append(make_text(f" ({ck_stage['kind']})"))
         env_nodes = get_environment_nodes(name)
@@ -2430,7 +2773,10 @@ def get_provenance_records(
             else:
                 state = "✅ unchanged"
             source_nodes = (
-                [make_text("stage "), make_code(producer)]
+                [
+                    make_text("stage "),
+                    make_code(producer, stage=producer.split("@")[0]),
+                ]
                 if producer is not None
                 else get_origin_nodes(dep, gaps)
                 or [
@@ -3195,3 +3541,668 @@ def get_filter_problem(
         "this to its "
         f"front matter or _quarto.yml:\n\n{FILTER_CONFIG}"
     )
+
+
+def add_filter(
+    text: str, document_path: str, wdir: str | None = None
+) -> tuple[str, str | None]:
+    """A document's text with Calkit's filter listed in its front matter,
+    as the hub's editor lists it, unless its metadata lists it already,
+    and why it couldn't be, if it couldn't, e.g., a ``filters`` list
+    written on one line.
+    """
+    for meta in get_metadata(text, document_path, wdir):
+        for options in get_format_options(meta):
+            filters = options.get("filters")
+            if isinstance(filters, list) and any(
+                f == "calkit"
+                or (isinstance(f, dict) and f.get("path") == "calkit")
+                for f in filters
+            ):
+                return text, None
+    fm = re.match(r"---\n((?:.*?\n)?)---[ \t]*(?:\n|$)", text, re.DOTALL)
+    if fm is None:
+        return f"---\n{FILTER_CONFIG}---\n\n{text}", None
+    body = fm.group(1)
+    block = re.search(r"^filters:[ \t]*\n", body, re.MULTILINE)
+    if block is not None:
+        at = 4 + block.end()
+        # Indented like the items already there, which may be at column 0
+        indent = re.match(r"([ \t]*)-[ \t]", text[at:])
+        item = "".join(
+            (indent.group(1) if indent else "  ") + line[2:] + "\n"
+            for line in FILTER_CONFIG.splitlines()[1:]
+        )
+        return text[:at] + item + text[at:], None
+    if re.search(r"^filters:", body, re.MULTILINE):
+        return text, (
+            f"Comments in {document_path} show as text when Quarto 1 "
+            "renders it, without Calkit's filter; add it to the filters "
+            f"its front matter lists:\n\n{FILTER_CONFIG}"
+        )
+    return text[:4] + FILTER_CONFIG + text[4:], None
+
+
+# Comment threads are Quarto 2's editorial marks: a [>> ...] comment after
+# the text it's about, with that text optionally highlighted by a [!! ...]
+# mark just before it, and its replies after it, on one line. Quarto 2
+# writes the same marks as [...]{.quarto-edit-comment} when it rewrites
+# them, so that's read too.
+COMMENT_CLASS = "quarto-edit-comment"
+HIGHLIGHT_CLASS = "quarto-highlight"
+_ATTR_KEY_RE = re.compile(r"([A-Za-z_][\w.:-]*)=")
+_ATTR_NAME_RE = re.compile(r"[#.]([^\s{}#.]+)")
+_ATTR_BARE_RE = re.compile(r"[^\s}]*")
+_INCLUDE_RE = re.compile(r"\{\{<\s*include\s+(\S+)\s*>\}\}")
+# Lines that aren't paragraphs a comment can be put in, e.g., divs, math,
+# shortcodes, HTML, rules, and tables
+_NOT_PROSE_RE = re.compile(
+    r"^\s*(:::|\$\$|\{\{<|<|\||\+[-=]|(-{3,}|\*{3,}|_{3,})\s*$)"
+)
+# Lines that start a block of their own: headings and list items
+_BLOCK_START_RE = re.compile(r"^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s)")
+# A paragraph that's only an image, which Quarto makes a figure, and a
+# thread after it would make inline
+_FIGURE_RE = re.compile(r"^\s*!\[[^\n]*\]\([^)\n]*\)(\{[^{}\n]*\})?\s*$")
+# What comment text escapes, which Markdown would read as markup, e.g.,
+# math, emphasis, attributes, quotes, citations, or HTML
+_ESCAPED_RE = re.compile(r'([\\\[\]`*_$\{\}"<>~^@|])')
+# Where a highlight can't go on a line, as Markdown reads it: escapes,
+# code, shortcodes, math, links' targets, autolinks, and attributes
+_PROTECTED_RE = re.compile(
+    r"\\.|(`+)[\s\S]*?\1|\{\{<[\s\S]*?>\}\}|\$[^$]+\$|\]\([^)]*\)"
+    r"|<[^>\s]+>|\{[^{}]*\}"
+)
+
+
+@dataclass
+class CommentEntry:
+    """One message in a Quarto comment thread."""
+
+    author: str
+    text: str
+    email: str | None = None
+    date: str | None = None
+    # Attributes this version doesn't know, kept so they survive a rewrite
+    attrs: dict[str, str] = dataclasses.field(default_factory=dict)
+
+
+@dataclass
+class QuartoComment:
+    """A comment thread in a Quarto document, whose first entry is the
+    comment and the rest replies."""
+
+    entries: list[CommentEntry]
+    highlight: str | None = None
+    resolved: bool = False
+    # Its Pandoc identifier, e.g., c-3f9a2c1b, given the first time a tool
+    # edits it
+    id: str | None = None
+    # Attributes this version doesn't know, kept so they survive a rewrite
+    attrs: dict[str, str] = dataclasses.field(default_factory=dict)
+    # 1-indexed line, and where the marks start and end in it
+    line: int = 0
+    start: int = 0
+    end: int = 0
+
+    def render(self) -> str:
+        def escape(text: str) -> str:
+            return _ESCAPED_RE.sub(r"\\\1", " ".join(text.split()))
+
+        def render_attrs(
+            ident: str | None, attrs: list[tuple[str, str]]
+        ) -> str:
+            parts = [f"#{ident}"] if ident else []
+            for key, value in attrs:
+                # On one line, and without a shortcode, which Quarto runs
+                # even in an attribute, e.g., {{< env HOME >}} in a name
+                value = " ".join(value.split()).replace("{{", "{\u200b{")
+                value = value.replace("\\", "\\\\").replace('"', '\\"')
+                parts.append(f'{key}="{value}"')
+            return "{" + " ".join(parts) + "}" if parts else ""
+
+        out = f"[!! {self.highlight}]" if self.highlight else ""
+        for i, e in enumerate(self.entries):
+            attrs = [("reply-to", self.id)] if i and self.id else []
+            attrs += [
+                (k, v)
+                for k, v in [
+                    ("author", e.author),
+                    ("email", e.email),
+                    ("date", e.date),
+                ]
+                if v
+            ]
+            if not i:
+                attrs += [("resolved", "true")] if self.resolved else []
+                attrs += list(self.attrs.items())
+            attrs += list(e.attrs.items())
+            out += f"[>> {escape(e.text)}]"
+            out += render_attrs(None if i else self.id, attrs)
+        return out
+
+
+def new_comment_id() -> str:
+    import secrets
+
+    return "c-" + secrets.token_hex(4)
+
+
+def _get_code_lines(text: str) -> set[int]:
+    """The 1-indexed lines of a document's front matter and code blocks."""
+    lines = text.split("\n")
+    out: set[int] = set()
+    if lines and lines[0].rstrip() == "---":
+        end = next(
+            (
+                i
+                for i in range(1, len(lines))
+                if lines[i].rstrip() in ("---", "...")
+            ),
+            None,
+        )
+        if end is not None:
+            out.update(range(1, end + 2))
+    fence = None
+    math = False
+    for i, line in enumerate(lines, 1):
+        if i in out:
+            continue
+        # Display math, from $$ to $$
+        if fence is None and (math or line.lstrip().startswith("$$")):
+            out.add(i)
+            if line.count("$$") % 2:
+                math = not math
+            continue
+        m = _CODE_FENCE_RE.match(line)
+        if m is not None:
+            stripped = line.strip()
+            if fence is None:
+                fence = m.group(1)
+            elif stripped == fence[0] * len(stripped) and len(stripped) >= len(
+                fence
+            ):
+                fence = None
+                out.add(i)
+        if fence is not None:
+            out.add(i)
+    return out
+
+
+def _find_marks(line: str) -> list[dict]:
+    """The editorial marks in a line, outside inline code, each with its
+    kind, text, identifier, classes, attributes, and where it is."""
+
+    # The index of the bracket closing the one at i, or None
+    def find_close(i: int) -> int | None:
+        depth = 0
+        j = i
+        while j < len(line):
+            c = line[j]
+            if c == "\\":
+                j += 2
+                continue
+            if c == "`":
+                n = len(line[j:]) - len(line[j:].lstrip("`"))
+                k = line.find("`" * n, j + n)
+                j = j + n if k < 0 else k + n
+                continue
+            if c == "[":
+                depth += 1
+            elif c == "]":
+                depth -= 1
+                if depth == 0:
+                    return j
+            j += 1
+        return None
+
+    # The identifier, classes, and attributes in braces at i, and where
+    # they end, or None
+    def read_attrs(
+        i: int,
+    ) -> tuple[str, list[str], dict[str, str], int] | None:
+        ident = ""
+        classes: list[str] = []
+        attrs: dict[str, str] = {}
+        j = i + 1
+        while True:
+            while j < len(line) and line[j] == " ":
+                j += 1
+            if j >= len(line):
+                return None
+            if line[j] == "}":
+                return ident, classes, attrs, j + 1
+            m = _ATTR_NAME_RE.match(line, j)
+            if m is not None:
+                if line[j] == "#":
+                    ident = m.group(1)
+                else:
+                    classes.append(m.group(1))
+                j = m.end()
+                continue
+            m = _ATTR_KEY_RE.match(line, j)
+            if m is None:
+                return None
+            j = m.end()
+            if j < len(line) and line[j] in "\"'":
+                quote, value = line[j], []
+                j += 1
+                while j < len(line) and line[j] != quote:
+                    if line[j] == "\\" and j + 1 < len(line):
+                        j += 1
+                    value.append(line[j])
+                    j += 1
+                if j >= len(line):
+                    return None
+                attrs[m.group(1)] = "".join(value)
+                j += 1
+            else:
+                bare = _ATTR_BARE_RE.match(line, j)
+                assert bare is not None
+                attrs[m.group(1)] = bare.group(0)
+                j = bare.end()
+
+    marks = []
+    i = 0
+    while i < len(line):
+        c = line[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == "`":
+            n = len(line[i:]) - len(line[i:].lstrip("`"))
+            k = line.find("`" * n, i + n)
+            i = i + n if k < 0 else k + n
+            continue
+        if c != "[":
+            i += 1
+            continue
+        close = find_close(i)
+        if close is None:
+            i += 1
+            continue
+        marker = line[i + 1 : i + 4]
+        read = (
+            read_attrs(close + 1)
+            if line[close + 1 : close + 2] == "{"
+            else None
+        )
+        ident, classes, attrs, end = read or ("", [], {}, close + 1)
+        if marker in (">> ", "!! "):
+            kind = "comment" if marker == ">> " else "highlight"
+            text = line[i + 4 : close]
+        elif read is not None and COMMENT_CLASS in classes:
+            kind, text = "comment", line[i + 1 : close]
+        elif read is not None and HIGHLIGHT_CLASS in classes:
+            kind, text = "highlight", line[i + 1 : close]
+        else:
+            i += 1
+            continue
+        if kind == "comment":
+            text = re.sub(r"\\(.)", r"\1", text)
+        marks.append(
+            {
+                "kind": kind,
+                "text": text.strip(),
+                "ident": ident,
+                "attrs": attrs,
+                "start": i,
+                "end": end,
+            }
+        )
+        i = end
+    return marks
+
+
+def parse_comments(text: str) -> list[QuartoComment]:
+    """A Quarto document's comment threads, in order, skipping marks in
+    code and front matter."""
+
+    def to_entry(mark: dict, known: tuple[str, ...]) -> CommentEntry:
+        attrs = mark["attrs"]
+        return CommentEntry(
+            author=attrs.get("author", ""),
+            text=mark["text"],
+            email=attrs.get("email") or None,
+            date=attrs.get("date") or None,
+            attrs={k: v for k, v in attrs.items() if k not in known},
+        )
+
+    code_lines = _get_code_lines(text)
+    out = []
+    for lineno, line in enumerate(text.split("\n"), 1):
+        if lineno in code_lines or "[" not in line:
+            continue
+        marks = _find_marks(line)
+        k = 0
+        while k < len(marks):
+            mark = marks[k]
+            highlight = None
+            if (
+                mark["kind"] == "highlight"
+                and k + 1 < len(marks)
+                and marks[k + 1]["kind"] == "comment"
+                and marks[k + 1]["start"] == mark["end"]
+                and "reply-to" not in marks[k + 1]["attrs"]
+            ):
+                highlight = mark
+                k += 1
+                mark = marks[k]
+            if mark["kind"] != "comment":
+                k += 1
+                continue
+            attrs = mark["attrs"]
+            thread = QuartoComment(
+                entries=[
+                    to_entry(mark, ("author", "email", "date", "resolved"))
+                ],
+                highlight=highlight["text"] if highlight else None,
+                resolved=attrs.get("resolved", "").lower() == "true",
+                id=mark["ident"] or None,
+                line=lineno,
+                start=(highlight or mark)["start"],
+                end=mark["end"],
+            )
+            thread.attrs, thread.entries[0].attrs = thread.entries[0].attrs, {}
+            k += 1
+            while (
+                thread.id
+                and k < len(marks)
+                and marks[k]["kind"] == "comment"
+                and marks[k]["start"] == thread.end
+                and marks[k]["attrs"].get("reply-to") == thread.id
+            ):
+                known = ("author", "email", "date", "reply-to")
+                thread.entries.append(to_entry(marks[k], known))
+                thread.end = marks[k]["end"]
+                k += 1
+            out.append(thread)
+    return out
+
+
+def find_comment(
+    text: str, id: str | None = None, line: int | None = None
+) -> QuartoComment | None:
+    """A thread by its ID, with or without its ``c-``, or the first on a
+    line."""
+    for c in parse_comments(text):
+        if (id is not None and c.id in (id, f"c-{id}")) or (
+            line is not None and c.line == line
+        ):
+            return c
+    return None
+
+
+def write_comment(text: str, comment: QuartoComment) -> str:
+    """A document's text with a parsed thread's marks written over with
+    what it is now."""
+    lines = text.split("\n")
+    line = lines[comment.line - 1]
+    rendered = comment.render()
+    lines[comment.line - 1] = (
+        line[: comment.start] + rendered + line[comment.end :]
+    )
+    comment.end = comment.start + len(rendered)
+    return "\n".join(lines)
+
+
+def delete_comment(text: str, comment: QuartoComment) -> str:
+    """A document's text without a parsed thread, keeping the text it
+    highlighted."""
+    lines = text.split("\n")
+    line = lines[comment.line - 1]
+    start, end = comment.start, comment.end
+    kept = comment.highlight or ""
+    # Without the space left before it, e.g., in "text [>> note] more"
+    if (
+        not kept
+        and start > 0
+        and line[start - 1] == " "
+        and (end == len(line) or line[end] in " .,;:!?)")
+    ):
+        start -= 1
+    lines[comment.line - 1] = line[:start] + kept + line[end:]
+    return "\n".join(lines)
+
+
+def find_highlightable(src: str, text: str) -> list[int]:
+    """Where a highlight's text is on a line, outside marks, code, and the
+    like, as Markdown reads it, which is where a highlight can go."""
+    taken = [(m["start"], m["end"]) for m in _find_marks(src)]
+    taken += [(m.start(), m.end()) for m in _PROTECTED_RE.finditer(src)]
+    out = []
+    pos = src.find(text)
+    while pos >= 0:
+        end = pos + len(text)
+        if not any(s < end and pos < e for s, e in taken):
+            out.append(pos)
+        pos = src.find(text, pos + 1)
+    return out
+
+
+def get_highlight_occ(
+    text: str, line: int, column: int, highlight: str
+) -> int | None:
+    """Which time a highlight starting at a column of a line appears where
+    ``add_comment`` counts them, or None if one can't go there, e.g., in
+    code or across marks."""
+    lines = text.split("\n")
+    if (
+        not 1 <= line <= len(lines)
+        or line in _get_code_lines(text)
+        or _NOT_PROSE_RE.match(lines[line - 1]) is not None
+        or "\n" in highlight
+        or re.search(r"[\[\]]", highlight)
+        or highlight.endswith("\\")
+    ):
+        return None
+    places = find_highlightable(lines[line - 1], highlight)
+    return places.index(column) if column in places else None
+
+
+def add_comment(
+    text: str, line: int, comment: QuartoComment, occ: int = 0
+) -> tuple[str, QuartoComment]:
+    """A document's text with a thread put in the paragraph at or after a
+    line: after its highlight's ``occ``-th occurrence there, which the
+    thread highlights, or else at the paragraph's end, or on a line of its
+    own after a figure. Also returns the thread, saying where it is."""
+    lines = text.split("\n")
+    code_lines = _get_code_lines(text)
+    # Front matter is YAML, which a mark would break
+    fm = re.match(r"---[ \t]*\n(?:.*?\n)?---[ \t]*(?:\n|$)", text, re.DOTALL)
+    n_fm_lines = fm.group().rstrip("\n").count("\n") + 1 if fm else 0
+    if line <= n_fm_lines:
+        raise ValueError("Front matter can't hold a comment")
+
+    def is_prose(i: int) -> bool:
+        return (
+            i not in code_lines
+            and bool(lines[i - 1].strip())
+            and _NOT_PROSE_RE.match(lines[i - 1]) is None
+        )
+
+    first = next(
+        (i for i in range(max(line, 1), len(lines) + 1) if is_prose(i)), None
+    )
+    if first is None:
+        raise ValueError(f"No paragraph at or after line {line}")
+    # To the block's end: a heading is one line, and a list item ends where
+    # the next starts
+    last = first
+    while (
+        last < len(lines)
+        and is_prose(last + 1)
+        and _BLOCK_START_RE.match(lines[last]) is None
+        and not lines[last - 1].lstrip().startswith("#")
+    ):
+        last += 1
+    rendered = comment.render()
+    if comment.highlight:
+        if (
+            "\n" in comment.highlight
+            or re.search(r"[\[\]]", comment.highlight)
+            or comment.highlight.endswith("\\")
+        ):
+            raise ValueError(
+                "A highlight must be one line, without brackets or a final \\"
+            )
+        seen = 0
+        for i in range(first, last + 1):
+            src = lines[i - 1]
+            for pos in find_highlightable(src, comment.highlight):
+                if seen == occ:
+                    end = pos + len(comment.highlight)
+                    lines[i - 1] = src[:pos] + rendered + src[end:]
+                    comment.line, comment.start = i, pos
+                    comment.end = pos + len(rendered)
+                    return "\n".join(lines), comment
+                seen += 1
+        raise ValueError(
+            f"'{comment.highlight}' isn't in the paragraph at line {first}"
+        )
+    if first == last and _FIGURE_RE.match(lines[first - 1]):
+        after = [""] if last < len(lines) and lines[last].strip() else []
+        lines[last:last] = ["", rendered, *after]
+        comment.line, comment.start, comment.end = last + 2, 0, len(rendered)
+        return "\n".join(lines), comment
+    src = lines[last - 1]
+    stripped = src.rstrip()
+    # Before a heading's attributes, or a line's hard break
+    m = re.search(r"\s*(\{[^{}]*\}|\\)$", stripped)
+    heading = stripped.lstrip().startswith("#")
+    if heading or (m is not None and m.group(1) == "\\"):
+        pos = m.start() if m is not None else len(stripped)
+        lines[last - 1] = src[:pos] + rendered + src[pos:]
+        comment.line, comment.start = last, pos
+        comment.end = pos + len(rendered)
+        return "\n".join(lines), comment
+    # On a line of its own after the paragraph's, still in it, indented to
+    # stay in a list item or quote
+    lead = re.match(r"(\s*>\s?)*\s*(([-*+]|\d+[.)])\s+)?", src)
+    prefix = re.sub(r"[^>\s]", " ", lead.group(0)) if lead else ""
+    lines.insert(last, prefix + rendered)
+    comment.line, comment.start = last + 1, len(prefix)
+    comment.end = len(prefix) + len(rendered)
+    return "\n".join(lines), comment
+
+
+def comment_to_dict(path: str, comment: QuartoComment, text: str) -> dict:
+    """A thread as ``calkit list comments --json`` reports it, with the
+    line it's in, without marks, as what it's about."""
+    line = text.split("\n")[comment.line - 1]
+    anchor = line
+    for c in reversed([c for c in parse_comments(line)]):
+        anchor = anchor[: c.start] + (c.highlight or "") + anchor[c.end :]
+    return {
+        "id": comment.id,
+        "path": path,
+        "line": comment.line,
+        "nlines": 1,
+        "column": comment.start,
+        "end_column": comment.end,
+        "resolved": comment.resolved,
+        "issue": comment.attrs.get("issue"),
+        "highlight": (
+            {"text": comment.highlight, "occ": 0}
+            if comment.highlight
+            else None
+        ),
+        "anchor": {
+            "line": comment.line,
+            "end_line": comment.line,
+            "text": " ".join(anchor.split()),
+        },
+        "messages": [
+            {
+                "author": e.author,
+                "email": e.email,
+                "date": e.date,
+                "text": e.text,
+            }
+            for e in comment.entries
+        ],
+        "attrs": comment.attrs,
+    }
+
+
+def list_comments(
+    path: str, read: Callable[[str], str | None] | None = None
+) -> list[dict]:
+    """Every thread in a document and the files it includes, in document
+    order, so threads in an include come where it's included."""
+
+    def read_file(p: str) -> str | None:
+        if not os.path.isfile(p):
+            return None
+        with open(p, encoding="utf-8") as f:
+            return f.read()
+
+    read = read or read_file
+
+    def walk(p: str, seen: tuple[str, ...]) -> list[dict]:
+        text = read(p)
+        if text is None:
+            return []
+        code_lines = _get_code_lines(text)
+        threads = parse_comments(text)
+        out = []
+        for lineno, line in enumerate(text.split("\n"), 1):
+            out += [
+                comment_to_dict(p, c, text)
+                for c in threads
+                if c.line == lineno
+            ]
+            m = _INCLUDE_RE.search(line)
+            if m is not None and lineno not in code_lines:
+                inc = posixpath.normpath(
+                    posixpath.join(posixpath.dirname(p), m.group(1))
+                )
+                if inc not in seen:
+                    out += walk(inc, seen + (inc,))
+        return out
+
+    return walk(path, (path,))
+
+
+def comment_documents(ck_info: dict) -> list[str]:
+    """The ``.qmd`` documents whose threads, with those in the files they
+    include, are the project's: those the pipeline renders, those in the
+    usual folders of documents, e.g., ``docs``, and those declared as
+    documents, publications, or presentations."""
+    from calkit.models.core import DOCUMENT_FOLDER_NAMES, is_detected_document
+
+    out = []
+    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    for stage in stages.values():
+        if (
+            isinstance(stage, dict)
+            and stage.get("kind") == "quarto"
+            and str(stage.get("target_path", "")).endswith(".qmd")
+        ):
+            out.append(
+                posixpath.join(stage.get("wdir") or "", stage["target_path"])
+            )
+    for folder in DOCUMENT_FOLDER_NAMES:
+        for root, dirs, files in os.walk(folder):
+            dirs[:] = sorted(d for d in dirs if not d.startswith((".", "_")))
+            for f in sorted(files):
+                path = posixpath.join(Path(root).as_posix(), f)
+                if f.lower().endswith(".qmd") and is_detected_document(path):
+                    out.append(path)
+    for section in ("documents", "publications", "presentations"):
+        for item in ck_info.get(section) or []:
+            path = item.get("path") if isinstance(item, dict) else None
+            if isinstance(path, str) and path.lower().endswith(".qmd"):
+                out.append(posixpath.normpath(path))
+    return list(dict.fromkeys(out))
+
+
+def find_comment_path(ck_info: dict, id: str) -> str | None:
+    """The file with a thread, by its ID, among the project's Quarto
+    documents and the files they include."""
+    for doc in comment_documents(ck_info):
+        for c in list_comments(doc):
+            if c["id"] in (id, f"c-{id}"):
+                return str(c["path"])
+    return None

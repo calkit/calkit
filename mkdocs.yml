@@ -70,6 +70,7 @@ nav:
           - Collaborating through Word: tutorials/latex-word.md
       - quarto.md
       - myst.md
+      - typst.md
       - Office (Word and Excel): tutorials/office.md
       - Google Workspace: google-workspace.md
   - Browser extension: browser-ext/index.md

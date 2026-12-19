@@ -7411,11 +7411,10 @@ def test_post_project_document_and_label(
     ck_text = (repo_dir / "calkit.yaml").read_text()
     assert ck_text.startswith("# Kept\n")
     ck_info = ryaml.load(ck_text)
-    # Each with a stage that builds it, but MyST without a myst.yml
-    assert ck_info["documents"] == [
-        {"path": "paper/doc.typ", "title": "Typst", "stage": "paper"},
-        {"path": "notes/notes.md", "title": "Notes"},
-    ]
+    # Each with a stage that builds it, but MyST without a myst.yml, so
+    # none declared, being found by stage or, in notes/, folder, apart from
+    # those labeled
+    assert "documents" not in ck_info
     assert ck_info["publications"][1] == {
         "path": "jfm/main.tex",
         "title": "Flows",

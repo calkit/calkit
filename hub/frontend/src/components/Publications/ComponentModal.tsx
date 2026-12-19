@@ -184,6 +184,9 @@ const ComponentModal = ({
       size="2xl"
       scrollBehavior="inside"
       isCentered
+      // Chakra's scroll lock, only on the first modal, cancels wheel events
+      // outside it, so editors opened over it couldn't scroll
+      blockScrollOnMount={!codeEditor.isOpen && !stageEditor.isOpen}
     >
       <ModalOverlay />
       <ModalContent>

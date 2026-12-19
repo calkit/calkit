@@ -30,7 +30,7 @@ e.g., `#image("/figures/fit.png")`.
 
 <!-- TODO: needs human review -->
 
-`calkit new document paper/paper.typ --title "My paper"` writes a starter
+`calkit new document paper/main.typ --title "My paper"` writes a starter
 with Calkit's library beside it.
 Add `--template typst/ieee` for an IEEE paper, or `--template typst/arxiv`
 for a preprint in the style of arXiv papers, each a starter for a template
@@ -46,7 +46,7 @@ A new document gets a stage that compiles it, named for its folder,
 e.g., `paper`, unless `--stage` names another,
 in this machine's environment unless `--environment` names another.
 Add `--no-stage` to leave it out, and add one later with, e.g.,
-`calkit xr paper/paper.typ`.
+`calkit xr paper/main.typ`.
 
 ## Which Typst is used?
 

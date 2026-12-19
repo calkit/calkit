@@ -27,7 +27,7 @@ pipeline:
 
 <!-- TODO: needs human review -->
 
-`calkit new document report/report.qmd --title "My report"` writes a
+`calkit new document report/index.qmd --title "My report"` writes a
 starter with the title in its front matter.
 For a publication, use `calkit new publication` the same way,
 with `--kind`, e.g., `report`,
@@ -35,7 +35,7 @@ or `calkit new presentation` with `--kind slides`
 for a Reveal.js presentation.
 It gets a stage that renders it, named for its folder, e.g., `report`,
 unless `--stage` names another or `--no-stage` leaves it out,
-in which case add one later with, e.g., `calkit xr report/report.qmd`.
+in which case add one later with, e.g., `calkit xr report/index.qmd`.
 The hub's New document button on the Documents page does the same.
 
 ## Which Quarto is used?

@@ -6252,7 +6252,8 @@ export class ProjectsService {
    * Post Project Document Label
    *
    * Label a document a publication or presentation, moving its entry in
-   * calkit.yaml out of ``documents``.
+   * calkit.yaml out of ``documents``, or, for one found without being
+   * declared, adding one, titled as it titles itself, with its stage.
    */
   public static postProjectDocumentLabel<ThrowOnError extends boolean = true>(
     parameters: {

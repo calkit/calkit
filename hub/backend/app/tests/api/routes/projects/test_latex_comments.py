@@ -307,7 +307,7 @@ def test_latex_comments(
         ck_info["pipeline"]["stages"]["build-notes"] = {
             "kind": "typst",
             "target_path": "notes/notes.typ",
-            "pdf_path": "notes/build/notes.pdf",
+            "output_path": "notes/build/notes.pdf",
         }
         with open(ck_path, "w") as f:
             ryaml.dump(ck_info, f)

@@ -40,15 +40,25 @@ one built into a site, e.g., with Quarto or MyST, is listed by its source.
 
 Anyone with the link to a public project can open its Quarto, Typst, MyST,
 and Markdown documents in the hub's editor, without signing in.
-Saving asks them to sign in, with GitHub, Google, or email,
-and brings them back with their edits.
+Saving asks them to sign in and brings them back with their edits.
 Collaborators who can write to the project save to its default branch.
-Everyone else saves to a session of their own:
-a branch Calkit's GitHub App pushes to the project's repo,
-with a pull request for you to review and merge.
-They can pull the default branch into their session
-when it has changes they don't have.
-Sessions need Calkit's GitHub App installed on the project's repo.
+Everyone else saves to a session of their own,
+a branch with a pull request for you to review and merge,
+and can pull the default branch into it when it has changes they don't
+have.
+
+By default, a session goes in a fork of the project's repo
+in the editor's own GitHub account,
+so your GitHub Actions treat it like any outsider's pull request,
+without your repo's secrets.
+This needs them to sign in with GitHub.
+To let someone without a GitHub account save,
+add them as a collaborator, or send them an invite link,
+with Session access.
+Their sessions then go on a branch in your repo,
+which Calkit's GitHub App pushes,
+so your GitHub Actions run their edits with your repo's secrets:
+only give Session access to people you trust.
 
 ## Citing project components
 

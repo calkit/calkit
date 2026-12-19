@@ -10528,8 +10528,8 @@ export class ProjectsService {
   /**
    * Post Project Editing Session File
    *
-   * Save a file to the user's session, starting it, with a pull request,
-   * if this is its first save.
+   * Save a file to the user's session, starting it, with a fork if it
+   * goes in one, and a pull request, on its first save.
    */
   public static postProjectEditingSessionFile<
     ThrowOnError extends boolean = true,

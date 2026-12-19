@@ -1309,15 +1309,22 @@ const DocumentEditor = ({
                 ↻ Pull updates
               </Button>
             )}
-            {editingSession?.pr_url && (
+            {(editingSession?.pr_url || editingSession?.compare_url) && (
               <Link
-                href={editingSession.pr_url}
+                href={editingSession.pr_url || editingSession.compare_url || ""}
                 isExternal
                 fontSize="sm"
                 whiteSpace="nowrap"
-                title="Your saves go here for the project's owners to review"
+                title={
+                  editingSession.fork
+                    ? `Your saves go to ${editingSession.fork} for the project's owners to review`
+                    : "Your saves go here for the project's owners to review"
+                }
               >
-                Session · PR #{editingSession.pr_number}
+                Session ·{" "}
+                {editingSession.pr_number
+                  ? `PR #${editingSession.pr_number}`
+                  : "Open PR"}
               </Link>
             )}
             {(editingSession?.behind ?? 0) > 0 && (

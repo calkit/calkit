@@ -2163,8 +2163,52 @@ def test_invitation_create_and_redeem_grants_access(
         .where(UserProjectAccess.user_id == ghless.id)
     ).first()
     assert access is not None and access.role_name == "write"
+    assert not access.can_push_sessions
     r = client.get(base, headers=ghless_headers)
     assert r.status_code == 200
+    # A link for sessions grants reading, and pushing sessions to the repo,
+    # and doesn't take away more access someone already has
+    r = client.post(
+        f"{base}/invitations",
+        headers=owner_headers,
+        json={"role": "session"},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["role_name"] == "session"
+    token = r.json()["token"]
+    guest = create_random_user(db)
+    for user in (guest, ghless):
+        r = client.post(
+            f"/project-invitations/{token}",
+            headers=authentication_token_from_email(
+                client=client, email=user.email, db=db
+            ),
+        )
+        assert r.status_code == 200, r.text
+    for user, role_name in ((guest, "read"), (ghless, "write")):
+        access = db.exec(
+            select(UserProjectAccess)
+            .where(UserProjectAccess.project_id == project.id)
+            .where(UserProjectAccess.user_id == user.id)
+        ).first()
+        assert access is not None
+        db.refresh(access)
+        assert access.role_name == role_name and access.can_push_sessions
+    # As can adding a Calkit user by email
+    third = create_random_user(db)
+    r = client.post(
+        f"{base}/collaborators/by-email",
+        headers=owner_headers,
+        json={"email": third.email, "role": "session"},
+    )
+    assert r.status_code == 200, r.text
+    access = db.exec(
+        select(UserProjectAccess)
+        .where(UserProjectAccess.project_id == project.id)
+        .where(UserProjectAccess.user_id == third.id)
+    ).first()
+    assert access is not None
+    assert access.role_name == "read" and access.can_push_sessions
 
 
 def test_invitation_create_requires_admin(

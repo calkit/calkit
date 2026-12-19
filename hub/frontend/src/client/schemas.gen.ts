@@ -2662,6 +2662,17 @@ export const EditingSessionSchema = {
       ],
       title: "Default Branch",
     },
+    fork: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Fork",
+    },
     behind: {
       type: "integer",
       title: "Behind",
@@ -2688,6 +2699,17 @@ export const EditingSessionSchema = {
         },
       ],
       title: "Pr Url",
+    },
+    compare_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Compare Url",
     },
     problem: {
       anyOf: [
@@ -6404,6 +6426,12 @@ export const NativeCollaboratorPostSchema = {
       type: "string",
       title: "Email",
     },
+    role: {
+      type: "string",
+      enum: ["session", "write"],
+      title: "Role",
+      default: "write",
+    },
   },
   type: "object",
   required: ["email"],
@@ -8580,7 +8608,7 @@ export const ProjectInvitationPostSchema = {
   properties: {
     role: {
       type: "string",
-      enum: ["read", "write"],
+      enum: ["read", "session", "write"],
       title: "Role",
       default: "write",
     },

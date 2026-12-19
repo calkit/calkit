@@ -1528,6 +1528,10 @@ export type EditingSession = {
    */
   default_branch?: string | null
   /**
+   * Fork
+   */
+  fork?: string | null
+  /**
    * Behind
    */
   behind?: number
@@ -1539,6 +1543,10 @@ export type EditingSession = {
    * Pr Url
    */
   pr_url?: string | null
+  /**
+   * Compare Url
+   */
+  compare_url?: string | null
   /**
    * Problem
    */
@@ -3822,6 +3830,10 @@ export type NativeCollaboratorPost = {
    * Email
    */
   email: string
+  /**
+   * Role
+   */
+  role?: "session" | "write"
 }
 
 /**
@@ -5111,7 +5123,7 @@ export type ProjectInvitationPost = {
   /**
    * Role
    */
-  role?: "read" | "write"
+  role?: "read" | "session" | "write"
   /**
    * Expires Days
    */

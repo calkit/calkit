@@ -1125,6 +1125,10 @@ class UserProjectAccess(SQLModel, table=True):
     # The permission GitHub reports for this user on the repo ("read"/"write"/
     # "admin"), or None if GitHub grants none. Cache and drift signal.
     github_access: str | None = Field(default=None, max_length=32)
+    # Whether the hub's GitHub App pushes their editing sessions to the
+    # project's own repo, where its CI runs them with its secrets, rather
+    # than to a fork of theirs
+    can_push_sessions: bool = Field(default=False)
     invited_by_user_id: uuid.UUID | None = Field(
         default=None, foreign_key="user.id"
     )
@@ -1399,12 +1403,17 @@ class ProjectInvitation(SQLModel, table=True):
     max_uses: int | None = Field(default=None)
     use_count: int = Field(default=0)
     revoked: bool = Field(default=False)
+    # Grants pushing editing sessions to the project's repo; see
+    # UserProjectAccess
+    can_push_sessions: bool = Field(default=False)
     # Relationships
     project: Project = Relationship(back_populates="invitations")
 
     @computed_field
     @property
     def role_name(self) -> str:
+        if self.can_push_sessions and self.role_id == ROLE_IDS["read"]:
+            return "session"
         return ROLE_NAMES[self.role_id]
 
     @property
@@ -1421,7 +1430,8 @@ class ProjectInvitation(SQLModel, table=True):
 class ProjectInvitationPost(SQLModel):
     # Invite links grant collaborator access only — never admin or owner.
     # Admins are added deliberately (not via a shareable link).
-    role: Literal["read", "write"] = "write"
+    # "session" is read access plus pushing editing sessions to the repo
+    role: Literal["read", "session", "write"] = "write"
     expires_days: int | None = Field(default=None, ge=1, le=365)
     max_uses: int | None = Field(default=None, ge=1)
     # Optional label; and an address to email the invite link to.

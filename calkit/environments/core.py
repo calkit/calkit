@@ -3804,6 +3804,7 @@ def create_conda_environment_content(
 def create_julia_project_file_content(
     dependencies: list[str],
     project_name: str = "environment",
+    known_uuids: dict[str, str] | None = None,
 ) -> str:
     """Generate Julia Project.toml file content from a list of dependencies.
 
@@ -3813,21 +3814,28 @@ def create_julia_project_file_content(
         List of package names.
     project_name : str
         Name of the Julia project.
+    known_uuids : dict[str, str], optional
+        UUIDs already known by package name, e.g., from the existing
+        Project.toml, which aren't looked up again.
 
     Returns
     -------
     str
         The Project.toml file content with [deps] section populated
-        with UUIDs if Julia is available. Otherwise, includes package
-        names in comments.
+        with UUIDs if they're known or Julia is available. Otherwise,
+        includes package names in comments.
     """
     content = f'name = "{project_name}"\n'
     version = "0.1.0"
     content += f'version = "{version}"\n\n'
     if not dependencies:
         return content
-    # Try to resolve UUIDs using Julia's Pkg registry
-    uuids = _resolve_julia_package_uuids(dependencies)
+    # A package's UUID never changes, so only unknown ones are looked up
+    # in Julia's Pkg registry, which needs Julia and is slow to start
+    uuids = {p: u for p, u in (known_uuids or {}).items() if p in dependencies}
+    unknown = [p for p in dependencies if p not in uuids]
+    if unknown:
+        uuids |= _resolve_julia_package_uuids(unknown)
     if uuids:
         # We have UUIDs, create proper [deps] section
         content += "[deps]\n"

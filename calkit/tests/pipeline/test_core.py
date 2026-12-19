@@ -4634,6 +4634,64 @@ def test_to_dvc_uv_python_version_is_a_stage_input(tmp_dir):
     assert ".calkit/envs/main/.python-version" not in deps
 
 
+def test_to_dvc_package_source_ignores_bytecode(tmp_dir):
+    # Running a stage writes bytecode into the package's source, which is
+    # an input of every stage in the environment, so it has to be left out
+    # of the hash or the stages look stale right after they run
+    subprocess.check_call(["calkit", "init"])
+    with open("pyproject.toml", "w") as f:
+        f.write(
+            '[project]\nname = "my-pkg"\nversion = "0"\n'
+            'requires-python = ">=3.10"\ndependencies = []\n'
+        )
+    os.makedirs("src/my_pkg/sub/__pycache__")
+    os.makedirs("src/my_pkg/__pycache__")
+    for path in [
+        "src/my_pkg/__init__.py",
+        "src/my_pkg/sub/__init__.py",
+        "src/my_pkg/__pycache__/__init__.cpython-312.pyc",
+        "src/my_pkg/sub/__pycache__/__init__.cpython-312.pyc",
+    ]:
+        open(path, "w").close()
+    ck_info = {
+        "environments": {"main": {"kind": "uv", "path": "pyproject.toml"}},
+        "pipeline": {
+            "stages": {
+                "s": {
+                    "kind": "shell-command",
+                    "command": "echo",
+                    "environment": "main",
+                    "outputs": ["out.txt"],
+                }
+            }
+        },
+    }
+    stages = calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    assert "src/my_pkg" in stages["s"]["deps"]
+    with open(".dvcignore") as f:
+        dvcignore = f.read()
+    assert (
+        "# >>> calkit environment source ignores (managed by calkit) >>>\n"
+        "/src/my_pkg/**/__pycache__/\n"
+    ) in dvcignore
+    dvc_repo = calkit.dvc.get_dvc_repo()
+    for path, ignored in [
+        ("src/my_pkg/__pycache__/__init__.cpython-312.pyc", True),
+        ("src/my_pkg/sub/__pycache__/__init__.cpython-312.pyc", True),
+        ("src/my_pkg/__init__.py", False),
+    ]:
+        full_path = os.path.abspath(path)
+        assert dvc_repo.dvcignore.is_ignored_file(full_path) == ignored, path
+    # Gone again once no environment installs the package
+    ck_info["environments"]["main"]["path"] = ".calkit/envs/main/x.toml"
+    os.makedirs(".calkit/envs/main")
+    with open(".calkit/envs/main/x.toml", "w") as f:
+        f.write('[project]\nname = "x"\nrequires-python = ">=3.10"\n')
+    calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    with open(".dvcignore") as f:
+        assert "__pycache__" not in f.read()
+
+
 def test_sync_markdown_prunes_renamed_environments(tmp_dir):
     import calkit
     from calkit.pipeline import sync_markdown
@@ -6065,6 +6123,38 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
         "photo": f"gimp-export stages need gimp, which isn't installed; {hint}",
     }
     assert by_requirements == {"drawn": ["inkscape"], "photo": ["gimp"]}
+    # Typst from this machine is offered too, but not when an environment
+    # provides it
+    path_before = os.environ["PATH"]
+    monkeypatch.setenv("PATH", os.getcwd())
+    ck_info["pipeline"]["stages"]["paper"] = {
+        "kind": "typst",
+        "environment": "_system",
+        "target_path": "paper.typ",
+    }
+    ck_info["pipeline"]["stages"]["paper-env"] = {
+        "kind": "typst",
+        "environment": "my-pixi",
+        "target_path": "paper.typ",
+    }
+    ck_info.setdefault("environments", {})["my-pixi"] = {
+        "kind": "pixi",
+        "path": "pixi.toml",
+    }
+    by_requirements = {}
+    gated, errors = calkit.pipeline.get_gated_stages(
+        ck_info,
+        stage_names=["paper", "paper-env"],
+        interactive=False,
+        system_info={},
+        requirements_by_stage=by_requirements,
+    )
+    assert errors["paper"] == (
+        f"typst stages need typst, which isn't installed; {hint}"
+    )
+    assert by_requirements["paper"] == ["typst"]
+    assert "typst" not in by_requirements.get("paper-env", [])
+    monkeypatch.setenv("PATH", path_before)
     monkeypatch.setattr(INKSCAPE, "executables", [sys.executable])
     gated, errors = calkit.pipeline.get_gated_stages(
         ck_info, stage_names=["drawn"], interactive=False
@@ -7176,11 +7266,23 @@ def test_find_document_stages(
                         "environment": "py",
                         "script_path": "plot.py",
                     },
+                    "typ": {
+                        "kind": "typst",
+                        "environment": "_system",
+                        "target_path": "notes/notes.typ",
+                        "output_path": "build/notes.pdf",
+                    },
+                    # Its PDF beside it, by default
+                    "memo": {
+                        "kind": "typst",
+                        "environment": "_system",
+                        "target_path": "memo.typ",
+                    },
                 }
             }
         }
     )
-    for d in ["paper", "thesis", "site", "build", "elsewhere"]:
+    for d in ["paper", "thesis", "site", "build", "elsewhere", "notes"]:
         os.makedirs(d)
     # A document or a latex stage's PDF, from anywhere in the project,
     # under the stage's wdir
@@ -7197,6 +7299,11 @@ def test_find_document_stages(
         (".", "build", ["latex"], True, []),
         (".", ".", ["quarto", "latex"], True, ["paper", "thesis", "pub"]),
         (".", "plot.py", None, False, []),
+        (".", "notes/notes.typ", ["typst"], False, ["typ"]),
+        ("build", "notes.pdf", ["typst"], False, ["typ"]),
+        (".", "notes", ["typst"], True, ["typ"]),
+        (".", "memo.pdf", ["typst"], False, ["memo"]),
+        (".", "other.typ", ["typst"], False, []),
     ]:
         monkeypatch.chdir(os.path.join(tmp_path, cwd))
         project_dir, ck_info, found = find_document_stages(

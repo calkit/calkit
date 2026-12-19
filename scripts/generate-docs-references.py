@@ -18,9 +18,7 @@ from typer.core import TyperArgument, TyperCommand, TyperGroup, TyperOption
 
 from calkit.cli.main.core import app
 from calkit.models.base import Model
-from calkit.models.core import (
-    Environment,
-)
+from calkit.models.environments import Environment
 from calkit.models.pipeline import Stage
 
 # Typer's groups aren't commands, though both are documented the same way

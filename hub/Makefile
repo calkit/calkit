@@ -55,6 +55,10 @@ ports-free:
 tex-engine: ## Download the TeX Live bundles for the LaTeX editor (idempotent).
 	@bash frontend/scripts/download-tex-engine.sh
 
+.PHONY: quarto-wasm
+quarto-wasm: ## Download Quarto 2's WebAssembly build for the Quarto editor (idempotent).
+	@bash frontend/scripts/download-quarto-wasm.sh
+
 # A `up` that fails partway (a port already bound, most often) can leave
 # containers running but attached to no network, which every log reports as
 # a healthy start and every client as a dead service.
@@ -75,7 +79,7 @@ fix-unattached: dotenv ## Recreate containers left with no network by a failed u
 	fi
 
 .PHONY: dev
-dev: tex-engine dotenv ports-free fix-unattached ## Start up all containers for development.
+dev: tex-engine quarto-wasm dotenv ports-free fix-unattached ## Start up all containers for development.
 	${DOCKER_COMPOSE_DEV} up
 
 .PHONY: api-dev

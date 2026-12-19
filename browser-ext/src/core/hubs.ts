@@ -57,14 +57,23 @@ const STAGING_EMAILS = ["petebachant@gmail.com"];
  * The hub currently in use is always included, so someone already on a
  * hub they'd no longer be offered isn't stranded on a picker that can't
  * represent where they are.
+ *
+ * A hub the build has no host permission for isn't offered, since every
+ * request to it fails: the published build has none for the development
+ * hubs (see scripts/package-manifest.mjs). The default is offered either
+ * way, so the list is never empty.
  */
 export function visibleHubs(
   email: string | null,
   currentHubName: string,
+  permittedHubNames: string[],
 ): Hub[] {
   return Object.values(HUBS).filter((hub) => {
-    if (hub.name === currentHubName) {
+    if (hub.name === currentHubName || hub.name === DEFAULT_HUB_NAME) {
       return true;
+    }
+    if (!permittedHubNames.includes(hub.name)) {
+      return false;
     }
     if (hub.name === "staging") {
       return Boolean(email && STAGING_EMAILS.includes(email.toLowerCase()));

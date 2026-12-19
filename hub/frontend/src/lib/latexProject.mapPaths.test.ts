@@ -54,6 +54,20 @@ const PAPER_TEX =
 // API has it (404), and the figure lives at its source path, DVC-backed so it
 // comes back as a signed URL rather than inline content.
 const FILES: Record<string, any> = {
+  "": {
+    name: "",
+    path: "",
+    type: "dir",
+    dir_items: [
+      { name: "README.md", path: "README.md", type: "file" },
+      { name: "figures", path: "figures", type: "dir" },
+      { name: "paper", path: "paper", type: "dir" },
+    ],
+  },
+  "README.md": {
+    type: "file",
+    content: b64("# Example\n\n![Fit](figures/x-vs-y.png)\n"),
+  },
   paper: {
     name: "paper",
     path: "paper",
@@ -102,6 +116,7 @@ describe("loadLatexProject with a map-paths stage (issue #1084)", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => ({
+        ok: true,
         arrayBuffer: async () => new TextEncoder().encode("PNGDATA").buffer,
         text: async () => "PNGDATA",
       })),
@@ -148,6 +163,22 @@ describe("loadLatexProject with a map-paths stage (issue #1084)", () => {
     expect(files.map((f) => f.path)).not.toContain("paper/figures")
   })
 
+  // A README at the root would otherwise load every folder in the repo
+  it("loads only the root's files and named paths for a root document", async () => {
+    const files = await loadLatexProject(
+      "calkit",
+      "example-basic",
+      "README.md",
+      null,
+      { kinds: { text: new Set(["md", "tex"]), binary: new Set(["png"]) } },
+    )
+    const paths = files.map((f) => f.path)
+    expect(paths).toContain("README.md")
+    expect(paths).toContain("figures/x-vs-y.png")
+    expect(paths).not.toContain("paper/paper.tex")
+    expect(paths).not.toContain("paper/references.bib")
+  })
+
   it("still loads the project when there is no pipeline", async () => {
     getProjectPipeline.mockRejectedValue(new Error("no pipeline"))
     const files = await loadLatexProject(
@@ -187,6 +218,7 @@ describe("loadCalkitComponents", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => ({
+        ok: true,
         arrayBuffer: async () => new TextEncoder().encode("PNGDATA").buffer,
         text: async () => "PNGDATA",
       })),
@@ -204,6 +236,24 @@ describe("loadCalkitComponents", () => {
   it("puts calkit.sty, values.tex, and the copies beside the document", async () => {
     const fetched = new Map()
     const sources = { "paper/paper.tex": "\\usepackage{calkit}" }
+    // A signed URL that expired leaves the copy out, to be tried again,
+    // rather than its error page in its place
+    vi.mocked(fetch).mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+    } as Response)
+    const failed = await loadCalkitComponents(
+      "calkit",
+      "example-basic",
+      "paper/paper.tex",
+      sources,
+      fetched,
+    )
+    expect(failed.files.map((f) => f.path)).not.toContain(
+      "paper/_calkit/figures/x-vs-y.png",
+    )
+    expect(fetched.size).toBe(0)
+    getProjectContents.mockClear()
     const { files, problems } = await loadCalkitComponents(
       "calkit",
       "example-basic",

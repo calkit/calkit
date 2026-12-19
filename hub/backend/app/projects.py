@@ -453,7 +453,12 @@ def dvc_outputs_from_tree(project: Project, tree: RepoTree) -> dict[str, dict]:
 
     def walk(dirname: str) -> list[str]:
         found = []
-        for name in tree.listdir(dirname or None):
+        try:
+            names = tree.listdir(dirname or None)
+        except HTTPException:
+            # A symlink out of the project, which the tree won't list
+            return found
+        for name in names:
             path = os.path.join(dirname, name) if dirname else name
             if path in [".git", ".dvc"]:
                 continue
@@ -492,6 +497,7 @@ def read_project_file(
     session: Session | None = None,
     current_user: User | None = None,
     dvc_only: bool = False,
+    dvc_outs: dict[str, dict[str, Any]] | None = None,
 ) -> bytes:
     """A file's bytes at a ref, from Git or from DVC storage.
 
@@ -511,6 +517,9 @@ def read_project_file(
     Raises 400 for a path outside the project: callers reach here with one
     straight out of a request URL, and ``WorkingTree`` reads the live
     checkout. The tree refuses it too; this just answers more clearly.
+
+    ``dvc_outs``, as ``dvc_outputs_from_tree`` returns them for ``tree``,
+    saves reading them again for a caller reading many files.
     """
     if os.path.isabs(path) or ".." in path.split("/"):
         raise HTTPException(400, "Path traversal is not allowed")
@@ -519,7 +528,11 @@ def read_project_file(
         if len(data) > max_bytes:
             raise HTTPException(413, f"'{path}' is too large to read")
         return data
-    outs = dvc_outputs_from_tree(project=project, tree=tree)
+    outs = (
+        dvc_outs
+        if dvc_outs is not None
+        else dvc_outputs_from_tree(project=project, tree=tree)
+    )
     out = outs.get(path)
     if out is None or not out.get("md5"):
         what = "DVC-tracked" if dvc_only else "a file in this project"
@@ -1606,6 +1619,7 @@ def record_overleaf_links(
 # CATEGORIES_PLURAL_TO_SINGULAR, which only covers the kinds that can be
 # imported between projects, so they're listed explicitly.
 _PATH_CATEGORIES = list(CATEGORIES_PLURAL_TO_SINGULAR) + [
+    "documents",
     "presentations",
     "results",
     "tables",
@@ -2429,6 +2443,50 @@ def find_notebook_paths_in_tree(tree: RepoTree) -> list[str]:
     return found
 
 
+def get_quarto_notebook_path(stage: dict[str, Any]) -> str | None:
+    """The project-relative path of the notebook a Quarto stage renders, if
+    its target is one.
+    """
+    target_path = stage.get("target_path")
+    if (
+        stage.get("kind") != "quarto"
+        or not isinstance(target_path, str)
+        or not target_path.endswith(".ipynb")
+    ):
+        return None
+    return posixpath.normpath(
+        posixpath.join(stage.get("wdir") or "", target_path)
+    )
+
+
+def get_notebook_html_paths(
+    notebook: dict[str, Any], ck_info: dict[str, Any]
+) -> list[str]:
+    """Where a notebook's HTML rendering may be, best first.
+
+    A notebook Quarto renders is shown as its stage renders it, e.g., with
+    its title and cross-references, in the HTML its stage outputs, or else
+    the page Quarto writes beside it; otherwise, where a notebook stage writes
+    its executed copy.
+    """
+    paths = []
+    stages = (ck_info.get("pipeline") or {}).get("stages", {}) or {}
+    stage = stages.get(notebook.get("stage") or "")
+    if isinstance(stage, dict) and get_quarto_notebook_path(stage):
+        wdir = stage.get("wdir") or ""
+        for out in stage.get("outputs") or []:
+            out_path = out.get("path") if isinstance(out, dict) else out
+            if isinstance(out_path, str) and out_path.endswith(".html"):
+                paths.append(
+                    posixpath.normpath(posixpath.join(wdir, out_path))
+                )
+        paths.append(notebook["path"].removesuffix(".ipynb") + ".html")
+    paths.append(
+        get_executed_notebook_path(notebook_path=notebook["path"], to="html")
+    )
+    return list(dict.fromkeys(paths))
+
+
 def link_notebook_to_stage_and_app(
     notebook: dict[str, Any], ck_info: dict[str, Any]
 ) -> None:
@@ -2437,15 +2495,18 @@ def link_notebook_to_stage_and_app(
 
     Any stage kind counts: naming the notebook in ``notebook_path`` is what
     ties a stage to it, so a marimo stage runs one just as a
-    jupyter-notebook stage does. Shared with the notebooks listing so the
-    two can't disagree about which stage a notebook belongs to.
+    jupyter-notebook stage does, and a Quarto stage renders one it targets.
+    Shared with the notebooks listing so the two can't disagree about which
+    stage a notebook belongs to.
     """
     if not notebook.get("stage"):
         stages = (ck_info.get("pipeline") or {}).get("stages", {}) or {}
         for stage_name, stage in stages.items():
-            if isinstance(stage, dict) and stage.get(
-                "notebook_path"
-            ) == notebook.get("path"):
+            if not isinstance(stage, dict):
+                continue
+            if stage.get("notebook_path") == notebook.get(
+                "path"
+            ) or get_quarto_notebook_path(stage) == notebook.get("path"):
                 notebook["stage"] = stage_name
                 break
     # An app records the stage that builds it, so a notebook whose stage
@@ -2495,21 +2556,21 @@ def get_notebook_from_repo(
     if item_is_marimo_notebook(path, item):
         notebook["output_format"] = "source"
     else:
-        try:
-            # If the notebook has HTML output, return that
-            html_path = get_executed_notebook_path(
-                notebook_path=path, to="html"
-            )
-            html_item = get_contents_from_repo(
-                project=project,
-                repo=repo,
-                path=html_path,
-                ref=ref,
-            )
-            item = html_item
-            notebook["output_format"] = "html"
-        except HTTPException as e:
-            logger.info(f"Notebook HTML does not exist at {html_path}: {e}")
+        # If the notebook has HTML output, return that
+        for html_path in get_notebook_html_paths(notebook, ck_info):
+            try:
+                item = get_contents_from_repo(
+                    project=project,
+                    repo=repo,
+                    path=html_path,
+                    ref=ref,
+                )
+                notebook["output_format"] = "html"
+                break
+            except HTTPException as e:
+                logger.info(
+                    f"Notebook HTML does not exist at {html_path}: {e}"
+                )
     notebook["url"] = item.url
     notebook["content"] = item.content
     notebook["storage"] = item.storage

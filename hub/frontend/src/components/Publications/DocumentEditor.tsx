@@ -1,0 +1,2056 @@
+/**
+ * The hub's editor for documents like Quarto and MyST, for coauthors who
+ * work on the writing: the source beside a draft preview rendered in the
+ * browser, which runs no code, with figures, tables, and values from the
+ * pipeline flagged when they're out of date, and comment threads kept in
+ * the source. Saving commits to the project. The draft is also shown on
+ * its own, without the editor, e.g., on the files page, and in a viewer for
+ * reading and commenting.
+ */
+import {
+  Badge,
+  Box,
+  Button,
+  ButtonGroup,
+  Flex,
+  Input,
+  Kbd,
+  Link,
+  Menu,
+  MenuButton,
+  MenuItem,
+  MenuList,
+  Modal,
+  ModalBody,
+  ModalCloseButton,
+  ModalContent,
+  ModalFooter,
+  ModalHeader,
+  ModalOverlay,
+  Spinner,
+  Text,
+  VStack,
+  useColorModeValue,
+  useDisclosure,
+} from "@chakra-ui/react"
+import { Transaction } from "@codemirror/state"
+import { hoverTooltip, keymap } from "@codemirror/view"
+import { useQuery } from "@tanstack/react-query"
+import { useBlocker } from "@tanstack/react-router"
+import type { AxiosError } from "axios"
+import { EditorView } from "codemirror"
+import { load as yamlLoad } from "js-yaml"
+import mixpanel from "mixpanel-browser"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { FiFile, FiGrid, FiHash, FiImage } from "react-icons/fi"
+import { drawDiagrams } from "../../lib/diagrams"
+import HeadingContents, {
+  HEADINGS_SCRIPT,
+  type SectionProps,
+} from "../Common/HeadingContents"
+import Tooltip from "../Common/Tooltip"
+
+import { ProjectsService, type Publication } from "../../client"
+import useAuth from "../../hooks/useAuth"
+import useCustomToast from "../../hooks/useCustomToast"
+import useGitBuffers from "../../hooks/useGitBuffers"
+import {
+  type ComponentRef,
+  type DocumentEngine,
+  type FlaggedComponent,
+  findSelection,
+  flattenValues,
+  getLabel,
+} from "../../lib/documentEngine"
+import type { DocumentPreview } from "../../lib/documentPreview"
+import { handleError } from "../../lib/errors"
+import { commentDate } from "../../lib/latexComments"
+import { type ProjectFile, ext, loadLatexProject } from "../../lib/latexProject"
+import { decodeBase64Utf8 } from "../../lib/strings"
+import CodeEditorPane from "../Common/CodeEditorPane"
+import CommentsPanel from "../Common/CommentsPanel"
+import DiscardChangesDialog from "../Common/DiscardChangesDialog"
+import ComponentModal, { type ComponentTarget } from "./ComponentModal"
+import PublicationView from "./PublicationView"
+
+interface DocumentEditorProps {
+  // The kind of document, e.g., Quarto
+  engine: DocumentEngine
+  isOpen: boolean
+  onClose: () => void
+  ownerName: string
+  projectName: string
+  docPath: string
+  // The document's stage's deps, which can be outside its folder
+  deps?: string[] | null
+  commentsOpen?: boolean
+  onCommentsOpenChange?: (open: boolean) => void
+  // What the pipeline last built from the document, if it's a publication
+  publication?: Publication
+}
+
+// How long typing pauses before the draft renders, unless the engine says,
+// and before asking the hub again what it reads, which takes longer
+const RENDER_DELAY_MS = 400
+const COMPONENTS_DELAY_MS = 1500
+
+// Comments go in the panel rather than the text, and suggested changes look
+// like tracked changes
+const MARKS_CSS =
+  "[data-ck-path]:is(a,code,img),code[data-ck-stage]{cursor:pointer}" +
+  ".quarto-edit-comment{display:none}" +
+  ".quarto-highlight{background:#fff3a3}" +
+  ".quarto-insert{color:#1a7f37;text-decoration:underline}" +
+  ".quarto-delete{color:#cf222e;text-decoration:line-through}"
+
+// The page as the preview shows it: marks styled, and its scroll position
+// kept across renders, which replace the whole page, by reporting it to the
+// editor and starting from the last one
+// The page's own links: what Calkit named as a project file or stage, or a
+// link to a file in the project, is sent up to open where it came from,
+// since there's nothing at its address to load, and one within the page
+// scrolls there, since in a srcdoc frame it would load the hub's page
+const PREVIEW_LINKS =
+  "addEventListener('click',e=>{const n=e.target.closest&&e.target.closest('a[data-ck-path],code[data-ck-path],code[data-ck-stage],img[data-ck-path]');if(n){e.preventDefault();parent.postMessage({ckPreviewOpen:{path:n.dataset.ckPath,stage:n.dataset.ckStage}},'*');return}const a=e.target.closest&&e.target.closest('a[href]');if(!a)return;const h=a.getAttribute('href');if(/^(https?:|mailto:)/i.test(h)){a.target='_blank';return}e.preventDefault();if(h[0]==='#'){const t=document.getElementById(decodeURIComponent(h.slice(1)));if(t)t.scrollIntoView({behavior:'smooth'})}else parent.postMessage({ckPreviewLink:h},'*')})"
+
+// What's selected in the page, and which occurrence of that text it is, so
+// a comment can go on it in the source, and the page finds text it's asked
+// to, e.g., a comment's highlight. Cmd/Ctrl+S in the page saves, since the
+// frame keeps its key events.
+const PREVIEW_SELECTION =
+  "document.addEventListener('selectionchange',()=>{const s=getSelection();const t=String(s).trim();if(!t||!s.rangeCount)return;const r=document.createRange();r.setStart(document.body,0);r.setEnd(s.getRangeAt(0).startContainer,s.getRangeAt(0).startOffset);const before=r.toString();let n=0,i=-1;while((i=before.indexOf(t,i+1))>=0)n++;parent.postMessage({ckPreviewSelection:{text:t,n}},'*')});addEventListener('message',e=>{if(typeof e.data?.ckPreviewFind==='string'){getSelection().removeAllRanges();window.find(e.data.ckPreviewFind)}});addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='s'){e.preventDefault();parent.postMessage({ckPreviewSave:true},'*')}})"
+
+function decoratePreview(html: string, y: number): string {
+  // The style in the head, which a page updating in place keeps, e.g.,
+  // Typst's, and the script at the end of the body
+  const style = `<style>${MARKS_CSS}</style>`
+  const head = /<head\b[^>]*>/i.exec(html)
+  const styled = head
+    ? html.slice(0, head.index + head[0].length) +
+      style +
+      html.slice(head.index + head[0].length)
+    : style + html
+  const extra = `<script>addEventListener('load',()=>scrollTo(0,${Math.round(y)}));addEventListener('scroll',()=>parent.postMessage({ckPreviewScroll:scrollY},'*'),{passive:true});${PREVIEW_LINKS};${PREVIEW_SELECTION};${HEADINGS_SCRIPT}</script>`
+  // The last one, since an inlined script can hold the text too
+  const end = styled.lastIndexOf("</body>")
+  return end < 0
+    ? styled + extra
+    : styled.slice(0, end) + extra + styled.slice(end)
+}
+
+// A path in the project, from one relative to the document's folder, or to
+// the project with a slash first
+function resolvePath(dir: string, href: string): string {
+  const parts: string[] = []
+  const joined = href.startsWith("/") ? href.slice(1) : dir + href
+  // A % that isn't an escape, e.g., in a file's name, is itself
+  let decoded = joined
+  try {
+    decoded = decodeURI(joined)
+  } catch {}
+  for (const part of decoded.split("/")) {
+    if (part === "..") parts.pop()
+    else if (part && part !== ".") parts.push(part)
+  }
+  return parts.join("/")
+}
+
+type InsertKind = "figure" | "table" | "value"
+
+const IS_MAC =
+  typeof navigator !== "undefined" &&
+  /Mac|iPhone|iPad|iPod/.test(navigator.platform)
+
+// What a project declares or Calkit finds, to insert into a document
+interface ProjectObjects {
+  figures: { path: string; title: string; description?: string | null }[]
+  tables: { path: string; title: string; description?: string | null }[]
+  results: {
+    path: string
+    title: string
+    key?: string | null
+    name?: string | null
+  }[]
+}
+
+const KIND_ICONS = {
+  figure: FiImage,
+  table: FiGrid,
+  value: FiHash,
+  include: FiFile,
+}
+
+const INSERT_KEYS: Record<InsertKind, string> = {
+  figure: "F",
+  table: "T",
+  value: "V",
+}
+
+// A figure, table, or value picked from the project, written into the
+// document as Calkit's component, so it stays tied to where it came from
+function InsertComponentModal({
+  kind,
+  engine,
+  objects,
+  ownerName,
+  projectName,
+  onInsert,
+  onClose,
+}: {
+  kind: InsertKind
+  engine: DocumentEngine
+  objects: ProjectObjects | undefined
+  ownerName: string
+  projectName: string
+  onInsert: (text: string, block: boolean) => void
+  onClose: () => void
+}) {
+  const selectedBg = useColorModeValue("gray.100", "whiteAlpha.200")
+  const [query, setQuery] = useState("")
+  const [path, setPath] = useState("")
+  const [caption, setCaption] = useState("")
+  const [label, setLabel] = useState("")
+  const [key, setKey] = useState("")
+  const [format, setFormat] = useState("")
+  // A declared value's name, which the document refers to it by
+  const [name, setName] = useState<string | null>(null)
+  const options =
+    kind === "figure"
+      ? objects?.figures ?? []
+      : kind === "table"
+        ? objects?.tables ?? []
+        : objects?.results ?? []
+  const q = query.toLowerCase()
+  const shown = options.filter(
+    (o) =>
+      !q ||
+      o.title.toLowerCase().includes(q) ||
+      o.path.toLowerCase().includes(q),
+  )
+  // A results file's values, to select a key from
+  const valuesQuery = useQuery({
+    queryKey: ["projects", ownerName, projectName, "values", path],
+    queryFn: async () => {
+      const item = await ProjectsService.getProjectContents({
+        owner_name: ownerName,
+        project_name: projectName,
+        path,
+      }).then((response) => response.data)
+      const text = item.content
+        ? decodeBase64Utf8(item.content)
+        : item.url
+          ? await fetch(item.url).then((r) => r.text())
+          : ""
+      return flattenValues(
+        /\.json$/i.test(path) ? JSON.parse(text) : yamlLoad(text),
+      )
+    },
+    enabled: kind === "value" && /\.(json|ya?ml)$/i.test(path),
+    retry: false,
+  })
+  const select = (o: (typeof options)[number]) => {
+    setPath(o.path)
+    if (kind === "value") {
+      const r = o as ProjectObjects["results"][number]
+      setKey(r.key ?? "")
+      setName(r.name ?? null)
+    } else {
+      setCaption(
+        (o as ProjectObjects["figures"][number]).description || o.title,
+      )
+      setLabel(getLabel(kind === "figure" ? "fig" : "tbl", o.path))
+    }
+  }
+  const ready = !!path && (kind !== "value" || !!key)
+  const insert = () => {
+    if (kind === "value") {
+      // A name stands for its file, so the key still says which value
+      onInsert(engine.syntax.value(name ?? path, key, format), false)
+    } else {
+      const write =
+        kind === "figure" ? engine.syntax.figure : engine.syntax.table
+      onInsert(
+        write(
+          path,
+          label || getLabel(kind === "figure" ? "fig" : "tbl", path),
+          caption,
+        ),
+        true,
+      )
+    }
+  }
+  return (
+    <Modal isOpen onClose={onClose} size="xl" isCentered>
+      <ModalOverlay />
+      <ModalContent>
+        <ModalHeader fontSize="md">Insert {kind}</ModalHeader>
+        <ModalCloseButton />
+        <ModalBody>
+          <Input
+            size="sm"
+            placeholder={`Search ${kind === "value" ? "results" : `${kind}s`}`}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            autoFocus
+            mb={2}
+          />
+          <Box
+            maxH="200px"
+            overflowY="auto"
+            borderWidth="1px"
+            borderRadius="md"
+            mb={3}
+          >
+            {!objects ? (
+              <Flex justify="center" p={3}>
+                <Spinner size="sm" />
+              </Flex>
+            ) : shown.length === 0 ? (
+              <Text fontSize="sm" color="ui.dim" p={2}>
+                None found; enter a path below
+              </Text>
+            ) : (
+              shown.map((o) => (
+                <Box
+                  key={`${o.path}:${(o as { key?: string | null }).key ?? ""}`}
+                  px={2}
+                  py={1}
+                  cursor="pointer"
+                  bg={o.path === path ? selectedBg : undefined}
+                  _hover={{ bg: selectedBg }}
+                  onClick={() => select(o)}
+                >
+                  <Text fontSize="sm" noOfLines={1}>
+                    {o.title}
+                  </Text>
+                  <Text fontSize="xs" color="ui.dim" noOfLines={1}>
+                    {o.path}
+                    {(o as { key?: string | null }).key
+                      ? ` · ${(o as { key?: string | null }).key}`
+                      : ""}
+                  </Text>
+                </Box>
+              ))
+            )}
+          </Box>
+          <VStack align="stretch" spacing={2}>
+            <Input
+              size="sm"
+              placeholder={`Path, e.g., ${
+                kind === "value"
+                  ? "results/fit.json"
+                  : kind === "table"
+                    ? "results/fits.csv"
+                    : "figures/fit.png"
+              }`}
+              value={path}
+              onChange={(e) => {
+                setPath(e.target.value)
+                setName(null)
+              }}
+            />
+            {kind === "value" ? (
+              <>
+                {valuesQuery.data && valuesQuery.data.length > 0 && (
+                  <Box
+                    maxH="140px"
+                    overflowY="auto"
+                    borderWidth="1px"
+                    borderRadius="md"
+                  >
+                    {valuesQuery.data.map(([k, v]) => (
+                      <Flex
+                        key={k}
+                        px={2}
+                        py={0.5}
+                        fontSize="sm"
+                        cursor="pointer"
+                        bg={k === key ? selectedBg : undefined}
+                        _hover={{ bg: selectedBg }}
+                        onClick={() => setKey(k)}
+                      >
+                        <Text flex="1" fontFamily="mono" noOfLines={1}>
+                          {k}
+                        </Text>
+                        <Text color="ui.dim" noOfLines={1}>
+                          {String(v)}
+                        </Text>
+                      </Flex>
+                    ))}
+                  </Box>
+                )}
+                <Flex gap={2}>
+                  <Input
+                    size="sm"
+                    placeholder="Key, e.g., fit.slope"
+                    value={key}
+                    onChange={(e) => setKey(e.target.value)}
+                  />
+                  <Input
+                    size="sm"
+                    width="140px"
+                    placeholder="Format, e.g., .3f"
+                    value={format}
+                    onChange={(e) => setFormat(e.target.value)}
+                  />
+                </Flex>
+              </>
+            ) : (
+              <>
+                <Input
+                  size="sm"
+                  placeholder="Caption"
+                  value={caption}
+                  onChange={(e) => setCaption(e.target.value)}
+                />
+                <Input
+                  size="sm"
+                  placeholder={`Label, e.g., ${kind === "figure" ? "fig" : "tbl"}-fit`}
+                  value={label}
+                  onChange={(e) => setLabel(e.target.value)}
+                />
+              </>
+            )}
+          </VStack>
+        </ModalBody>
+        <ModalFooter gap={3}>
+          <Button size="sm" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            isDisabled={!ready}
+            onClick={insert}
+          >
+            Insert
+          </Button>
+        </ModalFooter>
+      </ModalContent>
+    </Modal>
+  )
+}
+
+const DocumentEditor = ({
+  engine,
+  isOpen,
+  onClose,
+  ownerName,
+  projectName,
+  docPath,
+  deps,
+  commentsOpen: commentsOpenProp,
+  onCommentsOpenChange: onCommentsOpenChangeProp,
+  publication,
+}: DocumentEditorProps) => {
+  const showToast = useCustomToast()
+  // Kept here when the page doesn't keep it, e.g., in its address
+  const [ownCommentsOpen, setOwnCommentsOpen] = useState(false)
+  const commentsOpen = onCommentsOpenChangeProp
+    ? Boolean(commentsOpenProp)
+    : ownCommentsOpen
+  const onCommentsOpenChange = onCommentsOpenChangeProp ?? setOwnCommentsOpen
+  const { user } = useAuth()
+  const viewRef = useRef<EditorView | null>(null)
+  const contentRef = useRef<HTMLElement | null>(null)
+  const frameRef = useRef<HTMLIFrameElement | null>(null)
+  const previewRef = useRef<DocumentPreview | null>(null)
+  const componentsRef = useRef<{
+    files: ProjectFile[]
+    written: ProjectFile[]
+  }>({ files: [], written: [] })
+  const fetchedRef = useRef<Map<string, ProjectFile | null>>(new Map())
+  const scrollRef = useRef(0)
+  const renderTimerRef = useRef<number | null>(null)
+  const componentsTimerRef = useRef<number | null>(null)
+  // What the hub last said the draft reads, as a key to tell a change by,
+  // or null before it's said
+  const componentsKeyRef = useRef<string | null>(null)
+  // The latest request for what the draft reads, so an older answer arriving
+  // later doesn't replace a newer one
+  const componentsSeqRef = useRef(0)
+  // Set when closing on purpose, so leaving isn't asked about again
+  const leavingRef = useRef(false)
+  const renderingRef = useRef(false)
+  const pendingRenderRef = useRef(false)
+  const initializedRef = useRef(false)
+  const commitInputRef = useRef<HTMLInputElement>(null)
+  const commitModal = useDisclosure()
+  const discardDialog = useDisclosure()
+  const [ready, setReady] = useState(false)
+  const [activePath, setActivePath] = useState(docPath)
+  const activePathRef = useRef(activePath)
+  activePathRef.current = activePath
+  const [html, setHtml] = useState<string | null>(null)
+  // The page the frame has, which an engine updating in place sends the
+  // next one to
+  const htmlRef = useRef(html)
+  htmlRef.current = html
+  const [renderError, setRenderError] = useState<string | null>(null)
+  const [rendering, setRendering] = useState(false)
+  const [loadingEngine, setLoadingEngine] = useState(true)
+  const [problems, setProblems] = useState<string[]>([])
+  const [flagged, setFlagged] = useState<FlaggedComponent[]>([])
+  const [docVersion, setDocVersion] = useState(0)
+  const [showResolvedComments, setShowResolvedComments] = useState(false)
+  const [view, setView] = useState<"draft" | "pipeline">("draft")
+  // What's open over the editor to see where it came from
+  const [target, setTarget] = useState<ComponentTarget | null>(null)
+  // What's being picked to insert at the cursor
+  const [inserting, setInserting] = useState<InsertKind | null>(null)
+  const docDir = docPath.includes("/")
+    ? docPath.slice(0, docPath.lastIndexOf("/") + 1)
+    : ""
+  // Saved here, so the pipeline's output is behind until it runs again
+  const [savedHere, setSavedHere] = useState(false)
+  const previewPath = engine.getPreviewPath(activePath, docPath)
+  const defaultMessage = `Update ${docPath}`
+  const [commitMessage, setCommitMessage] = useState(defaultMessage)
+  const git = useGitBuffers({
+    ownerName,
+    projectName,
+    enabled: ready && isOpen,
+    isEditable: (path) => engine.editable.has(ext(path)),
+    editorName: engine.name,
+  })
+  const loadFiles = (fresh?: boolean) =>
+    loadLatexProject(ownerName, projectName, docPath, deps, {
+      fresh,
+      kinds: engine.kinds,
+    })
+  const {
+    data: projectFiles,
+    error: loadError,
+    refetch: retryLoad,
+    isFetching: loadingFiles,
+  } = useQuery({
+    queryKey: [
+      "projects",
+      ownerName,
+      projectName,
+      "document-project",
+      engine.name,
+      docPath,
+    ],
+    // Fresh, at least as new as the commit read first, which is what saving
+    // checks against. Without the document itself, nothing opens to edit,
+    // since saving would replace it with what's shown.
+    queryFn: async () => {
+      const commitSha = await git.fetchRemoteHead()
+      const files = await loadFiles(true)
+      if (!files.some((f) => f.path === docPath && f.kind === "text")) {
+        throw new Error(`${docPath} not loaded`)
+      }
+      return { commitSha, files }
+    },
+    enabled: isOpen,
+    staleTime: 0,
+    retry: 1,
+  })
+  // Files and the preview's engine, once
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once, when the files arrive
+  useEffect(() => {
+    if (!projectFiles || initializedRef.current) return
+    initializedRef.current = true
+    git.addFiles(projectFiles.files, projectFiles.commitSha)
+    setActivePath(docPath)
+    setReady(true)
+  }, [projectFiles, docPath])
+  useEffect(() => {
+    if (!isOpen) return
+    leavingRef.current = false
+    mixpanel.track(`Opened ${engine.name} editor`, {
+      project: `${ownerName}/${projectName}`,
+      doc_path: docPath,
+    })
+    const preview = engine.createPreview()
+    previewRef.current = preview
+    preview.ready.then(
+      () => setLoadingEngine(false),
+      (e) => {
+        setLoadingEngine(false)
+        setRenderError(`Couldn't load ${engine.name}: ${e}`)
+      },
+    )
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== frameRef.current?.contentWindow) return
+      if (typeof event.data?.ckPreviewScroll === "number") {
+        scrollRef.current = event.data.ckPreviewScroll
+        return
+      }
+      // Only what the reader does in the page, not what its own script
+      // does, e.g., a project's, which could move the editor's selection
+      // while someone types
+      if (document.activeElement !== frameRef.current) return
+      if (event.data?.ckPreviewOpen) {
+        const { path, stage } = event.data.ckPreviewOpen
+        openTargetRef.current({
+          path: typeof path === "string" ? path : undefined,
+          stage: typeof stage === "string" ? stage : undefined,
+        })
+      } else if (typeof event.data?.ckPreviewLink === "string") {
+        // Relative to the document, without its fragment or query
+        const href = event.data.ckPreviewLink.split(/[?#]/)[0]
+        const dir = docPath.slice(0, docPath.lastIndexOf("/") + 1)
+        if (href) openTargetRef.current({ path: resolvePath(dir, href) })
+      } else if (event.data?.ckPreviewSave) {
+        requestSaveRef.current()
+      } else if (event.data?.ckPreviewSelection) {
+        // Selected in the page: selected in the source too, so a comment
+        // goes on it
+        const { text, n } = event.data.ckPreviewSelection
+        const view = viewRef.current
+        if (!view || typeof text !== "string" || typeof n !== "number") return
+        const range = findSelection(view.state.doc.toString(), text, n)
+        if (range) {
+          view.dispatch({
+            selection: { anchor: range[0], head: range[1] },
+            scrollIntoView: true,
+          })
+        }
+      }
+    }
+    window.addEventListener("message", onMessage)
+    return () => {
+      window.removeEventListener("message", onMessage)
+      if (renderTimerRef.current) window.clearTimeout(renderTimerRef.current)
+      if (componentsTimerRef.current) {
+        window.clearTimeout(componentsTimerRef.current)
+      }
+      componentsKeyRef.current = null
+      preview.terminate()
+      previewRef.current = null
+    }
+  }, [engine, isOpen, ownerName, projectName, docPath])
+  // Renders what's in the editor, one at a time, with one more queued if
+  // edits arrive meanwhile
+  const render = async () => {
+    const preview = previewRef.current
+    if (!preview) return
+    if (renderingRef.current) {
+      pendingRenderRef.current = true
+      return
+    }
+    renderingRef.current = true
+    setRendering(true)
+    try {
+      // Asked for first only, then again in the background as the text
+      // changes, so a draft doesn't wait on the hub
+      if (componentsKeyRef.current === null) await loadComponents()
+      // What Calkit writes goes last, so a copy committed to the project
+      // doesn't replace it
+      const files = new Map<string, string | Uint8Array>()
+      const add = (f: ProjectFile) =>
+        files.set(f.path, f.kind === "text" ? f.text ?? "" : f.bytes!)
+      componentsRef.current.files.forEach(add)
+      for (const [path, bytes] of git.binariesRef.current) {
+        files.set(path, bytes)
+      }
+      for (const [path, text] of git.buffersRef.current) {
+        files.set(path, text)
+      }
+      componentsRef.current.written.forEach(add)
+      preview.setFiles(files)
+      const page = await drawDiagrams(await preview.render(previewPath))
+      const frame = frameRef.current?.contentWindow
+      if (engine.updatesInPlace && frame && htmlRef.current) {
+        frame.postMessage({ ckPreviewUpdate: page }, "*")
+      } else {
+        setHtml(decoratePreview(page, scrollRef.current))
+      }
+      setRenderError(null)
+    } catch (e) {
+      setRenderError(e instanceof Error ? e.message : String(e))
+    } finally {
+      renderingRef.current = false
+      setRendering(false)
+      if (pendingRenderRef.current) {
+        pendingRenderRef.current = false
+        void renderRef.current()
+      }
+    }
+  }
+  // The latest render, which a queued one calls, so it previews the file
+  // open now
+  const renderRef = useRef(render)
+  renderRef.current = render
+  // What the draft reads, from the hub, saying whether that changed
+  const loadComponents = async (): Promise<boolean> => {
+    const seq = ++componentsSeqRef.current
+    const sources: Record<string, string> = {}
+    for (const path of git.dirtyRef.current) {
+      sources[path] = git.buffersRef.current.get(path) ?? ""
+    }
+    try {
+      const found = await engine.loadComponents(
+        ownerName,
+        projectName,
+        previewPath,
+        sources,
+        fetchedRef.current,
+      )
+      if (seq !== componentsSeqRef.current) return false
+      componentsRef.current = found
+      setProblems(found.problems)
+      setFlagged(found.flagged)
+    } catch (e) {
+      if (seq !== componentsSeqRef.current) return false
+      componentsRef.current = { files: [], written: [] }
+      setFlagged([])
+      setProblems([`Components not loaded: ${String(e)}`])
+    }
+    const key = JSON.stringify(
+      [...componentsRef.current.files, ...componentsRef.current.written].map(
+        (f) => [f.path, f.kind === "text" ? f.text : f.bytes?.length],
+      ),
+    )
+    const changed = key !== componentsKeyRef.current
+    componentsKeyRef.current = key
+    return changed
+  }
+  const loadComponentsRef = useRef(loadComponents)
+  loadComponentsRef.current = loadComponents
+  // A file the project has that the source names, e.g., a component's
+  // src, opens where it came from, by hovering or Cmd/Ctrl-clicking it
+  const getNamedPath = (text: string): string | null => {
+    const known = (p: string) =>
+      componentsRef.current.files.some((f) => f.path === p) ||
+      git.buffersRef.current.has(p) ||
+      git.binariesRef.current.has(p) ||
+      fetchedRef.current.get(p) != null
+    for (const p of [resolvePath(docDir, text), resolvePath("", text)]) {
+      if (known(p)) return p
+    }
+    return null
+  }
+  const getNamedPathRef = useRef(getNamedPath)
+  getNamedPathRef.current = getNamedPath
+  // What a click names: a file open here is shown in the editor, since one
+  // edited elsewhere would be saved separately, and anything else opens
+  // where it came from
+  const openTarget = (t: ComponentTarget) => {
+    if (t.path && !t.stage && git.textPaths.includes(t.path)) {
+      setTarget(null)
+      setActivePath(t.path)
+    } else {
+      setTarget(t)
+    }
+  }
+  const openTargetRef = useRef(openTarget)
+  openTargetRef.current = openTarget
+  const sourceLinks = useMemo(() => {
+    const find = (view: EditorView, pos: number) => {
+      const line = view.state.doc.lineAt(pos)
+      for (const m of line.text.matchAll(/[\w./-]+\.\w+/g)) {
+        const from = line.from + m.index
+        const to = from + m[0].length
+        if (pos < from || pos > to) continue
+        const path = getNamedPathRef.current(m[0])
+        return path ? { from, to, path } : null
+      }
+      return null
+    }
+    return [
+      hoverTooltip((view, pos) => {
+        const found = find(view, pos)
+        if (!found) return null
+        return {
+          pos: found.from,
+          end: found.to,
+          above: true,
+          create: () => {
+            const dom = document.createElement("button")
+            dom.textContent = "Where it came from"
+            dom.style.cssText = "padding:2px 8px;font-size:12px;cursor:pointer"
+            dom.onclick = () => openTargetRef.current({ path: found.path })
+            return { dom }
+          },
+        }
+      }),
+      EditorView.domEventHandlers({
+        click: (event, view) => {
+          if (!(event.metaKey || event.ctrlKey)) return false
+          const pos = view.posAtCoords({ x: event.clientX, y: event.clientY })
+          const found = pos === null ? null : find(view, pos)
+          if (!found) return false
+          openTargetRef.current({ path: found.path })
+          return true
+        },
+      }),
+      // Inserting Calkit's components, without knowing their syntax, into
+      // prose, as the menu does
+      keymap.of(
+        (Object.keys(INSERT_KEYS) as InsertKind[]).map((kind) => ({
+          key: `Mod-Alt-${INSERT_KEYS[kind].toLowerCase()}`,
+          run: () => {
+            if (!engine.isProse(activePathRef.current)) return false
+            setInserting(kind)
+            return true
+          },
+        })),
+      ),
+    ]
+  }, [engine])
+  // The project's figures, tables, and results, by title, to insert and
+  // to name what the document shows
+  const { data: objects } = useQuery({
+    queryKey: ["projects", ownerName, projectName, "document-objects"],
+    queryFn: async (): Promise<ProjectObjects> => {
+      const ids = { owner_name: ownerName, project_name: projectName }
+      const [figures, tables, results] = await Promise.all([
+        ProjectsService.getProjectFigures({ ...ids, limit: 100 }).then(
+          (r) => r.data.items,
+          () => [],
+        ),
+        ProjectsService.getProjectTables(ids).then(
+          (r) => r.data,
+          () => [],
+        ),
+        ProjectsService.getProjectResults(ids).then(
+          (r) => r.data,
+          () => [],
+        ),
+      ])
+      return { figures, tables, results }
+    },
+    enabled: isOpen,
+  })
+  // What the document's files show, once each
+  // biome-ignore lint/correctness/useExhaustiveDependencies: docVersion says the buffers changed
+  const referenced = useMemo(() => {
+    const seen = new Set<string>()
+    const out: ComponentRef[] = []
+    for (const p of git.textPaths) {
+      if (!engine.isProse(p)) continue
+      for (const c of engine.syntax.find(git.buffersRef.current.get(p) ?? "")) {
+        const id = `${c.kind}:${c.path}:${c.key ?? ""}`
+        if (seen.has(id)) continue
+        seen.add(id)
+        out.push(c)
+      }
+    }
+    return out
+  }, [engine, git.textPaths, docVersion, ready])
+  // A value can name its results file
+  const getResultsPath = (source: string) =>
+    objects?.results.find((r) => r.name === source)?.path ?? source
+  const getTitle = (c: ComponentRef): string => {
+    if (c.kind === "value") {
+      const path = getResultsPath(c.path)
+      return (
+        objects?.results.find((r) => r.path === path && r.key === c.key)
+          ?.title ??
+        c.key ??
+        c.path
+      )
+    }
+    const list = c.kind === "table" ? objects?.tables : objects?.figures
+    return (
+      list?.find((o) => o.path === c.path)?.title ??
+      c.path.split("/").pop() ??
+      c.path
+    )
+  }
+  // A component written at the cursor: a block on lines of its own, after
+  // the paragraph the cursor's in, and a value right where it is
+  const insert = (text: string, block: boolean) => {
+    const view = viewRef.current
+    setInserting(null)
+    if (!view) return
+    const { from, to } = view.state.selection.main
+    if (!block) {
+      view.dispatch({
+        changes: { from, to, insert: text },
+        selection: { anchor: from + text.length },
+      })
+      view.focus()
+      return
+    }
+    const doc = view.state.doc
+    let line = doc.lineAt(to)
+    while (line.text.trim() && line.number < doc.lines) {
+      const next = doc.line(line.number + 1)
+      if (!next.text.trim()) break
+      line = next
+    }
+    // Lines of its own, apart from what's around it
+    const prevLine = line.number > 1 ? doc.line(line.number - 1) : null
+    const before = line.text.trim() ? "\n\n" : prevLine?.text.trim() ? "\n" : ""
+    const nextLine = line.number < doc.lines ? doc.line(line.number + 1) : null
+    const after = !nextLine ? "\n" : nextLine.text.trim() ? "\n\n" : ""
+    // What the project needs for it first, e.g., Quarto's filter in the
+    // document's front matter, which may be another file
+    const texts = new Map(
+      git.textPaths.map((p) => [p, git.buffersRef.current.get(p) ?? ""]),
+    )
+    texts.set(activePath, doc.toString())
+    const found = engine.syntax.getSetupChange?.(activePath, previewPath, texts)
+    if (found && "problem" in found) {
+      showToast("Setup needed", found.problem, "error")
+    }
+    const setup = found && !("problem" in found) ? found : null
+    if (setup && setup.path !== activePath) {
+      const other = texts.get(setup.path) ?? ""
+      git.edit(
+        setup.path,
+        other.slice(0, setup.from) +
+          setup.insert +
+          other.slice(setup.to ?? setup.from),
+      )
+      setDocVersion((v) => v + 1)
+    }
+    const here = setup?.path === activePath ? setup : null
+    const changes: { from: number; to?: number; insert: string }[] = [
+      { from: line.to, insert: `${before}${text}${after}` },
+    ]
+    if (here) {
+      changes.unshift({
+        from: here.from,
+        to: here.to ?? here.from,
+        insert: here.insert,
+      })
+    }
+    const shift =
+      here && here.from <= line.to
+        ? here.insert.length - ((here.to ?? here.from) - here.from)
+        : 0
+    view.dispatch({
+      changes,
+      selection: { anchor: line.to + shift + before.length + text.length },
+      scrollIntoView: true,
+    })
+    view.focus()
+  }
+  const scheduleRender = () => {
+    if (renderTimerRef.current) window.clearTimeout(renderTimerRef.current)
+    renderTimerRef.current = window.setTimeout(() => {
+      renderTimerRef.current = null
+      void render()
+    }, engine.renderDelayMs ?? RENDER_DELAY_MS)
+    if (componentsTimerRef.current) {
+      window.clearTimeout(componentsTimerRef.current)
+    }
+    componentsTimerRef.current = window.setTimeout(async () => {
+      componentsTimerRef.current = null
+      if (await loadComponentsRef.current()) void renderRef.current()
+    }, COMPONENTS_DELAY_MS)
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: renders once, when ready
+  useEffect(() => {
+    scrollRef.current = 0
+    componentsKeyRef.current = null
+    if (ready) void render()
+  }, [ready, previewPath])
+  // The comment threads in the file being edited, read from it again on
+  // every edit
+  // biome-ignore lint/correctness/useExhaustiveDependencies: ready, docVersion, and mergeNonce say the buffer was loaded or changed
+  const threads = useMemo(
+    () =>
+      engine.isProse(activePath)
+        ? engine.comments.list(git.buffersRef.current.get(activePath) ?? "")
+        : { comments: [], open: 0, positions: new Map<string, number>() },
+    [engine, activePath, ready, docVersion, git.mergeNonce],
+  )
+  // A comment is an edit to the source like any other: it can be undone,
+  // and it's committed when the source is saved. Only what changed is
+  // replaced, so the undo history stays tidy.
+  const applyText = (b: string, external = false) => {
+    const view = viewRef.current
+    if (!view) return
+    const a = view.state.doc.toString()
+    let start = 0
+    while (start < a.length && start < b.length && a[start] === b[start]) {
+      start++
+    }
+    let end = 0
+    while (
+      end < a.length - start &&
+      end < b.length - start &&
+      a[a.length - 1 - end] === b[b.length - 1 - end]
+    ) {
+      end++
+    }
+    view.dispatch({
+      changes: {
+        from: start,
+        to: a.length - end,
+        insert: b.slice(start, b.length - end),
+      },
+      // Others' changes, or tidying, aren't for undoing here
+      annotations: external ? Transaction.addToHistory.of(false) : undefined,
+    })
+  }
+  // Text changed under the editor, e.g., merged from others, shown in
+  // place, keeping the cursor, scroll, and undo history
+  // biome-ignore lint/correctness/useExhaustiveDependencies: mergeNonce says the buffers changed
+  useEffect(() => {
+    const view = viewRef.current
+    const text = git.buffersRef.current.get(activePathRef.current)
+    if (view && text !== undefined && view.state.doc.toString() !== text) {
+      applyText(text, true)
+    }
+  }, [git.mergeNonce])
+  const newEntry = (text: string) => ({
+    author: user?.full_name || user?.github_username || user?.email || "",
+    email: user?.email ?? null,
+    date: commentDate(),
+    text,
+  })
+  // Applies a change to the text being edited, saying why one can't be
+  // made, e.g., the thread it's on is gone
+  const editText = (change: (text: string) => string) => {
+    const view = viewRef.current
+    if (!view) return
+    try {
+      applyText(change(view.state.doc.toString()))
+    } catch (e) {
+      showToast(
+        "Comment not changed",
+        e instanceof Error ? e.message : String(e),
+        "error",
+      )
+      throw e
+    }
+  }
+  // Throws, keeping the draft, when it can't go where the cursor is
+  const postComment = (body: string) => {
+    const view = viewRef.current
+    if (!view) return
+    const sel = view.state.selection.main
+    const text = view.state.doc.toString()
+    let next: string
+    try {
+      next = engine.comments.add(text, sel.from, sel.to, newEntry(body))
+      mixpanel.track("Commented on document", {
+        project: `${ownerName}/${projectName}`,
+        doc_path: docPath,
+        action: "add",
+        kept_in: "source",
+        in_editor: true,
+      })
+    } catch (e) {
+      showToast(
+        "Comment not added",
+        e instanceof Error ? e.message : String(e),
+        "error",
+      )
+      throw e
+    }
+    applyText(next)
+  }
+  // Show where a thread is in the source
+  const goToThread = (id: string) => {
+    const view = viewRef.current
+    const from = threads.positions.get(id)
+    if (!view || from === undefined) return
+    view.dispatch({
+      selection: { anchor: Math.min(from, view.state.doc.length) },
+      scrollIntoView: true,
+    })
+    view.focus()
+  }
+  const outputStale =
+    publication?.stage_status?.status === "stale" ||
+    savedHere ||
+    git.dirty.size > 0
+  const requestSaveRef = useRef(() => {})
+  const requestSave = () => {
+    if (git.saving || !ready) return
+    const unresolved = git.unresolved()
+    if (unresolved.length > 0) {
+      showToast(
+        "Resolve conflicts first",
+        `Remove the conflict markers (<<<<<<<) in: ${unresolved.join(", ")}`,
+        "error",
+      )
+      return
+    }
+    if (git.dirtyRef.current.size > 0) commitModal.onOpen()
+  }
+  const pull = async () => {
+    fetchedRef.current.clear()
+    const clean = await git.pullUpdates(() => loadFiles(true))
+    if (clean) scheduleRender()
+    return clean
+  }
+  // Others' pushes are merged in first, so saving never replaces them, and
+  // again if more land while saving
+  const save = async () => {
+    if (git.pulling) {
+      showToast("Not saved yet", "Pulling updates; save after", "error")
+      return
+    }
+    try {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if ((await git.behind()) && !(await pull())) {
+          commitModal.onClose()
+          return
+        }
+        const result = await git.save(commitMessage)
+        if (result === "busy") return
+        if (result === "saved") {
+          mixpanel.track(`Saved ${engine.name} changes`, {
+            project: `${ownerName}/${projectName}`,
+            doc_path: docPath,
+          })
+          setSavedHere(true)
+          setCommitMessage(defaultMessage)
+          commitModal.onClose()
+          showToast("Saved", "Changes committed", "success")
+          return
+        }
+      }
+      showToast("Not saved", "Others keep pushing; save again", "error")
+    } catch (e) {
+      if ((e as AxiosError).isAxiosError)
+        handleError(e as AxiosError, showToast)
+      else showToast("Not saved", String((e as Error).message ?? e), "error")
+    }
+  }
+  requestSaveRef.current = requestSave
+  // Cmd/Ctrl+S anywhere here, e.g., in the comments, not in an editor
+  // opened over this one, which saves its own file; through the ref, since
+  // this is set up before the files load
+  useEffect(() => {
+    if (!isOpen) return
+    const handler = (e: KeyboardEvent) => {
+      if (!((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s")) return
+      const target = e.target as Node | null
+      if (target !== document.body && !contentRef.current?.contains(target)) {
+        return
+      }
+      e.preventDefault()
+      requestSaveRef.current()
+    }
+    document.addEventListener("keydown", handler, true)
+    return () => document.removeEventListener("keydown", handler, true)
+  }, [isOpen])
+  // Leaving by the browser's back button, or reloading the page, asks
+  // first too, unless the editor stays open, e.g., comments toggled
+  const blocker = useBlocker({
+    shouldBlockFn: ({ current, next }) =>
+      !leavingRef.current &&
+      git.dirtyRef.current.size > 0 &&
+      (next.pathname !== current.pathname ||
+        !(next.search as { editor_open?: boolean }).editor_open),
+    enableBeforeUnload: () =>
+      !leavingRef.current && git.dirtyRef.current.size > 0,
+    disabled: !isOpen,
+    withResolver: true,
+  })
+  const close = () => {
+    leavingRef.current = true
+    onClose()
+  }
+  const handleClose = () => {
+    // What's being committed can't be stopped
+    if (git.saving) {
+      showToast("Saving", "Close after it's saved", "error")
+      return
+    }
+    if (git.dirty.size > 0) {
+      discardDialog.onOpen()
+      return
+    }
+    close()
+  }
+  const readOnly = [
+    ...git.readOnlyRef.current,
+    ...git.binariesRef.current.keys(),
+  ]
+    .filter(
+      (p) =>
+        !git.textPaths.includes(p) &&
+        !referenced.some((c) => c.kind !== "value" && c.path === p),
+    )
+    .sort()
+  return (
+    <>
+      <Modal
+        isOpen={isOpen}
+        onClose={handleClose}
+        size="full"
+        motionPreset="none"
+        // Chakra's lock lets only this modal's content scroll, which
+        // freezes modals opened over it; covering the page, it needs none
+        blockScrollOnMount={false}
+        // Esc closes it only when the source didn't use it, e.g., to close
+        // its search
+        closeOnEsc={false}
+      >
+        <ModalOverlay />
+        <ModalContent
+          ref={contentRef}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && !e.nativeEvent.defaultPrevented) {
+              handleClose()
+            }
+          }}
+        >
+          <Flex align="center" gap={3} px={4} py={2} borderBottomWidth="1px">
+            <Text fontWeight="bold">{activePath}</Text>
+            {git.dirty.size > 0 && (
+              <Badge colorScheme="orange" variant="subtle">
+                {git.dirty.size} unsaved
+              </Badge>
+            )}
+            {git.conflicts.size > 0 && (
+              <Badge colorScheme="red" variant="solid">
+                {git.conflicts.size} conflict
+                {git.conflicts.size > 1 ? "s" : ""}
+              </Badge>
+            )}
+            {flagged.length > 0 && (
+              <Tooltip
+                label={flagged.map((f) => `${f.key}: ${f.summary}`).join("\n")}
+                whiteSpace="pre-line"
+              >
+                <Badge colorScheme="orange" variant="solid">
+                  {flagged.length} out of date
+                </Badge>
+              </Tooltip>
+            )}
+            {git.updatesAvailable && (
+              <Button
+                size="sm"
+                colorScheme="blue"
+                onClick={pull}
+                isLoading={git.pulling}
+                title="Newer commits pushed. Pull to merge."
+              >
+                ↻ Pull updates
+              </Button>
+            )}
+            <Button
+              size="sm"
+              onClick={requestSave}
+              isLoading={git.saving}
+              isDisabled={git.dirty.size === 0 || git.pulling}
+            >
+              Save
+            </Button>
+            <Text fontSize="xs" color="ui.dim" whiteSpace="nowrap">
+              <Kbd>{IS_MAC ? "⌘" : "Ctrl"}</Kbd>+<Kbd>S</Kbd> to save
+            </Text>
+            <Button
+              size="sm"
+              variant={commentsOpen ? "solid" : "ghost"}
+              onClick={() => onCommentsOpenChange?.(!commentsOpen)}
+              isDisabled={!engine.isProse(activePath)}
+            >
+              Comments{threads.open ? ` (${threads.open})` : ""}
+            </Button>
+            <Box flex="1" />
+            <Text fontSize="xs" color="ui.dim">
+              Draft preview; code doesn't run (run pipeline for official output)
+            </Text>
+            <Link
+              href={engine.credit.href}
+              isExternal
+              fontSize="xs"
+              color="ui.dim"
+              mx={3}
+            >
+              {engine.credit.label}
+            </Link>
+            <ModalCloseButton position="static" />
+          </Flex>
+          <ModalBody p={0} overflow="hidden">
+            {!ready ? (
+              <Flex
+                height="calc(100vh - 49px)"
+                align="center"
+                justify="center"
+                direction="column"
+                gap={3}
+              >
+                {loadError && !loadingFiles ? (
+                  <>
+                    <Text color="red.500" fontSize="sm">
+                      {loadError instanceof Error
+                        ? loadError.message
+                        : String(loadError)}
+                    </Text>
+                    <Button size="sm" onClick={() => void retryLoad()}>
+                      Retry
+                    </Button>
+                  </>
+                ) : (
+                  <Spinner />
+                )}
+              </Flex>
+            ) : (
+              <Flex height="calc(100vh - 49px)">
+                <Box
+                  width="220px"
+                  borderRightWidth="1px"
+                  overflowY="auto"
+                  p={2}
+                  flexShrink={0}
+                >
+                  <Text fontSize="xs" color="ui.dim" mb={1} px={1}>
+                    Files
+                  </Text>
+                  <VStack align="stretch" spacing={0}>
+                    {git.textPaths.map((p) => (
+                      <Button
+                        key={p}
+                        size="xs"
+                        variant={p === activePath ? "solid" : "ghost"}
+                        justifyContent="flex-start"
+                        fontWeight={p === docPath ? "bold" : "normal"}
+                        color={git.conflicts.has(p) ? "red.500" : undefined}
+                        onClick={() => setActivePath(p)}
+                      >
+                        {git.conflicts.has(p)
+                          ? "⚠ "
+                          : git.dirty.has(p)
+                            ? "• "
+                            : ""}
+                        {p}
+                      </Button>
+                    ))}
+                    {readOnly.map((p) => (
+                      <Button
+                        key={p}
+                        size="xs"
+                        variant="ghost"
+                        justifyContent="flex-start"
+                        fontWeight="normal"
+                        color="ui.dim"
+                        title="Read only here; select to see where it came from"
+                        onClick={() => openTarget({ path: p })}
+                      >
+                        <Text isTruncated>{p}</Text>
+                      </Button>
+                    ))}
+                  </VStack>
+                  <Flex align="center" mt={4} mb={1} px={1}>
+                    <Text fontSize="xs" color="ui.dim" flex="1">
+                      Components
+                    </Text>
+                    <Menu placement="bottom-end" isLazy>
+                      <MenuButton
+                        as={Button}
+                        size="xs"
+                        variant="ghost"
+                        isDisabled={!engine.isProse(activePath)}
+                        title="Insert figure, table, or value"
+                      >
+                        + Insert
+                      </MenuButton>
+                      <MenuList fontSize="sm" zIndex="popover">
+                        {(Object.keys(INSERT_KEYS) as InsertKind[]).map(
+                          (kind) => (
+                            <MenuItem
+                              key={kind}
+                              icon={<Box as={KIND_ICONS[kind]} />}
+                              command={
+                                IS_MAC
+                                  ? `⌘⌥${INSERT_KEYS[kind]}`
+                                  : `Ctrl+Alt+${INSERT_KEYS[kind]}`
+                              }
+                              onClick={() => setInserting(kind)}
+                            >
+                              {kind[0].toUpperCase() + kind.slice(1)}
+                            </MenuItem>
+                          ),
+                        )}
+                      </MenuList>
+                    </Menu>
+                  </Flex>
+                  {referenced.length === 0 ? (
+                    <Text fontSize="xs" color="ui.dim" px={1}>
+                      None yet
+                    </Text>
+                  ) : (
+                    <VStack align="stretch" spacing={0}>
+                      {referenced.map((c) => {
+                        const path =
+                          c.kind === "value" ? getResultsPath(c.path) : c.path
+                        const issue = flagged.find(
+                          (f) =>
+                            f.key ===
+                            (c.kind === "value" ? `${path}:${c.key}` : path),
+                        )
+                        return (
+                          <Tooltip
+                            key={`${c.kind}:${c.path}:${c.key ?? ""}`}
+                            label={
+                              (c.kind === "value"
+                                ? `${path} · ${c.key ?? ""}`
+                                : path) + (issue ? `\n${issue.summary}` : "")
+                            }
+                            placement="right"
+                            whiteSpace="pre-line"
+                            openDelay={400}
+                          >
+                            <Button
+                              size="xs"
+                              variant="ghost"
+                              justifyContent="flex-start"
+                              fontWeight="normal"
+                              leftIcon={<Box as={KIND_ICONS[c.kind]} />}
+                              onClick={() => openTarget({ path })}
+                            >
+                              <Text isTruncated flex="1" textAlign="left">
+                                {getTitle(c)}
+                              </Text>
+                              {issue && (
+                                <Box
+                                  w="6px"
+                                  h="6px"
+                                  borderRadius="full"
+                                  bg="orange.400"
+                                  ml={1}
+                                  flexShrink={0}
+                                />
+                              )}
+                            </Button>
+                          </Tooltip>
+                        )
+                      })}
+                    </VStack>
+                  )}
+                </Box>
+                <Box flex="1" borderRightWidth="1px" minW={0}>
+                  <CodeEditorPane
+                    key={activePath}
+                    initialDoc={git.buffersRef.current.get(activePath) ?? ""}
+                    path={activePath}
+                    viewRef={viewRef}
+                    onChange={(text) => {
+                      git.edit(activePath, text)
+                      setDocVersion((v) => v + 1)
+                      scheduleRender()
+                    }}
+                    onModEnter={requestSave}
+                    extensions={sourceLinks}
+                  />
+                </Box>
+                <Flex flex="1" minW={0} direction="column" bg="white">
+                  {publication && (
+                    <Flex
+                      align="center"
+                      gap={2}
+                      px={2}
+                      py={1}
+                      borderBottomWidth="1px"
+                      bg="gray.50"
+                    >
+                      <ButtonGroup size="xs" isAttached variant="outline">
+                        <Button
+                          isActive={view === "draft"}
+                          onClick={() => setView("draft")}
+                        >
+                          Draft
+                        </Button>
+                        <Button
+                          isActive={view === "pipeline"}
+                          onClick={() => setView("pipeline")}
+                        >
+                          Pipeline output
+                        </Button>
+                      </ButtonGroup>
+                      {view === "pipeline" && outputStale && (
+                        <Tooltip label="Run pipeline to update">
+                          <Badge colorScheme="orange">Out of date</Badge>
+                        </Tooltip>
+                      )}
+                    </Flex>
+                  )}
+                  {problems.length > 0 && view === "draft" && (
+                    <Box
+                      px={3}
+                      py={1}
+                      fontSize="xs"
+                      bg="orange.50"
+                      color="orange.800"
+                      borderBottomWidth="1px"
+                    >
+                      {problems.join("; ")}
+                    </Box>
+                  )}
+                  {/* Kept mounted while hidden, so the draft keeps its
+                      scroll position */}
+                  <Box
+                    flex="1"
+                    minH={0}
+                    position="relative"
+                    display={view === "draft" ? "block" : "none"}
+                  >
+                    {html ? (
+                      <iframe
+                        ref={frameRef}
+                        title="Preview"
+                        srcDoc={html}
+                        sandbox="allow-scripts allow-popups"
+                        style={{ width: "100%", height: "100%", border: 0 }}
+                      />
+                    ) : renderError && !rendering ? null : (
+                      <Flex
+                        height="100%"
+                        align="center"
+                        justify="center"
+                        direction="column"
+                        gap={2}
+                        color="gray.500"
+                      >
+                        <Spinner />
+                        <Text fontSize="sm">
+                          {loadingEngine
+                            ? `Loading ${engine.name}`
+                            : "Rendering"}
+                        </Text>
+                      </Flex>
+                    )}
+                    {renderError && (
+                      <Box
+                        position="absolute"
+                        left={0}
+                        right={0}
+                        bottom={0}
+                        // With nothing rendered yet, the error is the pane
+                        top={html ? undefined : 0}
+                        maxH={html ? "40vh" : undefined}
+                        overflowY="auto"
+                        bg="gray.900"
+                        color="gray.100"
+                        fontFamily="mono"
+                        fontSize="xs"
+                        whiteSpace="pre-wrap"
+                        p={2}
+                      >
+                        {renderError}
+                      </Box>
+                    )}
+                    {rendering && html && (
+                      <Spinner
+                        size="sm"
+                        position="absolute"
+                        top={2}
+                        right={4}
+                        color="ui.main"
+                      />
+                    )}
+                  </Box>
+                  {publication && view === "pipeline" && (
+                    <Box flex="1" minH={0} overflow="hidden">
+                      <PublicationView publication={publication} />
+                    </Box>
+                  )}
+                </Flex>
+                {commentsOpen && engine.isProse(activePath) && (
+                  <Box
+                    w="280px"
+                    flexShrink={0}
+                    borderLeftWidth="1px"
+                    overflowY="auto"
+                    p={2}
+                  >
+                    <CommentsPanel
+                      comments={threads.comments}
+                      canComment
+                      canResolve
+                      showResolved={showResolvedComments}
+                      onShowResolvedChange={setShowResolvedComments}
+                      emptyText="Select text in source to comment"
+                      onHighlightClick={(c) => goToThread(c.id)}
+                      onPostComment={(body) => postComment(body)}
+                      onPostReply={(parentId, body) =>
+                        editText((text) =>
+                          engine.comments.reply(text, parentId, newEntry(body)),
+                        )
+                      }
+                      onResolve={(id, resolved) => {
+                        try {
+                          editText((text) =>
+                            engine.comments.resolve(text, id, resolved),
+                          )
+                        } catch {}
+                      }}
+                    />
+                  </Box>
+                )}
+              </Flex>
+            )}
+          </ModalBody>
+        </ModalContent>
+      </Modal>
+      <Modal
+        isOpen={commitModal.isOpen}
+        onClose={commitModal.onClose}
+        size={{ base: "sm", md: "md" }}
+        isCentered
+        initialFocusRef={commitInputRef}
+        motionPreset="none"
+      >
+        <ModalOverlay />
+        <ModalContent
+          as="form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void save()
+          }}
+        >
+          <ModalHeader>Describe your change</ModalHeader>
+          <ModalCloseButton />
+          <ModalBody>
+            <Input
+              autoComplete="off"
+              ref={commitInputRef}
+              value={commitMessage}
+              onChange={(e) => setCommitMessage(e.target.value)}
+              placeholder={defaultMessage}
+            />
+          </ModalBody>
+          <ModalFooter gap={3}>
+            <Button onClick={commitModal.onClose} isDisabled={git.saving}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              type="submit"
+              isLoading={git.saving}
+              isDisabled={git.pulling}
+            >
+              Save
+            </Button>
+          </ModalFooter>
+        </ModalContent>
+      </Modal>
+      <DiscardChangesDialog
+        isOpen={discardDialog.isOpen || blocker.status === "blocked"}
+        onKeepEditing={() => {
+          discardDialog.onClose()
+          blocker.reset?.()
+        }}
+        onDiscard={() => {
+          discardDialog.onClose()
+          if (git.saving) {
+            showToast("Saving", "Close after it's saved", "error")
+            blocker.reset?.()
+            return
+          }
+          leavingRef.current = true
+          if (blocker.status === "blocked") blocker.proceed()
+          else close()
+        }}
+      />
+      {inserting && (
+        <InsertComponentModal
+          kind={inserting}
+          engine={engine}
+          objects={objects}
+          ownerName={ownerName}
+          projectName={projectName}
+          onInsert={insert}
+          onClose={() => setInserting(null)}
+        />
+      )}
+      {target && (
+        <ComponentModal
+          isOpen
+          onClose={() => setTarget(null)}
+          ownerName={ownerName}
+          projectName={projectName}
+          target={target}
+          editorPaths={git.textPaths}
+          onOpenInEditor={(path) => {
+            setTarget(null)
+            setActivePath(path)
+          }}
+          bytes={(() => {
+            const file = target.path
+              ? componentsRef.current.files.find((f) => f.path === target.path)
+              : undefined
+            return (
+              file?.bytes ??
+              (target.path
+                ? git.binariesRef.current.get(target.path)
+                : undefined)
+            )
+          })()}
+          summary={
+            flagged.find((f) => f.key === target.path)?.summary ?? undefined
+          }
+          onChanged={() => {
+            // What it shows may have been made again
+            if (target.path) fetchedRef.current.delete(target.path)
+            scheduleRender()
+          }}
+        />
+      )}
+    </>
+  )
+}
+
+export default DocumentEditor
+
+interface DocumentViewProps {
+  engine: DocumentEngine
+  ownerName: string
+  projectName: string
+  docPath: string
+  height?: string
+  // Text selected in the page, and which occurrence of it that is
+  onSelection?: (selection: { text: string; n: number }) => void
+  // Text for the page to find and select
+  find?: { text: string } | null
+  // Changed to render it again, e.g., after its source changed
+  reloadKey?: number
+  // A branch, tag, or commit to show it at, rather than the project's head
+  gitRef?: string
+  // Where to show its headings as a table of contents
+  contentsContainer?: HTMLElement | null
+  section?: SectionProps["section"]
+  onSectionChange?: SectionProps["onSectionChange"]
+}
+
+// A document as the editor's draft shows it, without the editor, e.g., on
+// the files page, with its components opening where they came from
+export const DocumentView = ({
+  engine,
+  ownerName,
+  projectName,
+  docPath,
+  height = "calc(100vh - 200px)",
+  onSelection,
+  find,
+  reloadKey = 0,
+  gitRef,
+  contentsContainer,
+  section,
+  onSectionChange,
+}: DocumentViewProps) => {
+  const onSelectionRef = useRef(onSelection)
+  onSelectionRef.current = onSelection
+  const scrollRef = useRef(0)
+  const shownPathRef = useRef<string | null>(null)
+  const frameRef = useRef<HTMLIFrameElement | null>(null)
+  const filesRef = useRef<ProjectFile[]>([])
+  const [html, setHtml] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [target, setTarget] = useState<ComponentTarget | null>(null)
+  const [version, setVersion] = useState(0)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: version renders it again after a component it shows changed
+  useEffect(() => {
+    let cancelled = false
+    const preview = engine.createPreview()
+    const previewPath = engine.getPreviewPath(docPath, docPath)
+    // Another document starts from the top, while the same one rendered
+    // again stays where it was, showing the last page until the next
+    if (shownPathRef.current !== docPath) {
+      shownPathRef.current = docPath
+      scrollRef.current = 0
+      setHtml(null)
+    }
+    setError(null)
+    // The document's files, then what the hub says it reads, which goes
+    // last so a committed copy doesn't replace it
+    Promise.all([
+      loadLatexProject(ownerName, projectName, docPath, null, {
+        kinds: engine.kinds,
+        ref: gitRef,
+      }),
+      engine
+        .loadComponents(
+          ownerName,
+          projectName,
+          previewPath,
+          {},
+          new Map(),
+          gitRef,
+        )
+        .catch(() => ({ files: [], written: [] })),
+      preview.ready,
+    ])
+      .then(async ([projectFiles, found]) => {
+        const files = new Map<string, string | Uint8Array>()
+        const add = (f: ProjectFile) =>
+          files.set(f.path, f.kind === "text" ? f.text ?? "" : f.bytes!)
+        found.files.forEach(add)
+        projectFiles.forEach(add)
+        found.written.forEach(add)
+        filesRef.current = [...found.files, ...projectFiles]
+        preview.setFiles(files)
+        const page = await drawDiagrams(await preview.render(previewPath))
+        if (!cancelled) setHtml(decoratePreview(page, scrollRef.current))
+      })
+      .catch((e) => {
+        if (!cancelled) setError(e instanceof Error ? e.message : String(e))
+      })
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== frameRef.current?.contentWindow) return
+      if (typeof event.data?.ckPreviewScroll === "number") {
+        scrollRef.current = event.data.ckPreviewScroll
+        return
+      }
+      // Only what the reader does in the page, not what its own script
+      // does, e.g., a project's, which could move the editor's selection
+      // while someone types
+      if (document.activeElement !== frameRef.current) return
+      if (event.data?.ckPreviewOpen) {
+        const { path, stage } = event.data.ckPreviewOpen
+        setTarget({
+          path: typeof path === "string" ? path : undefined,
+          stage: typeof stage === "string" ? stage : undefined,
+        })
+      } else if (typeof event.data?.ckPreviewLink === "string") {
+        const href = event.data.ckPreviewLink.split(/[?#]/)[0]
+        const dir = docPath.slice(0, docPath.lastIndexOf("/") + 1)
+        if (href) setTarget({ path: resolvePath(dir, href) })
+      } else if (event.data?.ckPreviewSelection) {
+        const { text, n } = event.data.ckPreviewSelection
+        if (typeof text === "string" && typeof n === "number") {
+          onSelectionRef.current?.({ text, n })
+        }
+      }
+    }
+    window.addEventListener("message", onMessage)
+    return () => {
+      cancelled = true
+      window.removeEventListener("message", onMessage)
+      preview.terminate()
+    }
+  }, [engine, ownerName, projectName, docPath, version, reloadKey, gitRef])
+  useEffect(() => {
+    if (find) {
+      frameRef.current?.contentWindow?.postMessage(
+        { ckPreviewFind: find.text },
+        "*",
+      )
+    }
+  }, [find])
+  return (
+    <Box height={height} borderRadius="lg" overflow="hidden">
+      {html ? (
+        <iframe
+          ref={frameRef}
+          title="Rendered"
+          srcDoc={html}
+          sandbox="allow-scripts allow-popups"
+          style={{
+            width: "100%",
+            height: "100%",
+            border: 0,
+            background: "white",
+          }}
+        />
+      ) : error ? (
+        <Text color="red.400" fontSize="sm" whiteSpace="pre-wrap">
+          {error}
+        </Text>
+      ) : (
+        <Flex height="100%" align="center" justify="center" gap={2}>
+          <Spinner size="sm" />
+          <Text fontSize="sm">Rendering</Text>
+        </Flex>
+      )}
+      <HeadingContents
+        frameRef={frameRef}
+        container={contentsContainer}
+        section={section}
+        onSectionChange={onSectionChange}
+      />
+      {target && (
+        <ComponentModal
+          isOpen
+          onClose={() => setTarget(null)}
+          ownerName={ownerName}
+          projectName={projectName}
+          target={target}
+          bytes={
+            target.path
+              ? filesRef.current.find((f) => f.path === target.path)?.bytes
+              : undefined
+          }
+          onChanged={() => setVersion((v) => v + 1)}
+        />
+      )}
+    </Box>
+  )
+}
+
+interface DocumentViewerProps {
+  engine: DocumentEngine
+  isOpen: boolean
+  onClose: () => void
+  ownerName: string
+  projectName: string
+  docPath: string
+  title: string
+  // Whether comments can be added, which commits them to the project
+  canComment: boolean
+  onEdit?: () => void
+}
+
+// A document to read and comment on, not edit, in a modal: comments go on
+// text selected in the page, and each is committed to the source as it's
+// posted
+export const DocumentViewer = ({
+  engine,
+  isOpen,
+  onClose,
+  ownerName,
+  projectName,
+  docPath,
+  title,
+  canComment,
+  onEdit,
+}: DocumentViewerProps) => {
+  const showToast = useCustomToast()
+  const { user } = useAuth()
+  const [source, setSource] = useState<string | null>(null)
+  const [selection, setSelection] = useState<{
+    text: string
+    n: number
+  } | null>(null)
+  const [find, setFind] = useState<{ text: string } | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [showResolved, setShowResolved] = useState(false)
+  // The source as the project has it now, so a comment never replaces what
+  // others pushed
+  const readSource = async (): Promise<string> => {
+    const item = await ProjectsService.getProjectContents({
+      owner_name: ownerName,
+      project_name: projectName,
+      path: docPath,
+      ttl: 0,
+    }).then((response) => response.data)
+    return decodeBase64Utf8(item.content ?? "")
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reads the document it's opened on
+  useEffect(() => {
+    if (!isOpen) return
+    setSource(null)
+    setSelection(null)
+    readSource().then(setSource, (e) => handleError(e, showToast))
+  }, [isOpen, ownerName, projectName, docPath])
+  const threads = useMemo(
+    () =>
+      source === null
+        ? { comments: [], open: 0, positions: new Map<string, number>() }
+        : engine.comments.list(source),
+    [engine, source],
+  )
+  const newEntry = (text: string) => ({
+    author: user?.full_name || user?.github_username || user?.email || "",
+    email: user?.email ?? null,
+    date: commentDate(),
+    text,
+  })
+  // Throws, keeping the draft, when it can't be saved
+  const commit = async (change: (text: string) => string) => {
+    try {
+      const text = await readSource()
+      const next = change(text)
+      if (next === text) return
+      const file = new File([next], docPath.split("/").pop() || docPath, {
+        type: "text/plain",
+      })
+      await ProjectsService.putProjectContents({
+        owner_name: ownerName,
+        project_name: projectName,
+        path: docPath,
+        "content-length": file.size,
+        bodyProjectsPutProjectContents: {
+          file,
+          message: `Comment on ${docPath}`,
+        },
+      })
+      setSource(next)
+      setReloadKey((k) => k + 1)
+    } catch (e) {
+      showToast(
+        "Comment not saved",
+        e instanceof Error ? e.message : String(e),
+        "error",
+      )
+      throw e
+    }
+  }
+  const postComment = (body: string) => {
+    if (!selection) {
+      showToast("Comment not saved", "Select text to comment on", "error")
+      throw new Error("Nothing selected")
+    }
+    const { text: selected, n } = selection
+    return commit((text) => {
+      const range = findSelection(text, selected, n)
+      if (!range) throw new Error("Selected text not found in source")
+      return engine.comments.add(text, range[0], range[1], newEntry(body))
+    }).then(() => setSelection(null))
+  }
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      size="6xl"
+      isCentered
+      motionPreset="none"
+    >
+      <ModalOverlay />
+      <ModalContent h="85vh">
+        <ModalHeader display="flex" alignItems="center" gap={3} pr={14}>
+          <Text noOfLines={1}>{title}</Text>
+          <Badge flexShrink={0}>{engine.name}</Badge>
+          {onEdit && (
+            <Button size="sm" ml="auto" onClick={onEdit}>
+              Edit
+            </Button>
+          )}
+        </ModalHeader>
+        <ModalCloseButton />
+        <ModalBody display="flex" gap={3} pb={4} minH={0}>
+          <Box flex={1} minW={0}>
+            <DocumentView
+              engine={engine}
+              ownerName={ownerName}
+              projectName={projectName}
+              docPath={docPath}
+              height="100%"
+              onSelection={canComment ? setSelection : undefined}
+              find={find}
+              reloadKey={reloadKey}
+            />
+          </Box>
+          <Box w="300px" flexShrink={0} overflowY="auto">
+            {canComment && selection && (
+              <Text fontSize="xs" color="gray.500" mb={2} noOfLines={2}>
+                On “{selection.text}”
+              </Text>
+            )}
+            <CommentsPanel
+              comments={threads.comments}
+              isLoading={source === null}
+              canComment={canComment}
+              canResolve={canComment}
+              showResolved={showResolved}
+              onShowResolvedChange={setShowResolved}
+              emptyText={
+                canComment
+                  ? "Select text in document to comment"
+                  : "No comments"
+              }
+              onHighlightClick={(c) =>
+                c.highlightText && setFind({ text: c.highlightText })
+              }
+              onPostComment={(body) => postComment(body)}
+              onPostReply={(parentId, body) =>
+                commit((text) =>
+                  engine.comments.reply(text, parentId, newEntry(body)),
+                )
+              }
+              onResolve={(id, resolved) => {
+                void commit((text) =>
+                  engine.comments.resolve(text, id, resolved),
+                ).catch(() => {})
+              }}
+            />
+          </Box>
+        </ModalBody>
+      </ModalContent>
+    </Modal>
+  )
+}

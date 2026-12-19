@@ -16,13 +16,22 @@ import sys
 import tempfile
 import uuid
 import zipfile
+from collections.abc import Callable
 from copy import deepcopy
 from datetime import date as date_type
 from datetime import datetime, timedelta
 from fnmatch import fnmatch
 from io import StringIO
 from pathlib import Path, PurePosixPath
-from typing import Annotated, Any, Literal, NamedTuple, Optional, cast
+from typing import (
+    Annotated,
+    Any,
+    Literal,
+    NamedTuple,
+    Optional,
+    cast,
+    get_args,
+)
 from urllib.parse import quote, urlparse
 
 import bibtexparser
@@ -63,14 +72,18 @@ import calkit.core
 import calkit.detect
 import calkit.environments
 import calkit.environments.texlive
+import calkit.git
 import calkit.google
 import calkit.latex
+import calkit.myst
 import calkit.pipeline
 import calkit.provenance
+import calkit.quarto
 import calkit.questions
 import calkit.references.values
 import calkit.resources
 import calkit.templates
+import calkit.typst
 from app import (
     arxiv,
     cache,
@@ -93,6 +106,8 @@ from app.config import settings
 from app.core import (
     CATEGORIES_PLURAL_TO_SINGULAR,
     CATEGORIES_SINGULAR_TO_PLURAL,
+    get_cli_env,
+    get_title_from_text,
     load_yaml_fast,
     normalize_artifact_path,
     params_from_url,
@@ -134,6 +149,7 @@ from app.models import (
     Dataset,
     DatasetForImport,
     DatasetPublic,
+    Document,
     Figure,
     FileLock,
     GitRef,
@@ -149,6 +165,8 @@ from app.models import (
     LatexComponentsRequest,
     Message,
     MiscArtifact,
+    MystComponents,
+    MystComponentsRequest,
     Notebook,
     Notification,
     Org,
@@ -179,6 +197,8 @@ from app.models import (
     PublicationComponent,
     PublicationComponents,
     PublicationKind,
+    QuartoComponents,
+    QuartoComponentsRequest,
     Question,
     QuestionEvidence,
     QuestionEvidenceValue,
@@ -188,6 +208,8 @@ from app.models import (
     Result,
     StageStatus,
     Table,
+    TypstComponents,
+    TypstComponentsRequest,
     User,
     UserOrgMembership,
     UserProjectAccess,
@@ -232,6 +254,11 @@ from app.storage import (
     remove_gcs_content_type,
 )
 from calkit.models import ProjectStatus
+from calkit.models.core import (
+    DOCUMENT_FOLDER_NAMES,
+    FOLDER_DOCUMENT_EXTENSIONS,
+    is_detected_document,
+)
 from calkit.models.core import Dataset as CkDataset
 from calkit.models.core import Figure as CkFigure
 from calkit.models.core import ImportedDataset as CkImportedDataset
@@ -239,7 +266,7 @@ from calkit.models.io import InputsFromStageOutputs
 from calkit.models.pipeline import LatexStage as CkLatexStage
 from calkit.models.pipeline import Pipeline as CkPipeline
 from calkit.models.pipeline import Stage as CkStage
-from calkit.notebooks import get_executed_notebook_path
+from calkit.models.pipeline import get_document_paths
 from calkit.reproducibility import ReproCheck, check_reproducibility
 
 logging.basicConfig(level=logging.INFO)
@@ -683,6 +710,7 @@ def post_project_upload(
             [sys.executable, "-m", "calkit", "add", "."],
             cwd=str(repo.working_dir),
             stdin=subprocess.DEVNULL,
+            env=get_cli_env(),
         )
     except subprocess.CalledProcessError as e:
         logger.exception(f"calkit add failed for uploaded project: {e}")
@@ -1057,6 +1085,46 @@ def post_project(
     repo_html_url = f"https://github.com/{owner_name}/{repo_name}"
     repo_api_url = f"https://api.github.com/repos/{owner_name}/{repo_name}"
     resp = requests.get(repo_api_url, headers=headers)
+    # A project in a folder goes by the name in its own calkit.yaml, which is
+    # how the CLI addresses it, over a form's guess from the folder or repo;
+    # one not pushed yet, or sent another name, keeps the name it's sent,
+    # e.g., from the CLI, which read it locally
+    guesses = {
+        posixpath.basename(project_in.path or "").lower(),
+        repo_name.lower().removesuffix(".git"),
+    }
+    named_in = None
+    if (
+        project_in.path is not None
+        and resp.status_code == 200
+        and project_in.name in guesses
+    ):
+        try:
+            ck_resp = requests.get(
+                f"{repo_api_url}/contents/{project_in.path}/calkit.yaml",
+                headers=headers | {"Accept": "application/vnd.github.raw"},
+                timeout=15,
+            )
+            folder_ck_info = (
+                load_yaml_fast(ck_resp.text)
+                if ck_resp.status_code == 200
+                else None
+            )
+        except Exception as e:
+            logger.info(f"Can't read {project_in.path}/calkit.yaml: {e}")
+            folder_ck_info = None
+        if isinstance(folder_ck_info, dict):
+            folder_name = folder_ck_info.get("name")
+            if isinstance(folder_name, str) and len(folder_name.strip()) >= 3:
+                named_in = f"{project_in.path}/calkit.yaml"
+                project_in.name = folder_name.strip().lower()
+                if SUBPROJECT_SEP in project_in.name:
+                    raise HTTPException(
+                        400,
+                        f"Name in {named_in} can't contain '{SUBPROJECT_SEP}'",
+                    )
+                if len(project_in.name) > 255:
+                    raise HTTPException(400, f"Name in {named_in} is too long")
     # A repo can hold several projects, e.g., examples in subfolders, but
     # each folder only one
     occupied = any(
@@ -1085,7 +1153,9 @@ def post_project(
         ).first()
     ):
         raise HTTPException(
-            409, f"Name '{project_in.name}' is already used by another project"
+            409,
+            f"Name '{project_in.name}' is already used by another project"
+            + (f"; rename it in {named_in}" if named_in else ""),
         )
     elif resp.status_code == 404:
         if project_in.git_repo_exists:
@@ -2731,15 +2801,26 @@ def put_project_contents(
     repo = get_repo(
         project=project, user=current_user, session=session, ttl=None
     )
-    dirname = os.path.dirname(path)
-    os.makedirs(os.path.join(repo.working_dir, dirname), exist_ok=True)
-    with open(os.path.join(repo.working_dir, path), "wb") as f:
+    # Relative to the project, as reads are, which may be a folder of the
+    # repo
+    project_dir = get_project_dir(repo, project.path)
+    fpath = os.path.join(project_dir, path)
+    if (
+        not path.strip("/")
+        or ".git" in path.split("/")
+        or not _inside(project_dir, fpath)
+        or _inside(os.path.join(str(repo.working_dir), ".git"), fpath)
+        or os.path.isdir(fpath)
+    ):
+        raise HTTPException(400, "Path must name a file in the project")
+    os.makedirs(os.path.dirname(fpath), exist_ok=True)
+    with open(fpath, "wb") as f:
         f.write(file.file.read())
-    repo.git.add(path)
-    if repo.git.diff(["--staged", path]):
+    repo.git.add(fpath)
+    if repo.git.diff(["--staged", fpath]):
         commit_message = message or f"Upload {path} from web"
         repo.git.commit(["-m", commit_message])
-        push_and_expire(project, repo)
+        push_and_expire(project, repo, in_folder=True)
     else:
         raise HTTPException(
             400,
@@ -2752,7 +2833,7 @@ def put_project_contents(
         name=os.path.basename(path),
         path=path,
         type="file",
-        size=os.path.getsize(os.path.join(repo.working_dir, path)),
+        size=os.path.getsize(fpath),
         in_repo=True,
     )
 
@@ -5085,10 +5166,27 @@ def post_project_comment(
             "",
             comment_in.comment,
         ]
+        page = None
         if comment_in.highlight:
             highlighted_text = comment_in.highlight.content.get("text", "")
             if highlighted_text:
                 body_lines += ["", f"> {highlighted_text}"]
+            position = comment_in.highlight.position or {}
+            page = (
+                position.get("pageNumber")
+                if isinstance(position, dict)
+                else None
+            )
+        body_lines += [
+            "",
+            make_comment_issue_footer(
+                project,
+                comment_in.artifact_path,
+                git_rev,
+                page=page if isinstance(page, int) else None,
+                comment_id=str(comment.id),
+            ),
+        ]
         issue_url = _try_create_github_issue(
             session=session,
             current_user=current_user,
@@ -5429,6 +5527,94 @@ def _try_create_github_issue(
         )
         return None
     return resp.json().get("html_url")
+
+
+def make_comment_issue_footer(
+    project: Project,
+    path: str,
+    rev: str | None,
+    source_path: str | None = None,
+    line: int | None = None,
+    page: int | None = None,
+    comment_id: str | None = None,
+) -> str:
+    """The end of an issue made from a comment, saying where the comment is,
+    as a link to the file at the commit it was made on and as fields in an
+    HTML comment that tooling can read, so the issue leads back to it.
+
+    The project is named with its hub, e.g., ``calkit.io/someone/paper``,
+    as calkit.yaml's ``hub`` names one, and keys are snake case.
+    """
+    from urllib.parse import urlsplit
+
+    target = source_path or path
+    # Paths are the project's, which may be in a folder of its repo
+    repo_target = (
+        posixpath.join(project.path, target) if project.path else target
+    )
+    lines = []
+    if project.github_repo and rev:
+        url = f"https://github.com/{project.github_repo}/blob/{rev}/{repo_target}"
+        where = f"`{target}`"
+        if line:
+            url += f"#L{line}"
+            where += f" line {line}"
+        if page:
+            where += f", page {page}"
+        lines.append(f"At [{where}]({url}) in `{rev[:7]}`.")
+    hub = urlsplit(settings.frontend_host).netloc or settings.frontend_host
+    fields = {
+        "project": f"{hub}/{project.owner_account_name}/{project.name}",
+        "path": path,
+        "rev": rev,
+        "source": source_path,
+        "line": line,
+        "page": page,
+        "comment_id": comment_id,
+    }
+    lines.append(
+        "<!-- calkit-comment\n"
+        + "".join(f"{k}: {v}\n" for k, v in fields.items() if v)
+        + "-->"
+    )
+    return "\n\n".join(lines)
+
+
+def _try_edit_github_issue_body(
+    session: Session,
+    current_user: User,
+    external_url: str,
+    body: str,
+) -> None:
+    """Replace a linked GitHub issue's body, keeping who wrote it."""
+    try:
+        parts = external_url.rstrip("/").split("/")
+        issue_number = int(parts[-1])
+        repo = f"{parts[-4]}/{parts[-3]}"
+    except Exception:
+        return
+    token = _github_token_for_repo(session, current_user, repo)
+    if token is None:
+        return
+    try:
+        resp = requests.patch(
+            f"https://api.github.com/repos/{repo}/issues/{issue_number}",
+            json={
+                "body": f"{_make_github_authorship_prefix(current_user)}{body}"
+            },
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json",
+            },
+            timeout=10,
+        )
+        if not resp.ok:
+            logger.warning(
+                f"GitHub issue edit failed for {external_url}: "
+                f"{resp.status_code} {resp.text}"
+            )
+    except Exception as exc:
+        logger.debug(f"GitHub issue edit failed for {external_url}: {exc}")
 
 
 def _try_post_github_issue_comment(
@@ -6573,6 +6759,8 @@ def get_project_publications(
                 logger.warning(
                     f"Failed to get publication at path {pub['path']}: {e}"
                 )
+        # What it's written in, from the stage that builds it, or itself
+        pub["source_path"] = get_document_paths(pub.get("calkit_stage"))[0]
         # Diffs of the LaTeX stage that builds it, matched by name, or by
         # its PDF for a publication that doesn't name its stage
         latex_stage_name = next(
@@ -6643,7 +6831,23 @@ PUBLICATION_SOURCE_EXTS = {
     ".bbx",
     ".cbx",
     ".md",
+    ".markdown",
     ".txt",
+    ".qmd",
+    ".typ",
+    ".csl",
+    # Code and config a document's build uses, e.g., a Quarto filter or
+    # MyST plugin, written by hand like the text
+    ".yml",
+    ".yaml",
+    ".lua",
+    ".js",
+    ".mjs",
+    ".css",
+    ".scss",
+    ".py",
+    ".r",
+    ".jl",
 }
 # What a LaTeX build leaves behind, which says nothing about provenance
 LATEX_BUILD_EXTS = {
@@ -6786,12 +6990,26 @@ def get_project_publication_components(
         for p in file_paths
         if p.endswith(".tex") and not p.startswith(managed_dir)
     ]
+    # What Calkit writes for a document, e.g., its Quarto extension or
+    # Typst library, and the files a page's build puts beside it, e.g.,
+    # Quarto's names_files/ for names.html, which are part of the output
+    output_files = posixpath.splitext(pub_path)[0] + "_files/"
+
+    def calkit_writes(p: str) -> bool:
+        return (
+            f"/{calkit.quarto.EXTENSION_DIR}/" in f"/{p}"
+            or posixpath.basename(p) == calkit.typst.LIBRARY_FNAME
+            or f"/{p}".endswith(f"/{calkit.myst.PLUGIN_PATH}")
+        )
+
     file_paths = [
         p
         for p in sorted(file_paths)
         if p != pub_path
         and p != managed_style
         and not p.startswith(managed_dir)
+        and not p.startswith(output_files)
+        and not calkit_writes(p)
         and not any(part.startswith(".") for part in p.split("/"))
         and not any(p.endswith(ext) for ext in LATEX_BUILD_EXTS)
     ]
@@ -7087,6 +7305,638 @@ def post_project_latex_components(
         values=plan.values,
         copies=[rel for rel, here in plan.files.items() if here],
         problems=plan.problems,
+    )
+
+
+def _get_provenance_records(
+    problems: list[str],
+    project: Project,
+    repo: Any,
+    ref: str | None,
+    tree: Any,
+    is_file: Callable[[str], bool],
+    doc_path: str,
+    text: str,
+    components: list[Any],
+    values: list[Any],
+    stage_kind: str,
+) -> dict[str, Any] | None:
+    """Where a document's components and values came from, as the pipeline
+    stands at ``ref``, with the document as ``text`` has it, so it doesn't
+    read as changed, as ``calkit.quarto.write_provenance`` would write it,
+    or ``None``, with why added to ``problems``, if it can't be worked out.
+    """
+
+    def read_yaml(rel: str) -> dict[str, Any]:
+        try:
+            data = ryaml.load(tree.read_bytes(rel).decode("utf-8"))
+        except Exception:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    ck_info = read_yaml("calkit.yaml")
+    dvc_yaml = read_yaml("dvc.yaml")
+    dvc_lock = read_yaml("dvc.lock")
+    statuses: dict[str, Any] | None = None
+    try:
+        statuses = compute_stage_statuses(
+            dvc_yaml=dvc_yaml,
+            dvc_lock=dvc_lock,
+            tree=tree,
+            owner_name=project.owner_account_name,
+            project_name=project.address,
+            storage_locations=app.projects.get_storage_locations_for_project(
+                project
+            ),
+            cache_token=resolve_commit_sha(repo, ref),
+        )
+    except Exception as e:
+        logger.warning(
+            f"Failed to compute pipeline status for {doc_path}: {e}"
+        )
+    try:
+        stage_runs = json.loads(tree.read_bytes(".calkit/stage-runs.json"))
+    except Exception:
+        stage_runs = {}
+    head_sha = resolve_commit_sha(repo, ref)
+
+    def get_stage_status(name: str) -> dict[str, Any]:
+        if statuses is None:
+            status = StageStatus(status="unknown")
+        else:
+            status = statuses.get(name) or StageStatus(status="not-run")
+        dumped: dict[str, Any] = status.model_dump()
+        return dumped
+
+    def get_file_url(path: str, commit_sha: str | None) -> str | None:
+        sha = commit_sha or head_sha
+        if not project.git_repo_url or not sha or not tree.is_file(path):
+            return None
+        # Relative to the repo, which a project may be a folder of
+        url: str | None = calkit.git.get_web_file_url(
+            project.git_repo_url,
+            sha,
+            posixpath.join(project.path.strip("/"), path)
+            if project.path
+            else path,
+        )
+        return url
+
+    # The stage rendering it: a Quarto stage's document, or the MyST
+    # project or document a myst stage builds
+    def renders(stage: dict[str, Any]) -> bool:
+        wdir = stage.get("wdir") or ""
+        target_path = stage.get("target_path") or ""
+        if not isinstance(wdir, str) or not isinstance(target_path, str):
+            return False
+        target = posixpath.normpath(posixpath.join(wdir, target_path))
+        if stage_kind == "myst" and target.endswith(("myst.yml", "myst.yaml")):
+            target = posixpath.dirname(target) or "."
+        return target == doc_path or (
+            stage_kind == "myst"
+            and not target.endswith((".md", ".ipynb"))
+            and (target == "." or doc_path.startswith(target + "/"))
+        )
+
+    # calkit.yaml is hand-written, so any of it may be the wrong shape
+    pipeline = ck_info.get("pipeline")
+    stages = pipeline.get("stages") if isinstance(pipeline, dict) else None
+    document_stage = next(
+        (
+            name
+            for name, stage in (
+                stages if isinstance(stages, dict) else {}
+            ).items()
+            if isinstance(stage, dict)
+            and stage.get("kind") == stage_kind
+            and renders(stage)
+        ),
+        None,
+    )
+    # As the CLI does, the document still renders without it
+    try:
+        provenance: dict[str, Any] = calkit.quarto.get_provenance_records(
+            components,
+            doc_path,
+            values=values,
+            get_file_url=get_file_url,
+            document_stage=document_stage,
+            ck_info=ck_info,
+            dvc_yaml=dvc_yaml,
+            dvc_lock=dvc_lock,
+            stage_runs=stage_runs if isinstance(stage_runs, dict) else {},
+            get_stage_status=get_stage_status,
+            is_file=is_file,
+            is_dir=lambda p: tree.is_dir(p),
+            listdir=lambda p: tree.listdir(p) if tree.is_dir(p) else [],
+            read_bytes=tree.read_bytes,
+        )
+    except Exception as e:
+        logger.warning(f"Failed to get provenance for {doc_path}: {e}")
+        problems.append(f"Can't tell where components came from: {e}")
+        return None
+    provenance["source_sha1"] = hashlib.sha1(text.encode("utf-8")).hexdigest()
+    return provenance
+
+
+@router.post("/projects/{owner_name}/{project_name}/quarto-components")
+def post_project_quarto_components(
+    owner_name: str,
+    project_name: str,
+    req: QuartoComponentsRequest,
+    current_user: CurrentUserOptional,
+    session: SessionDep,
+    ref: str | None = None,
+) -> QuartoComponents:
+    """What a Quarto document needs for Calkit's shortcodes and components
+    when it renders elsewhere, e.g., in the browser, as
+    ``calkit quarto render`` would write it.
+
+    The document is read from ``sources`` where given, e.g., an editor's
+    unsaved text, and otherwise from the project at ``ref``. Files its values
+    and components read are named for the caller to fetch, since one may be
+    large or stored with DVC, and where each came from is worked out here,
+    from the pipeline's status.
+    """
+    from calkit.markdown import results_by_name
+
+    doc_path = _normalize_artifact_file_path(req.path)
+    project = app.projects.get_project(
+        owner_name=owner_name,
+        project_name=project_name,
+        session=session,
+        current_user=current_user,
+        min_access_level="read",
+    )
+    repo = get_repo(
+        project=project,
+        user=current_user,
+        session=session,
+        ttl=DEFAULT_REPO_TTL,
+        ref=ref,
+        read_only=True,
+    )
+    tree = get_repo_tree_for_ref(repo, ref, path=project.path)
+    dvc_outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
+    sources = {posixpath.normpath(p): t for p, t in req.sources.items()}
+
+    def is_file(rel: str) -> bool:
+        out = dvc_outs.get(rel)
+        return tree.is_file(rel) or bool(
+            out and out.get("md5") and not str(out["md5"]).endswith(".dir")
+        )
+
+    if doc_path in sources:
+        text = sources[doc_path]
+    else:
+        try:
+            text = tree.read_bytes(doc_path).decode("utf-8", errors="replace")
+        except Exception:
+            raise HTTPException(404, f"{doc_path} not found")
+    try:
+        ck_info = ryaml.load(tree.read_bytes("calkit.yaml").decode("utf-8"))
+    except Exception:
+        ck_info = {}
+    ck_info = ck_info if isinstance(ck_info, dict) else {}
+    problems = []
+    try:
+        values = calkit.quarto.extract_values(
+            text, doc_path, results=results_by_name(ck_info)
+        )
+    except ValueError as e:
+        values = []
+        problems.append(str(e))
+    components = calkit.quarto.extract_components(text)
+    # The nearest Quarto project at or above the document, where Quarto
+    # looks for the extension
+    quarto_dir = folder = posixpath.dirname(doc_path)
+    while not any(
+        tree.is_file(posixpath.join(quarto_dir, name))
+        for name in ("_quarto.yml", "_quarto.yaml")
+    ):
+        if quarto_dir in ("", "."):
+            quarto_dir = folder
+            break
+        quarto_dir = posixpath.dirname(quarto_dir)
+    ext_dir = posixpath.join(quarto_dir, calkit.quarto.EXTENSION_DIR)
+    extension = {
+        posixpath.join(ext_dir, "_extension.yml"): calkit.quarto.EXTENSION_YML,
+        posixpath.join(ext_dir, "calkit.lua"): calkit.quarto.SHORTCODE_LUA,
+        posixpath.join(ext_dir, "provenance.lua"): (
+            calkit.quarto.PROVENANCE_LUA
+        ),
+        posixpath.join(ext_dir, "provenance.js"): calkit.quarto.PROVENANCE_JS,
+    }
+    # Values quoted from references, which the CLI writes before rendering
+    if any(v.ref for v in values):
+        for rel, data in calkit.references.values.get_values_data(
+            ck_info
+        ).items():
+            extension[rel] = json.dumps(data, indent=2)
+    files = ["calkit.yaml"] if tree.is_file("calkit.yaml") else []
+    # Notebooks whose saved outputs it embeds, which the preview shows
+    embedded = calkit.quarto.extract_embedded_paths(
+        text, doc_path, quarto_dir=quarto_dir
+    )
+    # With the page each was rendered to, since a notebook's outputs are
+    # cleaned out of it before it's committed
+    embedded += [
+        html
+        for nb in embedded
+        if is_file(html := posixpath.splitext(nb)[0] + ".html")
+    ]
+    # And the page the document was last rendered to, for its code cells'
+    # outputs, since the preview runs no code
+    page = posixpath.splitext(doc_path)[0] + ".html"
+    if re.search(r"^```+\s*\{[a-zA-Z]", text, re.M) and is_file(page):
+        embedded.append(page)
+    # A set, since a request's text can name a path many times
+    seen = set(files)
+    for path in (
+        [v.path for v in values] + [c.path for c in components] + embedded
+    ):
+        if path in seen or path in extension:
+            continue
+        seen.add(path)
+        if is_file(path):
+            files.append(path)
+        else:
+            problems.append(f"{path} is not in the project yet")
+    if not components and not values:
+        return QuartoComponents(
+            extension=extension, files=files, problems=problems
+        )
+    provenance = _get_provenance_records(
+        problems,
+        project=project,
+        repo=repo,
+        ref=ref,
+        tree=tree,
+        is_file=is_file,
+        doc_path=doc_path,
+        text=text,
+        components=components,
+        values=values,
+        stage_kind="quarto",
+    )
+    return QuartoComponents(
+        extension=extension,
+        files=files,
+        provenance_path=calkit.quarto.get_provenance_path(doc_path),
+        provenance=provenance,
+        problems=problems,
+    )
+
+
+@router.post("/projects/{owner_name}/{project_name}/typst-components")
+def post_project_typst_components(
+    owner_name: str,
+    project_name: str,
+    req: TypstComponentsRequest,
+    current_user: CurrentUserOptional,
+    session: SessionDep,
+    ref: str | None = None,
+) -> TypstComponents:
+    """What a Typst document needs for Calkit's library when it compiles
+    elsewhere, e.g., in the browser, as the pipeline would write it.
+
+    The document is read from ``sources`` where given, e.g., an editor's
+    unsaved text, and otherwise from the project at ``ref``. The library
+    reads values and files itself, so they're named for the caller to
+    fetch, since one may be large or stored with DVC, and where each came
+    from is worked out here, from the pipeline's status.
+    """
+    from calkit.markdown import results_by_name
+
+    doc_path = _normalize_artifact_file_path(req.path)
+    if not doc_path.endswith(".typ"):
+        raise HTTPException(422, "Only Typst documents are supported")
+    project = app.projects.get_project(
+        owner_name=owner_name,
+        project_name=project_name,
+        session=session,
+        current_user=current_user,
+        min_access_level="read",
+    )
+    repo = get_repo(
+        project=project,
+        user=current_user,
+        session=session,
+        ttl=DEFAULT_REPO_TTL,
+        ref=ref,
+        read_only=True,
+    )
+    tree = get_repo_tree_for_ref(repo, ref, path=project.path)
+    dvc_outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
+    sources = {posixpath.normpath(p): t for p, t in req.sources.items()}
+
+    def is_file(rel: str) -> bool:
+        out = dvc_outs.get(rel)
+        return tree.is_file(rel) or bool(
+            out and out.get("md5") and not str(out["md5"]).endswith(".dir")
+        )
+
+    def read_text(rel: str) -> str | None:
+        if rel in sources:
+            return sources[rel]
+        try:
+            return str(tree.read_bytes(rel).decode("utf-8", errors="replace"))
+        except Exception:
+            return None
+
+    text = read_text(doc_path)
+    if text is None:
+        raise HTTPException(404, f"{doc_path} not found")
+    try:
+        ck_info = ryaml.load(tree.read_bytes("calkit.yaml").decode("utf-8"))
+    except Exception:
+        ck_info = {}
+    ck_info = ck_info if isinstance(ck_info, dict) else {}
+    problems: list[str] = []
+    try:
+        results = results_by_name(ck_info)
+    except ValueError as e:
+        results = {}
+        problems.append(str(e))
+    # Its own and those of the Typst files it loads, which the caller
+    # fetches too
+    loaded = [
+        p
+        for p in calkit.typst.extract_loaded_paths(
+            text, doc_path, read=read_text
+        )
+        if is_file(p) or p in sources
+    ]
+    found = [(doc_path, c) for c in calkit.typst.extract_components(text)]
+    for path in loaded:
+        found += [
+            (path, c)
+            for c in calkit.typst.extract_components(read_text(path) or "")
+        ]
+    # The library where each file imports it from, as the pipeline writes it
+    library = calkit.typst.get_library_text()
+    written = {
+        posixpath.join(
+            posixpath.dirname(doc_path), calkit.typst.LIBRARY_FNAME
+        ): library
+    }
+    for path in [doc_path, *loaded]:
+        for rel in calkit.typst.get_library_paths(read_text(path) or "", path):
+            written[rel] = library
+    # Values quoted from references, which the pipeline writes before
+    # compiling
+    if any(c.kind == "refval" for _, c in found):
+        for rel, data in calkit.references.values.get_values_data(
+            ck_info
+        ).items():
+            written[rel] = json.dumps(data, indent=2)
+    files = ["calkit.yaml"] if tree.is_file("calkit.yaml") else []
+    files += [p for p in loaded if p not in sources]
+    missing: list[str] = []
+    # A set, since a request's text can name a path many times
+    seen = set(files)
+    values = []
+    components = []
+    for document, c in found:
+        path = calkit.typst.get_component_path(c, results)
+        if path is None:
+            continue
+        if c.kind in ("value", "refval"):
+            values.append(
+                calkit.quarto.QuartoValue(
+                    source=c.source,
+                    key=c.key or "",
+                    format=c.format,
+                    path=path,
+                    line=c.line if document == doc_path else 0,
+                    ref=(c.source, c.key or "")
+                    if c.kind == "refval"
+                    else None,
+                )
+            )
+        else:
+            components.append(
+                calkit.quarto.Component(
+                    kind=c.kind,
+                    src=c.source,
+                    path=path,
+                    line=c.line if document == doc_path else 0,
+                    document="" if document == doc_path else document,
+                )
+            )
+        if path in seen or path in written:
+            continue
+        seen.add(path)
+        if is_file(path):
+            files.append(path)
+        else:
+            missing.append(path)
+            problems.append(f"{path} is not in the project yet")
+    provenance = None
+    if components or values:
+        provenance = _get_provenance_records(
+            problems,
+            project=project,
+            repo=repo,
+            ref=ref,
+            tree=tree,
+            is_file=is_file,
+            doc_path=doc_path,
+            text=text,
+            components=components,
+            values=values,
+            stage_kind="typst",
+        )
+    return TypstComponents(
+        written=written,
+        files=files,
+        missing=missing,
+        provenance=provenance,
+        problems=problems,
+    )
+
+
+@router.post("/projects/{owner_name}/{project_name}/myst-components")
+def post_project_myst_components(
+    owner_name: str,
+    project_name: str,
+    req: MystComponentsRequest,
+    current_user: CurrentUserOptional,
+    session: SessionDep,
+    ref: str | None = None,
+) -> MystComponents:
+    """What a MyST document needs for Calkit's roles and directives when it
+    renders elsewhere, e.g., in the browser, as ``calkit myst build`` would
+    write it.
+
+    The document is read from ``sources`` where given, e.g., an editor's
+    unsaved text, and otherwise from the project at ``ref``. Values are
+    read and formatted here, from Git or DVC storage, since MyST doesn't
+    read results files. Files the plugin reads are named for the caller to
+    fetch, since one may be large or stored with DVC.
+    """
+    from calkit.markdown import MarkdownParseError, results_by_name
+
+    doc_path = _normalize_artifact_file_path(req.path)
+    if not doc_path.endswith(".md"):
+        raise HTTPException(422, "Only MyST Markdown documents are supported")
+    project = app.projects.get_project(
+        owner_name=owner_name,
+        project_name=project_name,
+        session=session,
+        current_user=current_user,
+        min_access_level="read",
+    )
+    repo = get_repo(
+        project=project,
+        user=current_user,
+        session=session,
+        ttl=DEFAULT_REPO_TTL,
+        ref=ref,
+        read_only=True,
+    )
+    tree = get_repo_tree_for_ref(repo, ref, path=project.path)
+    dvc_outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
+    sources = {posixpath.normpath(p): t for p, t in req.sources.items()}
+
+    def is_file(rel: str) -> bool:
+        out = dvc_outs.get(rel)
+        return tree.is_file(rel) or bool(
+            out and out.get("md5") and not str(out["md5"]).endswith(".dir")
+        )
+
+    def read_text(rel: str) -> str | None:
+        key = posixpath.normpath(rel)
+        if key in sources:
+            return sources[key]
+        try:
+            return str(tree.read_bytes(key).decode("utf-8", errors="replace"))
+        except Exception:
+            return None
+
+    # Read once each, since many values may come from one file
+    read_cache: dict[str, bytes | None] = {}
+
+    def read_bytes(rel: str) -> bytes | None:
+        if rel in read_cache:
+            return read_cache[rel]
+        if rel in quoted:
+            return quoted[rel]
+        if not is_file(rel):
+            return None
+        data: bytes | None = None
+        try:
+            data = app.projects.read_project_file(
+                project=project,
+                tree=tree,
+                path=rel,
+                max_bytes=LATEX_COMPONENT_VALUES_MAX_BYTES,
+                session=session,
+                current_user=current_user,
+                dvc_outs=dvc_outs,
+            )
+        except Exception:
+            pass
+        read_cache[rel] = data
+        return data
+
+    text = read_text(doc_path)
+    if text is None:
+        raise HTTPException(404, f"{doc_path} not found")
+    try:
+        ck_info = ryaml.load(tree.read_bytes("calkit.yaml").decode("utf-8"))
+    except Exception:
+        ck_info = {}
+    ck_info = ck_info if isinstance(ck_info, dict) else {}
+    # Values quoted from references, which the CLI writes before building
+    quoted = {
+        rel: json.dumps(data).encode()
+        for rel, data in calkit.references.values.get_values_data(
+            ck_info
+        ).items()
+    }
+    problems = []
+    try:
+        components, roles, included = calkit.myst.extract_document(
+            text,
+            doc_path,
+            read_text=read_text,
+            results=results_by_name(ck_info),
+        )
+    except (MarkdownParseError, ValueError) as e:
+        components, roles, included = [], [], []
+        problems.append(str(e))
+    # The nearest MyST project at or above the document, whose myst.yml
+    # lists the plugin
+    myst_dir = folder = posixpath.dirname(doc_path)
+    while not any(
+        tree.is_file(posixpath.join(myst_dir, name))
+        for name in ("myst.yml", "myst.yaml")
+    ):
+        if myst_dir in ("", "."):
+            myst_dir = folder
+            break
+        myst_dir = posixpath.dirname(myst_dir)
+    plugin = {
+        posixpath.join(myst_dir, calkit.myst.PLUGIN_PATH): (
+            calkit.core.stamp_version(calkit.myst.PLUGIN_JS)
+        ),
+        posixpath.join(myst_dir, calkit.myst.PLUGIN_CSS_PATH): (
+            calkit.core.stamp_version(calkit.myst.PLUGIN_CSS)
+        ),
+    }
+    values = [v for _, _, v in roles]
+    files = ["calkit.yaml"] if tree.is_file("calkit.yaml") else []
+    # A set, since a request's text can name a path many times
+    seen = set(files)
+    for path in (
+        [v.path for v in values if not v.ref]
+        + [c.path for c in components]
+        + included
+    ):
+        if path in seen:
+            continue
+        seen.add(path)
+        if is_file(path):
+            files.append(path)
+        else:
+            problems.append(f"{path} is not in the project yet")
+    if not components and not roles:
+        return MystComponents(plugin=plugin, files=files, problems=problems)
+    # Each value's text, as the plugin shows it, leaving out any that can't
+    # be shown, which it marks
+    shown = []
+    texts = []
+    for role in roles:
+        try:
+            texts += calkit.quarto.check_values(
+                [role[2]], doc_path, math_style="marked", read_bytes=read_bytes
+            )
+        except MarkdownParseError as e:
+            problems.append(str(e))
+            continue
+        shown.append(role)
+    provenance = _get_provenance_records(
+        problems,
+        project=project,
+        repo=repo,
+        ref=ref,
+        tree=tree,
+        is_file=is_file,
+        doc_path=doc_path,
+        text=text,
+        components=components,
+        values=values,
+        stage_kind="myst",
+    )
+    if provenance is not None:
+        provenance["roles"] = calkit.myst.get_role_values(shown, texts)
+    return MystComponents(
+        plugin=plugin,
+        files=files,
+        provenance_path=calkit.quarto.get_provenance_path(doc_path),
+        provenance=provenance,
+        problems=problems,
     )
 
 
@@ -7412,6 +8262,524 @@ def post_project_import_update(
     )
 
 
+# Folders shown on the Documents page without being declared, and what in
+# them is a document
+MAX_FOLDER_DOCUMENTS = 500
+# Kinds of stage whose source is a document, found without being declared
+DOCUMENT_STAGE_KINDS = ("latex", "typst", "quarto", "myst", "markdown")
+
+
+@router.get("/projects/{owner_name}/{project_name}/documents")
+def get_project_documents(
+    owner_name: str,
+    project_name: str,
+    current_user: CurrentUserOptional,
+    session: SessionDep,
+    ref: str | None = None,
+) -> list[Document]:
+    project = app.projects.get_project(
+        owner_name=owner_name,
+        project_name=project_name,
+        session=session,
+        current_user=current_user,
+        min_access_level="read",
+    )
+    repo = get_repo(
+        project=project,
+        user=current_user,
+        session=session,
+        ttl=DEFAULT_REPO_TTL,
+        ref=ref,
+        read_only=True,
+    )
+    ck_info = app.projects.get_ck_info_for_ref(
+        project=project, repo=repo, ref=ref
+    )
+    documents = ck_info.get("documents")
+    if not isinstance(documents, list):
+        documents = []
+    # Documents in a folder, tracked in Git, from the project's folder
+    prefix = f"{project.path.strip('/')}/" if project.path else ""
+
+    def list_folder_documents(folder: str) -> list[str]:
+        folder = folder.strip("/")
+        # At the ref, or else in the checkout
+        tracked = (
+            repo.git.ls_tree("-r", "--name-only", ref, "--", prefix + folder)
+            if ref
+            else repo.git.ls_files("--", prefix + folder)
+        ).splitlines()
+        return sorted(
+            f.removeprefix(prefix)
+            for f in tracked
+            if f.lower().endswith(FOLDER_DOCUMENT_EXTENSIONS)
+            and not any(p.startswith((".", "_")) for p in f.split("/"))
+        )[:MAX_FOLDER_DOCUMENTS]
+
+    # A document without a stage gets the one building it, by its source
+    # or what it builds, e.g., one added to export a README to PDF
+    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    stage_names = {
+        p: name
+        for name, s in (stages.items() if isinstance(stages, dict) else [])
+        for p in get_document_paths(s)
+        if p is not None
+    }
+    # calkit.yaml is hand-written, so skip entries that can't be documents
+    # rather than failing the whole listing
+    resp = []
+    for doc in documents:
+        if not isinstance(doc, dict) or not doc.get("path"):
+            continue
+        try:
+            document = Document.model_validate(doc)
+        except ValidationError as e:
+            logger.warning(f"Skipping invalid document {doc.get('path')}: {e}")
+            continue
+        if not posixpath.splitext(document.path)[1]:
+            document.files = list_folder_documents(document.path) or None
+        document.stage = document.stage or stage_names.get(document.path)
+        if document.stage and isinstance(stages, dict):
+            document.source_path = get_document_paths(
+                stages.get(document.stage)
+            )[0]
+        resp.append(document)
+    # Documents stages build, by their sources, unless they're listed
+    # otherwise, e.g., in a folder of them, or labeled a publication or
+    # presentation, titled as they title themselves
+    declared = [d.path.strip("/") for d in resp]
+    declared += [d.source_path for d in resp if d.source_path]
+    declared_stages = {d.stage for d in resp if d.stage}
+    labeled_paths, labeled_stages = set(), set()
+    for section in ["publications", "presentations"]:
+        for d in ck_info.get(section) or []:
+            if isinstance(d, dict):
+                labeled_paths.add(str(d.get("path")))
+                labeled_stages.add(str(d.get("stage")))
+
+    def read_text(path: str) -> str:
+        try:
+            if ref:
+                return str(repo.git.show(f"{ref}:{prefix}{path}"))[:20_000]
+            with open(
+                os.path.join(repo.working_dir, prefix + path),
+                encoding="utf-8",
+                errors="replace",
+            ) as f:
+                return f.read(20_000)
+        except Exception:
+            return ""
+
+    for name, stage in stages.items() if isinstance(stages, dict) else []:
+        if not isinstance(stage, dict) or not isinstance(
+            stage.get("target_path"), str
+        ):
+            continue
+        if stage.get("kind") not in DOCUMENT_STAGE_KINDS:
+            continue
+        path = posixpath.normpath(
+            posixpath.join(str(stage.get("wdir") or ""), stage["target_path"])
+        )
+        if (
+            path in declared
+            or path.lower() == "readme.md"
+            or path.startswith("../")
+            or name in labeled_stages | declared_stages
+            or {path, posixpath.splitext(path)[0] + ".pdf"} & labeled_paths
+            or any(
+                path.startswith(f"{p}/")
+                for p in declared
+                if not posixpath.splitext(p)[1]
+            )
+            # Listed in the folder it's in
+            or is_detected_document(path)
+            or not is_detected_document(path, staged=True)
+        ):
+            continue
+        declared.append(path)
+        resp.append(
+            Document(
+                path=path,
+                title=get_title_from_text(read_text(path), path)
+                or title_from_path(path),
+                stage=name,
+                detected=True,
+                source_path=path,
+            )
+        )
+    # Folders of documents by their usual names, shown until they're
+    # declared, without the files in them declared on their own, which are
+    # listed already
+    for folder in DOCUMENT_FOLDER_NAMES:
+        if any(p == folder or folder.startswith(f"{p}/") for p in declared):
+            continue
+        files = [f for f in list_folder_documents(folder) if f not in declared]
+        if files:
+            resp.append(
+                Document(
+                    path=folder,
+                    title=folder.capitalize(),
+                    files=files,
+                    detected=True,
+                )
+            )
+    # The README, which can be commented on and exported like any document
+    labeled = [
+        str(d.get("path"))
+        for section in ["publications", "presentations"]
+        for d in (ck_info.get(section) or [])
+        if isinstance(d, dict)
+    ]
+    readme = next(
+        (
+            f.removeprefix(prefix)
+            for f in (
+                # An empty pathspec is refused, so none for the repo root
+                repo.git.ls_tree(
+                    "--name-only", ref, *(["--", prefix] if prefix else [])
+                )
+                if ref
+                else repo.git.ls_files("--", f":(icase){prefix}readme.md")
+            ).splitlines()
+            if f.removeprefix(prefix).lower() == "readme.md"
+        ),
+        None,
+    )
+    if readme and readme not in declared + labeled:
+        resp.append(
+            Document(
+                path=readme,
+                title="README",
+                stage=stage_names.get(readme),
+                detected=True,
+            )
+        )
+    return resp
+
+
+class DocumentPost(BaseModel):
+    path: str
+    title: str
+    description: str | None = None
+    # Start a .md document as MyST rather than plain Markdown
+    myst: bool = False
+    # What it is, e.g., journal-article or slides, which declares it a
+    # publication or presentation
+    kind: PublicationKind | PresentationKind | None = None
+    # A template of its format, e.g., latex/jfm
+    template: str | None = None
+
+
+@router.post("/projects/{owner_name}/{project_name}/documents")
+def post_project_document(
+    owner_name: str,
+    project_name: str,
+    req: DocumentPost,
+    current_user: CurrentUser,
+    session: SessionDep,
+) -> Document:
+    """Create a document from a starter for its format, read from the
+    path's extension.
+    """
+    path = _normalize_artifact_file_path(req.path)
+    if not req.title.strip():
+        raise HTTPException(422, "Title is required")
+    project = app.projects.get_project(
+        session=session,
+        owner_name=owner_name,
+        project_name=project_name,
+        current_user=current_user,
+        min_access_level="write",
+    )
+    repo = get_repo(
+        project=project, user=current_user, session=session, ttl=None
+    )
+    project_dir = get_project_dir(repo, project.path)
+    if not os.path.isdir(project_dir):
+        raise HTTPException(404, "Project folder not found in its repo")
+    # What the CLI writes, which a symlink in the clone mustn't send
+    # elsewhere; a template's other files go beside the document, which the
+    # CLI checks too
+    written = [path, "calkit.yaml"]
+    if path.lower().endswith(".typ"):
+        written.append(
+            posixpath.join(posixpath.dirname(path), calkit.typst.LIBRARY_FNAME)
+        )
+    git_dir = os.path.join(str(repo.working_dir), ".git")
+    for rel in written + [posixpath.dirname(path) or "."]:
+        fpath = os.path.join(project_dir, rel)
+        if (
+            ".git" in rel.split("/")
+            or not _inside(project_dir, fpath)
+            or _inside(git_dir, fpath)
+        ):
+            raise HTTPException(400, f"{rel} is outside the project")
+    # The CLI writes the starter and declares it, refusing an unknown
+    # format or a path already in use
+    # A publication or presentation is created as one, with its kind
+    command = "document"
+    if req.kind:
+        command = (
+            "presentation"
+            if req.kind in get_args(PresentationKind)
+            else "publication"
+        )
+    cmd = ["calkit", "new", command, "--no-commit", f"--title={req.title}"]
+    if req.description:
+        cmd.append(f"--description={req.description}")
+    if req.myst:
+        cmd.append("--myst")
+    if req.kind:
+        cmd.append(f"--kind={req.kind}")
+    if req.template:
+        cmd.append(f"--template={req.template}")
+    cmd += ["--", path]
+    # What the CLI writes is what's new, e.g., a template's files
+    untracked = set(repo.untracked_files)
+    try:
+        result = subprocess.run(
+            cmd,
+            cwd=project_dir,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            env=get_cli_env(),
+        )
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "Timed out creating document")
+    if result.returncode != 0:
+        # Surface the CLI's final "Error: ..." line rather than a 500
+        lines = [
+            line.strip() for line in result.stderr.splitlines() if line.strip()
+        ]
+        detail = lines[-1] if lines else "Failed to create document"
+        detail = detail.removeprefix("Error: ")
+        logger.warning(f"calkit new document failed: {detail}")
+        raise HTTPException(400, detail)
+    # With those it rewrote, e.g., an older calkit.typ, so they aren't left
+    # for an unrelated commit to sweep up
+    added = set(repo.untracked_files) - untracked
+    added.update(
+        posixpath.join(project.path or "", rel)
+        for rel in written
+        if os.path.isfile(os.path.join(project_dir, rel))
+    )
+    repo.git.add(["--", *sorted(added)])
+    repo.git.commit(["-m", f"Add document {path}"])
+    push_and_expire(project, repo, in_folder=True)
+    return Document(
+        path=path, title=req.title, description=req.description or None
+    )
+
+
+class DocumentPdfExportPost(BaseModel):
+    # The Markdown document to build into a PDF
+    path: str
+
+
+class DocumentPdfExport(BaseModel):
+    stage: str
+
+
+@router.post("/projects/{owner_name}/{project_name}/documents/pdf-export")
+def post_project_document_pdf_export(
+    owner_name: str,
+    project_name: str,
+    req: DocumentPdfExportPost,
+    current_user: CurrentUser,
+    session: SessionDep,
+) -> DocumentPdfExport:
+    """Add a stage that builds a Markdown document into a PDF, in a TeX
+    Live environment with pandoc, so neither has to be installed where it
+    runs.
+    """
+    path = _normalize_artifact_file_path(req.path)
+    if not path.lower().endswith((".md", ".markdown")):
+        raise HTTPException(422, "Only Markdown documents can be exported")
+    project = app.projects.get_project(
+        session=session,
+        owner_name=owner_name,
+        project_name=project_name,
+        current_user=current_user,
+        min_access_level="write",
+    )
+    repo = get_repo(
+        project=project, user=current_user, session=session, ttl=None
+    )
+    project_dir = get_project_dir(repo, project.path)
+    if not os.path.isfile(os.path.join(project_dir, path)):
+        raise HTTPException(404, f"{path} not found")
+    git_dir = os.path.join(str(repo.working_dir), ".git")
+    ck_fpath = os.path.join(project_dir, "calkit.yaml")
+    if not _inside(project_dir, ck_fpath) or _inside(git_dir, ck_fpath):
+        raise HTTPException(400, "calkit.yaml is outside the project")
+    # Named after its folder, or the file at the root, e.g., readme
+    parts = path.split("/")
+    base = parts[-2] if len(parts) > 1 else posixpath.splitext(path)[0]
+    base = re.sub(r"[^\w-]+", "-", base.lower()).strip("-") or "pdf"
+    # Numbered past a stage building something else, e.g., paper/main.tex
+    stages = (
+        calkit.load_calkit_info(wdir=project_dir).get("pipeline") or {}
+    ).get("stages") or {}
+    stage, n = base, 2
+    while stage in stages and (stages[stage] or {}).get("target_path") != path:
+        stage, n = f"{base}-{n}", n + 1
+    cmd = [
+        "calkit",
+        "new",
+        "markdown-stage",
+        "--no-commit",
+        "--no-check",
+        "--pdf",
+        f"--name={stage}",
+        f"--target={path}",
+    ]
+    try:
+        result = subprocess.run(
+            cmd,
+            cwd=project_dir,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            env=get_cli_env(),
+        )
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "Timed out adding PDF export")
+    if result.returncode != 0:
+        lines = [
+            line.strip() for line in result.stderr.splitlines() if line.strip()
+        ]
+        detail = lines[-1] if lines else "Failed to add PDF export"
+        detail = detail.removeprefix("Error: ")
+        logger.warning(f"calkit new markdown-stage failed: {detail}")
+        raise HTTPException(400, detail)
+    repo.git.add(["--", posixpath.join(project.path or "", "calkit.yaml")])
+    repo.git.commit(["-m", f"Add PDF export for {path}"])
+    push_and_expire(project, repo, in_folder=True)
+    return DocumentPdfExport(stage=stage)
+
+
+class DocumentLabelPost(BaseModel):
+    path: str
+    category: Literal["publication", "presentation"]
+    kind: str
+
+
+@router.post("/projects/{owner_name}/{project_name}/documents/label")
+def post_project_document_label(
+    owner_name: str,
+    project_name: str,
+    req: DocumentLabelPost,
+    current_user: CurrentUser,
+    session: SessionDep,
+) -> Message:
+    """Label a document a publication or presentation, moving its entry in
+    calkit.yaml out of ``documents``, or, for one found without being
+    declared, adding one, titled as it titles itself, with its stage.
+    """
+    path = _normalize_artifact_file_path(req.path)
+    kinds = get_args(
+        PublicationKind if req.category == "publication" else PresentationKind
+    )
+    if req.kind not in kinds:
+        raise HTTPException(
+            422, f"Kind must be one of: {', '.join(str(k) for k in kinds)}"
+        )
+    project = app.projects.get_project(
+        session=session,
+        owner_name=owner_name,
+        project_name=project_name,
+        current_user=current_user,
+        min_access_level="write",
+    )
+    repo = get_repo(
+        project=project, user=current_user, session=session, ttl=None
+    )
+    project_dir = get_project_dir(repo, project.path)
+    if not _inside(project_dir, os.path.join(project_dir, "calkit.yaml")):
+        raise HTTPException(400, "calkit.yaml is outside the project")
+    # Round-trip parsed, so the rewrite keeps comments and quoting
+    ck_info = get_ck_info_from_repo(repo, path=project.path)
+    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    stage_name = next(
+        (
+            name
+            for name, s in (stages.items() if isinstance(stages, dict) else [])
+            if get_document_paths(s)[0] == path
+        ),
+        None,
+    )
+    # Declared by the file its stage builds it into, e.g., its PDF, the one
+    # it'd be exported as, or by itself without one
+    built_path = (
+        get_document_paths(stages.get(stage_name))[1] if stage_name else None
+    )
+    documents = ck_info.get("documents")
+    if not isinstance(documents, list):
+        documents = []
+    index = next(
+        (
+            i
+            for i, doc in enumerate(documents)
+            if isinstance(doc, dict)
+            and isinstance(doc.get("path"), str)
+            and normalize_artifact_path(doc["path"]) in [path, built_path]
+        ),
+        None,
+    )
+    fpath = os.path.join(project_dir, path)
+    if index is None and (
+        not (
+            is_detected_document(path, staged=stage_name is not None)
+            or path.lower() == "readme.md"
+        )
+        or not _inside(project_dir, fpath)
+        or not os.path.isfile(fpath)
+    ):
+        raise HTTPException(404, "Document not found")
+    section = req.category + "s"
+    targets = ck_info.get(section)
+    if not isinstance(targets, list):
+        targets = []
+    if any(
+        isinstance(t, dict)
+        and isinstance(t.get("path"), str)
+        and normalize_artifact_path(t["path"]) in [path, built_path]
+        for t in targets
+    ):
+        raise HTTPException(400, f"{path} is already a {req.category}")
+    # Keep the document's fields, with the kind after its title
+    if index is None:
+        with open(fpath, encoding="utf-8", errors="replace") as f:
+            doc = {"path": path}
+            title = get_title_from_text(f.read(20_000), path)
+            if title:
+                doc["title"] = title
+        if stage_name:
+            doc["stage"] = stage_name
+    else:
+        doc = documents.pop(index)
+    labeled: dict[str, Any] = {}
+    for key, value in doc.items():
+        if key == "kind":
+            continue
+        labeled[key] = built_path if key == "path" and built_path else value
+        if key == "title":
+            labeled["kind"] = req.kind
+    labeled.setdefault("kind", req.kind)
+    targets.append(labeled)
+    ck_info[section] = targets
+    if documents:
+        ck_info["documents"] = documents
+    else:
+        ck_info.pop("documents", None)
+    ryaml.dump(ck_info, Path(project_dir, "calkit.yaml"))
+    repo.git.add(posixpath.join(project.path or "", "calkit.yaml"))
+    repo.git.commit(["-m", f"Label {path} as {req.category} ({req.kind})"])
+    push_and_expire(project, repo, in_folder=True)
+    return Message(message=f"Labeled {path} as {req.category}")
+
+
 @router.get("/projects/{owner_name}/{project_name}/presentations")
 def get_project_presentations(
     owner_name: str,
@@ -7509,7 +8877,7 @@ def get_project_presentations(
         ck_info_full,
         dvc_lock_outs,
         zip_path_map,
-        _,
+        dvc_lock,
     ) = app.projects.get_ck_info_and_dvc_outs_from_tree(project, tree)
     # Also auto-detect presentations from DVC lock outs
     for dvc_path, dvc_out in dvc_lock_outs.items():
@@ -7571,6 +8939,28 @@ def get_project_presentations(
     _register_outs(pipeline.get("stages") or {}, "outs", out_path_to_stage)
 
     ck_stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    # Staleness is best-effort, as for publications
+    stage_statuses = {}
+    if any(
+        "stage" in p or p.get("path") in out_path_to_stage
+        for p in presentations
+    ):
+        try:
+            stage_statuses = compute_stage_statuses(
+                dvc_yaml=pipeline,
+                dvc_lock=dvc_lock,
+                tree=tree,
+                owner_name=project.owner_account_name,
+                project_name=project.address,
+                storage_locations=app.projects.get_storage_locations_for_project(
+                    project
+                ),
+                cache_token=resolve_commit_sha(repo, ref),
+            )
+        except Exception as e:
+            logger.warning(
+                f"Failed to compute pipeline status for presentations: {e}"
+            )
     resp = []
     for pres in presentations:
         if "stage" not in pres and "path" in pres:
@@ -7588,6 +8978,12 @@ def get_project_presentations(
         if "stage" in pres:
             pres["stage_info"] = pipeline.get("stages", {}).get(pres["stage"])
             ck_stage = ck_stages.get(pres["stage"])
+            if isinstance(ck_stage, dict):
+                pres["calkit_stage"] = ck_stage
+            if pres["stage"] in stage_statuses:
+                pres["stage_status"] = stage_statuses[
+                    pres["stage"]
+                ].model_dump()
             if (
                 isinstance(ck_stage, dict)
                 and ck_stage.get("kind") == "google-slides-export"
@@ -7614,6 +9010,7 @@ def get_project_presentations(
                 logger.warning(
                     f"Failed to get presentation at path {pres['path']}: {e}"
                 )
+        pres["source_path"] = get_document_paths(pres.get("calkit_stage"))[0]
         resp.append(Presentation.model_validate(pres))
     return resp
 
@@ -8061,7 +9458,11 @@ def post_project_publication(
         if environment is not None:
             cmd += ["--environment", environment]
         result = subprocess.run(
-            cmd, cwd=repo.working_dir, capture_output=True, text=True
+            cmd,
+            cwd=repo.working_dir,
+            capture_output=True,
+            text=True,
+            env=get_cli_env(),
         )
         if result.returncode != 0:
             # The CLI validates things like duplicate publication paths;
@@ -8555,7 +9956,9 @@ async def post_project_overleaf_publication(
     if not import_zip_mode:
         repo.git.add(calkit.overleaf.get_sync_info_fpath())
     subprocess.run(
-        ["calkit", "check", "pipeline", "--compile"], cwd=repo.working_dir
+        ["calkit", "check", "pipeline", "--compile"],
+        cwd=repo.working_dir,
+        env=get_cli_env(),
     )
     # Added after compiling, which manages the folder's .gitignore and the
     # repo's .gitattributes, so the commit holds what's on disk
@@ -12299,24 +13702,24 @@ def get_project_notebooks(
         if app.projects.item_is_marimo_notebook(notebook["path"], item):
             notebook["output_format"] = "source"
         else:
-            try:
-                # If the notebook has a pre-built HTML output, prefer that
-                html_path = get_executed_notebook_path(
-                    notebook_path=notebook["path"], to="html"
-                )
-                html_item = app.projects.get_contents_from_tree(
-                    project=project,
-                    tree=tree,
-                    path=html_path,
-                    ck_info=ck_info_full,
-                    dvc_lock_outs=dvc_lock_outs,
-                )
-                item = html_item
-                notebook["output_format"] = "html"
-            except HTTPException as e:
-                logger.info(
-                    f"Notebook HTML does not exist at {html_path}: {e}"
-                )
+            # If the notebook has a pre-built HTML output, prefer that
+            for html_path in app.projects.get_notebook_html_paths(
+                notebook, ck_info
+            ):
+                try:
+                    item = app.projects.get_contents_from_tree(
+                        project=project,
+                        tree=tree,
+                        path=html_path,
+                        ck_info=ck_info_full,
+                        dvc_lock_outs=dvc_lock_outs,
+                    )
+                    notebook["output_format"] = "html"
+                    break
+                except HTTPException as e:
+                    logger.info(
+                        f"Notebook HTML does not exist at {html_path}: {e}"
+                    )
         notebook["url"] = item.url
         notebook["content"] = item.content
         notebook["storage"] = item.storage
@@ -12410,7 +13813,9 @@ def put_project_dev_container(
         project=project, user=current_user, session=session, ttl=None
     )
     subprocess.check_call(
-        ["calkit", "update", "devcontainer"], cwd=repo.working_dir
+        ["calkit", "update", "devcontainer"],
+        cwd=repo.working_dir,
+        env=get_cli_env(),
     )
     repo.git.add(".devcontainer")
     if repo.git.diff("--staged"):
@@ -13081,7 +14486,7 @@ def post_project_status(
     if req.message is not None:
         cmd += ["-m", req.message]
     try:
-        subprocess.check_call(cmd, cwd=repo.working_dir)
+        subprocess.check_call(cmd, cwd=repo.working_dir, env=get_cli_env())
         logger.info("Git pushing")
         push_and_expire(project, repo)
     except Exception as e:

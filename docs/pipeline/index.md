@@ -1229,6 +1229,33 @@ Model class: `ShellScriptStage`
 | `args`                  | list[str]                    | no       |         | Arguments passed to the script, each item one argument. |
 | `shell`                 | Literal['sh', 'bash', 'zsh'] | no       | 'bash'  | Shell in which to run the script.                       |
 
+### `typst`
+
+Model class: `TypstStage`
+
+A stage that compiles a Typst document to a PDF.
+
+It compiles with the project's folder as Typst's root, so the document
+and Calkit's library, written where each of its Typst files imports it
+from when the pipeline compiles, read the project's files by their
+paths relative to the project. Its inputs, without being listed, are
+the Typst files it imports or includes, the library, and the files
+they read with `ckvalue`, `ckfigure`, `cktable`, and
+`ckinclude`, or with Typst's own functions, e.g., `image`, given
+the path as written. A file Calkit's functions read that isn't there
+and nothing makes shows as `??`, or a placeholder, rather than
+stopping the compile.
+
+Typst comes from the stage's environment, e.g., `typst` in a Pixi or
+Conda one, or the machine's with `_system`.
+
+| Kind-specific parameter | Type                          | Required | Default | Description                                                                 |
+| ----------------------- | ----------------------------- | -------- | ------- | --------------------------------------------------------------------------- |
+| `target_path`           | str                           | yes      |         | Path to the .typ file to compile.                                           |
+| `output_path`           | str \| None                   | no       | null    | Path to write the PDF to. Defaults to the target's, with a .pdf extension.  |
+| `args`                  | list[str]                     | no       |         | Extra arguments passed to 'typst compile', e.g., ['--input', 'draft=true']. |
+| `output_storage`        | Literal['git', 'dvc'] \| None | no       | 'dvc'   | Where to store the resulting PDF.                                           |
+
 ### `word-to-pdf`
 
 Model class: `WordToPdfStage`

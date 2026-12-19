@@ -2643,6 +2643,17 @@ export const DocumentSchema = {
       ],
       title: "Source Path",
     },
+    stage_kind: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Stage Kind",
+    },
   },
   type: "object",
   required: ["path", "title"],

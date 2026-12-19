@@ -1326,7 +1326,12 @@ def test_get_project_documents(client: TestClient) -> None:
         ],
     )
     assert response.status_code == 200, response.text
-    no_files = {"files": None, "detected": False, "source_path": None}
+    no_files = {
+        "files": None,
+        "detected": False,
+        "source_path": None,
+        "stage_kind": None,
+    }
     assert response.json() == [
         {
             "path": "drafts/main.tex",
@@ -1358,6 +1363,7 @@ def test_get_project_documents(client: TestClient) -> None:
             "files": ["guide/index.md", "guide/setup.qmd"],
             "detected": False,
             "source_path": None,
+            "stage_kind": None,
         },
         {
             "path": "docs/some-thing.md",
@@ -1375,6 +1381,7 @@ def test_get_project_documents(client: TestClient) -> None:
             "files": None,
             "detected": False,
             "source_path": "built/b.tex",
+            "stage_kind": "latex",
         },
         # A document a stage builds, titled as it titles itself, or else by
         # its path, unless it's listed otherwise, e.g., labeled a
@@ -1387,6 +1394,7 @@ def test_get_project_documents(client: TestClient) -> None:
             "files": None,
             "detected": True,
             "source_path": "paper/paper.typ",
+            "stage_kind": "typst",
         },
         {
             "path": "draft/d.tex",
@@ -1396,6 +1404,7 @@ def test_get_project_documents(client: TestClient) -> None:
             "files": None,
             "detected": True,
             "source_path": "draft/d.tex",
+            "stage_kind": "latex",
         },
         # A docs folder shows without being declared, though a document in
         # it is, without that document, and notes/ has no other documents
@@ -1407,6 +1416,7 @@ def test_get_project_documents(client: TestClient) -> None:
             "files": ["docs/api/core.md", "docs/index.md"],
             "detected": True,
             "source_path": None,
+            "stage_kind": None,
         },
         # The README of a project at the repo root
         {
@@ -1417,6 +1427,7 @@ def test_get_project_documents(client: TestClient) -> None:
             "files": None,
             "detected": True,
             "source_path": None,
+            "stage_kind": None,
         },
     ]
     assert mock_get_repo.call_args.kwargs["ref"] == "some-branch"

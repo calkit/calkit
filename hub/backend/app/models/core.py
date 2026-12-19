@@ -2123,6 +2123,8 @@ class Document(_DeclaredArtifact):
     # What it's written in, from the stage that builds it, if it builds
     # one document
     source_path: str | None = None
+    # The kind of that stage, e.g., myst, which says how it's written
+    stage_kind: str | None = None
 
 
 # The kinds a publication can be are the CLI's: it's what writes and reads

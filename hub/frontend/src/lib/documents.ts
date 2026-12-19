@@ -197,13 +197,14 @@ export function listDocuments(
         category: null,
         sourcePath: d.source_path ?? (getEditorKind(d.path) ? d.path : null),
         stage: d.stage,
-        // Declared by what its stage builds, e.g., a LaTeX document's PDF
         stageKind:
-          d.source_path && d.source_path !== d.path
+          d.stage_kind ??
+          // Declared by what its stage builds, e.g., a LaTeX document's PDF
+          (d.source_path && d.source_path !== d.path
             ? { tex: "latex", typ: "typst" }[
                 d.source_path.split(".").pop()?.toLowerCase() ?? ""
               ] ?? null
-            : null,
+            : null),
         stale: false,
         built: null,
         files: d.files,

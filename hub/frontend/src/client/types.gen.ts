@@ -1510,6 +1510,10 @@ export type Document = {
    * Source Path
    */
   source_path?: string | null
+  /**
+   * Stage Kind
+   */
+  stage_kind?: string | null
 }
 
 /**

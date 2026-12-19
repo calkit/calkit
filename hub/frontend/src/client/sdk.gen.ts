@@ -10540,7 +10540,8 @@ export class ProjectsService {
   /**
    * Post Project Session
    *
-   * Start a session, whose branch is made on its first save.
+   * Start a session, whose branch is made on its first save, if it could
+   * be saved.
    */
   public static postProjectSession<ThrowOnError extends boolean = true>(
     parameters: {

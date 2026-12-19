@@ -8347,9 +8347,10 @@ def get_project_documents(
             document.files = list_folder_documents(document.path) or None
         document.stage = document.stage or stage_names.get(document.path)
         if document.stage and isinstance(stages, dict):
-            document.source_path = get_document_paths(
-                stages.get(document.stage)
-            )[0]
+            stage = stages.get(document.stage)
+            document.source_path = get_document_paths(stage)[0]
+            if isinstance(stage, dict) and isinstance(stage.get("kind"), str):
+                document.stage_kind = stage["kind"]
         resp.append(document)
     # Documents stages build, by their sources, unless they're listed
     # otherwise, e.g., in a folder of them, or labeled a publication or
@@ -8410,6 +8411,7 @@ def get_project_documents(
                 title=get_title_from_text(read_text(path), path)
                 or title_from_path(path),
                 stage=name,
+                stage_kind=stage.get("kind"),
                 detected=True,
                 source_path=path,
             )

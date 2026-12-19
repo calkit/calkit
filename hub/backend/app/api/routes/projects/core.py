@@ -145,6 +145,7 @@ from app.git import (
 )
 from app.models import (
     Account,
+    BuiltFile,
     ContentsItem,
     Dataset,
     DatasetForImport,
@@ -266,6 +267,7 @@ from calkit.models.io import InputsFromStageOutputs
 from calkit.models.pipeline import LatexStage as CkLatexStage
 from calkit.models.pipeline import Pipeline as CkPipeline
 from calkit.models.pipeline import Stage as CkStage
+from calkit.models.pipeline import TypstStage as CkTypstStage
 from calkit.reproducibility import ReproCheck, check_reproducibility
 
 logging.basicConfig(level=logging.INFO)
@@ -6620,6 +6622,29 @@ def post_project_dataset_upload(
     )
 
 
+def get_built_path(path: str, ck_stage: object) -> str | None:
+    """What a LaTeX or Typst stage builds from a document declared by its
+    source, relative to the project, or None.
+    """
+    if not isinstance(ck_stage, dict):
+        return None
+    ext = posixpath.splitext(path)[1].lower()
+    try:
+        if ext == ".tex" and ck_stage.get("kind") == "latex":
+            stage: CkLatexStage | CkTypstStage = CkLatexStage.model_validate(
+                ck_stage
+            )
+            built = stage.pdf_path
+        elif ext == ".typ" and ck_stage.get("kind") == "typst":
+            stage = CkTypstStage.model_validate(ck_stage)
+            built = stage.resolved_output_path
+        else:
+            return None
+    except ValueError:
+        return None
+    return posixpath.normpath(posixpath.join(stage.wdir or "", built))
+
+
 @router.get("/projects/{owner_name}/{project_name}/publications")
 def get_project_publications(
     owner_name: str,
@@ -6758,6 +6783,29 @@ def get_project_publications(
                 logger.warning(
                     f"Failed to get publication at path {pub['path']}: {e}"
                 )
+        # And the PDF its stage builds, once built, for one declared by its
+        # source
+        built_path = get_built_path(pub["path"], pub.get("calkit_stage"))
+        if built_path is not None:
+            try:
+                item = app.projects.get_contents_from_tree(
+                    project=project,
+                    tree=tree,
+                    path=built_path,
+                    ck_info=ck_info_full,
+                    dvc_lock_outs=dvc_lock_outs,
+                    zip_path_map=zip_path_map,
+                )
+                pub["built"] = BuiltFile(
+                    path=built_path,
+                    url=item.url,
+                    content=item.content
+                    if include_content or not item.url
+                    else None,
+                    storage=item.storage,
+                )
+            except HTTPException:
+                pass
         # Diffs of the LaTeX stage that builds it, matched by name, or by
         # its PDF for a publication that doesn't name its stage
         latex_stage_name = next(
@@ -7670,11 +7718,16 @@ def post_project_typst_components(
             (path, c)
             for c in calkit.typst.extract_components(read_text(path) or "")
         ]
+    # The library where each file imports it from, as the pipeline writes it
+    library = calkit.typst.get_library_text()
     written = {
         posixpath.join(
             posixpath.dirname(doc_path), calkit.typst.LIBRARY_FNAME
-        ): calkit.typst.get_library_text()
+        ): library
     }
+    for path in [doc_path, *loaded]:
+        for rel in calkit.typst.get_library_paths(read_text(path) or "", path):
+            written[rel] = library
     # Values quoted from references, which the pipeline writes before
     # compiling
     if any(c.kind == "refval" for _, c in found):
@@ -8418,7 +8471,10 @@ def get_project_documents(
         (
             f.removeprefix(prefix)
             for f in (
-                repo.git.ls_tree("--name-only", ref, "--", prefix)
+                # An empty pathspec is refused, so none for the repo root
+                repo.git.ls_tree(
+                    "--name-only", ref, *(["--", prefix] if prefix else [])
+                )
                 if ref
                 else repo.git.ls_files("--", f":(icase){prefix}readme.md")
             ).splitlines()
@@ -8597,7 +8653,14 @@ def post_project_document_pdf_export(
     # Named after its folder, or the file at the root, e.g., readme
     parts = path.split("/")
     base = parts[-2] if len(parts) > 1 else posixpath.splitext(path)[0]
-    stage = re.sub(r"[^\w-]+", "-", base.lower()).strip("-") or "pdf"
+    base = re.sub(r"[^\w-]+", "-", base.lower()).strip("-") or "pdf"
+    # Numbered past a stage building something else, e.g., paper/main.tex
+    stages = (
+        calkit.load_calkit_info(wdir=project_dir).get("pipeline") or {}
+    ).get("stages") or {}
+    stage, n = base, 2
+    while stage in stages and (stages[stage] or {}).get("target_path") != path:
+        stage, n = f"{base}-{n}", n + 1
     cmd = [
         "calkit",
         "new",
@@ -8984,6 +9047,25 @@ def get_project_presentations(
                 logger.warning(
                     f"Failed to get presentation at path {pres['path']}: {e}"
                 )
+        built_path = get_built_path(pres["path"], pres.get("calkit_stage"))
+        if built_path is not None:
+            try:
+                item = app.projects.get_contents_from_tree(
+                    project=project,
+                    tree=tree,
+                    path=built_path,
+                    ck_info=ck_info_full,
+                    dvc_lock_outs=dvc_lock_outs,
+                    zip_path_map=zip_path_map,
+                )
+                pres["built"] = BuiltFile(
+                    path=built_path,
+                    url=item.url,
+                    content=item.content,
+                    storage=item.storage,
+                )
+            except HTTPException:
+                pass
         resp.append(Presentation.model_validate(pres))
     return resp
 

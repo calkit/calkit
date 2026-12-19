@@ -58,6 +58,9 @@ def test_extract_components():
     assert not calkit.typst.imports_library('#import "other.typ": *')
     assert calkit.typst.imports_library('#import "../calkit.typ": ckvalue')
     assert not calkit.typst.imports_library('#import "@preview/x/calkit.typ"')
+    assert calkit.typst.get_library_paths(
+        '#import "/calkit.typ": *', "paper/paper.typ"
+    ) == ["calkit.typ"]
     # Where each file importing the library looks for it
     assert calkit.typst.get_library_paths(text, "paper/paper.typ") == [
         "paper/calkit.typ"

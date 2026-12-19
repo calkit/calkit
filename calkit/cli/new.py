@@ -1061,9 +1061,11 @@ def new_presentation(
         ".md",
         ".markdown",
     ]
-    if is_source and template is None and kind is None:
+    # An existing source is declared, as before documents could be created
+    creating = template is not None or (is_source and not os.path.exists(path))
+    if creating and template is None and kind is None:
         raise_error("--kind is required to create a presentation")
-    if template is not None or is_source:
+    if creating:
         import calkit.templates
 
         template_obj = None
@@ -1171,7 +1173,9 @@ def new_document(
             "--environment",
             "-e",
             help="Environment for its stage, which should provide its "
-            "format's tool; this machine's (`_system`) by default.",
+            "format's tool; for LaTeX, the project's TeX Live environment "
+            "or a new one, and otherwise this machine's (`_system`), by "
+            "default.",
         ),
     ] = None,
     no_commit: Annotated[
@@ -1351,6 +1355,31 @@ def _new_document(
         for env_name in stage_env.split(calkit.environments.COMPOSITE_ENV_SEP):
             if env_name != "_system" and env_name not in envs:
                 raise_error(f"Environment '{env_name}' does not exist")
+        # LaTeX builds in a TeX Live environment, so TeX needn't be
+        # installed on the machine: the project's, else a new one
+        if environment is None and stage_kind == "latex":
+            from calkit.environments.texlive import DEFAULT_ENVIRONMENT
+            from calkit.templates import LatexTemplate
+
+            texlive = [
+                n
+                for n, e in envs.items()
+                if isinstance(e, dict) and e.get("kind") == "texlive"
+            ]
+            if texlive:
+                stage_env = texlive[0]
+            else:
+                stage_env, n = "tex", 1
+                while stage_env in envs:
+                    n += 1
+                    stage_env = f"tex-{n}"
+                env = dict(DEFAULT_ENVIRONMENT)
+                if isinstance(template_obj, LatexTemplate) and (
+                    template_obj.packages
+                ):
+                    env["packages"] = list(template_obj.packages)
+                calkit.set_yaml_item(envs, stage_env, env)
+                ck_info["environments"] = envs
     for section in ["documents", "publications", "presentations"]:
         for obj in ck_info.get(section) or []:
             if isinstance(obj, dict) and obj.get("path") == path:
@@ -2595,15 +2624,15 @@ def new_publication(
     from calkit.templates import LatexTemplate
 
     ck_info = calkit.load_calkit_info()
-    # A source is created as 'calkit new document' creates one, declared
-    # as a publication
+    # A new source is created as 'calkit new document' creates one,
+    # declared as a publication, and an existing one only declared
     if pathlib.PurePosixPath(path).suffix.lower() in [
         ".tex",
         ".typ",
         ".qmd",
         ".md",
         ".markdown",
-    ]:
+    ] and (template is not None or not os.path.exists(path)):
         if kind not in get_args(PublicationKind):
             kinds = ", ".join(get_args(PublicationKind))
             raise_error(
@@ -5068,6 +5097,24 @@ def new_markdown_stage(
             elif texlive:
                 pdf_environment = texlive[0]
                 envs[pdf_environment]["pandoc"] = DEFAULT_PANDOC_VERSION
+                # Its lock changes, which its stages depend on
+                using = [
+                    name
+                    for name, st in (
+                        (ck_info.get("pipeline") or {}).get("stages") or {}
+                    ).items()
+                    if isinstance(st, dict)
+                    and pdf_environment
+                    in [
+                        st.get("environment"),
+                        (st.get("pdf") or {}).get("environment"),
+                    ]
+                ]
+                if using:
+                    typer.echo(
+                        f"Added pandoc to environment '{pdf_environment}'; "
+                        f"its stages will rerun once: {', '.join(using)}"
+                    )
             else:
                 pdf_environment = "tex"
                 n = 2

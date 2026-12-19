@@ -7272,6 +7272,12 @@ def test_find_document_stages(
                         "target_path": "notes/notes.typ",
                         "output_path": "build/notes.pdf",
                     },
+                    # Its PDF beside it, by default
+                    "memo": {
+                        "kind": "typst",
+                        "environment": "_system",
+                        "target_path": "memo.typ",
+                    },
                 }
             }
         }
@@ -7296,6 +7302,8 @@ def test_find_document_stages(
         (".", "notes/notes.typ", ["typst"], False, ["typ"]),
         ("build", "notes.pdf", ["typst"], False, ["typ"]),
         (".", "notes", ["typst"], True, ["typ"]),
+        (".", "memo.pdf", ["typst"], False, ["memo"]),
+        (".", "other.typ", ["typst"], False, []),
     ]:
         monkeypatch.chdir(os.path.join(tmp_path, cwd))
         project_dir, ck_info, found = find_document_stages(

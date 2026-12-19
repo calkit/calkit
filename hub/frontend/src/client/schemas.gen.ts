@@ -827,6 +827,54 @@ export const BoxAuthStartRequestSchema = {
   title: "BoxAuthStartRequest",
 } as const
 
+export const BuiltFileSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Url",
+    },
+    content: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Content",
+    },
+    storage: {
+      anyOf: [
+        {
+          type: "string",
+          enum: ["git", "dvc", "dvc-zip"],
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Storage",
+    },
+  },
+  type: "object",
+  required: ["path"],
+  title: "BuiltFile",
+  description:
+    "What a stage builds from a document declared by its source, e.g.,\nthe PDF of a LaTeX document.",
+} as const
+
 export const CheckInSchema = {
   properties: {
     calkit_version: {
@@ -7705,6 +7753,16 @@ export const PresentationSchema = {
       title: "Components",
       default: [],
     },
+    built: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/BuiltFile",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
   },
   type: "object",
   required: ["path", "title"],
@@ -10029,6 +10087,16 @@ export const PublicationSchema = {
       type: "array",
       title: "Latex Diffs",
       default: [],
+    },
+    built: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/BuiltFile",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
   },
   type: "object",

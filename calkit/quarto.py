@@ -3564,10 +3564,15 @@ def add_filter(
     if fm is None:
         return f"---\n{FILTER_CONFIG}---\n\n{text}", None
     body = fm.group(1)
-    item = FILTER_CONFIG.split("\n", 1)[1]
     block = re.search(r"^filters:[ \t]*\n", body, re.MULTILINE)
     if block is not None:
         at = 4 + block.end()
+        # Indented like the items already there, which may be at column 0
+        indent = re.match(r"([ \t]*)-[ \t]", text[at:])
+        item = "".join(
+            (indent.group(1) if indent else "  ") + line[2:] + "\n"
+            for line in FILTER_CONFIG.splitlines()[1:]
+        )
         return text[:at] + item + text[at:], None
     if re.search(r"^filters:", body, re.MULTILINE):
         return text, (

@@ -3049,7 +3049,7 @@ def find_document_stages(
         if isinstance(s, LatexStage) and not inside:
             paths.append(s.pdf_path)
         elif isinstance(s, TypstStage) and not inside:
-            paths.append(s.output_path)
+            paths.append(s.resolved_output_path)
         for p in paths:
             built = os.path.normcase(
                 os.path.realpath(os.path.join(project_dir, s.wdir or "", p))

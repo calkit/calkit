@@ -1092,17 +1092,17 @@ Arguments:
 
 Options:
 
-| Option                | Type    | Required | Default | Description                                                                                                            |
-| --------------------- | ------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `--title`             | str     | yes      |         | Title of the document.                                                                                                 |
-| `--description`       | str     | no       |         | Description of the document.                                                                                           |
-| `--myst`              | boolean | no       | False   | Start a .md document as MyST (front matter) rather than plain Markdown.                                                |
-| `--template`, `-t`    | str     | no       |         | Template to start from, of the document's format, e.g., 'latex/article' or 'typst/arxiv'.                              |
-| `--stage`             | str     | no       |         | Name of the pipeline stage to add that builds it, e.g., 'paper'; its folder's name, or with none, its own, by default. |
-| `--no-stage`          | boolean | no       | False   | Don't add a stage that builds it.                                                                                      |
-| `--environment`, `-e` | str     | no       |         | Environment for its stage, which should provide its format's tool; this machine's (`_system`) by default.              |
-| `--no-commit`         | boolean | no       | False   | Do not commit resulting changes to the repo.                                                                           |
-| `--overwrite`, `-f`   | boolean | no       | False   | Overwrite the file if it exists.                                                                                       |
+| Option                | Type    | Required | Default | Description                                                                                                                                                                          |
+| --------------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--title`             | str     | yes      |         | Title of the document.                                                                                                                                                               |
+| `--description`       | str     | no       |         | Description of the document.                                                                                                                                                         |
+| `--myst`              | boolean | no       | False   | Start a .md document as MyST (front matter) rather than plain Markdown.                                                                                                              |
+| `--template`, `-t`    | str     | no       |         | Template to start from, of the document's format, e.g., 'latex/article' or 'typst/arxiv'.                                                                                            |
+| `--stage`             | str     | no       |         | Name of the pipeline stage to add that builds it, e.g., 'paper'; its folder's name, or with none, its own, by default.                                                               |
+| `--no-stage`          | boolean | no       | False   | Don't add a stage that builds it.                                                                                                                                                    |
+| `--environment`, `-e` | str     | no       |         | Environment for its stage, which should provide its format's tool; for LaTeX, the project's TeX Live environment or a new one, and otherwise this machine's (`_system`), by default. |
+| `--no-commit`         | boolean | no       | False   | Do not commit resulting changes to the repo.                                                                                                                                         |
+| `--overwrite`, `-f`   | boolean | no       | False   | Overwrite the file if it exists.                                                                                                                                                     |
 
 <a id="subcommand-new-create-google-slides"></a>
 

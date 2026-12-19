@@ -355,7 +355,7 @@ function DocCard({
             <Icon as={icon} fontSize="3xl" />
             {doc.category &&
               !built &&
-              !getDraftEngine(doc.sourcePath ?? "") && (
+              !getDraftEngine(doc.sourcePath ?? "", doc.stageKind) && (
                 <Text fontSize="xs" textAlign="center" px={3}>
                   Not built yet
                 </Text>
@@ -1079,7 +1079,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
             canWrite={userHasWriteAccess}
             session={search.session}
             onSessionChange={(session) => navigate({ session }, true)}
-            engine={getDraftEngine(editTarget.path)!}
+            engine={getDraftEngine(editTarget.path, selected?.stageKind)!}
             isOpen
             onClose={closeEditor}
             ownerName={accountName}

@@ -10,6 +10,7 @@ import type {
 } from "../client"
 import type { DocumentEngine } from "./documentEngine"
 import { getLatexSourcePath } from "./latexProject"
+import { markdownEngine } from "./markdownProject"
 import { getMystSourcePath, mystEngine } from "./mystProject"
 import { getQuartoSourcePath, quartoEngine } from "./quartoProject"
 import { getTypstSourcePath, typstEngine } from "./typstProject"
@@ -81,12 +82,16 @@ export function getEditorKind(path: string): EditorKind | null {
   return null
 }
 
-// What renders a document's source as a draft in the browser, if anything
-export function getDraftEngine(path: string): DocumentEngine | null {
+// What renders a document's source as a draft in the browser, if anything:
+// Markdown with MyST only when a MyST stage builds it, else as it reads
+export function getDraftEngine(
+  path: string,
+  stageKind?: string | null,
+): DocumentEngine | null {
   const kind = getEditorKind(path)
   if (kind === "quarto") return quartoEngine
   if (kind === "typst") return typstEngine
-  if (kind === "myst") return mystEngine
+  if (kind === "myst") return stageKind === "myst" ? mystEngine : markdownEngine
   return null
 }
 

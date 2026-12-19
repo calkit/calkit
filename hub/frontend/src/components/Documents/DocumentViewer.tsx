@@ -909,7 +909,7 @@ export default function DocumentViewer({
   )
   const engine =
     sourcePath && !gitRef && !isPlainMarkdown
-      ? getDraftEngine(sourcePath)
+      ? getDraftEngine(sourcePath, doc.stageKind)
       : null
   const diff = doc.publication?.latex_diffs?.find((d) => d.path === search.diff)
   const canToggle = Boolean(doc.built && engine && doc.stale)

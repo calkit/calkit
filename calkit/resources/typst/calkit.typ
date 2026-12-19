@@ -480,14 +480,25 @@
   parts.join()
 }
 
+// A value formatted, or a compile error saying why it can't be, as Calkit
+// stops a Quarto document rendering, rather than showing ?? for a value
+// that's there, e.g., for an unknown format code
+#let _format_found(value, format, key, path) = {
+  let text = _format_value(value, format)
+  if text == none {
+    panic("Can't format '" + str(key) + "' in '" + path + "' with '" + str(format) + "'")
+  }
+  text
+}
+
 // A value from a results file, or the results file calkit.yaml declares by
 // name, at a dotted key, with a Python format spec, e.g., .3f
 #let ckvalue(source, key, format: none) = {
   let path = _results_path(source)
   if path in _missing { return _mark(path, "??") }
   let found = _lookup(_load(path), str(key).split("."))
-  let text = if found == none { none } else { _format_value(found.first(), format) }
-  _mark(path, if text == none { "??" } else { text })
+  if found == none { return _mark(path, "??") }
+  _mark(path, _format_found(found.first(), format, key, path))
 }
 
 // A value quoted from a reference, by its citation key and name, from what
@@ -503,8 +514,8 @@
   let path = ".calkit/local/file-parts/calkit.yaml/reference-values/" + file + ".json"
   if path in _missing { return _mark(path, "??") }
   let data = _load(path)
-  let text = if type(data) != dictionary or name not in data { none } else { _format_value(data.at(name), format) }
-  _mark(path, if text == none { "??" } else { text })
+  if type(data) != dictionary or name not in data { return _mark(path, "??") }
+  _mark(path, _format_found(data.at(name), format, name, path))
 }
 
 // An image from the project as a numbered figure

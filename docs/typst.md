@@ -130,6 +130,8 @@ as long as the files it reads are on this machine.
 A value without a format is written as the results file has it, except
 that Typst reads some JSON numbers with 17 significant figures one unit
 off in the last place.
+A value that can't be formatted, e.g., with an unknown format code like
+`.2q`, stops the document compiling, saying which.
 
 ## Editing on your machine
 

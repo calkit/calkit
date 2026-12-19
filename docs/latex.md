@@ -293,8 +293,12 @@ or siunitx options:
 | `,d`, `,.2f`, etc.                     | Thousands grouped by commas  | 1234567 → 1,234,567       |
 | `round-mode=places, round-precision=1` | siunitx options              | 0.123456 → 0.1            |
 
+<!-- TODO: needs human review -->
+
 As in Python, digits are only grouped with a comma,
 and `g` switches to scientific notation for very large or small numbers.
+A format not in the table, e.g., `.2q`, prints the number unformatted,
+with a warning when Calkit brings the document's components in.
 Unlike Python, it keeps zeros left by rounding, e.g., 2.501 → 2.50.
 
 <!-- TODO: needs human review -->

@@ -1649,6 +1649,10 @@ class CkMapping:
     problems: list[str]
 
 
+# A Python format spec calkit.sty formats a number with, as it matches one
+_TEX_SPEC_RE = re.compile(r",?(?:\.\d+)?[defgmr]?")
+
+
 def plan_ck_components(
     components: list[CkComponent],
     is_file: Callable[[str], bool],
@@ -1737,6 +1741,23 @@ def plan_ck_components(
     # many ways it's formatted
     written: set[tuple[str, str | None]] = set()
     for c in components:
+        # A format calkit.sty doesn't know prints the number unformatted, so
+        # it's warned about, rather than stopping documents that build now
+        fmt = c.format.strip()
+        if (
+            c.kind == "value"
+            and fmt
+            and "=" not in fmt
+            and _TEX_SPEC_RE.fullmatch(fmt) is None
+        ):
+            what = (
+                f"'{c.ref[1]}' quoted from '{c.ref[0]}'"
+                if c.ref
+                else f"{c.key} from {c.path}"
+            )
+            problem = f"Unknown format '{fmt}' for {what}; shown unformatted"
+            if problem not in problems:
+                problems.append(problem)
         if c.kind != "value" or (c.path, c.key) in written:
             continue
         written.add((c.path, c.key))

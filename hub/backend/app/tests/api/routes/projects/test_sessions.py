@@ -156,6 +156,7 @@ def test_contribution_sessions(
         patch(f"{m}._get_target", side_effect=get_target),
         patch(f"{m}._get_app_token", side_effect=get_token("app")),
         patch(f"{m}._get_user_token", side_effect=get_token("guest")),
+        patch(f"{m}._github_token_for_repo", side_effect=get_token("app")),
         patch(f"{m}._call_github", fake),
         patch(f"{m}.expire_shared_read_clone"),
         patch(f"{m}._fetch_from_fork") as fetch_from_fork,
@@ -298,7 +299,7 @@ def test_contribution_sessions(
 
 
 def test_get_target() -> None:
-    project = SimpleNamespace(github_repo="o/r")
+    project = SimpleNamespace(github_repo="o/r", current_user_access="read")
     user = SimpleNamespace(github_username=None)
     m = "app.api.routes.projects.sessions"
     session: Any = None
@@ -323,6 +324,24 @@ def test_get_target() -> None:
         pytest.raises(HTTPException, match="isn't installed on o/r"),
     ):
         sessions._get_target(session, project, user)  # type: ignore[arg-type]
+    # A writer pushes there with their own token, as for their other writes
+    project.current_user_access = "write"
+    with (
+        patch(f"{m}.has_push_grant", return_value=True),
+        patch(f"{m}._github_token_for_repo", return_value="user-token"),
+    ):
+        assert sessions._get_target(session, project, user) == (  # type: ignore[arg-type]
+            "user-token",
+            "o",
+            False,
+        )
+    with (
+        patch(f"{m}.has_push_grant", return_value=True),
+        patch(f"{m}._github_token_for_repo", return_value=None),
+        pytest.raises(HTTPException, match="Reconnect GitHub"),
+    ):
+        sessions._get_target(session, project, user)  # type: ignore[arg-type]
+    project.current_user_access = "read"
     # Otherwise it's the editor's own fork, which needs GitHub
     with patch(f"{m}.has_push_grant", return_value=False):
         with pytest.raises(HTTPException, match="GitHub account needed"):

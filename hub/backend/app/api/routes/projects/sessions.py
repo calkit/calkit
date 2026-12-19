@@ -32,7 +32,10 @@ from sqlmodel import Session, col, select
 import app.projects
 from app import github, users
 from app.api.deps import CurrentUser, SessionDep
-from app.api.routes.projects.core import _normalize_artifact_file_path
+from app.api.routes.projects.core import (
+    _github_token_for_repo,
+    _normalize_artifact_file_path,
+)
 from app.core import utcnow
 from app.git import (
     _FETCHED_REF_NS,
@@ -150,6 +153,19 @@ def _get_app_token(upstream: str) -> str:
         )
 
 
+def _get_upstream_token(session: Session, project: Project, user: User) -> str:
+    """The token to push to the project's repo with: a writer's own, as for
+    their other writes, or else the App's, for someone granted it.
+    """
+    upstream = str(project.github_repo)
+    if project.current_user_access in ("write", "admin", "owner"):
+        token = _github_token_for_repo(session, user, upstream)
+        if token is None:
+            raise HTTPException(409, "Reconnect GitHub to save")
+        return token
+    return _get_app_token(upstream)
+
+
 def _get_user_token(session: Session, user: User) -> str:
     if not user.github_username:
         raise HTTPException(409, "GitHub account needed to save")
@@ -167,7 +183,8 @@ def _get_target(
     """
     upstream = str(project.github_repo)
     if has_push_grant(session, project, user):
-        return _get_app_token(upstream), upstream.split("/")[0], False
+        token = _get_upstream_token(session, project, user)
+        return token, upstream.split("/")[0], False
     return _get_user_token(session, user), str(user.github_username), True
 
 
@@ -216,16 +233,18 @@ def _to_public(
 
 
 def _refresh_status(
-    session: Session, project: Project, record: ContributionSession
+    session: Session,
+    project: Project,
+    user: User,
+    record: ContributionSession,
 ) -> None:
     """Catch a submitted session up with its pull request, merged or closed
     on GitHub.
     """
     if record.status != "submitted" or not record.pr_number:
         return
-    try:
-        token = _get_app_token(str(project.github_repo))
-    except HTTPException:
+    token = _github_token_for_repo(session, user, str(project.github_repo))
+    if token is None:
         return
     resp = _call_github(
         "GET",
@@ -284,7 +303,7 @@ def _get_state(
     """The session as it stands on GitHub, and the token to change it with,
     if it can be.
     """
-    _refresh_status(session, project, record)
+    _refresh_status(session, project, user, record)
     upstream = str(project.github_repo)
     default = get_default_branch(repo)
     try:
@@ -301,7 +320,7 @@ def _get_state(
         if record.repo is None:
             token = _get_target(session, project, user)[0]
         elif record.repo == upstream:
-            token = _get_app_token(upstream)
+            token = _get_upstream_token(session, project, user)
         else:
             token = _get_user_token(session, user)
     except HTTPException as e:
@@ -355,7 +374,7 @@ def get_project_sessions(
         query.order_by(col(ContributionSession.updated).desc())
     ).all()
     for record in records:
-        _refresh_status(session, project, record)
+        _refresh_status(session, project, current_user, record)
     statuses = ["submitted"] if everyone else ["open", "submitted"]
     return [_to_public(project, r) for r in records if r.status in statuses]
 
@@ -368,8 +387,11 @@ def post_project_session(
     session: SessionDep,
     current_user: CurrentUser,
 ) -> ContributionSessionPublic:
-    """Start a session, whose branch is made on its first save."""
+    """Start a session, whose branch is made on its first save, if it could
+    be saved.
+    """
     project = _get_project(owner_name, project_name, session, current_user)
+    _get_target(session, project, current_user)
     record = ContributionSession(
         project_id=project.id,
         user_id=current_user.id,

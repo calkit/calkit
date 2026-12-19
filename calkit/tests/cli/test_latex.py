@@ -327,6 +327,8 @@ def test_build_ck_components(tmp_dir):
         )
     with open("results/count.tex", "w") as f:
         f.write("Trials: 42.\n")
+    with open("results/runs.csv", "w") as f:
+        f.write("run,n\n" + "".join(f"r{i},{i}\n" for i in range(5)))
     # A value quoted from a reference, recorded in calkit.yaml
     with open("refs.bib", "w") as f:
         f.write("@article{liu2025, title={Orbits}, author={Liu, A.}}\n")
@@ -397,6 +399,9 @@ def test_build_ck_components(tmp_dir):
             "edit?x=\\%20]{figures/plot} % a comment\n"
             "\\ckfigure{figures/not-yet.png}\n"
             "\\ckinclude{results/count}\n"
+            "\\cktable[rows=2]{results/runs.csv}\n"
+            "\\resizebox{3cm}{!}{\\cktable[rows=1]{results/runs.csv}}\n"
+            "\\cktable[rows=all]{results/runs.csv}\n"
             "\\end{document}\n"
         )
     # Components can be mapped in without building
@@ -480,6 +485,19 @@ def test_build_ck_components(tmp_dir):
     assert "Spaced: 0.1." in text
     assert "Colon: 7." in text
     assert "Trials: 42." in text
+    # A table shows up to its rows, saying when it's cut short, even in a
+    # box, or all of them
+    pdf = pypdfium2.PdfDocument("paper/main.pdf")
+    try:
+        all_text = " ".join(
+            " ".join(page.get_textpage().get_text_range().split())
+            for page in pdf
+        )
+    finally:
+        pdf.close()
+    assert all_text.count("First 2 rows of results/runs.csv") == 1
+    assert all_text.count("First row of results/runs.csv") == 1
+    assert all_text.count("r4 4") == 1
     # A bookmark shows the value as it is, rather than the command
     pdf = pypdfium2.PdfDocument("paper/main.pdf")
     try:

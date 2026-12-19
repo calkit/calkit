@@ -188,8 +188,8 @@ def test_latex_comments(
         ]
         assert origin_file("paper/main.tex").endswith("% An unrelated edit\n")
         assert "resolved=true" in origin_file("paper/intro.tex")
-        # A comment without a selection is on the whole document, at the
-        # top of its body
+        # A comment without a selection, as from an older client, goes at
+        # the top of its body
         resp = client.post(
             URL,
             json={"path": "paper/main.pdf", "comment": "Nice paper."},
@@ -199,6 +199,8 @@ def test_latex_comments(
         main = origin_file("paper/main.tex").split("\n")
         tc = calkit.latex.parse_comments(main)[0]
         assert tc.text == "Nice paper." and tc.highlight is None
+        # At the top of the body, right above its first line
+        assert main[tc.lineno - 2] == "\\begin{document}"
         assert main[tc.lineno - 1 + tc.nlines] == "\\section{Introduction}"
         # An equation, which has no words to find it by, is found by its
         # symbols
@@ -292,6 +294,41 @@ def test_latex_comments(
         assert thread["resolved"]
         assert "resolved=true" in origin_file("paper/intro.tex")
         assert "closed on GitHub" in origin.commit(branch).message
+        # A typst stage's PDF, wherever it writes it, keeps its comments in
+        # the Typst source as line comments
+        other.git.pull("origin", branch)
+        notes = tmp_path / "other" / "notes"
+        os.makedirs(notes)
+        (notes / "notes.typ").write_text(
+            '#import "calkit.typ": *\n= Notes\n\nSome text.\n'
+        )
+        ck_path = tmp_path / "other" / "calkit.yaml"
+        ck_info = ryaml.load(ck_path.read_text())
+        ck_info["pipeline"]["stages"]["build-notes"] = {
+            "kind": "typst",
+            "target_path": "notes/notes.typ",
+            "output_path": "notes/build/notes.pdf",
+        }
+        with open(ck_path, "w") as f:
+            ryaml.dump(ck_info, f)
+        other.git.add(all=True)
+        other.git.commit("-m", "Add notes")
+        other.git.push("origin", branch)
+        repo.git.fetch("origin")
+        resp = client.post(
+            URL,
+            json={"path": "notes/build/notes.pdf", "comment": "Typst too."},
+            headers=normal_user_token_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["source"] == "notes/notes.typ"
+        notes_lines = origin_file("notes/notes.typ").split("\n")
+        # One without a selection goes at the top
+        assert notes_lines[0].startswith("// COMMENT id=")
+        assert notes_lines[2:4] == [
+            "//     Typst too.",
+            '#import "calkit.typ": *',
+        ]
 
 
 def test_post_project_latex_comments_move(
@@ -401,12 +438,12 @@ def test_post_project_latex_comments_move(
     assert tc.entries[0].email == owner.email
     assert src[tc.lineno - 1 + tc.nlines].startswith("The model fits")
     assert texts["How quickly?"]["position"] is not None
-    # One whose paragraph is gone goes on the whole document, quoting what
-    # it was about, still resolved
+    # One whose paragraph is gone goes at the top, quoting what it was
+    # about, still resolved
     tc = next(t for t in threads if t.text.endswith("Cut this?"))
     assert tc.text == 'On "A final paragraph": Cut this?'
     assert tc.resolved and tc.highlight is None
-    # Those on the whole document go at the top of its body, in order
+    # Those without a place go at the top of its body, in order
     top = [
         t.text
         for t in threads

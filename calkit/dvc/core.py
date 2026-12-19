@@ -11,7 +11,7 @@ import posixpath
 import re
 import sys
 import threading
-from collections.abc import Collection, Container, Iterator
+from collections.abc import Callable, Collection, Container, Iterator
 from itertools import groupby
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -957,7 +957,11 @@ def get_running_pipeline_processes(wdir: str | None = None) -> list[dict]:
     is ``{"pid": int, "cmd": str}``. Entries are dropped unless the recorded
     PID is still running *the recorded command* (see
     :func:`_rwlock_holder_is_live`), so neither dead PIDs nor reused ones are
-    reported. An empty list means no pipeline run is currently in progress.
+    reported. So is a process that only reads, unless its command is one
+    that runs stages (see :func:`_rwlock_holder_runs_stages`): DVC takes
+    read locks to check status too, so another ``calkit status``, e.g., an
+    editor's, would otherwise be reported as a run. An empty list means no
+    pipeline run is currently in progress.
     """
 
     def is_in_project(path: str) -> bool:
@@ -988,9 +992,11 @@ def get_running_pipeline_processes(wdir: str | None = None) -> list[dict]:
     # The rwlock format is
     # {"write": {path: {pid, cmd}}, "read": {path: [{pid, cmd}]}}
     by_pid: dict[int, str] = {}
+    writers: set[int] = set()
     for path, info in lock.get("write", {}).items():
         if isinstance(info, dict) and "pid" in info and is_in_project(path):
             by_pid[info["pid"]] = info.get("cmd", "")
+            writers.add(info["pid"])
     for path, infos in lock.get("read", {}).items():
         if not is_in_project(path):
             continue
@@ -999,9 +1005,33 @@ def get_running_pipeline_processes(wdir: str | None = None) -> list[dict]:
                 by_pid[info["pid"]] = info.get("cmd", "")
     result = []
     for pid, cmd in by_pid.items():
+        if pid not in writers and not _rwlock_holder_runs_stages(cmd):
+            continue
         if _rwlock_holder_is_live(pid, cmd):
             result.append({"pid": pid, "cmd": cmd})
     return result
+
+
+def _rwlock_holder_runs_stages(recorded_cmd: str) -> bool:
+    """Whether an rwlock entry's command is one that runs pipeline stages.
+
+    A run holds only read locks between stages, and so does anything that
+    checks status, so the two are told apart by the subcommand DVC recorded:
+    ``calkit run`` or ``calkit xr``, or ``dvc repro`` or ``dvc exp``,
+    including through ``calkit dvc``.
+    """
+    tokens = recorded_cmd.split()[1:]
+    while tokens:
+        token = tokens.pop(0)
+        if token in ("-C", "--directory", "--use-version", "--cd"):
+            # Calkit's and DVC's options that come before the command and
+            # take a value, e.g., the directory to run in
+            tokens = tokens[1:]
+        elif token.startswith("-") or token == "dvc":
+            continue
+        else:
+            return token in ("run", "xr", "repro", "exp", "experiments")
+    return False
 
 
 def _rwlock_holder_is_live(pid: int, recorded_cmd: str) -> bool:
@@ -1048,9 +1078,13 @@ def get_dvc_lock_holder(wdir: str | None = None) -> dict | None:
 
     Only meaningful right after a ``LockError``: the lock file persists with a
     stale PID after release, so the recorded PID is the genuine holder only when
-    the lock is actually held (i.e. we just failed to acquire it). Returns
-    ``{"pid": int, "cmd": str}`` or ``None`` if it can't be determined (no lock
-    file, an unparseable/hardlink-lock file, or the process is gone).
+    the lock is actually held. Even then the ``LockError`` may have come from a
+    stage's own paths rather than the repo lock, since DVC releases the repo
+    lock while a stage's command runs, leaving the caller's PID in the file, so
+    that PID is never reported. Returns ``{"pid": int, "cmd": str}`` or
+    ``None`` if it can't be determined (no lock file, an
+    unparseable/hardlink-lock file, the caller's own PID, or the process is
+    gone).
     """
     import psutil  # Always available as a DVC dependency
 
@@ -1064,6 +1098,10 @@ def get_dvc_lock_holder(wdir: str | None = None) -> dict | None:
         # zc.lockfile writes " <pid>\n"; hardlink locks use another format.
         pid = int(content.split()[0])
     except (ValueError, IndexError):
+        return None
+    # DVC releases the repo lock while a stage's command runs, so the caller
+    # may have taken it and failed on the stage's rwlock instead
+    if pid == os.getpid():
         return None
     try:
         proc = psutil.Process(pid)
@@ -2074,7 +2112,12 @@ def get_git_output_paths(  # type: ignore[no-any-unimported]
     if any(iterated.values()) and dvc_repo is not None:
         dvc_yaml_path = base / "dvc.yaml"
         for dvc_stage in dvc_repo.index.stages:
-            positions = iterated.get(dvc_stage.name.split("@")[0])
+            # A .dvc file's stage, e.g., that of a file added to or imported
+            # with DVC, has no name
+            dvc_name = getattr(dvc_stage, "name", None)
+            if not dvc_name:
+                continue
+            positions = iterated.get(dvc_name.split("@")[0])
             if not positions:
                 continue
             if Path(dvc_stage.path).resolve() != dvc_yaml_path:
@@ -2082,7 +2125,7 @@ def get_git_output_paths(  # type: ignore[no-any-unimported]
             for i in positions:
                 if i < len(dvc_stage.outs):
                     out_path = Path(dvc_stage.outs[i].fs_path).resolve()
-                    git_out_paths[out_path.as_posix()] = dvc_stage.name
+                    git_out_paths[out_path.as_posix()] = dvc_name
     # An inline subproject's stages are run from here, but an isolated one,
     # with its own DVC repo, runs on its own
     for subproject in ck_info.get("subprojects") or []:
@@ -2908,26 +2951,62 @@ def hash_file(path: str) -> dict:
     }
 
 
+def get_dvc_ignore_filter(
+    path: str,
+) -> Callable[..., tuple[list[str], list[str]]] | None:
+    """Get DVC's ``.dvcignore`` filter for the DVC repo holding a path.
+
+    The filter takes a folder's absolute path and the names of its folders
+    and files, and returns the names DVC doesn't ignore.
+
+    The repo is the nearest folder at or above the path with a ``.dvc``
+    folder. Returns ``None`` if there's no such repo, or DVC can't read its
+    ignore files, in which case nothing is left out.
+    """
+    from dvc.fs import LocalFileSystem
+    from dvc.ignore import DvcIgnoreFilter
+
+    current = os.path.abspath(path)
+    while not os.path.isdir(os.path.join(current, ".dvc")):
+        parent = os.path.dirname(current)
+        if parent == current:
+            return None
+        current = parent
+    try:
+        ignore_filter: Callable[..., tuple[list[str], list[str]]] = (
+            DvcIgnoreFilter(LocalFileSystem(), current)
+        )
+        return ignore_filter
+    except Exception as e:
+        logger.debug(f"Couldn't read .dvcignore files under {current}: {e}")
+        return None
+
+
 def hash_directory(path: str) -> dict:
     """Compute MD5 hash, total size, and file count of directory.
 
     Returns a dictionary formatted like a DVC lock file entry.
     Uses DVC's approach: hash each file and combine into directory hash.
-    Files ``.dvcignore`` excludes are still hashed, so the result differs
-    from DVC's for a directory with any.
+    Files the DVC repo's ``.dvcignore`` files exclude are left out, as DVC
+    leaves them out, so the hash matches the one DVC records.
     """
     entries = []
     total_size = 0
     num_files = 0
+    ignore_filter = get_dvc_ignore_filter(path)
     # Walk directory in sorted order for deterministic results
-    for root, dirs, files in os.walk(path):
+    for root, dirs, files in os.walk(os.path.abspath(path)):
+        if ignore_filter is not None:
+            dirs[:], files[:] = ignore_filter(root, dirs, files)
         # Sort directories to ensure consistent walk order
         dirs.sort()
         # Sort files within each directory
         for name in sorted(files):
             file_path = os.path.join(root, name)
             try:
-                rel_path = Path(os.path.relpath(file_path, path)).as_posix()
+                rel_path = Path(
+                    os.path.relpath(file_path, os.path.abspath(path))
+                ).as_posix()
                 file_info = hash_file(file_path)
                 # DVC format: entry with "md5" and "relpath" keys
                 entries.append({"md5": file_info["md5"], "relpath": rel_path})

@@ -124,6 +124,12 @@ test("latexStagePdf and latexStageSource map a latex stage's document and PDF", 
       pdf: { environment: "tex", output_path: "out/notes.pdf" },
     },
     nopdf: { kind: "markdown", target_path: "README.md" },
+    typ: { kind: "typst", target_path: "paper.typ", wdir: "pubs/typ" },
+    typMoved: {
+      kind: "typst",
+      target_path: "notes/notes.typ",
+      pdf_path: "build/notes.pdf",
+    },
   };
   assert.equal(
     documentStageSource(docs, "pubs/paper/main.pdf"),
@@ -137,6 +143,12 @@ test("latexStagePdf and latexStageSource map a latex stage's document and PDF", 
   assert.equal(documentStagePdf(docs, "notes.markdown"), "out/notes.pdf");
   assert.equal(documentStagePdf(docs, "README.md"), undefined);
   assert.equal(latexStageSource(docs, "docs/pager/main.pdf"), undefined);
+  assert.equal(
+    documentStageSource(docs, "pubs/typ/paper.pdf"),
+    "pubs/typ/paper.typ",
+  );
+  assert.equal(documentStagePdf(docs, "notes/notes.typ"), "build/notes.pdf");
+  assert.equal(latexStageSource(docs, "pubs/typ/paper.pdf"), undefined);
 });
 
 test("SyncTeX maps between source lines and places on the page", () => {

@@ -1306,6 +1306,122 @@ export type DiscountCodePublic = {
 }
 
 /**
+ * Document
+ *
+ * A document declared in calkit.yaml, not yet labeled a publication or
+ * presentation. Its format comes from its extension.
+ */
+export type Document = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Title
+   */
+  title: string
+  /**
+   * Description
+   */
+  description?: string | null
+  /**
+   * Stage
+   */
+  stage?: string | null
+  /**
+   * Files
+   */
+  files?: Array<string> | null
+  /**
+   * Detected
+   */
+  detected?: boolean
+  /**
+   * Source Path
+   */
+  source_path?: string | null
+}
+
+/**
+ * DocumentLabelPost
+ */
+export type DocumentLabelPost = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Category
+   */
+  category: "publication" | "presentation"
+  /**
+   * Kind
+   */
+  kind: string
+}
+
+/**
+ * DocumentPdfExport
+ */
+export type DocumentPdfExport = {
+  /**
+   * Stage
+   */
+  stage: string
+}
+
+/**
+ * DocumentPdfExportPost
+ */
+export type DocumentPdfExportPost = {
+  /**
+   * Path
+   */
+  path: string
+}
+
+/**
+ * DocumentPost
+ */
+export type DocumentPost = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Title
+   */
+  title: string
+  /**
+   * Description
+   */
+  description?: string | null
+  /**
+   * Myst
+   */
+  myst?: boolean
+  /**
+   * Kind
+   */
+  kind?:
+    | "journal-article"
+    | "conference-paper"
+    | "proposal"
+    | "report"
+    | "blog"
+    | "book"
+    | "thesis"
+    | "phd-thesis"
+    | "slides"
+    | "poster"
+    | null
+  /**
+   * Template
+   */
+  template?: string | null
+}
+
+/**
  * DvcForeachStage
  */
 export type DvcForeachStage = {
@@ -3176,6 +3292,10 @@ export type LatexCommentsMove = {
    * Ref
    */
   ref?: string | null
+  /**
+   * Artifact Type
+   */
+  artifact_type?: "publication" | "presentation"
 }
 
 /**
@@ -3592,6 +3712,55 @@ export type MiscArtifactPost = {
    * Message
    */
   message?: string | null
+}
+
+/**
+ * MystComponents
+ *
+ * What rendering a MyST document elsewhere needs for Calkit's roles and
+ * directives, as ``calkit myst build`` would write it.
+ */
+export type MystComponents = {
+  /**
+   * Plugin
+   */
+  plugin?: {
+    [key: string]: string
+  }
+  /**
+   * Files
+   */
+  files?: Array<string>
+  /**
+   * Provenance Path
+   */
+  provenance_path?: string | null
+  /**
+   * Provenance
+   */
+  provenance?: {
+    [key: string]: unknown
+  } | null
+  /**
+   * Problems
+   */
+  problems?: Array<string>
+}
+
+/**
+ * MystComponentsRequest
+ */
+export type MystComponentsRequest = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Sources
+   */
+  sources?: {
+    [key: string]: string
+  }
 }
 
 /**
@@ -4453,6 +4622,13 @@ export type Presentation = {
   content?: string | null
   stage_info?: DvcPipelineStage | null
   /**
+   * Calkit Stage
+   */
+  calkit_stage?: {
+    [key: string]: unknown
+  } | null
+  stage_status?: StageStatus | null
+  /**
    * Url
    */
   url?: string | null
@@ -4468,6 +4644,10 @@ export type Presentation = {
    * Components
    */
   components?: Array<ArtifactComponent>
+  /**
+   * Source Path
+   */
+  source_path?: string | null
 }
 
 /**
@@ -5655,6 +5835,10 @@ export type Publication = {
    * Latex Diffs
    */
   latex_diffs?: Array<PublicationLatexDiff>
+  /**
+   * Source Path
+   */
+  source_path?: string | null
 }
 
 /**
@@ -5779,6 +5963,58 @@ export type PublicationOverleaf = {
    * Last Sync Commit
    */
   last_sync_commit?: string | null
+}
+
+/**
+ * QuartoComponents
+ *
+ * What rendering a Quarto document elsewhere needs for Calkit's
+ * shortcodes and components, as ``calkit quarto render`` would write it.
+ */
+export type QuartoComponents = {
+  /**
+   * Extension
+   */
+  extension?: {
+    [key: string]: string
+  }
+  /**
+   * Files
+   */
+  files?: Array<string>
+  /**
+   * Provenance Path
+   */
+  provenance_path?: string | null
+  /**
+   * Provenance
+   */
+  provenance?: {
+    [key: string]: unknown
+  } | null
+  /**
+   * Problems
+   */
+  problems?: Array<string>
+}
+
+/**
+ * QuartoComponentsRequest
+ *
+ * A Quarto document to bring Calkit's extension and components in
+ * for.
+ */
+export type QuartoComponentsRequest = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Sources
+   */
+  sources?: {
+    [key: string]: string
+  }
 }
 
 /**
@@ -7170,6 +7406,10 @@ export type Result = {
    * Key
    */
   key?: string | null
+  /**
+   * Name
+   */
+  name?: string | null
   stage_status?: StageStatus | null
 }
 
@@ -7974,6 +8214,10 @@ export type TemplatePublic = {
    * Description
    */
   description?: string | null
+  /**
+   * Document Kinds
+   */
+  document_kinds?: Array<string> | null
 }
 
 /**
@@ -8130,6 +8374,55 @@ export type TokenResp = {
    * Machine Id
    */
   machine_id?: string | null
+}
+
+/**
+ * TypstComponents
+ *
+ * What compiling a Typst document elsewhere needs for Calkit's
+ * library, as the pipeline would write it.
+ */
+export type TypstComponents = {
+  /**
+   * Written
+   */
+  written?: {
+    [key: string]: string
+  }
+  /**
+   * Files
+   */
+  files?: Array<string>
+  /**
+   * Missing
+   */
+  missing?: Array<string>
+  /**
+   * Provenance
+   */
+  provenance?: {
+    [key: string]: unknown
+  } | null
+  /**
+   * Problems
+   */
+  problems?: Array<string>
+}
+
+/**
+ * TypstComponentsRequest
+ */
+export type TypstComponentsRequest = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Sources
+   */
+  sources?: {
+    [key: string]: string
+  }
 }
 
 /**
@@ -14000,6 +14293,129 @@ export type PostProjectLatexComponentsResponses = {
 export type PostProjectLatexComponentsResponse =
   PostProjectLatexComponentsResponses[keyof PostProjectLatexComponentsResponses]
 
+export type PostProjectQuartoComponentsData = {
+  body: QuartoComponentsRequest
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: {
+    /**
+     * Ref
+     */
+    ref?: string | null
+  }
+  url: "/projects/{owner_name}/{project_name}/quarto-components"
+}
+
+export type PostProjectQuartoComponentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectQuartoComponentsError =
+  PostProjectQuartoComponentsErrors[keyof PostProjectQuartoComponentsErrors]
+
+export type PostProjectQuartoComponentsResponses = {
+  /**
+   * Successful Response
+   */
+  200: QuartoComponents
+}
+
+export type PostProjectQuartoComponentsResponse =
+  PostProjectQuartoComponentsResponses[keyof PostProjectQuartoComponentsResponses]
+
+export type PostProjectTypstComponentsData = {
+  body: TypstComponentsRequest
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: {
+    /**
+     * Ref
+     */
+    ref?: string | null
+  }
+  url: "/projects/{owner_name}/{project_name}/typst-components"
+}
+
+export type PostProjectTypstComponentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectTypstComponentsError =
+  PostProjectTypstComponentsErrors[keyof PostProjectTypstComponentsErrors]
+
+export type PostProjectTypstComponentsResponses = {
+  /**
+   * Successful Response
+   */
+  200: TypstComponents
+}
+
+export type PostProjectTypstComponentsResponse =
+  PostProjectTypstComponentsResponses[keyof PostProjectTypstComponentsResponses]
+
+export type PostProjectMystComponentsData = {
+  body: MystComponentsRequest
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: {
+    /**
+     * Ref
+     */
+    ref?: string | null
+  }
+  url: "/projects/{owner_name}/{project_name}/myst-components"
+}
+
+export type PostProjectMystComponentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectMystComponentsError =
+  PostProjectMystComponentsErrors[keyof PostProjectMystComponentsErrors]
+
+export type PostProjectMystComponentsResponses = {
+  /**
+   * Successful Response
+   */
+  200: MystComponents
+}
+
+export type PostProjectMystComponentsResponse =
+  PostProjectMystComponentsResponses[keyof PostProjectMystComponentsResponses]
+
 export type PostProjectMiscData = {
   body: MiscArtifactPost
   path: {
@@ -14071,6 +14487,157 @@ export type PostProjectImportUpdateResponses = {
 
 export type PostProjectImportUpdateResponse =
   PostProjectImportUpdateResponses[keyof PostProjectImportUpdateResponses]
+
+export type GetProjectDocumentsData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: {
+    /**
+     * Ref
+     */
+    ref?: string | null
+  }
+  url: "/projects/{owner_name}/{project_name}/documents"
+}
+
+export type GetProjectDocumentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectDocumentsError =
+  GetProjectDocumentsErrors[keyof GetProjectDocumentsErrors]
+
+export type GetProjectDocumentsResponses = {
+  /**
+   * Response Projects-Get Project Documents
+   *
+   * Successful Response
+   */
+  200: Array<Document>
+}
+
+export type GetProjectDocumentsResponse =
+  GetProjectDocumentsResponses[keyof GetProjectDocumentsResponses]
+
+export type PostProjectDocumentData = {
+  body: DocumentPost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/documents"
+}
+
+export type PostProjectDocumentErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectDocumentError =
+  PostProjectDocumentErrors[keyof PostProjectDocumentErrors]
+
+export type PostProjectDocumentResponses = {
+  /**
+   * Successful Response
+   */
+  200: Document
+}
+
+export type PostProjectDocumentResponse =
+  PostProjectDocumentResponses[keyof PostProjectDocumentResponses]
+
+export type PostProjectDocumentPdfExportData = {
+  body: DocumentPdfExportPost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/documents/pdf-export"
+}
+
+export type PostProjectDocumentPdfExportErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectDocumentPdfExportError =
+  PostProjectDocumentPdfExportErrors[keyof PostProjectDocumentPdfExportErrors]
+
+export type PostProjectDocumentPdfExportResponses = {
+  /**
+   * Successful Response
+   */
+  200: DocumentPdfExport
+}
+
+export type PostProjectDocumentPdfExportResponse =
+  PostProjectDocumentPdfExportResponses[keyof PostProjectDocumentPdfExportResponses]
+
+export type PostProjectDocumentLabelData = {
+  body: DocumentLabelPost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/documents/label"
+}
+
+export type PostProjectDocumentLabelErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectDocumentLabelError =
+  PostProjectDocumentLabelErrors[keyof PostProjectDocumentLabelErrors]
+
+export type PostProjectDocumentLabelResponses = {
+  /**
+   * Successful Response
+   */
+  200: Message
+}
+
+export type PostProjectDocumentLabelResponse =
+  PostProjectDocumentLabelResponses[keyof PostProjectDocumentLabelResponses]
 
 export type GetProjectPresentationsData = {
   body?: never

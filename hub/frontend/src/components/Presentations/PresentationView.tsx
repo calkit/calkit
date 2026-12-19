@@ -12,10 +12,10 @@ import { init as initPptxPreview } from "pptx-preview"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { FiChevronLeft, FiChevronRight } from "react-icons/fi"
 
-import SandboxedHtml from "../Common/SandboxedHtml"
 import type { Presentation } from "../../client"
 import NotBuiltAlert from "../Common/NotBuiltAlert"
 import PdfDocumentViewer from "../Common/PdfDocumentViewer"
+import SandboxedHtml from "../Common/SandboxedHtml"
 
 interface PresentationViewProps {
   presentation: Presentation
@@ -297,6 +297,7 @@ function PresentationView({ presentation }: PresentationViewProps) {
         title={presentation.title || path}
         content={presentation.content}
         url={presentation.url}
+        path={presentation.path}
       />
     )
   }

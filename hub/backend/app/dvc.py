@@ -21,7 +21,7 @@ from dvc.repo.graph import get_pipelines
 from dvc.utils import relpath
 
 import calkit.dvc
-from app.core import ryaml
+from app.core import get_cli_env, ryaml
 from app.models.core import SUBPROJECT_SEP
 from app.storage import ProjectStorage, get_internal_storage
 
@@ -49,8 +49,8 @@ def run_dvc_command(args: list[str], wdir: str, check: bool = False) -> int:
     cmd = [sys.executable, "-m", "calkit", "dvc"] + args
     logger.info(f"Running {' '.join(cmd)} in {wdir}")
     if check:
-        return subprocess.check_call(cmd, cwd=wdir)
-    return subprocess.call(cmd, cwd=wdir)
+        return subprocess.check_call(cmd, cwd=wdir, env=get_cli_env())
+    return subprocess.call(cmd, cwd=wdir, env=get_cli_env())
 
 
 # .dir contents by full object path, which differs per storage. Only the

@@ -272,6 +272,7 @@ const UploadFigure = ({ isOpen, onClose }: UploadFigureProps) => {
             />
           </ModalBody>
           <ModalFooter gap={3}>
+            <Button onClick={onClose}>Cancel</Button>
             <Button
               variant="primary"
               type="submit"
@@ -279,7 +280,6 @@ const UploadFigure = ({ isOpen, onClose }: UploadFigureProps) => {
             >
               Save
             </Button>
-            <Button onClick={onClose}>Cancel</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>

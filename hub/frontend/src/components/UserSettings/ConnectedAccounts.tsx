@@ -800,6 +800,7 @@ function ConnectedAccounts() {
                 )}
               </ModalBody>
               <ModalFooter gap={3}>
+                <Button onClick={() => setDisconnect(undefined)}>Cancel</Button>
                 <Button
                   variant="danger"
                   onClick={() => disconnectStorageServiceMutation.mutate()}
@@ -808,7 +809,6 @@ function ConnectedAccounts() {
                 >
                   {s3Label ? "Remove" : "Disconnect"}
                 </Button>
-                <Button onClick={() => setDisconnect(undefined)}>Cancel</Button>
               </ModalFooter>
             </ModalContent>
           </Modal>

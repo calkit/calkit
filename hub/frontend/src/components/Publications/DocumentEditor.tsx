@@ -1270,11 +1270,15 @@ const DocumentEditor = ({
   }
   // Others' pushes are merged in first, so saving never replaces them, and
   // again if more land while saving
+  // Set at once, since checking for others' pushes comes before the commit
+  const [committing, setCommitting] = useState(false)
   const save = async () => {
+    if (committing) return
     if (git.pulling) {
       showToast("Not saved yet", "Pulling updates; save after", "error")
       return
     }
+    setCommitting(true)
     try {
       for (let attempt = 0; attempt < 3; attempt++) {
         if ((await git.behind()) && !(await pull())) {
@@ -1304,6 +1308,8 @@ const DocumentEditor = ({
       if ((e as AxiosError).isAxiosError)
         handleError(e as AxiosError, showToast)
       else showToast("Not saved", String((e as Error).message ?? e), "error")
+    } finally {
+      setCommitting(false)
     }
   }
   requestSaveRef.current = requestSave
@@ -1869,13 +1875,16 @@ const DocumentEditor = ({
             />
           </ModalBody>
           <ModalFooter gap={3}>
-            <Button onClick={commitModal.onClose} isDisabled={git.saving}>
+            <Button
+              onClick={commitModal.onClose}
+              isDisabled={committing || git.saving}
+            >
               Cancel
             </Button>
             <Button
               variant="primary"
               type="submit"
-              isLoading={git.saving}
+              isLoading={committing || git.saving}
               isDisabled={git.pulling}
             >
               Save

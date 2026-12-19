@@ -27,8 +27,8 @@ export function hubUrlFromCalkitYaml(text: string): string {
   return normalizeHubUrl(declared);
 }
 
-/** Where a sync writes which projects an Overleaf project is in. */
-export const HOMES_PATH = "_calkit/project.yaml";
+/** What a sync records on Overleaf, e.g., which projects a paper is in. */
+export const INFO_PATH = "_calkit/info.yaml";
 
 /** A project an Overleaf project is in, by one URL or both. */
 export interface OverleafHome {
@@ -38,7 +38,7 @@ export interface OverleafHome {
   gitRepoUrl?: string;
 }
 
-/** The projects an Overleaf project's `_calkit/project.yaml` names. */
+/** The projects an Overleaf project's `_calkit/info.yaml` names. */
 export function getHomes(text: string): OverleafHome[] {
   // Each list item, as Calkit writes it, starts with a dash
   const items = text.split(/^[ \t]*-[ \t]+/m).slice(1);

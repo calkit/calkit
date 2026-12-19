@@ -328,7 +328,7 @@ and they're never committed to the project.
 
 <!-- TODO: needs human review -->
 
-Each sync also writes `_calkit/project.yaml` on Overleaf,
+Each sync also writes `_calkit/info.yaml` on Overleaf,
 which names the Calkit projects the document is in,
 so a coauthor with only the Overleaf project can find them:
 

@@ -965,9 +965,9 @@ def get_homes(overleaf_dir: str | PathLike) -> list[dict]:
     """
     import yaml
 
-    from calkit.latex import COMPONENTS_DIR, PROJECT_FNAME
+    from calkit.latex import COMPONENTS_DIR, INFO_FNAME
 
-    fpath = os.path.join(overleaf_dir, COMPONENTS_DIR, PROJECT_FNAME)
+    fpath = os.path.join(overleaf_dir, COMPONENTS_DIR, INFO_FNAME)
     try:
         with open(fpath, encoding="utf-8") as f:
             info = yaml.safe_load(f)
@@ -1004,7 +1004,7 @@ def record_home(
     import yaml
 
     from calkit.config import normalize_hub_url
-    from calkit.latex import COMPONENTS_DIR, PROJECT_FNAME
+    from calkit.latex import COMPONENTS_DIR, INFO_FNAME
 
     home: dict[str, str] = {}
     owner, name = ck_info.get("owner"), ck_info.get("name")
@@ -1026,7 +1026,7 @@ def record_home(
         return
     home["path"] = Path(path_in_project).as_posix()
     # Read what's there as is, starting over only if it isn't a mapping
-    fpath = os.path.join(overleaf_dir, COMPONENTS_DIR, PROJECT_FNAME)
+    fpath = os.path.join(overleaf_dir, COMPONENTS_DIR, INFO_FNAME)
     try:
         with open(fpath, encoding="utf-8") as f:
             info = yaml.safe_load(f)
@@ -1602,7 +1602,7 @@ class OverleafSyncPaths:
         prefix = calkit.latex.COMPONENTS_DIR + "/"
         for f in self.files_in_overleaf_last_sync:
             # Only on Overleaf, and other projects may be in it
-            if f == prefix + calkit.latex.PROJECT_FNAME:
+            if f == prefix + calkit.latex.INFO_FNAME:
                 keep.add(f)
                 continue
             if f.startswith(prefix) and f not in self.mapped_files:

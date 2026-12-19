@@ -5,7 +5,7 @@
  * Overleaf's own page.
  */
 import {
-  HOMES_PATH,
+  INFO_PATH,
   type OverleafHome,
   getHomes,
   getHubProject,
@@ -2128,7 +2128,7 @@ async function renderPicker(
   /** The projects the paper says it's in, e.g., for a coauthor of it. */
   const readHomes = async (): Promise<OverleafHome[]> => {
     const doc = (await getOverleafTree())?.docs.find(
-      (d) => d.path === HOMES_PATH,
+      (d) => d.path === INFO_PATH,
     );
     if (!doc) {
       return [];

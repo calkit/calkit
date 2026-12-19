@@ -286,7 +286,7 @@ def test_record_home(tmp_dir):
     with open(overleaf_dir / "main.tex", "w") as f:
         f.write(tex)
     _commit_all(overleaf_repo, "Initial commit")
-    record_path = "_calkit/project.yaml"
+    record_path = "_calkit/info.yaml"
     sync_info = {
         "project_id": "abc123",
         "last_sync_commit": overleaf_repo.head.commit.hexsha,

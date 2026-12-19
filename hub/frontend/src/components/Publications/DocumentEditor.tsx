@@ -83,6 +83,9 @@ interface DocumentEditorProps {
   ownerName: string
   projectName: string
   docPath: string
+  // The stage that builds the document, and its kind, if any
+  stage?: string | null
+  stageKind?: string | null
   // The document's stage's deps, which can be outside its folder
   deps?: string[] | null
   commentsOpen?: boolean
@@ -447,6 +450,8 @@ const DocumentEditor = ({
   ownerName,
   projectName,
   docPath,
+  stage,
+  stageKind,
   deps,
   commentsOpen: commentsOpenProp,
   onCommentsOpenChange: onCommentsOpenChangeProp,
@@ -1511,9 +1516,20 @@ const DocumentEditor = ({
               Comments{threads.open ? ` (${threads.open})` : ""}
             </Button>
             <Box flex="1" />
-            <Text fontSize="xs" color="ui.dim">
-              Draft preview; code doesn't run (run pipeline for official output)
-            </Text>
+            <Tooltip
+              label={
+                stage
+                  ? `Code doesn't run here; ${stageKind ?? ""} stage ${stage} builds official output`
+                  : "Code doesn't run here"
+              }
+            >
+              <Text fontSize="xs" color="ui.dim">
+                {/* Most Markdown, e.g., a README, needs no stage */}
+                {stage
+                  ? `Draft preview; stage ${stage} builds official output`
+                  : "Draft preview"}
+              </Text>
+            </Tooltip>
             <Link
               href={engine.credit.href}
               isExternal

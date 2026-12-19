@@ -1097,6 +1097,8 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
             ownerName={accountName}
             projectName={projectName}
             docPath={editTarget.path}
+            stage={selected?.stage}
+            stageKind={selected?.stageKind}
             deps={
               (selected?.publication ?? selected?.presentation)?.stage_info
                 ?.deps ?? undefined

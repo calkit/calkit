@@ -3,8 +3,8 @@
  * editor's draft preview, as the hub shows Markdown files elsewhere, with
  * GitHub's extensions and math, and images from the project written in.
  */
+import katex from "katex"
 import pathB from "path-browserify"
-import rehypeKatex from "rehype-katex"
 import rehypeRaw from "rehype-raw"
 import rehypeStringify from "rehype-stringify"
 import remarkGfm from "remark-gfm"
@@ -43,9 +43,29 @@ const pipeline = unified()
   .use(remarkParse)
   .use(remarkGfm)
   .use(remarkMath)
-  .use(remarkRehype, { allowDangerousHtml: true })
+  // Math as KaTeX renders it, since rehype-katex parses its HTML with
+  // DOMParser, which workers don't have
+  .use(remarkRehype, {
+    allowDangerousHtml: true,
+    handlers: {
+      math: (_state, node) => ({
+        type: "raw",
+        value: katex.renderToString(node.value ?? "", {
+          displayMode: true,
+          output: "mathml",
+          throwOnError: false,
+        }),
+      }),
+      inlineMath: (_state, node) => ({
+        type: "raw",
+        value: katex.renderToString(node.value ?? "", {
+          output: "mathml",
+          throwOnError: false,
+        }),
+      }),
+    },
+  })
   .use(rehypeRaw)
-  .use(rehypeKatex, { output: "mathml" })
   .use(rehypeStringify)
 
 // The page with its images, relative to the document, written into it

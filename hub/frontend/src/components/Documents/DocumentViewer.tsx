@@ -1069,14 +1069,15 @@ export default function DocumentViewer({
       />
     )
   } else if (mode === "built" && doc.built?.format === "pdf") {
+    // Slides go a page at a time, and a poster, one tall page, fits whole
+    const isPoster = doc.category === "presentation" && doc.kind === "poster"
+    const paged = doc.category === "presentation" && !isPoster
     content = (
       <PdfAnnotator
         contentsContainer={contentsTarget}
         section={search.section}
         onSectionChange={(section) => setSearch({ section })}
-        defaultScale={
-          doc.category === "presentation" ? undefined : "page-width"
-        }
+        defaultScale={isPoster ? "page-fit" : paged ? undefined : "page-width"}
         key={`${doc.path}@${gitRef ?? ""}`}
         url={doc.built.src}
         ownerName={ownerName}
@@ -1085,7 +1086,7 @@ export default function DocumentViewer({
         artifactType={category}
         gitRef={gitRef}
         showResolved={showResolved}
-        pagedNav={doc.category === "presentation"}
+        pagedNav={paged}
         externalScrollRef={pdfScrollRef}
         latex={pdfThreadsInSource}
       />

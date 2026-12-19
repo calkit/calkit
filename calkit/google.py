@@ -14,14 +14,24 @@ import re
 import time
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, get_args
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
 import typer
 
 import calkit
+from calkit.presentations import (
+    TABLE_KINDS,
+    TEXT_KINDS,
+    ComponentKind,
+    ProjectRef,
+    get_component,
+    get_figure_tag,
+    get_project_ref,
+    parse_tag,
+)
 
 DRIVE_API_URL = "https://www.googleapis.com/drive/v3/files"
 SLIDES_API_URL = "https://slides.googleapis.com/v1/presentations"
@@ -124,9 +134,6 @@ FIGURE_MIME_TYPES = {
 }
 # What a slide can be exported to as a figure
 SLIDE_EXPORT_FORMATS = {".pdf": "pdf", ".png": "png"}
-# Put in an image's alt text title to say which project figure it shows,
-# or in a slide's speaker notes to say which figure it's exported to
-FIGURE_TAG_PREFIX = "calkit:"
 EMU_PER_POINT = 12700
 CONNECT_ADVICE = (
     "Connect Google Drive in your Calkit account settings, under "
@@ -378,67 +385,11 @@ def add_slides_presentation(
     )
 
 
-def get_figure_tag(path: str) -> str:
-    return FIGURE_TAG_PREFIX + posixpath.normpath(path.replace("\\", "/"))
-
-
-def get_value_tag(path: str, key: str, fmt: str | None = None) -> str:
-    """The alt text title of a text box showing a value from a results
-    file, e.g., 'calkit:results/wake.json#mean_deficit:.2f', with the same
-    path, key, and format as ``\\ckvalue`` in LaTeX.
+def get_slide_tag(path: str) -> str:
+    """What a slide's speaker notes say to name the figure it's exported
+    to, e.g., 'calkit:figures/rates.png'.
     """
-    tag = f"{get_figure_tag(path)}#{key}"
-    return f"{tag}:{fmt}" if fmt else tag
-
-
-def get_tag_parts(title: str | None) -> tuple[str, str | None, str | None]:
-    """The path, key, and format a Calkit alt text title names, e.g.,
-    ``('results/wake.json', 'mean_deficit', '.2f')``, with no key or format
-    for a figure or a table.
-
-    Raises ``ValueError`` for a title that isn't Calkit's.
-    """
-    if not title or not title.startswith(FIGURE_TAG_PREFIX):
-        raise ValueError(f"{title!r} isn't a Calkit tag")
-    rest = title[len(FIGURE_TAG_PREFIX) :].strip()
-    path, sep, key = rest.partition("#")
-    if not sep:
-        return path, None, None
-    key, sep, fmt = key.rpartition(":") if ":" in key else (key, "", "")
-    return path, key, fmt or None
-
-
-def get_value_text(path: str, key: str, fmt: str | None = None) -> str:
-    """A value from a results file as text, formatted with a Python format
-    spec, e.g., '.2f', '.2r' for significant figures without exponents, or
-    '.2m' for scientific notation written as math, in Unicode, if it's a
-    number.
-    """
-    from calkit.questions import parse_evidence_text, resolve_key
-    from calkit.results import format_with_spec
-
-    with open(path, encoding="utf-8") as f:
-        data = parse_evidence_text(f.read(), path)
-    value = resolve_key(data, key)
-    if fmt and isinstance(value, (int, float)) and not isinstance(value, bool):
-        return format_with_spec(value, fmt, math_style="unicode")
-    return str(value)
-
-
-def get_table_rows(path: str) -> list[list[str]]:
-    """The cells of a table file, a CSV or TSV, header first."""
-    import csv
-
-    ext = posixpath.splitext(path)[1].lower()
-    if ext not in (".csv", ".tsv"):
-        raise ValueError(
-            f"A table in a presentation comes from a CSV or TSV, not {path}"
-        )
-    with open(path, newline="", encoding="utf-8") as f:
-        rows = list(csv.reader(f, delimiter="\t" if ext == ".tsv" else ","))
-    if not rows:
-        raise ValueError(f"{path} is empty")
-    return rows
+    return "calkit:" + posixpath.normpath(path.replace("\\", "/"))
 
 
 def get_figure_mime_type(path: str) -> str:
@@ -1141,8 +1092,7 @@ class Client:
             )
         detail = f": {message}" if message else ""
         raise GoogleError(
-            f"Failed to {action} (Google said HTTP {resp.status_code}"
-            f"{detail})",
+            f"Failed to {action} (Google said HTTP {resp.status_code}{detail})",
             resp.status_code,
         )
 
@@ -1198,17 +1148,32 @@ class Client:
         return content
 
     def put_figure(
-        self, presentation_id: str, figure_path: str, image_url: str
+        self,
+        presentation_id: str,
+        figure_path: str,
+        image_url: str,
+        project: ProjectRef | None = None,
     ) -> dict:
         """Replace every image tagged as showing a figure with its latest
         version, fetched by Slides from ``image_url``, keeping each one's
-        place and size, or, if none is, add it to the first slide, tagged,
-        for someone to move into place.
+        place and size, or, if none is, add it to the first slide, tagged
+        with a link naming ``project``, for someone to move into place.
 
         Returns how many images were replaced, whether one was added, and
         when the presentation was then last edited.
         """
-        tag = get_figure_tag(figure_path)
+        tag = get_figure_tag(figure_path, project)
+        wanted = parse_tag(tag)
+
+        def shows_figure(title: str | None) -> bool:
+            try:
+                c = parse_tag(title)
+            except ValueError:
+                return False
+            # A link naming no project is to the one the presentation is in
+            return (c.kind, c.path) == (wanted.kind, wanted.path) and (
+                None in (c.project, project) or c.project == project
+            )
 
         def get_tagged_ids(elements: list[dict]) -> list[str]:
             ids = []
@@ -1217,7 +1182,7 @@ class Client:
                     ids += get_tagged_ids(
                         element["elementGroup"].get("children", [])
                     )
-                elif "image" in element and element.get("title") == tag:
+                elif "image" in element and shows_figure(element.get("title")):
                     ids.append(element["objectId"])
             return ids
 
@@ -1419,7 +1384,7 @@ class Client:
         batch = []
         for path, slide_id in tags.items():
             slide = slides.get(slide_id)
-            tag = get_figure_tag(path)
+            tag = get_slide_tag(path)
             if slide is None or slide["notes_id"] is None:
                 continue
             if tag in slide["notes"].splitlines():
@@ -1442,12 +1407,22 @@ class Client:
             self._check(resp, "tag the slides")
         return len(batch)
 
-    def get_components(self, presentation_id: str) -> list[dict]:
-        """The project figures, values, and tables a presentation shows,
-        found by their alt text titles, e.g., 'calkit:figures/rates.png',
-        each with its kind, path, key, format, slide, and what's needed to
-        update it.
+    def get_components(
+        self,
+        presentation_id: str,
+        kinds: Iterable[str] = ("figure", "value", "table"),
+    ) -> list[dict]:
+        """The project components of ``kinds`` a presentation shows, found
+        by their alt text titles, e.g.,
+        'calkit:figures/rates.png?kind=figure',
+        each with its kind, path or name, key, format, project, the link,
+        slide, and what's needed to update it.
+
+        Names aren't looked up, nor projects checked, since the hub calling
+        this doesn't hold the project; whatever fills them in does.
+        Released CLIs ask for only the first kinds there were.
         """
+        kinds = tuple(kinds)
 
         def get_text(text: dict | None) -> str:
             # A text box always ends with a newline
@@ -1465,28 +1440,37 @@ class Client:
                     for c in get_found(child, slide_id)
                 ]
             try:
-                path, key, fmt = get_tag_parts(element.get("title"))
+                component = parse_tag(element.get("title"))
             except ValueError:
                 return []
+            if component.kind not in kinds:
+                return []
             found = {
-                "path": path,
-                "key": key,
-                "format": fmt,
+                "kind": component.kind,
+                "path": component.path,
+                "name": component.name,
+                "key": component.key,
+                "format": component.format,
+                "project": (
+                    None
+                    if component.project is None
+                    else component.project.uri
+                ),
                 "slide_id": slide_id,
                 "element_id": element["objectId"],
                 "tag": element["title"],
             }
-            if "image" in element and key is None:
-                return [dict(found, kind="figure")]
-            if "shape" in element and key is not None:
+            if "image" in element and component.kind == "figure":
+                return [found]
+            if "shape" in element and component.kind in TEXT_KINDS:
                 text = get_text(element["shape"].get("text"))
-                return [dict(found, kind="value", text=text)]
-            if "table" in element and key is None:
+                return [dict(found, text=text)]
+            if "table" in element and component.kind in TABLE_KINDS:
                 rows = [
                     [get_text(cell.get("text")) for cell in row["tableCells"]]
                     for row in element["table"].get("tableRows", [])
                 ]
-                return [dict(found, kind="table", rows=rows)]
+                return [dict(found, rows=rows)]
             return []
 
         resp = self.http.get(
@@ -1548,14 +1532,14 @@ class Client:
         batch: list[dict[str, Any]] = []
         n_values = 0
         n_tables = 0
-        for c in self.get_components(presentation_id):
-            if c["kind"] == "value" and c["tag"] in values:
+        for c in self.get_components(presentation_id, get_args(ComponentKind)):
+            if c["kind"] in TEXT_KINDS and c["tag"] in values:
                 requests = get_text_requests(
                     {"objectId": c["element_id"]}, values[c["tag"]], c["text"]
                 )
                 n_values += bool(requests)
                 batch += requests
-            elif c["kind"] == "table" and c["tag"] in tables:
+            elif c["kind"] in TABLE_KINDS and c["tag"] in tables:
                 rows = tables[c["tag"]]
                 n_cols = max(len(r) for r in rows)
                 cells = c["rows"]
@@ -2032,6 +2016,7 @@ def export_file(
     import time
 
     from calkit.cli import raise_error, warn
+    from calkit.presentations import get_names, get_rows, get_text
 
     exports: dict[str, bytes] = {}
     n_requests = 0
@@ -2106,6 +2091,8 @@ def export_file(
         "modified_time"
     ]
     n_edits = 0
+    # Links name the project, so the presentation keeps its trail back
+    here = get_project_ref()
     for figure, mime_type in zip(figures, figure_mime_types):
         if not os.path.isfile(figure):
             raise_error(f"Figure {figure} does not exist")
@@ -2115,7 +2102,8 @@ def export_file(
             "post",
             "/figures",
             f"put {figure} in the presentation",
-            params={"path": figure},
+            params={"path": figure}
+            | ({} if here is None else {"project": here.uri}),
             files={"file": (posixpath.basename(figure), content, mime_type)},
         )
         n_edits += 1
@@ -2126,36 +2114,51 @@ def export_file(
             )
         else:
             typer.echo(f"Updated {figure} in {resp['replaced']} place(s)")
-    # Values and tables shown in text boxes and tables tagged with them,
-    # e.g., 'calkit:results/wake.json#mean_deficit:.2f'
-    components = ask_hub(
-        "get", "/components", "find what the presentation shows"
+    # Values, tables, and results shown in text boxes and tables whose alt
+    # text titles link to them, e.g.,
+    # 'calkit:results/wake.json?kind=value&key=mean_deficit&format=.2f',
+    # with names looked up here, since the hub doesn't hold the project
+    found = ask_hub(
+        "get",
+        "/components",
+        "find what the presentation shows",
+        params={"kinds": list(get_args(ComponentKind))},
     )
+    names = get_names()
+    local = [] if here is None else [here]
+    components = []
     values: dict[str, str] = {}
     tables: dict[str, list[list[str]]] = {}
     # Only files the project says the presentation shows are read, since
-    # anyone who can edit it can tag a text box with any path
+    # anyone who can edit it can link a text box to any path
     declared = {posixpath.normpath(p) for p in inputs + figures}
-    for c in components:
+    for c in found:
+        shape = "text box" if c["kind"] in TEXT_KINDS else "table"
+        where = f"a {shape} linked to '{c['tag']}'"
+        try:
+            component = get_component(c["tag"], names, local)
+        except ValueError as e:
+            warn(f"Left {where} as it is: {e}")
+            continue
+        components.append(dict(c, path=component.path, key=component.key))
         if c["kind"] == "figure" or c["tag"] in values or c["tag"] in tables:
             continue
-        where = f"a {'text box' if c['kind'] == 'value' else 'table'} tagged '{c['tag']}'"
-        if posixpath.normpath(c["path"]) not in declared:
+        if posixpath.normpath(component.path) not in declared:
             warn(
-                f"{c['path']} isn't an input of the stage exporting the "
+                f"{component.path} isn't an input of the stage exporting the "
                 f"presentation, which shows it in {where}, so it was left "
                 "as it is; add it to the stage's inputs to fill it in"
             )
             continue
         try:
-            if c["kind"] == "value":
-                values[c["tag"]] = get_value_text(
-                    c["path"], c["key"], c["format"]
-                )
+            if component.kind in TEXT_KINDS:
+                values[c["tag"]] = get_text(component)
             else:
-                tables[c["tag"]] = get_table_rows(c["path"])
+                tables[c["tag"]] = get_rows(component)
         except KeyError:
-            raise_error(f"{c['path']} has no {c['key']}, shown in {where}")
+            raise_error(
+                f"{component.path} has no {component.key}, shown in {where}"
+            )
         except (OSError, ValueError) as e:
             raise_error(f"Failed to read what's shown in {where}: {e}")
     if values or tables:
@@ -2180,7 +2183,7 @@ def export_file(
             if slide_id in by_id:
                 continue
             # A slide copied, e.g., from a deleted one keeps its notes
-            tag = get_figure_tag(path)
+            tag = get_slide_tag(path)
             tagged = [
                 s["id"]
                 for s in layout["slides"]

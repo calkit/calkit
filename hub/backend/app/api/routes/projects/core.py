@@ -154,6 +154,7 @@ from app.models import (
     FileLock,
     GitRef,
     GoogleComponent,
+    GoogleComponentKind,
     GoogleComponentsPut,
     GoogleComponentsPutResponse,
     GoogleFigurePut,
@@ -9226,9 +9227,12 @@ def post_project_google_file_figure(
     file: Annotated[UploadFile, File()],
     current_user: CurrentUser,
     session: SessionDep,
+    project: str | None = None,
 ) -> GoogleFigurePut:
     """Put the latest version of a project figure in a project's Google
-    Slides presentation, replacing the images tagged with its path.
+    Slides presentation, replacing the images linked to its path, and
+    linking a new one to the ``project`` given, e.g.,
+    'calkit://calkit.io/alice/wake'.
     """
     resp = users.put_google_slides_figure(
         lambda: _get_project_google_client(
@@ -9237,6 +9241,7 @@ def post_project_google_file_figure(
         file_id,
         path,
         file.file.read(),
+        project,
     )
     return GoogleFigurePut.model_validate(resp)
 
@@ -9303,9 +9308,11 @@ def get_project_google_file_components(
     file_id: str,
     current_user: CurrentUserOptional,
     session: SessionDep,
+    kinds: Annotated[list[GoogleComponentKind] | None, Query()] = None,
 ) -> list[GoogleComponent]:
-    """Get the project figures, values, and tables a project's Google
-    Slides presentation shows.
+    """Get the project components of ``kinds`` a project's Google Slides
+    presentation shows, or its figures, values, and tables, which released
+    CLIs know.
     """
     client = _get_project_google_client(
         session,
@@ -9317,7 +9324,9 @@ def get_project_google_file_components(
         collaborators_only=True,
     )
     try:
-        components = client.get_components(file_id)
+        components = client.get_components(
+            file_id, kinds or ("figure", "value", "table")
+        )
     except calkit.google.GoogleError as e:
         users.raise_google_error(e)
     return [GoogleComponent.model_validate(c) for c in components]

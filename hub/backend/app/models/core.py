@@ -2502,15 +2502,21 @@ class GoogleSlideTagsResponse(BaseModel):
     tagged: int
 
 
+GoogleComponentKind = Literal["figure", "table", "value", "values", "result"]
+
+
 class GoogleComponent(BaseModel):
-    """A project figure, value, or table a presentation shows, found by
-    its alt text title.
+    """A project component a presentation shows, found by its alt text
+    title, with its name and project as the link gives them, since the hub
+    doesn't look them up.
     """
 
-    kind: Literal["figure", "value", "table"]
+    kind: GoogleComponentKind
     path: str
+    name: str | None = None
     key: str | None = None
     format: str | None = None
+    project: str | None = None
     slide_id: str
     element_id: str
     tag: str

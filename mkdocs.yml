@@ -72,6 +72,7 @@ nav:
       - myst.md
       - typst.md
       - Office (Word and Excel): tutorials/office.md
+      - PowerPoint: powerpoint.md
       - Google Workspace: google-workspace.md
   - Browser extension: browser-ext/index.md
   - Subprojects: subprojects.md

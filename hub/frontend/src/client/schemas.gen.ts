@@ -4191,12 +4191,23 @@ export const GoogleComponentSchema = {
   properties: {
     kind: {
       type: "string",
-      enum: ["figure", "value", "table"],
+      enum: ["figure", "table", "value", "values", "result"],
       title: "Kind",
     },
     path: {
       type: "string",
       title: "Path",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
     },
     key: {
       anyOf: [
@@ -4219,6 +4230,17 @@ export const GoogleComponentSchema = {
         },
       ],
       title: "Format",
+    },
+    project: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Project",
     },
     slide_id: {
       type: "string",
@@ -4265,7 +4287,7 @@ export const GoogleComponentSchema = {
   required: ["kind", "path", "slide_id", "element_id", "tag"],
   title: "GoogleComponent",
   description:
-    "A project figure, value, or table a presentation shows, found by\nits alt text title.",
+    "A project component a presentation shows, found by its alt text\ntitle, with its name and project as the link gives them, since the hub\ndoesn't look them up.",
 } as const
 
 export const GoogleComponentsPutSchema = {

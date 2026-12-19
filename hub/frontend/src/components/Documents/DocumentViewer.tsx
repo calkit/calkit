@@ -1505,8 +1505,8 @@ export default function DocumentViewer({
       ownerName={ownerName}
       projectName={projectName}
       // Without a publication's build, its source, as text
-      path={doc.publication ? doc.path : historyPath}
-      kind={doc.publication ? "publication" : "file"}
+      path={doc.publication && doc.built ? doc.path : historyPath}
+      kind={doc.publication && doc.built ? "publication" : "file"}
       sourcePath={doc.built ? doc.sourcePath ?? undefined : undefined}
       initialRef={search.base_ref}
       initialRef2={search.compare_ref}

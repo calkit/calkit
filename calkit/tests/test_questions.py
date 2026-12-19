@@ -1361,7 +1361,7 @@ def test_sign_offs_and_stages(tmp_dir):
                     "kind": "typst",
                     "environment": "_system",
                     "target_path": "t/b.typ",
-                    "pdf_path": "out/b.pdf",
+                    "output_path": "out/b.pdf",
                 },
             }
         }

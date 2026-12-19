@@ -1252,9 +1252,9 @@ Conda one, or the machine's with `_system`.
 | Kind-specific parameter | Type                          | Required | Default | Description                                                                 |
 | ----------------------- | ----------------------------- | -------- | ------- | --------------------------------------------------------------------------- |
 | `target_path`           | str                           | yes      |         | Path to the .typ file to compile.                                           |
-| `pdf_path`              | str \| None                   | no       | null    | Path to write the PDF to. Defaults to the target's, with a .pdf extension.  |
+| `output_path`           | str \| None                   | no       | null    | Path to write the PDF to. Defaults to the target's, with a .pdf extension.  |
 | `args`                  | list[str]                     | no       |         | Extra arguments passed to 'typst compile', e.g., ['--input', 'draft=true']. |
-| `pdf_storage`           | Literal['git', 'dvc'] \| None | no       | 'dvc'   | Where to store the resulting PDF.                                           |
+| `output_storage`        | Literal['git', 'dvc'] \| None | no       | 'dvc'   | Where to store the resulting PDF.                                           |
 
 ### `word-to-pdf`
 

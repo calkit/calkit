@@ -1190,7 +1190,7 @@ def get_source_path(path: str, wdir: str | Path | None = None) -> str:
                 built = (
                     LatexStage.model_validate(stage).pdf_path
                     if stage["kind"] == "latex"
-                    else TypstStage.model_validate(stage).output_path
+                    else TypstStage.model_validate(stage).resolved_output_path
                 )
             except ValueError:
                 continue

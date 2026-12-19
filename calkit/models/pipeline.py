@@ -2397,8 +2397,11 @@ class TypstStage(Stage):
 
     kind: Literal["typst"] = "typst"
     target_path: str = Field(description="Path to the .typ file to compile.")
-    pdf_path: str | None = Field(
+    # Named for any output, since Typst can also write PNG, SVG, and HTML,
+    # picking by the extension, though only PDF is taken for now
+    output_path: str | None = Field(
         default=None,
+        pattern=r"(?i)\.pdf$",
         description="Path to write the PDF to. Defaults to the target's, "
         "with a .pdf extension.",
     )
@@ -2407,7 +2410,7 @@ class TypstStage(Stage):
         description="Extra arguments passed to 'typst compile', e.g., "
         "['--input', 'draft=true'].",
     )
-    pdf_storage: Literal["git", "dvc"] | None = Field(
+    output_storage: Literal["git", "dvc"] | None = Field(
         default="dvc", description="Where to store the resulting PDF."
     )
 
@@ -2424,10 +2427,10 @@ class TypstStage(Stage):
         )
 
     @property
-    def output_path(self) -> str:
+    def resolved_output_path(self) -> str:
         """The PDF's path relative to the stage's ``wdir``."""
-        if self.pdf_path is not None:
-            return self.pdf_path
+        if self.output_path is not None:
+            return self.output_path
         return posixpath.splitext(self.target_path)[0] + ".pdf"
 
     def preprocess(
@@ -2530,7 +2533,7 @@ class TypstStage(Stage):
             for lib in dict.fromkeys(libraries):
                 calkit.typst.write_library(lib, wdir=project_dir)
             pdf_dir = posixpath.dirname(
-                posixpath.join(self.wdir or "", self.output_path)
+                posixpath.join(self.wdir or "", self.resolved_output_path)
             )
             if pdf_dir:
                 os.makedirs(
@@ -2560,7 +2563,10 @@ class TypstStage(Stage):
             if re.search(r"[^\w./=:-]", value):
                 value = f'"{value}"'
             words += ["--input", value]
-        words += [quote_arg(self.target_path), quote_arg(self.output_path)]
+        words += [
+            quote_arg(self.target_path),
+            quote_arg(self.resolved_output_path),
+        ]
         return f"{self.xenv_cmd} typst compile {' '.join(words)}".strip()
 
     @property
@@ -2577,11 +2583,11 @@ class TypstStage(Stage):
     def dvc_outs(self) -> list[str | dict]:
         outs = super().dvc_outs
         listed = [o if isinstance(o, str) else next(iter(o)) for o in outs]
-        if self.output_path not in listed:
-            if self.pdf_storage != "dvc":
-                outs.append({self.output_path: {"cache": False}})
+        if self.resolved_output_path not in listed:
+            if self.output_storage != "dvc":
+                outs.append({self.resolved_output_path: {"cache": False}})
             else:
-                outs.append(self.output_path)
+                outs.append(self.resolved_output_path)
         return outs
 
 

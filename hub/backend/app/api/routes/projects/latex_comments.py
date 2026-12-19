@@ -199,9 +199,9 @@ def _open_document(
         # A typst stage can write its PDF somewhere else
         pdf_path = (
             posixpath.normpath(
-                posixpath.join(stage.get("wdir") or "", stage["pdf_path"])
+                posixpath.join(stage.get("wdir") or "", stage["output_path"])
             )
-            if stage.get("kind") == "typst" and stage.get("pdf_path")
+            if stage.get("kind") == "typst" and stage.get("output_path")
             else re.sub(r"\.(tex|typ)$", ".pdf", target)
         )
         if pdf_path == path:

@@ -2,6 +2,7 @@
 
 import json
 import random
+import re
 
 import pytest
 
@@ -143,7 +144,10 @@ def test_extract_loaded_paths(tmp_path):
 def test_write_library(tmp_path):
     assert calkit.typst.write_library("paper/calkit.typ", wdir=str(tmp_path))
     fpath = tmp_path / "paper" / "calkit.typ"
-    assert fpath.read_text() == calkit.typst.get_library_text()
+    content = calkit.typst.get_library_text()
+    assert fpath.read_text() == content
+    # Saying which Calkit wrote it
+    assert content.startswith("// Written by Calkit 0.")
     # Left alone when it's already right
     mtime = fpath.stat().st_mtime_ns
     assert calkit.typst.write_library("paper/calkit.typ", wdir=str(tmp_path))
@@ -152,6 +156,21 @@ def test_write_library(tmp_path):
     fpath.write_text("// Written by Calkit; old\n")
     assert calkit.typst.write_library("paper/calkit.typ", wdir=str(tmp_path))
     assert fpath.read_text() == calkit.typst.get_library_text()
+    # But one a newer Calkit wrote is kept, with a warning, so no one is
+    # held back by a collaborator's older version
+    newer = re.sub("Calkit [^;]+", "Calkit 99.0.0", content, count=1)
+    newer += "#let new = 1\n"
+    fpath.write_text(newer)
+    with pytest.warns(UserWarning, match="newer Calkit"):
+        assert calkit.typst.write_library(
+            "paper/calkit.typ", wdir=str(tmp_path)
+        )
+    assert fpath.read_text() == newer
+    # And one differing only in the version that wrote it is left alone
+    same = re.sub("Calkit [^;]+", "Calkit 0.0.1", content, count=1)
+    fpath.write_text(same)
+    assert calkit.typst.write_library("paper/calkit.typ", wdir=str(tmp_path))
+    assert fpath.read_text() == same
     # Someone's own isn't replaced, nor is anything through a link
     fpath.write_text("#let mine = 1\n")
     assert not calkit.typst.write_library(

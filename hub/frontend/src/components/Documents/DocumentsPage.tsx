@@ -65,12 +65,14 @@ import {
   matchesQuery,
 } from "../../lib/documents"
 import { handleError } from "../../lib/errors"
+import { hasRelativeAssets, inlineRelativeAssets } from "../../lib/htmlAssets"
 import { decodeBase64Utf8 } from "../../lib/strings"
 import LoadingSpinner from "../Common/LoadingSpinner"
 import Markdown from "../Common/Markdown"
 import NoArtifactFound from "../Common/NoArtifactFound"
 import PageMenu from "../Common/PageMenu"
 import PdfCanvas from "../Common/PdfCanvas"
+import { readProjectFile } from "../Common/SandboxedHtml"
 import NewGoogleSlides from "../Presentations/NewGoogleSlides"
 import DocumentEditor from "../Publications/DocumentEditor"
 import ImportOverleaf from "../Publications/ImportOverleaf"
@@ -211,10 +213,14 @@ function DocCard({
     staleTime: 5 * 60 * 1000,
     queryFn: async () => {
       if (built?.format === "html") {
-        if (built.src.startsWith("data:")) {
-          return decodeBase64Utf8(built.src.slice(built.src.indexOf(",") + 1))
-        }
-        return (await fetch(built.src, { credentials: "omit" })).text()
+        const html = built.src.startsWith("data:")
+          ? decodeBase64Utf8(built.src.slice(built.src.indexOf(",") + 1))
+          : await (await fetch(built.src, { credentials: "omit" })).text()
+        // The frame can't load the page's own files, e.g., its CSS
+        if (!hasRelativeAssets(html, doc.path)) return html
+        return inlineRelativeAssets(html, doc.path, (path) =>
+          readProjectFile(ownerName, projectName, path, gitRef),
+        ).catch(() => html)
       }
       const item = await ProjectsService.getProjectContents({
         owner_name: ownerName,

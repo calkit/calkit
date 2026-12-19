@@ -101,6 +101,7 @@ import PdfAnnotator, {
 } from "../Publications/PdfAnnotator"
 import PublicationComponents from "../Publications/PublicationComponents"
 import PublicationView from "../Publications/PublicationView"
+import HeadingContents from "../Common/HeadingContents"
 import ArtifactReleasesPanel from "../Releases/ArtifactReleasesPanel"
 
 // The viewer's state in the URL, so a link opens it as it was
@@ -938,6 +939,7 @@ export default function DocumentViewer({
   // A document with no build, as its source was at a commit, or plain
   // Markdown
   const atSourceRef = at ?? gitRef
+  const [markdownRoot, setMarkdownRoot] = useState<HTMLDivElement | null>(null)
   const atSourceQuery = useQuery({
     queryKey: [
       "projects",
@@ -1245,7 +1247,15 @@ export default function DocumentViewer({
     )
   } else if ((at || isPlainMarkdown) && !doc.built && sourcePath) {
     content = atSourceQuery.data ? (
-      <Box h="100%" overflowY="auto" p={4}>
+      <Box h="100%" overflowY="auto" p={4} ref={setMarkdownRoot}>
+        {isPlainMarkdown && (
+          <HeadingContents
+            root={markdownRoot}
+            container={contentsTarget}
+            section={search.section}
+            onSectionChange={(section) => setSearch({ section })}
+          />
+        )}
         <FileContent
           item={atSourceQuery.data}
           accountName={ownerName}

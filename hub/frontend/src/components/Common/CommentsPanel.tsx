@@ -476,9 +476,11 @@ export default function CommentsPanel({
           )}
         </Box>
       ) : (
-        <Text fontSize="sm" color="gray.500">
-          {viewOnlyText}
-        </Text>
+        viewOnlyText && (
+          <Text fontSize="sm" color="gray.500">
+            {viewOnlyText}
+          </Text>
+        )
       )}
     </Flex>
   )

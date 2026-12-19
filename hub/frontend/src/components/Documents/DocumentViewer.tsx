@@ -1030,6 +1030,8 @@ export default function DocumentViewer({
     canReply: canWrite,
     canResolve: canWrite,
     emptyText: "No comments",
+    // The hint above says to select text
+    viewOnlyText: canWrite ? null : undefined,
     onHighlightClick: (c: PanelComment) =>
       c.highlightText && setFind({ text: c.highlightText }),
     onPostComment: async (body: string) => {

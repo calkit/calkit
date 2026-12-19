@@ -25,7 +25,7 @@ from sqlitedict import SqliteDict
 import calkit
 
 if TYPE_CHECKING:
-    from calkit.models.core import SwitchOption
+    from calkit.models.environments import SwitchOption
 
 DOCKER_ARCHS = [
     "amd64",
@@ -1115,7 +1115,7 @@ def get_uv_extras(env: dict) -> list[str]:
     """
     from pydantic import ValidationError
 
-    from calkit.models.core import UvExtra
+    from calkit.models.environments import UvExtra
 
     extras = []
     for extra in env.get("extras") or []:
@@ -1220,7 +1220,7 @@ def _load_switch(env_name: str, envs: dict) -> list["SwitchOption"]:
     """A switch's options, validated."""
     from pydantic import ValidationError
 
-    from calkit.models.core import SwitchEnvironment
+    from calkit.models.environments import SwitchEnvironment
 
     try:
         return SwitchEnvironment.model_validate(envs.get(env_name)).switch
@@ -1238,7 +1238,7 @@ def check_condition(condition: object) -> bool:
     """Check whether a switch condition, e.g., ``os_is: linux``, holds on
     this machine.
     """
-    from calkit.models.core import (
+    from calkit.models.environments import (
         AppExistsCondition,
         EnvVarEqualsCondition,
         EnvVarExistsCondition,

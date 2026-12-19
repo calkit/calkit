@@ -1663,7 +1663,7 @@ def get_gated_stages(
             requirements.append(_BINARIES[kind]["submit"])
         return requirements
 
-    def requirements_problem(
+    def find_requirements_problem(
         requirements: list, machine_name: str | None, machine: dict
     ) -> tuple[str | None, bool]:
         """Why these requirements can't be met where the stage runs."""
@@ -1854,7 +1854,7 @@ def get_gated_stages(
                 )
             reason, is_error = check(
                 ["requirements", machine_name, requirements],
-                lambda: requirements_problem(
+                lambda: find_requirements_problem(
                     requirements, machine_name, machine
                 ),
             )
@@ -1884,7 +1884,7 @@ def get_gated_stages(
                 and local_machines
                 and check(
                     ["requirements", None, dict(resolved)[local_machines[0]]],
-                    lambda: requirements_problem(
+                    lambda: find_requirements_problem(
                         machine_requirements(
                             dict(resolved)[local_machines[0]]
                         ),
@@ -1919,7 +1919,7 @@ def get_gated_stages(
             if implied_apps and (
                 check(
                     ["requirements", None, implied_apps],
-                    lambda: requirements_problem(implied_apps, None, {}),
+                    lambda: find_requirements_problem(implied_apps, None, {}),
                 )[0]
                 is not None
             ):
@@ -3899,11 +3899,11 @@ def to_dvc(
     ck_info = calkit.questions.expand_questions_stages(ck_info)
     # The project model isn't validated on every load, so this rule is
     # enforced where stages are compiled
-    from calkit.models.core import env_requirements_problem
+    from calkit.models.environments import get_requirements_problem
 
     for env_name, env in (ck_info.get("environments") or {}).items():
         if isinstance(env, dict) and (
-            problem := env_requirements_problem(env)
+            problem := get_requirements_problem(env)
         ):
             raise ValueError(f"Environment '{env_name}': {problem}")
     if write and markdown.environments:

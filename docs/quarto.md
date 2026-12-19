@@ -130,6 +130,8 @@ published by `quarto publish`,
 as long as its results files are on this machine.
 Before the stage renders, Calkit checks each value can be shown,
 naming the line of any that can't.
+An extension a newer Calkit wrote is left as it is,
+with a warning to upgrade.
 
 <!-- TODO: needs human review -->
 

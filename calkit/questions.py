@@ -698,7 +698,7 @@ def stage_for_path(path: str, ck_info: dict) -> str | None:
             if st.get("kind") == "latex":
                 return LatexStage.model_validate(st).pdf_path
             if st.get("kind") == "typst":
-                return TypstStage.model_validate(st).output_path
+                return TypstStage.model_validate(st).resolved_output_path
         except Exception:
             return None
         return None

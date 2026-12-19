@@ -806,7 +806,7 @@ def test_typststage(tmp_path):
         name="paper",
         environment="typst",
         target_path="paper/paper.typ",
-        pdf_path="build/paper.pdf",
+        output_path="build/paper.pdf",
     )
     # A figure another stage makes, or in a folder it makes that isn't
     # there yet, is read, but a file nothing makes is missing
@@ -859,8 +859,8 @@ def test_typststage(tmp_path):
         environment="_system",
         target_path="paper.typ",
         wdir="paper",
-        pdf_path="out/paper.pdf",
-        pdf_storage="git",
+        output_path="out/paper.pdf",
+        output_storage="git",
         args=["--input", "draft=true"],
     )
     (tmp_path / "results" / "missing.csv").write_text("a\n")
@@ -874,6 +874,11 @@ def test_typststage(tmp_path):
     # A path with spaces is quoted, and one a shell would change is left out
     s._missing_paths = ["a b.png", "c$d.png"]
     assert '--input "calkit-missing=a b.png" paper.typ' in s.dvc_cmd
+    # Only PDF output for now, though the name leaves room for others
+    with pytest.raises(ValidationError):
+        TypstStage(
+            environment="_system", target_path="a.typ", output_path="a.png"
+        )
 
 
 def test_quartostage(tmp_path):

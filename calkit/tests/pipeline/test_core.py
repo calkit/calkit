@@ -7270,7 +7270,7 @@ def test_find_document_stages(
                         "kind": "typst",
                         "environment": "_system",
                         "target_path": "notes/notes.typ",
-                        "pdf_path": "build/notes.pdf",
+                        "output_path": "build/notes.pdf",
                     },
                 }
             }

@@ -1084,7 +1084,7 @@ def test_typst_citations_are_found(tmp_dir: Path) -> None:
         "      kind: typst\n"
         "      target_path: paper/main.typ\n"
         "      environment: _system\n"
-        "      pdf_path: out/paper.pdf\n"
+        "      output_path: out/paper.pdf\n"
     )
     from calkit.latex import flatten
 

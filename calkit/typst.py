@@ -64,8 +64,9 @@ class Component:
 def get_library_text() -> str:
     """Calkit's Typst library, as written beside documents."""
     import calkit.resources
+    from calkit.core import stamp_version
 
-    return calkit.resources.read_text("typst", LIBRARY_FNAME)
+    return stamp_version(calkit.resources.read_text("typst", LIBRARY_FNAME))
 
 
 def imports_library(text: str) -> bool:
@@ -292,9 +293,12 @@ def write_library(path: str, wdir: str | None = None) -> bool:
     wrote what's there, e.g., someone's own ``calkit.typ``, or it's a link,
     returning whether it's there.
 
-    It's left alone if it's already right, so its timestamp doesn't change.
+    It's left alone if it's already right, apart from the version that
+    wrote it, so its timestamp doesn't change, or if a newer Calkit wrote it.
     """
-    from calkit.core import is_path_within
+    import warnings
+
+    from calkit.core import is_path_within, stamp_version, written_by_newer
 
     fpath = os.path.join(wdir or "", path)
     content = get_library_text()
@@ -313,8 +317,16 @@ def write_library(path: str, wdir: str | None = None) -> bool:
         return False
     if existing == content:
         return True
-    if existing is not None and not existing.startswith(_LIBRARY_MARKER):
-        return False
+    if existing is not None:
+        if not existing.startswith(_LIBRARY_MARKER):
+            return False
+        if written_by_newer(existing):
+            warnings.warn(
+                f"{fpath} was written by a newer Calkit; run 'calkit upgrade'"
+            )
+            return True
+        if stamp_version(existing) == content:
+            return True
     os.makedirs(os.path.dirname(fpath) or ".", exist_ok=True)
     with open(fpath, "w", encoding="utf-8", newline="\n") as f:
         f.write(content)

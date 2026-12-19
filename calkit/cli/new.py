@@ -987,7 +987,15 @@ def new_result(
 
 @new_app.command(name="presentation|pres")
 def new_presentation(
-    path: str,
+    path: Annotated[
+        str,
+        typer.Argument(
+            help=(
+                "Path for the presentation. "
+                "With a template, its source, or a folder for it."
+            )
+        ),
+    ],
     title: Annotated[str, typer.Option("--title")],
     description: Annotated[str | None, typer.Option("--description")] = None,
     kind: Annotated[
@@ -1004,6 +1012,25 @@ def new_presentation(
             help="Name of the pipeline stage that generates this presentation.",
         ),
     ] = None,
+    template: Annotated[
+        str | None,
+        typer.Option(
+            "--template",
+            "-t",
+            help=(
+                "Template to start its source from, e.g., 'latex/beamer', "
+                "with a stage that builds it, as 'calkit new document' does."
+            ),
+        ),
+    ] = None,
+    environment: Annotated[
+        str | None,
+        typer.Option(
+            "--environment",
+            "-e",
+            help="Environment for its stage, with a template.",
+        ),
+    ] = None,
     no_commit: Annotated[bool, typer.Option("--no-commit")] = False,
     overwrite: Annotated[
         bool,
@@ -1013,10 +1040,47 @@ def new_presentation(
             help="Overwrite existing presentation if one exists.",
         ),
     ] = False,
-):
-    """Declare a new presentation."""
+) -> None:
+    """Declare a new presentation, or, with a template, create one."""
+    import posixpath
+
     if kind is not None and kind not in ["slides", "poster"]:
         raise_error("Presentation kind must be either 'slides' or 'poster'")
+    if template is not None:
+        import calkit.templates
+
+        try:
+            template_obj = calkit.templates.get_template(template)
+        except ValueError:
+            raise_error(f"Template '{template}' does not exist")
+        # Its kind, if not given, is the one presentation kind it's for
+        if kind is None:
+            kinds = [
+                k
+                for k in template_obj.get_document_kinds()
+                if k in ["slides", "poster"]
+            ]
+            if len(kinds) != 1:
+                raise_error(f"'{template}' is not for a presentation")
+            kind = kinds[0]
+        # A folder gets the template's document
+        target = getattr(template_obj, "target", None)
+        if not posixpath.splitext(path)[1] and target:
+            path = posixpath.join(path, target)
+        new_document(
+            path=path,
+            title=title,
+            description=description,
+            kind=kind,
+            template=template,
+            stage_name=stage_name,
+            environment=environment,
+            no_commit=no_commit,
+            overwrite=overwrite,
+        )
+        return
+    if environment is not None:
+        raise_error("--environment only applies with --template")
     _new_simple_artifact(
         "presentations",
         path,

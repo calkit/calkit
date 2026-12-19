@@ -339,7 +339,7 @@ def test_library(tmp_path):
             if "{" in spec or "}" in spec
             else ("{:" + spec + "}" if spec else None)
         )
-        # What Python can't format shows as ?? in the document
+        # What Python can't format, which stops the document compiling
         try:
             expected = format_value(v, fmt)
         except (ValueError, TypeError, KeyError, IndexError):
@@ -420,6 +420,16 @@ def test_document(tmp_path):
         "3",
         "null",
     ]
+    # A value that can't be formatted, e.g., with an unknown code, stops it
+    # compiling, saying why, as a Quarto document's stops rendering
+    bad = tmp_path / "paper" / "bad.typ"
+    bad.write_text(
+        '#import "calkit.typ": *\n#ckvalue("results/m.json", "n", format: ".2q")\n'
+    )
+    with pytest.raises(
+        Exception, match="Can't format 'n' in 'results/m.json'"
+    ):
+        typst.compile(str(bad), root=str(tmp_path))
     # The ragged table's header and 2 rows, filled out to its widest
     tables = json.loads(
         typst.query(

@@ -1696,6 +1696,10 @@ class CkMapping:
     problems: list[str]
 
 
+# A Python format spec calkit.sty formats a number with, as it matches one
+_TEX_SPEC_RE = re.compile(r",?(?:\.\d+)?[defgmr]?")
+
+
 def plan_ck_components(
     components: list[CkComponent],
     is_file: Callable[[str], bool],
@@ -1793,6 +1797,23 @@ def plan_ck_components(
     # many ways it's formatted
     written: set[tuple[str, str | None]] = set()
     for c in components:
+        # A format calkit.sty doesn't know prints the number unformatted, so
+        # it's warned about, rather than stopping documents that build now
+        fmt = c.format.strip()
+        if (
+            c.kind == "value"
+            and fmt
+            and "=" not in fmt
+            and _TEX_SPEC_RE.fullmatch(fmt) is None
+        ):
+            what = (
+                f"'{c.ref[1]}' quoted from '{c.ref[0]}'"
+                if c.ref
+                else f"{c.key} from {c.path}"
+            )
+            problem = f"Unknown format '{fmt}' for {what}; shown unformatted"
+            if problem not in problems:
+                problems.append(problem)
         # Once for each label calkit.sty looks it up by
         shown = c.label or c.name or c.path
         if c.kind != "value" or (shown, c.key) in written:
@@ -4519,40 +4540,12 @@ def add_comment(lines: list[str], lineno: int, tc: TexComment) -> None:
     tc.lineno, tc.nlines = blk.lineno, len(rendered)
 
 
-# Heads the comments on a whole document rather than a place in it, which
-# can be moved anywhere in the file
-DOCUMENT_COMMENTS_HEADING = "Comments on the whole document"
-
-
-def get_document_comments_heading(path: str) -> str:
-    """The line heading a file's whole-document comments, in its format."""
-    if is_markdown(path):
-        return f"<!-- {DOCUMENT_COMMENTS_HEADING} -->"
-    return ("// " if is_typst(path) else "% ") + DOCUMENT_COMMENTS_HEADING
-
-
-def add_document_comment(path: str, lines: list[str], tc: TexComment) -> None:
-    """Put a thread on the whole document, below the others in its block,
-    wherever that's been moved, or in a new block at the top, below any
-    front matter or, in LaTeX, at the start of the body, editing the lines
-    in place."""
+def add_comment_at_top(path: str, lines: list[str], tc: TexComment) -> None:
+    """Put a thread at the top of a document, below any front matter or,
+    in LaTeX, at the start of the body, and below threads already there,
+    editing the lines in place, e.g., one whose place is gone.
+    """
     tc.markdown, tc.typst = is_markdown(path), is_typst(path)
-    heading = get_document_comments_heading(path)
-    at = next(
-        (i for i, line in enumerate(lines) if line.strip() == heading), None
-    )
-    rendered = tc.render()
-    if at is not None:
-        # Below the threads already under the heading
-        starts = {
-            t.lineno - 1: t.nlines for t in parse_comments(lines, path=path)
-        }
-        pos = at + 1
-        while pos in starts:
-            pos += starts[pos]
-        lines[pos:pos] = rendered
-        tc.lineno, tc.nlines = pos + 1, len(rendered)
-        return
     pos = 0
     if tc.markdown and lines and lines[0].rstrip() == "---":
         end = next(
@@ -4570,8 +4563,15 @@ def add_document_comment(path: str, lines: list[str], tc: TexComment) -> None:
             ),
             0,
         )
-    lines[pos:pos] = [heading] + rendered + [""]
-    tc.lineno, tc.nlines = pos + 2, len(rendered)
+    # Below the threads already there, and blank lines before them
+    starts = {t.lineno - 1: t.nlines for t in parse_comments(lines, path=path)}
+    while pos < len(lines) and not lines[pos].strip():
+        pos += 1
+    while pos in starts:
+        pos += starts[pos]
+    rendered = tc.render()
+    lines[pos:pos] = rendered
+    tc.lineno, tc.nlines = pos + 1, len(rendered)
 
 
 def write_comment(lines: list[str], tc: TexComment) -> None:

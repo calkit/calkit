@@ -33,8 +33,6 @@ export interface DocumentComments {
   // A new thread on what's selected, or the paragraph the cursor is in,
   // throwing if there's nowhere to put it
   add(text: string, from: number, to: number, entry: CommentEntry): string
-  // A new thread on the whole document
-  addToDocument(text: string, entry: CommentEntry): string
   reply(text: string, id: string, entry: CommentEntry): string
   resolve(text: string, id: string, resolved: boolean): string
 }

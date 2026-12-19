@@ -10320,7 +10320,7 @@ export class ProjectsService {
    * Post Project Latex Comment
    *
    * Start a thread on some text selected in the PDF, in its source above
-   * the paragraph it's in, or on the whole document without a selection.
+   * the paragraph it's in, or at its top without a selection.
    */
   public static postProjectLatexComment<ThrowOnError extends boolean = true>(
     parameters: {

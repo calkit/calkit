@@ -448,6 +448,25 @@ def test_ck_components(tmp_dir):
         "only JSON, "
         "YAML, and TOML results files are supported",
     ]
+    # A format calkit.sty doesn't know is warned about once, unlike its
+    # own and siunitx options
+    plan = calkit.latex.plan_ck_components(
+        [
+            calkit.latex.CkComponent("value", "r.json", "x", format=fmt)
+            for fmt in [".2f", ",d", ".2r", "round-mode=places", ".2q", ".2q"]
+        ]
+        + [
+            calkit.latex.CkComponent(
+                "value", "ref:liu", "s", format="abc", ref=("liu", "s")
+            )
+        ],
+        is_file=lambda rel: True,
+        read_text=lambda rel: '{"x": 1}',
+    )
+    assert [p for p in plan.problems if "format" in p] == [
+        "Unknown format '.2q' for x from r.json; shown unformatted",
+        "Unknown format 'abc' for 's' quoted from 'liu'; shown unformatted",
+    ]
     # Nothing is read through a link out of the project, e.g., one committed
     # to Git, though one within it is fine, as is one into DVC's cache,
     # wherever that's kept, and a name Calkit uses in _calkit can't be
@@ -1462,49 +1481,39 @@ def test_get_log_excerpt() -> None:
     assert calkit.latex.get_log_excerpt("\n".join(lines)) == lines[-20:]
 
 
-def test_add_document_comment() -> None:
+def test_add_comment_at_top() -> None:
     def thread(text: str) -> calkit.latex.TexComment:
         return calkit.latex.TexComment(
             [calkit.latex.Entry("A", text, None, "2026-01-01 00:00")],
             id=calkit.latex.new_comment_id(),
         )
 
-    # A new block goes at the top, in each format's comment syntax, below
-    # front matter in Markdown
-    for path, body, heading, start in [
+    # At the top, in each format's comment syntax, below front matter in
+    # Markdown and at the start of the body in LaTeX, and the next below it
+    for path, body, prefix, start in [
         ("a.tex", ["\\section{A}", "Text."], "% ", 0),
-        # In LaTeX, at the start of the body
         (
             "b.tex",
-            ["\\documentclass{article}", "\\begin{document}", "A."],
+            ["\\documentclass{article}", "\\begin{document}", "", "A."],
             "% ",
-            2,
+            3,
         ),
         ("a.typ", ["= A", "Text."], "// ", 0),
         ("a.md", ["---", "title: A", "---", "Text."], "<!-- ", 3),
     ]:
         lines = list(body)
         tc = thread("First")
-        calkit.latex.add_document_comment(path, lines, tc)
-        heading_line = calkit.latex.get_document_comments_heading(path)
-        assert heading_line.startswith(heading)
-        assert lines[start] == heading_line
+        calkit.latex.add_comment_at_top(path, lines, tc)
+        assert lines[start].startswith(prefix + "COMMENT")
         assert lines[:start] == body[:start]
         assert lines[-len(body) + start :] == body[start:]
+        assert tc.lineno == start + 1
+        calkit.latex.add_comment_at_top(path, lines, thread("Second"))
         found = calkit.latex.parse_comments(lines, path=path)
-        assert [t.entries[0].text for t in found] == ["First"]
-        assert found[0].highlight is None
-        assert tc.lineno == start + 2
-        # The next goes below it, in the same block, even once the block's
-        # been moved to the end
-        moved = [ln for ln in lines if ln not in [heading_line, ""]]
-        moved = [ln for ln in moved if ln not in tc.render()]
-        moved += ["", heading_line] + tc.render()
-        calkit.latex.add_document_comment(path, moved, thread("Second"))
-        found = calkit.latex.parse_comments(moved, path=path)
         assert [t.entries[0].text for t in found] == ["First", "Second"]
-        assert moved.count(heading_line) == 1
+        assert [t.highlight for t in found] == [None, None]
         assert found[1].lineno == found[0].lineno + found[0].nlines
+        assert lines[-len(body) + start :] == body[start:]
 
 
 def test_render_comment() -> None:

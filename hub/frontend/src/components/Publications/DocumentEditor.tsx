@@ -424,6 +424,9 @@ function InsertComponentModal({
           </VStack>
         </ModalBody>
         <ModalFooter gap={3}>
+          <Button size="sm" onClick={onClose}>
+            Cancel
+          </Button>
           <Button
             size="sm"
             variant="primary"
@@ -431,9 +434,6 @@ function InsertComponentModal({
             onClick={insert}
           >
             Insert
-          </Button>
-          <Button size="sm" onClick={onClose}>
-            Cancel
           </Button>
         </ModalFooter>
       </ModalContent>
@@ -1645,6 +1645,9 @@ const DocumentEditor = ({
             />
           </ModalBody>
           <ModalFooter gap={3}>
+            <Button onClick={commitModal.onClose} isDisabled={git.saving}>
+              Cancel
+            </Button>
             <Button
               variant="primary"
               type="submit"
@@ -1652,9 +1655,6 @@ const DocumentEditor = ({
               isDisabled={git.pulling}
             >
               Save
-            </Button>
-            <Button onClick={commitModal.onClose} isDisabled={git.saving}>
-              Cancel
             </Button>
           </ModalFooter>
         </ModalContent>

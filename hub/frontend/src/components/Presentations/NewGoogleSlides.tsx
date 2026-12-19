@@ -204,6 +204,7 @@ export default function NewGoogleSlides({
               </FormControl>
             </ModalBody>
             <ModalFooter gap={3}>
+              <Button onClick={close}>Cancel</Button>
               <Button
                 variant="primary"
                 type="submit"
@@ -212,7 +213,6 @@ export default function NewGoogleSlides({
               >
                 Create
               </Button>
-              <Button onClick={close}>Cancel</Button>
             </ModalFooter>
           </>
         )}

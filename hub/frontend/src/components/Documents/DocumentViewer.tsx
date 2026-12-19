@@ -1260,15 +1260,18 @@ export default function DocumentViewer({
             >
               Built
             </Button>
-            <Button
-              isActive={mode === "source"}
-              onClick={() => {
-                track("Switched document view", { view: "source" })
-                setSearch({ view: "source" })
-              }}
-            >
-              Source
-            </Button>
+            {/* "source" in the URL and events, which predate the label */}
+            <Tooltip label="Current source, rendered in browser">
+              <Button
+                isActive={mode === "source"}
+                onClick={() => {
+                  track("Switched document view", { view: "source" })
+                  setSearch({ view: "source" })
+                }}
+              >
+                Draft
+              </Button>
+            </Tooltip>
           </ButtonGroup>
         )}
         <Tooltip label="History">

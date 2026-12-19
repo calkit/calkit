@@ -992,9 +992,11 @@ def detect_inputs(
 # from an uploaded zip.
 COMPONENTS_DIR = "_calkit"
 VALUES_FNAME = "values.tex"
+# On Overleaf only, what a sync records about it, e.g., which projects it's in
+INFO_FNAME = "info.yaml"
 STYLE_FNAME = "calkit.sty"
 # What Calkit writes in _calkit itself, which no component can replace
-_CALKIT_OWN_FILES = (".gitignore", "README.md", VALUES_FNAME)
+_CALKIT_OWN_FILES = (".gitignore", "README.md", VALUES_FNAME, INFO_FNAME)
 # Balanced braces, nested as deep as anyone writes them, for an option, e.g.,
 # headers={Case, {$\bar{x}$ [m]}}, which Python's re can't match at any depth
 _BRACED = r"\{[^{}]*\}"

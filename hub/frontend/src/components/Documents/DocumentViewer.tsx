@@ -335,6 +335,15 @@ function useSourceComments(
         if (!range) throw new Error("Selected text not found in source")
         return engine!.comments.add(text, range[0], range[1], newEntry(body))
       }),
+    // On no text: in the first paragraph, after any front matter
+    postOnDocument: (body: string) =>
+      commit("add", (text) => {
+        const fm = /^---\r?\n[\s\S]*?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(
+          text,
+        )
+        const at = fm ? fm[0].length : 0
+        return engine!.comments.add(text, at, at, newEntry(body))
+      }),
     reply: (parentId: string, body: string) =>
       commit("reply", (text) =>
         engine!.comments.reply(text, parentId, newEntry(body)),
@@ -848,6 +857,12 @@ export default function DocumentViewer({
   // Text selected in an HTML build, which a comment starts from
   const [htmlSelection, setHtmlSelection] = useState<HtmlSelection | null>(null)
   const [htmlFind, setHtmlFind] = useState<{ text: string } | null>(null)
+  // Bumped to clear the page's selection once it's commented on
+  const [deselectKey, setDeselectKey] = useState(0)
+  const closeHtmlSelection = () => {
+    setHtmlSelection(null)
+    setDeselectKey((k) => k + 1)
+  }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const pdfScrollRef = useRef<(h: any) => void>(() => {})
   // What to show: the build when there is one, unless the source is asked
@@ -901,6 +916,9 @@ export default function DocumentViewer({
   })
   // A PDF a latex or typst stage builds keeps its comments in its source,
   // whether a paper, slides, or a poster
+  // An HTML build's comments go in its source, as from the source view
+  const htmlInSource =
+    mode === "built" && doc.built?.format === "html" && !!engine && !diff
   const pdfThreadsInSource =
     doc.built?.format === "pdf" &&
     ["latex", "typst"].includes(doc.stageKind ?? "")
@@ -925,7 +943,7 @@ export default function DocumentViewer({
     ownerName,
     projectName,
     sourcePath,
-    mode === "source",
+    mode === "source" || htmlInSource,
   )
   // A selection belongs to the page it was made on
   // biome-ignore lint/correctness/useExhaustiveDependencies: clears it when what's shown changes
@@ -974,16 +992,16 @@ export default function DocumentViewer({
       })),
     ],
     isLoading: pdfThreadsInSource ? latex.query.isPending : hub.query.isPending,
-    // A PDF's or HTML page's start from text selected in it, as in Google
-    // Docs
-    canComment: builtCanComment && !selectableBuild,
+    // On the document, or on text selected in a PDF or HTML page
+    canComment: builtCanComment,
     canReply: builtCanComment,
     canResolve: builtCanComment,
     showCreateIssueCheckbox: true,
     defaultCreateIssue: !pdfThreadsInSource,
-    emptyText: "No comments",
-    viewOnlyText:
-      builtCanComment && selectableBuild ? "Select text to comment" : undefined,
+    emptyText:
+      builtCanComment && selectableBuild
+        ? "Select text to comment"
+        : "No comments",
     onHighlightClick: (c: PanelComment) => {
       if (doc.built?.format === "html") {
         if (c.highlightText) setHtmlFind({ text: c.highlightText })
@@ -1022,28 +1040,41 @@ export default function DocumentViewer({
         ? hub.resolve.variables?.commentId ?? null
         : null,
   }
+  // Comments kept on the hub for an HTML build, e.g., made before they went
+  // in its source
+  const hubHtmlComments = htmlInSource
+    ? hubComments.map((c) => ({
+        ...projectCommentToPanelComment(c),
+        note: "Kept on the hub",
+      }))
+    : []
   const sourcePanel = {
-    comments: source.comments,
+    comments: [...source.comments, ...hubHtmlComments],
     isLoading: source.isLoading,
-    // Always on some text, as in Google Docs
-    canComment: canWrite && !!selection,
+    canComment: canWrite,
     canReply: canWrite,
     canResolve: canWrite,
     emptyText: "No comments",
-    // The hint above says to select text
-    viewOnlyText: canWrite ? null : undefined,
     onHighlightClick: (c: PanelComment) =>
-      c.highlightText && setFind({ text: c.highlightText }),
+      c.highlightText &&
+      (htmlInSource ? setHtmlFind : setFind)({ text: c.highlightText }),
+    // On the selected text, if any, else on the document
     onPostComment: async (body: string) => {
-      if (!selection) return
-      await source.post(selection.text, selection.n, body)
-      setSelection(null)
+      if (selection && !htmlInSource) {
+        await source.post(selection.text, selection.n, body)
+        setSelection(null)
+      } else await source.postOnDocument(body)
     },
     onPostReply: (parentId: string, body: string) =>
-      source.reply(parentId, body),
-    onResolve: (id: string, resolved: boolean) => source.resolve(id, resolved),
+      keptHere.has(parentId)
+        ? hub.reply.mutateAsync({ commentId: parentId, body })
+        : source.reply(parentId, body),
+    onResolve: (id: string, resolved: boolean) =>
+      keptHere.has(id)
+        ? hub.resolve.mutateAsync({ commentId: id, resolved })
+        : source.resolve(id, resolved),
   }
-  const panel = mode === "source" ? sourcePanel : builtPanel
+  const panel = mode === "source" || htmlInSource ? sourcePanel : builtPanel
   const editAction = onEdit && (
     <Button size="sm" leftIcon={<MdEdit />} onClick={onEdit}>
       Edit
@@ -1123,30 +1154,32 @@ export default function DocumentViewer({
           onSectionChange={(section) => setSearch({ section })}
           htmlComments={{
             onSelection: builtCanComment ? setHtmlSelection : undefined,
-            highlights: hubComments
-              .filter((c) => showResolved || !c.resolved)
-              .map(
-                (c) =>
-                  (c.highlight as { content?: { text?: string } } | null)
-                    ?.content?.text,
-              )
+            highlights: panel.comments
+              .filter((c) => !c.parentId && (showResolved || !c.resolved))
+              .map((c) => c.highlightText)
               .filter((t): t is string => !!t),
             find: htmlFind,
+            deselectKey,
           }}
         />
         {htmlSelection && builtCanComment && (
           <AddCommentTip
             key={htmlSelection.text}
             anchor={htmlSelection.rect}
+            hideIssueCheckbox={htmlInSource}
             onConfirm={async (text, createIssue) => {
-              await hub.post.mutateAsync({
-                body: text,
-                createIssue,
-                text: htmlSelection.text,
-              })
-              setHtmlSelection(null)
+              if (htmlInSource) {
+                await source.post(htmlSelection.text, htmlSelection.n, text)
+              } else {
+                await hub.post.mutateAsync({
+                  body: text,
+                  createIssue,
+                  text: htmlSelection.text,
+                })
+              }
+              closeHtmlSelection()
             }}
-            onCancel={() => setHtmlSelection(null)}
+            onCancel={closeHtmlSelection}
           />
         )}
       </>

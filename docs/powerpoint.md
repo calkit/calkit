@@ -98,6 +98,15 @@ Links to other projects, e.g., from a slide copied out of another
 project's deck, aren't supported yet.
 The same links work in [Google Slides](google-workspace.md).
 
+<!-- TODO: needs human review -->
+
+A deck also records what each file it shows was when it was last updated,
+by its SHA-256, and the commit it was updated at,
+so a copy sent out of the project can be checked for what's gone stale.
+It's kept in the deck's `calkit-sources` property,
+and only changes when a file it shows does,
+so updating a deck after an unrelated commit leaves it as it is.
+
 ## Updating a deck
 
 Close the deck in PowerPoint, then run:

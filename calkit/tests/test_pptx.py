@@ -1,3 +1,4 @@
+import hashlib
 import io
 import os
 import posixpath
@@ -7,6 +8,7 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+import git
 import pypdfium2 as pdfium
 import pytest
 from PIL import Image
@@ -511,7 +513,7 @@ def test_projects(tmp_path: Path) -> None:
         assert b"custom-properties" in z.read("_rels/.rels")
         assert b"/docProps/custom.xml" in z.read("[Content_Types].xml")
     # Updating in a project without an owner and name leaves links
-    # relative, and records nothing
+    # relative, and records no project
     shutil.copy(
         os.path.join(os.path.dirname(FIXTURE), "components.pptx"), deck
     )
@@ -549,6 +551,37 @@ def test_projects(tmp_path: Path) -> None:
         )
     )
     assert deck.read_bytes() == filled
+    # It records what the files it shows were, so a copy can be checked for
+    # staleness, which an unrelated commit doesn't change
+    sources = Presentation(str(deck)).get_sources()
+    assert sources is not None
+    assert sources["files"] == {
+        "figures/plot.png": hashlib.sha256(
+            (tmp_path / "figures/plot.png").read_bytes()
+        ).hexdigest(),
+        "results/cases.csv": hashlib.sha256(b"a,b\n1,2\n").hexdigest(),
+        "results/stats.json": hashlib.sha256(b'{"gain": 1.5}').hexdigest(),
+    }
+    assert (sources["commit"], sources["dirty"]) == (None, None)
+    repo = git.Repo.init(tmp_path)
+    with repo.config_writer() as config:
+        config.set_value("user", "name", "Test")
+        config.set_value("user", "email", "test@test.com")
+    repo.git.add(A=True)
+    repo.git.commit("-m", "Add")
+    update_components(str(deck), project_dir=str(tmp_path))
+    assert deck.read_bytes() == filled
+    # Filling from a changed file records it, and the commit it changed
+    # since
+    (tmp_path / "results/stats.json").write_text('{"gain": 2.5}')
+    update_components(str(deck), project_dir=str(tmp_path))
+    sources = Presentation(str(deck)).get_sources()
+    assert sources is not None
+    assert sources["files"]["results/stats.json"] == (
+        hashlib.sha256(b'{"gain": 2.5}').hexdigest()
+    )
+    assert sources["commit"] == repo.head.commit.hexsha
+    assert sources["dirty"] is True
     # In a fork, or after a rename, links to the project the deck was
     # updated in are its own, and are renamed with it
     (tmp_path / "calkit.yaml").write_text(

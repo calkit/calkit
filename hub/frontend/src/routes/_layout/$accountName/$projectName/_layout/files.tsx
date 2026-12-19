@@ -73,6 +73,8 @@ const fileSearchSchema = z.object({
   compare_ref: z.string().optional(),
   editor_open: z.boolean().optional(),
   file_editor_open: z.boolean().optional(),
+  // Whether the document editor shows its comments
+  editor_comments: z.boolean().optional(),
   // For a notebook: whether the source or the executed copy is shown, and
   // whether the in-browser runner is open
   nb_view: z.enum(["source", "executed"]).optional(),
@@ -284,6 +286,7 @@ function Files() {
     compare_ref,
     editor_open,
     file_editor_open,
+    editor_comments,
     nb_view,
     view,
     tq,
@@ -308,8 +311,6 @@ function Files() {
       }).then((response) => response.data),
   })
   const [selectedPath, setSelectedPath] = useState<string>(path)
-  // Whether the document editor shows its comments
-  const [commentsOpen, setCommentsOpen] = useState(false)
   // Keep selectedPath in sync when the URL `path` param changes (e.g., back/forward)
   useEffect(() => {
     setSelectedPath(path)
@@ -456,7 +457,13 @@ function Files() {
   const openFileEditor = () =>
     navigate({ search: (prev) => ({ ...prev, file_editor_open: true }) })
   const closeFileEditor = () =>
-    navigate({ search: (prev) => ({ ...prev, file_editor_open: undefined }) })
+    navigate({
+      search: (prev) => ({
+        ...prev,
+        file_editor_open: undefined,
+        editor_comments: undefined,
+      }),
+    })
   // A notebook has two faces: its source, and the executed copy the
   // pipeline produced (HTML or a notebook with outputs). The notebooks
   // endpoint knows about the second and about the stage that runs it.
@@ -808,8 +815,15 @@ function Files() {
           ownerName={accountName}
           projectName={projectName}
           docPath={documentPath}
-          commentsOpen={commentsOpen}
-          onCommentsOpenChange={setCommentsOpen}
+          commentsOpen={Boolean(editor_comments)}
+          onCommentsOpenChange={(open) =>
+            navigate({
+              search: (prev) => ({
+                ...prev,
+                editor_comments: open || undefined,
+              }),
+            })
+          }
         />
       )}
     </>

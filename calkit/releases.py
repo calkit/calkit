@@ -18,6 +18,7 @@ from typing import Literal
 
 import calkit
 import calkit.dvc.zip
+import calkit.file_parts
 
 SERVICES = {
     "caltechdata": {"name": "CaltechDATA", "url": "https://data.caltech.edu"},
@@ -1016,7 +1017,8 @@ def prune_for_stage(
             continue
         for item in list(stage.deps) + list(stage.outs):
             try:
-                needed.add(Path(item.fs_path).relative_to(root).as_posix())
+                path = Path(item.fs_path).relative_to(root).as_posix()
+                needed |= {path, calkit.file_parts.to_source(path, True)}
             except ValueError:
                 # Outside the repo, so it can't go in the archive anyway
                 pass

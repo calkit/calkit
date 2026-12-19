@@ -213,6 +213,66 @@ def test_compile_time_inputs(tmp_path):
     sub_info["pipeline"]["stages"]["s"]["command"] = "true"
     _commit(repo, {"sub/calkit.yaml": json.dumps(sub_info)}, "edit sub")
     assert statuses()["sub"].modified_inputs == [f"../{pipeline}"]
+    # Parts of other files a stage names as inputs are worked out the same
+    # way
+    config = file_parts.get_path("config.yaml", "tilt")
+    helper = file_parts.get_path("lib/helpers.py", "f")
+    files = {
+        "config.yaml": "tilt: 6\nplot: 1\n",
+        "lib/helpers.py": "def f():\n    return 1\n",
+    }
+    _commit(repo, files, "add sources")
+    dvc_yaml["stages"] = {
+        "sim": {"cmd": "x", "deps": [config, helper], "outs": ["qa.tex"]}
+    }
+    dvc_lock["stages"] = {
+        "sim": {
+            "cmd": "x",
+            "deps": [
+                {
+                    "path": path,
+                    "md5": _md5(
+                        file_parts.dump(
+                            file_parts.read_source(
+                                files[source].encode(), source
+                            )(key),
+                            sort_keys=False,
+                        )
+                    ),
+                }
+                for path, source, key in [
+                    (config, "config.yaml", "tilt"),
+                    (helper, "lib/helpers.py", "f"),
+                ]
+            ],
+            "outs": [{"path": "qa.tex", "md5": _md5("qa\n")}],
+        }
+    }
+    assert statuses()["sim"].status == "up-to-date"
+    _commit(
+        repo,
+        {
+            "config.yaml": "# Deg\ntilt: 6\nplot: 2\n",
+            "lib/helpers.py": "def f():  # One\n    return 1\n",
+        },
+        "edit what doesn't matter",
+    )
+    assert statuses()["sim"].status == "up-to-date"
+    _commit(repo, {"config.yaml": "tilt: 0\n"}, "edit tilt")
+    assert statuses()["sim"].modified_inputs == [config]
+    # One that's gone or can't be read isn't what the stage ran with, but
+    # one kept with DVC can't be checked
+    for text in ["plot: 1\n", "tilt: [\n", None]:
+        if text is None:
+            repo.git.rm("config.yaml")
+            repo.git.commit("-m", "remove it")
+        else:
+            _commit(repo, {"config.yaml": text}, "break it")
+        assert statuses()["sim"].modified_inputs == [config], text
+    _commit(
+        repo, {"config.yaml.dvc": "outs:\n- path: config.yaml\n"}, "use DVC"
+    )
+    assert statuses()["sim"].status == "up-to-date"
 
 
 def test_modified_command(tmp_path):

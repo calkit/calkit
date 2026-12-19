@@ -5098,9 +5098,41 @@ def run(
                     for_run=True,
                     preprocess_stages=True,
                 )
+                to_pull = calkit.file_parts.get_sources_to_pull()
+                if pull and not dry and to_pull:
+                    calkit.dvc.run_dvc_command(["pull", *to_pull])
+                    dvc_stages = calkit.pipeline.to_dvc(
+                        ck_info=ck_info,
+                        write=True,
+                        for_run=True,
+                        preprocess_stages=True,
+                    )
             except Exception as e:
                 os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
                 raise_error(f"Pipeline compilation failed: {e}")
+            if not (pull or dry or allow_missing or keep_going):
+                # DVC would remove a stage's outputs before finding that a
+                # part of one of these isn't there
+                target_names = {t.split("@")[0] for t in targets or []}
+                for stage_name, dvc_stage in (dvc_stages or {}).items():
+                    needed = {
+                        calkit.file_parts.to_source(
+                            posixpath.join(dvc_stage.get("wdir") or "", dep)
+                        )
+                        for dep in dvc_stage.get("deps") or []
+                        if isinstance(dep, str)
+                    }
+                    if needed.isdisjoint(to_pull) or (
+                        target_names and stage_name not in target_names
+                    ):
+                        continue
+                    os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
+                    raise_error(
+                        f"Stage '{stage_name}' needs "
+                        f"{', '.join(sorted(needed & set(to_pull)))}, which "
+                        "isn't on this machine; run 'calkit pull', or "
+                        "'calkit run --pull'"
+                    )
             _warn_rewritten_line_endings()
         # Initialize DVC repo if necessary
         from dvc.exceptions import NotDvcRepoError

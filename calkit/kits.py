@@ -683,6 +683,7 @@ def build(
 
     import calkit
     import calkit.dvc
+    import calkit.file_parts
     import calkit.git
     import calkit.hub
     import calkit.pipeline
@@ -720,6 +721,11 @@ def build(
     stage_io = get_stage_io(lock, dvc_yaml)
     output_paths = [p for io_ in stage_io.values() for p, _ in io_["outs"]]
     dep_paths = {p for io_ in stage_io.values() for p, _ in io_["deps"]}
+    # A subproject's calkit.yaml is needed for its parts, but this project's
+    # always comes
+    dep_paths |= {calkit.file_parts.to_source(p, True) for p in dep_paths} - {
+        "calkit.yaml"
+    }
     # Environment specs Calkit generates, e.g., for 'calkit xr', live in
     # .calkit/envs, beside their lock files
     pruned_ck_info = calkit.ryaml.load(overrides["calkit.yaml"]) or {}
@@ -790,6 +796,8 @@ def build(
         p
         for p in dep_paths
         if not p.startswith(("/", "../"))
+        # Parts of files are taken again from those files where it's unpacked
+        and calkit.file_parts.parse_path(p) is None
         and not covers(p, output_paths)
         and not covers(p, [*paths, path])
     )

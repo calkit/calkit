@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import base64
+import itertools
 import json
 import os
 import posixpath
 import re
 import shlex
+import urllib.parse
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, ClassVar, Literal
@@ -31,11 +34,14 @@ import calkit.google
 import calkit.latex
 from calkit.models.base import Model
 from calkit.models.io import (
+    PART_INPUTS,
     EnvVarInput,
+    FilePartInput,
     GoogleSlideOutput,
     InputsFromStageOutputs,
     PathInput,
     PathOutput,
+    PythonObjectInput,
     ScheduleInput,
     SlideOutput,
 )
@@ -46,6 +52,7 @@ from calkit.models.iteration import (
     ParametersType,
     RangeIteration,
     TableRow,
+    fill_item_values,
     format_dates,
     get_date_range_state_dir,
 )
@@ -57,7 +64,13 @@ INLINE_ENVIRONMENT_NAME = "_inline"
 
 # What a stage's 'inputs' can list
 StageInput = (
-    str | EnvVarInput | ScheduleInput | PathInput | InputsFromStageOutputs
+    str
+    | EnvVarInput
+    | ScheduleInput
+    | FilePartInput
+    | PythonObjectInput
+    | PathInput
+    | InputsFromStageOutputs
 )
 
 
@@ -632,8 +645,10 @@ class Stage(Model):
         description="Paths this stage depends on, which trigger a rerun when "
         "they change. Normally plain path strings; an object carrying a "
         "'path' is also accepted, an 'env-var' entry makes the stage "
-        "depend on an environment variable's value, and a 'schedule' entry "
-        "makes it run once per period, e.g., once a day.",
+        "depend on an environment variable's value, a 'schedule' entry "
+        "makes it run once per period, e.g., once a day, a 'file-part' "
+        "entry makes it depend on part of a file, and a 'python-object' "
+        "entry on a function, class, or variable in a Python file.",
         json_schema_extra=_allow_null,
     )
     # TODO: Support database outputs
@@ -728,8 +743,7 @@ class Stage(Model):
     slurm: StageSchedulerOptions | None = Field(
         default=None,
         deprecated=True,
-        description="Deprecated name for 'scheduler'; set 'scheduler' "
-        "instead.",
+        description="Deprecated name for 'scheduler'; set 'scheduler' instead.",
     )
 
     @field_validator("iterate_over")
@@ -952,6 +966,54 @@ class Stage(Model):
         does. None for most kinds."""
         return []
 
+    def get_input_parts(
+        self, is_output: Callable[[str], bool], items: list[dict]
+    ) -> dict[str, list[str]]:
+        """The dependencies for the parts of files among the stage's inputs,
+        relative to the project, each with the parts to write for it, i.e.,
+        one for each of an iterated stage's ``items``, its values filled in.
+
+        One depends on the whole file, with none to write, if a stage makes
+        it, if an item's value is written differently in a part's path, or if
+        its path would be longer than file systems allow.
+        """
+        import calkit.file_parts as file_parts
+
+        deps: dict[str, list[str]] = {}
+        for i in self.inputs:
+            if not isinstance(i, PART_INPUTS):
+                continue
+            source = posixpath.normpath(
+                posixpath.join(self.wdir or "", i.path)
+            )
+            for key in i.keys:
+                dep = file_parts.get_path(source, key)
+                for name in re.findall(r"\{[\w.]+\}", source + key):
+                    dep = dep.replace(urllib.parse.quote(name, safe=""), name)
+                parts: list[str] = []
+                for values in items:
+                    item_source = fill_item_values(source, values)
+                    part = file_parts.get_path(
+                        item_source, fill_item_values(key, values)
+                    )
+                    # It, or a folder it's in
+                    paths = itertools.accumulate(
+                        item_source.split("/"), posixpath.join
+                    )
+                    if (
+                        part != fill_item_values(dep, values)
+                        or any(
+                            len(name) > file_parts.MAX_NAME_LENGTH
+                            for name in part.split("/")
+                        )
+                        or any(is_output(p) for p in paths)
+                    ):
+                        dep, parts = source, []
+                        break
+                    parts.append(part)
+                deps[dep] = parts
+        return deps
+
     @property
     def env_var_file_path(self) -> str | None:
         """Where hashes of the env vars this stage depends on are written.
@@ -1011,7 +1073,13 @@ class Stage(Model):
         paths = []
         for i in self.inputs:
             if isinstance(
-                i, (InputsFromStageOutputs, EnvVarInput, ScheduleInput)
+                i,
+                (
+                    InputsFromStageOutputs,
+                    EnvVarInput,
+                    ScheduleInput,
+                    *PART_INPUTS,
+                ),
             ):
                 continue
             path = i if isinstance(i, str) else i.path
@@ -2388,8 +2456,7 @@ class MystStage(Stage):
     )
     args: list[str] = Field(
         default=[],
-        description="Extra arguments passed to 'myst build', e.g., "
-        "['--site'].",
+        description="Extra arguments passed to 'myst build', e.g., ['--site'].",
     )
     output_storage: Literal["git", "dvc"] | None = Field(
         default="dvc",
@@ -3564,8 +3631,7 @@ class JupyterNotebookStage(Stage):
     )
     language: Literal["python", "matlab", "julia"] | None = Field(
         default=None,
-        description="The notebook's language. Detected automatically if "
-        "unset.",
+        description="The notebook's language. Detected automatically if unset.",
     )
     cell_outputs: list[NotebookCellOutput] = Field(
         default=[],
@@ -3786,8 +3852,7 @@ class ManualStepStage(Stage):
     kind: Literal["manual-step"] = "manual-step"
     message: str = Field(
         description=(
-            "What to do, e.g., 'In Photoshop, export "
-            "figures/wake-diagram.png'."
+            "What to do, e.g., 'In Photoshop, export figures/wake-diagram.png'."
         )
     )
     open: ManualStepOpen | None = Field(
@@ -5229,21 +5294,15 @@ class Pipeline(Model):
                 elif "period.json" in filenames:
                     _remove_period_file(dirpath, stop=root_path)
 
-    def preprocess_stages(
-        self, project_dir: str | None, write_files: bool = False
-    ) -> None:
-        """Let each stage work out what it depends on from the project,
-        telling it where the project is and what stages make.
-
-        An iterated stage's outputs are patterns, e.g., ``plot-{n}.png``,
-        which match whatever each iteration makes.
-        """
+    def get_output_checks(
+        self,
+    ) -> tuple[Callable[[str], bool], Callable[[str], bool]]:
+        """Functions saying whether a stage makes a project path, the first
+        including by matching an iterated stage's output pattern, e.g.,
+        ``plot-{n}.png``, and the second only as declared."""
         outputs: set[str] = set()
         patterns: list[re.Pattern[str]] = []
         for stage in self.stages.values():
-            # What a MyST stage builds is worked out from its project
-            if isinstance(stage, MystStage):
-                stage.set_built_paths(project_dir)
             try:
                 dvc_outs = stage.dvc_outs
             except Exception:
@@ -5267,12 +5326,28 @@ class Pipeline(Model):
         def is_output(path: str) -> bool:
             return path in outputs or any(p.match(path) for p in patterns)
 
+        return is_output, outputs.__contains__
+
+    def preprocess_stages(
+        self, project_dir: str | None, write_files: bool = False
+    ) -> None:
+        """Let each stage work out what it depends on from the project,
+        telling it where the project is and what stages make.
+
+        An iterated stage's outputs are patterns, e.g., ``plot-{n}.png``,
+        which match whatever each iteration makes.
+        """
+        for stage in self.stages.values():
+            # What a MyST stage builds is worked out from its project
+            if isinstance(stage, MystStage):
+                stage.set_built_paths(project_dir)
+        is_output, is_exact_output = self.get_output_checks()
         for stage in self.stages.values():
             stage.preprocess(
                 project_dir,
                 is_output,
                 write_files=write_files,
-                is_exact_output=outputs.__contains__,
+                is_exact_output=is_exact_output,
             )
         # A Quarto document embedding a notebook another stage executes waits
         # for that stage, which writes outputs into it without declaring it
@@ -5305,13 +5380,62 @@ class Pipeline(Model):
     ) -> list[str]:
         """Work out the parts of files each stage reads, returning them
         all, each once."""
-        parts: list[str] = []
+        import calkit.file_parts as file_parts
+        from calkit.pipeline import get_iteration_items
+
+        is_output: Callable[[str], bool] | None = None
+        parts: dict[str, None] = {}
+        input_parts: list[tuple[Stage, dict[str, list[str]]]] = []
         for stage in self.stages.values():
             stage._file_parts = stage.get_file_parts(
                 ck_info, project_dir=project_dir
             )
-            parts += [p for p in stage._file_parts if p not in parts]
-        return parts
+            parts |= dict.fromkeys(stage._file_parts)
+            if not any(isinstance(i, PART_INPUTS) for i in stage.inputs):
+                continue
+            if is_output is None:
+                is_output, _ = self.get_output_checks()
+            items: list[dict] = [{}]
+            if stage.iterate_over:
+                items = list(
+                    get_iteration_items(
+                        {"iterate_over": stage.iterate_over},
+                        params=ck_info.get("parameters"),
+                    ).values()
+                )
+            input_parts.append(
+                (stage, stage.get_input_parts(is_output, items))
+            )
+        # Parts whose paths only differ by case, e.g., for 't' and 'T', are
+        # the same file on some machines, so their stages depend on the whole
+        # of what they're from on all of them
+        every = set(parts)
+        for _, deps in input_parts:
+            every.update(*deps.values())
+        counts = Counter(p.casefold() for p in every)
+        for with_parts, deps in input_parts:
+            for dep, made in deps.items():
+                if any(counts[p.casefold()] > 1 for p in made):
+                    dep, _, _ = file_parts.parse_path(dep) or (dep, "", "")
+                    made = []
+                if dep not in with_parts._file_parts:
+                    with_parts._file_parts.append(dep)
+                parts |= dict.fromkeys(made)
+                for part in made:
+                    source, key, _ = file_parts.parse_path(part) or (
+                        "",
+                        "",
+                        "",
+                    )
+                    if source == file_parts.CALKIT_YAML:
+                        # Its parts are otherwise empty if it has none
+                        try:
+                            file_parts.get_calkit_yaml_key(ck_info, key)
+                        except KeyError:
+                            raise ValueError(
+                                f"{source} doesn't have key '{key}'"
+                            ) from None
+        return list(parts)
 
     def resolve_procedure_paths(self, procedures: dict) -> None:
         """Tell procedure stages where their procedure is written down.

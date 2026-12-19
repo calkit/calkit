@@ -58,6 +58,7 @@ dependencies = [
   # Releases differ in where they wrap dvc.lock's long lines, so pin one to
   # keep the file from flipping between machines
   "ruamel.yaml>=0.19.1,<0.20",
+  "tomlkit; python_version < '3.11'",
   # Lets DVC parse dvc.lock with libyaml, several times faster; limited to
   # where it has wheels, since elsewhere it would need a compiler to install,
   # and without it DVC just falls back to pure Python

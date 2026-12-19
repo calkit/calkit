@@ -363,6 +363,41 @@ def test_new_presentation(tmp_dir):
     pres = ck_info["presentations"]
     assert pres[0]["path"] == "slides/talk.pdf"
     assert pres[0]["stage"] == "build-slides"
+    # A template starts its source, with a stage that builds it, and gives
+    # its kind, in a folder given or at the path given
+    res = runner.invoke(
+        app,
+        ["new", "pres", "beamer", "--title", "Talk", "-t", "latex/beamer"],
+    )
+    assert res.exit_code == 0, res.output
+    res = runner.invoke(
+        app,
+        ["new", "pres", "p/p.typ", "--title", "P", "-t", "typst/poster"],
+    )
+    assert res.exit_code == 0, res.output
+    ck_info = calkit.load_calkit_info()
+    assert ck_info["presentations"][1:] == [
+        {
+            "path": "beamer/slides.tex",
+            "title": "Talk",
+            "kind": "slides",
+            "stage": "beamer",
+        },
+        {"path": "p/p.typ", "title": "P", "kind": "poster", "stage": "p"},
+    ]
+    assert "\\documentclass{beamer}" in open("beamer/slides.tex").read()
+    assert os.path.isfile("p/calkit.typ")
+    assert ck_info["pipeline"]["stages"]["p"]["kind"] == "typst"
+    # Not one for a publication, or the wrong kind
+    for args, message in [
+        (["x", "-t", "latex/article"], "not for a presentation"),
+        (["x", "-t", "latex/beamer", "--kind", "poster"], "not poster"),
+        (["x.pdf", "-e", "_system"], "only applies with --template"),
+    ]:
+        res = runner.invoke(app, ["new", "pres", *args, "--title", "T"])
+        assert res.exit_code != 0, args
+        assert message in res.output, res.output
+    assert not os.path.exists("x")
 
 
 def test_new_document(tmp_dir):

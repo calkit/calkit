@@ -896,7 +896,7 @@ Create a new Calkit object.
 | [`project`](#subcommand-new-create-project)                               | Create a new project.                                                                                                                                        |
 | [`figure\|fig`](#subcommand-new-create-figure-fig)                        | Create a new figure.                                                                                                                                         |
 | [`result`](#subcommand-new-create-result)                                 | Declare a new result.                                                                                                                                        |
-| [`presentation\|pres`](#subcommand-new-create-presentation-pres)          | Declare a new presentation.                                                                                                                                  |
+| [`presentation\|pres`](#subcommand-new-create-presentation-pres)          | Declare a new presentation, or, with a template, create one.                                                                                                 |
 | [`document\|doc`](#subcommand-new-create-document-doc)                    | Create a new document and a stage that builds it.                                                                                                            |
 | [`google-slides`](#subcommand-new-create-google-slides)                   | Create a Google Slides presentation and add it to the project, with a stage that exports it.                                                                 |
 | [`question`](#subcommand-new-create-question)                             | Add a new question.                                                                                                                                          |
@@ -1041,7 +1041,7 @@ Options:
 
 #### `calkit new|create presentation|pres`
 
-Declare a new presentation.
+Declare a new presentation, or, with a template, create one.
 
 Usage:
 
@@ -1051,20 +1051,22 @@ calkit new|create presentation|pres [OPTIONS] PATH
 
 Arguments:
 
-| Argument | Type | Required | Default | Description |
-| -------- | ---- | -------- | ------- | ----------- |
-| `path`   | str  | yes      |         |             |
+| Argument | Type | Required | Default | Description                                                                 |
+| -------- | ---- | -------- | ------- | --------------------------------------------------------------------------- |
+| `path`   | str  | yes      |         | Path for the presentation. With a template, its source, or a folder for it. |
 
 Options:
 
-| Option              | Type    | Required | Default | Description                                                  |
-| ------------------- | ------- | -------- | ------- | ------------------------------------------------------------ |
-| `--title`           | str     | yes      |         |                                                              |
-| `--description`     | str     | no       |         |                                                              |
-| `--kind`            | str     | no       |         | Kind of presentation, either 'slides' or 'poster'.           |
-| `--stage`           | str     | no       |         | Name of the pipeline stage that generates this presentation. |
-| `--no-commit`       | boolean | no       | False   |                                                              |
-| `--overwrite`, `-f` | boolean | no       | False   | Overwrite existing presentation if one exists.               |
+| Option                | Type    | Required | Default | Description                                                                                                          |
+| --------------------- | ------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------- |
+| `--title`             | str     | yes      |         |                                                                                                                      |
+| `--description`       | str     | no       |         |                                                                                                                      |
+| `--kind`              | str     | no       |         | Kind of presentation, either 'slides' or 'poster'.                                                                   |
+| `--stage`             | str     | no       |         | Name of the pipeline stage that generates this presentation.                                                         |
+| `--template`, `-t`    | str     | no       |         | Template to start its source from, e.g., 'latex/beamer', with a stage that builds it, as 'calkit new document' does. |
+| `--environment`, `-e` | str     | no       |         | Environment for its stage, with a template.                                                                          |
+| `--no-commit`         | boolean | no       | False   |                                                                                                                      |
+| `--overwrite`, `-f`   | boolean | no       | False   | Overwrite existing presentation if one exists.                                                                       |
 
 <a id="subcommand-new-create-document-doc"></a>
 

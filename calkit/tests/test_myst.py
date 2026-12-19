@@ -2,6 +2,7 @@
 
 import dataclasses
 import json
+import re
 import time
 from pathlib import Path
 
@@ -9,6 +10,7 @@ import pytest
 
 import calkit
 import calkit.myst
+from calkit.core import stamp_version
 from calkit.markdown import MarkdownParseError
 
 
@@ -262,10 +264,29 @@ def test_directives(tmp_path: Path) -> None:
             },
         }
     }
+    # Saying which Calkit wrote them
     plugin_path = tmp_path / "site" / calkit.myst.PLUGIN_PATH
-    assert plugin_path.read_text(encoding="utf-8") == calkit.myst.PLUGIN_JS
+    plugin = plugin_path.read_text(encoding="utf-8")
+    assert plugin == stamp_version(calkit.myst.PLUGIN_JS)
+    assert plugin.startswith("// Written by Calkit 0.")
     css_path = tmp_path / "site" / calkit.myst.PLUGIN_CSS_PATH
-    assert css_path.read_text(encoding="utf-8") == calkit.myst.PLUGIN_CSS
+    assert css_path.read_text(encoding="utf-8") == stamp_version(
+        calkit.myst.PLUGIN_CSS
+    )
+    # A newer Calkit's is kept, and nothing's written through a link
+    newer = re.sub("Calkit [^;]+", "Calkit 99.0.0", plugin, count=1)
+    plugin_path.write_text(newer, encoding="utf-8")
+    with pytest.warns(UserWarning, match="newer Calkit"):
+        calkit.myst.write_plugin("site", wdir=str(tmp_path))
+    assert plugin_path.read_text(encoding="utf-8") == newer
+    outside = tmp_path.parent / f"{tmp_path.name}-outside.mjs"
+    outside.write_text("mine")
+    plugin_path.unlink()
+    plugin_path.symlink_to(outside)
+    calkit.myst.write_plugin("site", wdir=str(tmp_path))
+    assert outside.read_text() == "mine"
+    plugin_path.unlink()
+    calkit.myst.write_plugin("site", wdir=str(tmp_path))
     # What a build writes: the site, as myst.yml defines one, and exports
     # where they're declared, or by default, for the formats given
     (tmp_path / "book").mkdir()

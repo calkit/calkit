@@ -7857,10 +7857,10 @@ def post_project_myst_components(
         myst_dir = posixpath.dirname(myst_dir)
     plugin = {
         posixpath.join(myst_dir, calkit.myst.PLUGIN_PATH): (
-            calkit.myst.PLUGIN_JS
+            calkit.core.stamp_version(calkit.myst.PLUGIN_JS)
         ),
         posixpath.join(myst_dir, calkit.myst.PLUGIN_CSS_PATH): (
-            calkit.myst.PLUGIN_CSS
+            calkit.core.stamp_version(calkit.myst.PLUGIN_CSS)
         ),
     }
     values = [v for _, _, v in roles]

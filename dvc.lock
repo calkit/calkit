@@ -395,8 +395,8 @@ stages:
       size: 1955
     - path: calkit/latex.py
       hash: md5
-      md5: c7c18a250490ebfe0d9461d83eeef66f
-      size: 158851
+      md5: da1d70e8bc07f4878042a107a471e621
+      size: 158848
     - path: scripts/.python-version
       hash: md5
       md5: 61939823fbcc7e8de3b61ab105331baf
@@ -408,7 +408,7 @@ stages:
     outs:
     - path: images/latex/sizes.json
       hash: md5
-      md5: e98e2e9c4e620e7d82667127fdd60978
+      md5: f9bb81b3b1adabcf28600bf3fa1e2ab9
       size: 335
   latex-word-round-trip:
     cmd: calkit xenv -n pipeline --no-check -- python 
@@ -424,8 +424,8 @@ stages:
       size: 96885
     - path: calkit/latex.py
       hash: md5
-      md5: c7c18a250490ebfe0d9461d83eeef66f
-      size: 158851
+      md5: da1d70e8bc07f4878042a107a471e621
+      size: 158848
     - path: examples/latex-word/calkit.yaml
       hash: md5
       md5: 5418b6db6baa797bf324104ac1103b3a

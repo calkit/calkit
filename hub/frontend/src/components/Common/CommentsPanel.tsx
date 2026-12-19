@@ -319,6 +319,16 @@ export default function CommentsPanel({
                 <Flex align="center" gap={3} mb={2}>
                   <Button
                     size="xs"
+                    variant="ghost"
+                    onClick={() => {
+                      setReplyingToId(null)
+                      setReplyDraft("")
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    size="xs"
                     variant="primary"
                     isDisabled={!replyDraft.trim()}
                     isLoading={
@@ -327,16 +337,6 @@ export default function CommentsPanel({
                     onClick={() => submitReply(c.id)}
                   >
                     Post
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => {
-                      setReplyingToId(null)
-                      setReplyDraft("")
-                    }}
-                  >
-                    Cancel
                   </Button>
                 </Flex>
               </Box>
@@ -454,15 +454,6 @@ export default function CommentsPanel({
               <Flex align="center" gap={2} mb={2}>
                 <Button
                   size="sm"
-                  variant="primary"
-                  isDisabled={!newDraft.trim()}
-                  isLoading={postingComment || posting}
-                  onClick={submitNew}
-                >
-                  {postLabel}
-                </Button>
-                <Button
-                  size="sm"
                   variant="ghost"
                   onClick={() => {
                     setAddingComment(false)
@@ -470,6 +461,15 @@ export default function CommentsPanel({
                   }}
                 >
                   Cancel
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  isDisabled={!newDraft.trim()}
+                  isLoading={postingComment || posting}
+                  onClick={submitNew}
+                >
+                  {postLabel}
                 </Button>
               </Flex>
             </Box>

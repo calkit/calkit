@@ -1407,6 +1407,7 @@ const LatexEditor = ({
             />
           </ModalBody>
           <ModalFooter gap={3}>
+            <Button onClick={commitModal.onClose}>Cancel</Button>
             <Button
               variant="primary"
               type="submit"
@@ -1414,7 +1415,6 @@ const LatexEditor = ({
             >
               Save
             </Button>
-            <Button onClick={commitModal.onClose}>Cancel</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>

@@ -331,6 +331,7 @@ const ImportFromZoteroModal = ({
           ) : null}
         </ModalBody>
         <ModalFooter gap={3}>
+          <Button onClick={resetAndClose}>Cancel</Button>
           {conflict ? (
             <Button
               colorScheme="red"
@@ -352,7 +353,6 @@ const ImportFromZoteroModal = ({
                 : ""}
             </Button>
           )}
-          <Button onClick={resetAndClose}>Cancel</Button>
         </ModalFooter>
       </ModalContent>
     </Modal>

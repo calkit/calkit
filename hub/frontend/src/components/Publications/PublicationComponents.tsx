@@ -327,6 +327,9 @@ function ResolveRowForm({
         </>
       ) : null}
       <HStack mt={3} spacing={2}>
+        <Button size="sm" onClick={onDone}>
+          Cancel
+        </Button>
         <Button
           size="sm"
           variant="primary"
@@ -336,9 +339,6 @@ function ResolveRowForm({
           }
         >
           Save
-        </Button>
-        <Button size="sm" onClick={onDone}>
-          Cancel
         </Button>
       </HStack>
     </Box>

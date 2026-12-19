@@ -385,6 +385,31 @@ stages:
       hash: md5
       md5: 6141101d8803251a8bdb41076253a7e9
       size: 340477
+  latex-image-readme/sizes:
+    cmd: calkit xenv -n pipeline --no-check -- python 
+      .calkit/markdown/images/latex/README.md/sizes.py
+    deps:
+    - path: .calkit/markdown/images/latex/README.md/sizes.py
+      hash: md5
+      md5: 7ee40f897ceb2046753dc7aee67b09f7
+      size: 1955
+    - path: calkit/latex.py
+      hash: md5
+      md5: da1d70e8bc07f4878042a107a471e621
+      size: 158848
+    - path: scripts/.python-version
+      hash: md5
+      md5: 61939823fbcc7e8de3b61ab105331baf
+      size: 5
+    - path: scripts/uv.lock
+      hash: md5
+      md5: 33ac24fa809e9ad5c555dd654ad3caa3
+      size: 866631
+    outs:
+    - path: images/latex/sizes.json
+      hash: md5
+      md5: f9bb81b3b1adabcf28600bf3fa1e2ab9
+      size: 335
   latex-word-round-trip:
     cmd: calkit xenv -n pipeline --no-check -- python 
       scripts/latex-word-round-trip.py --engine=libreoffice
@@ -399,8 +424,8 @@ stages:
       size: 96885
     - path: calkit/latex.py
       hash: md5
-      md5: d56b565b0cd4de30f457bb72203682e6
-      size: 158732
+      md5: da1d70e8bc07f4878042a107a471e621
+      size: 158848
     - path: examples/latex-word/calkit.yaml
       hash: md5
       md5: 5418b6db6baa797bf324104ac1103b3a
@@ -450,28 +475,3 @@ stages:
       hash: md5
       md5: 89aa19212a0f023ebefb71595098f482
       size: 36369
-  latex-image-readme/sizes:
-    cmd: calkit xenv -n pipeline --no-check -- python 
-      .calkit/markdown/images/latex/README.md/sizes.py
-    deps:
-    - path: .calkit/markdown/images/latex/README.md/sizes.py
-      hash: md5
-      md5: 7ee40f897ceb2046753dc7aee67b09f7
-      size: 1955
-    - path: calkit/latex.py
-      hash: md5
-      md5: d56b565b0cd4de30f457bb72203682e6
-      size: 158732
-    - path: scripts/.python-version
-      hash: md5
-      md5: 61939823fbcc7e8de3b61ab105331baf
-      size: 5
-    - path: scripts/uv.lock
-      hash: md5
-      md5: 33ac24fa809e9ad5c555dd654ad3caa3
-      size: 866631
-    outs:
-    - path: images/latex/sizes.json
-      hash: md5
-      md5: e98e2e9c4e620e7d82667127fdd60978
-      size: 335

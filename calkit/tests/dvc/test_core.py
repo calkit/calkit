@@ -187,6 +187,25 @@ def test_hash_directory(tmp_path):
     assert res["md5"] == "c5563ca380e227bf514dd3f9ea5c9733.dir"
 
 
+def test_hash_directory_leaves_out_dvcignored_files(tmp_path, monkeypatch):
+    # A folder DVC tracks hashes the same once bytecode appears in it, if
+    # .dvcignore excludes the bytecode, as DVC leaves it out of its hash
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".dvc").mkdir()
+    pkg = tmp_path / "src" / "pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "mod.py").write_bytes(b"x = 1\n")
+    before = calkit.dvc.hash_directory("src/pkg")
+    (pkg / "__pycache__").mkdir()
+    (pkg / "__pycache__" / "mod.cpython-312.pyc").write_bytes(b"\0")
+    assert calkit.dvc.hash_directory("src/pkg")["nfiles"] == 2
+    (tmp_path / ".dvcignore").write_text("/src/pkg/**/__pycache__/\n")
+    after = calkit.dvc.hash_directory("src/pkg")
+    assert after["nfiles"] == 1
+    assert after["md5"] == before["md5"]
+    assert after["path"] == "src/pkg"
+
+
 def test_frozen_stage_reproduce_warning_is_suppressed(caplog):
     # Import side effect: loading calkit.dvc installs the filter on the
     # dvc.repo.reproduce logger.

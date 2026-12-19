@@ -1,6 +1,7 @@
 """Tests for ``calkit.file_parts``."""
 
 import datetime
+import json
 import os
 
 import pytest
@@ -75,6 +76,12 @@ def test_describe():
             f"{root}/a%2Fb.yaml/turbine.tilt.json",
         ]
     ) == ["cfg.yaml", "a/b.yaml (turbine.tilt)"]
+    assert file_parts.describe(
+        [
+            f"{root}/run.m/%2Alines%3A3-9.json",
+            f"{root}/run.m/%2Alines%3A12.json",
+        ]
+    ) == ["run.m (lines 3-9; line 12)"]
 
 
 def test_to_source():
@@ -174,6 +181,38 @@ def test_read_source():
     )
     with pytest.raises(ValueError, match="too much data"):
         get(bomb, "c.yaml")
+
+
+def test_lines():
+    key = file_parts.get_lines_key
+    assert key("3-9") == key(" 3 - 9 ") == "*lines:3-9"
+    assert key(4) == key("4-4") == "*lines:4"
+    for bad in ["0-2", "5-3", "a", "", "1-2-3", True, -1]:
+        with pytest.raises(ValueError, match="lines"):
+            key(bad)
+    assert file_parts.parse_lines_key("*lines:3-9") == (3, 9)
+    assert file_parts.parse_lines_key("lines:3-9") is None
+    assert file_parts.describe_key("*lines:4") == "line 4"
+    assert file_parts.describe_key("tilt") == "tilt"
+    text = "a = 1\r\nb = 2\r\nc = 3\r\n"
+    # Any text file's lines, as text, without the line endings
+    for source in ["run.m", "c.yaml", "m.py", "notes"]:
+        get = file_parts.read_source(text.encode(), source)
+        assert get("*lines:2-3") == ["b = 2", "c = 3"]
+        with pytest.raises(ValueError, match="has 3 lines, so doesn't have"):
+            get("*lines:3-4")
+    # A file with keys still has to be readable
+    with pytest.raises(ValueError, match="Can't read c.json"):
+        file_parts.read_source(b"x = [\n", "c.json")
+    with pytest.raises(ValueError, match="as text"):
+        file_parts.read_source(b"\xff\xfe", "run.m")("*lines:1")
+    # Lines a part had, found elsewhere
+    moved = file_parts.find_moved_lines
+    text = "new\na = 1\nb = 2\n"
+    assert moved(text, "*lines:1-2", ["a = 1", "b = 2"]) == "*lines:2-3"
+    assert moved(text, "*lines:2-3", ["a = 1", "b = 2"]) is None
+    assert moved(text, "*lines:1", ["gone"]) is None
+    assert moved("a\n\n\nb\n", "*lines:1", [""]) is None
 
 
 def test_read_python():
@@ -510,3 +549,27 @@ def test_calkit_yaml_parts(tmp_dir):
     for path in [owner, values, pipeline]:
         assert os.path.isfile(path)
     assert not os.path.exists(os.path.dirname(procedure))
+
+
+def test_write_lines(tmp_dir, capsys):
+    with open("run.m", "w") as f:
+        f.write("% Run\ntilt = 6;\nyaw = 0;\n")
+    parts = [file_parts.get_path("run.m", "*lines:2-3")]
+    file_parts.write_from_sources(parts)
+    with open(parts[0]) as f:
+        assert json.load(f) == ["tilt = 6;", "yaw = 0;"]
+    # Lines added above move the ones it had, which it warns about
+    with open("run.m", "w") as f:
+        f.write("% Run\n% By hand\ntilt = 6;\nyaw = 0;\n")
+    file_parts.write_from_sources(parts)
+    assert (
+        "Lines 2-3 of run.m, which a stage depends on, are now lines 3-4"
+        in (capsys.readouterr().err)
+    )
+    with open(parts[0]) as f:
+        assert json.load(f) == ["% By hand", "tilt = 6;"]
+    # But not about lines that only changed
+    with open("run.m", "w") as f:
+        f.write("% Run\n% By hand\ntilt = 0;\nyaw = 0;\n")
+    file_parts.write_from_sources(parts)
+    assert "which a stage depends on" not in capsys.readouterr().err

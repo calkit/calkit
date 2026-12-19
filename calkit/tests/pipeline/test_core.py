@@ -7412,6 +7412,8 @@ def test_file_part_inputs(tmp_dir):
         f.write("turbine: {tilt: 6}\ncases: {a: 1, b: 2}\nplot: {dpi: 100}\n")
     with open("code/helpers.py", "w") as f:
         f.write("SCALE = 2\ndef load():\n    return SCALE\nOTHER = 1\n")
+    with open("code/run.m", "w") as f:
+        f.write("% Run\ntilt = 6;\nyaw = 0;\n")
     for case in ["a", "b"]:
         with open(f"code/{case}.json", "w") as f:
             f.write('{"u": 1}')
@@ -7434,11 +7436,12 @@ def test_file_part_inputs(tmp_dir):
                             "key": ["turbine.tilt", "cases.{case}"],
                         },
                         {
-                            "kind": "file-part",
+                            "kind": "python-object",
                             "path": "helpers.py",
-                            "key": "load",
+                            "name": "load",
                         },
                         {"kind": "file-part", "path": "{case}.json"},
+                        {"kind": "file-part", "path": "run.m", "lines": 2},
                         {
                             "kind": "file-part",
                             "path": "../calkit.yaml",
@@ -7491,6 +7494,7 @@ def test_file_part_inputs(tmp_dir):
         "../" + get_path("code/helpers.py", "load"),
         "../" + get_path("code/X.json", "*").replace("X", "${item.case}"),
         "../" + get_path("calkit.yaml", "parameters.dt"),
+        "../" + get_path("code/run.m", "*lines:2"),
     }
     # One another stage makes is depended on whole, since it's made later
     assert stages["use-made"]["deps"] == ["made.yaml"]
@@ -7506,6 +7510,8 @@ def test_file_part_inputs(tmp_dir):
             "OTHER = 2\nSCALE = 2  # m\n\n\ndef load():\n"
             '    """Load it."""\n    return SCALE\n'
         )
+    with open("code/run.m", "w") as f:
+        f.write("% Run it\ntilt = 6;\nyaw = 5;\n")
     ck_info["parameters"]["unused"] = 2
     write_ck_info()
     assert get_stale() == {}
@@ -7518,12 +7524,15 @@ def test_file_part_inputs(tmp_dir):
         f.write("turbine: {tilt: 0}\ncases: {a: 1, b: 2}\n")
     with open("code/helpers.py", "w") as f:
         f.write("SCALE = 3\ndef load():\n    return SCALE\n")
+    with open("code/run.m", "w") as f:
+        f.write("% Run it\ntilt = 0;\nyaw = 5;\n")
     ck_info["parameters"]["dt"] = 0.2
     write_ck_info()
     changed = [
         "config.yaml (turbine.tilt)",
         "code/helpers.py (load)",
         "calkit.yaml (parameters.dt)",
+        "code/run.m (line 2)",
     ]
     stale = get_stale()
     assert set(stale) == {"sim@a", "sim@b"}
@@ -7536,7 +7545,12 @@ def test_file_part_inputs(tmp_dir):
     deps, _ = calkit.pipeline.get_stage_inputs_and_outputs(
         {"stages": stages}, dvc_lock
     )["sim@a"]
-    assert {"config.yaml", "code/helpers.py", "code/a.json"} <= set(deps)
+    assert {
+        "config.yaml",
+        "code/helpers.py",
+        "code/a.json",
+        "code/run.m",
+    } <= set(deps)
     # A missing file is a missing input, and a missing key is an error that
     # says what's wrong
     os.rename("code/a.json", "code/gone.json")
@@ -7547,7 +7561,7 @@ def test_file_part_inputs(tmp_dir):
     status = calkit.pipeline.get_status()
     assert "config.yaml doesn't have key 'turbine.tilt'" in status.errors[0]
     inputs = ck_info["pipeline"]["stages"]["sim"]["inputs"]
-    inputs[3]["key"] = "parameters.nope"
+    inputs[4]["key"] = "parameters.nope"
     with pytest.raises(ValueError, match="calkit.yaml doesn't have key"):
         calkit.pipeline.to_dvc(ck_info, write=True)
     # A value written differently in a path can't name a part in DVC's
@@ -7566,12 +7580,59 @@ def test_file_part_inputs(tmp_dir):
         {"pipeline": {"stages": {"s": stage}}}, write=False
     )
     assert stages["s"]["deps"] == ["config.yaml", "${item.case}.yaml"]
-    # Only files that can be read can be taken part of
-    stage["inputs"] = [{"kind": "file-part", "path": "x.csv", "key": "a"}]
-    with pytest.raises(ValueError, match="can't take part of x.csv"):
-        calkit.pipeline.to_dvc(
-            {"pipeline": {"stages": {"s": stage}}}, write=False
-        )
+    # Only files that have keys can be taken part of that way, and a
+    # Python file's objects are their own kind of input
+    for inputs, message in [
+        (
+            [{"kind": "file-part", "path": "x.csv", "key": "a"}],
+            "can't take a key of x.csv",
+        ),
+        (
+            [{"kind": "file-part", "path": "m.py", "key": "f"}],
+            "use a 'python-object' input",
+        ),
+        (
+            [{"kind": "file-part", "path": "a.yaml", "key": "*x"}],
+            "can't start with",
+        ),
+        (
+            [{"kind": "file-part", "path": "a.m", "key": "a", "lines": 1}],
+            "a key or lines, not both",
+        ),
+        ([{"kind": "file-part", "path": "a.m", "lines": "3-1"}], "lines"),
+        ([{"kind": "file-part", "path": "a.m", "lines": []}], "empty"),
+        (
+            [{"kind": "file-part", "path": "calkit.yaml", "lines": 1}],
+            "not lines",
+        ),
+        (
+            [{"kind": "python-object", "path": "m.yaml", "name": "f"}],
+            "isn't a Python file",
+        ),
+        (
+            [{"kind": "python-object", "path": "m.py", "name": "a.b"}],
+            "isn't a Python name",
+        ),
+        ([{"kind": "python-object", "path": "m.py", "name": []}], "empty"),
+    ]:
+        stage["inputs"] = inputs
+        with pytest.raises(ValueError, match=message):
+            calkit.pipeline.to_dvc(
+                {"pipeline": {"stages": {"s": stage}}}, write=False
+            )
+    stage["inputs"] = [
+        {"kind": "python-object", "path": "{case}.py", "name": "f_{case}"},
+        {"kind": "file-part", "path": "notes.txt", "lines": ["1-2", 5]},
+    ]
+    stage["iterate_over"] = [{"arg_name": "case", "values": ["a"]}]
+    stages = calkit.pipeline.to_dvc(
+        {"pipeline": {"stages": {"s": stage}}}, write=False
+    )
+    assert stages["s"]["deps"] == [
+        get_path("X.py", "f_X").replace("X", "${item.case}"),
+        get_path("notes.txt", "*lines:1-2"),
+        get_path("notes.txt", "*lines:5"),
+    ]
     # Neither can one whose path would be too long for file systems, nor two
     # that only differ by case, which are the same file on some
     del stage["iterate_over"]

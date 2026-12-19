@@ -1661,7 +1661,7 @@ def check_sign_offs(
     to ``ref``, or the working tree if None, where ``question`` and
     ``ck_info`` are read from. Without a repo they're left unchecked.
     """
-    from calkit.models.io import FilePartInput
+    from calkit.models.io import PART_INPUTS
     from calkit.models.pipeline import Pipeline
 
     def validated_part(q: dict) -> dict:
@@ -1846,7 +1846,7 @@ def check_sign_offs(
         """The parts of files a stage lists as inputs."""
         from calkit.pipeline import get_iteration_items
 
-        if not any(isinstance(i, FilePartInput) for i in model.inputs):
+        if not any(isinstance(i, PART_INPUTS) for i in model.inputs):
             return []
         items: list[dict] = [{}]
         if model.iterate_over:
@@ -1941,7 +1941,8 @@ def check_sign_offs(
                 if changed == []:
                     continue
                 if changed and calkit.file_parts.WHOLE_FILE not in changed:
-                    path = f"{path} ({', '.join(changed)})"
+                    shown = map(calkit.file_parts.describe_key, changed)
+                    path = f"{path} ({', '.join(shown)})"
             if change:
                 reasons.append(f"{path}: {change}")
         for key in keys_read:

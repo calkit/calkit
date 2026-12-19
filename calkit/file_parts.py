@@ -35,6 +35,8 @@ The parts of ``calkit.yaml`` are:
 A stage can also name parts of other files as inputs, with the key as the
 section, or ``*`` for all of the file, compared as data: those of YAML, JSON,
 and TOML files, and the functions, classes, and variables of Python ones.
+A range of any text file's lines, compared as text, is ``*lines:<range>``,
+e.g., ``*lines:12-40``. Keys can't otherwise start with ``*``.
 """
 
 from __future__ import annotations
@@ -60,6 +62,8 @@ REFERENCE_VALUES = "reference-values"
 PIPELINE = "pipeline"
 # The section for all of a file, compared as data
 WHOLE_FILE = "*"
+# What starts the section for a range of a file's lines
+LINES = "*lines:"
 DATA_SUFFIXES = (".yaml", ".yml", ".json", ".toml")
 PYTHON_SUFFIX = ".py"
 # The most values to read from a YAML file, counting each use of an anchor
@@ -100,6 +104,75 @@ def parse_path(path: str) -> tuple[str, str, str | None] | None:
     pieces[-1] = pieces[-1].removesuffix(".json")
     source, section, *item = [urllib.parse.unquote(p) for p in pieces]
     return prefix + source, section, item[0] if item else None
+
+
+def get_lines_key(lines: int | str) -> str:
+    """The section for a range of a file's lines, e.g., ``*lines:12-40`` for
+    ``"12-40"``, or ``*lines:7`` for ``7``. Raises ``ValueError`` if it isn't
+    a range of lines."""
+    text = str(lines).strip()
+    m = re.fullmatch(r"(\d+)(?:\s*-\s*(\d+))?", text)
+    if m is None or isinstance(lines, bool):
+        raise ValueError(
+            f"lines '{lines}' should be a line number or a range, e.g., '12-40'"
+        )
+    start, end = int(m.group(1)), int(m.group(2) or m.group(1))
+    if start < 1 or end < start:
+        raise ValueError(
+            f"lines '{lines}' should count from 1, with the first one first"
+        )
+    return f"{LINES}{start}" if start == end else f"{LINES}{start}-{end}"
+
+
+def parse_lines_key(key: str) -> tuple[int, int] | None:
+    """The first and last line of a section for a range of lines, or
+    ``None`` for any other section."""
+    m = re.fullmatch(re.escape(LINES) + r"(\d+)(?:-(\d+))?", key)
+    if m is None:
+        return None
+    return int(m.group(1)), int(m.group(2) or m.group(1))
+
+
+def describe_key(key: str) -> str:
+    """A section as it's shown to people, e.g., ``lines 12-40``."""
+    lines = parse_lines_key(key)
+    if lines is None:
+        return key
+    start, end = lines
+    return f"line {start}" if start == end else f"lines {start}-{end}"
+
+
+def get_lines(text: str, key: str) -> list[str]:
+    """The lines a section names, from a file's text. Raises ``KeyError``
+    if the file doesn't have them all."""
+    lines = parse_lines_key(key)
+    assert lines is not None
+    start, end = lines
+    all_lines = text.split("\n")
+    if all_lines and all_lines[-1] == "":
+        all_lines.pop()
+    if end > len(all_lines):
+        raise KeyError(key)
+    return all_lines[start - 1 : end]
+
+
+def find_moved_lines(text: str, key: str, old: list[str]) -> str | None:
+    """Where lines a section had before are now, as a section, if they
+    aren't where it says anymore, but are, unchanged, somewhere else in the
+    file. ``None`` if they're where it says, or nowhere."""
+    try:
+        if get_lines(text, key) == old:
+            return None
+    except KeyError:
+        pass
+    all_lines = text.split("\n")
+    # Blank lines are everywhere, so finding them says nothing
+    if not any(line.strip() for line in old):
+        return None
+    for start in range(len(all_lines) - len(old) + 1):
+        if all_lines[start : start + len(old)] == old:
+            return get_lines_key(f"{start + 1}-{start + len(old)}")
+    return None
 
 
 def to_source(path: str, calkit_yaml: bool = False) -> str:
@@ -663,22 +736,38 @@ def read_source(content: bytes, source: str) -> Callable[[str], Any]:
     from calkit.questions import parse_evidence_text
 
     suffix = posixpath.splitext(source)[1].lower()
-    get: Callable[[str], Any]
-    try:
-        if suffix == PYTHON_SUFFIX:
-            get = read_python(content)
-        else:
-            # Any byte order mark and line endings are formatting too
-            text = content.decode("utf-8-sig").replace("\r\n", "\n")
+
+    def read_text() -> str:
+        # Any byte order mark and line endings are formatting too
+        return content.decode("utf-8-sig").replace("\r\n", "\n")
+
+    @functools.cache
+    def get_reader() -> Callable[[str], Any]:
+        try:
+            if suffix == PYTHON_SUFFIX:
+                return read_python(content)
+            text = read_text()
             if suffix in (".yaml", ".yml"):
                 data = read_yaml(text)
             else:
                 data = _mark_data(parse_evidence_text(text, source))
-            get = functools.partial(get_named_key, data)
-    except Exception as e:
-        raise ValueError(f"Can't read {source}: {e}") from e
+            return functools.partial(get_named_key, data)
+        except Exception as e:
+            raise ValueError(f"Can't read {source}: {e}") from e
 
     def get_part(key: str) -> Any:
+        if parse_lines_key(key) is not None:
+            try:
+                return get_lines(read_text(), key)
+            except KeyError:
+                n = len(read_text().splitlines())
+                raise ValueError(
+                    f"{source} has {n} lines, so doesn't have "
+                    f"{describe_key(key)}"
+                ) from None
+            except UnicodeDecodeError as e:
+                raise ValueError(f"Can't read {source} as text: {e}") from e
+        get = get_reader()
         try:
             return get(key)
         except KeyError:
@@ -691,6 +780,10 @@ def read_source(content: bytes, source: str) -> Callable[[str], Any]:
         except Exception as e:
             raise ValueError(f"Can't read {source}: {e}") from e
 
+    # As before, a file that can't be read is an error straight away, unless
+    # only its lines are wanted, which any text file has
+    if suffix in (PYTHON_SUFFIX, *DATA_SUFFIXES):
+        get_reader()
     return get_part
 
 
@@ -762,12 +855,16 @@ def write_from_sources(parts: list[str], wdir: str | None = None) -> None:
             }
             continue
         with open(fpath, "rb") as source_file:
-            get_part = read_source(source_file.read(), source)
+            content = source_file.read()
+        get_part = read_source(content, source)
         written = {}
         for part in source_parts:
             _, key, _ = parse_path(part) or ("", WHOLE_FILE, None)
+            part_path = os.path.join(root, part)
+            if parse_lines_key(key) is not None:
+                _warn_if_moved(part_path, content, source, key)
             text = dump(get_part(key), sort_keys=False)
-            write_if_changed(os.path.join(root, part), text)
+            write_if_changed(part_path, text)
             written[part] = get_md5(text.encode("utf-8"))
         sources[source] = state | {"parts": written}
     write_if_changed(
@@ -779,6 +876,33 @@ def write_from_sources(parts: list[str], wdir: str | None = None) -> None:
         )
         + "\n",
     )
+
+
+def _warn_if_moved(
+    part_path: str, content: bytes, source: str, key: str
+) -> None:
+    """Warn if the lines a part had before are now elsewhere in the file,
+    since then it's probably following the wrong ones."""
+    try:
+        with open(part_path, encoding="utf-8") as f:
+            old = json.load(f)
+        text = content.decode("utf-8-sig").replace("\r\n", "\n")
+    except (OSError, ValueError):
+        return
+    if not isinstance(old, list) or not all(isinstance(x, str) for x in old):
+        return
+    moved_to = find_moved_lines(text, key, old)
+    if moved_to is not None:
+        from calkit.cli import warn
+
+        what = describe_key(key)
+        verb = "is" if what.startswith("line ") else "are"
+        warn(
+            f"{what.capitalize()} of {source}, which a stage depends on, "
+            f"{verb} now {describe_key(moved_to)}; update its 'lines' if it "
+            "uses those",
+            err=True,
+        )
 
 
 def get_sources_to_pull() -> list[str]:
@@ -823,7 +947,9 @@ def describe(paths: list[str]) -> list[str]:
             items.append(item)
     for source, (index, sections) in grouped.items():
         parts = "; ".join(
-            f"{section}: {', '.join(items)}" if items else section
+            f"{section}: {', '.join(items)}"
+            if items
+            else describe_key(section)
             for section, items in sections.items()
         )
         if parts:

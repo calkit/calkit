@@ -1,6 +1,8 @@
 """Models for inputs and outputs."""
 
 import os
+import posixpath
+import re
 from typing import Any, Literal
 
 from pydantic import ConfigDict, Field, field_validator, model_validator
@@ -251,14 +253,13 @@ class ScheduleInput(Model):
 class FilePartInput(Model):
     """Part of a file a stage depends on, rather than all of it.
 
-    The part is compared by what it means rather than as text, so comments,
-    formatting, and changes elsewhere in the file don't rerun the stage. In
-    a YAML, JSON, or TOML file, it's the value under a key. In a Python file,
-    it's a function, class, or variable, with whatever it uses from the rest
-    of the file, and everything that runs when the file is imported. Imports
-    are compared as written, so a module of the project's own that it imports
-    needs to be an input too. With no ``key``, it's all of the file, still
-    ignoring comments and formatting.
+    In a YAML, JSON, or TOML file, it's the value under a key, compared by
+    what it means rather than as text, so comments, formatting, and changes
+    elsewhere in the file don't rerun the stage. With no ``key``, it's all of
+    the file, still ignoring comments and formatting, which works for a
+    Python file too. In any text file, it can be a range of lines, compared
+    as text. A Python function, class, or variable is a ``python-object``
+    input instead.
 
     If another stage makes the file, this stage depends on all of it, since
     it has to run after that one.
@@ -267,40 +268,138 @@ class FilePartInput(Model):
     model_config = ConfigDict(extra="forbid")
     kind: Literal["file-part"] = Field(description="Always 'file-part'.")
     path: str = Field(
-        description="Path to the YAML, JSON, TOML, or Python file. An "
-        "iterated stage can name one for each item, e.g., "
-        "'cases/{case}.yaml'."
+        description="Path to the file: YAML, JSON, or TOML for a key or all "
+        "of it, Python for all of it, or any text file for lines. An "
+        "iterated stage can name one for each item, e.g., 'cases/{case}.yaml'."
     )
     key: str | list[str] | None = Field(
         default=None,
         description="What the stage uses from the file: a key, with nested "
-        "ones joined by dots, e.g., 'turbine.tilt', or the name of a Python "
-        "function, class, or variable. Can be a list, and can use an "
-        "iterated stage's values. Defaults to all of the file.",
+        "ones joined by dots, e.g., 'turbine.tilt'. Can be a list, and can "
+        "use an iterated stage's values. Defaults to all of the file.",
+    )
+    lines: int | str | list[int | str] | None = Field(
+        default=None,
+        description="Instead of a key, the lines the stage uses, counting "
+        "from 1, e.g., '12-40', or a list of them. Lines added above them "
+        "change the part, so update this when they move.",
     )
 
     @model_validator(mode="after")
     def _readable(self) -> "FilePartInput":
-        from calkit.file_parts import DATA_SUFFIXES, PYTHON_SUFFIX
+        from calkit.file_parts import (
+            CALKIT_YAML,
+            DATA_SUFFIXES,
+            PYTHON_SUFFIX,
+            WHOLE_FILE,
+            get_lines_key,
+        )
 
-        suffixes = (*DATA_SUFFIXES, PYTHON_SUFFIX)
         name = self.path.lower()
-        if not name.endswith(suffixes) and not name.endswith("}"):
+        templated = name.endswith("}")
+        if self.lines is not None:
+            if self.key is not None:
+                raise ValueError("a file part has a key or lines, not both")
+            if posixpath.basename(name) == CALKIT_YAML:
+                raise ValueError(f"name a key of {CALKIT_YAML}, not lines")
+            ranges = (
+                self.lines if isinstance(self.lines, list) else [self.lines]
+            )
+            if not ranges:
+                raise ValueError("a file part's lines can't be empty")
+            for r in ranges:
+                get_lines_key(r)
+            return self
+        if name.endswith(PYTHON_SUFFIX) and self.key is not None:
             raise ValueError(
-                f"can't take part of {self.path}; only "
-                f"{', '.join(suffixes)} files can be"
+                "use a 'python-object' input, with 'name', for part of a "
+                "Python file"
+            )
+        suffixes = (*DATA_SUFFIXES, PYTHON_SUFFIX)
+        if not name.endswith(suffixes) and not templated:
+            raise ValueError(
+                f"can't take a key of {self.path}; only "
+                f"{', '.join(DATA_SUFFIXES)} files have them, and any text "
+                "file's lines can be used instead"
             )
         if not self.keys or not all(self.keys):
             raise ValueError("a file part's key can't be empty")
+        # Those are for all of a file and lines
+        if any(
+            k.startswith(WHOLE_FILE) and k != WHOLE_FILE for k in self.keys
+        ):
+            raise ValueError(
+                f"a file part's key can't start with '{WHOLE_FILE}'"
+            )
         return self
 
     @property
     def keys(self) -> list[str]:
-        from calkit.file_parts import WHOLE_FILE
+        """The sections of the file to depend on, as the parts name them."""
+        from calkit.file_parts import WHOLE_FILE, get_lines_key
 
+        if self.lines is not None:
+            ranges = (
+                self.lines if isinstance(self.lines, list) else [self.lines]
+            )
+            return [get_lines_key(r) for r in ranges]
         if self.key is None:
             return [WHOLE_FILE]
         return self.key if isinstance(self.key, list) else [self.key]
+
+
+class PythonObjectInput(Model):
+    """A function, class, or variable in a Python file that a stage depends
+    on, rather than all of the file.
+
+    It's compared by what it means rather than as text, so comments,
+    docstrings, formatting, and the rest of the file can change without
+    rerunning the stage. It includes whatever it uses from the same file, and
+    everything that runs when the file is imported. Imports are compared as
+    written, so a module of the project's own that it imports needs to be an
+    input too.
+
+    If another stage makes the file, this stage depends on all of it, since
+    it has to run after that one.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["python-object"] = Field(
+        description="Always 'python-object'."
+    )
+    path: str = Field(
+        description="Path to the Python file. An iterated stage can name one "
+        "for each item, e.g., 'models/{model}.py'."
+    )
+    name: str | list[str] = Field(
+        description="The name of the function, class, or variable, e.g., "
+        "'load_config'. Can be a list, and can use an iterated stage's "
+        "values."
+    )
+
+    @model_validator(mode="after")
+    def _readable(self) -> "PythonObjectInput":
+        from calkit.file_parts import PYTHON_SUFFIX
+
+        name = self.path.lower()
+        if not name.endswith(PYTHON_SUFFIX) and not name.endswith("}"):
+            raise ValueError(f"{self.path} isn't a Python file")
+        if not self.keys:
+            raise ValueError("a Python object's name can't be empty")
+        for key in self.keys:
+            # One filled in from an iterated stage's values is checked then
+            if not re.sub(r"\{[\w.]+\}", "x", key).isidentifier():
+                raise ValueError(f"'{key}' isn't a Python name")
+        return self
+
+    @property
+    def keys(self) -> list[str]:
+        """The sections of the file to depend on, as the parts name them."""
+        return self.name if isinstance(self.name, list) else [self.name]
+
+
+# Inputs that are parts of files
+PART_INPUTS = (FilePartInput, PythonObjectInput)
 
 
 class PathInput(Model):
@@ -329,26 +428,14 @@ class PathInput(Model):
         if isinstance(data, dict) and data.get("kind") in (
             "env-var",
             "file-part",
+            "python-object",
         ):
             raise ValueError(f"a '{data['kind']}' input is not a path")
         return data
 
 
 class Input(Model):
-    kind: Literal["path", "python-object", "file-segment", "database-table"]
-
-
-class PythonObjectInput(Input):
-    kind: Literal["python-object"]
-    module: str
-    object_name: str
-
-
-class FileSegmentInput(Input):
-    kind: Literal["file-segment"]
-    path: str
-    start_line: int
-    end_line: int
+    kind: Literal["path", "database-table"]
 
 
 class DatabaseTableInput(Input):

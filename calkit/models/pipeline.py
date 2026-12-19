@@ -34,12 +34,14 @@ import calkit.google
 import calkit.latex
 from calkit.models.base import Model
 from calkit.models.io import (
+    PART_INPUTS,
     EnvVarInput,
     FilePartInput,
     GoogleSlideOutput,
     InputsFromStageOutputs,
     PathInput,
     PathOutput,
+    PythonObjectInput,
     ScheduleInput,
     SlideOutput,
 )
@@ -66,6 +68,7 @@ StageInput = (
     | EnvVarInput
     | ScheduleInput
     | FilePartInput
+    | PythonObjectInput
     | PathInput
     | InputsFromStageOutputs
 )
@@ -643,8 +646,9 @@ class Stage(Model):
         "they change. Normally plain path strings; an object carrying a "
         "'path' is also accepted, an 'env-var' entry makes the stage "
         "depend on an environment variable's value, a 'schedule' entry "
-        "makes it run once per period, e.g., once a day, and a 'file-part' "
-        "entry makes it depend on part of a file.",
+        "makes it run once per period, e.g., once a day, a 'file-part' "
+        "entry makes it depend on part of a file, and a 'python-object' "
+        "entry on a function, class, or variable in a Python file.",
         json_schema_extra=_allow_null,
     )
     # TODO: Support database outputs
@@ -977,7 +981,7 @@ class Stage(Model):
 
         deps: dict[str, list[str]] = {}
         for i in self.inputs:
-            if not isinstance(i, FilePartInput):
+            if not isinstance(i, PART_INPUTS):
                 continue
             source = posixpath.normpath(
                 posixpath.join(self.wdir or "", i.path)
@@ -1074,7 +1078,7 @@ class Stage(Model):
                     InputsFromStageOutputs,
                     EnvVarInput,
                     ScheduleInput,
-                    FilePartInput,
+                    *PART_INPUTS,
                 ),
             ):
                 continue
@@ -5387,7 +5391,7 @@ class Pipeline(Model):
                 ck_info, project_dir=project_dir
             )
             parts |= dict.fromkeys(stage._file_parts)
-            if not any(isinstance(i, FilePartInput) for i in stage.inputs):
+            if not any(isinstance(i, PART_INPUTS) for i in stage.inputs):
                 continue
             if is_output is None:
                 is_output, _ = self.get_output_checks()

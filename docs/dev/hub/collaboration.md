@@ -83,7 +83,9 @@ to collaborate on it, replacing invite links:
   an email, which gets a link, or anyone with a link.
   One for a Calkit user needn't have a link.
 - Identity: anyone with the link, only to comment or view, any Calkit account,
-  one with the recipient's verified email, or a GitHub account.
+  or one with the recipient's verified email.
+  A GitHub account, whose changes go in their fork, is only for open
+  requests, which require it, so it isn't offered when asking someone.
 - Open: with neither a link nor a recipient, it's open to anyone
   who can read the project and signs in with GitHub,
   e.g., to let the public comment or suggest changes,

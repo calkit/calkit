@@ -325,7 +325,6 @@ const CollabRequestModal = ({
                   <option value="verified" disabled={!isEmail}>
                     Verified email{isEmail ? "" : " (needs email)"}
                   </option>
-                  <option value="github">GitHub account</option>
                 </Select>
                 <FormHelperText>{IDENTITY_HELP[identity]}</FormHelperText>
               </FormControl>

@@ -171,8 +171,10 @@ export default function Topbar() {
   // As the header narrows, main links move under More, last first
   const mainLinks = NAV_LINKS.filter((link) => user || !link.signedIn)
   const nInline =
-    useBreakpointValue({ base: 0, md: 1, lg: 2, xl: mainLinks.length }) ??
+    useBreakpointValue({ base: 0, md: 0, lg: 1, xl: mainLinks.length }) ??
     mainLinks.length
+  // New org goes under More too, below the width it fits at
+  const newOrgInMore = useBreakpointValue({ base: true, xl: false }) ?? false
   const moreLinks = [...mainLinks.slice(nInline), ...MORE_LINKS]
   const nMorePending = moreLinks.reduce(
     (n, link) => n + (getCount(link) ?? 0),
@@ -219,6 +221,7 @@ export default function Topbar() {
             <HStack
               as={"nav"}
               spacing={4}
+              flexShrink={0}
               display={{ base: "none", md: "flex" }}
             >
               {renderLinks(mainLinks.slice(0, nInline))}
@@ -252,6 +255,9 @@ export default function Topbar() {
                       )}
                     </MenuItem>
                   ))}
+                  {user && newOrgInMore && (
+                    <MenuItem onClick={newOrgModal.onOpen}>New org</MenuItem>
+                  )}
                 </MenuList>
               </Menu>
             </HStack>
@@ -268,7 +274,7 @@ export default function Topbar() {
                 <Button
                   aria-label="new-org"
                   size="sm"
-                  display={{ base: "none", md: "inline-flex" }}
+                  display={{ base: "none", xl: "inline-flex" }}
                   onClick={newOrgModal.onOpen}
                 >
                   <Icon as={FaPlus} mr={1} />
@@ -296,9 +302,16 @@ export default function Topbar() {
                     })
                     helpModal.onOpen()
                   }}
-                  leftIcon={<Icon as={FiHelpCircle} />}
+                  title="Help"
                 >
-                  Help
+                  <Icon as={FiHelpCircle} />
+                  <Box
+                    as="span"
+                    ml={2}
+                    display={{ base: "none", xl: "inline" }}
+                  >
+                    Help
+                  </Box>
                 </Button>
                 <HelpFeedback
                   isOpen={helpModal.isOpen}
@@ -313,9 +326,13 @@ export default function Topbar() {
               rel="noopener noreferrer"
               size="sm"
               display={{ base: "none", md: "inline-flex" }}
-              leftIcon={<Icon as={FiBookOpen} />}
+              aria-label="Docs"
+              title="Docs"
             >
-              Docs
+              <Icon as={FiBookOpen} />
+              <Box as="span" ml={2} display={{ base: "none", xl: "inline" }}>
+                Docs
+              </Box>
             </Button>
             <NewProjectModal
               onClose={newProjectModal.onClose}

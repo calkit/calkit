@@ -11097,16 +11097,12 @@ def get_project_collaborators(
             )
     # Native (GitHub-less) members granted via an invite or a direct add.
     native = session.exec(
-        select(
-            User,
-            UserProjectAccess.role_id,
-            UserProjectAccess.can_push_sessions,
-        )
+        select(User, UserProjectAccess.role_id)
         .join(UserProjectAccess, UserProjectAccess.user_id == User.id)  # type: ignore[arg-type]
         .where(UserProjectAccess.project_id == project.id)
         .where(UserProjectAccess.role_id.is_not(None))  # type: ignore
     ).all()
-    for user, role_id, can_push_sessions in native:
+    for user, role_id in native:
         if user.id in listed_user_ids:
             continue
         collabs.append(
@@ -11117,11 +11113,7 @@ def get_project_collaborators(
                     account_name=user.account.name,
                     full_name=user.full_name,
                     email=user.email,
-                    access_level=(
-                        "session"
-                        if can_push_sessions and role_id == ROLE_IDS["read"]
-                        else ROLE_NAMES[role_id]
-                    ),
+                    access_level=ROLE_NAMES[role_id],
                 )
             )
         )
@@ -11257,8 +11249,6 @@ def delete_project_collaborator(
 
 class NativeCollaboratorPost(BaseModel):
     email: str
-    # "session" is read access plus pushing editing sessions to the repo
-    role: Literal["session", "write"] = "write"
 
 
 @router.post("/projects/{owner_name}/{project_name}/collaborators/by-email")
@@ -11294,7 +11284,7 @@ def post_project_collaborator_by_email(
         )
     if user.id == project.owner_account.user_id:
         raise HTTPException(400, "That user already owns this project.")
-    granted_role_id = ROLE_IDS["read" if req.role == "session" else "write"]
+    write_role = ROLE_IDS["write"]
     existing = session.exec(
         select(UserProjectAccess)
         .where(UserProjectAccess.project_id == project.id)
@@ -11305,19 +11295,12 @@ def post_project_collaborator_by_email(
             UserProjectAccess(
                 user_id=user.id,
                 project_id=project.id,
-                role_id=granted_role_id,
-                can_push_sessions=req.role == "session",
+                role_id=write_role,
                 invited_by_user_id=current_user.id,
             )
         )
-    else:
-        # A removed collaborator's old grant doesn't come back with access
-        if existing.role_id is None:
-            existing.can_push_sessions = False
-        if existing.role_id is None or existing.role_id < granted_role_id:
-            existing.role_id = granted_role_id
-        if req.role == "session":
-            existing.can_push_sessions = True
+    elif existing.role_id is None or existing.role_id < write_role:
+        existing.role_id = write_role
         if existing.invited_by_user_id is None:
             existing.invited_by_user_id = current_user.id
         session.add(existing)
@@ -11357,7 +11340,6 @@ def delete_project_native_collaborator(
         raise HTTPException(404, "Collaborator not found")
     # Drop the native grant; any cached GitHub-derived access is left as-is.
     row.role_id = None
-    row.can_push_sessions = False
     row.invited_by_user_id = None
     session.add(row)
     session.commit()
@@ -11409,8 +11391,7 @@ def post_project_invitation(
     invitation = ProjectInvitation(
         project_id=project.id,
         token_hash=hash_refresh_token(token),
-        role_id=ROLE_IDS["read" if req.role == "session" else req.role],
-        can_push_sessions=req.role == "session",
+        role_id=ROLE_IDS[req.role],
         name=req.name,
         email=req.email,
         created_by_user_id=current_user.id,
@@ -11431,7 +11412,7 @@ def post_project_invitation(
             project_name=project.address,
             link=url,
             inviter=inviter,
-            role="editing session" if req.role == "session" else req.role,
+            role=req.role,
         )
         try:
             messaging.send_email(
@@ -11552,21 +11533,13 @@ def post_project_invitation_redemption(
                 user_id=current_user.id,
                 project_id=project.id,
                 role_id=granted_role_id,
-                can_push_sessions=invitation.can_push_sessions,
                 invited_by_user_id=invitation.created_by_user_id,
             )
         )
-    else:
-        # A removed collaborator's old grant doesn't come back with access
-        if existing.role_id is None:
-            existing.can_push_sessions = False
-        if existing.role_id is None or granted_role_id > existing.role_id:
-            # Grant, or upgrade if the invite confers more than they already
-            # have (the row may have existed as GitHub-derived access with no
-            # role_id)
-            existing.role_id = granted_role_id
-        if invitation.can_push_sessions:
-            existing.can_push_sessions = True
+    elif existing.role_id is None or granted_role_id > existing.role_id:
+        # Grant, or upgrade if the invite confers more than they already have
+        # (the row may have existed as GitHub-derived access with no role_id).
+        existing.role_id = granted_role_id
         if existing.invited_by_user_id is None:
             existing.invited_by_user_id = invitation.created_by_user_id
         session.add(existing)

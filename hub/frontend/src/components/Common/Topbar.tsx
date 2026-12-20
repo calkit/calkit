@@ -44,6 +44,7 @@ const NAV_LINKS: {
   { label: "Projects", to: "/projects" },
   { label: "Datasets", to: "/datasets" },
   { label: "Workspaces", to: "/workspaces", signedIn: true },
+  { label: "Requests", to: "/requests", signedIn: true },
   { label: "Docs", href: "https://docs.calkit.org" },
 ]
 

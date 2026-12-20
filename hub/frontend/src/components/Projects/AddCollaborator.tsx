@@ -12,7 +12,6 @@ import {
   ModalFooter,
   ModalHeader,
   ModalOverlay,
-  Select,
 } from "@chakra-ui/react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { getRouteApi } from "@tanstack/react-router"
@@ -31,8 +30,6 @@ interface AddCollabProps {
 interface AddCollabForm {
   // A GitHub username, or an email to add a GitHub-less collaborator.
   identifier: string
-  // For a collaborator added by email
-  role: "write" | "session"
 }
 
 const AddCollaborator = ({ isOpen, onClose }: AddCollabProps) => {
@@ -44,18 +41,14 @@ const AddCollaborator = ({ isOpen, onClose }: AddCollabProps) => {
     register,
     handleSubmit,
     reset,
-    watch,
     formState: { errors, isSubmitting },
   } = useForm<AddCollabForm>({
     mode: "onBlur",
     criteriaMode: "all",
     defaultValues: {
       identifier: "",
-      role: "write",
     },
   })
-  const byEmail = watch("identifier").includes("@")
-  const role = watch("role")
 
   const mutation = useMutation({
     mutationFn: (data: AddCollabForm) => {
@@ -66,7 +59,7 @@ const AddCollaborator = ({ isOpen, onClose }: AddCollabProps) => {
         return ProjectsService.postProjectCollaboratorByEmail({
           owner_name: accountName,
           project_name: projectName,
-          nativeCollaboratorPost: { email: value, role: data.role },
+          nativeCollaboratorPost: { email: value },
         }).then((response) => response.data)
       }
       return ProjectsService.putProjectCollaborator({
@@ -132,21 +125,6 @@ const AddCollaborator = ({ isOpen, onClose }: AddCollabProps) => {
                 <FormErrorMessage>{errors.identifier.message}</FormErrorMessage>
               )}
             </FormControl>
-            {byEmail && (
-              <FormControl mt={4}>
-                <FormLabel htmlFor="role">Access level</FormLabel>
-                <Select id="role" {...register("role")}>
-                  <option value="write">Write</option>
-                  <option value="session">Session</option>
-                </Select>
-                {role === "session" && (
-                  <FormHelperText>
-                    Edits go on branch in this project's repo, where its CI runs
-                    them with its secrets. Only for people you trust.
-                  </FormHelperText>
-                )}
-              </FormControl>
-            )}
           </ModalBody>
           <ModalFooter gap={3}>
             <Button onClick={onClose}>Cancel</Button>

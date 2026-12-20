@@ -20,6 +20,7 @@ import { Route as CheckoutRouteImport } from './routes/checkout'
 import { Route as LayoutRouteImport } from './routes/_layout'
 import { Route as LoginIndexRouteImport } from './routes/login/index'
 import { Route as LayoutIndexRouteImport } from './routes/_layout/index'
+import { Route as RequestsTokenRouteImport } from './routes/requests/$token'
 import { Route as LoginDeviceRouteImport } from './routes/login/device'
 import { Route as JoinTokenRouteImport } from './routes/join/$token'
 import { Route as AuthZoteroRouteImport } from './routes/auth/zotero'
@@ -29,6 +30,7 @@ import { Route as AuthGoogleRouteImport } from './routes/auth/google'
 import { Route as AuthBoxRouteImport } from './routes/auth/box'
 import { Route as LayoutWorkspacesRouteImport } from './routes/_layout/workspaces'
 import { Route as LayoutSettingsRouteImport } from './routes/_layout/settings'
+import { Route as LayoutRequestsRouteImport } from './routes/_layout/requests'
 import { Route as LayoutProjectsRouteImport } from './routes/_layout/projects'
 import { Route as LayoutOrgsRouteImport } from './routes/_layout/orgs'
 import { Route as LayoutNewRouteImport } from './routes/_layout/new'
@@ -112,6 +114,11 @@ const LayoutIndexRoute = LayoutIndexRouteImport.update({
   path: '/',
   getParentRoute: () => LayoutRoute,
 } as any)
+const RequestsTokenRoute = RequestsTokenRouteImport.update({
+  id: '/requests/$token',
+  path: '/requests/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LoginDeviceRoute = LoginDeviceRouteImport.update({
   id: '/login/device',
   path: '/login/device',
@@ -155,6 +162,11 @@ const LayoutWorkspacesRoute = LayoutWorkspacesRouteImport.update({
 const LayoutSettingsRoute = LayoutSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
+  getParentRoute: () => LayoutRoute,
+} as any)
+const LayoutRequestsRoute = LayoutRequestsRouteImport.update({
+  id: '/requests',
+  path: '/requests',
   getParentRoute: () => LayoutRoute,
 } as any)
 const LayoutProjectsRoute = LayoutProjectsRouteImport.update({
@@ -373,6 +385,7 @@ export interface FileRoutesByFullPath {
   '/new': typeof LayoutNewRoute
   '/orgs': typeof LayoutOrgsRoute
   '/projects': typeof LayoutProjectsRoute
+  '/requests': typeof LayoutRequestsRoute
   '/settings': typeof LayoutSettingsRoute
   '/workspaces': typeof LayoutWorkspacesRoute
   '/auth/box': typeof AuthBoxRoute
@@ -382,6 +395,7 @@ export interface FileRoutesByFullPath {
   '/auth/zotero': typeof AuthZoteroRoute
   '/join/$token': typeof JoinTokenRoute
   '/login/device': typeof LoginDeviceRoute
+  '/requests/$token': typeof RequestsTokenRoute
   '/': typeof LayoutIndexRoute
   '/login': typeof LoginIndexRoute
   '/$accountName': typeof LayoutAccountNameIndexRoute
@@ -426,6 +440,7 @@ export interface FileRoutesByTo {
   '/new': typeof LayoutNewRoute
   '/orgs': typeof LayoutOrgsRoute
   '/projects': typeof LayoutProjectsRoute
+  '/requests': typeof LayoutRequestsRoute
   '/settings': typeof LayoutSettingsRoute
   '/workspaces': typeof LayoutWorkspacesRoute
   '/auth/box': typeof AuthBoxRoute
@@ -435,6 +450,7 @@ export interface FileRoutesByTo {
   '/auth/zotero': typeof AuthZoteroRoute
   '/join/$token': typeof JoinTokenRoute
   '/login/device': typeof LoginDeviceRoute
+  '/requests/$token': typeof RequestsTokenRoute
   '/': typeof LayoutIndexRoute
   '/login': typeof LoginIndexRoute
   '/$accountName': typeof LayoutAccountNameIndexRoute
@@ -479,6 +495,7 @@ export interface FileRoutesById {
   '/_layout/new': typeof LayoutNewRoute
   '/_layout/orgs': typeof LayoutOrgsRoute
   '/_layout/projects': typeof LayoutProjectsRoute
+  '/_layout/requests': typeof LayoutRequestsRoute
   '/_layout/settings': typeof LayoutSettingsRoute
   '/_layout/workspaces': typeof LayoutWorkspacesRoute
   '/auth/box': typeof AuthBoxRoute
@@ -488,6 +505,7 @@ export interface FileRoutesById {
   '/auth/zotero': typeof AuthZoteroRoute
   '/join/$token': typeof JoinTokenRoute
   '/login/device': typeof LoginDeviceRoute
+  '/requests/$token': typeof RequestsTokenRoute
   '/_layout/': typeof LayoutIndexRoute
   '/login/': typeof LoginIndexRoute
   '/_layout/$accountName/': typeof LayoutAccountNameIndexRoute
@@ -535,6 +553,7 @@ export interface FileRouteTypes {
     | '/new'
     | '/orgs'
     | '/projects'
+    | '/requests'
     | '/settings'
     | '/workspaces'
     | '/auth/box'
@@ -544,6 +563,7 @@ export interface FileRouteTypes {
     | '/auth/zotero'
     | '/join/$token'
     | '/login/device'
+    | '/requests/$token'
     | '/'
     | '/login'
     | '/$accountName'
@@ -588,6 +608,7 @@ export interface FileRouteTypes {
     | '/new'
     | '/orgs'
     | '/projects'
+    | '/requests'
     | '/settings'
     | '/workspaces'
     | '/auth/box'
@@ -597,6 +618,7 @@ export interface FileRouteTypes {
     | '/auth/zotero'
     | '/join/$token'
     | '/login/device'
+    | '/requests/$token'
     | '/'
     | '/login'
     | '/$accountName'
@@ -640,6 +662,7 @@ export interface FileRouteTypes {
     | '/_layout/new'
     | '/_layout/orgs'
     | '/_layout/projects'
+    | '/_layout/requests'
     | '/_layout/settings'
     | '/_layout/workspaces'
     | '/auth/box'
@@ -649,6 +672,7 @@ export interface FileRouteTypes {
     | '/auth/zotero'
     | '/join/$token'
     | '/login/device'
+    | '/requests/$token'
     | '/_layout/'
     | '/login/'
     | '/_layout/$accountName/'
@@ -698,6 +722,7 @@ export interface RootRouteChildren {
   AuthZoteroRoute: typeof AuthZoteroRoute
   JoinTokenRoute: typeof JoinTokenRoute
   LoginDeviceRoute: typeof LoginDeviceRoute
+  RequestsTokenRoute: typeof RequestsTokenRoute
   LoginIndexRoute: typeof LoginIndexRoute
 }
 
@@ -766,6 +791,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LayoutIndexRouteImport
       parentRoute: typeof LayoutRoute
     }
+    '/requests/$token': {
+      id: '/requests/$token'
+      path: '/requests/$token'
+      fullPath: '/requests/$token'
+      preLoaderRoute: typeof RequestsTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/login/device': {
       id: '/login/device'
       path: '/login/device'
@@ -827,6 +859,13 @@ declare module '@tanstack/react-router' {
       path: '/settings'
       fullPath: '/settings'
       preLoaderRoute: typeof LayoutSettingsRouteImport
+      parentRoute: typeof LayoutRoute
+    }
+    '/_layout/requests': {
+      id: '/_layout/requests'
+      path: '/requests'
+      fullPath: '/requests'
+      preLoaderRoute: typeof LayoutRequestsRouteImport
       parentRoute: typeof LayoutRoute
     }
     '/_layout/projects': {
@@ -1203,6 +1242,7 @@ interface LayoutRouteChildren {
   LayoutNewRoute: typeof LayoutNewRoute
   LayoutOrgsRoute: typeof LayoutOrgsRoute
   LayoutProjectsRoute: typeof LayoutProjectsRoute
+  LayoutRequestsRoute: typeof LayoutRequestsRoute
   LayoutSettingsRoute: typeof LayoutSettingsRoute
   LayoutWorkspacesRoute: typeof LayoutWorkspacesRoute
   LayoutIndexRoute: typeof LayoutIndexRoute
@@ -1216,6 +1256,7 @@ const LayoutRouteChildren: LayoutRouteChildren = {
   LayoutNewRoute: LayoutNewRoute,
   LayoutOrgsRoute: LayoutOrgsRoute,
   LayoutProjectsRoute: LayoutProjectsRoute,
+  LayoutRequestsRoute: LayoutRequestsRoute,
   LayoutSettingsRoute: LayoutSettingsRoute,
   LayoutWorkspacesRoute: LayoutWorkspacesRoute,
   LayoutIndexRoute: LayoutIndexRoute,
@@ -1242,6 +1283,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthZoteroRoute: AuthZoteroRoute,
   JoinTokenRoute: JoinTokenRoute,
   LoginDeviceRoute: LoginDeviceRoute,
+  RequestsTokenRoute: RequestsTokenRoute,
   LoginIndexRoute: LoginIndexRoute,
 }
 export const routeTree = rootRouteImport

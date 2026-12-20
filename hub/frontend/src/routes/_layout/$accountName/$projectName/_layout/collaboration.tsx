@@ -1,6 +1,7 @@
 /**
- * A project's collaboration page: who's in it, with invite links, and the
- * sessions people have worked in, each a slice of work kept as history.
+ * A project's collaboration page: who's in it, with invite links, requests
+ * to work on parts of it, and change sets people have made, kept as
+ * history.
  */
 import {
   Badge,
@@ -33,10 +34,15 @@ import { BsThreeDotsVertical } from "react-icons/bs"
 import { FiTrash } from "react-icons/fi"
 import { z } from "zod"
 
-import { ProjectsService, type SessionPublic } from "../../../../../client"
+import {
+  type ChangeSetPublic,
+  type CollabRequestPublic,
+  ProjectsService,
+} from "../../../../../client"
 import Delete from "../../../../../components/Common/DeleteAlert"
 import Navbar from "../../../../../components/Common/Navbar"
 import AddCollaborator from "../../../../../components/Projects/AddCollaborator"
+import CollabRequestModal from "../../../../../components/Projects/CollabRequestModal"
 import InviteLinks from "../../../../../components/Projects/InviteLinks"
 import { timeAgo } from "../../../../../components/Projects/RecentChanges"
 import useAuth from "../../../../../hooks/useAuth"
@@ -49,6 +55,8 @@ export const collaborationSearchSchema = z.object({
   create_invite: z.boolean().optional(),
   archived: z.boolean().optional(),
   everyone: z.boolean().optional(),
+  // Requests done, rather than still to do
+  requests_done: z.boolean().optional(),
 })
 
 export const Route = createFileRoute(
@@ -58,11 +66,234 @@ export const Route = createFileRoute(
   validateSearch: (search) => collaborationSearchSchema.parse(search),
 })
 
-const STATUS_COLORS: Record<SessionPublic["status"], string> = {
+const STATUS_COLORS: Record<ChangeSetPublic["status"], string> = {
   open: "blue",
   submitted: "purple",
   merged: "green",
   closed: "gray",
+}
+
+const REQUEST_STATUS_COLORS: Record<CollabRequestPublic["status"], string> = {
+  pending: "yellow",
+  accepted: "blue",
+  completed: "green",
+  cancelled: "gray",
+  declined: "gray",
+}
+
+const ASKS: Record<CollabRequestPublic["action"], string> = {
+  comment: "Comment",
+  suggest: "Suggest",
+  edit: "Edit",
+}
+
+// Times from the API are UTC, which some leave unmarked
+const getTimeAgo = (time: string) =>
+  timeAgo(/[zZ]|[+-]\d\d:?\d\d$/.test(time) ? time : `${time}Z`)
+
+function Requests() {
+  const { accountName, projectName } = Route.useParams()
+  const { requests_done } = Route.useSearch()
+  const navigate = useNavigate({ from: Route.fullPath })
+  const queryClient = useQueryClient()
+  const showToast = useCustomToast()
+  const newModal = useDisclosure()
+  const { userHasWriteAccess, projectRequest } = useProject(
+    accountName,
+    projectName,
+  )
+  const requestsQuery = useQuery({
+    queryKey: [
+      "projects",
+      accountName,
+      projectName,
+      "collab-requests",
+      { done: Boolean(requests_done) },
+    ],
+    queryFn: () =>
+      ProjectsService.getProjectCollabRequests({
+        owner_name: accountName,
+        project_name: projectName,
+        status: requests_done ? "done" : "active",
+      }).then((response) => response.data),
+  })
+  const statusMutation = useMutation({
+    mutationFn: (vars: {
+      id: string
+      status: CollabRequestPublic["status"]
+    }) =>
+      ProjectsService.patchProjectCollabRequest({
+        owner_name: accountName,
+        project_name: projectName,
+        request_id: vars.id,
+        collabRequestPatch: { status: vars.status },
+      }).then((response) => response.data),
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: ["projects", accountName, projectName, "collab-requests"],
+      }),
+    onError: (err: AxiosError) => handleError(err, showToast),
+  })
+  const requests = requestsQuery.data ?? []
+  const getRecipient = (r: CollabRequestPublic) =>
+    r.direction === "inbound"
+      ? `Inbound from ${r.created_by ?? "someone"}`
+      : r.recipient_name ||
+        r.recipient_account_name ||
+        r.recipient_email ||
+        "Anyone with link"
+  return (
+    <Box mt={8}>
+      <Flex align="center" gap={3} mb={2} wrap="wrap">
+        <Heading size="md">Requests</Heading>
+        <ButtonGroup size="xs" isAttached variant="outline">
+          <Button
+            isActive={!requests_done}
+            onClick={() =>
+              navigate({
+                search: (prev) => ({ ...prev, requests_done: undefined }),
+              })
+            }
+          >
+            Active
+          </Button>
+          <Button
+            isActive={Boolean(requests_done)}
+            onClick={() =>
+              navigate({ search: (prev) => ({ ...prev, requests_done: true }) })
+            }
+          >
+            Done
+          </Button>
+        </ButtonGroup>
+        <Box flex="1" />
+        {userHasWriteAccess && (
+          <Button size="sm" variant="primary" onClick={newModal.onOpen}>
+            New request
+          </Button>
+        )}
+      </Flex>
+      {userHasWriteAccess && (
+        <CollabRequestModal
+          isOpen={newModal.isOpen}
+          onClose={newModal.onClose}
+          ownerName={accountName}
+          projectName={projectName}
+          isPublic={Boolean(projectRequest.data?.is_public)}
+        />
+      )}
+      {requestsQuery.isPending ? (
+        <SkeletonText noOfLines={2} />
+      ) : !requests.length ? (
+        <Text color="ui.dim" fontSize="sm">
+          {requests_done ? "No requests done" : "No active requests"}
+        </Text>
+      ) : (
+        <TableContainer>
+          <Table size="sm">
+            <Thead>
+              <Tr>
+                <Th>What</Th>
+                <Th>To</Th>
+                <Th>Ask</Th>
+                <Th>Status</Th>
+                <Th>Due</Th>
+                <Th isNumeric>Change sets</Th>
+                <Th />
+              </Tr>
+            </Thead>
+            <Tbody>
+              {requests.map((r) => (
+                <Tr key={r.id}>
+                  <Td maxW="280px" isTruncated title={r.message ?? undefined}>
+                    {r.title || r.target_path || "Whole project"}
+                  </Td>
+                  <Td maxW="220px" isTruncated>
+                    {getRecipient(r)}
+                  </Td>
+                  <Td>{ASKS[r.action]}</Td>
+                  <Td>
+                    <Badge colorScheme={REQUEST_STATUS_COLORS[r.status]}>
+                      {r.status === "accepted" ? "in progress" : r.status}
+                    </Badge>
+                  </Td>
+                  <Td
+                    color={
+                      r.due && new Date(r.due) < new Date() && !requests_done
+                        ? "red.500"
+                        : undefined
+                    }
+                  >
+                    {r.due ? new Date(r.due).toLocaleDateString() : ""}
+                  </Td>
+                  <Td isNumeric>{r.n_change_sets}</Td>
+                  <Td>
+                    {userHasWriteAccess && (
+                      <ButtonGroup size="xs" variant="outline">
+                        {r.direction === "outbound" &&
+                          (r.status === "pending" ||
+                            r.status === "accepted") && (
+                            <>
+                              <Button
+                                onClick={() =>
+                                  statusMutation.mutate({
+                                    id: r.id,
+                                    status: "completed",
+                                  })
+                                }
+                              >
+                                Mark completed
+                              </Button>
+                              <Button
+                                onClick={() =>
+                                  statusMutation.mutate({
+                                    id: r.id,
+                                    status: "cancelled",
+                                  })
+                                }
+                              >
+                                Cancel
+                              </Button>
+                            </>
+                          )}
+                        {r.direction === "inbound" &&
+                          r.status === "pending" && (
+                            <Button
+                              onClick={() =>
+                                statusMutation.mutate({
+                                  id: r.id,
+                                  status: "declined",
+                                })
+                              }
+                            >
+                              Decline
+                            </Button>
+                          )}
+                        {r.direction === "outbound" &&
+                          r.status !== "pending" &&
+                          r.status !== "accepted" && (
+                            <Button
+                              onClick={() =>
+                                statusMutation.mutate({
+                                  id: r.id,
+                                  status: "pending",
+                                })
+                              }
+                            >
+                              Reopen
+                            </Button>
+                          )}
+                      </ButtonGroup>
+                    )}
+                  </Td>
+                </Tr>
+              ))}
+            </Tbody>
+          </Table>
+        </TableContainer>
+      )}
+    </Box>
+  )
 }
 
 interface ActionsMenuProps {
@@ -113,7 +344,7 @@ const ActionsMenu = ({
   )
 }
 
-function Sessions() {
+function ChangeSets() {
   const { accountName, projectName } = Route.useParams()
   const { archived, everyone } = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
@@ -122,16 +353,16 @@ function Sessions() {
   const { userHasWriteAccess } = useProject(accountName, projectName)
   // Only writers see everyone's, which isn't known till the project loads
   const showEveryone = Boolean(everyone && userHasWriteAccess)
-  const sessionsQuery = useQuery({
+  const changeSetsQuery = useQuery({
     queryKey: [
       "projects",
       accountName,
       projectName,
-      "sessions",
+      "change-sets",
       { archived: Boolean(archived), everyone: showEveryone },
     ],
     queryFn: () =>
-      ProjectsService.getProjectSessions({
+      ProjectsService.getProjectChangeSets({
         owner_name: accountName,
         project_name: projectName,
         archived: Boolean(archived),
@@ -140,24 +371,24 @@ function Sessions() {
   })
   const archiveMutation = useMutation({
     mutationFn: (vars: { id: string; archived: boolean }) =>
-      ProjectsService.patchProjectSession({
+      ProjectsService.patchProjectChangeSet({
         owner_name: accountName,
         project_name: projectName,
-        session_id: vars.id,
-        sessionPatch: { archived: vars.archived },
+        change_set_id: vars.id,
+        changeSetPatch: { archived: vars.archived },
       }).then((response) => response.data),
     onSuccess: () =>
       queryClient.invalidateQueries({
-        queryKey: ["projects", accountName, projectName, "sessions"],
+        queryKey: ["projects", accountName, projectName, "change-sets"],
       }),
     onError: (err: AxiosError) => handleError(err, showToast),
   })
   const { user } = useAuth()
-  const sessions = sessionsQuery.data ?? []
+  const changeSets = changeSetsQuery.data ?? []
   return (
     <Box mt={8}>
       <Flex align="center" gap={3} mb={2} wrap="wrap">
-        <Heading size="md">Sessions</Heading>
+        <Heading size="md">Change sets</Heading>
         <ButtonGroup size="xs" isAttached variant="outline">
           <Button
             isActive={!archived}
@@ -193,11 +424,11 @@ function Sessions() {
           </Checkbox>
         )}
       </Flex>
-      {sessionsQuery.isPending ? (
+      {changeSetsQuery.isPending ? (
         <SkeletonText noOfLines={2} />
-      ) : !sessions.length ? (
+      ) : !changeSets.length ? (
         <Text color="ui.dim" fontSize="sm">
-          {archived ? "No archived sessions" : "No open sessions"}
+          {archived ? "No archived change sets" : "No open change sets"}
         </Text>
       ) : (
         <TableContainer>
@@ -207,7 +438,7 @@ function Sessions() {
                 <Th>#</Th>
                 <Th>Title</Th>
                 {showEveryone && <Th>By</Th>}
-                <Th>Where</Th>
+                <Th>Saves to</Th>
                 <Th>Status</Th>
                 <Th isNumeric>Commits</Th>
                 <Th>Updated</Th>
@@ -215,12 +446,11 @@ function Sessions() {
               </Tr>
             </Thead>
             <Tbody>
-              {sessions.map((s) => {
+              {changeSets.map((s) => {
                 const mine = s.user_id === user?.id
                 const resumable =
                   mine &&
                   !s.archived &&
-                  !s.machine_id &&
                   Boolean(s.doc_path) &&
                   (s.status === "open" || s.status === "submitted")
                 return (
@@ -228,14 +458,17 @@ function Sessions() {
                     <Td>{s.number}</Td>
                     <Td maxW="320px" isTruncated>
                       {s.title || s.doc_path || "Untitled"}
+                      {s.request_id && (
+                        <Badge ml={2} variant="outline" title="Answers request">
+                          Request
+                        </Badge>
+                      )}
                     </Td>
-                    {showEveryone && <Td>{s.account_name}</Td>}
+                    {showEveryone && <Td>{s.author}</Td>}
                     <Td>
-                      {s.machine_id ? s.workspace_path ?? "Machine" : "Hub"}
-                      {" · "}
                       <Text as="span" color="ui.dim">
                         {s.direct
-                          ? "main"
+                          ? "default branch"
                           : s.fork
                             ? `${s.fork} fork`
                             : "branch"}
@@ -252,13 +485,7 @@ function Sessions() {
                       )}
                     </Td>
                     <Td isNumeric>{s.n_commits}</Td>
-                    <Td color="ui.dim">
-                      {timeAgo(
-                        /[zZ]|[+-]\d\d:?\d\d$/.test(s.updated)
-                          ? s.updated
-                          : `${s.updated}Z`,
-                      )}
-                    </Td>
+                    <Td color="ui.dim">{getTimeAgo(s.updated)}</Td>
                     <Td>
                       <Flex gap={2} justify="flex-end">
                         {resumable && (
@@ -272,7 +499,7 @@ function Sessions() {
                                 search: {
                                   path: s.doc_path ?? undefined,
                                   editor_open: Boolean(s.doc_path) || undefined,
-                                  session: s.id,
+                                  change_set: s.id,
                                 },
                               })
                             }
@@ -424,7 +651,8 @@ function Collaboration() {
           }
         />
       )}
-      <Sessions />
+      <Requests />
+      <ChangeSets />
     </Box>
   )
 }

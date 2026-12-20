@@ -1,0 +1,121 @@
+"""Add collaboration requests, and change sets answering them
+
+Revision ID: 8d4f2b6a9c31
+Revises: 5c2e8a7d1f93
+Create Date: 2026-12-19 17:00:00.000000
+
+"""
+
+import sqlalchemy as sa
+import sqlmodel.sql.sqltypes
+from alembic import op
+
+# revision identifiers, used by Alembic.
+revision = "8d4f2b6a9c31"
+down_revision = "5c2e8a7d1f93"
+branch_labels = None
+depends_on = None
+
+
+def get_string_type(length: int) -> sqlmodel.sql.sqltypes.AutoString:
+    return sqlmodel.sql.sqltypes.AutoString(length=length)
+
+
+def upgrade():
+    string = get_string_type
+    op.create_table(
+        "collabrequest",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("project_id", sa.Uuid(), nullable=False),
+        sa.Column("direction", sa.String(length=16), nullable=False),
+        sa.Column("created_by_user_id", sa.Uuid(), nullable=True),
+        sa.Column("token_hash", string(64), nullable=True),
+        sa.Column("action", sa.String(length=16), nullable=False),
+        sa.Column("target_kind", string(32), nullable=False),
+        sa.Column("target_path", string(1024), nullable=True),
+        sa.Column("target_key", string(255), nullable=True),
+        sa.Column("recipient_user_id", sa.Uuid(), nullable=True),
+        sa.Column("recipient_email", string(320), nullable=True),
+        sa.Column("recipient_name", string(255), nullable=True),
+        sa.Column("identity", sa.String(length=16), nullable=False),
+        sa.Column("title", string(255), nullable=True),
+        sa.Column("message", sa.Text(), nullable=True),
+        sa.Column("due", sa.DateTime(), nullable=True),
+        sa.Column("expires", sa.DateTime(), nullable=True),
+        sa.Column("status", sa.String(length=16), nullable=False),
+        sa.Column("accepted", sa.DateTime(), nullable=True),
+        sa.Column("accepted_by_user_id", sa.Uuid(), nullable=True),
+        sa.Column("completed", sa.DateTime(), nullable=True),
+        sa.Column("completed_by_user_id", sa.Uuid(), nullable=True),
+        sa.Column("completed_by_email", string(320), nullable=True),
+        sa.Column("created", sa.DateTime(), nullable=False),
+        sa.Column("updated", sa.DateTime(), nullable=False),
+        sa.ForeignKeyConstraint(["project_id"], ["project.id"]),
+        *(
+            sa.ForeignKeyConstraint([column], ["user.id"], ondelete="SET NULL")
+            for column in (
+                "created_by_user_id",
+                "recipient_user_id",
+                "accepted_by_user_id",
+                "completed_by_user_id",
+            )
+        ),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    op.create_index(
+        op.f("ix_collabrequest_project_id"), "collabrequest", ["project_id"]
+    )
+    op.create_index(
+        op.f("ix_collabrequest_token_hash"),
+        "collabrequest",
+        ["token_hash"],
+        unique=True,
+    )
+    op.create_table(
+        "changeset",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("project_id", sa.Uuid(), nullable=False),
+        sa.Column("user_id", sa.Uuid(), nullable=True),
+        sa.Column("author_name", string(255), nullable=True),
+        sa.Column("author_email", string(320), nullable=True),
+        sa.Column("secret_hash", string(64), nullable=True),
+        sa.Column("request_id", sa.Uuid(), nullable=True),
+        sa.Column("number", sa.Integer(), nullable=False),
+        sa.Column("title", string(255), nullable=True),
+        sa.Column("doc_path", string(1024), nullable=True),
+        sa.Column("direct", sa.Boolean(), nullable=False),
+        sa.Column("branch", string(255), nullable=False),
+        sa.Column("repo", string(255), nullable=True),
+        sa.Column("pr_number", sa.Integer(), nullable=True),
+        sa.Column("status", sa.String(length=16), nullable=False),
+        sa.Column(
+            "commit_shas", sa.JSON(), nullable=False, server_default="[]"
+        ),
+        sa.Column("archived", sa.DateTime(), nullable=True),
+        sa.Column("created", sa.DateTime(), nullable=False),
+        sa.Column("updated", sa.DateTime(), nullable=False),
+        sa.ForeignKeyConstraint(["project_id"], ["project.id"]),
+        sa.ForeignKeyConstraint(["user_id"], ["user.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(
+            ["request_id"], ["collabrequest.id"], ondelete="SET NULL"
+        ),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint(
+            "project_id", "number", name="uq_changeset_project_number"
+        ),
+    )
+    for column in ("project_id", "user_id", "request_id"):
+        op.create_index(op.f(f"ix_changeset_{column}"), "changeset", [column])
+
+
+def downgrade():
+    for column in ("project_id", "user_id", "request_id"):
+        op.drop_index(op.f(f"ix_changeset_{column}"), table_name="changeset")
+    op.drop_table("changeset")
+    op.drop_index(
+        op.f("ix_collabrequest_token_hash"), table_name="collabrequest"
+    )
+    op.drop_index(
+        op.f("ix_collabrequest_project_id"), table_name="collabrequest"
+    )
+    op.drop_table("collabrequest")

@@ -26,7 +26,13 @@ import type {
   BodyProjectsPutProjectContents,
   BodyUsersPostUserGooglePresentationFigure,
   BoxAuthStartRequest,
+  ChangeSetFile,
+  ChangeSetPatch,
+  ChangeSetPost,
+  ChangeSetSubmission,
   CheckIn,
+  CollabRequestPatch,
+  CollabRequestPost,
   CommentReply,
   ContentPatch,
   CreateReleaseGithubReleaseErrors,
@@ -48,6 +54,8 @@ import type {
   DeleteOrgMemberResponses,
   DeleteProjectByIdErrors,
   DeleteProjectByIdResponses,
+  DeleteProjectChangeSetErrors,
+  DeleteProjectChangeSetResponses,
   DeleteProjectCollaboratorErrors,
   DeleteProjectCollaboratorResponses,
   DeleteProjectCommentErrors,
@@ -72,8 +80,6 @@ import type {
   DeleteProjectReleaseErrors,
   DeleteProjectReleaseResponses,
   DeleteProjectResponses,
-  DeleteProjectSessionErrors,
-  DeleteProjectSessionResponses,
   DeleteReleaseShareErrors,
   DeleteReleaseShareResponses,
   DeleteUserErrors,
@@ -115,6 +121,8 @@ import type {
   GetAccountStorageResponses,
   GetArxivPdfErrors,
   GetArxivPdfResponses,
+  GetCollabRequestLinkErrors,
+  GetCollabRequestLinkResponses,
   GetCurrentUserResponses,
   GetDatasetsErrors,
   GetDatasetsResponses,
@@ -147,8 +155,14 @@ import type {
   GetProjectAppResponses,
   GetProjectAppsErrors,
   GetProjectAppsResponses,
+  GetProjectChangeSetErrors,
+  GetProjectChangeSetResponses,
+  GetProjectChangeSetsErrors,
+  GetProjectChangeSetsResponses,
   GetProjectCollaboratorsErrors,
   GetProjectCollaboratorsResponses,
+  GetProjectCollabRequestsErrors,
+  GetProjectCollabRequestsResponses,
   GetProjectCommentsErrors,
   GetProjectCommentsResponses,
   GetProjectCommitErrors,
@@ -248,10 +262,6 @@ import type {
   GetProjectResultsErrors,
   GetProjectResultsResponses,
   GetProjectsErrors,
-  GetProjectSessionErrors,
-  GetProjectSessionResponses,
-  GetProjectSessionsErrors,
-  GetProjectSessionsResponses,
   GetProjectShowcaseErrors,
   GetProjectShowcaseResponses,
   GetProjectSoftwareErrors,
@@ -288,6 +298,7 @@ import type {
   GetSubscriptionPlansResponses,
   GetTemplatesErrors,
   GetTemplatesResponses,
+  GetUserCollabRequestsResponses,
   GetUserConnectedAccountsResponses,
   GetUserGithubAppInstallationsResponses,
   GetUserGithubReposErrors,
@@ -375,6 +386,10 @@ import type {
   ParseReleaseUrlResponses,
   PatchFeedbackErrors,
   PatchFeedbackResponses,
+  PatchProjectChangeSetErrors,
+  PatchProjectChangeSetResponses,
+  PatchProjectCollabRequestErrors,
+  PatchProjectCollabRequestResponses,
   PatchProjectCommentErrors,
   PatchProjectCommentResponses,
   PatchProjectContentsErrors,
@@ -385,14 +400,14 @@ import type {
   PatchProjectLatexCommentErrors,
   PatchProjectLatexCommentResponses,
   PatchProjectResponses,
-  PatchProjectSessionErrors,
-  PatchProjectSessionResponses,
   PatchUserTokenErrors,
   PatchUserTokenResponses,
   PipelinePut,
   PipelineRunPost,
   PipelineStageEdit,
   PipelineStagePut,
+  PostCollabRequestAcceptanceErrors,
+  PostCollabRequestAcceptanceResponses,
   PostDiscountCodeErrors,
   PostDiscountCodeResponses,
   PostExternalReleaseErrors,
@@ -430,8 +445,18 @@ import type {
   PostOrgResponses,
   PostProjectBoxFolderErrors,
   PostProjectBoxFolderResponses,
+  PostProjectChangeSetErrors,
+  PostProjectChangeSetFileErrors,
+  PostProjectChangeSetFileResponses,
+  PostProjectChangeSetPullErrors,
+  PostProjectChangeSetPullResponses,
+  PostProjectChangeSetResponses,
+  PostProjectChangeSetSubmissionErrors,
+  PostProjectChangeSetSubmissionResponses,
   PostProjectCollaboratorByEmailErrors,
   PostProjectCollaboratorByEmailResponses,
+  PostProjectCollabRequestErrors,
+  PostProjectCollabRequestResponses,
   PostProjectCommentErrors,
   PostProjectCommentReplyErrors,
   PostProjectCommentReplyResponses,
@@ -522,14 +547,6 @@ import type {
   PostProjectResponses,
   PostProjectS3BucketErrors,
   PostProjectS3BucketResponses,
-  PostProjectSessionErrors,
-  PostProjectSessionFileErrors,
-  PostProjectSessionFileResponses,
-  PostProjectSessionPullErrors,
-  PostProjectSessionPullResponses,
-  PostProjectSessionResponses,
-  PostProjectSessionSubmissionErrors,
-  PostProjectSessionSubmissionResponses,
   PostProjectStageFromScriptOrNotebookErrors,
   PostProjectStageFromScriptOrNotebookResponses,
   PostProjectStatusErrors,
@@ -671,10 +688,6 @@ import type {
   ServeProjectAppFileErrors,
   ServeProjectAppFileResponses,
   SessionCredentialsReq,
-  SessionFile,
-  SessionPatch,
-  SessionPost,
-  SessionSubmission,
   StageFromScriptOrNotebookPost,
   StagePost,
   SubscriptionUpdate,
@@ -10498,22 +10511,253 @@ export class ProjectsService {
   }
 
   /**
-   * Get Project Sessions
+   * Get Project Collab Requests
    *
-   * The user's sessions on a project, or, for those who can write to it,
-   * everyone's, either still going or archived, latest first.
+   * A project's requests, for its writers, or else those for or by the
+   * user, still to do, i.e., pending or accepted, or done, latest first.
    */
-  public static getProjectSessions<ThrowOnError extends boolean = true>(
+  public static getProjectCollabRequests<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      status?: "active" | "done"
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectCollabRequestsResponses,
+    GetProjectCollabRequestsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "query", key: "status" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectCollabRequestsResponses,
+      GetProjectCollabRequestsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/collab-requests",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Collab Request
+   *
+   * Ask someone, or anyone with the link, to work on part of a project,
+   * emailing them the link if an email is given.
+   */
+  public static postProjectCollabRequest<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      collabRequestPost: CollabRequestPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectCollabRequestResponses,
+    PostProjectCollabRequestErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { key: "collabRequestPost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectCollabRequestResponses,
+      PostProjectCollabRequestErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/collab-requests",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get User Collab Requests
+   *
+   * Requests for the user to do, across projects, soonest due first.
+   */
+  public static getUserCollabRequests<ThrowOnError extends boolean = true>(
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<GetUserCollabRequestsResponses, unknown, ThrowOnError> {
+    return (options?.client ?? client).get<
+      GetUserCollabRequestsResponses,
+      unknown,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/collab-requests",
+      ...options,
+    })
+  }
+
+  /**
+   * Patch Project Collab Request
+   *
+   * Change a request's status: its writers cancel, reopen, or decline
+   * one, or mark one completed, and whoever it's for accepts, declines, or
+   * marks it completed.
+   */
+  public static patchProjectCollabRequest<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      request_id: string
+      collabRequestPatch: CollabRequestPatch
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PatchProjectCollabRequestResponses,
+    PatchProjectCollabRequestErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "request_id" },
+            { key: "collabRequestPatch", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).patch<
+      PatchProjectCollabRequestResponses,
+      PatchProjectCollabRequestErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/collab-requests/{request_id}",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get Collab Request Link
+   *
+   * What a request's link asks, for anyone with it, and why the viewer
+   * can't answer it, if they can't.
+   */
+  public static getCollabRequestLink<ThrowOnError extends boolean = true>(
+    parameters: {
+      token: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetCollabRequestLinkResponses,
+    GetCollabRequestLinkErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ in: "path", key: "token" }] }],
+    )
+    return (options?.client ?? client).get<
+      GetCollabRequestLinkResponses,
+      GetCollabRequestLinkErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/collab-requests/{token}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Collab Request Acceptance
+   *
+   * Accept a request by its link, granting what it asks.
+   */
+  public static postCollabRequestAcceptance<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      token: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostCollabRequestAcceptanceResponses,
+    PostCollabRequestAcceptanceErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ in: "path", key: "token" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostCollabRequestAcceptanceResponses,
+      PostCollabRequestAcceptanceErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/collab-requests/{token}/acceptance",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Get Project Change Sets
+   *
+   * The user's change sets on a project, or, for those who can write to
+   * it, everyone's, either still going or archived, latest first, e.g.,
+   * those answering a request.
+   */
+  public static getProjectChangeSets<ThrowOnError extends boolean = true>(
     parameters: {
       owner_name: string
       project_name: string
       everyone?: boolean
       archived?: boolean
+      request_id?: string | null
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
-    GetProjectSessionsResponses,
-    GetProjectSessionsErrors,
+    GetProjectChangeSetsResponses,
+    GetProjectChangeSetsErrors,
     ThrowOnError
   > {
     const params = buildClientParams(
@@ -10525,39 +10769,40 @@ export class ProjectsService {
             { in: "path", key: "project_name" },
             { in: "query", key: "everyone" },
             { in: "query", key: "archived" },
+            { in: "query", key: "request_id" },
           ],
         },
       ],
     )
     return (options?.client ?? client).get<
-      GetProjectSessionsResponses,
-      GetProjectSessionsErrors,
+      GetProjectChangeSetsResponses,
+      GetProjectChangeSetsErrors,
       ThrowOnError
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/sessions",
+      url: "/projects/{owner_name}/{project_name}/change-sets",
       ...options,
       ...params,
     })
   }
 
   /**
-   * Post Project Session
+   * Post Project Change Set
    *
-   * Start a session, whose branch is made on its first save, if it could
-   * be saved.
+   * Start a change set, whose branch is made on its first save, if it
+   * could be saved.
    */
-  public static postProjectSession<ThrowOnError extends boolean = true>(
+  public static postProjectChangeSet<ThrowOnError extends boolean = true>(
     parameters: {
       owner_name: string
       project_name: string
-      sessionPost: SessionPost
+      changeSetPost: ChangeSetPost
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
-    PostProjectSessionResponses,
-    PostProjectSessionErrors,
+    PostProjectChangeSetResponses,
+    PostProjectChangeSetErrors,
     ThrowOnError
   > {
     const params = buildClientParams(
@@ -10567,19 +10812,19 @@ export class ProjectsService {
           args: [
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
-            { key: "sessionPost", map: "body" },
+            { key: "changeSetPost", map: "body" },
           ],
         },
       ],
     )
     return (options?.client ?? client).post<
-      PostProjectSessionResponses,
-      PostProjectSessionErrors,
+      PostProjectChangeSetResponses,
+      PostProjectChangeSetErrors,
       ThrowOnError
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/sessions",
+      url: "/projects/{owner_name}/{project_name}/change-sets",
       ...options,
       ...params,
       headers: {
@@ -10591,21 +10836,22 @@ export class ProjectsService {
   }
 
   /**
-   * Delete Project Session
+   * Delete Project Change Set
    *
-   * Close a session that wasn't submitted, archiving it, and leaving its
-   * branch, if any, on GitHub.
+   * Close a change set that wasn't submitted, archiving it, and leaving
+   * its branch, if any, on GitHub.
    */
-  public static deleteProjectSession<ThrowOnError extends boolean = true>(
+  public static deleteProjectChangeSet<ThrowOnError extends boolean = true>(
     parameters: {
+      "X-Change-Set-Secret"?: string | null
       owner_name: string
       project_name: string
-      session_id: string
+      change_set_id: string
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
-    DeleteProjectSessionResponses,
-    DeleteProjectSessionErrors,
+    DeleteProjectChangeSetResponses,
+    DeleteProjectChangeSetErrors,
     ThrowOnError
   > {
     const params = buildClientParams(
@@ -10613,41 +10859,43 @@ export class ProjectsService {
       [
         {
           args: [
+            { in: "headers", key: "X-Change-Set-Secret" },
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
-            { in: "path", key: "session_id" },
+            { in: "path", key: "change_set_id" },
           ],
         },
       ],
     )
     return (options?.client ?? client).delete<
-      DeleteProjectSessionResponses,
-      DeleteProjectSessionErrors,
+      DeleteProjectChangeSetResponses,
+      DeleteProjectChangeSetErrors,
       ThrowOnError
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/sessions/{session_id}",
+      url: "/projects/{owner_name}/{project_name}/change-sets/{change_set_id}",
       ...options,
       ...params,
     })
   }
 
   /**
-   * Get Project Session
+   * Get Project Change Set
    *
-   * A session of the user's, and what the editor builds on.
+   * A change set of the user's, and what the editor builds on.
    */
-  public static getProjectSession<ThrowOnError extends boolean = true>(
+  public static getProjectChangeSet<ThrowOnError extends boolean = true>(
     parameters: {
+      "X-Change-Set-Secret"?: string | null
       owner_name: string
       project_name: string
-      session_id: string
+      change_set_id: string
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
-    GetProjectSessionResponses,
-    GetProjectSessionErrors,
+    GetProjectChangeSetResponses,
+    GetProjectChangeSetErrors,
     ThrowOnError
   > {
     const params = buildClientParams(
@@ -10655,43 +10903,45 @@ export class ProjectsService {
       [
         {
           args: [
+            { in: "headers", key: "X-Change-Set-Secret" },
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
-            { in: "path", key: "session_id" },
+            { in: "path", key: "change_set_id" },
           ],
         },
       ],
     )
     return (options?.client ?? client).get<
-      GetProjectSessionResponses,
-      GetProjectSessionErrors,
+      GetProjectChangeSetResponses,
+      GetProjectChangeSetErrors,
       ThrowOnError
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/sessions/{session_id}",
+      url: "/projects/{owner_name}/{project_name}/change-sets/{change_set_id}",
       ...options,
       ...params,
     })
   }
 
   /**
-   * Patch Project Session
+   * Patch Project Change Set
    *
-   * Rename a session, or archive it once its work is done, or bring it
+   * Rename a change set, or archive it once its work is done, or bring it
    * back.
    */
-  public static patchProjectSession<ThrowOnError extends boolean = true>(
+  public static patchProjectChangeSet<ThrowOnError extends boolean = true>(
     parameters: {
+      "X-Change-Set-Secret"?: string | null
       owner_name: string
       project_name: string
-      session_id: string
-      sessionPatch: SessionPatch
+      change_set_id: string
+      changeSetPatch: ChangeSetPatch
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
-    PatchProjectSessionResponses,
-    PatchProjectSessionErrors,
+    PatchProjectChangeSetResponses,
+    PatchProjectChangeSetErrors,
     ThrowOnError
   > {
     const params = buildClientParams(
@@ -10699,22 +10949,23 @@ export class ProjectsService {
       [
         {
           args: [
+            { in: "headers", key: "X-Change-Set-Secret" },
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
-            { in: "path", key: "session_id" },
-            { key: "sessionPatch", map: "body" },
+            { in: "path", key: "change_set_id" },
+            { key: "changeSetPatch", map: "body" },
           ],
         },
       ],
     )
     return (options?.client ?? client).patch<
-      PatchProjectSessionResponses,
-      PatchProjectSessionErrors,
+      PatchProjectChangeSetResponses,
+      PatchProjectChangeSetErrors,
       ThrowOnError
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/sessions/{session_id}",
+      url: "/projects/{owner_name}/{project_name}/change-sets/{change_set_id}",
       ...options,
       ...params,
       headers: {
@@ -10726,22 +10977,23 @@ export class ProjectsService {
   }
 
   /**
-   * Post Project Session File
+   * Post Project Change Set File
    *
-   * Save a file to a session, making its branch, in a fork if it goes in
-   * one, on its first save.
+   * Save a file to a change set, making its branch, in a fork if it goes
+   * in one, on its first save.
    */
-  public static postProjectSessionFile<ThrowOnError extends boolean = true>(
+  public static postProjectChangeSetFile<ThrowOnError extends boolean = true>(
     parameters: {
+      "X-Change-Set-Secret"?: string | null
       owner_name: string
       project_name: string
-      session_id: string
-      sessionFile: SessionFile
+      change_set_id: string
+      changeSetFile: ChangeSetFile
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
-    PostProjectSessionFileResponses,
-    PostProjectSessionFileErrors,
+    PostProjectChangeSetFileResponses,
+    PostProjectChangeSetFileErrors,
     ThrowOnError
   > {
     const params = buildClientParams(
@@ -10749,22 +11001,23 @@ export class ProjectsService {
       [
         {
           args: [
+            { in: "headers", key: "X-Change-Set-Secret" },
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
-            { in: "path", key: "session_id" },
-            { key: "sessionFile", map: "body" },
+            { in: "path", key: "change_set_id" },
+            { key: "changeSetFile", map: "body" },
           ],
         },
       ],
     )
     return (options?.client ?? client).post<
-      PostProjectSessionFileResponses,
-      PostProjectSessionFileErrors,
+      PostProjectChangeSetFileResponses,
+      PostProjectChangeSetFileErrors,
       ThrowOnError
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/sessions/{session_id}/files",
+      url: "/projects/{owner_name}/{project_name}/change-sets/{change_set_id}/files",
       ...options,
       ...params,
       headers: {
@@ -10776,21 +11029,22 @@ export class ProjectsService {
   }
 
   /**
-   * Post Project Session Pull
+   * Post Project Change Set Pull
    *
-   * Merge the default branch into a session, bringing in changes made
+   * Merge the default branch into a change set, bringing in changes made
    * there since it started.
    */
-  public static postProjectSessionPull<ThrowOnError extends boolean = true>(
+  public static postProjectChangeSetPull<ThrowOnError extends boolean = true>(
     parameters: {
+      "X-Change-Set-Secret"?: string | null
       owner_name: string
       project_name: string
-      session_id: string
+      change_set_id: string
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
-    PostProjectSessionPullResponses,
-    PostProjectSessionPullErrors,
+    PostProjectChangeSetPullResponses,
+    PostProjectChangeSetPullErrors,
     ThrowOnError
   > {
     const params = buildClientParams(
@@ -10798,45 +11052,47 @@ export class ProjectsService {
       [
         {
           args: [
+            { in: "headers", key: "X-Change-Set-Secret" },
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
-            { in: "path", key: "session_id" },
+            { in: "path", key: "change_set_id" },
           ],
         },
       ],
     )
     return (options?.client ?? client).post<
-      PostProjectSessionPullResponses,
-      PostProjectSessionPullErrors,
+      PostProjectChangeSetPullResponses,
+      PostProjectChangeSetPullErrors,
       ThrowOnError
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/sessions/{session_id}/pull",
+      url: "/projects/{owner_name}/{project_name}/change-sets/{change_set_id}/pull",
       ...options,
       ...params,
     })
   }
 
   /**
-   * Post Project Session Submission
+   * Post Project Change Set Submission
    *
-   * Submit a session for review as a pull request. Saving to it after
-   * updates the pull request.
+   * Submit a change set for review as a pull request, completing the
+   * request it answers. Saving to it after updates the pull request.
    */
-  public static postProjectSessionSubmission<
+  public static postProjectChangeSetSubmission<
     ThrowOnError extends boolean = true,
   >(
     parameters: {
+      "X-Change-Set-Secret"?: string | null
       owner_name: string
       project_name: string
-      session_id: string
-      sessionSubmission: SessionSubmission
+      change_set_id: string
+      changeSetSubmission: ChangeSetSubmission
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
-    PostProjectSessionSubmissionResponses,
-    PostProjectSessionSubmissionErrors,
+    PostProjectChangeSetSubmissionResponses,
+    PostProjectChangeSetSubmissionErrors,
     ThrowOnError
   > {
     const params = buildClientParams(
@@ -10844,22 +11100,23 @@ export class ProjectsService {
       [
         {
           args: [
+            { in: "headers", key: "X-Change-Set-Secret" },
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
-            { in: "path", key: "session_id" },
-            { key: "sessionSubmission", map: "body" },
+            { in: "path", key: "change_set_id" },
+            { key: "changeSetSubmission", map: "body" },
           ],
         },
       ],
     )
     return (options?.client ?? client).post<
-      PostProjectSessionSubmissionResponses,
-      PostProjectSessionSubmissionErrors,
+      PostProjectChangeSetSubmissionResponses,
+      PostProjectChangeSetSubmissionErrors,
       ThrowOnError
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/sessions/{session_id}/submit",
+      url: "/projects/{owner_name}/{project_name}/change-sets/{change_set_id}/submit",
       ...options,
       ...params,
       headers: {

@@ -1,24 +1,31 @@
-"""Sessions: slices of work on a project, each by one person, open until
-they archive it, kept as a history of what was done.
+"""Change sets: sets of changes to a project by one person, like pull
+requests, made in the hub's editor so far, in answer to a request or not.
 
-So far these are made in the hub's editor, for suggesting changes rather
-than editing directly, like suggesting in a shared document, e.g., by
-someone who can't write to the project, or doesn't know Git. Each session's
-saves are commits on a branch of its own, submitted as a pull request for
-the project's owners to review. The branch goes in a fork
-of the project's repo in the editor's own GitHub account, made with their
-token, so the project's CI treats it as any outsider's pull request,
-without its secrets. Those who can write to the project, or whom its owner
-granted it, e.g., by an invite link for sessions, have it pushed to the
-project's own repo by the hub's GitHub App instead, which needs no GitHub
-account of theirs, but runs their changes in the project's CI with its
-secrets once submitted.
+Each one's saves are commits on a branch of its own, submitted as a pull
+request for the project's writers to review, or, for someone who can edit,
+if they'd rather, commits straight to the default branch. Comments count,
+since they're in the project's files. Where it goes, and whose token makes
+it, depends on who's making it and what they're answering:
+
+- A writer pushes to the project's repo with their own token.
+- Someone answering a request has the hub's GitHub App push to the
+  project's repo, which needs no GitHub account of theirs, but runs their
+  changes in the project's CI once submitted, unless the request is for
+  GitHub users, whose suggestions go in their fork.
+- Someone suggesting unasked does so in a fork of the project's repo in
+  their own GitHub account, made with their token, so the project's CI
+  treats it as any outsider's pull request, without its secrets, and it
+  makes an inbound request for the project's writers to see.
+
+Someone with a link anyone can answer needn't sign in: their change set is
+theirs by a secret their browser keeps.
 """
 
 import base64
 import logging
 import posixpath
 import re
+import secrets
 import time
 import uuid
 from datetime import datetime
@@ -27,16 +34,21 @@ from urllib.parse import quote
 
 import git
 import requests
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from git.exc import GitCommandError
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 from sqlmodel import Session, col, func, select
 
 import app.projects
 from app import github, users
-from app.api.deps import CurrentUser, SessionDep
+from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
+from app.api.routes.projects.collab_requests import (
+    can_write,
+    check_request,
+    get_request_by_token,
+)
 from app.api.routes.projects.core import (
     _github_token_for_repo,
     _normalize_artifact_file_path,
@@ -49,7 +61,8 @@ from app.git import (
     get_default_branch,
     get_repo,
 )
-from app.models import Project, ProjectSession, User, UserProjectAccess
+from app.models import ChangeSet, CollabRequest, Project, User
+from app.security import hash_refresh_token
 
 logger = logging.getLogger(__name__)
 
@@ -57,32 +70,33 @@ router = APIRouter()
 
 GITHUB_API = "https://api.github.com"
 
+SecretHeader = Header(default=None, alias="X-Change-Set-Secret")
 
-class SessionPublic(BaseModel):
+
+class ChangeSetPublic(BaseModel):
     id: uuid.UUID
     number: int
     title: str | None = None
     doc_path: str | None = None
     direct: bool = False
     status: Literal["open", "submitted", "merged", "closed"]
-    # Who it's by, by Calkit account name
-    user_id: uuid.UUID
-    account_name: str
+    user_id: uuid.UUID | None = None
+    # Who made it: their Calkit account name, or else the name they gave
+    author: str
+    account_name: str | None = None
+    request_id: uuid.UUID | None = None
     branch: str
     # The editor's fork it's in, or None when it's in the project's repo
     fork: str | None = None
     pr_number: int | None = None
     pr_url: str | None = None
-    # Where it's worked on, if not the hub
-    machine_id: uuid.UUID | None = None
-    workspace_path: str | None = None
     n_commits: int = 0
     archived: datetime | None = None
     created: datetime
     updated: datetime
 
 
-class SessionState(SessionPublic):
+class ChangeSetState(ChangeSetPublic):
     # Whether its branch exists, once something's saved
     exists: bool = False
     # What the editor builds on: its head, or, before anything's saved, the
@@ -95,12 +109,26 @@ class SessionState(SessionPublic):
     problem: str | None = None
 
 
-class SessionPost(BaseModel):
+class ChangeSetCreated(ChangeSetPublic):
+    # For someone not signed in, what makes it theirs, shown only now
+    secret: str | None = None
+
+
+class ChangeSetPost(BaseModel):
     doc_path: str | None = Field(default=None, max_length=1024)
     title: str | None = Field(default=None, max_length=255)
+    # The request it answers, by its link's token, or, for one sent to the
+    # user, its ID
+    request_token: str | None = Field(default=None, max_length=255)
+    request_id: uuid.UUID | None = None
+    # Straight to the default branch, for someone who can edit it
+    direct: bool = False
+    # For someone not signed in, for its commits
+    author_name: str | None = Field(default=None, max_length=255)
+    author_email: EmailStr | None = None
 
 
-class SessionFile(BaseModel):
+class ChangeSetFile(BaseModel):
     path: str
     text: str
     message: str | None = None
@@ -108,39 +136,15 @@ class SessionFile(BaseModel):
     base: str
 
 
-class SessionPatch(BaseModel):
+class ChangeSetPatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=255)
     archived: bool | None = None
 
 
-class SessionSubmission(BaseModel):
+class ChangeSetSubmission(BaseModel):
     title: str = Field(min_length=1, max_length=255)
-    # A note to the project's owners
+    # A note to the project's writers
     body: str | None = None
-
-
-def has_push_grant(session: Session, project: Project, user: User) -> bool:
-    """Whether the user's sessions go in the project's repo: they can
-    write to it, or its owner let them, which subprojects share with the
-    project they're in.
-    """
-    if project.current_user_access in ("write", "admin", "owner"):
-        return True
-    return (
-        session.exec(
-            select(UserProjectAccess)
-            .where(UserProjectAccess.user_id == user.id)
-            .where(
-                col(UserProjectAccess.project_id).in_(
-                    {project.id, project.root.id}
-                )
-            )
-            .where(col(UserProjectAccess.can_push_sessions).is_(True))
-            # Removing a collaborator removes their grant
-            .where(col(UserProjectAccess.role_id).is_not(None))
-        ).first()
-        is not None
-    )
 
 
 def _call_github(
@@ -164,14 +168,14 @@ def _call_github(
 def _get_app_token(upstream: str) -> str:
     owner, name = upstream.split("/", 1)
     try:
-        # Only what sessions need, so nothing else can be done with it
+        # Only what change sets need, so nothing else can be done with it
         return github.get_app_installation_token(
             owner,
             name,
             permissions={"contents": "write", "pull_requests": "write"},
         )
     except github.GitHubAppNotConfigured:
-        raise HTTPException(409, "Sessions aren't set up on this hub")
+        raise HTTPException(409, "Saving isn't set up on this hub")
     except HTTPException as e:
         if "returned 404" in str(e.detail):
             raise HTTPException(
@@ -182,23 +186,9 @@ def _get_app_token(upstream: str) -> str:
         )
 
 
-def _get_upstream_token(session: Session, project: Project, user: User) -> str:
-    """The token to push to the project's repo with: a writer's own, as for
-    their other writes, or else the App's, for someone granted it.
-    """
-    upstream = str(project.github_repo)
-    if project.current_user_access in ("write", "admin", "owner"):
-        token = _github_token_for_repo(session, user, upstream)
-        if token is None:
-            raise HTTPException(409, "Reconnect GitHub to save")
-        return token
-    # Checked on every use, so revoking it stops their open sessions too
-    if not has_push_grant(session, project, user):
-        raise HTTPException(409, "Session access revoked")
-    return _get_app_token(upstream)
-
-
-def _get_user_token(session: Session, user: User) -> str:
+def _get_user_token(session: Session, user: User | None) -> str:
+    if user is None:
+        raise HTTPException(409, "Sign in to save")
     if not user.github_username:
         raise HTTPException(409, "GitHub account needed to save")
     try:
@@ -208,21 +198,40 @@ def _get_user_token(session: Session, user: User) -> str:
 
 
 def _get_target(
-    session: Session, project: Project, user: User
+    session: Session,
+    project: Project,
+    user: User | None,
+    request: CollabRequest | None,
+    path: str | None = None,
 ) -> tuple[str, str, bool]:
-    """The token to save the user's session with, the account its branch is
-    in, and whether that's a fork, or a 409 saying why they can't save.
+    """The token to save a change set with, the account it's saved in, and
+    whether that's a fork, or a 409 saying why it can't be saved, e.g., to
+    a path in the project.
+
+    A request is checked on every use, so cancelling one stops its change
+    sets saving.
     """
     upstream = str(project.github_repo)
-    if has_push_grant(session, project, user):
-        token = _get_upstream_token(session, project, user)
-        return token, upstream.split("/")[0], False
-    return _get_user_token(session, user), str(user.github_username), True
+    owner = upstream.split("/")[0]
+    # Only one sent out grants anything, and only adds to what a writer has
+    grant = request if request and request.direction == "outbound" else None
+    if can_write(project):
+        assert user is not None
+        token = _github_token_for_repo(session, user, upstream)
+        if token is None:
+            raise HTTPException(409, "Reconnect GitHub to save")
+        return token, owner, False
+    if grant is not None:
+        check_request(session, grant, user, path)
+        if grant.identity != "github" or grant.action == "edit":
+            return _get_app_token(upstream), owner, False
+    token = _get_user_token(session, user)
+    return token, str(user.github_username) if user else "", True
 
 
 def _fetch_from_fork(repo: git.Repo, fork: str, branch: str, sha: str) -> None:
-    """Put a fork's session head in the hub's clone, so the editor can load
-    it, where loading a ref looks for one fetched on demand.
+    """Put a fork's change set head in the hub's clone, so the editor can
+    load it, where loading a ref looks for one fetched on demand.
     """
     try:
         repo.commit(sha)
@@ -241,9 +250,10 @@ def _fetch_from_fork(repo: git.Repo, fork: str, branch: str, sha: str) -> None:
         logger.warning(f"Couldn't fetch {branch} from {fork}: {e}")
 
 
-def _to_public(project: Project, record: ProjectSession) -> SessionPublic:
+def _to_public(project: Project, record: ChangeSet) -> ChangeSetPublic:
     upstream = project.github_repo
-    return SessionPublic(
+    account_name = record.user.account.name if record.user else None
+    return ChangeSetPublic(
         id=record.id,
         number=record.number,
         title=record.title,
@@ -251,17 +261,17 @@ def _to_public(project: Project, record: ProjectSession) -> SessionPublic:
         direct=record.direct,
         status=record.status,
         user_id=record.user_id,
-        account_name=record.user.account.name,
+        author=account_name or record.author_name or "Anonymous",
+        account_name=account_name,
+        request_id=record.request_id,
         branch=record.branch,
-        fork=record.repo if record.repo != upstream else None,
+        fork=record.repo if record.repo and record.repo != upstream else None,
         pr_number=record.pr_number,
         pr_url=(
             f"https://github.com/{upstream}/pull/{record.pr_number}"
             if record.pr_number
             else None
         ),
-        machine_id=record.machine_id,
-        workspace_path=record.workspace_path,
         n_commits=len(record.commit_shas),
         archived=record.archived,
         created=record.created,
@@ -272,23 +282,26 @@ def _to_public(project: Project, record: ProjectSession) -> SessionPublic:
 def _refresh_status(
     session: Session,
     project: Project,
-    user: User,
-    record: ProjectSession,
+    user: User | None,
+    record: ChangeSet,
 ) -> None:
-    """Catch a submitted session up with its pull request, merged, closed,
-    or reopened on GitHub.
+    """Catch a submitted change set up with its pull request, merged,
+    closed, or reopened on GitHub.
     """
     # Closed ones too, since a pull request can be reopened
     if record.status not in ("submitted", "closed") or not record.pr_number:
         return
-    token = _github_token_for_repo(session, user, str(project.github_repo))
-    if token is None:
-        return
+    upstream = str(project.github_repo)
     try:
+        token = (
+            _github_token_for_repo(session, user, upstream)
+            if user
+            else _get_app_token(upstream)
+        )
+        if token is None:
+            return
         resp = _call_github(
-            "GET",
-            f"/repos/{project.github_repo}/pulls/{record.pr_number}",
-            token,
+            "GET", f"/repos/{upstream}/pulls/{record.pr_number}", token
         )
     except HTTPException:
         return
@@ -311,7 +324,7 @@ def _refresh_status(
 
 
 def _get_project(
-    owner_name: str, project_name: str, session: Session, user: User
+    owner_name: str, project_name: str, session: Session, user: User | None
 ) -> Project:
     project = app.projects.get_project(
         session=session,
@@ -326,27 +339,41 @@ def _get_project(
 
 
 def _get_record(
-    session: Session, project: Project, user: User, session_id: uuid.UUID
-) -> ProjectSession:
-    record = session.get(ProjectSession, session_id)
+    session: Session,
+    project: Project,
+    user: User | None,
+    change_set_id: uuid.UUID,
+    secret: str | None,
+) -> ChangeSet:
+    """A change set of the user's, or, for one made by someone not signed
+    in, of whoever has its secret.
+    """
+    record = session.get(ChangeSet, change_set_id)
+    if record is None or record.project_id != project.id:
+        raise HTTPException(404, "Change set not found")
+    if user is not None and record.user_id == user.id:
+        return record
     if (
-        record is None
-        or record.project_id != project.id
-        or record.user_id != user.id
+        record.user_id is None
+        and record.secret_hash
+        and secret
+        and secrets.compare_digest(
+            hash_refresh_token(secret), record.secret_hash
+        )
     ):
-        raise HTTPException(404, "Session not found")
-    return record
+        return record
+    raise HTTPException(404, "Change set not found")
 
 
 def _get_state(
     session: Session,
     project: Project,
-    user: User,
-    record: ProjectSession,
+    user: User | None,
+    record: ChangeSet,
     repo: git.Repo,
-) -> tuple[SessionState, str | None]:
-    """The session as it stands on GitHub, and the token to change it with,
-    if it can be.
+) -> tuple[ChangeSetState, str | None]:
+    """The change set as it stands on GitHub, and the token to change it
+    with, if it can be.
     """
     _refresh_status(session, project, user, record)
     upstream = str(project.github_repo)
@@ -355,23 +382,30 @@ def _get_state(
         out = str(repo.git.ls_remote(["origin", f"refs/heads/{default}"]))
     except GitCommandError:
         out = ""
-    state = SessionState(
+    state = ChangeSetState(
         **_to_public(project, record).model_dump(),
         default_branch=default,
         head_sha=out.split()[0] if out.strip() else None,
     )
     token: str | None = None
     try:
-        if record.repo is None:
-            token = _get_target(session, project, user)[0]
-        elif record.repo == upstream:
-            token = _get_upstream_token(session, project, user)
-        else:
-            token = _get_user_token(session, user)
+        token, account, _ = _get_target(
+            session, project, user, record.request, record.doc_path
+        )
+        # Where it's saved can't change, e.g., if a writer is a writer no
+        # longer
+        if record.repo is not None and record.repo.split("/")[0] != account:
+            raise HTTPException(409, "Can't save here any more")
+        if record.direct and not _can_save_directly(project, record.request):
+            raise HTTPException(409, "Can't edit directly any more")
     except HTTPException as e:
         state.problem = str(e.detail)
     if record.status in ("merged", "closed"):
-        state.problem = f"Session {record.status}"
+        state.problem = f"Change set {record.status}"
+    # Straight to the default branch, which is its head
+    if record.direct:
+        state.exists = True
+        return state, None if state.problem else token
     if record.repo is None or token is None:
         return state, None if state.problem else token
     ref = _call_github(
@@ -409,38 +443,75 @@ def _get_state(
     return state, None if state.problem else token
 
 
-@router.get("/projects/{owner_name}/{project_name}/sessions")
-def get_project_sessions(
+def _can_save_directly(
+    project: Project, request: CollabRequest | None
+) -> bool:
+    """Whether a change set can go straight to the default branch: for a
+    writer, or someone answering a request to edit.
+    """
+    return can_write(project) or (
+        request is not None
+        and request.direction == "outbound"
+        and request.action == "edit"
+    )
+
+
+def _complete(session: Session, record: ChangeSet, user: User | None) -> None:
+    """Mark the request a change set answers completed, if it was for
+    someone, rather than anyone with its link, who may answer it again.
+    """
+    request = record.request
+    if (
+        request is None
+        or request.direction != "outbound"
+        or request.status not in ("pending", "accepted")
+        or not (request.recipient_user_id or request.recipient_email)
+    ):
+        return
+    request.status = "completed"
+    request.completed = utcnow()
+    request.completed_by_user_id = user.id if user else None
+    request.completed_by_email = (
+        None if user else record.author_email or request.recipient_email
+    )
+    request.updated = utcnow()
+    session.add(request)
+
+
+@router.get("/projects/{owner_name}/{project_name}/change-sets")
+def get_project_change_sets(
     owner_name: str,
     project_name: str,
     session: SessionDep,
     current_user: CurrentUser,
     everyone: bool = False,
     archived: bool = False,
-) -> list[SessionPublic]:
-    """The user's sessions on a project, or, for those who can write to it,
-    everyone's, either still going or archived, latest first.
+    request_id: uuid.UUID | None = None,
+) -> list[ChangeSetPublic]:
+    """The user's change sets on a project, or, for those who can write to
+    it, everyone's, either still going or archived, latest first, e.g.,
+    those answering a request.
     """
     project = _get_project(owner_name, project_name, session, current_user)
-    query = select(ProjectSession).where(
-        ProjectSession.project_id == project.id
-    )
+    query = select(ChangeSet).where(ChangeSet.project_id == project.id)
     if everyone:
-        if project.current_user_access not in ("write", "admin", "owner"):
-            raise HTTPException(403, "Only writers see everyone's sessions")
+        if not can_write(project):
+            raise HTTPException(403, "Only writers see everyone's")
     else:
-        query = query.where(ProjectSession.user_id == current_user.id)
-    if archived:
-        query = query.where(col(ProjectSession.archived).is_not(None))
+        query = query.where(ChangeSet.user_id == current_user.id)
+    if request_id is not None:
+        query = query.where(ChangeSet.request_id == request_id)
+    elif archived:
+        query = query.where(col(ChangeSet.archived).is_not(None))
     else:
-        query = query.where(col(ProjectSession.archived).is_(None))
+        query = query.where(col(ChangeSet.archived).is_(None))
     records = session.exec(
         query.options(
-            selectinload(ProjectSession.user).selectinload(  # type: ignore[arg-type]
+            selectinload(ChangeSet.user).selectinload(  # type: ignore[arg-type]
                 User.account  # type: ignore[arg-type]
             )
         )
-        .order_by(col(ProjectSession.updated).desc())
+        .order_by(col(ChangeSet.updated).desc())
         .limit(200)
     ).all()
     for record in records:
@@ -448,40 +519,80 @@ def get_project_sessions(
     return [_to_public(project, r) for r in records]
 
 
-@router.post("/projects/{owner_name}/{project_name}/sessions")
-def post_project_session(
+@router.post("/projects/{owner_name}/{project_name}/change-sets")
+def post_project_change_set(
     owner_name: str,
     project_name: str,
-    req: SessionPost,
+    req: ChangeSetPost,
     session: SessionDep,
-    current_user: CurrentUser,
-) -> SessionPublic:
-    """Start a session, whose branch is made on its first save, if it could
-    be saved.
+    current_user: CurrentUserOptional,
+) -> ChangeSetCreated:
+    """Start a change set, whose branch is made on its first save, if it
+    could be saved.
     """
     project = _get_project(owner_name, project_name, session, current_user)
-    _get_target(session, project, current_user)
-    # Numbered after the project's latest, trying again if another session
-    # took the number first
+    request: CollabRequest | None = None
+    if req.request_token:
+        request = get_request_by_token(session, req.request_token)
+    elif req.request_id:
+        request = session.get(CollabRequest, req.request_id)
+        # Only one sent to someone is known by its ID; others need the link
+        if request is None or not (
+            request.recipient_user_id or request.recipient_email
+        ):
+            raise HTTPException(404, "Request not found")
+    if request is not None and request.project_id != project.id:
+        raise HTTPException(404, "Request not found")
+    _get_target(session, project, current_user, request, req.doc_path)
+    if req.direct and not _can_save_directly(project, request):
+        raise HTTPException(403, "Only editors can save directly")
+    # Someone suggesting unasked asks to, as an inbound request
+    if request is None and not can_write(project):
+        assert current_user is not None
+        request = CollabRequest(
+            project_id=project.id,
+            direction="inbound",
+            created_by_user_id=current_user.id,
+            action="suggest",
+            target_kind="document" if req.doc_path else "project",
+            target_path=req.doc_path,
+            identity="github",
+            title=req.title,
+        )
+        session.add(request)
+    secret = None if current_user else secrets.token_urlsafe(32)
+    # Numbered after the project's latest, trying again if another change
+    # set took the number first
     for attempt in range(3):
         number = (
             session.exec(
-                select(func.max(ProjectSession.number)).where(
-                    ProjectSession.project_id == project.id
+                select(func.max(ChangeSet.number)).where(
+                    ChangeSet.project_id == project.id
                 )
             ).one()
             or 0
         ) + 1
-        record = ProjectSession(
+        record = ChangeSet(
             project_id=project.id,
-            user_id=current_user.id,
+            user_id=current_user.id if current_user else None,
+            author_name=None if current_user else req.author_name,
+            author_email=(
+                str(req.author_email)
+                if req.author_email and not current_user
+                else None
+            ),
+            secret_hash=hash_refresh_token(secret) if secret else None,
+            request=request,
             number=number,
             title=req.title,
             doc_path=req.doc_path,
+            direct=req.direct,
             branch="",
         )
-        # The ID too, since subprojects share a repo
-        record.branch = f"calkit/session/{number}-{record.id.hex[:7]}"
+        # The ID too, since subprojects share a repo; one saving straight to
+        # the default branch gets its name on its first save
+        if not req.direct:
+            record.branch = f"calkit/changes/{number}-{record.id.hex[:7]}"
         session.add(record)
         try:
             session.commit()
@@ -489,22 +600,27 @@ def post_project_session(
         except IntegrityError:
             session.rollback()
             if attempt == 2:
-                raise HTTPException(409, "Couldn't number session; try again")
+                raise HTTPException(409, "Couldn't number change set; retry")
     session.refresh(record)
-    return _to_public(project, record)
+    return ChangeSetCreated(
+        **_to_public(project, record).model_dump(), secret=secret
+    )
 
 
-@router.get("/projects/{owner_name}/{project_name}/sessions/{session_id}")
-def get_project_session(
+@router.get(
+    "/projects/{owner_name}/{project_name}/change-sets/{change_set_id}"
+)
+def get_project_change_set(
     owner_name: str,
     project_name: str,
-    session_id: uuid.UUID,
+    change_set_id: uuid.UUID,
     session: SessionDep,
-    current_user: CurrentUser,
-) -> SessionState:
-    """A session of the user's, and what the editor builds on."""
+    current_user: CurrentUserOptional,
+    secret: str | None = SecretHeader,
+) -> ChangeSetState:
+    """A change set of the user's, and what the editor builds on."""
     project = _get_project(owner_name, project_name, session, current_user)
-    record = _get_record(session, project, current_user, session_id)
+    record = _get_record(session, project, current_user, change_set_id, secret)
     repo = get_repo(
         project=project, user=current_user, session=session, read_only=True
     )
@@ -512,21 +628,22 @@ def get_project_session(
 
 
 @router.post(
-    "/projects/{owner_name}/{project_name}/sessions/{session_id}/files"
+    "/projects/{owner_name}/{project_name}/change-sets/{change_set_id}/files"
 )
-def post_project_session_file(
+def post_project_change_set_file(
     owner_name: str,
     project_name: str,
-    session_id: uuid.UUID,
-    req: SessionFile,
+    change_set_id: uuid.UUID,
+    req: ChangeSetFile,
     session: SessionDep,
-    current_user: CurrentUser,
-) -> SessionState:
-    """Save a file to a session, making its branch, in a fork if it goes in
-    one, on its first save.
+    current_user: CurrentUserOptional,
+    secret: str | None = SecretHeader,
+) -> ChangeSetState:
+    """Save a file to a change set, making its branch, in a fork if it goes
+    in one, on its first save.
     """
     project = _get_project(owner_name, project_name, session, current_user)
-    record = _get_record(session, project, current_user, session_id)
+    record = _get_record(session, project, current_user, change_set_id, secret)
     path = _normalize_artifact_file_path(req.path)
     # Workflows would run in the project's CI, or the editor's fork's
     if re.match(r"^\.(git|github)(/|$)", path, re.IGNORECASE):
@@ -537,16 +654,23 @@ def post_project_session_file(
     state, token = _get_state(session, project, current_user, record, repo)
     if token is None:
         raise HTTPException(409, state.problem or "Can't save")
+    # As far as what it answers covers
+    _get_target(session, project, current_user, record.request, path)
     if state.head_sha != req.base and not state.exists:
         # Nothing to pull into yet
         raise HTTPException(409, "Project changed since loading; reload")
     if state.head_sha != req.base:
-        raise HTTPException(409, "Session changed since loading; pull first")
+        raise HTTPException(409, "Changed since loading; pull first")
     upstream = str(project.github_repo)
+    if record.direct and not record.branch:
+        record.branch = str(state.default_branch)
+        record.repo = upstream
     if not state.exists:
         where = record.repo
         if where is None:
-            token, _, in_fork = _get_target(session, project, current_user)
+            token, _, in_fork = _get_target(
+                session, project, current_user, record.request, path
+            )
             where = upstream
             if in_fork:
                 resp = _call_github(
@@ -576,7 +700,7 @@ def post_project_session_file(
                 break
             if resp.status_code in (401, 403):
                 raise HTTPException(
-                    502, f"Couldn't start session: {resp.text}"
+                    502, f"Couldn't start change set: {resp.text}"
                 )
             if where != upstream and attempt == 2:
                 _call_github(
@@ -587,7 +711,7 @@ def post_project_session_file(
                 )
             time.sleep(2)
         else:
-            raise HTTPException(502, f"Couldn't start session: {resp.text}")
+            raise HTTPException(502, f"Couldn't start change set: {resp.text}")
         # Kept now, so a failed save below doesn't lose the branch
         record.repo = where
         session.add(record)
@@ -606,34 +730,43 @@ def post_project_session_file(
         token,
         params={"ref": record.branch},
     )
+    message = req.message or f"Edit {path}"
     body: dict[str, Any] = {
-        "message": req.message or f"Edit {path}",
         "content": base64.b64encode(req.text.encode()).decode(),
         "branch": record.branch,
     }
     # The App commits on the editor's behalf; in a fork it's them already.
-    # GitHub credits a commit to whoever has its email, so only a verified
-    # one, or else it's the App's.
-    if current_user.email_verified:
-        author_email: str | None = current_user.email
-    elif current_user.github_username:
+    # GitHub credits a commit to whoever has its email, so it's only an
+    # author's if it's theirs for sure, and otherwise named in the message,
+    # where it isn't linked to anyone.
+    author_email: str | None = None
+    if current_user and current_user.email_verified:
+        author_email = current_user.email
+    elif current_user and current_user.github_username:
         author_email = (
             f"{current_user.github_username}@users.noreply.github.com"
         )
-    else:
-        author_email = None
+    name = (
+        current_user.full_name or current_user.account.name
+        if current_user
+        else record.author_name
+    )
     if not in_fork and author_email:
-        body["author"] = {
-            "name": current_user.full_name or current_user.account.name,
-            "email": author_email,
-        }
+        body["author"] = {"name": name, "email": author_email}
+    elif not in_fork and (name or record.author_email):
+        given = current_user.email if current_user else record.author_email
+        trailer = " ".join(
+            part for part in (name, f"<{given}>" if given else None) if part
+        )
+        message = f"{message}\n\nSuggested-by: {trailer}"
+    body["message"] = message
     if existing.ok and isinstance(existing.json(), dict):
         body["sha"] = existing.json()["sha"]
     resp = _call_github(
         "PUT", f"/repos/{where}/contents/{url_path}", token, json=body
     )
     if resp.status_code == 409:
-        raise HTTPException(409, "Session changed since loading; pull first")
+        raise HTTPException(409, "Changed since loading; pull first")
     if not resp.ok:
         raise HTTPException(502, f"Couldn't save {path}: {resp.text}")
     commit_sha = str(resp.json()["commit"]["sha"])
@@ -641,27 +774,36 @@ def post_project_session_file(
         expire_shared_read_clone(project, record.branch, head=commit_sha)
     record.commit_shas = [*record.commit_shas, commit_sha]
     record.updated = utcnow()
+    # An edit's done as it's saved
+    if record.direct:
+        _complete(session, record, current_user)
     session.add(record)
     session.commit()
     session.refresh(record)
-    return _get_state(session, project, current_user, record, repo)[0]
+    state = _get_state(session, project, current_user, record, repo)[0]
+    if record.direct:
+        state.head_sha = commit_sha
+    return state
 
 
 @router.post(
-    "/projects/{owner_name}/{project_name}/sessions/{session_id}/pull"
+    "/projects/{owner_name}/{project_name}/change-sets/{change_set_id}/pull"
 )
-def post_project_session_pull(
+def post_project_change_set_pull(
     owner_name: str,
     project_name: str,
-    session_id: uuid.UUID,
+    change_set_id: uuid.UUID,
     session: SessionDep,
-    current_user: CurrentUser,
-) -> SessionState:
-    """Merge the default branch into a session, bringing in changes made
+    current_user: CurrentUserOptional,
+    secret: str | None = SecretHeader,
+) -> ChangeSetState:
+    """Merge the default branch into a change set, bringing in changes made
     there since it started.
     """
     project = _get_project(owner_name, project_name, session, current_user)
-    record = _get_record(session, project, current_user, session_id)
+    record = _get_record(session, project, current_user, change_set_id, secret)
+    if record.direct:
+        raise HTTPException(400, "Saved straight to default branch")
     repo = get_repo(
         project=project, user=current_user, session=session, read_only=True
     )
@@ -691,14 +833,14 @@ def post_project_session_pull(
         json={
             "base": record.branch,
             "head": state.default_branch,
-            "commit_message": f"Merge {state.default_branch} into session",
+            "commit_message": f"Merge {state.default_branch} into change set",
         },
     )
     if resp.status_code == 409:
         raise HTTPException(
             409, f"Conflicts with {state.default_branch}; resolve on GitHub"
         )
-    # Sessions' tokens can't write workflows, which would run in CI
+    # Change sets' tokens can't write workflows, which would run in CI
     if resp.status_code not in (201, 204) and "workflow" in resp.text:
         raise HTTPException(
             409,
@@ -719,21 +861,24 @@ def post_project_session_pull(
 
 
 @router.post(
-    "/projects/{owner_name}/{project_name}/sessions/{session_id}/submit"
+    "/projects/{owner_name}/{project_name}/change-sets/{change_set_id}/submit"
 )
-def post_project_session_submission(
+def post_project_change_set_submission(
     owner_name: str,
     project_name: str,
-    session_id: uuid.UUID,
-    req: SessionSubmission,
+    change_set_id: uuid.UUID,
+    req: ChangeSetSubmission,
     session: SessionDep,
-    current_user: CurrentUser,
-) -> SessionState:
-    """Submit a session for review as a pull request. Saving to it after
-    updates the pull request.
+    current_user: CurrentUserOptional,
+    secret: str | None = SecretHeader,
+) -> ChangeSetState:
+    """Submit a change set for review as a pull request, completing the
+    request it answers. Saving to it after updates the pull request.
     """
     project = _get_project(owner_name, project_name, session, current_user)
-    record = _get_record(session, project, current_user, session_id)
+    record = _get_record(session, project, current_user, change_set_id, secret)
+    if record.direct:
+        raise HTTPException(400, "Saved straight to default branch")
     repo = get_repo(
         project=project, user=current_user, session=session, read_only=True
     )
@@ -742,7 +887,11 @@ def post_project_session_submission(
         raise HTTPException(400, state.problem or "Nothing saved yet")
     upstream = str(project.github_repo)
     head = f"{str(record.repo).split('/')[0]}:{record.branch}"
-    name = current_user.full_name or current_user.account.name
+    name = (
+        current_user.full_name or current_user.account.name
+        if current_user
+        else record.author_name or "someone with a link"
+    )
     note = f"\n\n{req.body.strip()}" if req.body and req.body.strip() else ""
     resp = _call_github(
         "GET",
@@ -761,7 +910,7 @@ def post_project_session_submission(
                 "title": req.title,
                 "head": head,
                 "base": state.default_branch,
-                "body": f"Suggested by {name} in a Calkit session.{note}",
+                "body": f"Suggested by {name} on Calkit.{note}",
                 "maintainer_can_modify": True,
             },
         )
@@ -772,26 +921,30 @@ def post_project_session_submission(
     record.pr_number = number
     record.status = "submitted"
     record.updated = utcnow()
+    _complete(session, record, current_user)
     session.add(record)
     session.commit()
     session.refresh(record)
     return _get_state(session, project, current_user, record, repo)[0]
 
 
-@router.patch("/projects/{owner_name}/{project_name}/sessions/{session_id}")
-def patch_project_session(
+@router.patch(
+    "/projects/{owner_name}/{project_name}/change-sets/{change_set_id}"
+)
+def patch_project_change_set(
     owner_name: str,
     project_name: str,
-    session_id: uuid.UUID,
-    req: SessionPatch,
+    change_set_id: uuid.UUID,
+    req: ChangeSetPatch,
     session: SessionDep,
-    current_user: CurrentUser,
-) -> SessionPublic:
-    """Rename a session, or archive it once its work is done, or bring it
+    current_user: CurrentUserOptional,
+    secret: str | None = SecretHeader,
+) -> ChangeSetPublic:
+    """Rename a change set, or archive it once its work is done, or bring it
     back.
     """
     project = _get_project(owner_name, project_name, session, current_user)
-    record = _get_record(session, project, current_user, session_id)
+    record = _get_record(session, project, current_user, change_set_id, secret)
     if req.title is not None:
         record.title = req.title
     if req.archived is not None:
@@ -803,19 +956,22 @@ def patch_project_session(
     return _to_public(project, record)
 
 
-@router.delete("/projects/{owner_name}/{project_name}/sessions/{session_id}")
-def delete_project_session(
+@router.delete(
+    "/projects/{owner_name}/{project_name}/change-sets/{change_set_id}"
+)
+def delete_project_change_set(
     owner_name: str,
     project_name: str,
-    session_id: uuid.UUID,
+    change_set_id: uuid.UUID,
     session: SessionDep,
-    current_user: CurrentUser,
-) -> SessionPublic:
-    """Close a session that wasn't submitted, archiving it, and leaving its
-    branch, if any, on GitHub.
+    current_user: CurrentUserOptional,
+    secret: str | None = SecretHeader,
+) -> ChangeSetPublic:
+    """Close a change set that wasn't submitted, archiving it, and leaving
+    its branch, if any, on GitHub.
     """
     project = _get_project(owner_name, project_name, session, current_user)
-    record = _get_record(session, project, current_user, session_id)
+    record = _get_record(session, project, current_user, change_set_id, secret)
     if record.status != "open":
         raise HTTPException(400, "Close its pull request on GitHub instead")
     record.status = "closed"

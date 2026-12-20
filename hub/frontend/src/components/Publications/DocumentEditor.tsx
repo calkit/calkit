@@ -73,6 +73,7 @@ import { type ProjectFile, ext, loadLatexProject } from "../../lib/latexProject"
 import { decodeBase64Utf8 } from "../../lib/strings"
 import CodeEditorPane from "../Common/CodeEditorPane"
 import CommentsPanel from "../Common/CommentsPanel"
+import CollabRequestModal from "../Projects/CollabRequestModal"
 import DiscardChangesDialog from "../Common/DiscardChangesDialog"
 import ComponentModal, { type ComponentTarget } from "./ComponentModal"
 import PublicationView from "./PublicationView"
@@ -97,10 +98,20 @@ interface DocumentEditorProps {
   // Whether saving can commit to the default branch, rather than only
   // suggest changes
   canWrite?: boolean
-  // The session suggested changes are saved to, "new" for one started on
-  // the first save, or none to edit directly, if allowed
-  session?: string
-  onSessionChange?: (session: string | undefined) => void
+  // The change set suggested changes are saved to, "new" for one started
+  // on the first save, or none to edit directly, if allowed
+  changeSet?: string
+  onChangeSetChange?: (changeSet: string | undefined) => void
+  // The request a new change set answers: its link's token, or, for one
+  // sent to the user, its ID, and whether anyone can answer it, signed in or
+  // not
+  requestToken?: string
+  requestId?: string
+  requestAllowsAnyone?: boolean
+  // What the request asks, e.g., its message, shown while answering it
+  requestNote?: string | null
+  // Whether the project is public, for whom a request can be for
+  isPublic?: boolean
 }
 
 // How long typing pauses before the draft renders, unless the engine says,
@@ -471,6 +482,11 @@ function InsertComponentModal({
   )
 }
 
+// Where the secret making a change set someone's is kept, for someone not
+// signed in
+const getSecretKey = (changeSetId: string) =>
+  `calkit:change-set-secret:${changeSetId}`
+
 const DocumentEditor = ({
   engine,
   isOpen,
@@ -485,8 +501,13 @@ const DocumentEditor = ({
   onCommentsOpenChange: onCommentsOpenChangeProp,
   publication,
   canWrite = true,
-  session,
-  onSessionChange,
+  changeSet,
+  onChangeSetChange,
+  requestToken,
+  requestId,
+  requestAllowsAnyone = false,
+  requestNote,
+  isPublic = false,
 }: DocumentEditorProps) => {
   const showToast = useCustomToast()
   const queryClient = useQueryClient()
@@ -553,49 +574,83 @@ const DocumentEditor = ({
   const previewPath = engine.getPreviewPath(activePath, docPath)
   const defaultMessage = `Update ${docPath}`
   const [commitMessage, setCommitMessage] = useState(defaultMessage)
-  // Suggesting saves to a session of the user's: a branch, submitted as a
-  // pull request. Its files load at its head, since a branch just pushed
+  // Suggesting saves to a change set of the user's: a branch, submitted as
+  // a pull request. Its files load at its head, since a branch just pushed
   // may not be in the hub's clone yet.
-  const suggesting = !canWrite || session !== undefined
-  const initialSessionId = session && session !== "new" ? session : null
-  const [sessionId, setSessionId] = useState<string | null>(initialSessionId)
-  const sessionIdRef = useRef(sessionId)
-  sessionIdRef.current = sessionId
-  const sessionHeadRef = useRef<string | null>(null)
-  const sessionKey = ["projects", ownerName, projectName, "sessions", sessionId]
-  const fetchSession = async () => {
-    const state = await ProjectsService.getProjectSession({
+  const suggesting = !canWrite || changeSet !== undefined
+  const initialChangeSetId = changeSet && changeSet !== "new" ? changeSet : null
+  const [changeSetId, setChangeSetId] = useState<string | null>(
+    initialChangeSetId,
+  )
+  const changeSetIdRef = useRef(changeSetId)
+  changeSetIdRef.current = changeSetId
+  const changeSetHeadRef = useRef<string | null>(null)
+  const changeSetKey = [
+    "projects",
+    ownerName,
+    projectName,
+    "change-sets",
+    changeSetId,
+  ]
+  // Someone not signed in, answering a request anyone can, whose change set
+  // is theirs by a secret kept in the browser
+  const anonymous = !user && requestAllowsAnyone
+  const [authorName, setAuthorName] = useState("")
+  const [authorEmail, setAuthorEmail] = useState("")
+  const getSecretHeaders = () => {
+    const secret = changeSetIdRef.current
+      ? localStorage.getItem(getSecretKey(changeSetIdRef.current))
+      : null
+    return secret ? { "X-Change-Set-Secret": secret } : {}
+  }
+  const fetchChangeSet = async () => {
+    const state = await ProjectsService.getProjectChangeSet({
       owner_name: ownerName,
       project_name: projectName,
-      session_id: sessionIdRef.current!,
+      change_set_id: changeSetIdRef.current!,
+      ...getSecretHeaders(),
     }).then((response) => response.data)
-    sessionHeadRef.current = state.exists ? state.head_sha ?? null : null
+    changeSetHeadRef.current = state.exists ? state.head_sha ?? null : null
     queryClient.setQueryData(
-      ["projects", ownerName, projectName, "sessions", state.id],
+      ["projects", ownerName, projectName, "change-sets", state.id],
       state,
     )
     return state
   }
-  const sessionQuery = useQuery({
-    queryKey: sessionKey,
-    queryFn: fetchSession,
-    enabled: suggesting && isOpen && Boolean(sessionId),
+  const changeSetQuery = useQuery({
+    queryKey: changeSetKey,
+    queryFn: fetchChangeSet,
+    enabled: suggesting && isOpen && Boolean(changeSetId),
     staleTime: 0,
   })
-  const contribution = suggesting && sessionId ? sessionQuery.data : undefined
-  const saveToSession = async (
+  const contribution =
+    suggesting && changeSetId ? changeSetQuery.data : undefined
+  const saveToChangeSet = async (
     files: { path: string; text: string }[],
     message: string,
     savedOn: string | null,
   ) => {
     let base = savedOn
-    if (!sessionIdRef.current) {
-      const created = await ProjectsService.postProjectSession({
+    if (!changeSetIdRef.current) {
+      const created = await ProjectsService.postProjectChangeSet({
         owner_name: ownerName,
         project_name: projectName,
-        sessionPost: { doc_path: docPath },
+        changeSetPost: {
+          doc_path: docPath,
+          request_token: requestToken || null,
+          request_id: requestToken ? null : requestId || null,
+          author_name: anonymous ? authorName.trim() || null : null,
+          author_email: anonymous ? authorEmail.trim() || null : null,
+        },
       }).then((response) => response.data)
-      // Unsaved edits are kept under the session from here on
+      if (created.secret) {
+        try {
+          localStorage.setItem(getSecretKey(created.id), created.secret)
+        } catch {
+          // Not allowed, so it's only theirs till they leave
+        }
+      }
+      // Unsaved edits are kept under the change set from here on
       writeUnsaved(created.id)
       try {
         localStorage.removeItem(getUnsavedKey("new"))
@@ -603,23 +658,24 @@ const DocumentEditor = ({
         // Not allowed, so nothing was kept
       }
       queryClient.invalidateQueries({
-        queryKey: ["projects", ownerName, projectName, "sessions"],
+        queryKey: ["projects", ownerName, projectName, "change-sets"],
         exact: true,
       })
-      sessionIdRef.current = created.id
-      setSessionId(created.id)
-      onSessionChange?.(created.id)
+      changeSetIdRef.current = created.id
+      setChangeSetId(created.id)
+      onChangeSetChange?.(created.id)
     }
     for (const { path, text } of files) {
-      const state = await ProjectsService.postProjectSessionFile({
+      const state = await ProjectsService.postProjectChangeSetFile({
         owner_name: ownerName,
         project_name: projectName,
-        session_id: sessionIdRef.current!,
-        sessionFile: { path, text, message, base: base ?? "" },
+        change_set_id: changeSetIdRef.current!,
+        changeSetFile: { path, text, message, base: base ?? "" },
+        ...getSecretHeaders(),
       }).then((response) => response.data)
-      sessionHeadRef.current = state.head_sha ?? null
+      changeSetHeadRef.current = state.head_sha ?? null
       queryClient.setQueryData(
-        ["projects", ownerName, projectName, "sessions", state.id],
+        ["projects", ownerName, projectName, "change-sets", state.id],
         state,
       )
       base = state.head_sha ?? null
@@ -632,11 +688,11 @@ const DocumentEditor = ({
     isEditable: (path) => engine.editable.has(ext(path)),
     editorName: engine.name,
     ...(suggesting && {
-      saveFiles: saveToSession,
+      saveFiles: saveToChangeSet,
       // Before the first save, it builds on the default branch
       fetchHead: async () => {
-        if (sessionIdRef.current) {
-          const state = await fetchSession()
+        if (changeSetIdRef.current) {
+          const state = await fetchChangeSet()
           if (state.exists) return state.head_sha ?? null
         }
         const head = await ProjectsService.getProjectGitRemoteHead({
@@ -651,7 +707,7 @@ const DocumentEditor = ({
     loadLatexProject(ownerName, projectName, docPath, deps, {
       fresh,
       kinds: engine.kinds,
-      ref: suggesting ? sessionHeadRef.current ?? undefined : undefined,
+      ref: suggesting ? changeSetHeadRef.current ?? undefined : undefined,
     })
   // Unsaved edits, kept in the browser between visits, e.g., while signing
   // in to save, with what they were edited on to merge them with what's
@@ -660,7 +716,7 @@ const DocumentEditor = ({
     `calkit:unsaved:${ownerName}/${projectName}/${docPath}:${
       id ?? (suggesting ? "new" : "edit")
     }`
-  const writeUnsaved = (id: string | null = sessionIdRef.current) => {
+  const writeUnsaved = (id: string | null = changeSetIdRef.current) => {
     const key = getUnsavedKey(id)
     const edits: Record<string, { base: string; text: string }> = {}
     for (const path of git.dirtyRef.current) {
@@ -688,10 +744,11 @@ const DocumentEditor = ({
   }
   const pullMain = async () => {
     try {
-      await ProjectsService.postProjectSessionPull({
+      await ProjectsService.postProjectChangeSetPull({
         owner_name: ownerName,
         project_name: projectName,
-        session_id: sessionIdRef.current!,
+        change_set_id: changeSetIdRef.current!,
+        ...getSecretHeaders(),
       })
       await pull()
     } catch (e) {
@@ -708,27 +765,29 @@ const DocumentEditor = ({
     return () => window.clearInterval(timer)
   }, [ready, isOpen])
   const submitModal = useDisclosure()
+  const shareModal = useDisclosure()
   const [submitTitle, setSubmitTitle] = useState("")
   const [submitNote, setSubmitNote] = useState("")
   const [submitting, setSubmitting] = useState(false)
   const submit = async () => {
     setSubmitting(true)
     try {
-      const state = await ProjectsService.postProjectSessionSubmission({
+      const state = await ProjectsService.postProjectChangeSetSubmission({
         owner_name: ownerName,
         project_name: projectName,
-        session_id: sessionIdRef.current!,
-        sessionSubmission: {
+        change_set_id: changeSetIdRef.current!,
+        ...getSecretHeaders(),
+        changeSetSubmission: {
           title: submitTitle || `Suggestions for ${docPath}`,
           body: submitNote || null,
         },
       }).then((response) => response.data)
       queryClient.setQueryData(
-        ["projects", ownerName, projectName, "sessions", state.id],
+        ["projects", ownerName, projectName, "change-sets", state.id],
         state,
       )
       queryClient.invalidateQueries({
-        queryKey: ["projects", ownerName, projectName, "sessions"],
+        queryKey: ["projects", ownerName, projectName, "change-sets"],
         exact: true,
       })
       submitModal.onClose()
@@ -752,8 +811,8 @@ const DocumentEditor = ({
       "document-project",
       engine.name,
       docPath,
-      // A session's files are at its own head
-      initialSessionId ?? (suggesting ? "new" : "edit"),
+      // A change set's files are at its own head
+      initialChangeSetId ?? (suggesting ? "new" : "edit"),
     ],
     // Fresh, at least as new as the commit read first, which is what saving
     // checks against. Without the document itself, nothing opens to edit,
@@ -781,7 +840,7 @@ const DocumentEditor = ({
       const fromNew = !suggesting && !localStorage.getItem(getUnsavedKey(null))
       const kept = JSON.parse(
         localStorage.getItem(
-          getUnsavedKey(fromNew ? "new" : sessionIdRef.current),
+          getUnsavedKey(fromNew ? "new" : changeSetIdRef.current),
         ) ?? "{}",
       ) as Record<string, { base: string; text: string }>
       if (fromNew) localStorage.removeItem(getUnsavedKey("new"))
@@ -1294,7 +1353,7 @@ const DocumentEditor = ({
   const requestSaveRef = useRef(() => {})
   const requestSave = () => {
     if (git.saving || !ready) return
-    if (suggesting && !user) {
+    if (suggesting && !user && !anonymous) {
       if (git.dirtyRef.current.size > 0) signInToSave()
       return
     }
@@ -1345,7 +1404,7 @@ const DocumentEditor = ({
           commitModal.onClose()
           showToast(
             "Saved",
-            suggesting ? "Saved to session" : "Changes committed",
+            suggesting ? "Saved to change set" : "Changes committed",
             "success",
           )
           return
@@ -1442,6 +1501,27 @@ const DocumentEditor = ({
         >
           <Flex align="center" gap={3} px={4} py={2} borderBottomWidth="1px">
             <Text fontWeight="bold">{activePath}</Text>
+            {/* Those who can't edit only suggest, which they should know */}
+            {!canWrite && (
+              <Tooltip label="Saves go in change set for owners to review">
+                <Badge colorScheme="purple" variant="subtle" tabIndex={0}>
+                  Suggesting
+                </Badge>
+              </Tooltip>
+            )}
+            {requestNote && (
+              <Tooltip label={requestNote} whiteSpace="pre-line">
+                <Text
+                  fontSize="sm"
+                  color="ui.dim"
+                  maxW="320px"
+                  isTruncated
+                  tabIndex={0}
+                >
+                  {requestNote}
+                </Text>
+              </Tooltip>
+            )}
             {git.dirty.size > 0 && (
               <Badge colorScheme="orange" variant="subtle">
                 {git.dirty.size} unsaved
@@ -1481,20 +1561,25 @@ const DocumentEditor = ({
                 </MenuButton>
                 <MenuList zIndex="popover">
                   <MenuItem
-                    onClick={() => onSessionChange?.(undefined)}
+                    onClick={() => onChangeSetChange?.(undefined)}
                     isDisabled={!suggesting || git.dirty.size > 0}
                   >
                     Editing: save to{" "}
                     {contribution?.default_branch ?? "default branch"}
                   </MenuItem>
                   <MenuItem
-                    onClick={() => onSessionChange?.("new")}
+                    onClick={() => onChangeSetChange?.("new")}
                     isDisabled={suggesting || git.dirty.size > 0}
                   >
-                    Suggesting: save to session for review
+                    Suggesting: save to change set for review
                   </MenuItem>
                 </MenuList>
               </Menu>
+            )}
+            {canWrite && (
+              <Button size="sm" variant="ghost" onClick={shareModal.onOpen}>
+                Share
+              </Button>
             )}
             {contribution?.pr_url && (
               <Link
@@ -1528,7 +1613,7 @@ const DocumentEditor = ({
               }
               title={contribution?.problem || undefined}
             >
-              {suggesting && !user ? "Sign in to save" : "Save"}
+              {suggesting && !user && !anonymous ? "Sign in to save" : "Save"}
             </Button>
             {contribution?.exists && contribution.status === "open" && (
               <Button
@@ -1907,6 +1992,16 @@ const DocumentEditor = ({
           </ModalBody>
         </ModalContent>
       </Modal>
+      {canWrite && (
+        <CollabRequestModal
+          isOpen={shareModal.isOpen}
+          onClose={shareModal.onClose}
+          ownerName={ownerName}
+          projectName={projectName}
+          isPublic={isPublic}
+          target={{ kind: "document", path: docPath }}
+        />
+      )}
       <Modal
         isOpen={commitModal.isOpen}
         onClose={commitModal.onClose}
@@ -1933,6 +2028,30 @@ const DocumentEditor = ({
               onChange={(e) => setCommitMessage(e.target.value)}
               placeholder={defaultMessage}
             />
+            {/* Named in its commits, if they like, before it's made */}
+            {anonymous && !changeSetId && (
+              <VStack align="stretch" spacing={3} mt={4}>
+                <FormControl>
+                  <FormLabel fontSize="sm">Your name</FormLabel>
+                  <Input
+                    autoComplete="name"
+                    value={authorName}
+                    onChange={(e) => setAuthorName(e.target.value)}
+                    placeholder="Optional"
+                  />
+                </FormControl>
+                <FormControl>
+                  <FormLabel fontSize="sm">Your email</FormLabel>
+                  <Input
+                    type="email"
+                    autoComplete="email"
+                    value={authorEmail}
+                    onChange={(e) => setAuthorEmail(e.target.value)}
+                    placeholder="Optional"
+                  />
+                </FormControl>
+              </VStack>
+            )}
           </ModalBody>
           <ModalFooter gap={3}>
             <Button
@@ -2015,7 +2134,7 @@ const DocumentEditor = ({
             return
           }
           leavingRef.current = true
-          localStorage.removeItem(getUnsavedKey(sessionIdRef.current))
+          localStorage.removeItem(getUnsavedKey(changeSetIdRef.current))
           if (blocker.status === "blocked") blocker.proceed()
           else close()
         }}

@@ -40,38 +40,43 @@ one built into a site, e.g., with Quarto or MyST, is listed by its source.
 
 Anyone with the link to a public project can open its Quarto, Typst, MyST,
 and Markdown documents in the hub's editor, without signing in.
-Saving asks them to sign in and brings them back with their edits.
 Unsaved edits are kept in the browser between visits.
 
 Collaborators who can write to the project are editing:
 they save to its default branch.
 They can switch to suggesting from the editor's toolbar.
 Everyone else is suggesting:
-they save to a session, a branch of their own,
+they save to a change set, a branch of their own,
 which they can pull the default branch into when it has changes
 they don't have.
-Comments made in the editor go in the session too,
+Comments made in the editor go in the change set too,
 since they're kept in the document's source.
 When they're done, Submit opens a pull request for you to review and merge.
-Their open sessions are listed on the Documents page,
-where they can resume them,
-and all of them, numbered, on the project's Collaboration page,
-where they archive each once its work is done,
-which keeps it in the project's history of sessions.
 
-A session goes in a fork of the project's repo
-in its editor's own GitHub account,
+To ask someone for comments, suggestions, or edits,
+select **Share** in the editor, or **New request** on the project's
+Collaboration page.
+Send the request to an email, or make a link anyone can use,
+and say who can answer it:
+
+- Anyone with the link, without signing in.
+  They can give a name and email for their commits.
+- Someone signed in to Calkit, with the address you sent it to, if any.
+  Accepting a request on a private project lets them read it.
+- Someone signed in with GitHub, whose suggestions go in their own fork.
+
+Except for that last option, changes go on a branch in your repo,
+which Calkit's GitHub App pushes,
+so once submitted, your GitHub Actions run them with your repo's secrets.
+Someone suggesting without being asked does so in their own fork,
 so your GitHub Actions treat it like any outsider's pull request,
 without your repo's secrets.
-This needs them to sign in with GitHub.
-To let someone without a GitHub account suggest changes,
-add them as a collaborator, or send them an invite link,
-with Session access.
-Their sessions then go on a branch in your repo,
-which Calkit's GitHub App pushes,
-so once submitted, your GitHub Actions run their changes
-with your repo's secrets:
-only give Session access to people you trust.
+A request to edit lets them save straight to the default branch.
+
+Requests sent to you are listed on your Requests page,
+soonest due first.
+The Collaboration page lists the project's requests and change sets,
+numbered, where each is archived once its work is done.
 
 ## Citing project components
 

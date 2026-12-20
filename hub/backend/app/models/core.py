@@ -956,7 +956,10 @@ class Project(ProjectBase, table=True):
     google_files: list["ProjectGoogleFile"] = Relationship(
         back_populates="project", cascade_delete=True
     )
-    sessions: list["ProjectSession"] = Relationship(
+    collab_requests: list["CollabRequest"] = Relationship(
+        back_populates="project", cascade_delete=True
+    )
+    change_sets: list["ChangeSet"] = Relationship(
         back_populates="project", cascade_delete=True
     )
     project_comments: list["ProjectComment"] = Relationship(
@@ -1128,10 +1131,6 @@ class UserProjectAccess(SQLModel, table=True):
     # The permission GitHub reports for this user on the repo ("read"/"write"/
     # "admin"), or None if GitHub grants none. Cache and drift signal.
     github_access: str | None = Field(default=None, max_length=32)
-    # Whether the hub's GitHub App pushes their editing sessions to the
-    # project's own repo, where its CI runs them with its secrets, rather
-    # than to a fork of theirs
-    can_push_sessions: bool = Field(default=False)
     invited_by_user_id: uuid.UUID | None = Field(
         default=None, foreign_key="user.id"
     )
@@ -1406,17 +1405,12 @@ class ProjectInvitation(SQLModel, table=True):
     max_uses: int | None = Field(default=None)
     use_count: int = Field(default=0)
     revoked: bool = Field(default=False)
-    # Grants pushing editing sessions to the project's repo; see
-    # UserProjectAccess
-    can_push_sessions: bool = Field(default=False)
     # Relationships
     project: Project = Relationship(back_populates="invitations")
 
     @computed_field
     @property
     def role_name(self) -> str:
-        if self.can_push_sessions and self.role_id == ROLE_IDS["read"]:
-            return "session"
         return ROLE_NAMES[self.role_id]
 
     @property
@@ -1433,8 +1427,7 @@ class ProjectInvitation(SQLModel, table=True):
 class ProjectInvitationPost(SQLModel):
     # Invite links grant collaborator access only — never admin or owner.
     # Admins are added deliberately (not via a shareable link).
-    # "session" is read access plus pushing editing sessions to the repo
-    role: Literal["read", "session", "write"] = "write"
+    role: Literal["read", "write"] = "write"
     expires_days: int | None = Field(default=None, ge=1, le=365)
     max_uses: int | None = Field(default=None, ge=1)
     # Optional label; and an address to email the invite link to.
@@ -1929,39 +1922,123 @@ class OverleafLink(SQLModel, table=True):
     project: Project = Relationship(back_populates="overleaf_links")
 
 
-class ProjectSession(SQLModel, table=True):
-    """A slice of work on a project by one person, from when they open it
-    until they archive it: saves straight to the default branch, or commits
-    on a branch of its own, submitted as a pull request for review.
+class CollabRequest(SQLModel, table=True):
+    """A request to work on part of a project: to comment on, suggest
+    changes to, or edit it, e.g., a document, sent to someone by a writer,
+    or, inbound, made by someone who started suggesting changes unasked.
+    Those sent to someone are their to-do list, e.g., a PI's reviews.
 
-    It's worked on in the hub's editor, e.g., by someone suggesting
-    changes, or in a workspace on a machine, e.g., a worktree that
-    ``calkit new session`` or the hub made for it, where the coding agents
-    and terminals running are the session's.
+    It's answered in any number of change sets linked to it, so what came
+    from which request, e.g., a link sent out, is known. An outbound one is
+    used by an unguessable link, of which only the hash is kept, as for
+    ``ProjectInvitation``.
+    """
 
-    Not ``Session``, which is SQLModel's database session.
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    project_id: uuid.UUID = Field(foreign_key="project.id", index=True)
+    direction: Literal["outbound", "inbound"] = Field(
+        default="outbound", sa_type=sqlalchemy.String(16)
+    )
+    # Who asked: a writer for an outbound one, or whoever started suggesting
+    created_by_user_id: uuid.UUID | None = Field(
+        default=None, foreign_key="user.id", ondelete="SET NULL"
+    )
+    token_hash: str | None = Field(
+        default=None, unique=True, index=True, max_length=64
+    )
+    action: Literal["comment", "suggest", "edit"] = Field(
+        default="suggest", sa_type=sqlalchemy.String(16)
+    )
+    # What it's for, e.g., "project", "document", "path", "section",
+    # "figure", "publication", "release", "stage", "reference", or "dataset",
+    # at a path in the project, and, inside that, a key, e.g., a section's
+    # label, if any
+    target_kind: str = Field(default="project", max_length=32)
+    target_path: str | None = Field(default=None, max_length=1024)
+    target_key: str | None = Field(default=None, max_length=255)
+    # Who it's for, if not anyone with the link
+    recipient_user_id: uuid.UUID | None = Field(
+        default=None, foreign_key="user.id", ondelete="SET NULL"
+    )
+    recipient_email: str | None = Field(default=None, max_length=320)
+    recipient_name: str | None = Field(default=None, max_length=255)
+    # Who can fulfill it: anyone with the link, who may give a name and
+    # email for their commits; someone signed in to Calkit, with the
+    # recipient's verified email, if one is given; or someone signed in with
+    # GitHub, whose suggestions go in a fork of theirs
+    identity: Literal["anyone", "account", "github"] = Field(
+        default="account", sa_type=sqlalchemy.String(16)
+    )
+    title: str | None = Field(default=None, max_length=255)
+    message: str | None = Field(
+        default=None, sa_column=sqlalchemy.Column(sqlalchemy.Text)
+    )
+    # Soft deadline, e.g., to sort a recipient's requests by; expiring is
+    # what stops it working
+    due: datetime | None = None
+    expires: datetime | None = None
+    # Pending until whoever it's for accepts it, then in progress till it's
+    # completed, e.g., by their change set's being submitted, or else
+    # cancelled by whoever asked, or declined
+    status: Literal[
+        "pending", "accepted", "completed", "cancelled", "declined"
+    ] = Field(default="pending", sa_type=sqlalchemy.String(16))
+    # Accepting one for someone grants them what it asks of them, e.g.,
+    # reading a private project to comment on it, which only adds to access
+    # they have, and puts it on their list of requests
+    accepted: datetime | None = None
+    accepted_by_user_id: uuid.UUID | None = Field(
+        default=None, foreign_key="user.id", ondelete="SET NULL"
+    )
+    completed: datetime | None = None
+    # Who completed it, or, for someone not signed in, their email, if any
+    completed_by_user_id: uuid.UUID | None = Field(
+        default=None, foreign_key="user.id", ondelete="SET NULL"
+    )
+    completed_by_email: str | None = Field(default=None, max_length=320)
+    created: datetime = Field(default_factory=utcnow)
+    updated: datetime = Field(default_factory=utcnow)
+    # Relationships
+    project: Project = Relationship(back_populates="collab_requests")
+    created_by: User | None = Relationship(
+        sa_relationship_kwargs={
+            "foreign_keys": "[CollabRequest.created_by_user_id]"
+        }
+    )
+    change_sets: list["ChangeSet"] = Relationship(back_populates="request")
+
+
+class ChangeSet(SQLModel, table=True):
+    """A set of changes to a project by one person, like a pull request:
+    commits on a branch of its own, submitted for review, or straight to the
+    default branch, until they archive it. Comments count, since they're in
+    the project's files.
+
+    Made in the hub's editor so far, e.g., by someone suggesting changes, in
+    answer to a request or not.
     """
 
     __table_args__ = (
         sqlalchemy.UniqueConstraint(
-            "project_id", "number", name="uq_projectsession_project_number"
-        ),
-        # One open session per workspace, so what runs there, e.g., a coding
-        # agent its machine reports, is that session's
-        sqlalchemy.Index(
-            "uq_projectsession_open_workspace",
-            "machine_id",
-            "workspace_path",
-            unique=True,
-            postgresql_where=sqlalchemy.text(
-                "archived IS NULL AND machine_id IS NOT NULL"
-            ),
+            "project_id", "number", name="uq_changeset_project_number"
         ),
     )
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     project_id: uuid.UUID = Field(foreign_key="project.id", index=True)
-    user_id: uuid.UUID = Field(
-        foreign_key="user.id", ondelete="CASCADE", index=True
+    # Who made it, or None for someone with a request's link who isn't
+    # signed in, who may have given a name and email
+    user_id: uuid.UUID | None = Field(
+        default=None, foreign_key="user.id", ondelete="SET NULL", index=True
+    )
+    author_name: str | None = Field(default=None, max_length=255)
+    author_email: str | None = Field(default=None, max_length=320)
+    # What lets someone not signed in change it, hashed
+    secret_hash: str | None = Field(default=None, max_length=64)
+    request_id: uuid.UUID | None = Field(
+        default=None,
+        foreign_key="collabrequest.id",
+        ondelete="SET NULL",
+        index=True,
     )
     # Counted per project, e.g., 12 for #12
     number: int
@@ -1977,20 +2054,6 @@ class ProjectSession(SQLModel, table=True):
     status: Literal["open", "submitted", "merged", "closed"] = Field(
         default="open", sa_type=sqlalchemy.String(16)
     )
-    # Where it's worked on: a checkout on a machine, e.g., a worktree made
-    # for it, matching a MachineWorkspace by path, or else the hub
-    machine_id: uuid.UUID | None = Field(
-        default=None, foreign_key="machine.id", ondelete="SET NULL"
-    )
-    workspace_path: str | None = Field(default=None, max_length=4096)
-    # Coding agents that ran in it, e.g., {"tool": "claude", "id": ...,
-    # "name": ..., "started": ..., "ended": ...}, with the ID to resume one
-    agents: list[dict] = Field(
-        default_factory=list,
-        sa_column=sqlalchemy.Column(
-            sqlalchemy.JSON, nullable=False, server_default="[]"
-        ),
-    )
     # Commits it made, in order
     commit_shas: list[str] = Field(
         default_factory=list,
@@ -2003,8 +2066,11 @@ class ProjectSession(SQLModel, table=True):
     created: datetime = Field(default_factory=utcnow)
     updated: datetime = Field(default_factory=utcnow)
     # Relationships
-    project: Project = Relationship(back_populates="sessions")
-    user: User = Relationship()
+    project: Project = Relationship(back_populates="change_sets")
+    user: User | None = Relationship(
+        sa_relationship_kwargs={"foreign_keys": "[ChangeSet.user_id]"}
+    )
+    request: CollabRequest | None = Relationship(back_populates="change_sets")
 
 
 class ProjectGoogleFile(SQLModel, table=True):

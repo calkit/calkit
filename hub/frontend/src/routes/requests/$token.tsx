@@ -1,0 +1,117 @@
+/**
+ * A request's link: goes straight to what it asks for, e.g., a document in
+ * the editor, accepting it first for someone signed in, or else says why it
+ * can't be answered, e.g., signing in first.
+ */
+import { Button, Container, Spinner, Text, VStack } from "@chakra-ui/react"
+import { useQuery } from "@tanstack/react-query"
+import { createFileRoute, useNavigate } from "@tanstack/react-router"
+import { useEffect, useRef, useState } from "react"
+import { type CollabRequestLink, ProjectsService } from "../../client"
+import { isLoggedIn } from "../../hooks/useAuth"
+import { setPostLoginRedirect } from "../../lib/auth"
+
+export const Route = createFileRoute("/requests/$token")({
+  component: RequestLink,
+})
+
+const ASKS: Record<string, string> = {
+  comment: "comment on",
+  suggest: "suggest changes to",
+  edit: "edit",
+}
+
+// What signing in can fix
+const SIGN_IN_PROBLEMS = ["Sign in to answer", "Sign in with GitHub to answer"]
+
+function RequestLink() {
+  const { token } = Route.useParams()
+  const navigate = useNavigate()
+  const ran = useRef(false)
+  const [error, setError] = useState<string | null>(null)
+  const linkQuery = useQuery({
+    queryKey: ["collab-requests", token],
+    queryFn: () =>
+      ProjectsService.getCollabRequestLink({ token }).then(
+        (response) => response.data,
+      ),
+    retry: false,
+  })
+  const link = linkQuery.data
+  // Straight to it, with nothing to click, when it can be answered
+  const open = async (request: CollabRequestLink) => {
+    if (isLoggedIn()) {
+      try {
+        await ProjectsService.postCollabRequestAcceptance({ token })
+      } catch {
+        setError("Couldn't accept request")
+        return
+      }
+    }
+    const path = request.target_path ?? undefined
+    const toFile =
+      Boolean(path) &&
+      (request.target_kind !== "path" || /\.[\w]+$/.test(path ?? ""))
+    navigate({
+      to: "/$accountName/$projectName/documents",
+      params: {
+        accountName: request.owner_name,
+        projectName: request.project_name,
+      },
+      search: {
+        path: toFile ? path : undefined,
+        editor_open: toFile || undefined,
+        request: token,
+      },
+      replace: true,
+    })
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: opens once, when the request loads
+  useEffect(() => {
+    if (!link || link.problem || ran.current) return
+    ran.current = true
+    void open(link)
+  }, [link])
+  const signIn = () => {
+    setPostLoginRedirect(`/requests/${token}`)
+    navigate({ to: "/login" })
+  }
+  const what = link
+    ? `${link.created_by ?? "Someone"} asked ${
+        link.recipient_name || "you"
+      } to ${ASKS[link.action] ?? link.action} ${
+        link.target_path ?? link.project_name
+      }`
+    : null
+  return (
+    <Container h="100vh" justifyContent="center" centerContent>
+      <VStack gap={4} maxW="lg" textAlign="center">
+        {linkQuery.isPending || (link && !link.problem && !error) ? (
+          <Spinner size="lg" />
+        ) : linkQuery.isError ? (
+          <Text>Request not found</Text>
+        ) : (
+          <>
+            {what && <Text fontWeight="bold">{what}</Text>}
+            {link?.message && (
+              <Text color="ui.dim" whiteSpace="pre-line">
+                {link.message}
+              </Text>
+            )}
+            {link?.due && (
+              <Text fontSize="sm">
+                Due {new Date(link.due).toLocaleDateString()}
+              </Text>
+            )}
+            <Text>{error ?? link?.problem}</Text>
+            {link?.problem && SIGN_IN_PROBLEMS.includes(link.problem) && (
+              <Button variant="primary" onClick={signIn}>
+                Sign in
+              </Button>
+            )}
+          </>
+        )}
+      </VStack>
+    </Container>
+  )
+}

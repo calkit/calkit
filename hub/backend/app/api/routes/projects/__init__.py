@@ -6,6 +6,8 @@ from fastapi import APIRouter
 # for automated frontend client generation
 from .activity import *  # noqa: F401,F403
 from .activity import router as activity_router
+from .change_sets import router as change_sets_router
+from .collab_requests import router as collab_requests_router
 from .core import *  # noqa: F401,F403
 from .core import router as core_router
 from .datasets import *  # noqa: F401,F403
@@ -22,7 +24,6 @@ from .pipeline import *  # noqa: F401,F403
 from .pipeline import router as pipeline_router
 from .provenance import *  # noqa: F401,F403
 from .provenance import router as provenance_router
-from .sessions import router as sessions_router
 
 router = APIRouter()
 router.include_router(core_router)
@@ -34,4 +35,5 @@ router.include_router(figures_router)
 router.include_router(datasets_router)
 router.include_router(activity_router)
 router.include_router(latex_comments_router)
-router.include_router(sessions_router)
+router.include_router(collab_requests_router)
+router.include_router(change_sets_router)

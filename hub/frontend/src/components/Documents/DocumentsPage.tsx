@@ -92,9 +92,13 @@ export const documentsSearchSchema = z.object({
   editor_open: z.boolean().optional(),
   // Whether the editor is showing the comment threads in the source
   editor_comments: z.boolean().optional(),
-  // The session the editor saves suggested changes to, "new" for one
+  // The change set the editor saves suggested changes to, "new" for one
   // started on the first save
-  session: z.string().optional(),
+  change_set: z.string().optional(),
+  // The request a new change set answers: its link's token, or, for one
+  // sent to the user, its ID
+  request: z.string().optional(),
+  request_id: z.string().optional(),
   new_open: z.boolean().optional(),
   compare_open: z.boolean().optional(),
   base_ref: z.string().optional(),
@@ -487,13 +491,29 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
   const showToast = useCustomToast()
   // Changes are committed to the default branch, so not offered on another
   const canWrite = userHasWriteAccess && !ref
-  // Others can edit a public project's drafts in a session of their own, as
-  // can readers of a private one, e.g., those granted session access
+  // Others can edit a public project's drafts in a change set of their own,
+  // as can readers of a private one, e.g., answering a request
   const isGuest =
     !userHasWriteAccess &&
     !ref &&
     (Boolean(projectRequest.data?.is_public) ||
       projectRequest.data?.current_user_access === "read")
+  // The request answered, by its link, which may let anyone answer it
+  const requestLinkQuery = useQuery({
+    queryKey: ["collab-requests", search.request],
+    queryFn: () =>
+      ProjectsService.getCollabRequestLink({ token: search.request! }).then(
+        (response) => response.data,
+      ),
+    enabled: Boolean(search.request),
+  })
+  const requestLink = requestLinkQuery.data
+  const requestNote =
+    requestLink && (requestLink.message || requestLink.title)
+      ? `${requestLink.created_by ?? "Owner"}: ${
+          requestLink.message || requestLink.title
+        }`
+      : null
   const getEditableTarget = (doc: Parameters<typeof getEditTarget>[0]) => {
     const target = getEditTarget(doc)
     if (canWrite || (isGuest && target && target.kind !== "latex")) {
@@ -607,9 +627,9 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
   })
-  // Not in a session left open from before
+  // Not in a change set left open from before
   const edit = (doc: ListedDoc) =>
-    navigate({ path: doc.path, editor_open: true, session: undefined })
+    navigate({ path: doc.path, editor_open: true, change_set: undefined })
   const closeViewer = () =>
     navigate({
       path: undefined,
@@ -627,25 +647,22 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
     navigate({
       editor_open: undefined,
       editor_comments: undefined,
-      session: undefined,
+      change_set: undefined,
     })
-  // The user's sessions still going, to resume
+  // The user's change sets still going, to resume
   const { user } = useAuth()
-  const sessionsQuery = useQuery({
-    queryKey: ["projects", accountName, projectName, "sessions"],
+  const changeSetsQuery = useQuery({
+    queryKey: ["projects", accountName, projectName, "change-sets"],
     queryFn: () =>
-      ProjectsService.getProjectSessions({
+      ProjectsService.getProjectChangeSets({
         owner_name: accountName,
         project_name: projectName,
       }).then((response) => response.data),
     enabled: Boolean(user) && !ref,
   })
-  // Those still going in the hub's editor, which resuming opens
-  const sessions = (sessionsQuery.data ?? []).filter(
-    (s) =>
-      (s.status === "open" || s.status === "submitted") &&
-      !s.machine_id &&
-      s.doc_path,
+  // Those still going on a document, which resuming opens
+  const changeSets = (changeSetsQuery.data ?? []).filter(
+    (s) => (s.status === "open" || s.status === "submitted") && s.doc_path,
   )
   const labelMutation = useMutation({
     mutationFn: (vars: { path: string; category: DocCategory; kind: string }) =>
@@ -728,21 +745,21 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
             </Portal>
           </Menu>
         )}
-        {sessions.length > 0 && (
+        {changeSets.length > 0 && (
           <Menu>
             <MenuButton as={Button} size="xs" variant="outline">
-              Sessions ({sessions.length})
+              Change sets ({changeSets.length})
             </MenuButton>
             <Portal>
               <MenuList zIndex="popover">
-                {sessions.map((s) => (
+                {changeSets.map((s) => (
                   <MenuItem
                     key={s.id}
                     onClick={() =>
                       navigate({
                         path: s.doc_path ?? undefined,
                         editor_open: true,
-                        session: s.id,
+                        change_set: s.id,
                       })
                     }
                   >
@@ -759,7 +776,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
                     })
                   }
                 >
-                  All sessions
+                  All change sets
                 </MenuItem>
               </MenuList>
             </Portal>
@@ -1091,18 +1108,27 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
           }
         />
       )}
-      {(userHasWriteAccess || isGuest) &&
+      {(userHasWriteAccess || isGuest || Boolean(requestLink)) &&
         editTarget &&
         editTarget.kind !== "latex" && (
           <DocumentEditor
             // Remade when the documents arrive and name its engine, e.g.,
             // MyST for Markdown a MyST stage builds
-            key={`${search.session || !userHasWriteAccess ? "suggest" : "edit"}:${
+            key={`${search.change_set || !userHasWriteAccess ? "suggest" : "edit"}:${
               getDraftEngine(editTarget.path, selected?.stageKind)?.name
             }`}
             canWrite={userHasWriteAccess}
-            session={search.session}
-            onSessionChange={(session) => navigate({ session }, true)}
+            changeSet={search.change_set}
+            onChangeSetChange={(changeSet) =>
+              navigate({ change_set: changeSet }, true)
+            }
+            requestToken={search.request}
+            requestId={search.request_id}
+            requestAllowsAnyone={
+              requestLink?.identity === "anyone" && !requestLink.problem
+            }
+            requestNote={requestNote}
+            isPublic={Boolean(projectRequest.data?.is_public)}
             engine={getDraftEngine(editTarget.path, selected?.stageKind)!}
             isOpen
             onClose={closeEditor}

@@ -827,6 +827,711 @@ export const BoxAuthStartRequestSchema = {
   title: "BoxAuthStartRequest",
 } as const
 
+export const ChangeSetCreatedSchema = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    number: {
+      type: "integer",
+      title: "Number",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+    doc_path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Doc Path",
+    },
+    direct: {
+      type: "boolean",
+      title: "Direct",
+      default: false,
+    },
+    status: {
+      type: "string",
+      enum: ["open", "submitted", "merged", "closed"],
+      title: "Status",
+    },
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+    },
+    author: {
+      type: "string",
+      title: "Author",
+    },
+    account_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Account Name",
+    },
+    request_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Request Id",
+    },
+    branch: {
+      type: "string",
+      title: "Branch",
+    },
+    fork: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Fork",
+    },
+    pr_number: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Pr Number",
+    },
+    pr_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Pr Url",
+    },
+    n_commits: {
+      type: "integer",
+      title: "N Commits",
+      default: 0,
+    },
+    archived: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Archived",
+    },
+    created: {
+      type: "string",
+      format: "date-time",
+      title: "Created",
+    },
+    updated: {
+      type: "string",
+      format: "date-time",
+      title: "Updated",
+    },
+    secret: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Secret",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "number",
+    "status",
+    "author",
+    "branch",
+    "created",
+    "updated",
+  ],
+  title: "ChangeSetCreated",
+} as const
+
+export const ChangeSetFileSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    text: {
+      type: "string",
+      title: "Text",
+    },
+    message: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Message",
+    },
+    base: {
+      type: "string",
+      title: "Base",
+    },
+  },
+  type: "object",
+  required: ["path", "text", "base"],
+  title: "ChangeSetFile",
+} as const
+
+export const ChangeSetPatchSchema = {
+  properties: {
+    title: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+    archived: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Archived",
+    },
+  },
+  type: "object",
+  title: "ChangeSetPatch",
+} as const
+
+export const ChangeSetPostSchema = {
+  properties: {
+    doc_path: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 1024,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Doc Path",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+    request_token: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Request Token",
+    },
+    request_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Request Id",
+    },
+    direct: {
+      type: "boolean",
+      title: "Direct",
+      default: false,
+    },
+    author_name: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Author Name",
+    },
+    author_email: {
+      anyOf: [
+        {
+          type: "string",
+          format: "email",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Author Email",
+    },
+  },
+  type: "object",
+  title: "ChangeSetPost",
+} as const
+
+export const ChangeSetPublicSchema = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    number: {
+      type: "integer",
+      title: "Number",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+    doc_path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Doc Path",
+    },
+    direct: {
+      type: "boolean",
+      title: "Direct",
+      default: false,
+    },
+    status: {
+      type: "string",
+      enum: ["open", "submitted", "merged", "closed"],
+      title: "Status",
+    },
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+    },
+    author: {
+      type: "string",
+      title: "Author",
+    },
+    account_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Account Name",
+    },
+    request_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Request Id",
+    },
+    branch: {
+      type: "string",
+      title: "Branch",
+    },
+    fork: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Fork",
+    },
+    pr_number: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Pr Number",
+    },
+    pr_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Pr Url",
+    },
+    n_commits: {
+      type: "integer",
+      title: "N Commits",
+      default: 0,
+    },
+    archived: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Archived",
+    },
+    created: {
+      type: "string",
+      format: "date-time",
+      title: "Created",
+    },
+    updated: {
+      type: "string",
+      format: "date-time",
+      title: "Updated",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "number",
+    "status",
+    "author",
+    "branch",
+    "created",
+    "updated",
+  ],
+  title: "ChangeSetPublic",
+} as const
+
+export const ChangeSetStateSchema = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    number: {
+      type: "integer",
+      title: "Number",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+    doc_path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Doc Path",
+    },
+    direct: {
+      type: "boolean",
+      title: "Direct",
+      default: false,
+    },
+    status: {
+      type: "string",
+      enum: ["open", "submitted", "merged", "closed"],
+      title: "Status",
+    },
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+    },
+    author: {
+      type: "string",
+      title: "Author",
+    },
+    account_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Account Name",
+    },
+    request_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Request Id",
+    },
+    branch: {
+      type: "string",
+      title: "Branch",
+    },
+    fork: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Fork",
+    },
+    pr_number: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Pr Number",
+    },
+    pr_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Pr Url",
+    },
+    n_commits: {
+      type: "integer",
+      title: "N Commits",
+      default: 0,
+    },
+    archived: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Archived",
+    },
+    created: {
+      type: "string",
+      format: "date-time",
+      title: "Created",
+    },
+    updated: {
+      type: "string",
+      format: "date-time",
+      title: "Updated",
+    },
+    exists: {
+      type: "boolean",
+      title: "Exists",
+      default: false,
+    },
+    head_sha: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Head Sha",
+    },
+    default_branch: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Default Branch",
+    },
+    behind: {
+      type: "integer",
+      title: "Behind",
+      default: 0,
+    },
+    problem: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Problem",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "number",
+    "status",
+    "author",
+    "branch",
+    "created",
+    "updated",
+  ],
+  title: "ChangeSetState",
+} as const
+
+export const ChangeSetSubmissionSchema = {
+  properties: {
+    title: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Title",
+    },
+    body: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Body",
+    },
+  },
+  type: "object",
+  required: ["title"],
+  title: "ChangeSetSubmission",
+} as const
+
 export const CheckInSchema = {
   properties: {
     calkit_version: {
@@ -990,6 +1695,841 @@ export const CliTokenSchema = {
   type: "object",
   required: ["token"],
   title: "CliToken",
+} as const
+
+export const CollabRequestCreatedSchema = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    direction: {
+      type: "string",
+      enum: ["outbound", "inbound"],
+      title: "Direction",
+    },
+    action: {
+      type: "string",
+      enum: ["comment", "suggest", "edit"],
+      title: "Action",
+    },
+    target_kind: {
+      type: "string",
+      title: "Target Kind",
+    },
+    target_path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Target Path",
+    },
+    target_key: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Target Key",
+    },
+    recipient_email: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Recipient Email",
+    },
+    recipient_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Recipient Name",
+    },
+    recipient_account_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Recipient Account Name",
+    },
+    identity: {
+      type: "string",
+      enum: ["anyone", "account", "github"],
+      title: "Identity",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+    message: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Message",
+    },
+    due: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Due",
+    },
+    expires: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Expires",
+    },
+    status: {
+      type: "string",
+      enum: ["pending", "accepted", "completed", "cancelled", "declined"],
+      title: "Status",
+    },
+    accepted: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Accepted",
+    },
+    completed: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Completed",
+    },
+    completed_by: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Completed By",
+    },
+    created_by: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Created By",
+    },
+    created: {
+      type: "string",
+      format: "date-time",
+      title: "Created",
+    },
+    updated: {
+      type: "string",
+      format: "date-time",
+      title: "Updated",
+    },
+    owner_name: {
+      type: "string",
+      title: "Owner Name",
+    },
+    project_name: {
+      type: "string",
+      title: "Project Name",
+    },
+    n_change_sets: {
+      type: "integer",
+      title: "N Change Sets",
+      default: 0,
+    },
+    token: {
+      type: "string",
+      title: "Token",
+    },
+    url: {
+      type: "string",
+      title: "Url",
+    },
+    emailed: {
+      type: "boolean",
+      title: "Emailed",
+      default: false,
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "direction",
+    "action",
+    "target_kind",
+    "identity",
+    "status",
+    "created",
+    "updated",
+    "owner_name",
+    "project_name",
+    "token",
+    "url",
+  ],
+  title: "CollabRequestCreated",
+} as const
+
+export const CollabRequestLinkSchema = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    direction: {
+      type: "string",
+      enum: ["outbound", "inbound"],
+      title: "Direction",
+    },
+    action: {
+      type: "string",
+      enum: ["comment", "suggest", "edit"],
+      title: "Action",
+    },
+    target_kind: {
+      type: "string",
+      title: "Target Kind",
+    },
+    target_path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Target Path",
+    },
+    target_key: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Target Key",
+    },
+    recipient_email: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Recipient Email",
+    },
+    recipient_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Recipient Name",
+    },
+    recipient_account_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Recipient Account Name",
+    },
+    identity: {
+      type: "string",
+      enum: ["anyone", "account", "github"],
+      title: "Identity",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+    message: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Message",
+    },
+    due: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Due",
+    },
+    expires: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Expires",
+    },
+    status: {
+      type: "string",
+      enum: ["pending", "accepted", "completed", "cancelled", "declined"],
+      title: "Status",
+    },
+    accepted: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Accepted",
+    },
+    completed: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Completed",
+    },
+    completed_by: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Completed By",
+    },
+    created_by: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Created By",
+    },
+    created: {
+      type: "string",
+      format: "date-time",
+      title: "Created",
+    },
+    updated: {
+      type: "string",
+      format: "date-time",
+      title: "Updated",
+    },
+    owner_name: {
+      type: "string",
+      title: "Owner Name",
+    },
+    project_name: {
+      type: "string",
+      title: "Project Name",
+    },
+    n_change_sets: {
+      type: "integer",
+      title: "N Change Sets",
+      default: 0,
+    },
+    is_public: {
+      type: "boolean",
+      title: "Is Public",
+    },
+    problem: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Problem",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "direction",
+    "action",
+    "target_kind",
+    "identity",
+    "status",
+    "created",
+    "updated",
+    "owner_name",
+    "project_name",
+    "is_public",
+  ],
+  title: "CollabRequestLink",
+} as const
+
+export const CollabRequestPatchSchema = {
+  properties: {
+    status: {
+      type: "string",
+      enum: ["pending", "accepted", "completed", "cancelled", "declined"],
+      title: "Status",
+    },
+  },
+  type: "object",
+  required: ["status"],
+  title: "CollabRequestPatch",
+} as const
+
+export const CollabRequestPostSchema = {
+  properties: {
+    action: {
+      type: "string",
+      enum: ["comment", "suggest", "edit"],
+      title: "Action",
+      default: "suggest",
+    },
+    target_kind: {
+      type: "string",
+      enum: [
+        "project",
+        "document",
+        "path",
+        "section",
+        "figure",
+        "table",
+        "publication",
+        "presentation",
+        "release",
+        "stage",
+        "notebook",
+        "script",
+        "reference",
+        "dataset",
+      ],
+      title: "Target Kind",
+      default: "project",
+    },
+    target_path: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 1024,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Target Path",
+    },
+    target_key: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Target Key",
+    },
+    recipient_email: {
+      anyOf: [
+        {
+          type: "string",
+          format: "email",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Recipient Email",
+    },
+    recipient_name: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Recipient Name",
+    },
+    identity: {
+      type: "string",
+      enum: ["anyone", "account", "github"],
+      title: "Identity",
+      default: "account",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+    message: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 10000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Message",
+    },
+    due: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Due",
+    },
+    expires_days: {
+      anyOf: [
+        {
+          type: "integer",
+          maximum: 365,
+          minimum: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Expires Days",
+    },
+  },
+  type: "object",
+  title: "CollabRequestPost",
+} as const
+
+export const CollabRequestPublicSchema = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    direction: {
+      type: "string",
+      enum: ["outbound", "inbound"],
+      title: "Direction",
+    },
+    action: {
+      type: "string",
+      enum: ["comment", "suggest", "edit"],
+      title: "Action",
+    },
+    target_kind: {
+      type: "string",
+      title: "Target Kind",
+    },
+    target_path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Target Path",
+    },
+    target_key: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Target Key",
+    },
+    recipient_email: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Recipient Email",
+    },
+    recipient_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Recipient Name",
+    },
+    recipient_account_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Recipient Account Name",
+    },
+    identity: {
+      type: "string",
+      enum: ["anyone", "account", "github"],
+      title: "Identity",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+    message: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Message",
+    },
+    due: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Due",
+    },
+    expires: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Expires",
+    },
+    status: {
+      type: "string",
+      enum: ["pending", "accepted", "completed", "cancelled", "declined"],
+      title: "Status",
+    },
+    accepted: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Accepted",
+    },
+    completed: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Completed",
+    },
+    completed_by: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Completed By",
+    },
+    created_by: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Created By",
+    },
+    created: {
+      type: "string",
+      format: "date-time",
+      title: "Created",
+    },
+    updated: {
+      type: "string",
+      format: "date-time",
+      title: "Updated",
+    },
+    owner_name: {
+      type: "string",
+      title: "Owner Name",
+    },
+    project_name: {
+      type: "string",
+      title: "Project Name",
+    },
+    n_change_sets: {
+      type: "integer",
+      title: "N Change Sets",
+      default: 0,
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "direction",
+    "action",
+    "target_kind",
+    "identity",
+    "status",
+    "created",
+    "updated",
+    "owner_name",
+    "project_name",
+  ],
+  title: "CollabRequestPublic",
 } as const
 
 export const CollaboratorSchema = {
@@ -6301,12 +7841,6 @@ export const NativeCollaboratorPostSchema = {
       type: "string",
       title: "Email",
     },
-    role: {
-      type: "string",
-      enum: ["session", "write"],
-      title: "Role",
-      default: "write",
-    },
   },
   type: "object",
   required: ["email"],
@@ -8483,7 +10017,7 @@ export const ProjectInvitationPostSchema = {
   properties: {
     role: {
       type: "string",
-      enum: ["read", "session", "write"],
+      enum: ["read", "write"],
       title: "Role",
       default: "write",
     },
@@ -13176,475 +14710,6 @@ export const SessionCredentialsReqSchema = {
   title: "SessionCredentialsReq",
   description:
     "What a machine shows to get credentials for one of its sessions: the\ngrant of the channel that opened it, or last attached to it.",
-} as const
-
-export const SessionFileSchema = {
-  properties: {
-    path: {
-      type: "string",
-      title: "Path",
-    },
-    text: {
-      type: "string",
-      title: "Text",
-    },
-    message: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Message",
-    },
-    base: {
-      type: "string",
-      title: "Base",
-    },
-  },
-  type: "object",
-  required: ["path", "text", "base"],
-  title: "SessionFile",
-} as const
-
-export const SessionPatchSchema = {
-  properties: {
-    title: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 255,
-          minLength: 1,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Title",
-    },
-    archived: {
-      anyOf: [
-        {
-          type: "boolean",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Archived",
-    },
-  },
-  type: "object",
-  title: "SessionPatch",
-} as const
-
-export const SessionPostSchema = {
-  properties: {
-    doc_path: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 1024,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Doc Path",
-    },
-    title: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 255,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Title",
-    },
-  },
-  type: "object",
-  title: "SessionPost",
-} as const
-
-export const SessionPublicSchema = {
-  properties: {
-    id: {
-      type: "string",
-      format: "uuid",
-      title: "Id",
-    },
-    number: {
-      type: "integer",
-      title: "Number",
-    },
-    title: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Title",
-    },
-    doc_path: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Doc Path",
-    },
-    direct: {
-      type: "boolean",
-      title: "Direct",
-      default: false,
-    },
-    status: {
-      type: "string",
-      enum: ["open", "submitted", "merged", "closed"],
-      title: "Status",
-    },
-    user_id: {
-      type: "string",
-      format: "uuid",
-      title: "User Id",
-    },
-    account_name: {
-      type: "string",
-      title: "Account Name",
-    },
-    branch: {
-      type: "string",
-      title: "Branch",
-    },
-    fork: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Fork",
-    },
-    pr_number: {
-      anyOf: [
-        {
-          type: "integer",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Pr Number",
-    },
-    pr_url: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Pr Url",
-    },
-    machine_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Machine Id",
-    },
-    workspace_path: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Workspace Path",
-    },
-    n_commits: {
-      type: "integer",
-      title: "N Commits",
-      default: 0,
-    },
-    archived: {
-      anyOf: [
-        {
-          type: "string",
-          format: "date-time",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Archived",
-    },
-    created: {
-      type: "string",
-      format: "date-time",
-      title: "Created",
-    },
-    updated: {
-      type: "string",
-      format: "date-time",
-      title: "Updated",
-    },
-  },
-  type: "object",
-  required: [
-    "id",
-    "number",
-    "status",
-    "user_id",
-    "account_name",
-    "branch",
-    "created",
-    "updated",
-  ],
-  title: "SessionPublic",
-} as const
-
-export const SessionStateSchema = {
-  properties: {
-    id: {
-      type: "string",
-      format: "uuid",
-      title: "Id",
-    },
-    number: {
-      type: "integer",
-      title: "Number",
-    },
-    title: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Title",
-    },
-    doc_path: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Doc Path",
-    },
-    direct: {
-      type: "boolean",
-      title: "Direct",
-      default: false,
-    },
-    status: {
-      type: "string",
-      enum: ["open", "submitted", "merged", "closed"],
-      title: "Status",
-    },
-    user_id: {
-      type: "string",
-      format: "uuid",
-      title: "User Id",
-    },
-    account_name: {
-      type: "string",
-      title: "Account Name",
-    },
-    branch: {
-      type: "string",
-      title: "Branch",
-    },
-    fork: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Fork",
-    },
-    pr_number: {
-      anyOf: [
-        {
-          type: "integer",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Pr Number",
-    },
-    pr_url: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Pr Url",
-    },
-    machine_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Machine Id",
-    },
-    workspace_path: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Workspace Path",
-    },
-    n_commits: {
-      type: "integer",
-      title: "N Commits",
-      default: 0,
-    },
-    archived: {
-      anyOf: [
-        {
-          type: "string",
-          format: "date-time",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Archived",
-    },
-    created: {
-      type: "string",
-      format: "date-time",
-      title: "Created",
-    },
-    updated: {
-      type: "string",
-      format: "date-time",
-      title: "Updated",
-    },
-    exists: {
-      type: "boolean",
-      title: "Exists",
-      default: false,
-    },
-    head_sha: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Head Sha",
-    },
-    default_branch: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Default Branch",
-    },
-    behind: {
-      type: "integer",
-      title: "Behind",
-      default: 0,
-    },
-    problem: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Problem",
-    },
-  },
-  type: "object",
-  required: [
-    "id",
-    "number",
-    "status",
-    "user_id",
-    "account_name",
-    "branch",
-    "created",
-    "updated",
-  ],
-  title: "SessionState",
-} as const
-
-export const SessionSubmissionSchema = {
-  properties: {
-    title: {
-      type: "string",
-      maxLength: 255,
-      minLength: 1,
-      title: "Title",
-    },
-    body: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Body",
-    },
-  },
-  type: "object",
-  required: ["title"],
-  title: "SessionSubmission",
 } as const
 
 export const SftpAccessSchema = {

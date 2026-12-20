@@ -59,6 +59,8 @@ import { SiOverleaf } from "react-icons/si"
 import Tooltip from "../Common/Tooltip"
 
 import {
+  type ChangeSetComment,
+  type CommentHighlight,
   type ProjectComment,
   ProjectsService,
   type PublicationLatexDiff,
@@ -301,6 +303,7 @@ function useSourceComments(
   const changeSetIdRef = useRef(changeSetId)
   changeSetIdRef.current = changeSetId
   const [prNumber, setPrNumber] = useState<number | null>(null)
+  const [branch, setBranch] = useState<string | null>(null)
   const anonymous = !user && Boolean(request?.allowsAnyone)
   const [authorName, setAuthorName] = useState("")
   const [authorEmail, setAuthorEmail] = useState("")
@@ -326,6 +329,7 @@ function useSourceComments(
         ...getSecretHeaders(),
       }).then((response) => response.data)
       if (state.pr_number) setPrNumber(state.pr_number)
+      if (state.exists) setBranch(state.branch)
       if (state.exists) return { sha: state.head_sha ?? null, own: true }
     }
     const head = await ProjectsService.getProjectGitRemoteHead({
@@ -377,20 +381,17 @@ function useSourceComments(
         : engine.comments.list(source),
     [engine, source],
   )
+  // Without an email, which would be in the project's history for good
   const newEntry = (text: string) => ({
-    author: anonymous
-      ? authorName.trim() || "Anonymous"
-      : user?.full_name || user?.github_username || user?.email || "",
-    email: anonymous ? authorEmail.trim() || null : user?.email ?? null,
+    author: user?.full_name || user?.github_username || "",
+    email: null,
     date: commentDate(),
     text,
   })
-  // To a change set of theirs, made on the first comment
-  const commitToChangeSet = async (change: (text: string) => string) => {
+  // To a change set of theirs, made on the first comment, which the hub
+  // writes, so a guest's can't change anything else
+  const commitToChangeSet = async (comment: ChangeSetComment) => {
     const head = await getHead()
-    const text = await readSource(head.own && head.sha ? head.sha : null)
-    const next = change(text)
-    if (next === text) throw new Error("Thread not found in source")
     if (!changeSetIdRef.current) {
       const created = await ProjectsService.postProjectChangeSet({
         owner_name: ownerName,
@@ -421,20 +422,24 @@ function useSourceComments(
       change_set_id: changeSetIdRef.current!,
       changeSetFile: {
         path: path!,
-        text: next,
+        comment,
         message: `Comment on ${path}`,
         base: head.sha ?? "",
       },
       ...getSecretHeaders(),
     })
-    return next
+    return readSource()
   }
   // Throws, keeping the draft, when it can't be saved
-  const commit = async (action: string, change: (text: string) => string) => {
+  const commit = async (
+    action: string,
+    change: (text: string) => string,
+    comment: ChangeSetComment,
+  ) => {
     try {
       let next: string
       if (request) {
-        next = await commitToChangeSet(change)
+        next = await commitToChangeSet(comment)
       } else {
         const text = await readSource()
         next = change(text)
@@ -499,6 +504,7 @@ function useSourceComments(
       ? {
           id: changeSetId,
           prNumber,
+          branch,
           anonymous,
           signInToSubmit: !user && Boolean(request?.signInToSubmit),
           authorName,
@@ -509,28 +515,66 @@ function useSourceComments(
           submitting,
         }
       : null,
-    post: (selected: string, n: number, body: string) =>
-      commit("add", (text) => {
-        const range = findSelection(text, selected, n)
-        if (!range) throw new Error("Selected text not found in source")
-        return engine!.comments.add(text, range[0], range[1], newEntry(body))
-      }),
+    post: async (selected: string, n: number, body: string) => {
+      const text = await readSource()
+      const range = findSelection(text, selected, n)
+      if (!range) throw new Error("Selected text not found in source")
+      const place = engine!.comments.place(text, range[0], range[1])
+      return commit(
+        "add",
+        (text) => {
+          const range = findSelection(text, selected, n)
+          if (!range) throw new Error("Selected text not found in source")
+          return engine!.comments.add(text, range[0], range[1], newEntry(body))
+        },
+        {
+          text: body,
+          line: place.line,
+          highlight: place.highlight,
+          occurrence: place.occ,
+        },
+      )
+    },
     // On no text: in the first paragraph, after any front matter
     postOnDocument: (body: string) =>
-      commit("add", (text) => {
-        const fm = /^---\r?\n[\s\S]*?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(
-          text,
-        )
-        const at = fm ? fm[0].length : 0
-        return engine!.comments.add(text, at, at, newEntry(body))
-      }),
+      commit(
+        "add",
+        (text) => {
+          const fm = /^---\r?\n[\s\S]*?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(
+            text,
+          )
+          const at = fm ? fm[0].length : 0
+          return engine!.comments.add(text, at, at, newEntry(body))
+        },
+        { text: body },
+      ),
+    // On text selected in a PDF its source builds, or the whole PDF, which
+    // the hub places in the source
+    postOnPdf: (
+      pdfPath: string,
+      highlight: CommentHighlight | null,
+      body: string,
+    ) =>
+      commit(
+        "add",
+        () => {
+          throw new Error("Commenting needs edit access")
+        },
+        highlight
+          ? { text: body, pdf_path: pdfPath, pdf_highlight: highlight }
+          : { text: body },
+      ),
     reply: (parentId: string, body: string) =>
-      commit("reply", (text) =>
-        engine!.comments.reply(text, parentId, newEntry(body)),
+      commit(
+        "reply",
+        (text) => engine!.comments.reply(text, parentId, newEntry(body)),
+        { thread_id: parentId, text: body },
       ),
     resolve: (id: string, resolved: boolean) =>
-      commit(resolved ? "resolve" : "reopen", (text) =>
-        engine!.comments.resolve(text, id, resolved),
+      commit(
+        resolved ? "resolve" : "reopen",
+        (text) => engine!.comments.resolve(text, id, resolved),
+        { thread_id: id, resolved },
       ),
   }
 }
@@ -1058,13 +1102,6 @@ export default function DocumentViewer({
     : listedDoc
   const canWrite = canWriteLatest && !at
   const shareModal = useDisclosure()
-  // Someone who can't write, answering a request, comments pending review
-  const commentsPending =
-    !canWrite &&
-    !at &&
-    !pageRef &&
-    Boolean(commentRequest) &&
-    (Boolean(user) || Boolean(commentRequest?.allowsAnyone))
   const [showResolved, setShowResolved] = useState(false)
   const [selection, setSelection] = useState<{
     text: string
@@ -1095,6 +1132,28 @@ export default function DocumentViewer({
       : getFirstFile(files)
     : undefined
   const sourcePath = file ?? doc.sourcePath
+  // Someone who can't write, answering a request, comments pending review,
+  // as do comments they started before signing in as someone who can
+  const startedPending = (() => {
+    try {
+      return Boolean(
+        commentRequest &&
+          localStorage.getItem(
+            `calkit:comment-change-set:${ownerName}/${projectName}/${sourcePath}:${
+              commentRequest.token ?? commentRequest.id
+            }`,
+          ),
+      )
+    } catch {
+      return false
+    }
+  })()
+  const commentsPending =
+    (!canWrite || startedPending) &&
+    !at &&
+    !pageRef &&
+    Boolean(commentRequest) &&
+    (Boolean(user) || Boolean(commentRequest?.allowsAnyone))
   // Plain Markdown reads as it does among the files, at any ref; only a
   // MyST stage's source renders with MyST
   const isPlainMarkdown = Boolean(
@@ -1173,6 +1232,9 @@ export default function DocumentViewer({
   const pdfThreadsInSource =
     doc.built?.format === "pdf" &&
     ["latex", "typst"].includes(doc.stageKind ?? "")
+  // Answering a request to comment on a PDF whose source can't be rendered
+  // here, e.g., LaTeX, on text selected in it, which the hub places
+  const pdfPending = commentsPending && pdfThreadsInSource && mode === "built"
   const hub = useHubComments(
     ownerName,
     projectName,
@@ -1181,11 +1243,12 @@ export default function DocumentViewer({
     gitRef,
     mode === "built" && Boolean(doc.category),
   )
+  const [pendingRef, setPendingRef] = useState<string | null>(null)
   const latex = useLatexComments(
     ownerName,
     projectName,
     doc.path,
-    gitRef,
+    pdfPending ? pendingRef ?? gitRef : gitRef,
     mode === "built" && pdfThreadsInSource,
     doc.category === "presentation" ? "presentation" : "publication",
   )
@@ -1197,6 +1260,19 @@ export default function DocumentViewer({
     mode === "source" || htmlInSource,
     commentsPending ? commentRequest ?? null : null,
   )
+  // Its threads as they are with what's pending, once something is
+  const pendingBranch = source.changeSet?.branch ?? null
+  useEffect(() => setPendingRef(pendingBranch), [pendingBranch])
+  const queryClient = useQueryClient()
+  const postOnPdf = async (
+    highlight: CommentHighlight | null,
+    body: string,
+  ) => {
+    await source.postOnPdf(doc.path, highlight, body)
+    await queryClient.invalidateQueries({
+      queryKey: ["projects", ownerName, projectName, "latex-comments"],
+    })
+  }
   // Whether comments in its source can be made, if only pending review
   const canSourceComment = canWrite || commentsPending
   // A selection belongs to the page it was made on
@@ -1232,7 +1308,9 @@ export default function DocumentViewer({
     : 0
   const canMove = !at && keptHereThreads > 0 && !!latex.query.data?.can_comment
   const builtCanComment =
-    !at && (pdfThreadsInSource ? !!latex.query.data?.can_comment : !!user)
+    !at &&
+    (pdfPending ||
+      (pdfThreadsInSource ? !!latex.query.data?.can_comment : !!user))
   const selectableBuild =
     doc.built?.format === "pdf" || doc.built?.format === "html"
   const builtPanel = {
@@ -1250,7 +1328,7 @@ export default function DocumentViewer({
     canComment: builtCanComment,
     canReply: builtCanComment,
     canResolve: builtCanComment,
-    showCreateIssueCheckbox: true,
+    showCreateIssueCheckbox: !pdfPending,
     defaultCreateIssue: !pdfThreadsInSource,
     emptyText:
       builtCanComment && selectableBuild
@@ -1267,29 +1345,35 @@ export default function DocumentViewer({
       if (h) pdfScrollRef.current(h)
     },
     onPostComment: (body: string, opts: { createIssue: boolean }) =>
-      pdfThreadsInSource
-        ? latex.post.mutateAsync({
-            comment: body,
-            highlight: null,
-            createIssue: opts.createIssue,
-          })
-        : hub.post.mutateAsync({ body, createIssue: opts.createIssue }),
+      pdfPending
+        ? postOnPdf(null, body)
+        : pdfThreadsInSource
+          ? latex.post.mutateAsync({
+              comment: body,
+              highlight: null,
+              createIssue: opts.createIssue,
+            })
+          : hub.post.mutateAsync({ body, createIssue: opts.createIssue }),
     postingComment: pdfThreadsInSource
       ? latex.post.isPending
       : hub.post.isPending,
     onPostReply: (parentId: string, body: string) =>
-      pdfThreadsInSource && !keptHere.has(parentId)
-        ? latex.reply.mutateAsync({ key: parentId, body })
-        : hub.reply.mutateAsync({ commentId: parentId, body }),
+      pdfPending && !keptHere.has(parentId)
+        ? source.reply(parentId, body)
+        : pdfThreadsInSource && !keptHere.has(parentId)
+          ? latex.reply.mutateAsync({ key: parentId, body })
+          : hub.reply.mutateAsync({ commentId: parentId, body }),
     postingReplyForId: latex.reply.isPending
       ? latex.reply.variables?.key ?? null
       : hub.reply.isPending
         ? hub.reply.variables?.commentId ?? null
         : null,
     onResolve: (id: string, resolved: boolean) =>
-      pdfThreadsInSource && !keptHere.has(id)
-        ? latex.resolve.mutate({ key: id, resolved })
-        : hub.resolve.mutate({ commentId: id, resolved }),
+      pdfPending && !keptHere.has(id)
+        ? source.resolve(id, resolved)
+        : pdfThreadsInSource && !keptHere.has(id)
+          ? latex.resolve.mutate({ key: id, resolved })
+          : hub.resolve.mutate({ commentId: id, resolved }),
     resolvingId: latex.resolve.isPending
       ? latex.resolve.variables?.key ?? null
       : hub.resolve.isPending
@@ -1396,6 +1480,12 @@ export default function DocumentViewer({
         pagedNav={paged}
         externalScrollRef={pdfScrollRef}
         latex={pdfThreadsInSource}
+        threadsRef={pdfPending ? pendingRef : undefined}
+        onComment={
+          pdfPending
+            ? (text, highlight) => postOnPdf(highlight, text)
+            : undefined
+        }
       />
     )
   } else if (mode === "built" && doc.presentation) {

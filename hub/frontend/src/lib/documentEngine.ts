@@ -22,6 +22,12 @@ export interface CommentEntry {
   text: string
 }
 
+export interface CommentPlace {
+  line: number
+  highlight: string | null
+  occ: number
+}
+
 export interface DocumentComments {
   // A file's threads as the comments panel shows them, the number still
   // open, and where each thread's text is, by its panel ID
@@ -33,6 +39,9 @@ export interface DocumentComments {
   // A new thread on what's selected, or the paragraph the cursor is in,
   // throwing if there's nowhere to put it
   add(text: string, from: number, to: number, entry: CommentEntry): string
+  // Where that thread goes, for the hub to write it for someone asked only
+  // to comment: the line it goes at or after, and the text it's about
+  place(text: string, from: number, to: number): CommentPlace
   reply(text: string, id: string, entry: CommentEntry): string
   resolve(text: string, id: string, resolved: boolean): string
 }

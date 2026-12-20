@@ -477,6 +477,45 @@ export type BoxAuthStartRequest = {
 }
 
 /**
+ * ChangeSetComment
+ *
+ * A comment the hub writes into a file, for someone asked only to
+ * comment, so nothing else they send reaches it: a new thread, or a reply
+ * to or resolving one of the file's by its ID.
+ */
+export type ChangeSetComment = {
+  /**
+   * Text
+   */
+  text?: string | null
+  /**
+   * Line
+   */
+  line?: number | null
+  /**
+   * Highlight
+   */
+  highlight?: string | null
+  /**
+   * Occurrence
+   */
+  occurrence?: number
+  /**
+   * Thread Id
+   */
+  thread_id?: string | null
+  /**
+   * Resolved
+   */
+  resolved?: boolean | null
+  /**
+   * Pdf Path
+   */
+  pdf_path?: string | null
+  pdf_highlight?: CommentHighlight | null
+}
+
+/**
  * ChangeSetCreated
  */
 export type ChangeSetCreated = {
@@ -569,7 +608,8 @@ export type ChangeSetFile = {
   /**
    * Text
    */
-  text: string
+  text?: string | null
+  comment?: ChangeSetComment | null
   /**
    * Message
    */
@@ -1032,13 +1072,13 @@ export type CollabRequestCreated = {
    */
   n_change_sets?: number
   /**
-   * Token
-   */
-  token?: string | null
-  /**
    * Url
    */
   url?: string | null
+  /**
+   * Token
+   */
+  token?: string | null
   /**
    * Emailed
    */
@@ -1165,6 +1205,10 @@ export type CollabRequestLink = {
    * N Change Sets
    */
   n_change_sets?: number
+  /**
+   * Url
+   */
+  url?: string | null
   /**
    * Is Public
    */
@@ -1381,6 +1425,10 @@ export type CollabRequestPublic = {
    * N Change Sets
    */
   n_change_sets?: number
+  /**
+   * Url
+   */
+  url?: string | null
 }
 
 /**

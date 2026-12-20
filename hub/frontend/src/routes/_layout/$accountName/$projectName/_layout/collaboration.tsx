@@ -297,10 +297,10 @@ function Requests() {
               <Tr>
                 <Th>What</Th>
                 <Th>To</Th>
-                <Th>Ask</Th>
+                <Th>Request for</Th>
                 <Th>Status</Th>
                 <Th>Due</Th>
-                <Th isNumeric>Change sets</Th>
+                <Th isNumeric>Suggestions</Th>
                 <Th />
               </Tr>
             </Thead>
@@ -332,6 +332,16 @@ function Requests() {
                   <Td>
                     {userHasWriteAccess && (
                       <ButtonGroup size="xs" variant="outline">
+                        {r.url && (
+                          <Button
+                            onClick={async () => {
+                              await navigator.clipboard.writeText(r.url!)
+                              showToast("Link copied", "", "success")
+                            }}
+                          >
+                            Copy link
+                          </Button>
+                        )}
                         {r.direction === "outbound" &&
                           (r.status === "pending" ||
                             r.status === "accepted") && (
@@ -373,7 +383,8 @@ function Requests() {
                           )}
                         {r.direction === "outbound" &&
                           r.status !== "pending" &&
-                          r.status !== "accepted" && (
+                          r.status !== "accepted" &&
+                          r.status !== "cancelled" && (
                             <Button
                               onClick={() =>
                                 statusMutation.mutate({
@@ -490,7 +501,7 @@ function ChangeSets() {
   return (
     <Box mt={8}>
       <Flex align="center" gap={3} mb={2} wrap="wrap">
-        <Heading size="md">Change sets</Heading>
+        <Heading size="md">Suggestions</Heading>
         <ButtonGroup size="xs" isAttached variant="outline">
           <Button
             isActive={!archived}
@@ -530,7 +541,7 @@ function ChangeSets() {
         <SkeletonText noOfLines={2} />
       ) : !changeSets.length ? (
         <Text color="ui.dim" fontSize="sm">
-          {archived ? "No archived change sets" : "No open change sets"}
+          {archived ? "No archived suggestions" : "No open suggestions"}
         </Text>
       ) : (
         <TableContainer>

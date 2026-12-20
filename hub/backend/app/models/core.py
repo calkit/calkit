@@ -1872,6 +1872,8 @@ class CollabRequest(SQLModel, table=True):
     token_hash: str | None = Field(
         default=None, unique=True, index=True, max_length=64
     )
+    # So whoever sent it, or can manage it, can copy its link again
+    token_encrypted: str | None = Field(default=None, max_length=512)
     action: Literal["view", "comment", "suggest", "edit"] = Field(
         default="suggest", sa_type=sqlalchemy.String(16)
     )

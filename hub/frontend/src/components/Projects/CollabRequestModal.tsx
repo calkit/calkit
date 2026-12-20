@@ -262,7 +262,7 @@ const CollabRequestModal = ({
                 </FormControl>
               )}
               <FormControl>
-                <FormLabel fontSize="sm">Ask to</FormLabel>
+                <FormLabel fontSize="sm">Request for</FormLabel>
                 <Select
                   value={action}
                   onChange={(e) => {
@@ -308,7 +308,7 @@ const CollabRequestModal = ({
                 )}
               </FormControl>
               <FormControl>
-                <FormLabel fontSize="sm">Who can answer</FormLabel>
+                <FormLabel fontSize="sm">Authentication</FormLabel>
                 <Select
                   value={identity}
                   onChange={(e) => setIdentity(e.target.value as Identity)}

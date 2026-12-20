@@ -41,6 +41,7 @@ export type {
   BoxAccess,
   BoxAuthStart,
   BoxAuthStartRequest,
+  ChangeSetComment,
   ChangeSetCreated,
   ChangeSetFile,
   ChangeSetPatch,

@@ -405,7 +405,7 @@ function Collaboration() {
                               )}
                               {sent && (r.n_change_sets ?? 0) > 0 && (
                                 <Text>
-                                  · {r.n_change_sets} change set
+                                  · {r.n_change_sets} suggestion
                                   {r.n_change_sets === 1 ? "" : "s"}
                                 </Text>
                               )}

@@ -283,8 +283,16 @@ export function parseComments(text: string): QmdThread[] {
 }
 
 export function renderComment(t: QmdThread): string {
+  // Without a backtick, between which knitr and Jupyter run inline code
+  // even escaped, or a shortcode's braces, which Quarto runs
   const escapeText = (s: string) =>
-    s.split(/\s+/).filter(Boolean).join(" ").replace(ESCAPED, "\\$&")
+    s
+      .split(/\s+/)
+      .filter(Boolean)
+      .join(" ")
+      .replace(/`/g, "\u02cb")
+      .replace(/\{\{/g, "{\u200b{")
+      .replace(ESCAPED, "\\$&")
   const renderAttrs = (ident: string | null, attrs: [string, string][]) => {
     const parts = ident ? [`#${ident}`] : []
     for (const [k, v] of attrs) {

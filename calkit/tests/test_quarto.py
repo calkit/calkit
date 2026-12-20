@@ -1577,6 +1577,12 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert parse_comments(f"A {rendered}.\n")[0].entries[0].author == (
         "Eve {\u200b{< include ../x >}}"
     )
+    # Nor can a comment's text run inline code, which knitr and Jupyter
+    # run even with its backticks escaped, or a shortcode
+    rendered = QuartoComment(
+        [CommentEntry("Eve", "See `r system('x')` and {{< env HOME >}}")]
+    ).render()
+    assert "`" not in rendered and "{{" not in rendered
     out, added = add_comment(
         doc, 2, QuartoComment([CommentEntry("Me", "Hm.")])
     )
@@ -1633,7 +1639,7 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             1,
             None,
             "Not ` here",
-            'Run `ls` now.\n[>> Not \\` here]{author="Me"}',
+            'Run `ls` now.\n[>> Not \u02cb here]{author="Me"}',
         ),
         # Markup in the text is escaped, so it can't break the document
         (
@@ -1666,7 +1672,9 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             QuartoComment([CommentEntry("Me", msg)], highlight=highlight),
         )
         assert out == expected
-        assert parse_comments(out)[0].entries[0].text == msg
+        # As written, but for backticks
+        text = parse_comments(out)[0].entries[0].text
+        assert text == msg.replace("`", "\u02cb")
     for line, highlight in [(99, None), (3, "absent"), (3, "a [b]")]:
         with pytest.raises(ValueError):
             add_comment(

@@ -3647,7 +3647,10 @@ class QuartoComment:
 
     def render(self) -> str:
         def escape(text: str) -> str:
-            return _ESCAPED_RE.sub(r"\\\1", " ".join(text.split()))
+            # Without a backtick, between which knitr and Jupyter run inline
+            # code even escaped, or a shortcode's braces, which Quarto runs
+            text = " ".join(text.split()).replace("`", "\u02cb")
+            return _ESCAPED_RE.sub(r"\\\1", text.replace("{{", "{\u200b{"))
 
         def render_attrs(
             ident: str | None, attrs: list[tuple[str, str]]

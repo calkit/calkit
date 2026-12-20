@@ -89,8 +89,8 @@ function RequestLink() {
       search: {
         path: toFile ? path : undefined,
         editor_open: toEditor || undefined,
-        request: token,
       },
+      hash: `request=${token}`,
       replace: true,
     })
   }
@@ -114,7 +114,9 @@ function RequestLink() {
   return (
     <Container h="100vh" justifyContent="center" centerContent>
       <VStack gap={4} maxW="lg" textAlign="center">
-        {linkQuery.isPending || (link && !link.problem && !error) ? (
+        {!token ? (
+          <Text>Link incomplete</Text>
+        ) : linkQuery.isPending || (link && !link.problem && !error) ? (
           <Spinner size="lg" />
         ) : linkQuery.isError ? (
           <Text>Request not found</Text>

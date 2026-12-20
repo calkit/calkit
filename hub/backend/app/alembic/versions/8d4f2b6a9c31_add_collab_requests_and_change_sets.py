@@ -31,6 +31,7 @@ def upgrade():
         sa.Column("direction", sa.String(length=16), nullable=False),
         sa.Column("created_by_user_id", sa.Uuid(), nullable=True),
         sa.Column("token_hash", string(64), nullable=True),
+        sa.Column("token_encrypted", string(512), nullable=True),
         sa.Column("action", sa.String(length=16), nullable=False),
         sa.Column("target_kind", string(32), nullable=False),
         sa.Column("target_path", string(1024), nullable=True),

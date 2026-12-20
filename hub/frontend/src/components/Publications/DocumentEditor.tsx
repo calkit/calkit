@@ -1407,7 +1407,7 @@ const DocumentEditor = ({
           commitModal.onClose()
           showToast(
             "Saved",
-            suggesting ? "Saved to change set" : "Changes committed",
+            suggesting ? "Saved to suggestion" : "Changes committed",
             "success",
           )
           return
@@ -1506,7 +1506,7 @@ const DocumentEditor = ({
             <Text fontWeight="bold">{activePath}</Text>
             {/* Those who can't edit only suggest, which they should know */}
             {!canWrite && (
-              <Tooltip label="Saves go in change set for owners to review">
+              <Tooltip label="Saves go in suggestion for owners to review">
                 <Badge colorScheme="purple" variant="subtle" tabIndex={0}>
                   Suggesting
                 </Badge>
@@ -1574,7 +1574,7 @@ const DocumentEditor = ({
                     onClick={() => onChangeSetChange?.("new")}
                     isDisabled={suggesting || git.dirty.size > 0}
                   >
-                    Suggesting: save to change set for review
+                    Suggesting: save to suggestion for review
                   </MenuItem>
                 </MenuList>
               </Menu>

@@ -42,7 +42,12 @@ from app.models import (
     UserProjectAccess,
 )
 from app.models.core import ROLE_IDS
-from app.security import generate_refresh_token, hash_refresh_token
+from app.security import (
+    decrypt_secret,
+    encrypt_secret,
+    generate_refresh_token,
+    hash_refresh_token,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -136,12 +141,12 @@ class CollabRequestPublic(BaseModel):
     owner_name: str
     project_name: str
     n_change_sets: int = 0
+    # Its link, for whoever sent it or can manage it
+    url: str | None = None
 
 
 class CollabRequestCreated(CollabRequestPublic):
-    # Shown once, if it has a link; only its hash is kept
     token: str | None = None
-    url: str | None = None
     emailed: bool = False
     notified: bool = False
 
@@ -283,8 +288,39 @@ def get_request_by_token(
     return request
 
 
+def get_link_url(
+    request: CollabRequest, user: User | None, access: str | None
+) -> str | None:
+    """A request's link while it can be used, for whoever sent it, or its
+    project's admins, or writers for one granting nothing they can't do.
+    """
+    if (
+        request.token_encrypted is None
+        or user is None
+        or request.status not in ("pending", "accepted")
+        or has_expired(request)
+    ):
+        return None
+    admin = access in ("admin", "owner")
+    grants = request.action == "edit" or (
+        get_granted_role(request.project, request.action, request.target_kind)
+        is not None
+    )
+    if not (
+        request.created_by_user_id == user.id
+        or admin
+        or (access == "write" and not grants)
+    ):
+        return None
+    try:
+        token = decrypt_secret(request.token_encrypted)
+    except ValueError:
+        return None
+    return f"{settings.frontend_host.rstrip('/')}/requests#{token}"
+
+
 def _to_public(
-    session: Session, request: CollabRequest
+    session: Session, request: CollabRequest, url: str | None = None
 ) -> CollabRequestPublic:
     def get_account_name(user_id: uuid.UUID | None) -> str | None:
         user = session.get(User, user_id) if user_id else None
@@ -321,6 +357,7 @@ def _to_public(
         owner_name=project.owner_account.name,
         project_name=project.address,
         n_change_sets=len(request.change_sets),
+        url=url,
     )
 
 
@@ -380,11 +417,12 @@ def post_project_collab_request(
         current_user=current_user,
         min_access_level="write",
     )
+    # Edits too, even of a document, since they can go straight to the
+    # default branch
     role = get_granted_role(project, req.action, req.target_kind)
-    if role is not None and project.current_user_access not in (
-        "admin",
-        "owner",
-    ):
+    if (
+        role is not None or req.action == "edit"
+    ) and project.current_user_access not in ("admin", "owner"):
         raise HTTPException(403, "Only admins can grant access")
     if not project.is_public and req.identity == "anyone":
         raise HTTPException(400, "Private projects need sign-in to answer")
@@ -432,6 +470,7 @@ def post_project_collab_request(
         project_id=project.id,
         created_by_user_id=current_user.id,
         token_hash=hash_refresh_token(token) if token else None,
+        token_encrypted=encrypt_secret(token) if token else None,
         action=req.action,
         target_kind=req.target_kind,
         target_path=req.target_path,
@@ -490,9 +529,8 @@ def post_project_collab_request(
         except Exception:
             logger.exception(f"Failed to send request email to {recipient}")
     return CollabRequestCreated(
-        **_to_public(session, request).model_dump(),
+        **_to_public(session, request, url=url).model_dump(),
         token=token,
-        url=url,
         emailed=emailed,
         notified=recipient is not None,
     )
@@ -555,7 +593,11 @@ def get_project_collab_requests(
         query.order_by(col(CollabRequest.created).desc()).limit(200)
     ).all()
     return [
-        _to_public(session, r)
+        _to_public(
+            session,
+            r,
+            url=get_link_url(r, current_user, project.current_user_access),
+        )
         for r in requests
         if status == "done" or not has_expired(r)
     ]
@@ -587,7 +629,11 @@ def get_user_collab_requests(
         )
     requests = session.exec(query.limit(200)).all()
     return [
-        _to_public(session, r)
+        _to_public(
+            session,
+            r,
+            url=get_link_url(r, current_user, None) if sent else None,
+        )
         for r in requests
         if status == "done" or not has_expired(r)
     ]
@@ -622,6 +668,16 @@ def patch_project_collab_request(
         if req.status not in ("accepted", "declined", "completed"):
             raise HTTPException(403, "Only writers can change that")
         check_request(session, request, current_user)
+    elif (
+        request.action == "edit"
+        or get_granted_role(project, request.action, request.target_kind)
+    ) and project.current_user_access not in ("admin", "owner"):
+        # As only admins make them
+        if not is_for_user(request, current_user):
+            raise HTTPException(403, "Only admins can change that")
+    # For good, so cancelling one can't be undone by anyone
+    if request.status == "cancelled" and req.status != "cancelled":
+        raise HTTPException(409, "Request cancelled")
     granted = False
     if req.status == "accepted":
         granted = _accept(session, project, request, current_user)

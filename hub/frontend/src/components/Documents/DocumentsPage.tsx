@@ -479,6 +479,23 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
     ref?: string
   }
   const ref = search.ref
+  // A request link's token, kept out of addresses servers see: from the
+  // fragment it arrives in, then this tab's storage, so it outlasts
+  // navigating, or, from older links, the query
+  const [requestToken] = useState<string | undefined>(() => {
+    const fromHash =
+      new URLSearchParams(window.location.hash.slice(1)).get("request") ??
+      undefined
+    const key = `calkit:request-token:${accountName}/${projectName}`
+    try {
+      if (fromHash) sessionStorage.setItem(key, fromHash)
+      return (
+        search.request ?? fromHash ?? sessionStorage.getItem(key) ?? undefined
+      )
+    } catch {
+      return search.request ?? fromHash
+    }
+  })
   const routerNavigate = useNavigate()
   const navigate = (change: Partial<DocumentsSearch>, replace = false) =>
     routerNavigate({
@@ -503,12 +520,12 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
       projectRequest.data?.current_user_access === "read")
   // The request answered, by its link, which may let anyone answer it
   const requestLinkQuery = useQuery({
-    queryKey: ["collab-requests", search.request],
+    queryKey: ["collab-requests", requestToken],
     queryFn: () =>
       ProjectsService.getCollabRequestLink({
-        "X-Collab-Request-Token": search.request!,
+        "X-Collab-Request-Token": requestToken!,
       }).then((response) => response.data),
-    enabled: Boolean(search.request),
+    enabled: Boolean(requestToken),
   })
   const requestLink = requestLinkQuery.data
   const getRequestNote = (
@@ -536,7 +553,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
     enabled:
       !userHasWriteAccess &&
       !ref &&
-      !search.request &&
+      !requestToken &&
       !search.request_id &&
       projectRequest.isSuccess,
   })
@@ -566,12 +583,14 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
   // A request the viewer's comments answer, pending review, for someone who
   // can't write: its link, its ID, or one open to comment or suggest
   const getCommentRequest = (path: string): CommentRequest | null => {
-    if (userHasWriteAccess || ref) return null
-    if (search.request) {
+    // Its link, for someone who can write, in case they started answering
+    // before signing in
+    if (ref || (userHasWriteAccess && !requestToken)) return null
+    if (requestToken) {
       if (!requestLink || requestLink.problem || requestLink.action === "view")
         return null
       return {
-        token: search.request,
+        token: requestToken,
         allowsAnyone:
           requestLink.identity === "anyone" ||
           Boolean(requestLink.sign_in_at_submit),
@@ -826,7 +845,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
         {changeSets.length > 0 && (
           <Menu>
             <MenuButton as={Button} size="xs" variant="outline">
-              Change sets ({changeSets.length})
+              Suggestions ({changeSets.length})
             </MenuButton>
             <Portal>
               <MenuList zIndex="popover">
@@ -854,7 +873,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
                     })
                   }
                 >
-                  All change sets
+                  All suggestions
                 </MenuItem>
               </MenuList>
             </Portal>
@@ -1208,21 +1227,21 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
             onChangeSetChange={(changeSet) =>
               navigate({ change_set: changeSet }, true)
             }
-            requestToken={search.request}
+            requestToken={requestToken}
             requestId={
-              search.request
+              requestToken
                 ? undefined
                 : search.request_id ?? (canWrite ? undefined : openSuggest?.id)
             }
             requestAllowsAnyone={
-              search.request
+              requestToken
                 ? (requestLink?.identity === "anyone" ||
                     Boolean(requestLink?.sign_in_at_submit)) &&
                   !requestLink?.problem
                 : !search.request_id && openSuggest?.identity === "anyone"
             }
             requestSignInToSubmit={Boolean(
-              search.request && requestLink?.sign_in_at_submit,
+              requestToken && requestLink?.sign_in_at_submit,
             )}
             requestNote={requestNote}
             isPublic={Boolean(projectRequest.data?.is_public)}

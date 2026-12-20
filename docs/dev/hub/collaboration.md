@@ -34,9 +34,14 @@ depends on who's making it and what they're answering:
 Someone with a link anyone can answer needn't sign in,
 and is only asked to comment or view:
 their change set is theirs by a secret their browser keeps,
-and each save to it must change only comments,
-written so nothing in them runs, e.g., no inline code in a Quarto comment,
+and they send the hub only comments, never a file's text,
+which the hub writes into the source with Calkit's own comment writers,
+escaping what would run, e.g., a Quarto comment's backticks,
+which knitr and Jupyter run even escaped,
 since its pull request runs in the project's CI.
+A comment on a LaTeX PDF is placed in the source paragraph its selection
+is in, as for writers' comments.
+A link's uses count its change sets too, so one used once makes one.
 Comments from someone who can't write are always a pull request,
 never saved straight to the default branch,
 so owners can close an absurd or abusive one
@@ -46,6 +51,11 @@ though GitHub keeps every pull request's head.
 A link's token is after the "#" in its URL,
 and the frontend sends it to the API in a header,
 so it's in neither server's logs.
+It's kept hashed, to look it up, and encrypted,
+so whoever sent it can copy it again,
+as can its project's admins, or writers for one granting nothing.
+Only admins ask to edit, since edits can go straight to the default branch,
+and cancelling a request is for good.
 A commit's author is someone's only with a verified email,
 since GitHub credits a commit to whichever account has its author email.
 Otherwise a `Suggested-by` trailer names them,
@@ -125,6 +135,5 @@ reviewed like any other.
   writing a section, or adding rows to a dataset,
   and perhaps running a stage on someone's data,
   which would likely be a job of its own that a request asks for.
-- Enforcing a comment request's changes are only comments.
-- Comments on LaTeX PDFs in change sets; they commit directly,
-  so they still need write access.
+- Comments on a LaTeX PDF in a change set that belong in a file it
+  includes, which are refused for now.

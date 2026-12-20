@@ -827,6 +827,103 @@ export const BoxAuthStartRequestSchema = {
   title: "BoxAuthStartRequest",
 } as const
 
+export const ChangeSetCommentSchema = {
+  properties: {
+    text: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 10000,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Text",
+    },
+    line: {
+      anyOf: [
+        {
+          type: "integer",
+          minimum: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Line",
+    },
+    highlight: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 1000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Highlight",
+    },
+    occurrence: {
+      type: "integer",
+      minimum: 0,
+      title: "Occurrence",
+      default: 0,
+    },
+    thread_id: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Thread Id",
+    },
+    resolved: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Resolved",
+    },
+    pdf_path: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 1024,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Pdf Path",
+    },
+    pdf_highlight: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CommentHighlight",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+  },
+  type: "object",
+  title: "ChangeSetComment",
+  description:
+    "A comment the hub writes into a file, for someone asked only to\ncomment, so nothing else they send reaches it: a new thread, or a reply\nto or resolving one of the file's by its ID.",
+} as const
+
 export const ChangeSetCreatedSchema = {
   properties: {
     id: {
@@ -1005,8 +1102,25 @@ export const ChangeSetFileSchema = {
       title: "Path",
     },
     text: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Text",
+    },
+    comment: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetComment",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     message: {
       anyOf: [
@@ -1025,7 +1139,7 @@ export const ChangeSetFileSchema = {
     },
   },
   type: "object",
-  required: ["path", "text", "base"],
+  required: ["path", "base"],
   title: "ChangeSetFile",
 } as const
 
@@ -1922,17 +2036,6 @@ export const CollabRequestCreatedSchema = {
       title: "N Change Sets",
       default: 0,
     },
-    token: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Token",
-    },
     url: {
       anyOf: [
         {
@@ -1943,6 +2046,17 @@ export const CollabRequestCreatedSchema = {
         },
       ],
       title: "Url",
+    },
+    token: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Token",
     },
     emailed: {
       type: "boolean",
@@ -2197,6 +2311,17 @@ export const CollabRequestLinkSchema = {
       type: "integer",
       title: "N Change Sets",
       default: 0,
+    },
+    url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Url",
     },
     is_public: {
       type: "boolean",
@@ -2641,6 +2766,17 @@ export const CollabRequestPublicSchema = {
       type: "integer",
       title: "N Change Sets",
       default: 0,
+    },
+    url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Url",
     },
   },
   type: "object",

@@ -63,7 +63,13 @@ from app.git import (
     get_default_branch,
     get_repo,
 )
-from app.models import ChangeSet, CollabRequest, Project, User
+from app.models import (
+    ChangeSet,
+    CollabRequest,
+    CommentHighlight,
+    Project,
+    User,
+)
 from app.security import hash_refresh_token
 
 logger = logging.getLogger(__name__)
@@ -130,9 +136,30 @@ class ChangeSetPost(BaseModel):
     author_email: EmailStr | None = None
 
 
+class ChangeSetComment(BaseModel):
+    """A comment the hub writes into a file, for someone asked only to
+    comment, so nothing else they send reaches it: a new thread, or a reply
+    to or resolving one of the file's by its ID.
+    """
+
+    text: str | None = Field(default=None, min_length=1, max_length=10_000)
+    # A new thread's line, from 1, which it goes in the paragraph at or after,
+    # or else at the top, and the text there it's about, if any
+    line: int | None = Field(default=None, ge=1)
+    highlight: str | None = Field(default=None, max_length=1000)
+    occurrence: int = Field(default=0, ge=0)
+    thread_id: str | None = Field(default=None, max_length=64)
+    resolved: bool | None = None
+    # Or text selected in a PDF its source builds, which places it instead
+    pdf_path: str | None = Field(default=None, max_length=1024)
+    pdf_highlight: CommentHighlight | None = None
+
+
 class ChangeSetFile(BaseModel):
     path: str
-    text: str
+    # Its text, or, asked only to comment, the comment
+    text: str | None = None
+    comment: ChangeSetComment | None = None
     message: str | None = None
     # The head the text was edited on, so others' saves aren't replaced
     base: str
@@ -352,7 +379,7 @@ def _get_record(
     """
     record = session.get(ChangeSet, change_set_id)
     if record is None or record.project_id != project.id:
-        raise HTTPException(404, "Change set not found")
+        raise HTTPException(404, "Suggestion not found")
     if user is not None and record.user_id == user.id:
         return record
     if (
@@ -364,7 +391,7 @@ def _get_record(
         )
     ):
         return record
-    raise HTTPException(404, "Change set not found")
+    raise HTTPException(404, "Suggestion not found")
 
 
 def _get_state(
@@ -458,51 +485,136 @@ def _can_save_directly(
     )
 
 
-def check_comments_only(path: str, old: str | None, new: str) -> None:
-    """Raise a 409 unless a file's new text only changes comments, written
-    so nothing in them runs, for a change set answering a request to
-    comment, e.g., anonymously, which the project's CI might run.
+def add_comment_to_text(
+    path: str, text: str, comment: ChangeSetComment, author: str
+) -> str:
+    """A file's text with a comment written into it as Calkit writes
+    comments, which escapes what would run, e.g., inline code, or a 409
+    saying why it can't be.
     """
     import calkit.latex
     import calkit.quarto
 
-    def strip(text: str, check: bool = True) -> str | None:
+    date = utcnow().strftime("%Y-%m-%d %H:%M")
+    try:
         if path.lower().endswith(".qmd"):
-            # Last first, so earlier ones' positions hold
-            for c in reversed(calkit.quarto.parse_comments(text)):
-                # Inline code and shortcodes run even in a span
-                raw = text.split("\n")[c.line - 1][c.start : c.end]
-                if check and re.search(r"(?<!\\)`|\{\{<", raw):
-                    return None
-                text = calkit.quarto.delete_comment(text, c)
-            return text
+            entry = calkit.quarto.CommentEntry(
+                author=author, text=comment.text or "", date=date
+            )
+            if comment.thread_id is not None:
+                found = calkit.quarto.find_comment(text, id=comment.thread_id)
+                if found is None:
+                    raise HTTPException(409, "Thread not found")
+                if comment.text:
+                    found.entries.append(entry)
+                if comment.resolved is not None:
+                    found.resolved = comment.resolved
+                return str(calkit.quarto.write_comment(text, found))
+            if not comment.text:
+                raise HTTPException(400, "Comment needed")
+            # Below any front matter, which can't hold one
+            fm = re.match(
+                r"---[ \t]*\n(?:.*?\n)?---[ \t]*(?:\n|$)", text, re.S
+            )
+            first = fm.group().rstrip("\n").count("\n") + 2 if fm else 1
+            thread = calkit.quarto.QuartoComment(
+                entries=[entry],
+                highlight=comment.highlight or None,
+                id=calkit.quarto.new_comment_id(),
+            )
+            return str(
+                calkit.quarto.add_comment(
+                    text,
+                    max(comment.line or first, first),
+                    thread,
+                    occ=comment.occurrence,
+                )[0]
+            )
+        if not path.lower().endswith((".md", ".markdown", ".typ", ".tex")):
+            raise HTTPException(409, f"Comments can't go in {path}")
         lines = text.split("\n")
-        for c in reversed(calkit.latex.parse_comments(lines, path)):
-            block = lines[c.lineno - 1 : c.lineno - 1 + c.nlines]
-            # Only what each format never runs, e.g., one whole HTML comment
-            if c.markdown:
-                inert = bool(
-                    re.fullmatch(
-                        r"\s*<!--(?:(?!-->).)*-->\s*", "\n".join(block), re.S
-                    )
-                )
-            else:
-                mark = "//" if c.typst else "%"
-                inert = all(line.lstrip().startswith(mark) for line in block)
-            if check and not inert:
-                return None
-            del lines[c.lineno - 1 : c.lineno - 1 + c.nlines]
+        entry_ = calkit.latex.Entry(
+            author=author, text=comment.text or "", date=date
+        )
+        if comment.thread_id is not None:
+            tc = calkit.latex.find_comment(
+                lines, id=comment.thread_id, path=path
+            )
+            if tc is None:
+                raise HTTPException(409, "Thread not found")
+            if comment.text:
+                tc.entries.append(entry_)
+            if comment.resolved is not None:
+                tc.resolved = comment.resolved
+            calkit.latex.write_comment(lines, tc)
+            return "\n".join(lines)
+        if not comment.text:
+            raise HTTPException(400, "Comment needed")
+        tc = calkit.latex.TexComment(
+            entries=[entry_],
+            highlight=comment.highlight or None,
+            highlight_occ=comment.occurrence,
+            id=calkit.latex.new_comment_id(),
+            markdown=calkit.latex.is_markdown(path),
+            typst=calkit.latex.is_typst(path),
+        )
+        if comment.line is None:
+            calkit.latex.add_comment_at_top(path, lines, tc)
+        else:
+            calkit.latex.add_comment(lines, comment.line, tc)
         return "\n".join(lines)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
 
-    if (
-        not path.lower().endswith((".qmd", ".md", ".markdown", ".typ", ".tex"))
-        or old is None
-    ):
-        raise HTTPException(409, f"Comments can't change {path}")
-    stripped = strip(new)
-    # Those it had already, e.g., the owners', needn't be checked
-    if stripped is None or stripped != strip(old, check=False):
-        raise HTTPException(409, "Only comments can change")
+
+def _place_on_pdf(
+    session: Session,
+    owner_name: str,
+    project_name: str,
+    user: User | None,
+    path: str,
+    text: str,
+    comment: ChangeSetComment,
+) -> ChangeSetComment:
+    """A comment on text selected in a PDF, placed in its source paragraph
+    as it is in the change set, where it goes, or a 409."""
+    import calkit.latex
+    from app.api.routes.projects import latex_comments
+
+    assert comment.pdf_path and comment.pdf_highlight
+    doc = latex_comments._open_document(
+        owner_name,
+        project_name,
+        comment.pdf_path,
+        None,
+        session,
+        user,
+        write=False,
+    )
+    layout = latex_comments._read_layout(doc, doc.rev, session, user)
+    located = (
+        latex_comments._locate_selection(
+            doc, layout, doc.rev, comment.pdf_highlight.model_dump()
+        )
+        if layout is not None
+        else None
+    )
+    if located is None:
+        raise HTTPException(422, "Couldn't find where that is in the source")
+    paragraph, highlight, occ = located
+    read_default = doc.reader(doc.rev)
+
+    def read(p: str) -> str | None:
+        return text if posixpath.normpath(p) == path else read_default(p)
+
+    blk = calkit.latex.locate_block(doc.source, text=paragraph, read=read)
+    if blk is None:
+        raise HTTPException(409, "That paragraph changed since PDF was built")
+    if posixpath.normpath(blk.path) != path:
+        raise HTTPException(409, f"Comment goes in {blk.path}")
+    return comment.model_copy(
+        update={"line": blk.lineno, "highlight": highlight, "occurrence": occ}
+    )
 
 
 def get_suggester(user: User | None, record: ChangeSet) -> str:
@@ -603,6 +715,15 @@ def post_project_change_set(
         raise HTTPException(404, "Request not found")
     if request is not None and request.action == "view":
         raise HTTPException(409, "Request is to view")
+    # Its uses are its change sets, too, e.g., of a link for anyone
+    if request is not None and request.max_uses is not None:
+        n_change_sets = session.exec(
+            select(func.count())
+            .select_from(ChangeSet)
+            .where(ChangeSet.request_id == request.id)
+        ).one()
+        if n_change_sets >= request.max_uses:
+            raise HTTPException(409, "Request used up")
     _get_target(session, project, current_user, request, req.doc_path)
     if req.direct and not _can_save_directly(project, request):
         raise HTTPException(403, "Only editors can save directly")
@@ -635,7 +756,12 @@ def post_project_change_set(
         record = ChangeSet(
             project_id=project.id,
             user_id=current_user.id if current_user else None,
-            author_name=None if current_user else req.author_name,
+            # On one line, so it can't add trailers to commit messages
+            author_name=(
+                " ".join(req.author_name.split())[:255] or None
+                if req.author_name and not current_user
+                else None
+            ),
             author_email=(
                 str(req.author_email)
                 if req.author_email and not current_user
@@ -660,7 +786,7 @@ def post_project_change_set(
         except IntegrityError:
             session.rollback()
             if attempt == 2:
-                raise HTTPException(409, "Couldn't number change set; retry")
+                raise HTTPException(409, "Couldn't number suggestion; retry")
     session.refresh(record)
     return ChangeSetCreated(
         **_to_public(project, record).model_dump(), secret=secret
@@ -719,7 +845,8 @@ def post_project_change_set_file(
     if state.head_sha != req.base and not state.exists:
         # Nothing to pull into yet
         raise HTTPException(409, "Project changed since loading; reload")
-    if state.head_sha != req.base:
+    # A comment goes in the text as it is, wherever that's got to
+    if state.head_sha != req.base and req.comment is None:
         raise HTTPException(409, "Changed since loading; pull first")
     upstream = str(project.github_repo)
     if record.direct and not record.branch:
@@ -760,7 +887,7 @@ def post_project_change_set_file(
                 break
             if resp.status_code in (401, 403):
                 raise HTTPException(
-                    502, f"Couldn't start change set: {resp.text}"
+                    502, f"Couldn't start suggestion: {resp.text}"
                 )
             if where != upstream and attempt == 2:
                 _call_github(
@@ -771,7 +898,7 @@ def post_project_change_set_file(
                 )
             time.sleep(2)
         else:
-            raise HTTPException(502, f"Couldn't start change set: {resp.text}")
+            raise HTTPException(502, f"Couldn't start suggestion: {resp.text}")
         # Kept now, so a failed save below doesn't lose the branch
         record.repo = where
         session.add(record)
@@ -790,22 +917,39 @@ def post_project_change_set_file(
         token,
         params={"ref": record.branch},
     )
-    # Asked only to comment, it can't change anything else, e.g., what CI
-    # runs, since anyone with a link may be answering
+    # Asked only to comment, the hub writes the comment, so nothing else
+    # they send, e.g., what CI runs, reaches the file
+    text = req.text
     if (
-        record.request is not None
+        req.comment is None
+        and record.request is not None
         and record.request.action == "comment"
         and not can_write(project)
     ):
-        old = (
-            base64.b64decode(existing.json()["content"]).decode()
-            if existing.ok and existing.json().get("encoding") == "base64"
-            else None
+        raise HTTPException(409, "Only comments can be saved")
+    if req.comment is not None:
+        if not (existing.ok and existing.json().get("encoding") == "base64"):
+            raise HTTPException(409, f"Comments can't go in {path}")
+        old = base64.b64decode(existing.json()["content"]).decode()
+        comment = req.comment
+        if comment.pdf_path and comment.pdf_highlight:
+            comment = _place_on_pdf(
+                session,
+                owner_name,
+                project_name,
+                current_user,
+                path,
+                old,
+                comment,
+            )
+        text = add_comment_to_text(
+            path, old, comment, get_suggester(current_user, record)
         )
-        check_comments_only(path, old, req.text)
+    if text is None:
+        raise HTTPException(400, "Text needed")
     message = req.message or f"Edit {path}"
     body: dict[str, Any] = {
-        "content": base64.b64encode(req.text.encode()).decode(),
+        "content": base64.b64encode(text.encode()).decode(),
         "branch": record.branch,
     }
     # The App commits on the editor's behalf; in a fork it's them already.

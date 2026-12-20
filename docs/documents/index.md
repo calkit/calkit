@@ -46,10 +46,10 @@ Collaborators who can write to the project are editing:
 they save to its default branch.
 They can switch to suggesting from the editor's toolbar.
 Everyone else is suggesting:
-they save to a change set, a branch of their own,
+they save to a suggestion, a branch of their own,
 which they can pull the default branch into when it has changes
 they don't have.
-Comments made in the editor go in the change set too,
+Comments made in the editor go in the suggestion too,
 since they're kept in the document's source.
 When they're done, Submit opens a pull request for you to review and merge.
 
@@ -96,7 +96,7 @@ since anyone could make them.
 
 Requests sent to you are listed on your Collaboration page,
 soonest due first.
-The Collaboration page lists the project's requests and change sets,
+The Collaboration page lists the project's requests and suggestions,
 numbered, where each is archived once its work is done.
 
 ## Citing project components

@@ -1,6 +1,7 @@
 """Tests for ``app.api.routes.projects.change_sets``."""
 
 import base64
+import re
 import uuid
 from types import SimpleNamespace
 from typing import Any
@@ -546,37 +547,81 @@ def test_project_change_sets(client: TestClient, db: Session) -> None:
         wrong = {"X-Change-Set-Secret": "nope"}
         assert client.get(url, headers=wrong).status_code == 404
         mine = {"X-Change-Set-Secret": secret}
-        # Only comments, written so nothing in them runs, since its pull
-        # request runs in CI
-        fake.files[(upstream, anon["branch"], "sub/paper/a.qmd")] = "Hi\n"
-        for text, detail in [
-            ("Bye\n", "Only comments can change"),
-            (
-                'Hi [>> `{python} 1`]{author="Ann"}\n',
-                "Only comments can change",
-            ),
-        ]:
-            resp = client.post(
-                f"{url}/files", json=body | {"text": text}, headers=mine
-            )
-            assert resp.status_code == 409
-            assert resp.json()["detail"] == detail
+        # Only comments, which the hub writes, escaping what would run,
+        # since its pull request runs in CI
+        fake.files[(upstream, anon["branch"], "sub/paper/a.qmd")] = (
+            "---\ntitle: A\n---\n\nHi there.\n"
+        )
+        resp = client.post(
+            f"{url}/files", json=body | {"text": "Bye\n"}, headers=mine
+        )
+        assert resp.status_code == 409
+        assert resp.json()["detail"] == "Only comments can be saved"
         resp = client.post(
             f"{url}/files",
-            json=body | {"path": "run.py", "text": "x"},
+            json=body | {"path": "run.py", "comment": {"text": "x"}},
             headers=mine,
         )
         assert resp.json()["detail"] == "Request doesn't cover run.py"
+        comment = {"text": "Run `r 1` {{< env HOME >}}", "line": 5}
         resp = client.post(
-            f"{url}/files",
-            json=body | {"text": 'Hi [>> Nice]{author="Ann"}\n'},
-            headers=mine,
+            f"{url}/files", json=body | {"comment": comment}, headers=mine
         )
         assert resp.status_code == 200, resp.text
+        written = fake.files[(upstream, anon["branch"], "sub/paper/a.qmd")]
+        assert written.startswith("---\ntitle: A\n---\n\nHi there.\n")
+        assert "`" not in written and "{{" not in written
+        assert 'author="Ann (not signed in)"' in written
+        assert "ann@example.com" not in written
         assert "author" not in fake.commits[-1]
         assert fake.commits[-1]["message"] == (
             "Edit paper/a.qmd\n\nSuggested-by: Ann (not signed in)"
         )
+        # On a selection, and a reply to it, found by its ID
+        comment = {"text": "Why?", "line": 5, "highlight": "there"}
+        resp = client.post(
+            f"{url}/files", json=body | {"comment": comment}, headers=mine
+        )
+        assert resp.status_code == 200, resp.text
+        written = fake.files[(upstream, anon["branch"], "sub/paper/a.qmd")]
+        thread_id = re.search(r"\[!! there\]\[>> Why\?\]\{#(c-\w+)", written)
+        assert thread_id is not None, written
+        comment = {"text": "Because", "thread_id": thread_id.group(1)}
+        resp = client.post(
+            f"{url}/files", json=body | {"comment": comment}, headers=mine
+        )
+        assert resp.status_code == 200, resp.text
+        written = fake.files[(upstream, anon["branch"], "sub/paper/a.qmd")]
+        assert "[>> Because]" in written
+        resp = client.post(
+            f"{url}/files",
+            json=body | {"comment": {"text": "x", "thread_id": "c-nope"}},
+            headers=mine,
+        )
+        assert resp.json()["detail"] == "Thread not found"
+        # A name stays on one line, so it can't add trailers, and a link's
+        # uses include its change sets
+        once = make_request(
+            identity="anyone",
+            action="comment",
+            target_kind="document",
+            target_path="paper/a.qmd",
+            max_uses=1,
+        )
+        resp = client.post(
+            base,
+            json={
+                "doc_path": "paper/a.qmd",
+                "request_token": once,
+                "author_name": "X\nCo-authored-by: V <v@x.com>",
+            },
+        )
+        assert resp.json()["author"] == "X Co-authored-by: V <v@x.com>"
+        resp = client.post(
+            base, json={"doc_path": "paper/a.qmd", "request_token": once}
+        )
+        assert resp.status_code == 409
+        assert resp.json()["detail"] == "Request used up"
         # Open links stay open for others
         resp = client.post(
             f"{url}/submit", json={"title": "From Ann"}, headers=mine

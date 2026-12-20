@@ -387,6 +387,19 @@ def test_collab_request_invitations(client: TestClient, db: Session) -> None:
         url, json={"action": "comment"}, headers=headers[writer.id]
     )
     assert resp.status_code == 403
+    # Or to edit anything, which can go straight to the default branch
+    project.is_public = True
+    db.add(project)
+    db.commit()
+    resp = client.post(
+        url,
+        json={"action": "edit", "target_kind": "path", "target_path": "."},
+        headers=headers[writer.id],
+    )
+    assert resp.status_code == 403
+    project.is_public = False
+    db.add(project)
+    db.commit()
     assert client.get(base, headers=headers[joiner.id]).status_code == 403
     # Asked to edit the project, by a link one person can use, accepting
     # it makes them a collaborator, and opening it again uses nothing
@@ -398,6 +411,12 @@ def test_collab_request_invitations(client: TestClient, db: Session) -> None:
     assert resp.status_code == 200, resp.text
     token = resp.json()["token"]
     link_token = token
+    # Its link can be copied again by admins, but not writers, since it
+    # grants access
+    resp = client.get(url, headers=headers[owner.id])
+    assert resp.json()[0]["url"].endswith(f"/requests#{token}")
+    resp = client.get(url, headers=headers[writer.id])
+    assert resp.json()[0]["url"] is None
     for _ in range(2):
         resp = client.post(
             "/collab-requests/link/acceptance",
@@ -432,6 +451,13 @@ def test_collab_request_invitations(client: TestClient, db: Session) -> None:
     )
     assert resp.status_code == 409
     assert resp.json()["detail"] == "Request cancelled"
+    # For good
+    resp = client.patch(
+        f"{url}/{view['id']}",
+        json={"status": "pending"},
+        headers=headers[owner.id],
+    )
+    assert resp.status_code == 409
     # Sent to an account, with no link, they accept it from their list
     resp = client.post(
         url,

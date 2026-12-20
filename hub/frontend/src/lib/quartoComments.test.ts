@@ -170,7 +170,7 @@ describe("quarto comments", () => {
         1,
         null,
         "Not ` here",
-        'Run `ls` now.\n[>> Not \\` here]{author="Me"}',
+        'Run `ls` now.\n[>> Not \u02cb here]{author="Me"}',
       ],
       // Markup in the text is escaped, so it can't break the document
       [
@@ -204,7 +204,10 @@ describe("quarto comments", () => {
         entries: [{ ...entry, text: msg }],
       }).text
       expect(out).toBe(expected)
-      expect(parseComments(out)[0].entries[0].text).toBe(msg)
+      // As written, but for backticks
+      expect(parseComments(out)[0].entries[0].text).toBe(
+        msg.replace(/`/g, "\u02cb"),
+      )
     }
     // A reply gives a thread without an ID one, and resolving keeps it
     const [t] = parseComments(three.text)

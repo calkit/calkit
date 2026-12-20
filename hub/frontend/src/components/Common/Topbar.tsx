@@ -171,7 +171,7 @@ export default function Topbar() {
   // As the header narrows, main links move under More, last first
   const mainLinks = NAV_LINKS.filter((link) => user || !link.signedIn)
   const nInline =
-    useBreakpointValue({ base: 0, md: 0, lg: 1, xl: mainLinks.length }) ??
+    useBreakpointValue({ base: 0, md: 0, lg: 2, xl: mainLinks.length }) ??
     mainLinks.length
   // New org goes under More too, below the width it fits at
   const newOrgInMore = useBreakpointValue({ base: true, xl: false }) ?? false

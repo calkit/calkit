@@ -1130,6 +1130,11 @@ class UserProjectAccess(SQLModel, table=True):
     invited_by_user_id: uuid.UUID | None = Field(
         default=None, foreign_key="user.id"
     )
+    # The request whose acceptance granted ``role_id``, if one did, e.g., to
+    # see who joined by a link, or take back what a request granted
+    request_id: uuid.UUID | None = Field(
+        default=None, foreign_key="collabrequest.id", ondelete="SET NULL"
+    )
     created: datetime = Field(default_factory=utcnow)
     updated: datetime = Field(
         default_factory=utcnow,

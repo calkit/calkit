@@ -128,10 +128,7 @@ function OpenToPublic() {
       (r.action === "comment" || r.action === "suggest"),
   )
   const mutation = useMutation({
-    mutationFn: async (next: {
-      action: "off" | "comment" | "suggest"
-      identity: CollabRequestPublic["identity"]
-    }) => {
+    mutationFn: async (next: { action: "off" | "comment" | "suggest" }) => {
       if (current) {
         await ProjectsService.patchProjectCollabRequest({
           owner_name: accountName,
@@ -147,7 +144,8 @@ function OpenToPublic() {
         collabRequestPost: {
           action: next.action,
           target_kind: "project",
-          identity: next.identity,
+          // In their forks, so CI runs them as any outsider's
+          identity: "github",
           link: false,
         },
       })
@@ -160,7 +158,6 @@ function OpenToPublic() {
   })
   if (!canChange) return null
   const action = current?.action ?? "off"
-  const identity = current?.identity ?? (isPublic ? "anyone" : "account")
   return (
     <Box mt={8}>
       <Heading size="md" mb={2}>
@@ -175,7 +172,6 @@ function OpenToPublic() {
           onChange={(e) =>
             mutation.mutate({
               action: e.target.value as "off" | "comment" | "suggest",
-              identity,
             })
           }
         >
@@ -183,33 +179,11 @@ function OpenToPublic() {
           <option value="comment">Comments</option>
           <option value="suggest">Suggestions</option>
         </Select>
-        {action !== "off" && (
-          <Select
-            size="sm"
-            maxW="200px"
-            value={identity}
-            isDisabled={mutation.isPending}
-            onChange={(e) =>
-              mutation.mutate({
-                action: action as "comment" | "suggest",
-                identity: e.target.value as CollabRequestPublic["identity"],
-              })
-            }
-          >
-            <option value="anyone" disabled={!isPublic}>
-              Anyone
-            </option>
-            <option value="account">Signed in</option>
-            <option value="github">GitHub account</option>
-          </Select>
-        )}
       </HStack>
       <Text color="ui.dim" fontSize="sm" mt={1}>
         {action === "off"
           ? "Only people asked can comment or suggest"
-          : identity === "github"
-            ? "Changes go in their forks, as pull requests"
-            : "Changes go on branches in this repo, where CI runs them with its secrets"}
+          : "GitHub sign-in needed; changes go in their forks, as pull requests"}
       </Text>
     </Box>
   )

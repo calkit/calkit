@@ -258,10 +258,14 @@ def test_project_collab_requests(client: TestClient, db: Session) -> None:
         assert created["id"] not in [r["id"] for r in resp.json()]
         # With neither a link nor a recipient, it's open to anyone who can
         # read the project, e.g., to let the public comment, but only to
-        # comment or suggest
+        # comment or suggest, in their forks
+        open_post = {"action": "comment", "identity": "anyone", "link": False}
+        resp = client.post(pub, json=open_post, headers=headers[owner.id])
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "Open requests need GitHub sign-in"
         resp = client.post(
             pub,
-            json={"action": "comment", "identity": "anyone", "link": False},
+            json=open_post | {"identity": "github"},
             headers=headers[owner.id],
         )
         assert resp.status_code == 200, resp.text
@@ -272,7 +276,7 @@ def test_project_collab_requests(client: TestClient, db: Session) -> None:
         assert [r["id"] for r in resp.json()] == [open_id]
         resp = client.post(
             pub,
-            json={"action": "edit", "link": False},
+            json={"action": "edit", "identity": "github", "link": False},
             headers=headers[owner.id],
         )
         assert resp.status_code == 400
@@ -358,6 +362,7 @@ def test_collab_request_invitations(client: TestClient, db: Session) -> None:
     db.expire_all()
     access = db.get(UserProjectAccess, (joiner.id, project.id))
     assert access is not None and access.role_name == "write"
+    assert str(access.request_id) == resp.json()["id"]
     assert client.get(base, headers=headers[joiner.id]).status_code == 200
     resp = client.post(f"{link}/acceptance", headers=headers[late.id])
     assert resp.status_code == 409
@@ -419,6 +424,7 @@ def test_check_request() -> None:
     )
     request: Any = SimpleNamespace(
         action="suggest",
+        token_hash="x",
         direction="outbound",
         status="pending",
         expires=None,
@@ -475,6 +481,14 @@ def test_check_request() -> None:
         ({"status": "cancelled"}, "Request cancelled"),
         ({"expires": utcnow() - timedelta(seconds=1)}, "Request expired"),
         ({"direction": "inbound"}, "Not a request to answer"),
+        (
+            {
+                "token_hash": None,
+                "recipient_email": None,
+                "identity": "anyone",
+            },
+            "Open requests need GitHub sign-in",
+        ),
     ]:
         stopped: Any = SimpleNamespace(**vars(request) | change)
         with pytest.raises(HTTPException, match=match):

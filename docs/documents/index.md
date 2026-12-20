@@ -61,7 +61,8 @@ to an email, or make a link,
 and say who can answer it:
 
 - Anyone with the link, without signing in.
-  They can give a name and email for their commits.
+  They can give a name, which their commits and pull request show
+  as not signed in, and an email, which only you see.
 - Anyone signed in to Calkit.
 - Someone signed in with the email you sent it to.
 - Someone signed in with GitHub, whose suggestions go in their own fork.
@@ -83,8 +84,10 @@ Without being asked, only people signed in with GitHub
 can suggest changes, in their own forks,
 so your GitHub Actions treat them like any outsider's pull request,
 without your repo's secrets.
-To let anyone else comment or suggest changes,
+To let them comment or suggest changes in the hub without asking each one,
 open the project to them on its Collaboration page.
+They still sign in with GitHub, and their changes go in their own forks,
+since anyone could make them.
 
 Requests sent to you are listed on your Collaboration page,
 soonest due first.

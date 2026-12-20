@@ -496,30 +496,37 @@ def test_project_change_sets(client: TestClient, db: Session) -> None:
         assert resp.status_code == 200, resp.text
         assert "author" not in fake.commits[-1]
         assert fake.commits[-1]["message"] == (
-            "Edit paper/a.qmd\n\nSuggested-by: Ann <ann@example.com>"
+            "Edit paper/a.qmd\n\nSuggested-by: Ann (not signed in)"
         )
         # Open links stay open for others
         resp = client.post(
             f"{url}/submit", json={"title": "From Ann"}, headers=mine
         )
         assert resp.status_code == 200, resp.text
+        assert fake.pulls[-1]["body"] == (
+            "Suggested by Ann (not signed in) on Calkit."
+        )
         assert get_request(open_token).status == "pending"
-        # One open to anyone, with no link, is known by its ID, but one to
-        # view isn't answered with changes
+        # One open to anyone who can read the project, with no link, is
+        # known by its ID, and answered in a fork, never anonymously, so CI
+        # runs it as an outsider's, but one to view isn't answered at all
         open_request = CollabRequest(
             project_id=project.id, identity="anyone", action="comment"
         )
         db.add(open_request)
         db.commit()
         author = {"author_name": "Bo", "author_email": "bo@example.com"}
-        resp = client.post(
-            base,
-            json={
-                "doc_path": "paper/a.qmd",
-                "request_id": str(open_request.id),
-                **author,
-            },
-        )
+        open_body = {
+            "doc_path": "paper/a.qmd",
+            "request_id": str(open_request.id),
+        }
+        resp = client.post(base, json=open_body | author)
+        assert resp.status_code == 409
+        assert resp.json()["detail"] == "Open requests need GitHub sign-in"
+        open_request.identity = "github"
+        db.add(open_request)
+        db.commit()
+        resp = client.post(base, json=open_body, headers=headers)
         assert resp.status_code == 200, resp.text
         assert resp.json()["request_id"] == str(open_request.id)
         view_token = make_request(identity="anyone", action="view")

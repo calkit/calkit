@@ -287,7 +287,7 @@ const CollabRequestModal = ({
                     </>
                   )}
                 </Select>
-                {invites && (
+                {invites ? (
                   <FormHelperText>
                     {action === "edit"
                       ? "Accepting adds them as collaborator"
@@ -295,6 +295,12 @@ const CollabRequestModal = ({
                         ? "Project is public"
                         : "Accepting gives them read access"}
                   </FormHelperText>
+                ) : (
+                  !isPublic && (
+                    <FormHelperText color="orange.400">
+                      Accepting lets them read whole project
+                    </FormHelperText>
+                  )
                 )}
               </FormControl>
               <FormControl>

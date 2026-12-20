@@ -1,5 +1,5 @@
-"""Add collaboration requests, and change sets answering them, and make
-invite links requests
+"""Add collaboration requests, and change sets answering them, make invite
+links requests, and record which request granted access
 
 Revision ID: 8d4f2b6a9c31
 Revises: 5c2e8a7d1f93
@@ -109,6 +109,17 @@ def upgrade():
     )
     for column in ("project_id", "user_id", "request_id"):
         op.create_index(op.f(f"ix_changeset_{column}"), "changeset", [column])
+    op.add_column(
+        "userprojectaccess", sa.Column("request_id", sa.Uuid(), nullable=True)
+    )
+    op.create_foreign_key(
+        "userprojectaccess_request_id_fkey",
+        "userprojectaccess",
+        "collabrequest",
+        ["request_id"],
+        ["id"],
+        ondelete="SET NULL",
+    )
     # Invite links become requests to view or edit the project by the same
     # token, so links already sent keep working
     op.execute(
@@ -135,6 +146,12 @@ def upgrade():
 
 def downgrade():
     string = get_string_type
+    op.drop_constraint(
+        "userprojectaccess_request_id_fkey",
+        "userprojectaccess",
+        type_="foreignkey",
+    )
+    op.drop_column("userprojectaccess", "request_id")
     op.create_table(
         "projectinvitation",
         sa.Column("id", sa.Uuid(), nullable=False),

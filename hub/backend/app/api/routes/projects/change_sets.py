@@ -458,6 +458,16 @@ def _can_save_directly(
     )
 
 
+def get_suggester(user: User | None, record: ChangeSet) -> str:
+    """Who suggested a change set, for its commits and PR, which anyone can
+    claim to be without signing in, so those names are marked.
+    """
+    if user is not None:
+        account = user.account.name
+        return f"{user.full_name} (@{account})" if user.full_name else account
+    return f"{record.author_name or 'Someone with link'} (not signed in)"
+
+
 def _complete(session: Session, record: ChangeSet, user: User | None) -> None:
     """Mark the request a change set answers completed, if it was for
     someone, rather than anyone with its link, who may answer it again.
@@ -749,19 +759,17 @@ def post_project_change_set_file(
         author_email = (
             f"{current_user.github_username}@users.noreply.github.com"
         )
-    name = (
-        current_user.full_name or current_user.account.name
-        if current_user
-        else record.author_name
-    )
-    if not in_fork and author_email:
-        body["author"] = {"name": name, "email": author_email}
-    elif not in_fork and (name or record.author_email):
-        given = current_user.email if current_user else record.author_email
-        trailer = " ".join(
-            part for part in (name, f"<{given}>" if given else None) if part
+    # An unverified email never goes in a commit, which is in the project's
+    # history for good, and a name no one signed in for is marked as such
+    if not in_fork and author_email and current_user:
+        body["author"] = {
+            "name": current_user.full_name or current_user.account.name,
+            "email": author_email,
+        }
+    elif not in_fork:
+        message = (
+            f"{message}\n\nSuggested-by: {get_suggester(current_user, record)}"
         )
-        message = f"{message}\n\nSuggested-by: {trailer}"
     body["message"] = message
     if existing.ok and isinstance(existing.json(), dict):
         body["sha"] = existing.json()["sha"]
@@ -890,11 +898,7 @@ def post_project_change_set_submission(
         raise HTTPException(400, state.problem or "Nothing saved yet")
     upstream = str(project.github_repo)
     head = f"{str(record.repo).split('/')[0]}:{record.branch}"
-    name = (
-        current_user.full_name or current_user.account.name
-        if current_user
-        else record.author_name or "someone with a link"
-    )
+    name = get_suggester(current_user, record)
     note = f"\n\n{req.body.strip()}" if req.body and req.body.strip() else ""
     resp = _call_github(
         "GET",

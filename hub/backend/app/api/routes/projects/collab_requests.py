@@ -206,6 +206,8 @@ def check_request(
         and request.status != "pending"
     ):
         raise HTTPException(409, "Request accepted by someone else")
+    if is_open(request) and request.identity != "github":
+        raise HTTPException(409, "Open requests need GitHub sign-in")
     if request.identity != "anyone" and user is None:
         raise HTTPException(409, "Sign in to answer")
     if request.identity == "github" and not (user and user.github_username):
@@ -388,16 +390,14 @@ def post_project_collab_request(
         raise HTTPException(400, "Email needed to verify")
     # Someone without an account finds it by its link
     has_link = req.link or (recipient is None and bool(recipient_email))
-    if (
-        not has_link
-        and not recipient_email
-        and req.action
-        not in (
-            "comment",
-            "suggest",
-        )
-    ):
-        raise HTTPException(400, "Open requests are to comment or suggest")
+    # One open to anyone who can read the project is answered in their own
+    # fork, so the project's CI treats it as any outsider's pull request,
+    # without its secrets or a token that can write to it
+    if not has_link and not recipient_email:
+        if req.action not in ("comment", "suggest"):
+            raise HTTPException(400, "Open requests are to comment or suggest")
+        if req.identity != "github":
+            raise HTTPException(400, "Open requests need GitHub sign-in")
     token = generate_refresh_token() if has_link else None
     request = CollabRequest(
         project_id=project.id,
@@ -638,12 +638,14 @@ def _accept(
                 project_id=root.id,
                 role_id=role_id,
                 invited_by_user_id=request.created_by_user_id,
+                request_id=request.id,
             )
         )
         return True
     if access.role_id is not None and access.role_id >= role_id:
         return False
     access.role_id = role_id
+    access.request_id = request.id
     if access.invited_by_user_id is None:
         access.invited_by_user_id = request.created_by_user_id
     session.add(access)

@@ -32,11 +32,20 @@ depends on who's making it and what they're answering:
 - A request to edit lets its change sets go straight to the default branch.
 
 Someone with a link anyone can answer needn't sign in:
-their change set is theirs by a secret their browser keeps,
-and the name and email they give go in a `Suggested-by` trailer
-in each commit message, not the commit's author,
+their change set is theirs by a secret their browser keeps.
+A commit's author is someone's only with a verified email,
 since GitHub credits a commit to whichever account has its author email.
-Only a verified email is used as the author.
+Otherwise a `Suggested-by` trailer names them,
+marked "not signed in" for a name anyone could give,
+and an unverified email never goes in a commit,
+since history, and every pull request's head on GitHub, is for good.
+The email is kept on the hub instead.
+
+A change set on a branch in the project's repo runs in its CI
+with a token that can write to it once its pull request is open,
+so only a link someone was sent, or a writer, makes one.
+A request open to anyone who can read the project
+is answered in a fork, by someone signed in with GitHub.
 
 ## Collaboration requests
 
@@ -56,8 +65,9 @@ to collaborate on it, replacing invite links:
 - Identity: anyone with the link, any Calkit account,
   one with the recipient's verified email, or a GitHub account.
 - Open: with neither a link nor a recipient, it's open to anyone
-  who can read the project, e.g., to let the public comment
-  or suggest changes, which is off without one.
+  who can read the project and signs in with GitHub,
+  e.g., to let the public comment or suggest changes,
+  which is off without one.
 - Due date, which orders a recipient's list,
   and expiry, which stops the request working.
 
@@ -66,6 +76,8 @@ or else cancelled by whoever asked, or declined.
 Accepting one grants what it asks, e.g., reading a private project to
 comment on it, or writing to one asked to edit the whole of it,
 and only ever adds to someone's access.
+Access a request granted records which request it was,
+e.g., to see who joined by a link.
 Only admins ask for what grants access.
 Requests sent to someone are their to-do list across projects,
 soonest due first, since reviews, e.g., a PI's,

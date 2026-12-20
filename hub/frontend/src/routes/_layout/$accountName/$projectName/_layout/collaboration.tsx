@@ -55,7 +55,7 @@ export const collaborationSearchSchema = z.object({
   // Opens the invitation form
   create_invite: z.boolean().optional(),
   archived: z.boolean().optional(),
-  everyone: z.boolean().optional(),
+  mine: z.boolean().optional(),
   // Requests done, rather than still to do
   requests_done: z.boolean().optional(),
 })
@@ -459,13 +459,14 @@ const ActionsMenu = ({
 
 function ChangeSets() {
   const { accountName, projectName } = Route.useParams()
-  const { archived, everyone } = Route.useSearch()
+  const { archived, mine } = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
   const { userHasWriteAccess } = useProject(accountName, projectName)
-  // Only writers see everyone's, which isn't known till the project loads
-  const showEveryone = Boolean(everyone && userHasWriteAccess)
+  // Writers see everyone's, unless they ask for only theirs, which isn't
+  // known till the project loads
+  const showEveryone = Boolean(userHasWriteAccess && !mine)
   const changeSetsQuery = useQuery({
     queryKey: [
       "projects",
@@ -523,17 +524,17 @@ function ChangeSets() {
         {userHasWriteAccess && (
           <Checkbox
             size="sm"
-            isChecked={Boolean(everyone)}
+            isChecked={Boolean(mine)}
             onChange={(e) =>
               navigate({
                 search: (prev) => ({
                   ...prev,
-                  everyone: e.target.checked || undefined,
+                  mine: e.target.checked || undefined,
                 }),
               })
             }
           >
-            Everyone's
+            Mine only
           </Checkbox>
         )}
       </Flex>

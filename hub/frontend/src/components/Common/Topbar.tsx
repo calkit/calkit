@@ -159,9 +159,19 @@ export default function Topbar() {
       }).then((response) => response.data),
     enabled: Boolean(user),
   })
-  const nPending = (requestsQuery.data ?? []).filter(
-    (r) => r.status === "pending",
-  ).length
+  // And others' suggestions waiting on their review
+  const reviewsQuery = useQuery({
+    queryKey: ["user", "change-sets", "to-review"],
+    queryFn: () =>
+      ProjectsService.getUserChangeSetsToReview().then(
+        (response) => response.data,
+      ),
+    enabled: Boolean(user),
+    staleTime: 5 * 60 * 1000,
+  })
+  const nPending =
+    (requestsQuery.data ?? []).filter((r) => r.status === "pending").length +
+    (reviewsQuery.data ?? []).length
   const getCount = (link: NavItem) =>
     link.to === "/collaboration" ? nPending : undefined
   const renderLinks = (items: NavItem[]) =>

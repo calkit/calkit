@@ -1646,6 +1646,176 @@ export const ChangeSetSubmissionSchema = {
   title: "ChangeSetSubmission",
 } as const
 
+export const ChangeSetToReviewSchema = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    number: {
+      type: "integer",
+      title: "Number",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+    doc_path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Doc Path",
+    },
+    direct: {
+      type: "boolean",
+      title: "Direct",
+      default: false,
+    },
+    status: {
+      type: "string",
+      enum: ["open", "submitted", "merged", "closed"],
+      title: "Status",
+    },
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+    },
+    author: {
+      type: "string",
+      title: "Author",
+    },
+    account_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Account Name",
+    },
+    request_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Request Id",
+    },
+    branch: {
+      type: "string",
+      title: "Branch",
+    },
+    fork: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Fork",
+    },
+    pr_number: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Pr Number",
+    },
+    pr_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Pr Url",
+    },
+    n_commits: {
+      type: "integer",
+      title: "N Commits",
+      default: 0,
+    },
+    archived: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Archived",
+    },
+    created: {
+      type: "string",
+      format: "date-time",
+      title: "Created",
+    },
+    updated: {
+      type: "string",
+      format: "date-time",
+      title: "Updated",
+    },
+    owner_name: {
+      type: "string",
+      title: "Owner Name",
+    },
+    project_name: {
+      type: "string",
+      title: "Project Name",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "number",
+    "status",
+    "author",
+    "branch",
+    "created",
+    "updated",
+    "owner_name",
+    "project_name",
+  ],
+  title: "ChangeSetToReview",
+} as const
+
 export const CheckInSchema = {
   properties: {
     calkit_version: {

@@ -33,6 +33,8 @@ class FakeGitHub:
         self.fail_put = False
         self.files: dict[tuple[str, str, str], str] = {}
         self.pulls: list[dict[str, Any]] = []
+        # Open pull requests made on GitHub, as it lists them
+        self.external: list[dict[str, Any]] = []
         self.commits: list[dict[str, Any]] = []
         # What each branch has that the default branch doesn't
         self.ahead: dict[tuple[str, str], list[str]] = {}
@@ -108,7 +110,9 @@ class FakeGitHub:
                 }
             )
         if rest == "/pulls" and method == "GET":
-            head = kwargs["params"]["head"]
+            head = kwargs["params"].get("head")
+            if head is None:
+                return self.ok(self.external)
             return self.ok([p for p in self.pulls if p["head"] == head])
         if method == "GET" and rest.startswith("/pulls/"):
             number = int(rest.removeprefix("/pulls/"))
@@ -442,6 +446,36 @@ def test_project_change_sets(client: TestClient, db: Session) -> None:
         assert client.get(
             f"{base}?everyone=true", headers=headers
         ).status_code == (403)
+        # Writers see everyone's, including pull requests made on GitHub,
+        # once each, whoever made them
+        project.current_user_access = "write"
+        fake.external = [
+            {"number": 8, "title": "Already listed"},
+            {
+                "number": 99,
+                "title": "Fix typo",
+                "user": {"login": "someone"},
+                "head": {"ref": "typo", "repo": {"full_name": "f/r"}},
+            },
+        ]
+        for _ in range(2):
+            resp = client.get(f"{base}?everyone=true", headers=other)
+            assert resp.status_code == 200, resp.text
+            imported = [s for s in resp.json() if s["pr_number"] == 99]
+            assert len(imported) == 1
+            assert len([s for s in resp.json() if s["pr_number"] == 8]) == 1
+        assert imported[0]["title"] == "Fix typo"
+        assert imported[0]["author"] == "someone"
+        assert imported[0]["fork"] == "f/r"
+        assert imported[0]["status"] == "submitted"
+        project.current_user_access = "read"
+        # Others' submitted ones wait on the owner's review, not their own
+        resp = client.get("/user/change-sets/to-review", headers=other)
+        assert resp.status_code == 200, resp.text
+        assert {s["pr_number"] for s in resp.json()} == {8, 99}
+        assert resp.json()[0]["project_name"] == project.address
+        resp = client.get("/user/change-sets/to-review", headers=headers)
+        assert resp.json() == []
         resp = client.get(
             f"{base}?request_id={get_request(token).id}", headers=headers
         )

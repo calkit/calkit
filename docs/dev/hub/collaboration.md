@@ -121,6 +121,12 @@ or, for an edit, saved; a link for anyone stays open.
 Its status is checked on every save,
 so cancelling or expiring one stops its change sets saving.
 
+A project's open pull requests made elsewhere, e.g., on GitHub,
+its writers' own included, are recorded as change sets
+when its writers list them, so all its suggestions are in one place.
+Others' submitted ones are listed for review on the Collaboration page
+of whoever can write to the project or sent the request they answer.
+
 Comments a request asks for are made in the document viewer.
 They're kept in the document's source,
 so someone who can't write makes them in a change set,

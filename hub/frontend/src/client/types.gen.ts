@@ -859,6 +859,92 @@ export type ChangeSetSubmission = {
 }
 
 /**
+ * ChangeSetToReview
+ */
+export type ChangeSetToReview = {
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Number
+   */
+  number: number
+  /**
+   * Title
+   */
+  title?: string | null
+  /**
+   * Doc Path
+   */
+  doc_path?: string | null
+  /**
+   * Direct
+   */
+  direct?: boolean
+  /**
+   * Status
+   */
+  status: "open" | "submitted" | "merged" | "closed"
+  /**
+   * User Id
+   */
+  user_id?: string | null
+  /**
+   * Author
+   */
+  author: string
+  /**
+   * Account Name
+   */
+  account_name?: string | null
+  /**
+   * Request Id
+   */
+  request_id?: string | null
+  /**
+   * Branch
+   */
+  branch: string
+  /**
+   * Fork
+   */
+  fork?: string | null
+  /**
+   * Pr Number
+   */
+  pr_number?: number | null
+  /**
+   * Pr Url
+   */
+  pr_url?: string | null
+  /**
+   * N Commits
+   */
+  n_commits?: number
+  /**
+   * Archived
+   */
+  archived?: string | null
+  /**
+   * Created
+   */
+  created: string
+  /**
+   * Updated
+   */
+  updated: string
+  /**
+   * Owner Name
+   */
+  owner_name: string
+  /**
+   * Project Name
+   */
+  project_name: string
+}
+
+/**
  * CheckIn
  *
  * What a machine reports each time it checks in.
@@ -19109,6 +19195,25 @@ export type PostProjectChangeSetResponses = {
 
 export type PostProjectChangeSetResponse =
   PostProjectChangeSetResponses[keyof PostProjectChangeSetResponses]
+
+export type GetUserChangeSetsToReviewData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/user/change-sets/to-review"
+}
+
+export type GetUserChangeSetsToReviewResponses = {
+  /**
+   * Response Projects-Get User Change Sets To Review
+   *
+   * Successful Response
+   */
+  200: Array<ChangeSetToReview>
+}
+
+export type GetUserChangeSetsToReviewResponse =
+  GetUserChangeSetsToReviewResponses[keyof GetUserChangeSetsToReviewResponses]
 
 export type DeleteProjectChangeSetData = {
   body?: never

@@ -148,6 +148,17 @@ function Collaboration() {
         status: done ? "done" : "active",
       }).then((response) => response.data),
   })
+  // Others' suggestions waiting on the user's review, e.g., comments
+  // answering their request, which are pull requests
+  const reviewsQuery = useQuery({
+    queryKey: ["user", "change-sets", "to-review"],
+    queryFn: () =>
+      ProjectsService.getUserChangeSetsToReview().then(
+        (response) => response.data,
+      ),
+    enabled: !sent && !done,
+  })
+  const reviews = !sent && !done ? reviewsQuery.data ?? [] : []
   // The user's projects, to ask for feedback on
   const projectsQuery = useQuery({
     queryKey: ["projects", "askable"],
@@ -288,7 +299,7 @@ function Collaboration() {
           <Skeleton height="72px" borderRadius="lg" />
           <Skeleton height="72px" borderRadius="lg" />
         </Stack>
-      ) : requests.length === 0 ? (
+      ) : requests.length === 0 && reviews.length === 0 ? (
         <Flex
           direction="column"
           align="center"
@@ -318,6 +329,89 @@ function Collaboration() {
         </Flex>
       ) : (
         <Stack spacing={8}>
+          {reviews.length > 0 && (
+            <Box>
+              <Flex align="center" gap={2} mb={3}>
+                <Heading
+                  size="xs"
+                  textTransform="uppercase"
+                  letterSpacing="wide"
+                  color="ui.dim"
+                >
+                  To review
+                </Heading>
+                <Badge borderRadius="full">{reviews.length}</Badge>
+              </Flex>
+              <Stack spacing={3}>
+                {reviews.map((c) => (
+                  <Box
+                    key={c.id}
+                    p={4}
+                    bg={cardBg}
+                    borderWidth="1px"
+                    borderColor={cardBorder}
+                    borderRadius="lg"
+                  >
+                    <Flex
+                      gap={4}
+                      align={{ base: "stretch", md: "flex-start" }}
+                      justify="space-between"
+                      direction={{ base: "column", md: "row" }}
+                    >
+                      <Box minW={0} flex="1">
+                        <Text fontWeight="semibold" noOfLines={1}>
+                          {c.title || `Suggestion #${c.number}`}
+                        </Text>
+                        <Flex
+                          gap={2}
+                          mt={1}
+                          fontSize="sm"
+                          color="ui.dim"
+                          align="center"
+                          wrap="wrap"
+                        >
+                          <Link
+                            onClick={() =>
+                              navigate({
+                                to: "/$accountName/$projectName",
+                                params: {
+                                  accountName: c.owner_name,
+                                  projectName: c.project_name,
+                                },
+                              })
+                            }
+                          >
+                            {c.owner_name}/{c.project_name}
+                          </Link>
+                          <Text>·</Text>
+                          <Text>From {c.author}</Text>
+                          {c.doc_path && (
+                            <>
+                              <Text>·</Text>
+                              <Text>{c.doc_path}</Text>
+                            </>
+                          )}
+                        </Flex>
+                      </Box>
+                      {c.pr_url && (
+                        <Button
+                          as={Link}
+                          href={c.pr_url}
+                          isExternal
+                          size="sm"
+                          variant="primary"
+                          flexShrink={0}
+                          _hover={{ textDecoration: "none" }}
+                        >
+                          Review PR #{c.pr_number}
+                        </Button>
+                      )}
+                    </Flex>
+                  </Box>
+                ))}
+              </Stack>
+            </Box>
+          )}
           {groupRequests(requests, Boolean(sent), Boolean(done)).map(
             (group) => (
               <Box key={group.label ?? "all"}>

@@ -39,7 +39,7 @@ from git.exc import GitCommandError
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
-from sqlmodel import Session, col, func, select
+from sqlmodel import Session, col, func, or_, select
 
 import app.projects
 from app import github, users
@@ -69,7 +69,9 @@ from app.models import (
     CommentHighlight,
     Project,
     User,
+    UserProjectAccess,
 )
+from app.models.core import ROLE_IDS
 from app.security import hash_refresh_token
 
 logger = logging.getLogger(__name__)
@@ -649,6 +651,80 @@ def _complete(session: Session, record: ChangeSet, user: User | None) -> None:
     session.add(request)
 
 
+def _import_pull_requests(
+    session: Session, project: Project, user: User
+) -> None:
+    """Record the project's open pull requests made elsewhere, e.g., on
+    GitHub or by pushing a branch, as change sets, so all its suggestions
+    are listed together, its writers' own included.
+    """
+    upstream = project.github_repo
+    if not upstream:
+        return
+    try:
+        token = _github_token_for_repo(session, user, upstream)
+        if token is None:
+            return
+        resp = _call_github(
+            "GET",
+            f"/repos/{upstream}/pulls",
+            token,
+            params={"state": "open", "per_page": 100},
+        )
+    except HTTPException:
+        return
+    if not resp.ok or not isinstance(resp.json(), list):
+        return
+    known = set(
+        session.exec(
+            select(ChangeSet.pr_number).where(
+                ChangeSet.project_id == project.id,
+                col(ChangeSet.pr_number).is_not(None),
+            )
+        ).all()
+    )
+    for pr in resp.json():
+        if pr["number"] in known:
+            continue
+        login = (pr.get("user") or {}).get("login") or ""
+        author = (
+            users.get_user_by_github_username(
+                session=session, github_username=login
+            )
+            if login
+            else None
+        )
+        head_repo = ((pr.get("head") or {}).get("repo") or {}).get("full_name")
+        number = (
+            session.exec(
+                select(func.max(ChangeSet.number)).where(
+                    ChangeSet.project_id == project.id
+                )
+            ).one()
+            or 0
+        ) + 1
+        session.add(
+            ChangeSet(
+                project_id=project.id,
+                user_id=author.id if author else None,
+                author_name=None if author else login or None,
+                number=number,
+                title=str(pr.get("title") or "")[:255] or None,
+                branch=str((pr.get("head") or {}).get("ref") or "")[:255],
+                repo=head_repo
+                if head_repo and head_repo != upstream
+                else None,
+                pr_number=pr["number"],
+                status="submitted",
+            )
+        )
+        try:
+            session.commit()
+        except IntegrityError:
+            # Numbered by another listing at once; it's found next time
+            session.rollback()
+
+
 @router.get("/projects/{owner_name}/{project_name}/change-sets")
 def get_project_change_sets(
     owner_name: str,
@@ -668,6 +744,8 @@ def get_project_change_sets(
     if everyone:
         if not can_write(project):
             raise HTTPException(403, "Only writers see everyone's")
+        if not archived and request_id is None:
+            _import_pull_requests(session, project, current_user)
     else:
         query = query.where(ChangeSet.user_id == current_user.id)
     if request_id is not None:
@@ -688,6 +766,66 @@ def get_project_change_sets(
     for record in records:
         _refresh_status(session, project, current_user, record)
     return [_to_public(project, r) for r in records]
+
+
+class ChangeSetToReview(ChangeSetPublic):
+    owner_name: str
+    project_name: str
+
+
+@router.get("/user/change-sets/to-review")
+def get_user_change_sets_to_review(
+    session: SessionDep, current_user: CurrentUser
+) -> list[ChangeSetToReview]:
+    """Others' submitted change sets, i.e., open pull requests, on projects
+    the user owns or can write to, or answering their requests, latest
+    first.
+    """
+    writable = select(UserProjectAccess.project_id).where(
+        UserProjectAccess.user_id == current_user.id,
+        col(UserProjectAccess.role_id).in_(
+            [ROLE_IDS["write"], ROLE_IDS["admin"], ROLE_IDS["owner"]]
+        ),
+    )
+    asked = select(CollabRequest.id).where(
+        CollabRequest.created_by_user_id == current_user.id
+    )
+    query = (
+        select(ChangeSet)
+        .join(Project, col(Project.id) == ChangeSet.project_id)
+        .where(
+            ChangeSet.status == "submitted",
+            col(ChangeSet.archived).is_(None),
+            or_(
+                col(ChangeSet.user_id).is_(None),
+                ChangeSet.user_id != current_user.id,
+            ),
+            or_(
+                Project.owner_account_id == current_user.account.id,
+                col(ChangeSet.project_id).in_(writable),
+                col(ChangeSet.request_id).in_(asked),
+            ),
+        )
+        .order_by(col(ChangeSet.updated).desc())
+        .limit(50)
+    )
+    out = []
+    for record in session.exec(query).all():
+        project = session.get(Project, record.project_id)
+        if project is None:
+            continue
+        # Merged or closed since, on GitHub
+        _refresh_status(session, project, current_user, record)
+        if record.status != "submitted":
+            continue
+        out.append(
+            ChangeSetToReview(
+                **_to_public(project, record).model_dump(),
+                owner_name=project.owner_account.name,
+                project_name=project.address,
+            )
+        )
+    return out
 
 
 @router.post("/projects/{owner_name}/{project_name}/change-sets")

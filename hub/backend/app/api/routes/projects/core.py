@@ -8338,10 +8338,29 @@ def get_project_documents(
             continue
         if not posixpath.splitext(document.path)[1]:
             document.files = list_folder_documents(document.path) or None
-        document.stage = document.stage or stage_names.get(document.path)
+        # Or the one building the folder it's in, e.g., a MyST project's
+        document.stage = (
+            document.stage
+            or stage_names.get(document.path)
+            or next(
+                (
+                    name
+                    for p, name in stage_names.items()
+                    if document.path.startswith(f"{p.rstrip('/')}/")
+                ),
+                None,
+            )
+        )
         if document.stage and isinstance(stages, dict):
             stage = stages.get(document.stage)
-            document.source_path = get_document_paths(stage)[0]
+            source = get_document_paths(stage)[0]
+            # Itself, if it's in the folder its stage builds
+            document.source_path = (
+                document.path
+                if source
+                and document.path.startswith(f"{source.rstrip('/')}/")
+                else source
+            )
             if isinstance(stage, dict) and isinstance(stage.get("kind"), str):
                 document.stage_kind = stage["kind"]
         resp.append(document)

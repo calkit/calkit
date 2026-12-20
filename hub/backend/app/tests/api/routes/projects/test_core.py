@@ -1277,6 +1277,8 @@ def test_get_project_documents(client: TestClient) -> None:
             {"path": "docs/some-thing.md", "title": "Some thing"},
             # Declared by what its stage builds, as it'd be exported
             {"path": "built/b.pdf", "title": "Built"},
+            # In the MyST project a stage builds
+            {"path": "site/index.md", "title": "Site"},
         ],
         extra={
             "pipeline": {
@@ -1305,6 +1307,7 @@ def test_get_project_documents(client: TestClient) -> None:
                         "target_path": "plot.py",
                     },
                     "up": {"kind": "latex", "target_path": "../x.tex"},
+                    "site": {"kind": "myst", "target_path": "site"},
                 }
             },
             "presentations": [{"path": "talks/t.pdf", "kind": "slides"}],
@@ -1382,6 +1385,17 @@ def test_get_project_documents(client: TestClient) -> None:
             "detected": False,
             "source_path": "built/b.tex",
             "stage_kind": "latex",
+        },
+        # Itself, with the stage building the folder it's in
+        {
+            "path": "site/index.md",
+            "title": "Site",
+            "description": None,
+            "stage": "site",
+            "files": None,
+            "detected": False,
+            "source_path": "site/index.md",
+            "stage_kind": "myst",
         },
         # A document a stage builds, titled as it titles itself, or else by
         # its path, unless it's listed otherwise, e.g., labeled a

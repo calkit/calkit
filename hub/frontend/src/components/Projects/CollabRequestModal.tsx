@@ -76,7 +76,8 @@ const CollabRequestModal = ({
   const [path, setPath] = useState("")
   const [recipient, setRecipient] = useState("")
   const [name, setName] = useState("")
-  const [sendLink, setSendLink] = useState(false)
+  // Whether to send a link, if chosen, rather than the default for who it's to
+  const [sendLink, setSendLink] = useState<boolean | null>(null)
   const [action, setAction] = useState<Action>(invite ? "edit" : "suggest")
   const [identity, setIdentity] = useState<Identity>("account")
   const [due, setDue] = useState("")
@@ -89,8 +90,9 @@ const CollabRequestModal = ({
   const value = recipient.trim()
   const isEmail = value.includes("@")
   const isAccount = Boolean(value) && !isEmail
-  // An account is notified, and needs no link unless asked for one
-  const link = !isAccount || sendLink
+  // An account is notified, and needs no link unless asked for one, and an
+  // email gets one by default
+  const link = !value || (sendLink ?? isEmail)
   const invites =
     targetKind === "project" && (action === "view" || action === "edit")
   const anyoneAllowed = isPublic && !(invites && action === "edit")
@@ -238,16 +240,21 @@ const CollabRequestModal = ({
                   />
                 </FormControl>
               </SimpleGrid>
-              {isAccount && (
+              {Boolean(value) && (
                 <FormControl display="flex" alignItems="center" gap={2}>
                   <Switch
                     id="send-link"
-                    isChecked={sendLink}
+                    isChecked={link}
                     onChange={(e) => setSendLink(e.target.checked)}
                   />
                   <FormLabel htmlFor="send-link" fontSize="sm" mb={0}>
                     Send link
                   </FormLabel>
+                  {isEmail && !link && (
+                    <Text fontSize="xs" color="ui.dim">
+                      Sent anyway without Calkit account
+                    </Text>
+                  )}
                 </FormControl>
               )}
               <FormControl>

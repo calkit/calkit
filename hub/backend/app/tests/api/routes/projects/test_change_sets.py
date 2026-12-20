@@ -190,7 +190,11 @@ def test_project_change_sets(client: TestClient, db: Session) -> None:
         return request
 
     # Asked to suggest changes, by email
-    token = make_request(recipient_email=guest.email, identity="account")
+    token = make_request(
+        recipient_user_id=guest.id,
+        recipient_email=guest.email,
+        identity="account",
+    )
     fake = FakeGitHub(upstream)
     repo = MagicMock()
     repo.git.ls_remote.return_value = "m1\trefs/heads/main"
@@ -500,6 +504,28 @@ def test_project_change_sets(client: TestClient, db: Session) -> None:
         )
         assert resp.status_code == 200, resp.text
         assert get_request(open_token).status == "pending"
+        # One open to anyone, with no link, is known by its ID, but one to
+        # view isn't answered with changes
+        open_request = CollabRequest(
+            project_id=project.id, identity="anyone", action="comment"
+        )
+        db.add(open_request)
+        db.commit()
+        author = {"author_name": "Bo", "author_email": "bo@example.com"}
+        resp = client.post(
+            base,
+            json={
+                "doc_path": "paper/a.qmd",
+                "request_id": str(open_request.id),
+                **author,
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["request_id"] == str(open_request.id)
+        view_token = make_request(identity="anyone", action="view")
+        resp = client.post(base, json={"request_token": view_token, **author})
+        assert resp.status_code == 409
+        assert resp.json()["detail"] == "Request is to view"
         # Asked to edit, it can save straight to the default branch, which
         # completes the request, though not otherwise
         resp = client.post(

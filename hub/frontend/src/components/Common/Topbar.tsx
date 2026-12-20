@@ -1,5 +1,10 @@
-import { CloseIcon, HamburgerIcon } from "@chakra-ui/icons"
+/**
+ * The hub's header: where to go, search, creating, help, notifications,
+ * and the user menu.
+ */
+import { ChevronDownIcon, CloseIcon, HamburgerIcon } from "@chakra-ui/icons"
 import {
+  Badge,
   Box,
   Button,
   Flex,
@@ -8,6 +13,10 @@ import {
   IconButton,
   Image,
   Link,
+  Menu,
+  MenuButton,
+  MenuItem,
+  MenuList,
   Stack,
   Text,
   useColorModeValue,
@@ -21,7 +30,7 @@ import { FiHelpCircle } from "react-icons/fi"
 
 import { useQuery } from "@tanstack/react-query"
 
-import { MiscService } from "../../client"
+import { MiscService, ProjectsService } from "../../client"
 import useAuth from "../../hooks/useAuth"
 import NewOrg from "../Orgs/NewOrg"
 import NewProjectModal from "../Projects/NewProjectModal"
@@ -30,23 +39,29 @@ import HelpFeedback from "./HelpFeedback"
 import NotificationBell from "./NotificationBell"
 import UserMenu from "./UserMenu"
 
-// "Docs" leaves the app entirely rather than going to a page that only
-// links onward to the documentation site, which is where that content is
-// actually maintained.
-const NAV_LINKS: {
+interface NavItem {
   label: string
   to?: string
   href?: string
   // Only for someone signed in, e.g., their own machines
   signedIn?: boolean
-}[] = [
-  { label: "Orgs", to: "/orgs" },
+}
+
+// What connects documents to calculations and collaborators comes first,
+// and the rest is under More
+const NAV_LINKS: NavItem[] = [
   { label: "Projects", to: "/projects" },
-  { label: "Datasets", to: "/datasets" },
+  { label: "Collaboration", to: "/collaboration", signedIn: true },
   { label: "Workspaces", to: "/workspaces", signedIn: true },
-  { label: "Requests", to: "/requests", signedIn: true },
-  { label: "Docs", href: "https://docs.calkit.org" },
 ]
+const MORE_LINKS: NavItem[] = [
+  { label: "Orgs", to: "/orgs" },
+  { label: "Datasets", to: "/datasets" },
+]
+// "Docs" leaves the app entirely rather than going to a page that only
+// links onward to the documentation site, which is where that content is
+// actually maintained.
+const DOCS_LINK: NavItem = { label: "Docs", href: "https://docs.calkit.org" }
 
 /**
  * Which hub this is, next to the repo it's built from.
@@ -79,7 +94,8 @@ const NavLink = ({
   label,
   to,
   href,
-}: { label: string; to?: string; href?: string }) => {
+  count,
+}: { label: string; to?: string; href?: string; count?: number }) => {
   const hoverBg = useColorModeValue("gray.200", "gray.700")
   const linkProps = href
     ? { as: "a" as const, href, target: "_blank", rel: "noopener noreferrer" }
@@ -93,6 +109,11 @@ const NavLink = ({
       _hover={{ textDecoration: "none", bg: hoverBg }}
     >
       {label}
+      {Boolean(count) && (
+        <Badge ml={1} colorScheme="purple" borderRadius="full">
+          {count}
+        </Badge>
+      )}
     </Box>
   )
 }
@@ -127,6 +148,29 @@ export default function Topbar() {
       toReopen.onOpen()
     }
   }, [])
+  // Requests waiting on the user, counted beside Collaboration
+  const requestsQuery = useQuery({
+    queryKey: ["user", "collab-requests", { sent: false, done: false }],
+    queryFn: () =>
+      ProjectsService.getUserCollabRequests({
+        sent: false,
+        status: "active",
+      }).then((response) => response.data),
+    enabled: Boolean(user),
+  })
+  const nPending = (requestsQuery.data ?? []).filter(
+    (r) => r.status === "pending",
+  ).length
+  const renderLinks = (items: NavItem[]) =>
+    items
+      .filter((link) => user || !link.signedIn)
+      .map(({ signedIn, ...link }) => (
+        <NavLink
+          key={link.label}
+          {...link}
+          count={link.to === "/collaboration" ? nPending : undefined}
+        />
+      ))
   const navigate = useNavigate()
   const goToLoginWithRedirect = () => {
     const href =
@@ -170,11 +214,27 @@ export default function Topbar() {
               spacing={4}
               display={{ base: "none", md: "flex" }}
             >
-              {NAV_LINKS.filter((link) => user || !link.signedIn).map(
-                ({ signedIn, ...link }) => (
-                  <NavLink key={link.label} {...link} />
-                ),
-              )}
+              {renderLinks(NAV_LINKS)}
+              <Menu>
+                <MenuButton
+                  as={Button}
+                  variant="ghost"
+                  fontWeight="normal"
+                  size="sm"
+                  px={2}
+                  rightIcon={<ChevronDownIcon />}
+                >
+                  More
+                </MenuButton>
+                <MenuList>
+                  {MORE_LINKS.map((link) => (
+                    <MenuItem key={link.label} as={RouterLink} to={link.to}>
+                      {link.label}
+                    </MenuItem>
+                  ))}
+                </MenuList>
+              </Menu>
+              {renderLinks([DOCS_LINK])}
             </HStack>
           </HStack>
           <Flex alignItems={"center"} gap={2}>
@@ -281,11 +341,7 @@ export default function Topbar() {
         {isOpen ? (
           <Box pb={4} display={{ md: "none" }}>
             <Stack as={"nav"} spacing={4}>
-              {NAV_LINKS.filter((link) => user || !link.signedIn).map(
-                ({ signedIn, ...link }) => (
-                  <NavLink key={link.label} {...link} />
-                ),
-              )}
+              {renderLinks([...NAV_LINKS, ...MORE_LINKS, DOCS_LINK])}
             </Stack>
           </Box>
         ) : null}

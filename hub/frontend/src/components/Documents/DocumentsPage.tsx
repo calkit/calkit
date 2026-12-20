@@ -46,7 +46,7 @@ import { z } from "zod"
 import ClearableInput from "../Common/ClearableInput"
 import Tooltip from "../Common/Tooltip"
 
-import { ProjectsService } from "../../client"
+import { type CollabRequestPublic, ProjectsService } from "../../client"
 import useAuth from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import useProject, {
@@ -78,7 +78,10 @@ import DocumentEditor from "../Publications/DocumentEditor"
 import ImportOverleaf from "../Publications/ImportOverleaf"
 import LatexEditor from "../Publications/LatexEditor"
 import NewPublication from "../Publications/NewPublication"
-import DocumentViewer, { getFirstFile } from "./DocumentViewer"
+import DocumentViewer, {
+  type CommentRequest,
+  getFirstFile,
+} from "./DocumentViewer"
 import NewDocument from "./NewDocument"
 
 // The page's state in the URL, shared by its three routes, so links into
@@ -508,12 +511,84 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
     enabled: Boolean(search.request),
   })
   const requestLink = requestLinkQuery.data
-  const requestNote =
-    requestLink && (requestLink.message || requestLink.title)
-      ? `${requestLink.created_by ?? "Owner"}: ${
-          requestLink.message || requestLink.title
-        }`
+  const getRequestNote = (
+    r: Pick<CollabRequestPublic, "message" | "title" | "created_by">,
+  ) =>
+    r.message || r.title
+      ? `${r.created_by ?? "Owner"}: ${r.message || r.title}`
       : null
+  // Requests open to anyone who can read, e.g., letting the public comment,
+  // used when no other's given
+  const openRequestsQuery = useQuery({
+    queryKey: [
+      "projects",
+      accountName,
+      projectName,
+      "collab-requests",
+      { done: false },
+    ],
+    queryFn: () =>
+      ProjectsService.getProjectCollabRequests({
+        owner_name: accountName,
+        project_name: projectName,
+        status: "active",
+      }).then((response) => response.data),
+    enabled:
+      !userHasWriteAccess &&
+      !ref &&
+      !search.request &&
+      !search.request_id &&
+      projectRequest.isSuccess,
+  })
+  // Whether an open request covers a path, as the hub checks: a document's
+  // covers its folder, and a folder's, what's in it
+  const getOpenRequest = (
+    action: "comment" | "suggest",
+    path: string | undefined,
+  ) =>
+    (openRequestsQuery.data ?? []).find((r) => {
+      if (!r.is_open || r.action !== action) return false
+      if (r.target_kind === "project" || !path)
+        return r.target_kind === "project"
+      const target = r.target_path ?? ""
+      const root =
+        r.target_kind === "path"
+          ? target
+          : target.split("/").slice(0, -1).join("/")
+      return !root || path === target || path.startsWith(`${root}/`)
+    })
+  const openSuggest = getOpenRequest("suggest", search.path)
+  const requestNote = requestLink
+    ? getRequestNote(requestLink)
+    : openSuggest && !search.request_id
+      ? getRequestNote(openSuggest)
+      : null
+  // A request the viewer's comments answer, pending review, for someone who
+  // can't write: its link, its ID, or one open to comment or suggest
+  const getCommentRequest = (path: string): CommentRequest | null => {
+    if (userHasWriteAccess || ref) return null
+    if (search.request) {
+      if (!requestLink || requestLink.problem || requestLink.action === "view")
+        return null
+      return {
+        token: search.request,
+        allowsAnyone: requestLink.identity === "anyone",
+        note: getRequestNote(requestLink),
+      }
+    }
+    if (search.request_id) {
+      return { id: search.request_id, allowsAnyone: false }
+    }
+    const open =
+      getOpenRequest("comment", path) ?? getOpenRequest("suggest", path)
+    return open
+      ? {
+          id: open.id,
+          allowsAnyone: open.identity === "anyone",
+          note: getRequestNote(open),
+        }
+      : null
+  }
   const getEditableTarget = (doc: Parameters<typeof getEditTarget>[0]) => {
     const target = getEditTarget(doc)
     if (canWrite || (isGuest && target && target.kind !== "latex")) {
@@ -970,6 +1045,9 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
               gitRef={ref}
               canWrite={canWrite}
               userHasWriteAccess={userHasWriteAccess}
+              commentRequest={getCommentRequest(
+                selected.sourcePath ?? selected.path,
+              )}
               onClose={closeViewer}
               onEdit={
                 getEditableTarget(selected) ? () => edit(selected) : undefined
@@ -1079,6 +1157,9 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
           gitRef={ref}
           canWrite={canWrite}
           userHasWriteAccess={userHasWriteAccess}
+          commentRequest={getCommentRequest(
+            selected.sourcePath ?? selected.path,
+          )}
           onClose={closeViewer}
           onEdit={
             getEditableTarget(selected) ? () => edit(selected) : undefined
@@ -1123,9 +1204,15 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
               navigate({ change_set: changeSet }, true)
             }
             requestToken={search.request}
-            requestId={search.request_id}
+            requestId={
+              search.request
+                ? undefined
+                : search.request_id ?? (canWrite ? undefined : openSuggest?.id)
+            }
             requestAllowsAnyone={
-              requestLink?.identity === "anyone" && !requestLink.problem
+              search.request
+                ? requestLink?.identity === "anyone" && !requestLink.problem
+                : !search.request_id && openSuggest?.identity === "anyone"
             }
             requestNote={requestNote}
             isPublic={Boolean(projectRequest.data?.is_public)}

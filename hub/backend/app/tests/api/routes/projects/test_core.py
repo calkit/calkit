@@ -2130,100 +2130,6 @@ def _make_owner_with_project(
     return project, headers
 
 
-def test_invitation_create_and_redeem_grants_access(
-    client: TestClient, db: Session
-) -> None:
-    project, owner_headers = _make_owner_with_project(db, client)
-    owner_name = project.owner_account.name
-    base = f"/projects/{owner_name}/{project.name}"
-    # A GitHub-less user has no access to the private project yet.
-    ghless = create_random_user(db)
-    assert ghless.account.github_name is None
-    ghless_headers = authentication_token_from_email(
-        client=client, email=ghless.email, db=db
-    )
-    r = client.get(base, headers=ghless_headers)
-    assert r.status_code == 403
-    # Owner creates an invite link.
-    r = client.post(
-        f"{base}/invitations",
-        headers=owner_headers,
-        json={"role": "write", "max_uses": 5},
-    )
-    assert r.status_code == 200, r.text
-    invite = r.json()
-    assert invite["role_name"] == "write"
-    assert invite["token"]
-    assert f"/join/{invite['token']}" in invite["url"]
-    token = invite["token"]
-    # The GitHub-less user redeems it and gains write membership.
-    r = client.post(
-        f"/project-invitations/{token}",
-        headers=ghless_headers,
-    )
-    assert r.status_code == 200, r.text
-    redeemed = r.json()
-    assert redeemed["owner_name"] == owner_name
-    assert redeemed["project_name"] == project.name
-    assert redeemed["role_name"] == "write"
-    # Access row exists with a native role and the user can now read the
-    # project.
-    access = db.exec(
-        select(UserProjectAccess)
-        .where(UserProjectAccess.project_id == project.id)
-        .where(UserProjectAccess.user_id == ghless.id)
-    ).first()
-    assert access is not None and access.role_name == "write"
-    r = client.get(base, headers=ghless_headers)
-    assert r.status_code == 200
-
-
-def test_invitation_create_requires_admin(
-    client: TestClient, db: Session
-) -> None:
-    project, _ = _make_owner_with_project(db, client)
-    owner_name = project.owner_account.name
-    # A random non-member cannot create invitations.
-    other = create_random_user(db)
-    other_headers = authentication_token_from_email(
-        client=client, email=other.email, db=db
-    )
-    r = client.post(
-        f"/projects/{owner_name}/{project.name}/invitations",
-        headers=other_headers,
-        json={"role": "write"},
-    )
-    assert r.status_code == 403
-
-
-def test_redeem_revoked_invitation_fails(
-    client: TestClient, db: Session
-) -> None:
-    project, owner_headers = _make_owner_with_project(db, client)
-    owner_name = project.owner_account.name
-    base = f"/projects/{owner_name}/{project.name}"
-    r = client.post(
-        f"{base}/invitations", headers=owner_headers, json={"role": "read"}
-    )
-    assert r.status_code == 200
-    invite = r.json()
-    # Revoke it.
-    r = client.delete(
-        f"{base}/invitations/{invite['id']}", headers=owner_headers
-    )
-    assert r.status_code == 200
-    # Redeeming a revoked invite is rejected.
-    redeemer = create_random_user(db)
-    redeemer_headers = authentication_token_from_email(
-        client=client, email=redeemer.email, db=db
-    )
-    r = client.post(
-        f"/project-invitations/{invite['token']}",
-        headers=redeemer_headers,
-    )
-    assert r.status_code == 410
-
-
 def test_get_project_results_autodetects_and_reads_ref(
     client: TestClient,
 ) -> None:
@@ -6545,7 +6451,6 @@ def test_post_project_in_repo_subfolder(
     assert "root~notes" in {p["name"] for p in found}
     # Its collaborators are its top-level project's
     for route, body in [
-        ("invitations", {"role": "read"}),
         ("collaborators/by-email", {"email": user.email}),
     ]:
         resp = client.post(

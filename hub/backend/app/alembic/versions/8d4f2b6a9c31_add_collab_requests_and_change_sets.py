@@ -1,4 +1,5 @@
-"""Add collaboration requests, and change sets answering them
+"""Add collaboration requests, and change sets answering them, and make
+invite links requests
 
 Revision ID: 8d4f2b6a9c31
 Revises: 5c2e8a7d1f93
@@ -42,6 +43,8 @@ def upgrade():
         sa.Column("message", sa.Text(), nullable=True),
         sa.Column("due", sa.DateTime(), nullable=True),
         sa.Column("expires", sa.DateTime(), nullable=True),
+        sa.Column("max_uses", sa.Integer(), nullable=True),
+        sa.Column("use_count", sa.Integer(), nullable=False),
         sa.Column("status", sa.String(length=16), nullable=False),
         sa.Column("accepted", sa.DateTime(), nullable=True),
         sa.Column("accepted_by_user_id", sa.Uuid(), nullable=True),
@@ -106,9 +109,78 @@ def upgrade():
     )
     for column in ("project_id", "user_id", "request_id"):
         op.create_index(op.f(f"ix_changeset_{column}"), "changeset", [column])
+    # Invite links become requests to view or edit the project by the same
+    # token, so links already sent keep working
+    op.execute(
+        """
+        INSERT INTO collabrequest (
+            id, project_id, direction, created_by_user_id, token_hash,
+            action, target_kind, recipient_email, identity, title, expires,
+            max_uses, use_count, status, created, updated
+        )
+        SELECT
+            id, project_id, 'outbound', created_by_user_id, token_hash,
+            CASE WHEN role_id >= 1 THEN 'edit' ELSE 'view' END, 'project',
+            email, 'account', name, expires, max_uses, use_count,
+            CASE WHEN revoked THEN 'cancelled' ELSE 'pending' END,
+            created, created
+        FROM projectinvitation
+        """
+    )
+    op.drop_index(
+        op.f("ix_projectinvitation_token_hash"), table_name="projectinvitation"
+    )
+    op.drop_table("projectinvitation")
 
 
 def downgrade():
+    string = get_string_type
+    op.create_table(
+        "projectinvitation",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("project_id", sa.Uuid(), nullable=False),
+        sa.Column(
+            "token_hash", sqlmodel.sql.sqltypes.AutoString(), nullable=False
+        ),
+        sa.Column("role_id", sa.Integer(), nullable=False),
+        sa.Column("created_by_user_id", sa.Uuid(), nullable=True),
+        sa.Column("created", sa.DateTime(), nullable=False),
+        sa.Column("expires", sa.DateTime(), nullable=True),
+        sa.Column("max_uses", sa.Integer(), nullable=True),
+        sa.Column("use_count", sa.Integer(), nullable=False),
+        sa.Column("revoked", sa.Boolean(), nullable=False),
+        sa.Column("name", string(255), nullable=True),
+        sa.Column("email", string(255), nullable=True),
+        sa.ForeignKeyConstraint(
+            ["project_id"], ["project.id"], ondelete="CASCADE"
+        ),
+        sa.ForeignKeyConstraint(
+            ["created_by_user_id"], ["user.id"], ondelete="SET NULL"
+        ),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    op.create_index(
+        op.f("ix_projectinvitation_token_hash"),
+        "projectinvitation",
+        ["token_hash"],
+        unique=True,
+    )
+    op.execute(
+        """
+        INSERT INTO projectinvitation (
+            id, project_id, token_hash, role_id, created_by_user_id, created,
+            expires, max_uses, use_count, revoked, name, email
+        )
+        SELECT
+            id, project_id, token_hash,
+            CASE WHEN action = 'edit' THEN 1 ELSE 0 END, created_by_user_id,
+            created, expires, max_uses, use_count, status = 'cancelled',
+            title, left(recipient_email, 255)
+        FROM collabrequest
+        WHERE target_kind = 'project' AND action IN ('view', 'edit')
+            AND token_hash IS NOT NULL AND direction = 'outbound'
+        """
+    )
     for column in ("project_id", "user_id", "request_id"):
         op.drop_index(op.f(f"ix_changeset_{column}"), table_name="changeset")
     op.drop_table("changeset")

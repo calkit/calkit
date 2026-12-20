@@ -937,10 +937,6 @@ class Project(ProjectBase, table=True):
     user_access_records: list["UserProjectAccess"] = Relationship(
         back_populates="project", cascade_delete=True
     )
-    # Shareable invite links that grant access when redeemed.
-    invitations: list["ProjectInvitation"] = Relationship(
-        back_populates="project", cascade_delete=True
-    )
     questions: list["Question"] = Relationship(
         back_populates="project", cascade_delete=True
     )
@@ -1383,83 +1379,6 @@ class OnboardingFlags(SQLModel):
 class OnboardingFlagPost(SQLModel):
     step: str = Field(min_length=1, max_length=64)
     project_id: uuid.UUID | None = None
-
-
-class ProjectInvitation(SQLModel, table=True):
-    """A shareable invite link granting project membership when redeemed."""
-
-    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
-    project_id: uuid.UUID = Field(foreign_key="project.id")
-    # Only the SHA-256 hash of the token is stored; the raw token lives in the
-    # invite URL and is shown to the creator once.
-    token_hash: str = Field(unique=True, index=True)
-    role_id: int = Field(ge=min(ROLE_IDS.values()), le=max(ROLE_IDS.values()))
-    # Optional label for the link, and the address it was emailed to (if any).
-    name: str | None = Field(default=None, max_length=255)
-    email: str | None = Field(default=None, max_length=255)
-    created_by_user_id: uuid.UUID | None = Field(
-        default=None, foreign_key="user.id"
-    )
-    created: datetime = Field(default_factory=utcnow)
-    expires: datetime | None = Field(default=None)
-    max_uses: int | None = Field(default=None)
-    use_count: int = Field(default=0)
-    revoked: bool = Field(default=False)
-    # Relationships
-    project: Project = Relationship(back_populates="invitations")
-
-    @computed_field
-    @property
-    def role_name(self) -> str:
-        return ROLE_NAMES[self.role_id]
-
-    @property
-    def is_valid(self) -> bool:
-        if self.revoked:
-            return False
-        if self.expires is not None and self.expires < utcnow():
-            return False
-        if self.max_uses is not None and self.use_count >= self.max_uses:
-            return False
-        return True
-
-
-class ProjectInvitationPost(SQLModel):
-    # Invite links grant collaborator access only — never admin or owner.
-    # Admins are added deliberately (not via a shareable link).
-    role: Literal["read", "write"] = "write"
-    expires_days: int | None = Field(default=None, ge=1, le=365)
-    max_uses: int | None = Field(default=None, ge=1)
-    # Optional label; and an address to email the invite link to.
-    name: str | None = Field(default=None, max_length=255)
-    email: EmailStr | None = None
-
-
-class ProjectInvitationPublic(SQLModel):
-    id: uuid.UUID
-    name: str | None = None
-    email: str | None = None
-    role_name: str
-    created: datetime
-    expires: datetime | None
-    max_uses: int | None
-    use_count: int
-    revoked: bool
-
-
-class ProjectInvitationCreated(ProjectInvitationPublic):
-    # Raw token + ready-to-share URL, returned only at creation time.
-    token: str
-    url: str
-    # Whether the invite email was actually sent (best-effort; false if no
-    # recipient, SMTP is unconfigured, or sending failed).
-    emailed: bool = False
-
-
-class ProjectInvitationRedeemed(SQLModel):
-    owner_name: str
-    project_name: str
-    role_name: str
 
 
 class DvcPipelineStage(SQLModel):
@@ -1923,15 +1842,17 @@ class OverleafLink(SQLModel, table=True):
 
 
 class CollabRequest(SQLModel, table=True):
-    """A request to work on part of a project: to comment on, suggest
-    changes to, or edit it, e.g., a document, sent to someone by a writer,
-    or, inbound, made by someone who started suggesting changes unasked.
-    Those sent to someone are their to-do list, e.g., a PI's reviews.
+    """A request to work on part of a project: to view, comment on, suggest
+    changes to, or edit it, e.g., a document, sent to someone, or, inbound,
+    made by someone who started suggesting changes unasked. Those sent to
+    someone are their to-do list, e.g., a PI's reviews, and one asking to
+    view or edit a project is an invitation to collaborate on it.
 
     It's answered in any number of change sets linked to it, so what came
-    from which request, e.g., a link sent out, is known. An outbound one is
-    used by an unguessable link, of which only the hash is kept, as for
-    ``ProjectInvitation``.
+    from which request, e.g., a link sent out, is known. An outbound one may
+    have an unguessable link, of which only the hash is kept; one with
+    neither a link nor a recipient is open to anyone who can read the
+    project, e.g., to let the public comment.
     """
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
@@ -1946,7 +1867,7 @@ class CollabRequest(SQLModel, table=True):
     token_hash: str | None = Field(
         default=None, unique=True, index=True, max_length=64
     )
-    action: Literal["comment", "suggest", "edit"] = Field(
+    action: Literal["view", "comment", "suggest", "edit"] = Field(
         default="suggest", sa_type=sqlalchemy.String(16)
     )
     # What it's for, e.g., "project", "document", "path", "section",
@@ -1963,10 +1884,10 @@ class CollabRequest(SQLModel, table=True):
     recipient_email: str | None = Field(default=None, max_length=320)
     recipient_name: str | None = Field(default=None, max_length=255)
     # Who can fulfill it: anyone with the link, who may give a name and
-    # email for their commits; someone signed in to Calkit, with the
-    # recipient's verified email, if one is given; or someone signed in with
+    # email for their commits; someone signed in to Calkit; someone signed
+    # in with the recipient's verified email; or someone signed in with
     # GitHub, whose suggestions go in a fork of theirs
-    identity: Literal["anyone", "account", "github"] = Field(
+    identity: Literal["anyone", "account", "verified", "github"] = Field(
         default="account", sa_type=sqlalchemy.String(16)
     )
     title: str | None = Field(default=None, max_length=255)
@@ -1977,6 +1898,9 @@ class CollabRequest(SQLModel, table=True):
     # what stops it working
     due: datetime | None = None
     expires: datetime | None = None
+    # How many people may accept one with a link for no one in particular
+    max_uses: int | None = None
+    use_count: int = 0
     # Pending until whoever it's for accepts it, then in progress till it's
     # completed, e.g., by their change set's being submitted, or else
     # cancelled by whoever asked, or declined

@@ -40,25 +40,33 @@ Only a verified email is used as the author.
 
 ## Collaboration requests
 
-A `CollabRequest` asks someone to work on part of a project:
+A `CollabRequest` asks someone to work on part of a project,
+and one asking to view or edit a whole project is an invitation
+to collaborate on it, replacing invite links:
 
-- Action: comment, suggest, or edit.
+- Action: view, comment, suggest, or edit.
 - Target: a kind, e.g., project, document, path, section, figure,
   release, stage, reference, or dataset,
   with a path and, inside it, a key, e.g., a section's label.
   A document's request covers the files in its folder, e.g., what it
   includes.
-- Recipient: a Calkit user, an email, or anyone with the link.
-- Identity: anyone with the link, a Calkit account
-  (with the recipient's verified email, if one is given),
-  or a GitHub account.
+- Recipient: a Calkit user, who's notified on the hub and by email,
+  an email, which gets a link, or anyone with a link.
+  One for a Calkit user needn't have a link.
+- Identity: anyone with the link, any Calkit account,
+  one with the recipient's verified email, or a GitHub account.
+- Open: with neither a link nor a recipient, it's open to anyone
+  who can read the project, e.g., to let the public comment
+  or suggest changes, which is off without one.
 - Due date, which orders a recipient's list,
   and expiry, which stops the request working.
 
 A request is pending until accepted, then in progress until completed,
 or else cancelled by whoever asked, or declined.
 Accepting one grants what it asks, e.g., reading a private project to
-comment on it, and only ever adds to someone's access.
+comment on it, or writing to one asked to edit the whole of it,
+and only ever adds to someone's access.
+Only admins ask for what grants access.
 Requests sent to someone are their to-do list across projects,
 soonest due first, since reviews, e.g., a PI's,
 are often what holds research up.
@@ -68,6 +76,11 @@ One sent to someone is completed when their change set is submitted,
 or, for an edit, saved; a link for anyone stays open.
 Its status is checked on every save,
 so cancelling or expiring one stops its change sets saving.
+
+Comments a request asks for are made in the document viewer.
+They're kept in the document's source,
+so someone who can't write makes them in a change set,
+reviewed like any other.
 
 ## Later
 
@@ -79,3 +92,5 @@ so cancelling or expiring one stops its change sets saving.
   and perhaps running a stage on someone's data,
   which would likely be a job of its own that a request asks for.
 - Enforcing a comment request's changes are only comments.
+- Comments on LaTeX PDFs in change sets; they commit directly,
+  so they still need write access.

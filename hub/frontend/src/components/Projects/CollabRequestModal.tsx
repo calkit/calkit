@@ -1,7 +1,8 @@
 /**
- * Asking someone, or anyone with a link, to comment on, suggest changes
- * to, or edit part of a project, e.g., a document, from the editor or the
- * Collaboration page.
+ * Asking someone, or anyone with a link, to view, comment on, suggest
+ * changes to, or edit part of a project, e.g., a document, from the editor
+ * or the Collaboration page, where asking to view or edit the whole project
+ * invites them to collaborate on it.
  */
 import {
   Box,
@@ -22,6 +23,7 @@ import {
   ModalOverlay,
   Select,
   SimpleGrid,
+  Switch,
   Text,
   Textarea,
   VStack,
@@ -43,7 +45,8 @@ type Action = NonNullable<CollabRequestPost["action"]>
 
 const IDENTITY_HELP: Record<Identity, string> = {
   anyone: "No sign-in; changes go on branch in this repo, where CI runs them",
-  account: "Calkit sign-in needed; emailed address must match",
+  account: "Calkit sign-in needed",
+  verified: "Calkit sign-in with this email needed",
   github: "GitHub sign-in needed; changes go in their fork",
 }
 
@@ -55,6 +58,8 @@ interface CollabRequestModalProps {
   isPublic: boolean
   // What it's for, e.g., the editor's document, or else chosen here
   target?: { kind: "document" | "path"; path: string }
+  // Inviting to the whole project, to view or edit it
+  invite?: boolean
 }
 
 const CollabRequestModal = ({
@@ -64,47 +69,62 @@ const CollabRequestModal = ({
   projectName,
   isPublic,
   target,
+  invite,
 }: CollabRequestModalProps) => {
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
   const [path, setPath] = useState("")
-  const [email, setEmail] = useState("")
+  const [recipient, setRecipient] = useState("")
   const [name, setName] = useState("")
-  const [action, setAction] = useState<Action>("suggest")
+  const [sendLink, setSendLink] = useState(false)
+  const [action, setAction] = useState<Action>(invite ? "edit" : "suggest")
   const [identity, setIdentity] = useState<Identity>("account")
   const [due, setDue] = useState("")
   const [expiresDays, setExpiresDays] = useState("")
+  const [maxUses, setMaxUses] = useState("")
   const [message, setMessage] = useState("")
   const [created, setCreated] = useState<CollabRequestCreated | null>(null)
+  const chosenPath = invite ? null : target?.path ?? (path.trim() || null)
+  const targetKind = target?.kind ?? (chosenPath ? "path" : "project")
+  const value = recipient.trim()
+  const isEmail = value.includes("@")
+  const isAccount = Boolean(value) && !isEmail
+  // An account is notified, and needs no link unless asked for one
+  const link = !isAccount || sendLink
+  const invites =
+    targetKind === "project" && (action === "view" || action === "edit")
+  const anyoneAllowed = isPublic && !(invites && action === "edit")
   const close = () => {
     setCreated(null)
     onClose()
   }
   const mutation = useMutation({
-    mutationFn: () => {
-      const chosenPath = target?.path ?? (path.trim() || null)
-      return ProjectsService.postProjectCollabRequest({
+    mutationFn: () =>
+      ProjectsService.postProjectCollabRequest({
         owner_name: ownerName,
         project_name: projectName,
         collabRequestPost: {
           action,
-          target_kind: target?.kind ?? (chosenPath ? "path" : "project"),
+          target_kind: targetKind,
           target_path: chosenPath,
-          recipient_email: email.trim() || null,
+          recipient_email: isEmail ? value : null,
+          recipient_account_name: isAccount ? value : null,
           recipient_name: name.trim() || null,
           identity,
+          link,
           message: message.trim() || null,
           // The end of the day it's due, where they are
           due: due ? new Date(`${due}T23:59:59`).toISOString() : null,
           expires_days: expiresDays ? Number(expiresDays) : null,
+          max_uses: !value && maxUses ? Number(maxUses) : null,
         },
-      }).then((response) => response.data)
-    },
+      }).then((response) => response.data),
     onSuccess: (data) => {
       setCreated(data)
       queryClient.invalidateQueries({
         queryKey: ["projects", ownerName, projectName, "collab-requests"],
       })
+      queryClient.invalidateQueries({ queryKey: ["user", "collab-requests"] })
     },
     onError: (e) => handleError(e as AxiosError, showToast),
   })
@@ -116,6 +136,10 @@ const CollabRequestModal = ({
       showToast("Copy failed", "Copy link manually", "error")
     }
   }
+  const sentTo =
+    created?.recipient_account_name ||
+    created?.recipient_email ||
+    created?.recipient_name
   return (
     <Modal isOpen={isOpen} onClose={close} size="lg" isCentered>
       <ModalOverlay />
@@ -127,32 +151,49 @@ const CollabRequestModal = ({
         }}
       >
         <ModalHeader>
-          {target ? `Share ${target.path}` : "New request"}
+          {invite
+            ? "Invite to project"
+            : target
+              ? `Share ${target.path}`
+              : "New request"}
         </ModalHeader>
         <ModalCloseButton />
         <ModalBody>
           {created ? (
-            <Box>
-              <Text fontSize="sm" mb={2}>
-                {created.emailed
-                  ? `Emailed to ${created.recipient_email}. `
-                  : ""}
-                Copy link now; it won't be shown again.
-              </Text>
-              <HStack>
-                <Code flex="1" isTruncated p={2}>
-                  {created.url}
-                </Code>
-                <IconButton
-                  aria-label="Copy link"
-                  icon={<FiCopy />}
-                  onClick={() => copyLink(created.url)}
-                />
-              </HStack>
-            </Box>
+            <VStack align="stretch" spacing={2}>
+              {(created.emailed || created.notified) && (
+                <Text fontSize="sm">
+                  {created.notified && created.emailed
+                    ? `Notified and emailed ${sentTo}`
+                    : created.notified
+                      ? `Notified ${sentTo}`
+                      : `Emailed ${sentTo}`}
+                </Text>
+              )}
+              {created.url ? (
+                <Box>
+                  <Text fontSize="sm" mb={2}>
+                    Copy link now; it won't be shown again.
+                  </Text>
+                  <HStack>
+                    <Code flex="1" isTruncated p={2}>
+                      {created.url}
+                    </Code>
+                    <IconButton
+                      aria-label="Copy link"
+                      icon={<FiCopy />}
+                      onClick={() => created.url && copyLink(created.url)}
+                    />
+                  </HStack>
+                </Box>
+              ) : (
+                !created.notified &&
+                !created.emailed && <Text fontSize="sm">Sent</Text>
+              )}
+            </VStack>
           ) : (
             <VStack align="stretch" spacing={3}>
-              {!target && (
+              {!target && !invite && (
                 <FormControl>
                   <FormLabel fontSize="sm">Path</FormLabel>
                   <Input
@@ -164,13 +205,23 @@ const CollabRequestModal = ({
               )}
               <SimpleGrid columns={2} spacing={3}>
                 <FormControl>
-                  <FormLabel fontSize="sm">Email</FormLabel>
+                  <FormLabel fontSize="sm">To</FormLabel>
                   <Input
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    value={recipient}
+                    onChange={(e) => {
+                      setRecipient(e.target.value)
+                      if (
+                        !e.target.value.includes("@") &&
+                        identity === "verified"
+                      ) {
+                        setIdentity("account")
+                      }
+                    }}
                     placeholder="Anyone with link"
+                    autoComplete="off"
+                    data-lpignore="true"
                   />
+                  <FormHelperText>Email or Calkit username</FormHelperText>
                 </FormControl>
                 <FormControl>
                   <FormLabel fontSize="sm">Name</FormLabel>
@@ -181,16 +232,57 @@ const CollabRequestModal = ({
                   />
                 </FormControl>
               </SimpleGrid>
+              {isAccount && (
+                <FormControl display="flex" alignItems="center" gap={2}>
+                  <Switch
+                    id="send-link"
+                    isChecked={sendLink}
+                    onChange={(e) => setSendLink(e.target.checked)}
+                  />
+                  <FormLabel htmlFor="send-link" fontSize="sm" mb={0}>
+                    Send link
+                  </FormLabel>
+                </FormControl>
+              )}
               <FormControl>
                 <FormLabel fontSize="sm">Ask to</FormLabel>
                 <Select
                   value={action}
-                  onChange={(e) => setAction(e.target.value as Action)}
+                  onChange={(e) => {
+                    const next = e.target.value as Action
+                    setAction(next)
+                    if (
+                      identity === "anyone" &&
+                      next === "edit" &&
+                      targetKind === "project"
+                    ) {
+                      setIdentity("account")
+                    }
+                  }}
                 >
-                  <option value="suggest">Suggest changes</option>
-                  <option value="comment">Comment</option>
-                  <option value="edit">Edit directly</option>
+                  {invite ? (
+                    <>
+                      <option value="edit">Edit (collaborator)</option>
+                      <option value="view">View</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value="suggest">Suggest changes</option>
+                      <option value="comment">Comment</option>
+                      <option value="edit">Edit directly</option>
+                      <option value="view">View</option>
+                    </>
+                  )}
                 </Select>
+                {invites && (
+                  <FormHelperText>
+                    {action === "edit"
+                      ? "Accepting adds them as collaborator"
+                      : isPublic
+                        ? "Project is public"
+                        : "Accepting gives them read access"}
+                  </FormHelperText>
+                )}
               </FormControl>
               <FormControl>
                 <FormLabel fontSize="sm">Who can answer</FormLabel>
@@ -198,15 +290,19 @@ const CollabRequestModal = ({
                   value={identity}
                   onChange={(e) => setIdentity(e.target.value as Identity)}
                 >
-                  <option value="anyone" disabled={!isPublic}>
-                    Anyone with link{isPublic ? "" : " (public projects)"}
+                  <option value="anyone" disabled={!anyoneAllowed}>
+                    Anyone with link
+                    {isPublic ? "" : " (public projects)"}
                   </option>
-                  <option value="account">Calkit account</option>
+                  <option value="account">Signed in</option>
+                  <option value="verified" disabled={!isEmail}>
+                    Verified email{isEmail ? "" : " (needs email)"}
+                  </option>
                   <option value="github">GitHub account</option>
                 </Select>
                 <FormHelperText>{IDENTITY_HELP[identity]}</FormHelperText>
               </FormControl>
-              <SimpleGrid columns={2} spacing={3}>
+              <SimpleGrid columns={value ? 2 : 3} spacing={3}>
                 <FormControl>
                   <FormLabel fontSize="sm">Due</FormLabel>
                   <Input
@@ -226,6 +322,18 @@ const CollabRequestModal = ({
                     placeholder="Never"
                   />
                 </FormControl>
+                {!value && (
+                  <FormControl>
+                    <FormLabel fontSize="sm">Max uses</FormLabel>
+                    <Input
+                      type="number"
+                      min={1}
+                      value={maxUses}
+                      onChange={(e) => setMaxUses(e.target.value)}
+                      placeholder="No limit"
+                    />
+                  </FormControl>
+                )}
               </SimpleGrid>
               <FormControl>
                 <FormLabel fontSize="sm">Message</FormLabel>
@@ -247,7 +355,7 @@ const CollabRequestModal = ({
               type="submit"
               isLoading={mutation.isPending}
             >
-              {email.trim() ? "Send" : "Create link"}
+              {invites && value ? "Invite" : value ? "Send" : "Create link"}
             </Button>
           )}
         </ModalFooter>

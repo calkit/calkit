@@ -9,12 +9,18 @@ from unittest.mock import patch
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app import users
 from app.api.routes.projects.collab_requests import check_request
 from app.core import utcnow
-from app.models import CollabRequest, Project, UserCreate, UserProjectAccess
+from app.models import (
+    CollabRequest,
+    Notification,
+    Project,
+    UserCreate,
+    UserProjectAccess,
+)
 from app.models.core import ROLE_IDS
 from app.tests import authentication_token_from_email, create_random_user
 
@@ -250,6 +256,157 @@ def test_project_collab_requests(client: TestClient, db: Session) -> None:
         assert resp.json()["problem"] == "Request expired"
         resp = client.get("/user/collab-requests", headers=headers[pi.id])
         assert created["id"] not in [r["id"] for r in resp.json()]
+        # With neither a link nor a recipient, it's open to anyone who can
+        # read the project, e.g., to let the public comment, but only to
+        # comment or suggest
+        resp = client.post(
+            pub,
+            json={"action": "comment", "identity": "anyone", "link": False},
+            headers=headers[owner.id],
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["is_open"] and resp.json()["token"] is None
+        open_id = resp.json()["id"]
+        assert [r["id"] for r in client.get(pub).json()] == [open_id]
+        resp = client.get(pub, headers=headers[third.id])
+        assert [r["id"] for r in resp.json()] == [open_id]
+        resp = client.post(
+            pub,
+            json={"action": "edit", "link": False},
+            headers=headers[owner.id],
+        )
+        assert resp.status_code == 400
+        # Sent to an account, it needs no link, and they're notified
+        resp = client.post(
+            pub,
+            json={
+                "action": "comment",
+                "recipient_account_name": third.account.name,
+                "link": False,
+            },
+            headers=headers[owner.id],
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["url"] is None and resp.json()["notified"]
+        assert resp.json()["recipient_account_name"] == third.account.name
+        notification = db.exec(
+            select(Notification).where(Notification.user_id == third.id)
+        ).one()
+        assert notification.link == "/collaboration"
+        resp = client.get("/user/collab-requests", headers=headers[third.id])
+        assert [r["action"] for r in resp.json()] == ["comment"]
+        resp = client.get(
+            "/user/collab-requests?sent=true", headers=headers[owner.id]
+        )
+        assert len(resp.json()) == 4
+
+
+def test_collab_request_invitations(client: TestClient, db: Session) -> None:
+    suffix = uuid.uuid4().hex[:8]
+    owner = users.create_user(
+        session=db,
+        user_create=UserCreate(
+            email=f"owner-{suffix}@example.com",
+            password="ownerpassword123",
+            account_name=f"owner{suffix}",
+            github_username=f"owner{suffix}",
+        ),
+    )
+    project = Project(
+        name=f"proj-{suffix}",
+        title="Invite Test Project",
+        git_repo_url=f"https://github.com/owner{suffix}/proj-{suffix}",
+        owner_account_id=owner.account.id,
+        owner_account=owner.account,
+    )
+    db.add(project)
+    writer, joiner, late, invitee = (create_random_user(db) for _ in range(4))
+    db.add(
+        UserProjectAccess(
+            user_id=writer.id, project_id=project.id, role_id=ROLE_IDS["write"]
+        )
+    )
+    db.commit()
+    headers = {
+        user.id: authentication_token_from_email(
+            client=client, email=user.email, db=db
+        )
+        for user in (owner, writer, joiner, late, invitee)
+    }
+    base = f"/projects/{owner.account.name}/{project.name}"
+    url = f"{base}/collab-requests"
+    # Only admins invite, i.e., ask for what grants access
+    resp = client.post(
+        url, json={"action": "comment"}, headers=headers[writer.id]
+    )
+    assert resp.status_code == 403
+    assert client.get(base, headers=headers[joiner.id]).status_code == 403
+    # Asked to edit the project, by a link one person can use, accepting
+    # it makes them a collaborator, and opening it again uses nothing
+    resp = client.post(
+        url,
+        json={"action": "edit", "max_uses": 1},
+        headers=headers[owner.id],
+    )
+    assert resp.status_code == 200, resp.text
+    token = resp.json()["token"]
+    link = f"/collab-requests/{token}"
+    for _ in range(2):
+        resp = client.post(f"{link}/acceptance", headers=headers[joiner.id])
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["use_count"] == 1
+    db.expire_all()
+    access = db.get(UserProjectAccess, (joiner.id, project.id))
+    assert access is not None and access.role_name == "write"
+    assert client.get(base, headers=headers[joiner.id]).status_code == 200
+    resp = client.post(f"{link}/acceptance", headers=headers[late.id])
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "Request used up"
+    assert db.get(UserProjectAccess, (late.id, project.id)) is None
+    # Cancelled, it can't be accepted
+    resp = client.post(url, json={"action": "view"}, headers=headers[owner.id])
+    view = resp.json()
+    resp = client.patch(
+        f"{url}/{view['id']}",
+        json={"status": "cancelled"},
+        headers=headers[owner.id],
+    )
+    assert resp.status_code == 200, resp.text
+    resp = client.post(
+        f"/collab-requests/{view['token']}/acceptance",
+        headers=headers[late.id],
+    )
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "Request cancelled"
+    # Sent to an account, with no link, they accept it from their list
+    resp = client.post(
+        url,
+        json={
+            "action": "view",
+            "recipient_account_name": invitee.account.name,
+            "link": False,
+        },
+        headers=headers[owner.id],
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["token"] is None
+    request_id = resp.json()["id"]
+    resp = client.patch(
+        f"{url}/{request_id}",
+        json={"status": "accepted"},
+        headers=headers[invitee.id],
+    )
+    assert resp.status_code == 200, resp.text
+    db.expire_all()
+    access = db.get(UserProjectAccess, (invitee.id, project.id))
+    assert access is not None and access.role_name == "read"
+    # Not by anyone else
+    resp = client.patch(
+        f"{url}/{request_id}",
+        json={"status": "accepted"},
+        headers=headers[late.id],
+    )
+    assert resp.status_code == 404
 
 
 def test_check_request() -> None:
@@ -261,6 +418,7 @@ def test_check_request() -> None:
         github_username=None,
     )
     request: Any = SimpleNamespace(
+        action="suggest",
         direction="outbound",
         status="pending",
         expires=None,
@@ -291,12 +449,20 @@ def test_check_request() -> None:
         check_request(session, request, None)
     with pytest.raises(HTTPException, match="Sign in with GitHub"):
         check_request(session, request, user)
-    request.identity = "account"
+    request.identity = "verified"
     request.recipient_email = "PI@example.com"
     check_request(session, request, user)
     user.email_verified = False
     with pytest.raises(HTTPException, match="for someone else"):
         check_request(session, request, user)
+    # Any account with the link, for one sent to an address
+    request.identity = "account"
+    check_request(session, request, user)
+    # Nothing to save, asked to view
+    request.action = "view"
+    with pytest.raises(HTTPException, match="Request is to view"):
+        check_request(session, request, user, "README.md")
+    request.action = "suggest"
     # Not once it's someone else's, inbound, or stopped
     user.email_verified = True
     request.status = "accepted"

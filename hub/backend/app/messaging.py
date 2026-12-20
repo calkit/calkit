@@ -236,27 +236,6 @@ def generate_release_share_email(
     return EmailData(html_content=html_content, subject=subject)
 
 
-def generate_project_invitation_email(
-    email_to: str,
-    project_name: str,
-    link: str,
-    inviter: str,
-    role: str,
-) -> EmailData:
-    subject = f"{inviter} invited you to collaborate on {project_name}"
-    html_content = render_email_template(
-        template_name="project_invitation.html",
-        context={
-            "project_name": settings.PROJECT_NAME,
-            "shared_project": project_name,
-            "inviter": inviter,
-            "role": role,
-            "link": link,
-        },
-    )
-    return EmailData(html_content=html_content, subject=subject)
-
-
 def generate_collab_request_email(
     project_name: str,
     requester: str,
@@ -266,7 +245,12 @@ def generate_collab_request_email(
     due: datetime | None,
     link: str,
 ) -> EmailData:
-    subject = f"{requester} asked you to {ask} {target}"
+    # Asking to view or edit a whole project invites them to collaborate
+    subject = (
+        f"{requester} invited you to collaborate on {project_name}"
+        if target == project_name and ask in ("view", "edit")
+        else f"{requester} asked you to {ask} {target}"
+    )
     html_content = render_email_template(
         template_name="collab_request.html",
         context={

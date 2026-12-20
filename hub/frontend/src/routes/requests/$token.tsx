@@ -6,6 +6,7 @@
 import { Button, Container, Spinner, Text, VStack } from "@chakra-ui/react"
 import { useQuery } from "@tanstack/react-query"
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
+import type { AxiosError } from "axios"
 import { useEffect, useRef, useState } from "react"
 import { type CollabRequestLink, ProjectsService } from "../../client"
 import { isLoggedIn } from "../../hooks/useAuth"
@@ -16,6 +17,7 @@ export const Route = createFileRoute("/requests/$token")({
 })
 
 const ASKS: Record<string, string> = {
+  view: "view",
   comment: "comment on",
   suggest: "suggest changes to",
   edit: "edit",
@@ -43,15 +45,37 @@ function RequestLink() {
     if (isLoggedIn()) {
       try {
         await ProjectsService.postCollabRequestAcceptance({ token })
-      } catch {
-        setError("Couldn't accept request")
+      } catch (e) {
+        const detail = (e as AxiosError<{ detail?: unknown }>).response?.data
+          ?.detail
+        setError(
+          typeof detail === "string" ? detail : "Couldn't accept request",
+        )
         return
       }
+    }
+    // An invitation to the project opens it
+    if (
+      request.target_kind === "project" &&
+      (request.action === "view" || request.action === "edit")
+    ) {
+      navigate({
+        to: "/$accountName/$projectName",
+        params: {
+          accountName: request.owner_name,
+          projectName: request.project_name,
+        },
+        replace: true,
+      })
+      return
     }
     const path = request.target_path ?? undefined
     const toFile =
       Boolean(path) &&
       (request.target_kind !== "path" || /\.[\w]+$/.test(path ?? ""))
+    // Comments are made in the viewer, and changes in the editor
+    const toEditor =
+      toFile && (request.action === "suggest" || request.action === "edit")
     navigate({
       to: "/$accountName/$projectName/documents",
       params: {
@@ -60,7 +84,7 @@ function RequestLink() {
       },
       search: {
         path: toFile ? path : undefined,
-        editor_open: toFile || undefined,
+        editor_open: toEditor || undefined,
         request: token,
       },
       replace: true,

@@ -63,8 +63,6 @@ import type {
   DeleteProjectErrors,
   DeleteProjectFileLockErrors,
   DeleteProjectFileLockResponses,
-  DeleteProjectInvitationErrors,
-  DeleteProjectInvitationResponses,
   DeleteProjectLatexCommentErrors,
   DeleteProjectLatexCommentResponses,
   DeleteProjectMapPathsErrors,
@@ -222,8 +220,6 @@ import type {
   GetProjectGoogleFileSlidesResponses,
   GetProjectHistoryErrors,
   GetProjectHistoryResponses,
-  GetProjectInvitationsErrors,
-  GetProjectInvitationsResponses,
   GetProjectIssuesErrors,
   GetProjectIssuesResponses,
   GetProjectLatexCommentsErrors,
@@ -298,6 +294,7 @@ import type {
   GetSubscriptionPlansResponses,
   GetTemplatesErrors,
   GetTemplatesResponses,
+  GetUserCollabRequestsErrors,
   GetUserCollabRequestsResponses,
   GetUserConnectedAccountsResponses,
   GetUserGithubAppInstallationsResponses,
@@ -500,10 +497,6 @@ import type {
   PostProjectHfBucketResponses,
   PostProjectImportUpdateErrors,
   PostProjectImportUpdateResponses,
-  PostProjectInvitationErrors,
-  PostProjectInvitationRedemptionErrors,
-  PostProjectInvitationRedemptionResponses,
-  PostProjectInvitationResponses,
   PostProjectIssueErrors,
   PostProjectIssueResponses,
   PostProjectLatexCommentErrors,
@@ -606,7 +599,6 @@ import type {
   ProjectCommentPatch,
   ProjectCommentPost,
   ProjectHfBucketPost,
-  ProjectInvitationPost,
   ProjectPatch,
   ProjectPost,
   ProjectPushEventPost,
@@ -7671,169 +7663,6 @@ export class ProjectsService {
   }
 
   /**
-   * Get Project Invitations
-   */
-  public static getProjectInvitations<ThrowOnError extends boolean = true>(
-    parameters: {
-      owner_name: string
-      project_name: string
-    },
-    options?: Options<never, ThrowOnError>,
-  ): RequestResult<
-    GetProjectInvitationsResponses,
-    GetProjectInvitationsErrors,
-    ThrowOnError
-  > {
-    const params = buildClientParams(
-      [parameters],
-      [
-        {
-          args: [
-            { in: "path", key: "owner_name" },
-            { in: "path", key: "project_name" },
-          ],
-        },
-      ],
-    )
-    return (options?.client ?? client).get<
-      GetProjectInvitationsResponses,
-      GetProjectInvitationsErrors,
-      ThrowOnError
-    >({
-      responseType: "json",
-      security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/invitations",
-      ...options,
-      ...params,
-    })
-  }
-
-  /**
-   * Post Project Invitation
-   *
-   * Create a shareable invite link granting native project membership.
-   *
-   * The raw token is returned only here; the DB stores its hash. Invite links
-   * grant collaborator access only (read or write) — never admin or ownership;
-   * admins must be added deliberately, not via a shareable link.
-   */
-  public static postProjectInvitation<ThrowOnError extends boolean = true>(
-    parameters: {
-      owner_name: string
-      project_name: string
-      projectInvitationPost: ProjectInvitationPost
-    },
-    options?: Options<never, ThrowOnError>,
-  ): RequestResult<
-    PostProjectInvitationResponses,
-    PostProjectInvitationErrors,
-    ThrowOnError
-  > {
-    const params = buildClientParams(
-      [parameters],
-      [
-        {
-          args: [
-            { in: "path", key: "owner_name" },
-            { in: "path", key: "project_name" },
-            { key: "projectInvitationPost", map: "body" },
-          ],
-        },
-      ],
-    )
-    return (options?.client ?? client).post<
-      PostProjectInvitationResponses,
-      PostProjectInvitationErrors,
-      ThrowOnError
-    >({
-      responseType: "json",
-      security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/invitations",
-      ...options,
-      ...params,
-      headers: {
-        "Content-Type": "application/json",
-        ...options?.headers,
-        ...params.headers,
-      },
-    })
-  }
-
-  /**
-   * Delete Project Invitation
-   */
-  public static deleteProjectInvitation<ThrowOnError extends boolean = true>(
-    parameters: {
-      owner_name: string
-      project_name: string
-      invitation_id: string
-    },
-    options?: Options<never, ThrowOnError>,
-  ): RequestResult<
-    DeleteProjectInvitationResponses,
-    DeleteProjectInvitationErrors,
-    ThrowOnError
-  > {
-    const params = buildClientParams(
-      [parameters],
-      [
-        {
-          args: [
-            { in: "path", key: "owner_name" },
-            { in: "path", key: "project_name" },
-            { in: "path", key: "invitation_id" },
-          ],
-        },
-      ],
-    )
-    return (options?.client ?? client).delete<
-      DeleteProjectInvitationResponses,
-      DeleteProjectInvitationErrors,
-      ThrowOnError
-    >({
-      responseType: "json",
-      security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/invitations/{invitation_id}",
-      ...options,
-      ...params,
-    })
-  }
-
-  /**
-   * Post Project Invitation Redemption
-   *
-   * Redeem an invite link, granting the current user native membership.
-   */
-  public static postProjectInvitationRedemption<
-    ThrowOnError extends boolean = true,
-  >(
-    parameters: {
-      token: string
-    },
-    options?: Options<never, ThrowOnError>,
-  ): RequestResult<
-    PostProjectInvitationRedemptionResponses,
-    PostProjectInvitationRedemptionErrors,
-    ThrowOnError
-  > {
-    const params = buildClientParams(
-      [parameters],
-      [{ args: [{ in: "path", key: "token" }] }],
-    )
-    return (options?.client ?? client).post<
-      PostProjectInvitationRedemptionResponses,
-      PostProjectInvitationRedemptionErrors,
-      ThrowOnError
-    >({
-      responseType: "json",
-      security: [{ scheme: "bearer", type: "http" }],
-      url: "/project-invitations/{token}",
-      ...options,
-      ...params,
-    })
-  }
-
-  /**
    * Get Project Issues
    */
   public static getProjectIssues<ThrowOnError extends boolean = true>(
@@ -10513,8 +10342,9 @@ export class ProjectsService {
   /**
    * Get Project Collab Requests
    *
-   * A project's requests, for its writers, or else those for or by the
-   * user, still to do, i.e., pending or accepted, or done, latest first.
+   * A project's requests, for its writers, or else those open to anyone
+   * who can read it and those for or by the user, still to do, i.e.,
+   * pending or accepted, or done, latest first.
    */
   public static getProjectCollabRequests<ThrowOnError extends boolean = true>(
     parameters: {
@@ -10556,8 +10386,11 @@ export class ProjectsService {
   /**
    * Post Project Collab Request
    *
-   * Ask someone, or anyone with the link, to work on part of a project,
-   * emailing them the link if an email is given.
+   * Ask someone, or anyone with the link or who can read the project, to
+   * work on part of it, emailing and notifying whoever it's for.
+   *
+   * Only admins ask for what grants access, e.g., to view a private project
+   * or edit a whole one, as an invitation to collaborate.
    */
   public static postProjectCollabRequest<ThrowOnError extends boolean = true>(
     parameters: {
@@ -10604,20 +10437,41 @@ export class ProjectsService {
   /**
    * Get User Collab Requests
    *
-   * Requests for the user to do, across projects, soonest due first.
+   * Requests for the user to do, across projects, soonest due first, or,
+   * if ``sent``, those they sent, latest first.
    */
   public static getUserCollabRequests<ThrowOnError extends boolean = true>(
+    parameters?: {
+      sent?: boolean
+      status?: "active" | "done"
+    },
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<GetUserCollabRequestsResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    GetUserCollabRequestsResponses,
+    GetUserCollabRequestsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "sent" },
+            { in: "query", key: "status" },
+          ],
+        },
+      ],
+    )
     return (options?.client ?? client).get<
       GetUserCollabRequestsResponses,
-      unknown,
+      GetUserCollabRequestsErrors,
       ThrowOnError
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
       url: "/user/collab-requests",
       ...options,
+      ...params,
     })
   }
 
@@ -10708,7 +10562,11 @@ export class ProjectsService {
   /**
    * Post Collab Request Acceptance
    *
-   * Accept a request by its link, granting what it asks.
+   * Accept a request by its link, granting what it asks, e.g., joining a
+   * project as a collaborator.
+   *
+   * Accepting again changes nothing, so opening its link again doesn't use
+   * it up.
    */
   public static postCollabRequestAcceptance<
     ThrowOnError extends boolean = true,

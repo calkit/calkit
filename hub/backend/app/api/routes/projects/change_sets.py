@@ -48,6 +48,8 @@ from app.api.routes.projects.collab_requests import (
     can_write,
     check_request,
     get_request_by_token,
+    has_recipient,
+    is_open,
 )
 from app.api.routes.projects.core import (
     _github_token_for_repo,
@@ -465,7 +467,7 @@ def _complete(session: Session, record: ChangeSet, user: User | None) -> None:
         request is None
         or request.direction != "outbound"
         or request.status not in ("pending", "accepted")
-        or not (request.recipient_user_id or request.recipient_email)
+        or not has_recipient(request)
     ):
         return
     request.status = "completed"
@@ -536,13 +538,14 @@ def post_project_change_set(
         request = get_request_by_token(session, req.request_token)
     elif req.request_id:
         request = session.get(CollabRequest, req.request_id)
-        # Only one sent to someone is known by its ID; others need the link
-        if request is None or not (
-            request.recipient_user_id or request.recipient_email
-        ):
+        # Only one sent to someone, or open to anyone who can read the
+        # project, is known by its ID; others need the link
+        if request is None or not (has_recipient(request) or is_open(request)):
             raise HTTPException(404, "Request not found")
     if request is not None and request.project_id != project.id:
         raise HTTPException(404, "Request not found")
+    if request is not None and request.action == "view":
+        raise HTTPException(409, "Request is to view")
     _get_target(session, project, current_user, request, req.doc_path)
     if req.direct and not _can_save_directly(project, request):
         raise HTTPException(403, "Only editors can save directly")

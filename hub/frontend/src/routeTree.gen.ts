@@ -30,11 +30,11 @@ import { Route as AuthGoogleRouteImport } from './routes/auth/google'
 import { Route as AuthBoxRouteImport } from './routes/auth/box'
 import { Route as LayoutWorkspacesRouteImport } from './routes/_layout/workspaces'
 import { Route as LayoutSettingsRouteImport } from './routes/_layout/settings'
-import { Route as LayoutRequestsRouteImport } from './routes/_layout/requests'
 import { Route as LayoutProjectsRouteImport } from './routes/_layout/projects'
 import { Route as LayoutOrgsRouteImport } from './routes/_layout/orgs'
 import { Route as LayoutNewRouteImport } from './routes/_layout/new'
 import { Route as LayoutDatasetsRouteImport } from './routes/_layout/datasets'
+import { Route as LayoutCollaborationRouteImport } from './routes/_layout/collaboration'
 import { Route as LayoutAdminRouteImport } from './routes/_layout/admin'
 import { Route as LayoutAccountNameIndexRouteImport } from './routes/_layout/$accountName/index'
 import { Route as LayoutAccountNameProjectNameLayoutRouteImport } from './routes/_layout/$accountName/$projectName/_layout'
@@ -164,11 +164,6 @@ const LayoutSettingsRoute = LayoutSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => LayoutRoute,
 } as any)
-const LayoutRequestsRoute = LayoutRequestsRouteImport.update({
-  id: '/requests',
-  path: '/requests',
-  getParentRoute: () => LayoutRoute,
-} as any)
 const LayoutProjectsRoute = LayoutProjectsRouteImport.update({
   id: '/projects',
   path: '/projects',
@@ -187,6 +182,11 @@ const LayoutNewRoute = LayoutNewRouteImport.update({
 const LayoutDatasetsRoute = LayoutDatasetsRouteImport.update({
   id: '/datasets',
   path: '/datasets',
+  getParentRoute: () => LayoutRoute,
+} as any)
+const LayoutCollaborationRoute = LayoutCollaborationRouteImport.update({
+  id: '/collaboration',
+  path: '/collaboration',
   getParentRoute: () => LayoutRoute,
 } as any)
 const LayoutAdminRoute = LayoutAdminRouteImport.update({
@@ -381,11 +381,11 @@ export interface FileRoutesByFullPath {
   '/terms': typeof TermsRoute
   '/verify-email': typeof VerifyEmailRoute
   '/admin': typeof LayoutAdminRoute
+  '/collaboration': typeof LayoutCollaborationRoute
   '/datasets': typeof LayoutDatasetsRoute
   '/new': typeof LayoutNewRoute
   '/orgs': typeof LayoutOrgsRoute
   '/projects': typeof LayoutProjectsRoute
-  '/requests': typeof LayoutRequestsRoute
   '/settings': typeof LayoutSettingsRoute
   '/workspaces': typeof LayoutWorkspacesRoute
   '/auth/box': typeof AuthBoxRoute
@@ -436,11 +436,11 @@ export interface FileRoutesByTo {
   '/terms': typeof TermsRoute
   '/verify-email': typeof VerifyEmailRoute
   '/admin': typeof LayoutAdminRoute
+  '/collaboration': typeof LayoutCollaborationRoute
   '/datasets': typeof LayoutDatasetsRoute
   '/new': typeof LayoutNewRoute
   '/orgs': typeof LayoutOrgsRoute
   '/projects': typeof LayoutProjectsRoute
-  '/requests': typeof LayoutRequestsRoute
   '/settings': typeof LayoutSettingsRoute
   '/workspaces': typeof LayoutWorkspacesRoute
   '/auth/box': typeof AuthBoxRoute
@@ -491,11 +491,11 @@ export interface FileRoutesById {
   '/terms': typeof TermsRoute
   '/verify-email': typeof VerifyEmailRoute
   '/_layout/admin': typeof LayoutAdminRoute
+  '/_layout/collaboration': typeof LayoutCollaborationRoute
   '/_layout/datasets': typeof LayoutDatasetsRoute
   '/_layout/new': typeof LayoutNewRoute
   '/_layout/orgs': typeof LayoutOrgsRoute
   '/_layout/projects': typeof LayoutProjectsRoute
-  '/_layout/requests': typeof LayoutRequestsRoute
   '/_layout/settings': typeof LayoutSettingsRoute
   '/_layout/workspaces': typeof LayoutWorkspacesRoute
   '/auth/box': typeof AuthBoxRoute
@@ -549,11 +549,11 @@ export interface FileRouteTypes {
     | '/terms'
     | '/verify-email'
     | '/admin'
+    | '/collaboration'
     | '/datasets'
     | '/new'
     | '/orgs'
     | '/projects'
-    | '/requests'
     | '/settings'
     | '/workspaces'
     | '/auth/box'
@@ -604,11 +604,11 @@ export interface FileRouteTypes {
     | '/terms'
     | '/verify-email'
     | '/admin'
+    | '/collaboration'
     | '/datasets'
     | '/new'
     | '/orgs'
     | '/projects'
-    | '/requests'
     | '/settings'
     | '/workspaces'
     | '/auth/box'
@@ -658,11 +658,11 @@ export interface FileRouteTypes {
     | '/terms'
     | '/verify-email'
     | '/_layout/admin'
+    | '/_layout/collaboration'
     | '/_layout/datasets'
     | '/_layout/new'
     | '/_layout/orgs'
     | '/_layout/projects'
-    | '/_layout/requests'
     | '/_layout/settings'
     | '/_layout/workspaces'
     | '/auth/box'
@@ -861,13 +861,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LayoutSettingsRouteImport
       parentRoute: typeof LayoutRoute
     }
-    '/_layout/requests': {
-      id: '/_layout/requests'
-      path: '/requests'
-      fullPath: '/requests'
-      preLoaderRoute: typeof LayoutRequestsRouteImport
-      parentRoute: typeof LayoutRoute
-    }
     '/_layout/projects': {
       id: '/_layout/projects'
       path: '/projects'
@@ -894,6 +887,13 @@ declare module '@tanstack/react-router' {
       path: '/datasets'
       fullPath: '/datasets'
       preLoaderRoute: typeof LayoutDatasetsRouteImport
+      parentRoute: typeof LayoutRoute
+    }
+    '/_layout/collaboration': {
+      id: '/_layout/collaboration'
+      path: '/collaboration'
+      fullPath: '/collaboration'
+      preLoaderRoute: typeof LayoutCollaborationRouteImport
       parentRoute: typeof LayoutRoute
     }
     '/_layout/admin': {
@@ -1238,11 +1238,11 @@ const LayoutAccountNameProjectNameRouteWithChildren =
 
 interface LayoutRouteChildren {
   LayoutAdminRoute: typeof LayoutAdminRoute
+  LayoutCollaborationRoute: typeof LayoutCollaborationRoute
   LayoutDatasetsRoute: typeof LayoutDatasetsRoute
   LayoutNewRoute: typeof LayoutNewRoute
   LayoutOrgsRoute: typeof LayoutOrgsRoute
   LayoutProjectsRoute: typeof LayoutProjectsRoute
-  LayoutRequestsRoute: typeof LayoutRequestsRoute
   LayoutSettingsRoute: typeof LayoutSettingsRoute
   LayoutWorkspacesRoute: typeof LayoutWorkspacesRoute
   LayoutIndexRoute: typeof LayoutIndexRoute
@@ -1252,11 +1252,11 @@ interface LayoutRouteChildren {
 
 const LayoutRouteChildren: LayoutRouteChildren = {
   LayoutAdminRoute: LayoutAdminRoute,
+  LayoutCollaborationRoute: LayoutCollaborationRoute,
   LayoutDatasetsRoute: LayoutDatasetsRoute,
   LayoutNewRoute: LayoutNewRoute,
   LayoutOrgsRoute: LayoutOrgsRoute,
   LayoutProjectsRoute: LayoutProjectsRoute,
-  LayoutRequestsRoute: LayoutRequestsRoute,
   LayoutSettingsRoute: LayoutSettingsRoute,
   LayoutWorkspacesRoute: LayoutWorkspacesRoute,
   LayoutIndexRoute: LayoutIndexRoute,

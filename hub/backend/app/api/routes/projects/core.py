@@ -88,7 +88,6 @@ from app import (
     arxiv,
     cache,
     github,
-    messaging,
     mixpanel,
     orgs,
     pdftext,
@@ -186,11 +185,6 @@ from app.models import (
     ProjectComment,
     ProjectCommentPatch,
     ProjectCommentPost,
-    ProjectInvitation,
-    ProjectInvitationCreated,
-    ProjectInvitationPost,
-    ProjectInvitationPublic,
-    ProjectInvitationRedeemed,
     ProjectPost,
     ProjectPublic,
     ProjectsPublic,
@@ -246,7 +240,6 @@ from app.pipeline import (
     find_stage_for_path,
     pipeline_at_ref,
 )
-from app.security import generate_refresh_token, hash_refresh_token
 from app.storage import (
     ProjectStorage,
     get_project_object_url,
@@ -11353,207 +11346,6 @@ def delete_project_native_collaborator(
         "remove whoever shouldn't have access",
     )
     return Message(message="Success")
-
-
-@router.post("/projects/{owner_name}/{project_name}/invitations")
-def post_project_invitation(
-    owner_name: str,
-    project_name: str,
-    req: ProjectInvitationPost,
-    current_user: CurrentUser,
-    session: SessionDep,
-) -> ProjectInvitationCreated:
-    """Create a shareable invite link granting native project membership.
-
-    The raw token is returned only here; the DB stores its hash. Invite links
-    grant collaborator access only (read or write) — never admin or ownership;
-    admins must be added deliberately, not via a shareable link.
-    """
-    project = app.projects.get_project(
-        owner_name=owner_name,
-        project_name=project_name,
-        session=session,
-        current_user=current_user,
-        min_access_level="admin",
-    )
-    if project.superproject_id is not None:
-        raise HTTPException(
-            400,
-            f"Add collaborators to {project.root.address}, which subprojects "
-            "share",
-        )
-    token = generate_refresh_token()
-    expires = (
-        utcnow() + timedelta(days=req.expires_days)
-        if req.expires_days is not None
-        else None
-    )
-    invitation = ProjectInvitation(
-        project_id=project.id,
-        token_hash=hash_refresh_token(token),
-        role_id=ROLE_IDS[req.role],
-        name=req.name,
-        email=req.email,
-        created_by_user_id=current_user.id,
-        expires=expires,
-        max_uses=req.max_uses,
-    )
-    session.add(invitation)
-    session.commit()
-    session.refresh(invitation)
-    url = f"{settings.frontend_host.rstrip('/')}/join/{token}"
-    # Best-effort: email the link if a recipient was given and SMTP is set up.
-    # Never fail the request over email; the creator still gets the copyable URL.
-    emailed = False
-    if req.email and settings.emails_enabled:
-        inviter = current_user.full_name or current_user.email
-        email_data = messaging.generate_project_invitation_email(
-            email_to=req.email,
-            project_name=project.address,
-            link=url,
-            inviter=inviter,
-            role=req.role,
-        )
-        try:
-            messaging.send_email(
-                email_to=req.email,
-                subject=email_data.subject,
-                html_content=email_data.html_content,
-            )
-            emailed = True
-        except Exception:
-            logger.exception(f"Failed to send invite email to {req.email}")
-    return ProjectInvitationCreated(
-        id=invitation.id,
-        name=invitation.name,
-        email=invitation.email,
-        role_name=invitation.role_name,
-        created=invitation.created,
-        expires=invitation.expires,
-        max_uses=invitation.max_uses,
-        use_count=invitation.use_count,
-        revoked=invitation.revoked,
-        token=token,
-        url=url,
-        emailed=emailed,
-    )
-
-
-@router.get("/projects/{owner_name}/{project_name}/invitations")
-def get_project_invitations(
-    owner_name: str,
-    project_name: str,
-    current_user: CurrentUser,
-    session: SessionDep,
-) -> list[ProjectInvitationPublic]:
-    project = app.projects.get_project(
-        owner_name=owner_name,
-        project_name=project_name,
-        session=session,
-        current_user=current_user,
-        min_access_level="admin",
-    )
-    invitations = session.exec(
-        select(ProjectInvitation)
-        .where(ProjectInvitation.project_id == project.id)
-        .order_by(sqlalchemy.desc(ProjectInvitation.created))  # type: ignore
-    ).all()
-    return list(invitations)  # type: ignore[return-value]
-
-
-@router.delete(
-    "/projects/{owner_name}/{project_name}/invitations/{invitation_id}"
-)
-def delete_project_invitation(
-    owner_name: str,
-    project_name: str,
-    invitation_id: uuid.UUID,
-    current_user: CurrentUser,
-    session: SessionDep,
-) -> Message:
-    project = app.projects.get_project(
-        owner_name=owner_name,
-        project_name=project_name,
-        session=session,
-        current_user=current_user,
-        min_access_level="admin",
-    )
-    invitation = session.get(ProjectInvitation, invitation_id)
-    if invitation is None or invitation.project_id != project.id:
-        raise HTTPException(404, "Invitation not found")
-    invitation.revoked = True
-    session.add(invitation)
-    session.commit()
-    return Message(message="Invitation revoked")
-
-
-@router.post("/project-invitations/{token}")
-def post_project_invitation_redemption(
-    token: str,
-    current_user: CurrentUser,
-    session: SessionDep,
-) -> ProjectInvitationRedeemed:
-    """Redeem an invite link, granting the current user native membership."""
-    # Lock the invitation row for the transaction so concurrent redemptions
-    # serialize: without this, two redeems can both read the same use_count,
-    # both pass is_valid, and both increment past max_uses.
-    invitation = session.exec(
-        select(ProjectInvitation)
-        .where(ProjectInvitation.token_hash == hash_refresh_token(token))
-        .with_for_update()
-    ).first()
-    if invitation is None:
-        raise HTTPException(404, "Invitation not found")
-    if not invitation.is_valid:
-        raise HTTPException(410, "Invitation is no longer valid")
-    project = session.get(Project, invitation.project_id)
-    if project is None:
-        raise HTTPException(404, "Project not found")
-    # Made before the project was nested, so it's not what it was for
-    if project.superproject_id is not None:
-        raise HTTPException(410, "Invitation is no longer valid")
-    # Project owners already have full access; don't create a lesser membership.
-    if project.owner_account.user_id == current_user.id:
-        return ProjectInvitationRedeemed(
-            owner_name=project.owner_account.name,
-            project_name=project.address,
-            role_name="owner",
-        )
-    # Invite links never confer more than collaborator (write) access, even if
-    # a legacy link was created with a higher role. Admins are added directly.
-    granted_role_id = min(invitation.role_id, ROLE_IDS["write"])
-    existing = session.exec(
-        select(UserProjectAccess)
-        .where(UserProjectAccess.project_id == project.id)
-        .where(UserProjectAccess.user_id == current_user.id)
-    ).first()
-    if existing is None:
-        session.add(
-            UserProjectAccess(
-                user_id=current_user.id,
-                project_id=project.id,
-                role_id=granted_role_id,
-                invited_by_user_id=invitation.created_by_user_id,
-            )
-        )
-    elif existing.role_id is None or granted_role_id > existing.role_id:
-        # Grant, or upgrade if the invite confers more than they already have
-        # (the row may have existed as GitHub-derived access with no role_id).
-        existing.role_id = granted_role_id
-        if existing.invited_by_user_id is None:
-            existing.invited_by_user_id = invitation.created_by_user_id
-        session.add(existing)
-    invitation.use_count += 1
-    session.add(invitation)
-    session.commit()
-    app.projects.share_project_google_files(
-        session=session, project=project, user_ids=[current_user.id]
-    )
-    return ProjectInvitationRedeemed(
-        owner_name=project.owner_account.name,
-        project_name=project.address,
-        role_name=invitation.role_name,
-    )
 
 
 class Issue(BaseModel):

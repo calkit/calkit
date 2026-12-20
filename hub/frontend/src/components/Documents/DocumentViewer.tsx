@@ -15,6 +15,7 @@ import {
   Heading,
   Icon,
   IconButton,
+  Input,
   Link,
   Menu,
   MenuButton,
@@ -85,6 +86,7 @@ import CommentsPanel, {
   type PanelComment,
   projectCommentToPanelComment,
 } from "../Common/CommentsPanel"
+import HeadingContents from "../Common/HeadingContents"
 import InputsRow, { type InputLink } from "../Common/InputsRow"
 import NotBuiltAlert from "../Common/NotBuiltAlert"
 import type { HtmlSelection } from "../Common/SandboxedHtml"
@@ -101,7 +103,6 @@ import PdfAnnotator, {
 } from "../Publications/PdfAnnotator"
 import PublicationComponents from "../Publications/PublicationComponents"
 import PublicationView from "../Publications/PublicationView"
-import HeadingContents from "../Common/HeadingContents"
 import ArtifactReleasesPanel from "../Releases/ArtifactReleasesPanel"
 
 // The viewer's state in the URL, so a link opens it as it was
@@ -237,25 +238,109 @@ function useHubComments(
   return { query, post, reply, resolve }
 }
 
+// A request to comment, answered by someone who can't write, whose comments
+// go in a change set of theirs, pending review, rather than the default
+// branch: by its link's token, its ID, or open to anyone who can read
+export interface CommentRequest {
+  token?: string
+  id?: string
+  // Answerable without signing in
+  allowsAnyone: boolean
+  note?: string | null
+}
+
+// Where the secret making a change set someone's is kept, for someone not
+// signed in, as in the editor
+const getSecretKey = (changeSetId: string) =>
+  `calkit:change-set-secret:${changeSetId}`
+
 // Comment threads kept in a source file, each change committed to it after
-// reading it fresh, so a comment never replaces what others pushed
+// reading it fresh, so a comment never replaces what others pushed, or,
+// answering a request, to a change set
 function useSourceComments(
   engine: DocumentEngine | null,
   ownerName: string,
   projectName: string,
   path: string | null,
   enabled: boolean,
+  request: CommentRequest | null,
 ) {
   const showToast = useCustomToast()
   const { user } = useAuth()
   const [source, setSource] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
-  const readSource = async (): Promise<string> => {
+  // The change set comments go in, kept for the document and request, so
+  // a revisit adds to it
+  const changeSetKey = request
+    ? `calkit:comment-change-set:${ownerName}/${projectName}/${path}:${
+        request.token ?? request.id
+      }`
+    : null
+  const [changeSetId, setChangeSetId] = useState<string | null>(() => {
+    try {
+      return changeSetKey ? localStorage.getItem(changeSetKey) : null
+    } catch {
+      return null
+    }
+  })
+  // Found again when the request arrives after opening, e.g., one open to
+  // anyone, which loads with the project's requests
+  useEffect(() => {
+    try {
+      setChangeSetId(changeSetKey ? localStorage.getItem(changeSetKey) : null)
+    } catch {
+      setChangeSetId(null)
+    }
+  }, [changeSetKey])
+  const changeSetIdRef = useRef(changeSetId)
+  changeSetIdRef.current = changeSetId
+  const [prNumber, setPrNumber] = useState<number | null>(null)
+  const anonymous = !user && Boolean(request?.allowsAnyone)
+  const [authorName, setAuthorName] = useState("")
+  const [authorEmail, setAuthorEmail] = useState("")
+  const getSecretHeaders = () => {
+    let secret: string | null = null
+    try {
+      secret = changeSetIdRef.current
+        ? localStorage.getItem(getSecretKey(changeSetIdRef.current))
+        : null
+    } catch {
+      // Not allowed, so none kept
+    }
+    return secret ? { "X-Change-Set-Secret": secret } : {}
+  }
+  // What comments build on: the change set's head, or, before its first
+  // save, the default branch's, and whether it's the change set's
+  const getHead = async (): Promise<{ sha: string | null; own: boolean }> => {
+    if (changeSetIdRef.current) {
+      const state = await ProjectsService.getProjectChangeSet({
+        owner_name: ownerName,
+        project_name: projectName,
+        change_set_id: changeSetIdRef.current,
+        ...getSecretHeaders(),
+      }).then((response) => response.data)
+      if (state.pr_number) setPrNumber(state.pr_number)
+      if (state.exists) return { sha: state.head_sha ?? null, own: true }
+    }
+    const head = await ProjectsService.getProjectGitRemoteHead({
+      owner_name: ownerName,
+      project_name: projectName,
+    }).then((response) => response.data)
+    return { sha: head.sha ?? null, own: false }
+  }
+  // At a ref, the default branch for null, or else what comments build on
+  const readSource = async (at?: string | null): Promise<string> => {
+    let ref = at ?? undefined
+    if (request && at === undefined) {
+      const head = await getHead()
+      if (head.own && head.sha) ref = head.sha
+    }
     const item = await ProjectsService.getProjectContents({
       owner_name: ownerName,
       project_name: projectName,
       path: path!,
       ttl: 0,
+      ref,
     }).then((response) => response.data)
     if (item.content) return decodeBase64Utf8(item.content)
     // A large file comes as a link rather than inline
@@ -278,7 +363,7 @@ function useSourceComments(
     return () => {
       cancelled = true
     }
-  }, [enabled, ownerName, projectName, path])
+  }, [enabled, ownerName, projectName, path, changeSetId])
   const threads = useMemo(
     () =>
       source === null || !engine
@@ -287,30 +372,81 @@ function useSourceComments(
     [engine, source],
   )
   const newEntry = (text: string) => ({
-    author: user?.full_name || user?.github_username || user?.email || "",
-    email: user?.email ?? null,
+    author: anonymous
+      ? authorName.trim() || "Anonymous"
+      : user?.full_name || user?.github_username || user?.email || "",
+    email: anonymous ? authorEmail.trim() || null : user?.email ?? null,
     date: commentDate(),
     text,
   })
+  // To a change set of theirs, made on the first comment
+  const commitToChangeSet = async (change: (text: string) => string) => {
+    const head = await getHead()
+    const text = await readSource(head.own && head.sha ? head.sha : null)
+    const next = change(text)
+    if (next === text) throw new Error("Thread not found in source")
+    if (!changeSetIdRef.current) {
+      const created = await ProjectsService.postProjectChangeSet({
+        owner_name: ownerName,
+        project_name: projectName,
+        changeSetPost: {
+          doc_path: path,
+          title: `Comments on ${path}`,
+          request_token: request?.token || null,
+          request_id: request?.token ? null : request?.id || null,
+          author_name: anonymous ? authorName.trim() || null : null,
+          author_email: anonymous ? authorEmail.trim() || null : null,
+        },
+      }).then((response) => response.data)
+      try {
+        if (created.secret) {
+          localStorage.setItem(getSecretKey(created.id), created.secret)
+        }
+        if (changeSetKey) localStorage.setItem(changeSetKey, created.id)
+      } catch {
+        // Not allowed, so it's only theirs till they leave
+      }
+      changeSetIdRef.current = created.id
+      setChangeSetId(created.id)
+    }
+    await ProjectsService.postProjectChangeSetFile({
+      owner_name: ownerName,
+      project_name: projectName,
+      change_set_id: changeSetIdRef.current!,
+      changeSetFile: {
+        path: path!,
+        text: next,
+        message: `Comment on ${path}`,
+        base: head.sha ?? "",
+      },
+      ...getSecretHeaders(),
+    })
+    return next
+  }
   // Throws, keeping the draft, when it can't be saved
   const commit = async (action: string, change: (text: string) => string) => {
     try {
-      const text = await readSource()
-      const next = change(text)
-      if (next === text) throw new Error("Thread not found in source")
-      const file = new File([next], path!.split("/").pop() || path!, {
-        type: "text/plain",
-      })
-      await ProjectsService.putProjectContents({
-        owner_name: ownerName,
-        project_name: projectName,
-        path: path!,
-        "content-length": file.size,
-        bodyProjectsPutProjectContents: {
-          file,
-          message: `Comment on ${path}`,
-        },
-      })
+      let next: string
+      if (request) {
+        next = await commitToChangeSet(change)
+      } else {
+        const text = await readSource()
+        next = change(text)
+        if (next === text) throw new Error("Thread not found in source")
+        const file = new File([next], path!.split("/").pop() || path!, {
+          type: "text/plain",
+        })
+        await ProjectsService.putProjectContents({
+          owner_name: ownerName,
+          project_name: projectName,
+          path: path!,
+          "content-length": file.size,
+          bodyProjectsPutProjectContents: {
+            file,
+            message: `Comment on ${path}`,
+          },
+        })
+      }
       setSource(next)
       setReloadKey((k) => k + 1)
       mixpanel.track("Commented on document", {
@@ -328,10 +464,44 @@ function useSourceComments(
       throw e
     }
   }
+  // Opens a pull request of them for review, or updates it
+  const [submitting, setSubmitting] = useState(false)
+  const submit = async () => {
+    if (!changeSetIdRef.current) return
+    setSubmitting(true)
+    try {
+      const state = await ProjectsService.postProjectChangeSetSubmission({
+        owner_name: ownerName,
+        project_name: projectName,
+        change_set_id: changeSetIdRef.current,
+        ...getSecretHeaders(),
+        changeSetSubmission: { title: `Comments on ${path}` },
+      }).then((response) => response.data)
+      setPrNumber(state.pr_number ?? null)
+      showToast("Submitted", `PR #${state.pr_number} opened`, "success")
+    } catch (e) {
+      handleError(e as AxiosError, showToast)
+    } finally {
+      setSubmitting(false)
+    }
+  }
   return {
     comments: threads.comments,
     isLoading: enabled && source === null,
     reloadKey,
+    changeSet: request
+      ? {
+          id: changeSetId,
+          prNumber,
+          anonymous,
+          authorName,
+          setAuthorName,
+          authorEmail,
+          setAuthorEmail,
+          submit,
+          submitting,
+        }
+      : null,
     post: (selected: string, n: number, body: string) =>
       commit("add", (text) => {
         const range = findSelection(text, selected, n)
@@ -760,6 +930,9 @@ interface DocumentViewerProps {
   // Where to show the table of contents instead of beside the document,
   // e.g., under the page's list
   contentsContainer?: HTMLElement | null
+  // A request someone who can't write is answering, whose comments go in a
+  // change set of theirs
+  commentRequest?: CommentRequest | null
 }
 
 export default function DocumentViewer({
@@ -775,6 +948,7 @@ export default function DocumentViewer({
   isLabeling,
   inline = false,
   contentsContainer,
+  commentRequest,
 }: DocumentViewerProps) {
   const search = useSearch({ strict: false }) as ViewerSearch
   const navigate = useNavigate()
@@ -873,6 +1047,13 @@ export default function DocumentViewer({
       }
     : listedDoc
   const canWrite = canWriteLatest && !at
+  // Someone who can't write, answering a request, comments pending review
+  const commentsPending =
+    !canWrite &&
+    !at &&
+    !pageRef &&
+    Boolean(commentRequest) &&
+    (Boolean(user) || Boolean(commentRequest?.allowsAnyone))
   const [showResolved, setShowResolved] = useState(false)
   const [selection, setSelection] = useState<{
     text: string
@@ -989,7 +1170,10 @@ export default function DocumentViewer({
     projectName,
     sourcePath,
     mode === "source" || htmlInSource,
+    commentsPending ? commentRequest ?? null : null,
   )
+  // Whether comments in its source can be made, if only pending review
+  const canSourceComment = canWrite || commentsPending
   // A selection belongs to the page it was made on
   // biome-ignore lint/correctness/useExhaustiveDependencies: clears it when what's shown changes
   useEffect(() => setSelection(null), [sourcePath, mode])
@@ -1046,7 +1230,9 @@ export default function DocumentViewer({
     emptyText:
       builtCanComment && selectableBuild
         ? "Select text to comment"
-        : "No comments",
+        : commentRequest && pdfThreadsInSource
+          ? "Commenting needs edit access"
+          : "No comments",
     onHighlightClick: (c: PanelComment) => {
       if (doc.built?.format === "html") {
         if (c.highlightText) setHtmlFind({ text: c.highlightText })
@@ -1096,9 +1282,9 @@ export default function DocumentViewer({
   const sourcePanel = {
     comments: [...source.comments, ...hubHtmlComments],
     isLoading: source.isLoading,
-    canComment: canWrite,
-    canReply: canWrite,
-    canResolve: canWrite,
+    canComment: canSourceComment,
+    canReply: canSourceComment,
+    canResolve: canSourceComment,
     emptyText: "No comments",
     onHighlightClick: (c: PanelComment) =>
       c.highlightText &&
@@ -1240,7 +1426,7 @@ export default function DocumentViewer({
         projectName={projectName}
         docPath={sourcePath}
         height="100%"
-        onSelection={canWrite ? setSelection : undefined}
+        onSelection={canSourceComment ? setSelection : undefined}
         find={find}
         reloadKey={source.reloadKey}
       />
@@ -1473,7 +1659,59 @@ export default function DocumentViewer({
               </Button>
             </Box>
           )}
-          {mode === "source" && canWrite && (
+          {source.changeSet && (
+            <Box
+              borderWidth={1}
+              borderColor="purple.300"
+              borderRadius="md"
+              p={2}
+              fontSize="xs"
+            >
+              <HStack justify="space-between" mb={1}>
+                <Badge colorScheme="purple">Comments pending review</Badge>
+                {source.changeSet.id && (
+                  <Button
+                    size="xs"
+                    variant="primary"
+                    isLoading={source.changeSet.submitting}
+                    onClick={source.changeSet.submit}
+                  >
+                    {source.changeSet.prNumber ? "Update" : "Submit"}
+                  </Button>
+                )}
+              </HStack>
+              {commentRequest?.note && (
+                <Text noOfLines={3} title={commentRequest.note}>
+                  {commentRequest.note}
+                </Text>
+              )}
+              {source.changeSet.prNumber && (
+                <Text color="ui.dim">PR #{source.changeSet.prNumber}</Text>
+              )}
+              {source.changeSet.anonymous && !source.changeSet.id && (
+                <HStack mt={1}>
+                  <Input
+                    size="xs"
+                    placeholder="Name (optional)"
+                    value={source.changeSet.authorName}
+                    onChange={(e) =>
+                      source.changeSet?.setAuthorName(e.target.value)
+                    }
+                  />
+                  <Input
+                    size="xs"
+                    type="email"
+                    placeholder="Email (optional)"
+                    value={source.changeSet.authorEmail}
+                    onChange={(e) =>
+                      source.changeSet?.setAuthorEmail(e.target.value)
+                    }
+                  />
+                </HStack>
+              )}
+            </Box>
+          )}
+          {mode === "source" && canSourceComment && (
             <Text fontSize="xs" color="gray.500" noOfLines={2}>
               {selection ? `On “${selection.text}”` : "Select text to comment"}
             </Text>

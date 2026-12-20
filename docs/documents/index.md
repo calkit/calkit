@@ -56,24 +56,37 @@ When they're done, Submit opens a pull request for you to review and merge.
 To ask someone for comments, suggestions, or edits,
 select **Share** in the editor, or **New request** on the project's
 Collaboration page.
-Send the request to an email, or make a link anyone can use,
+Send the request to a Calkit user, who's notified,
+to an email, or make a link,
 and say who can answer it:
 
 - Anyone with the link, without signing in.
   They can give a name and email for their commits.
-- Someone signed in to Calkit, with the address you sent it to, if any.
-  Accepting a request on a private project lets them read it.
+- Anyone signed in to Calkit.
+- Someone signed in with the email you sent it to.
 - Someone signed in with GitHub, whose suggestions go in their own fork.
 
 Except for that last option, changes go on a branch in your repo,
 which Calkit's GitHub App pushes,
 so once submitted, your GitHub Actions run them with your repo's secrets.
-Someone suggesting without being asked does so in their own fork,
-so your GitHub Actions treat it like any outsider's pull request,
-without your repo's secrets.
 A request to edit lets them save straight to the default branch.
 
-Requests sent to you are listed on your Requests page,
+Asking someone to comment opens the document for them to read,
+with their comments kept in its source,
+so you review them like suggested changes.
+Accepting a request on a private project lets them read it.
+To invite someone to collaborate,
+ask them to view or edit the whole project,
+which lets them read or write to it once they accept.
+
+Without being asked, only people signed in with GitHub
+can suggest changes, in their own forks,
+so your GitHub Actions treat them like any outsider's pull request,
+without your repo's secrets.
+To let anyone else comment or suggest changes,
+open the project to them on its Collaboration page.
+
+Requests sent to you are listed on your Collaboration page,
 soonest due first.
 The Collaboration page lists the project's requests and change sets,
 numbered, where each is archived once its work is done.

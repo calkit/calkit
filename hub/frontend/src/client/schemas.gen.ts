@@ -1711,7 +1711,7 @@ export const CollabRequestCreatedSchema = {
     },
     action: {
       type: "string",
-      enum: ["comment", "suggest", "edit"],
+      enum: ["view", "comment", "suggest", "edit"],
       title: "Action",
     },
     target_kind: {
@@ -1775,8 +1775,16 @@ export const CollabRequestCreatedSchema = {
     },
     identity: {
       type: "string",
-      enum: ["anyone", "account", "github"],
+      enum: ["anyone", "account", "verified", "github"],
       title: "Identity",
+    },
+    has_link: {
+      type: "boolean",
+      title: "Has Link",
+    },
+    is_open: {
+      type: "boolean",
+      title: "Is Open",
     },
     title: {
       anyOf: [
@@ -1823,6 +1831,22 @@ export const CollabRequestCreatedSchema = {
         },
       ],
       title: "Expires",
+    },
+    max_uses: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Max Uses",
+    },
+    use_count: {
+      type: "integer",
+      title: "Use Count",
+      default: 0,
     },
     status: {
       type: "string",
@@ -1899,16 +1923,35 @@ export const CollabRequestCreatedSchema = {
       default: 0,
     },
     token: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Token",
     },
     url: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Url",
     },
     emailed: {
       type: "boolean",
       title: "Emailed",
+      default: false,
+    },
+    notified: {
+      type: "boolean",
+      title: "Notified",
       default: false,
     },
   },
@@ -1919,13 +1962,13 @@ export const CollabRequestCreatedSchema = {
     "action",
     "target_kind",
     "identity",
+    "has_link",
+    "is_open",
     "status",
     "created",
     "updated",
     "owner_name",
     "project_name",
-    "token",
-    "url",
   ],
   title: "CollabRequestCreated",
 } as const
@@ -1944,7 +1987,7 @@ export const CollabRequestLinkSchema = {
     },
     action: {
       type: "string",
-      enum: ["comment", "suggest", "edit"],
+      enum: ["view", "comment", "suggest", "edit"],
       title: "Action",
     },
     target_kind: {
@@ -2008,8 +2051,16 @@ export const CollabRequestLinkSchema = {
     },
     identity: {
       type: "string",
-      enum: ["anyone", "account", "github"],
+      enum: ["anyone", "account", "verified", "github"],
       title: "Identity",
+    },
+    has_link: {
+      type: "boolean",
+      title: "Has Link",
+    },
+    is_open: {
+      type: "boolean",
+      title: "Is Open",
     },
     title: {
       anyOf: [
@@ -2056,6 +2107,22 @@ export const CollabRequestLinkSchema = {
         },
       ],
       title: "Expires",
+    },
+    max_uses: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Max Uses",
+    },
+    use_count: {
+      type: "integer",
+      title: "Use Count",
+      default: 0,
     },
     status: {
       type: "string",
@@ -2154,6 +2221,8 @@ export const CollabRequestLinkSchema = {
     "action",
     "target_kind",
     "identity",
+    "has_link",
+    "is_open",
     "status",
     "created",
     "updated",
@@ -2181,7 +2250,7 @@ export const CollabRequestPostSchema = {
   properties: {
     action: {
       type: "string",
-      enum: ["comment", "suggest", "edit"],
+      enum: ["view", "comment", "suggest", "edit"],
       title: "Action",
       default: "suggest",
     },
@@ -2230,6 +2299,18 @@ export const CollabRequestPostSchema = {
       ],
       title: "Target Key",
     },
+    recipient_account_name: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Recipient Account Name",
+    },
     recipient_email: {
       anyOf: [
         {
@@ -2256,9 +2337,14 @@ export const CollabRequestPostSchema = {
     },
     identity: {
       type: "string",
-      enum: ["anyone", "account", "github"],
+      enum: ["anyone", "account", "verified", "github"],
       title: "Identity",
       default: "account",
+    },
+    link: {
+      type: "boolean",
+      title: "Link",
+      default: true,
     },
     title: {
       anyOf: [
@@ -2309,6 +2395,18 @@ export const CollabRequestPostSchema = {
       ],
       title: "Expires Days",
     },
+    max_uses: {
+      anyOf: [
+        {
+          type: "integer",
+          minimum: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Max Uses",
+    },
   },
   type: "object",
   title: "CollabRequestPost",
@@ -2328,7 +2426,7 @@ export const CollabRequestPublicSchema = {
     },
     action: {
       type: "string",
-      enum: ["comment", "suggest", "edit"],
+      enum: ["view", "comment", "suggest", "edit"],
       title: "Action",
     },
     target_kind: {
@@ -2392,8 +2490,16 @@ export const CollabRequestPublicSchema = {
     },
     identity: {
       type: "string",
-      enum: ["anyone", "account", "github"],
+      enum: ["anyone", "account", "verified", "github"],
       title: "Identity",
+    },
+    has_link: {
+      type: "boolean",
+      title: "Has Link",
+    },
+    is_open: {
+      type: "boolean",
+      title: "Is Open",
     },
     title: {
       anyOf: [
@@ -2440,6 +2546,22 @@ export const CollabRequestPublicSchema = {
         },
       ],
       title: "Expires",
+    },
+    max_uses: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Max Uses",
+    },
+    use_count: {
+      type: "integer",
+      title: "Use Count",
+      default: 0,
     },
     status: {
       type: "string",
@@ -2523,6 +2645,8 @@ export const CollabRequestPublicSchema = {
     "action",
     "target_kind",
     "identity",
+    "has_link",
+    "is_open",
     "status",
     "created",
     "updated",
@@ -9913,269 +10037,6 @@ export const ProjectHfBucketPostSchema = {
   type: "object",
   required: ["bucket"],
   title: "ProjectHfBucketPost",
-} as const
-
-export const ProjectInvitationCreatedSchema = {
-  properties: {
-    id: {
-      type: "string",
-      format: "uuid",
-      title: "Id",
-    },
-    name: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Name",
-    },
-    email: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Email",
-    },
-    role_name: {
-      type: "string",
-      title: "Role Name",
-    },
-    created: {
-      type: "string",
-      format: "date-time",
-      title: "Created",
-    },
-    expires: {
-      anyOf: [
-        {
-          type: "string",
-          format: "date-time",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Expires",
-    },
-    max_uses: {
-      anyOf: [
-        {
-          type: "integer",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Max Uses",
-    },
-    use_count: {
-      type: "integer",
-      title: "Use Count",
-    },
-    revoked: {
-      type: "boolean",
-      title: "Revoked",
-    },
-    token: {
-      type: "string",
-      title: "Token",
-    },
-    url: {
-      type: "string",
-      title: "Url",
-    },
-    emailed: {
-      type: "boolean",
-      title: "Emailed",
-      default: false,
-    },
-  },
-  type: "object",
-  required: [
-    "id",
-    "role_name",
-    "created",
-    "expires",
-    "max_uses",
-    "use_count",
-    "revoked",
-    "token",
-    "url",
-  ],
-  title: "ProjectInvitationCreated",
-} as const
-
-export const ProjectInvitationPostSchema = {
-  properties: {
-    role: {
-      type: "string",
-      enum: ["read", "write"],
-      title: "Role",
-      default: "write",
-    },
-    expires_days: {
-      anyOf: [
-        {
-          type: "integer",
-          maximum: 365,
-          minimum: 1,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Expires Days",
-    },
-    max_uses: {
-      anyOf: [
-        {
-          type: "integer",
-          minimum: 1,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Max Uses",
-    },
-    name: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 255,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Name",
-    },
-    email: {
-      anyOf: [
-        {
-          type: "string",
-          format: "email",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Email",
-    },
-  },
-  type: "object",
-  title: "ProjectInvitationPost",
-} as const
-
-export const ProjectInvitationPublicSchema = {
-  properties: {
-    id: {
-      type: "string",
-      format: "uuid",
-      title: "Id",
-    },
-    name: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Name",
-    },
-    email: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Email",
-    },
-    role_name: {
-      type: "string",
-      title: "Role Name",
-    },
-    created: {
-      type: "string",
-      format: "date-time",
-      title: "Created",
-    },
-    expires: {
-      anyOf: [
-        {
-          type: "string",
-          format: "date-time",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Expires",
-    },
-    max_uses: {
-      anyOf: [
-        {
-          type: "integer",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Max Uses",
-    },
-    use_count: {
-      type: "integer",
-      title: "Use Count",
-    },
-    revoked: {
-      type: "boolean",
-      title: "Revoked",
-    },
-  },
-  type: "object",
-  required: [
-    "id",
-    "role_name",
-    "created",
-    "expires",
-    "max_uses",
-    "use_count",
-    "revoked",
-  ],
-  title: "ProjectInvitationPublic",
-} as const
-
-export const ProjectInvitationRedeemedSchema = {
-  properties: {
-    owner_name: {
-      type: "string",
-      title: "Owner Name",
-    },
-    project_name: {
-      type: "string",
-      title: "Project Name",
-    },
-    role_name: {
-      type: "string",
-      title: "Role Name",
-    },
-  },
-  type: "object",
-  required: ["owner_name", "project_name", "role_name"],
-  title: "ProjectInvitationRedeemed",
 } as const
 
 export const ProjectOptionalExtendedSchema = {

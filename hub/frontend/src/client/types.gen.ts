@@ -930,7 +930,7 @@ export type CollabRequestCreated = {
   /**
    * Action
    */
-  action: "comment" | "suggest" | "edit"
+  action: "view" | "comment" | "suggest" | "edit"
   /**
    * Target Kind
    */
@@ -958,7 +958,15 @@ export type CollabRequestCreated = {
   /**
    * Identity
    */
-  identity: "anyone" | "account" | "github"
+  identity: "anyone" | "account" | "verified" | "github"
+  /**
+   * Has Link
+   */
+  has_link: boolean
+  /**
+   * Is Open
+   */
+  is_open: boolean
   /**
    * Title
    */
@@ -975,6 +983,14 @@ export type CollabRequestCreated = {
    * Expires
    */
   expires?: string | null
+  /**
+   * Max Uses
+   */
+  max_uses?: number | null
+  /**
+   * Use Count
+   */
+  use_count?: number
   /**
    * Status
    */
@@ -1018,15 +1034,19 @@ export type CollabRequestCreated = {
   /**
    * Token
    */
-  token: string
+  token?: string | null
   /**
    * Url
    */
-  url: string
+  url?: string | null
   /**
    * Emailed
    */
   emailed?: boolean
+  /**
+   * Notified
+   */
+  notified?: boolean
 }
 
 /**
@@ -1044,7 +1064,7 @@ export type CollabRequestLink = {
   /**
    * Action
    */
-  action: "comment" | "suggest" | "edit"
+  action: "view" | "comment" | "suggest" | "edit"
   /**
    * Target Kind
    */
@@ -1072,7 +1092,15 @@ export type CollabRequestLink = {
   /**
    * Identity
    */
-  identity: "anyone" | "account" | "github"
+  identity: "anyone" | "account" | "verified" | "github"
+  /**
+   * Has Link
+   */
+  has_link: boolean
+  /**
+   * Is Open
+   */
+  is_open: boolean
   /**
    * Title
    */
@@ -1089,6 +1117,14 @@ export type CollabRequestLink = {
    * Expires
    */
   expires?: string | null
+  /**
+   * Max Uses
+   */
+  max_uses?: number | null
+  /**
+   * Use Count
+   */
+  use_count?: number
   /**
    * Status
    */
@@ -1156,7 +1192,7 @@ export type CollabRequestPost = {
   /**
    * Action
    */
-  action?: "comment" | "suggest" | "edit"
+  action?: "view" | "comment" | "suggest" | "edit"
   /**
    * Target Kind
    */
@@ -1184,6 +1220,10 @@ export type CollabRequestPost = {
    */
   target_key?: string | null
   /**
+   * Recipient Account Name
+   */
+  recipient_account_name?: string | null
+  /**
    * Recipient Email
    */
   recipient_email?: string | null
@@ -1194,7 +1234,11 @@ export type CollabRequestPost = {
   /**
    * Identity
    */
-  identity?: "anyone" | "account" | "github"
+  identity?: "anyone" | "account" | "verified" | "github"
+  /**
+   * Link
+   */
+  link?: boolean
   /**
    * Title
    */
@@ -1211,6 +1255,10 @@ export type CollabRequestPost = {
    * Expires Days
    */
   expires_days?: number | null
+  /**
+   * Max Uses
+   */
+  max_uses?: number | null
 }
 
 /**
@@ -1228,7 +1276,7 @@ export type CollabRequestPublic = {
   /**
    * Action
    */
-  action: "comment" | "suggest" | "edit"
+  action: "view" | "comment" | "suggest" | "edit"
   /**
    * Target Kind
    */
@@ -1256,7 +1304,15 @@ export type CollabRequestPublic = {
   /**
    * Identity
    */
-  identity: "anyone" | "account" | "github"
+  identity: "anyone" | "account" | "verified" | "github"
+  /**
+   * Has Link
+   */
+  has_link: boolean
+  /**
+   * Is Open
+   */
+  is_open: boolean
   /**
    * Title
    */
@@ -1273,6 +1329,14 @@ export type CollabRequestPublic = {
    * Expires
    */
   expires?: string | null
+  /**
+   * Max Uses
+   */
+  max_uses?: number | null
+  /**
+   * Use Count
+   */
+  use_count?: number
   /**
    * Status
    */
@@ -5734,146 +5798,6 @@ export type ProjectHfBucketPost = {
    * Bucket
    */
   bucket: string
-}
-
-/**
- * ProjectInvitationCreated
- */
-export type ProjectInvitationCreated = {
-  /**
-   * Id
-   */
-  id: string
-  /**
-   * Name
-   */
-  name?: string | null
-  /**
-   * Email
-   */
-  email?: string | null
-  /**
-   * Role Name
-   */
-  role_name: string
-  /**
-   * Created
-   */
-  created: string
-  /**
-   * Expires
-   */
-  expires: string | null
-  /**
-   * Max Uses
-   */
-  max_uses: number | null
-  /**
-   * Use Count
-   */
-  use_count: number
-  /**
-   * Revoked
-   */
-  revoked: boolean
-  /**
-   * Token
-   */
-  token: string
-  /**
-   * Url
-   */
-  url: string
-  /**
-   * Emailed
-   */
-  emailed?: boolean
-}
-
-/**
- * ProjectInvitationPost
- */
-export type ProjectInvitationPost = {
-  /**
-   * Role
-   */
-  role?: "read" | "write"
-  /**
-   * Expires Days
-   */
-  expires_days?: number | null
-  /**
-   * Max Uses
-   */
-  max_uses?: number | null
-  /**
-   * Name
-   */
-  name?: string | null
-  /**
-   * Email
-   */
-  email?: string | null
-}
-
-/**
- * ProjectInvitationPublic
- */
-export type ProjectInvitationPublic = {
-  /**
-   * Id
-   */
-  id: string
-  /**
-   * Name
-   */
-  name?: string | null
-  /**
-   * Email
-   */
-  email?: string | null
-  /**
-   * Role Name
-   */
-  role_name: string
-  /**
-   * Created
-   */
-  created: string
-  /**
-   * Expires
-   */
-  expires: string | null
-  /**
-   * Max Uses
-   */
-  max_uses: number | null
-  /**
-   * Use Count
-   */
-  use_count: number
-  /**
-   * Revoked
-   */
-  revoked: boolean
-}
-
-/**
- * ProjectInvitationRedeemed
- */
-export type ProjectInvitationRedeemed = {
-  /**
-   * Owner Name
-   */
-  owner_name: string
-  /**
-   * Project Name
-   */
-  project_name: string
-  /**
-   * Role Name
-   */
-  role_name: string
 }
 
 /**
@@ -16445,152 +16369,6 @@ export type DeleteProjectNativeCollaboratorResponses = {
 export type DeleteProjectNativeCollaboratorResponse =
   DeleteProjectNativeCollaboratorResponses[keyof DeleteProjectNativeCollaboratorResponses]
 
-export type GetProjectInvitationsData = {
-  body?: never
-  path: {
-    /**
-     * Owner Name
-     */
-    owner_name: string
-    /**
-     * Project Name
-     */
-    project_name: string
-  }
-  query?: never
-  url: "/projects/{owner_name}/{project_name}/invitations"
-}
-
-export type GetProjectInvitationsErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError
-}
-
-export type GetProjectInvitationsError =
-  GetProjectInvitationsErrors[keyof GetProjectInvitationsErrors]
-
-export type GetProjectInvitationsResponses = {
-  /**
-   * Response Projects-Get Project Invitations
-   *
-   * Successful Response
-   */
-  200: Array<ProjectInvitationPublic>
-}
-
-export type GetProjectInvitationsResponse =
-  GetProjectInvitationsResponses[keyof GetProjectInvitationsResponses]
-
-export type PostProjectInvitationData = {
-  body: ProjectInvitationPost
-  path: {
-    /**
-     * Owner Name
-     */
-    owner_name: string
-    /**
-     * Project Name
-     */
-    project_name: string
-  }
-  query?: never
-  url: "/projects/{owner_name}/{project_name}/invitations"
-}
-
-export type PostProjectInvitationErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError
-}
-
-export type PostProjectInvitationError =
-  PostProjectInvitationErrors[keyof PostProjectInvitationErrors]
-
-export type PostProjectInvitationResponses = {
-  /**
-   * Successful Response
-   */
-  200: ProjectInvitationCreated
-}
-
-export type PostProjectInvitationResponse =
-  PostProjectInvitationResponses[keyof PostProjectInvitationResponses]
-
-export type DeleteProjectInvitationData = {
-  body?: never
-  path: {
-    /**
-     * Owner Name
-     */
-    owner_name: string
-    /**
-     * Project Name
-     */
-    project_name: string
-    /**
-     * Invitation Id
-     */
-    invitation_id: string
-  }
-  query?: never
-  url: "/projects/{owner_name}/{project_name}/invitations/{invitation_id}"
-}
-
-export type DeleteProjectInvitationErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError
-}
-
-export type DeleteProjectInvitationError =
-  DeleteProjectInvitationErrors[keyof DeleteProjectInvitationErrors]
-
-export type DeleteProjectInvitationResponses = {
-  /**
-   * Successful Response
-   */
-  200: Message
-}
-
-export type DeleteProjectInvitationResponse =
-  DeleteProjectInvitationResponses[keyof DeleteProjectInvitationResponses]
-
-export type PostProjectInvitationRedemptionData = {
-  body?: never
-  path: {
-    /**
-     * Token
-     */
-    token: string
-  }
-  query?: never
-  url: "/project-invitations/{token}"
-}
-
-export type PostProjectInvitationRedemptionErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError
-}
-
-export type PostProjectInvitationRedemptionError =
-  PostProjectInvitationRedemptionErrors[keyof PostProjectInvitationRedemptionErrors]
-
-export type PostProjectInvitationRedemptionResponses = {
-  /**
-   * Successful Response
-   */
-  200: ProjectInvitationRedeemed
-}
-
-export type PostProjectInvitationRedemptionResponse =
-  PostProjectInvitationRedemptionResponses[keyof PostProjectInvitationRedemptionResponses]
-
 export type GetProjectIssuesData = {
   body?: never
   path: {
@@ -19052,9 +18830,28 @@ export type PostProjectCollabRequestResponse =
 export type GetUserCollabRequestsData = {
   body?: never
   path?: never
-  query?: never
+  query?: {
+    /**
+     * Sent
+     */
+    sent?: boolean
+    /**
+     * Status
+     */
+    status?: "active" | "done"
+  }
   url: "/user/collab-requests"
 }
+
+export type GetUserCollabRequestsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserCollabRequestsError =
+  GetUserCollabRequestsErrors[keyof GetUserCollabRequestsErrors]
 
 export type GetUserCollabRequestsResponses = {
   /**

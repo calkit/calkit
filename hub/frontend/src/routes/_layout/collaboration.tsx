@@ -148,7 +148,7 @@ function Collaboration() {
         status: done ? "done" : "active",
       }).then((response) => response.data),
   })
-  // Projects the user can ask for feedback on
+  // The user's projects, to ask for feedback on
   const projectsQuery = useQuery({
     queryKey: ["projects", "askable"],
     queryFn: () =>
@@ -156,9 +156,7 @@ function Collaboration() {
         (response) => response.data,
       ),
   })
-  const askableProjects = (projectsQuery.data?.data ?? []).filter((p) =>
-    ["write", "admin", "owner"].includes(p.current_user_access ?? ""),
-  )
+  const askableProjects = projectsQuery.data?.data ?? []
   const statusMutation = useMutation({
     mutationFn: (vars: {
       request: CollabRequestPublic

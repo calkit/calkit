@@ -1792,33 +1792,9 @@ export default function DocumentViewer({
               p={2}
               fontSize="xs"
             >
-              <HStack justify="space-between" mb={1}>
-                <Badge colorScheme="purple">Comments pending review</Badge>
-                {source.changeSet.id && (
-                  <Button
-                    size="xs"
-                    variant="primary"
-                    isLoading={source.changeSet.submitting}
-                    onClick={
-                      source.changeSet.signInToSubmit
-                        ? () => {
-                            setGuestEditing(`/${ownerName}/${projectName}`)
-                            setPostLoginRedirect(
-                              `${window.location.pathname}${window.location.search}`,
-                            )
-                            navigate({ to: "/login" })
-                          }
-                        : source.changeSet.submit
-                    }
-                  >
-                    {source.changeSet.signInToSubmit
-                      ? "Sign in to submit"
-                      : source.changeSet.prNumber
-                        ? "Update"
-                        : "Submit"}
-                  </Button>
-                )}
-              </HStack>
+              <Badge colorScheme="purple" mb={1}>
+                Comments pending review
+              </Badge>
               {commentRequest?.note && (
                 <Text noOfLines={3} title={commentRequest.note}>
                   {commentRequest.note}
@@ -1847,6 +1823,32 @@ export default function DocumentViewer({
                     }
                   />
                 </HStack>
+              )}
+              {source.changeSet.id && (
+                <Button
+                  size="sm"
+                  w="full"
+                  mt={2}
+                  variant="primary"
+                  isLoading={source.changeSet.submitting}
+                  onClick={
+                    source.changeSet.signInToSubmit
+                      ? () => {
+                          setGuestEditing(`/${ownerName}/${projectName}`)
+                          setPostLoginRedirect(
+                            `${window.location.pathname}${window.location.search}`,
+                          )
+                          navigate({ to: "/login" })
+                        }
+                      : source.changeSet.submit
+                  }
+                >
+                  {source.changeSet.signInToSubmit
+                    ? "Sign in to submit"
+                    : source.changeSet.prNumber
+                      ? "Update"
+                      : "Submit"}
+                </Button>
               )}
             </Box>
           )}

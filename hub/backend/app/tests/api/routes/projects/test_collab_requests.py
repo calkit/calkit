@@ -144,11 +144,13 @@ def test_project_collab_requests(client: TestClient, db: Session) -> None:
             priv, json={"identity": "anyone"}, headers=headers[owner.id]
         )
         assert resp.status_code == 400
-        # Its link says what it asks, and why the viewer can't answer it
+        # Its link says what it asks, and why the viewer can't answer it,
+        # or, for a suggestion, that they sign in only to submit
         link = f"/collab-requests/{token}"
         resp = client.get(link)
         assert resp.status_code == 200, resp.text
-        assert resp.json()["problem"] == "Sign in to answer"
+        assert resp.json()["problem"] is None
+        assert resp.json()["sign_in_at_submit"]
         assert resp.json()["message"] == "Have a look at the intro"
         assert resp.json()["created_by"] == owner.account.name
         resp = client.get(link, headers=headers[third.id])
@@ -424,6 +426,7 @@ def test_check_request() -> None:
     )
     request: Any = SimpleNamespace(
         action="suggest",
+        project=SimpleNamespace(is_public=True),
         token_hash="x",
         direction="outbound",
         status="pending",
@@ -452,7 +455,21 @@ def test_check_request() -> None:
     # For a GitHub account, or a Calkit one with the recipient's address
     request.identity = "github"
     with pytest.raises(HTTPException, match="Sign in to answer"):
+        check_request(session, request, None, sign_in_later=True)
+    # Or, by a link to comment or suggest, signing in only to submit
+    request.identity = "account"
+    with pytest.raises(HTTPException, match="Sign in to answer"):
         check_request(session, request, None)
+    check_request(session, request, None, sign_in_later=True)
+    for key, value in (("action", "edit"), ("project", SimpleNamespace())):
+        old = getattr(request, key)
+        setattr(request, key, value)
+        if key == "project":
+            request.project.is_public = False
+        with pytest.raises(HTTPException, match="Sign in to answer"):
+            check_request(session, request, None, sign_in_later=True)
+        setattr(request, key, old)
+    request.identity = "github"
     with pytest.raises(HTTPException, match="Sign in with GitHub"):
         check_request(session, request, user)
     request.identity = "verified"

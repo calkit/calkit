@@ -224,7 +224,7 @@ def _get_target(
             raise HTTPException(409, "Reconnect GitHub to save")
         return token, owner, False
     if grant is not None:
-        check_request(session, grant, user, path)
+        check_request(session, grant, user, path, sign_in_later=True)
         if grant.identity != "github" or grant.action == "edit":
             return _get_app_token(upstream), owner, False
     token = _get_user_token(session, user)
@@ -890,6 +890,14 @@ def post_project_change_set_submission(
     record = _get_record(session, project, current_user, change_set_id, secret)
     if record.direct:
         raise HTTPException(400, "Saved straight to default branch")
+    # One answering a request someone must sign in for, e.g., after saving
+    # before they did, is submitted signed in
+    if (
+        current_user is None
+        and record.request is not None
+        and record.request.identity != "anyone"
+    ):
+        raise HTTPException(409, "Sign in to submit")
     repo = get_repo(
         project=project, user=current_user, session=session, read_only=True
     )
@@ -924,6 +932,12 @@ def post_project_change_set_submission(
         if not resp.ok:
             raise HTTPException(502, f"Couldn't submit: {resp.text}")
         number = int(resp.json()["number"])
+    # Theirs from now on, by their account rather than the secret
+    if current_user is not None and record.user_id is None:
+        record.user_id = current_user.id
+        record.secret_hash = None
+        record.author_name = None
+        record.author_email = None
     record.title = req.title
     record.pr_number = number
     record.status = "submitted"

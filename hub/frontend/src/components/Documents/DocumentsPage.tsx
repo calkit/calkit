@@ -572,7 +572,10 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
         return null
       return {
         token: search.request,
-        allowsAnyone: requestLink.identity === "anyone",
+        allowsAnyone:
+          requestLink.identity === "anyone" ||
+          Boolean(requestLink.sign_in_at_submit),
+        signInToSubmit: Boolean(requestLink.sign_in_at_submit),
         note: getRequestNote(requestLink),
       }
     }
@@ -1211,9 +1214,14 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
             }
             requestAllowsAnyone={
               search.request
-                ? requestLink?.identity === "anyone" && !requestLink.problem
+                ? (requestLink?.identity === "anyone" ||
+                    Boolean(requestLink?.sign_in_at_submit)) &&
+                  !requestLink?.problem
                 : !search.request_id && openSuggest?.identity === "anyone"
             }
+            requestSignInToSubmit={Boolean(
+              search.request && requestLink?.sign_in_at_submit,
+            )}
             requestNote={requestNote}
             isPublic={Boolean(projectRequest.data?.is_public)}
             engine={getDraftEngine(editTarget.path, selected?.stageKind)!}

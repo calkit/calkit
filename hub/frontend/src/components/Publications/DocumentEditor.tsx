@@ -57,6 +57,7 @@ import { ProjectsService, type Publication } from "../../client"
 import useAuth from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import useGitBuffers from "../../hooks/useGitBuffers"
+import { setGuestEditing, setPostLoginRedirect } from "../../lib/auth"
 import {
   type ComponentRef,
   type DocumentEngine,
@@ -66,15 +67,14 @@ import {
   getLabel,
 } from "../../lib/documentEngine"
 import type { DocumentPreview } from "../../lib/documentPreview"
-import { setGuestEditing, setPostLoginRedirect } from "../../lib/auth"
 import { handleError } from "../../lib/errors"
 import { commentDate } from "../../lib/latexComments"
 import { type ProjectFile, ext, loadLatexProject } from "../../lib/latexProject"
 import { decodeBase64Utf8 } from "../../lib/strings"
 import CodeEditorPane from "../Common/CodeEditorPane"
 import CommentsPanel from "../Common/CommentsPanel"
-import CollabRequestModal from "../Projects/CollabRequestModal"
 import DiscardChangesDialog from "../Common/DiscardChangesDialog"
+import CollabRequestModal from "../Projects/CollabRequestModal"
 import ComponentModal, { type ComponentTarget } from "./ComponentModal"
 import PublicationView from "./PublicationView"
 
@@ -108,6 +108,8 @@ interface DocumentEditorProps {
   requestToken?: string
   requestId?: string
   requestAllowsAnyone?: boolean
+  // Whether they can answer it now, but sign in to submit
+  requestSignInToSubmit?: boolean
   // What the request asks, e.g., its message, shown while answering it
   requestNote?: string | null
   // Whether the project is public, for whom a request can be for
@@ -506,6 +508,7 @@ const DocumentEditor = ({
   requestToken,
   requestId,
   requestAllowsAnyone = false,
+  requestSignInToSubmit = false,
   requestNote,
   isPublic = false,
 }: DocumentEditorProps) => {
@@ -735,7 +738,7 @@ const DocumentEditor = ({
       // Full, or not allowed; they're still in the editor
     }
   }
-  const signInToSave = () => {
+  const signIn = () => {
     writeUnsaved()
     setGuestEditing(`/${ownerName}/${projectName}`)
     setPostLoginRedirect(`${window.location.pathname}${window.location.search}`)
@@ -1354,7 +1357,7 @@ const DocumentEditor = ({
   const requestSave = () => {
     if (git.saving || !ready) return
     if (suggesting && !user && !anonymous) {
-      if (git.dirtyRef.current.size > 0) signInToSave()
+      if (git.dirtyRef.current.size > 0) signIn()
       return
     }
     const unresolved = git.unresolved()
@@ -1620,6 +1623,10 @@ const DocumentEditor = ({
                 size="sm"
                 variant="primary"
                 onClick={() => {
+                  if (!user && requestSignInToSubmit) {
+                    signIn()
+                    return
+                  }
                   setSubmitTitle(contribution.title ?? "")
                   submitModal.onOpen()
                 }}
@@ -1630,7 +1637,9 @@ const DocumentEditor = ({
                     : "Open PR for project's owners to review"
                 }
               >
-                Submit
+                {!user && requestSignInToSubmit
+                  ? "Sign in to submit"
+                  : "Submit"}
               </Button>
             )}
             <Text fontSize="xs" color="ui.dim" whiteSpace="nowrap">

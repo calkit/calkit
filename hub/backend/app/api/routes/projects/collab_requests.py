@@ -151,6 +151,8 @@ class CollabRequestLink(CollabRequestPublic):
     is_public: bool
     # Why the viewer can't answer it, if they can't
     problem: str | None = None
+    # Whether the viewer can answer it now, but must sign in to submit
+    sign_in_at_submit: bool = False
 
 
 def has_expired(request: CollabRequest) -> bool:
@@ -183,14 +185,32 @@ def get_granted_role(
     return None
 
 
+def can_sign_in_at_submit(request: CollabRequest) -> bool:
+    """Whether someone with a request's link can comment or suggest before
+    signing in, which they do to submit, e.g., so a reviewer sees what
+    they're asked before making an account.
+
+    Nothing they save runs in CI until a pull request is opened, and on a
+    private project, signing in is how they read it.
+    """
+    return (
+        request.project.is_public
+        and request.token_hash is not None
+        and request.identity in ("account", "verified")
+        and request.action in ("comment", "suggest")
+    )
+
+
 def check_request(
     session: Session,
     request: CollabRequest,
     user: User | None,
     path: str | None = None,
+    sign_in_later: bool = False,
 ) -> None:
     """Raise a 409 saying why the user can't answer a request, e.g., to
-    save a file at a path in the project, if they can't.
+    save a file at a path in the project, if they can't, or, with
+    ``sign_in_later``, only once they submit, for one that allows it.
 
     Checked on every use, so cancelling or expiring one stops it.
     """
@@ -208,7 +228,11 @@ def check_request(
         raise HTTPException(409, "Request accepted by someone else")
     if is_open(request) and request.identity != "github":
         raise HTTPException(409, "Open requests need GitHub sign-in")
-    if request.identity != "anyone" and user is None:
+    if (
+        request.identity != "anyone"
+        and user is None
+        and not (sign_in_later and can_sign_in_at_submit(request))
+    ):
         raise HTTPException(409, "Sign in to answer")
     if request.identity == "github" and not (user and user.github_username):
         raise HTTPException(409, "Sign in with GitHub to answer")
@@ -662,13 +686,16 @@ def get_collab_request_link(
     request = get_request_by_token(session, token)
     problem = None
     try:
-        check_request(session, request, current_user)
+        check_request(session, request, current_user, sign_in_later=True)
     except HTTPException as e:
         problem = str(e.detail)
     return CollabRequestLink(
         **_to_public(session, request).model_dump(),
         is_public=request.project.is_public,
         problem=problem,
+        sign_in_at_submit=(
+            current_user is None and can_sign_in_at_submit(request)
+        ),
     )
 
 

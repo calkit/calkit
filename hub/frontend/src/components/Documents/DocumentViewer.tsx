@@ -63,6 +63,7 @@ import {
 } from "../../client"
 import useAuth from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
+import { setGuestEditing, setPostLoginRedirect } from "../../lib/auth"
 import type { DocumentEngine } from "../../lib/documentEngine"
 import { findSelection } from "../../lib/documentEngine"
 import {
@@ -246,6 +247,8 @@ export interface CommentRequest {
   id?: string
   // Answerable without signing in
   allowsAnyone: boolean
+  // But only submitted signed in
+  signInToSubmit?: boolean
   note?: string | null
 }
 
@@ -494,6 +497,7 @@ function useSourceComments(
           id: changeSetId,
           prNumber,
           anonymous,
+          signInToSubmit: !user && Boolean(request?.signInToSubmit),
           authorName,
           setAuthorName,
           authorEmail,
@@ -1674,9 +1678,23 @@ export default function DocumentViewer({
                     size="xs"
                     variant="primary"
                     isLoading={source.changeSet.submitting}
-                    onClick={source.changeSet.submit}
+                    onClick={
+                      source.changeSet.signInToSubmit
+                        ? () => {
+                            setGuestEditing(`/${ownerName}/${projectName}`)
+                            setPostLoginRedirect(
+                              `${window.location.pathname}${window.location.search}`,
+                            )
+                            navigate({ to: "/login" })
+                          }
+                        : source.changeSet.submit
+                    }
                   >
-                    {source.changeSet.prNumber ? "Update" : "Submit"}
+                    {source.changeSet.signInToSubmit
+                      ? "Sign in to submit"
+                      : source.changeSet.prNumber
+                        ? "Update"
+                        : "Submit"}
                   </Button>
                 )}
               </HStack>

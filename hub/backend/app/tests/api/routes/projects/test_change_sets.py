@@ -469,9 +469,44 @@ def test_project_change_sets(client: TestClient, db: Session) -> None:
         # A link anyone can answer needs no sign-in: the change set is
         # theirs by its secret, and the name and email they give are in
         # its commits' messages, where they credit no GitHub account
-        resp = client.post(base, json={"request_token": token})
+        resp = client.post(
+            base, json={"request_token": make_request(action="edit")}
+        )
         assert resp.status_code == 409
         assert resp.json()["detail"] == "Sign in to answer"
+        # One for an account can be answered first, signing in to submit,
+        # which makes it theirs
+        later_token = make_request(
+            recipient_email="later@example.com",
+            identity="account",
+            target_kind="document",
+            target_path="paper/a.qmd",
+        )
+        resp = client.post(
+            base,
+            json={"doc_path": "paper/a.qmd", "request_token": later_token},
+        )
+        assert resp.status_code == 200, resp.text
+        url = f"{base}/{resp.json()['id']}"
+        mine = {"X-Change-Set-Secret": resp.json()["secret"]}
+        resp = client.post(f"{url}/files", json=body, headers=mine)
+        assert resp.status_code == 200, resp.text
+        resp = client.post(f"{url}/submit", json={"title": "L"}, headers=mine)
+        assert resp.status_code == 409
+        assert resp.json()["detail"] == "Sign in to submit"
+        resp = client.post(
+            f"{url}/submit", json={"title": "L"}, headers=mine | headers
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["user_id"] == str(guest.id)
+        assert fake.pulls[-1]["body"] == (
+            f"Suggested by {guest.account.name} on Calkit."
+        )
+        later = get_request(later_token)
+        assert later.status == "completed"
+        assert later.completed_by_user_id == guest.id
+        assert client.get(url, headers=headers).status_code == 200
+        assert client.get(url, headers=mine).status_code == 404
         open_token = make_request(identity="anyone")
         resp = client.post(
             base,

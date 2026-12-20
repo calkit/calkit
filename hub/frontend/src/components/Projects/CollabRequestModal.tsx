@@ -45,7 +45,7 @@ type Action = NonNullable<CollabRequestPost["action"]>
 
 const IDENTITY_HELP: Record<Identity, string> = {
   anyone: "No sign-in; changes go on branch in this repo, where CI runs them",
-  account: "Calkit sign-in needed",
+  account: "Calkit sign-in needed (at submit, to comment or suggest)",
   verified: "Calkit sign-in with this email needed",
   github: "GitHub sign-in needed; changes go in their fork",
 }

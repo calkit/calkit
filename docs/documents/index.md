@@ -67,6 +67,11 @@ and say who can answer it:
 - Someone signed in with the email you sent it to.
 - Someone signed in with GitHub, whose suggestions go in their own fork.
 
+On a public project, someone asked to comment or suggest
+by either of the middle two can start before signing in,
+and signs in, or makes an account, when they submit,
+coming back to what they wrote.
+
 Except for that last option, changes go on a branch in your repo,
 which Calkit's GitHub App pushes,
 so once submitted, your GitHub Actions run them with your repo's secrets.

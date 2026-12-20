@@ -1173,6 +1173,10 @@ export type CollabRequestLink = {
    * Problem
    */
   problem?: string | null
+  /**
+   * Sign In At Submit
+   */
+  sign_in_at_submit?: boolean
 }
 
 /**

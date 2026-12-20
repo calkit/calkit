@@ -41,6 +41,13 @@ and an unverified email never goes in a commit,
 since history, and every pull request's head on GitHub, is for good.
 The email is kept on the hub instead.
 
+Someone with a link to comment or suggest that needs sign-in
+can start before signing in, on a public project,
+and signs in to submit, which makes the change set their account's.
+Nothing they save runs in CI until its pull request is open,
+and the sign-in is put off so a busy reviewer sees what's asked
+before making an account, rather than meeting a sign-in page first.
+
 A change set on a branch in the project's repo runs in its CI
 with a token that can write to it once its pull request is open,
 so only a link someone was sent, or a writer, makes one.

@@ -2213,6 +2213,11 @@ export const CollabRequestLinkSchema = {
       ],
       title: "Problem",
     },
+    sign_in_at_submit: {
+      type: "boolean",
+      title: "Sign In At Submit",
+      default: false,
+    },
   },
   type: "object",
   required: [

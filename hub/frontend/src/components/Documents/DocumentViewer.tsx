@@ -1110,9 +1110,16 @@ export default function DocumentViewer({
       : null
   const diff = doc.publication?.latex_diffs?.find((d) => d.path === search.diff)
   const canToggle = Boolean(doc.built && engine && doc.stale)
+  // Someone answering a request to comment on a PDF, whose comments go in
+  // its source, comments on the source as rendered here
+  const commentsOnSource =
+    commentsPending &&
+    Boolean(engine) &&
+    doc.built?.format === "pdf" &&
+    ["latex", "typst"].includes(doc.stageKind ?? "")
   const mode: "built" | "source" | "none" = diff
     ? "built"
-    : doc.built && !(canToggle && search.view === "source")
+    : doc.built && !(canToggle && search.view === "source") && !commentsOnSource
       ? "built"
       : engine
         ? "source"

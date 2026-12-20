@@ -1,7 +1,7 @@
 /**
  * Collaboration across projects for the signed-in user: requests for them,
- * e.g., a PI's reviews to do, soonest due first, to accept, decline, open,
- * or mark done, and requests they sent.
+ * e.g., a PI's reviews to do, grouped by when they're due, to accept,
+ * decline, open, or mark done, and requests they sent, by where they stand.
  */
 import {
   Badge,
@@ -11,22 +11,30 @@ import {
   Container,
   Flex,
   Heading,
+  Icon,
   Link,
+  Menu,
+  MenuButton,
+  MenuItem,
+  MenuList,
   Skeleton,
-  Table,
-  TableContainer,
-  Tbody,
-  Td,
+  Stack,
   Text,
-  Th,
-  Thead,
-  Tr,
+  useColorModeValue,
+  useDisclosure,
 } from "@chakra-ui/react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router"
 import type { AxiosError } from "axios"
+import { useState } from "react"
+import { FiInbox, FiSend } from "react-icons/fi"
 import { z } from "zod"
-import { type CollabRequestPublic, ProjectsService } from "../../client"
+import {
+  type CollabRequestPublic,
+  type ProjectPublic,
+  ProjectsService,
+} from "../../client"
+import CollabRequestModal from "../../components/Projects/CollabRequestModal"
 import { isLoggedIn } from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import { handleError } from "../../lib/errors"
@@ -62,11 +70,71 @@ const STATUS_COLORS: Record<CollabRequestPublic["status"], string> = {
   declined: "gray",
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000
+
+// Days from today to a date, by calendar day, e.g., 0 for later today
+function getDaysUntil(date: Date): number {
+  const startOfDay = (d: Date) =>
+    new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  return Math.round((startOfDay(date) - startOfDay(new Date())) / DAY_MS)
+}
+
+// When a request is due, e.g., "Due tomorrow" or "Overdue by 2 days"
+function getDueText(due: string): string {
+  const date = new Date(due)
+  const days = getDaysUntil(date)
+  if (days < -1) return `Overdue by ${-days} days`
+  if (days === -1) return "Due yesterday"
+  if (days === 0) return "Due today"
+  if (days === 1) return "Due tomorrow"
+  if (days < 14) return `Due in ${days} days`
+  return `Due ${date.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+  })}`
+}
+
+// Requests to do by when they're due, and those sent by where they stand,
+// leaving out empty groups
+function groupRequests(
+  requests: CollabRequestPublic[],
+  sent: boolean,
+  done: boolean,
+): { label: string | null; requests: CollabRequestPublic[] }[] {
+  if (done) return [{ label: null, requests }]
+  const getDays = (r: CollabRequestPublic) =>
+    r.due ? getDaysUntil(new Date(r.due)) : null
+  const groups: [string, (r: CollabRequestPublic) => boolean][] = sent
+    ? [
+        ["Waiting", (r) => r.status === "pending"],
+        ["In progress", (r) => r.status === "accepted"],
+      ]
+    : [
+        ["Overdue", (r) => (getDays(r) ?? 0) < 0],
+        [
+          "This week",
+          (r) =>
+            getDays(r) !== null &&
+            (getDays(r) ?? 0) >= 0 &&
+            (getDays(r) ?? 0) < 7,
+        ],
+        ["Later", (r) => (getDays(r) ?? 0) >= 7],
+        ["No due date", (r) => getDays(r) === null],
+      ]
+  return groups
+    .map(([label, test]) => ({ label, requests: requests.filter(test) }))
+    .filter((g) => g.requests.length > 0)
+}
+
 function Collaboration() {
   const { sent, done } = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
+  const cardBg = useColorModeValue("white", "gray.800")
+  const cardBorder = useColorModeValue("gray.200", "gray.700")
+  const requestModal = useDisclosure()
+  const [askProject, setAskProject] = useState<ProjectPublic | null>(null)
   const requestsQuery = useQuery({
     // Shared with the header's count of pending ones
     queryKey: [
@@ -80,6 +148,17 @@ function Collaboration() {
         status: done ? "done" : "active",
       }).then((response) => response.data),
   })
+  // Projects the user can ask for feedback on
+  const projectsQuery = useQuery({
+    queryKey: ["projects", "askable"],
+    queryFn: () =>
+      ProjectsService.getOwnedProjects({ limit: 100 }).then(
+        (response) => response.data,
+      ),
+  })
+  const askableProjects = (projectsQuery.data?.data ?? []).filter((p) =>
+    ["write", "admin", "owner"].includes(p.current_user_access ?? ""),
+  )
   const statusMutation = useMutation({
     mutationFn: (vars: {
       request: CollabRequestPublic
@@ -130,39 +209,63 @@ function Collaboration() {
     request: CollabRequestPublic,
     status: CollabRequestPublic["status"],
   ) => statusMutation.mutate({ request, status })
+  const askFor = (project: ProjectPublic) => {
+    setAskProject(project)
+    requestModal.onOpen()
+  }
+  const setSearch = (next: { sent?: true; done?: true }) =>
+    navigate({ search: (prev) => ({ ...prev, ...next }) })
   const requests = requestsQuery.data ?? []
   const getRecipient = (r: CollabRequestPublic) =>
     r.is_open
-      ? "Open"
+      ? "public"
       : r.recipient_name ||
         r.recipient_account_name ||
         r.recipient_email ||
-        "Anyone with link"
+        "anyone with link"
+  const askButton = (
+    <Menu>
+      <MenuButton
+        as={Button}
+        size="sm"
+        variant="primary"
+        isDisabled={askableProjects.length === 0}
+      >
+        Ask for feedback
+      </MenuButton>
+      <MenuList maxH="320px" overflowY="auto">
+        {askableProjects.map((p) => (
+          <MenuItem key={p.id} onClick={() => askFor(p)}>
+            {p.owner_account_name}/{p.name}
+          </MenuItem>
+        ))}
+      </MenuList>
+    </Menu>
+  )
   return (
     <Container maxW={pageWidthNoSidebar} pb={12}>
-      <Heading
-        size="lg"
-        textAlign={{ base: "center", md: "left" }}
+      <Flex
         pt={12}
         mb={4}
+        align="center"
+        justify="space-between"
+        gap={3}
+        wrap="wrap"
       >
-        Collaboration
-      </Heading>
-      <Flex gap={3} mb={4} wrap="wrap">
+        <Heading size="lg">Collaboration</Heading>
+        {askButton}
+      </Flex>
+      <Flex gap={3} mb={6} wrap="wrap">
         <ButtonGroup size="sm" isAttached variant="outline">
           <Button
             isActive={!sent}
-            onClick={() =>
-              navigate({ search: (prev) => ({ ...prev, sent: undefined }) })
-            }
+            onClick={() => setSearch({ sent: undefined })}
           >
             For you
           </Button>
           <Button
             isActive={Boolean(sent)}
-            onClick={() =>
-              navigate({ search: (prev) => ({ ...prev, sent: true }) })
-            }
+            onClick={() => setSearch({ sent: true })}
           >
             Sent
           </Button>
@@ -170,127 +273,223 @@ function Collaboration() {
         <ButtonGroup size="sm" isAttached variant="outline">
           <Button
             isActive={!done}
-            onClick={() =>
-              navigate({ search: (prev) => ({ ...prev, done: undefined }) })
-            }
+            onClick={() => setSearch({ done: undefined })}
           >
             Active
           </Button>
           <Button
             isActive={Boolean(done)}
-            onClick={() =>
-              navigate({ search: (prev) => ({ ...prev, done: true }) })
-            }
+            onClick={() => setSearch({ done: true })}
           >
             Done
           </Button>
         </ButtonGroup>
       </Flex>
       {requestsQuery.isPending ? (
-        <Skeleton height="120px" />
+        <Stack spacing={3}>
+          <Skeleton height="72px" borderRadius="lg" />
+          <Skeleton height="72px" borderRadius="lg" />
+        </Stack>
       ) : requests.length === 0 ? (
-        <Text color="ui.dim">
-          {done
-            ? "No requests done"
-            : sent
-              ? "No requests sent"
-              : "Nothing to do"}
-        </Text>
+        <Flex
+          direction="column"
+          align="center"
+          textAlign="center"
+          gap={3}
+          py={16}
+          px={6}
+          borderWidth="1px"
+          borderStyle="dashed"
+          borderColor={cardBorder}
+          borderRadius="lg"
+        >
+          <Icon as={sent ? FiSend : FiInbox} boxSize={8} color="ui.dim" />
+          <Heading size="sm">
+            {done
+              ? "Nothing done yet"
+              : sent
+                ? "No requests sent"
+                : "Nothing waiting on you"}
+          </Heading>
+          <Text color="ui.dim" maxW="480px">
+            {sent
+              ? "Ask collaborators to view, comment on, suggest changes to, or edit your work."
+              : "Requests to view, comment on, suggest changes to, or edit work land here, soonest due first."}
+          </Text>
+          {!done && askButton}
+        </Flex>
       ) : (
-        <TableContainer>
-          <Table size="sm">
-            <Thead>
-              <Tr>
-                <Th>Project</Th>
-                <Th>What</Th>
-                <Th>{sent ? "To" : "From"}</Th>
-                <Th>Due</Th>
-                <Th>Status</Th>
-                {sent && <Th isNumeric>Change sets</Th>}
-                <Th />
-              </Tr>
-            </Thead>
-            <Tbody>
-              {requests.map((r) => {
-                const active = r.status === "pending" || r.status === "accepted"
-                const overdue = Boolean(
-                  active && r.due && new Date(r.due) < new Date(),
-                )
-                return (
-                  <Tr key={r.id}>
-                    <Td>
-                      <Link
-                        onClick={() =>
-                          navigate({
-                            to: "/$accountName/$projectName",
-                            params: {
-                              accountName: r.owner_name,
-                              projectName: r.project_name,
-                            },
-                          })
-                        }
+        <Stack spacing={8}>
+          {groupRequests(requests, Boolean(sent), Boolean(done)).map(
+            (group) => (
+              <Box key={group.label ?? "all"}>
+                {group.label && (
+                  <Flex align="center" gap={2} mb={3}>
+                    <Heading
+                      size="xs"
+                      textTransform="uppercase"
+                      letterSpacing="wide"
+                      color={group.label === "Overdue" ? "red.400" : "ui.dim"}
+                    >
+                      {group.label}
+                    </Heading>
+                    <Badge borderRadius="full">{group.requests.length}</Badge>
+                  </Flex>
+                )}
+                <Stack spacing={3}>
+                  {group.requests.map((r) => {
+                    const active =
+                      r.status === "pending" || r.status === "accepted"
+                    const overdue = Boolean(
+                      active && r.due && getDaysUntil(new Date(r.due)) < 0,
+                    )
+                    return (
+                      <Box
+                        key={r.id}
+                        p={4}
+                        bg={cardBg}
+                        borderWidth="1px"
+                        borderColor={overdue ? "red.400" : cardBorder}
+                        borderRadius="lg"
                       >
-                        {r.owner_name}/{r.project_name}
-                      </Link>
-                    </Td>
-                    <Td maxW="360px" isTruncated title={r.message ?? undefined}>
-                      {r.title ||
-                        `${ASKS[r.action] ?? r.action} ${
-                          r.target_path ?? "project"
-                        }`}
-                    </Td>
-                    <Td>{sent ? getRecipient(r) : r.created_by}</Td>
-                    <Td color={overdue ? "red.500" : undefined}>
-                      {r.due ? new Date(r.due).toLocaleDateString() : ""}
-                      {overdue ? " (overdue)" : ""}
-                    </Td>
-                    <Td>
-                      <Badge colorScheme={STATUS_COLORS[r.status]}>
-                        {r.status === "accepted" ? "in progress" : r.status}
-                      </Badge>
-                    </Td>
-                    {sent && <Td isNumeric>{r.n_change_sets}</Td>}
-                    <Td>
-                      {active && (
-                        <ButtonGroup size="xs" variant="outline">
-                          {sent ? (
-                            <Button onClick={() => setStatus(r, "cancelled")}>
-                              Cancel
-                            </Button>
-                          ) : (
-                            <>
-                              <Button
-                                variant="primary"
-                                onClick={() => void open(r)}
+                        <Flex
+                          gap={4}
+                          align={{ base: "stretch", md: "flex-start" }}
+                          justify="space-between"
+                          direction={{ base: "column", md: "row" }}
+                        >
+                          <Box minW={0} flex="1">
+                            <Text fontWeight="semibold" noOfLines={1}>
+                              {r.title ||
+                                `${ASKS[r.action] ?? r.action} ${
+                                  r.target_path ?? "project"
+                                }`}
+                            </Text>
+                            <Flex
+                              gap={2}
+                              mt={1}
+                              fontSize="sm"
+                              color="ui.dim"
+                              align="center"
+                              wrap="wrap"
+                            >
+                              <Link
+                                onClick={() =>
+                                  navigate({
+                                    to: "/$accountName/$projectName",
+                                    params: {
+                                      accountName: r.owner_name,
+                                      projectName: r.project_name,
+                                    },
+                                  })
+                                }
                               >
-                                Open
-                              </Button>
-                              {r.status === "pending" && (
-                                <Button
-                                  onClick={() => setStatus(r, "accepted")}
-                                >
-                                  Accept
-                                </Button>
+                                {r.owner_name}/{r.project_name}
+                              </Link>
+                              <Text>·</Text>
+                              <Text>
+                                {sent
+                                  ? `To ${getRecipient(r)}`
+                                  : `From ${r.created_by ?? "unknown"}`}
+                              </Text>
+                              {r.due && active && (
+                                <>
+                                  <Text>·</Text>
+                                  <Text
+                                    color={overdue ? "red.400" : undefined}
+                                    fontWeight={
+                                      overdue ? "semibold" : undefined
+                                    }
+                                  >
+                                    {getDueText(r.due)}
+                                  </Text>
+                                </>
                               )}
-                              <Button onClick={() => setStatus(r, "completed")}>
-                                Done
-                              </Button>
-                              <Button onClick={() => setStatus(r, "declined")}>
-                                Decline
-                              </Button>
-                            </>
+                              {sent && (r.n_change_sets ?? 0) > 0 && (
+                                <Text>
+                                  · {r.n_change_sets} change set
+                                  {r.n_change_sets === 1 ? "" : "s"}
+                                </Text>
+                              )}
+                              {(sent || done) && (
+                                <Badge colorScheme={STATUS_COLORS[r.status]}>
+                                  {r.status === "accepted"
+                                    ? "in progress"
+                                    : r.status}
+                                </Badge>
+                              )}
+                            </Flex>
+                            {r.message && (
+                              <Text
+                                mt={2}
+                                fontSize="sm"
+                                noOfLines={2}
+                                whiteSpace="pre-line"
+                              >
+                                {r.message}
+                              </Text>
+                            )}
+                          </Box>
+                          {active && (
+                            <ButtonGroup
+                              size="sm"
+                              variant="outline"
+                              flexShrink={0}
+                            >
+                              {sent ? (
+                                <Button
+                                  onClick={() => setStatus(r, "cancelled")}
+                                >
+                                  Cancel
+                                </Button>
+                              ) : (
+                                <>
+                                  <Button
+                                    variant="primary"
+                                    onClick={() => void open(r)}
+                                  >
+                                    {r.status === "pending"
+                                      ? "Accept and open"
+                                      : "Open"}
+                                  </Button>
+                                  <Button
+                                    onClick={() => setStatus(r, "completed")}
+                                  >
+                                    Done
+                                  </Button>
+                                  <Button
+                                    onClick={() => setStatus(r, "declined")}
+                                  >
+                                    Decline
+                                  </Button>
+                                </>
+                              )}
+                            </ButtonGroup>
                           )}
-                        </ButtonGroup>
-                      )}
-                    </Td>
-                  </Tr>
-                )
-              })}
-            </Tbody>
-          </Table>
-        </TableContainer>
+                        </Flex>
+                      </Box>
+                    )
+                  })}
+                </Stack>
+              </Box>
+            ),
+          )}
+        </Stack>
       )}
-      <Box h={4} />
+      {askProject && (
+        <CollabRequestModal
+          isOpen={requestModal.isOpen}
+          onClose={() => {
+            requestModal.onClose()
+            queryClient.invalidateQueries({
+              queryKey: ["user", "collab-requests"],
+            })
+          }}
+          ownerName={askProject.owner_account_name}
+          projectName={askProject.name}
+          isPublic={Boolean(askProject.is_public)}
+        />
+      )}
     </Container>
   )
 }

@@ -73,6 +73,11 @@ def test_create_user_reserved_account_names(db: Session) -> None:
         "collaborate",
         "Collaboration",
         "requests",
+        "documents",
+        "discussion",
+        "comments",
+        "todo",
+        "work",
     ]:
         user_in = UserCreate(
             email=random_email(),

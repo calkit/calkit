@@ -60,6 +60,8 @@ interface CollabRequestModalProps {
   target?: { kind: "document" | "path"; path: string }
   // Inviting to the whole project, to view or edit it
   invite?: boolean
+  // What to ask first, e.g., to comment, from the viewer
+  defaultAction?: Action
 }
 
 const CollabRequestModal = ({
@@ -70,6 +72,7 @@ const CollabRequestModal = ({
   isPublic,
   target,
   invite,
+  defaultAction = "suggest",
 }: CollabRequestModalProps) => {
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
@@ -78,7 +81,7 @@ const CollabRequestModal = ({
   const [name, setName] = useState("")
   // Whether to send a link, if chosen, rather than the default for who it's to
   const [sendLink, setSendLink] = useState<boolean | null>(null)
-  const [action, setAction] = useState<Action>(invite ? "edit" : "suggest")
+  const [action, setAction] = useState<Action>(invite ? "edit" : defaultAction)
   const [identity, setIdentity] = useState<Identity>("account")
   const [due, setDue] = useState("")
   const [expiresDays, setExpiresDays] = useState("")

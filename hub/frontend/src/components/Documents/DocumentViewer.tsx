@@ -33,6 +33,7 @@ import {
   Text,
   VStack,
   useColorModeValue,
+  useDisclosure,
 } from "@chakra-ui/react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
@@ -51,6 +52,7 @@ import {
   FiFile,
   FiMaximize,
   FiMinimize,
+  FiShare2,
 } from "react-icons/fi"
 import { MdEdit } from "react-icons/md"
 import { SiOverleaf } from "react-icons/si"
@@ -93,6 +95,7 @@ import NotBuiltAlert from "../Common/NotBuiltAlert"
 import type { HtmlSelection } from "../Common/SandboxedHtml"
 import FileContent from "../Files/FileContent"
 import PresentationView from "../Presentations/PresentationView"
+import CollabRequestModal from "../Projects/CollabRequestModal"
 import { DocumentView } from "../Publications/DocumentEditor"
 import PdfAnnotator, {
   AddCommentTip,
@@ -937,6 +940,8 @@ interface DocumentViewerProps {
   // A request someone who can't write is answering, whose comments go in a
   // change set of theirs
   commentRequest?: CommentRequest | null
+  // Whether the project is public, for whom it can be shared with
+  isPublic?: boolean
 }
 
 export default function DocumentViewer({
@@ -953,6 +958,7 @@ export default function DocumentViewer({
   inline = false,
   contentsContainer,
   commentRequest,
+  isPublic = false,
 }: DocumentViewerProps) {
   const search = useSearch({ strict: false }) as ViewerSearch
   const navigate = useNavigate()
@@ -1051,6 +1057,7 @@ export default function DocumentViewer({
       }
     : listedDoc
   const canWrite = canWriteLatest && !at
+  const shareModal = useDisclosure()
   // Someone who can't write, answering a request, comments pending review
   const commentsPending =
     !canWrite &&
@@ -1095,8 +1102,10 @@ export default function DocumentViewer({
       /\.(md|markdown)$/i.test(sourcePath) &&
       doc.stageKind !== "myst",
   )
+  // Rendered as the editor renders it, though, for someone who can comment,
+  // since comments are made on what it renders
   const engine =
-    sourcePath && !gitRef && !isPlainMarkdown
+    sourcePath && !gitRef && (!isPlainMarkdown || canWrite || commentsPending)
       ? getDraftEngine(sourcePath, doc.stageKind)
       : null
   const diff = doc.publication?.latex_diffs?.find((d) => d.path === search.diff)
@@ -1137,7 +1146,9 @@ export default function DocumentViewer({
       sourcePath,
       atSourceRef,
     ],
-    enabled: Boolean((at || isPlainMarkdown) && !doc.built && sourcePath),
+    enabled: Boolean(
+      (at || (isPlainMarkdown && !engine)) && !doc.built && sourcePath,
+    ),
     staleTime: atSourceRef ? Number.POSITIVE_INFINITY : 0,
     queryFn: () =>
       ProjectsService.getProjectContents({
@@ -1556,6 +1567,16 @@ export default function DocumentViewer({
             />
           </Tooltip>
         )}
+        {canWriteLatest && (
+          <Button
+            size="sm"
+            variant="outline"
+            leftIcon={<FiShare2 />}
+            onClick={shareModal.onOpen}
+          >
+            Share
+          </Button>
+        )}
       </HStack>
     </>
   )
@@ -1750,6 +1771,20 @@ export default function DocumentViewer({
       </Box>
     </>
   )
+  const share = canWriteLatest && (
+    <CollabRequestModal
+      isOpen={shareModal.isOpen}
+      onClose={shareModal.onClose}
+      ownerName={ownerName}
+      projectName={projectName}
+      isPublic={isPublic}
+      target={{
+        kind: "document",
+        path: latestDoc.sourcePath ?? latestDoc.path,
+      }}
+      defaultAction="comment"
+    />
+  )
   const compare = (
     <ArtifactCompareModal
       isOpen={Boolean(search.compare_open)}
@@ -1788,6 +1823,7 @@ export default function DocumentViewer({
           {body}
         </Flex>
         {compare}
+        {share}
       </Flex>
     )
   return (
@@ -1817,6 +1853,7 @@ export default function DocumentViewer({
           {body}
         </ModalBody>
         {compare}
+        {share}
       </ModalContent>
     </Modal>
   )

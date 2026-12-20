@@ -1048,6 +1048,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
               gitRef={ref}
               canWrite={canWrite}
               userHasWriteAccess={userHasWriteAccess}
+              isPublic={Boolean(projectRequest.data?.is_public)}
               commentRequest={getCommentRequest(
                 selected.sourcePath ?? selected.path,
               )}
@@ -1155,6 +1156,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
       {selected && !editTarget && layout === "gallery" && (
         <DocumentViewer
           doc={selected}
+          isPublic={Boolean(projectRequest.data?.is_public)}
           ownerName={accountName}
           projectName={projectName}
           gitRef={ref}

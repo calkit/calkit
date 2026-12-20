@@ -45,7 +45,7 @@ import { EditorView } from "codemirror"
 import { load as yamlLoad } from "js-yaml"
 import mixpanel from "mixpanel-browser"
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
-import { FiFile, FiGrid, FiHash, FiImage } from "react-icons/fi"
+import { FiFile, FiGrid, FiHash, FiImage, FiShare2 } from "react-icons/fi"
 import { drawDiagrams } from "../../lib/diagrams"
 import HeadingContents, {
   HEADINGS_SCRIPT,
@@ -1579,11 +1579,6 @@ const DocumentEditor = ({
                 </MenuList>
               </Menu>
             )}
-            {canWrite && (
-              <Button size="sm" variant="ghost" onClick={shareModal.onOpen}>
-                Share
-              </Button>
-            )}
             {contribution?.pr_url && (
               <Link
                 href={contribution.pr_url}
@@ -1677,6 +1672,16 @@ const DocumentEditor = ({
             >
               {engine.credit.label}
             </Link>
+            {canWrite && (
+              <Button
+                size="sm"
+                variant="outline"
+                leftIcon={<FiShare2 />}
+                onClick={shareModal.onOpen}
+              >
+                Share
+              </Button>
+            )}
             <ModalCloseButton position="static" />
           </Flex>
           <ModalBody p={0} overflow="hidden">

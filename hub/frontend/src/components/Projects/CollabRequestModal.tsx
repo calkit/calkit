@@ -208,6 +208,10 @@ const CollabRequestModal = ({
                   <FormLabel fontSize="sm">To</FormLabel>
                   <Input
                     value={recipient}
+                    autoComplete="off"
+                    data-form-type="other"
+                    data-1p-ignore
+                    data-lpignore="true"
                     onChange={(e) => {
                       setRecipient(e.target.value)
                       if (
@@ -218,8 +222,6 @@ const CollabRequestModal = ({
                       }
                     }}
                     placeholder="Anyone with link"
-                    autoComplete="off"
-                    data-lpignore="true"
                   />
                   <FormHelperText>Email or Calkit username</FormHelperText>
                 </FormControl>
@@ -227,6 +229,10 @@ const CollabRequestModal = ({
                   <FormLabel fontSize="sm">Name</FormLabel>
                   <Input
                     value={name}
+                    autoComplete="off"
+                    data-form-type="other"
+                    data-1p-ignore
+                    data-lpignore="true"
                     onChange={(e) => setName(e.target.value)}
                     placeholder="Optional"
                   />

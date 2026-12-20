@@ -14,6 +14,7 @@ from sqlmodel import Session
 from app import users
 from app.api.routes.projects import sessions
 from app.config import settings
+from app.core import utcnow
 from app.models import Project, UserCreate, UserProjectAccess
 from app.models.core import ROLE_IDS
 from app.tests import authentication_token_from_email
@@ -163,6 +164,9 @@ def test_project_sessions(
     # Granted session access, as by a session invite
     guest = users.get_user_by_email(session=db, email=settings.EMAIL_TEST_USER)
     assert guest is not None
+    # Credited by email only once it's verified
+    guest.email_verified_at = utcnow()
+    db.add(guest)
     db.add(
         UserProjectAccess(
             user_id=guest.id,
@@ -237,7 +241,7 @@ def test_project_sessions(
         assert state["fork"] is None and state["pr_number"] is None
         assert fake.files[(upstream, branch, "sub/paper/a.qmd")] == "Hi\n"
         assert fake.commits[0]["message"] == "Edit paper/a.qmd"
-        assert "author" in fake.commits[0]
+        assert fake.commits[0]["author"]["email"] == guest.email
         assert not fake.pulls
         # Saving on a stale head is refused, so others' saves aren't
         # replaced, and a later save goes on the same branch
@@ -430,6 +434,9 @@ def test_project_sessions(
             f"{base}/{sid2}", json={"archived": True}, headers=other
         )
         assert resp.status_code == 404
+    guest.email_verified_at = None
+    db.add(guest)
+    db.commit()
 
 
 def test_get_target() -> None:

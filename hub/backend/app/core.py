@@ -153,6 +153,7 @@ INVALID_ACCOUNT_NAMES = [
     "browse",
     "calcs",
     "calculations",
+    "checkout",
     "checks",
     "cloud",
     "clouds",
@@ -184,6 +185,7 @@ INVALID_ACCOUNT_NAMES = [
     "history",
     "hub",
     "hubs",
+    "join",
     "latex",
     "login",
     # Kept for pages about the machines users link to the hub
@@ -199,6 +201,7 @@ INVALID_ACCOUNT_NAMES = [
     "projects",
     "publications",
     "pubs",
+    "recover-password",
     "references",
     "register",
     "replicate",
@@ -210,6 +213,7 @@ INVALID_ACCOUNT_NAMES = [
     # Request links, at /requests/{token}
     "requests",
     "research",
+    "reset-password",
     "results",
     "science",
     "search",
@@ -227,6 +231,7 @@ INVALID_ACCOUNT_NAMES = [
     "update",
     "user",
     "users",
+    "verify-email",
     "work",
     "workflows",
     # Kept for pages about machines' workspaces

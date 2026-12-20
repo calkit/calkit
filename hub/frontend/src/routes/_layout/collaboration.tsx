@@ -30,6 +30,7 @@ import { type CollabRequestPublic, ProjectsService } from "../../client"
 import { isLoggedIn } from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import { handleError } from "../../lib/errors"
+import { pageWidthNoSidebar } from "../../lib/layout"
 
 const searchSchema = z.object({
   // Requests the user sent, rather than those for them
@@ -138,8 +139,13 @@ function Collaboration() {
         r.recipient_email ||
         "Anyone with link"
   return (
-    <Container maxW="full" py={6}>
-      <Heading size="md" mb={3}>
+    <Container maxW={pageWidthNoSidebar} pb={12}>
+      <Heading
+        size="lg"
+        textAlign={{ base: "center", md: "left" }}
+        pt={12}
+        mb={4}
+      >
         Collaboration
       </Heading>
       <Flex gap={3} mb={4} wrap="wrap">

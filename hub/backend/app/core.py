@@ -156,6 +156,10 @@ INVALID_ACCOUNT_NAMES = [
     "checks",
     "cloud",
     "clouds",
+    # Collaboration requests across projects, and their vocabulary
+    "collab",
+    "collaborate",
+    "collaboration",
     # The user's own machines, workspaces, and sessions
     "compute",
     "create",
@@ -198,6 +202,8 @@ INVALID_ACCOUNT_NAMES = [
     "repros",
     "reproduce",
     "reproductions",
+    # Request links, at /requests/{token}
+    "requests",
     "research",
     "results",
     "science",

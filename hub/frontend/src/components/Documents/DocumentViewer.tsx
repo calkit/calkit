@@ -1075,6 +1075,9 @@ export default function DocumentViewer({
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const pdfScrollRef = useRef<(h: any) => void>(() => {})
+  // Focused on opening, rather than the first button, whose tooltip
+  // focus would show
+  const modalContentRef = useRef<HTMLElement>(null)
   // What to show: the build when there is one, unless the source is asked
   // for, which is offered when the build is out of date. Drafts read the
   // default branch, so they aren't offered at another ref.
@@ -1788,10 +1791,17 @@ export default function DocumentViewer({
       </Flex>
     )
   return (
-    <Modal isOpen onClose={onClose} size="full" motionPreset="none">
+    <Modal
+      isOpen
+      onClose={onClose}
+      size="full"
+      motionPreset="none"
+      initialFocusRef={modalContentRef}
+    >
       <ModalOverlay />
       {/* Nearly full, with a little of the page showing around it */}
       <ModalContent
+        ref={modalContentRef}
         maxW="calc(100vw - 48px)"
         minH="unset"
         h="calc(100vh - 48px)"

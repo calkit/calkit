@@ -505,9 +505,9 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
   const requestLinkQuery = useQuery({
     queryKey: ["collab-requests", search.request],
     queryFn: () =>
-      ProjectsService.getCollabRequestLink({ token: search.request! }).then(
-        (response) => response.data,
-      ),
+      ProjectsService.getCollabRequestLink({
+        "X-Collab-Request-Token": search.request!,
+      }).then((response) => response.data),
     enabled: Boolean(search.request),
   })
   const requestLink = requestLinkQuery.data

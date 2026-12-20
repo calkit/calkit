@@ -18911,14 +18911,15 @@ export type PatchProjectCollabRequestResponse =
 
 export type GetCollabRequestLinkData = {
   body?: never
-  path: {
+  headers: {
     /**
-     * Token
+     * X-Collab-Request-Token
      */
-    token: string
+    "X-Collab-Request-Token": string
   }
+  path?: never
   query?: never
-  url: "/collab-requests/{token}"
+  url: "/collab-requests/link"
 }
 
 export type GetCollabRequestLinkErrors = {
@@ -18943,14 +18944,15 @@ export type GetCollabRequestLinkResponse =
 
 export type PostCollabRequestAcceptanceData = {
   body?: never
-  path: {
+  headers: {
     /**
-     * Token
+     * X-Collab-Request-Token
      */
-    token: string
+    "X-Collab-Request-Token": string
   }
+  path?: never
   query?: never
-  url: "/collab-requests/{token}/acceptance"
+  url: "/collab-requests/link/acceptance"
 }
 
 export type PostCollabRequestAcceptanceErrors = {

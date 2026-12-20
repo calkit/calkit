@@ -23,7 +23,7 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import ColumnElement
 from sqlmodel import Session, and_, col, func, or_, select
@@ -75,6 +75,9 @@ ASKS = {
     "suggest": "suggest changes to",
     "edit": "edit",
 }
+# What someone not signed in can be asked to do: nothing that changes what
+# the project's CI runs, since comments are checked to change nothing else
+ANYONE_ASKS = ("view", "comment")
 
 
 class CollabRequestPost(BaseModel):
@@ -228,6 +231,8 @@ def check_request(
         raise HTTPException(409, "Request accepted by someone else")
     if is_open(request) and request.identity != "github":
         raise HTTPException(409, "Open requests need GitHub sign-in")
+    if request.identity == "anyone" and request.action not in ANYONE_ASKS:
+        raise HTTPException(409, "Sign in to answer")
     if (
         request.identity != "anyone"
         and user is None
@@ -383,8 +388,8 @@ def post_project_collab_request(
         raise HTTPException(403, "Only admins can grant access")
     if not project.is_public and req.identity == "anyone":
         raise HTTPException(400, "Private projects need sign-in to answer")
-    if role == "write" and req.identity == "anyone":
-        raise HTTPException(400, "Editing project needs sign-in")
+    if req.identity == "anyone" and req.action not in ANYONE_ASKS:
+        raise HTTPException(400, f"Asking to {req.action} needs sign-in")
     if req.target_kind != "project" and not req.target_path:
         raise HTTPException(400, f"Path needed for {req.target_kind}")
     # Who it's for, if a Calkit user, by account name, or an email they're
@@ -445,7 +450,7 @@ def post_project_collab_request(
     )
     session.add(request)
     frontend = settings.frontend_host.rstrip("/")
-    url = f"{frontend}/requests/{token}" if token else None
+    url = f"{frontend}/requests#{token}" if token else None
     requester = current_user.full_name or current_user.account.name
     target = req.target_path or project.address
     # Notified on the hub, linking to their requests, not the link, which
@@ -676,9 +681,16 @@ def _accept(
     return True
 
 
-@router.get("/collab-requests/{token}")
+# A link's token, which its URL keeps after the "#", and requests send in
+# a header, so it's in no server's logs
+TokenHeader = Header(alias="X-Collab-Request-Token")
+
+
+@router.get("/collab-requests/link")
 def get_collab_request_link(
-    token: str, session: SessionDep, current_user: CurrentUserOptional
+    session: SessionDep,
+    current_user: CurrentUserOptional,
+    token: str = TokenHeader,
 ) -> CollabRequestLink:
     """What a request's link asks, for anyone with it, and why the viewer
     can't answer it, if they can't.
@@ -699,9 +711,11 @@ def get_collab_request_link(
     )
 
 
-@router.post("/collab-requests/{token}/acceptance")
+@router.post("/collab-requests/link/acceptance")
 def post_collab_request_acceptance(
-    token: str, session: SessionDep, current_user: CurrentUser
+    session: SessionDep,
+    current_user: CurrentUser,
+    token: str = TokenHeader,
 ) -> CollabRequestLink:
     """Accept a request by its link, granting what it asks, e.g., joining a
     project as a collaborator.

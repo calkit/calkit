@@ -18,6 +18,7 @@ import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as RecoverPasswordRouteImport } from './routes/recover-password'
 import { Route as CheckoutRouteImport } from './routes/checkout'
 import { Route as LayoutRouteImport } from './routes/_layout'
+import { Route as RequestsIndexRouteImport } from './routes/requests/index'
 import { Route as LoginIndexRouteImport } from './routes/login/index'
 import { Route as LayoutIndexRouteImport } from './routes/_layout/index'
 import { Route as RequestsTokenRouteImport } from './routes/requests/$token'
@@ -102,6 +103,11 @@ const CheckoutRoute = CheckoutRouteImport.update({
 } as any)
 const LayoutRoute = LayoutRouteImport.update({
   id: '/_layout',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RequestsIndexRoute = RequestsIndexRouteImport.update({
+  id: '/requests/',
+  path: '/requests/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginIndexRoute = LoginIndexRouteImport.update({
@@ -398,6 +404,7 @@ export interface FileRoutesByFullPath {
   '/requests/$token': typeof RequestsTokenRoute
   '/': typeof LayoutIndexRoute
   '/login': typeof LoginIndexRoute
+  '/requests': typeof RequestsIndexRoute
   '/$accountName': typeof LayoutAccountNameIndexRoute
   '/$accountName/$projectName': typeof LayoutAccountNameProjectNameLayoutRouteWithChildren
   '/$accountName/$projectName/app': typeof LayoutAccountNameProjectNameLayoutAppRoute
@@ -453,6 +460,7 @@ export interface FileRoutesByTo {
   '/requests/$token': typeof RequestsTokenRoute
   '/': typeof LayoutIndexRoute
   '/login': typeof LoginIndexRoute
+  '/requests': typeof RequestsIndexRoute
   '/$accountName': typeof LayoutAccountNameIndexRoute
   '/$accountName/$projectName': typeof LayoutAccountNameProjectNameLayoutIndexRoute
   '/$accountName/$projectName/app': typeof LayoutAccountNameProjectNameLayoutAppRoute
@@ -508,6 +516,7 @@ export interface FileRoutesById {
   '/requests/$token': typeof RequestsTokenRoute
   '/_layout/': typeof LayoutIndexRoute
   '/login/': typeof LoginIndexRoute
+  '/requests/': typeof RequestsIndexRoute
   '/_layout/$accountName/': typeof LayoutAccountNameIndexRoute
   '/_layout/$accountName/$projectName': typeof LayoutAccountNameProjectNameRouteWithChildren
   '/_layout/$accountName/$projectName/_layout': typeof LayoutAccountNameProjectNameLayoutRouteWithChildren
@@ -566,6 +575,7 @@ export interface FileRouteTypes {
     | '/requests/$token'
     | '/'
     | '/login'
+    | '/requests'
     | '/$accountName'
     | '/$accountName/$projectName'
     | '/$accountName/$projectName/app'
@@ -621,6 +631,7 @@ export interface FileRouteTypes {
     | '/requests/$token'
     | '/'
     | '/login'
+    | '/requests'
     | '/$accountName'
     | '/$accountName/$projectName'
     | '/$accountName/$projectName/app'
@@ -675,6 +686,7 @@ export interface FileRouteTypes {
     | '/requests/$token'
     | '/_layout/'
     | '/login/'
+    | '/requests/'
     | '/_layout/$accountName/'
     | '/_layout/$accountName/$projectName'
     | '/_layout/$accountName/$projectName/_layout'
@@ -724,6 +736,7 @@ export interface RootRouteChildren {
   LoginDeviceRoute: typeof LoginDeviceRoute
   RequestsTokenRoute: typeof RequestsTokenRoute
   LoginIndexRoute: typeof LoginIndexRoute
+  RequestsIndexRoute: typeof RequestsIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -775,6 +788,13 @@ declare module '@tanstack/react-router' {
       path: ''
       fullPath: ''
       preLoaderRoute: typeof LayoutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/requests/': {
+      id: '/requests/'
+      path: '/requests'
+      fullPath: '/requests'
+      preLoaderRoute: typeof RequestsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login/': {
@@ -1285,6 +1305,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginDeviceRoute: LoginDeviceRoute,
   RequestsTokenRoute: RequestsTokenRoute,
   LoginIndexRoute: LoginIndexRoute,
+  RequestsIndexRoute: RequestsIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -10534,7 +10534,7 @@ export class ProjectsService {
    */
   public static getCollabRequestLink<ThrowOnError extends boolean = true>(
     parameters: {
-      token: string
+      "X-Collab-Request-Token": string
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
@@ -10544,7 +10544,7 @@ export class ProjectsService {
   > {
     const params = buildClientParams(
       [parameters],
-      [{ args: [{ in: "path", key: "token" }] }],
+      [{ args: [{ in: "headers", key: "X-Collab-Request-Token" }] }],
     )
     return (options?.client ?? client).get<
       GetCollabRequestLinkResponses,
@@ -10553,7 +10553,7 @@ export class ProjectsService {
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/collab-requests/{token}",
+      url: "/collab-requests/link",
       ...options,
       ...params,
     })
@@ -10572,7 +10572,7 @@ export class ProjectsService {
     ThrowOnError extends boolean = true,
   >(
     parameters: {
-      token: string
+      "X-Collab-Request-Token": string
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
@@ -10582,7 +10582,7 @@ export class ProjectsService {
   > {
     const params = buildClientParams(
       [parameters],
-      [{ args: [{ in: "path", key: "token" }] }],
+      [{ args: [{ in: "headers", key: "X-Collab-Request-Token" }] }],
     )
     return (options?.client ?? client).post<
       PostCollabRequestAcceptanceResponses,
@@ -10591,7 +10591,7 @@ export class ProjectsService {
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/collab-requests/{token}/acceptance",
+      url: "/collab-requests/link/acceptance",
       ...options,
       ...params,
     })

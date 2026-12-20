@@ -67,7 +67,15 @@ class FakeGitHub:
             if method == "GET":
                 key = (repo, kwargs["params"]["ref"], fpath)
                 return (
-                    self.ok({"sha": "blob"})
+                    self.ok(
+                        {
+                            "sha": "blob",
+                            "encoding": "base64",
+                            "content": base64.b64encode(
+                                self.files[key].encode()
+                            ).decode(),
+                        }
+                    )
                     if key in self.files
                     else (self.status(404))
                 )
@@ -507,7 +515,18 @@ def test_project_change_sets(client: TestClient, db: Session) -> None:
         assert later.completed_by_user_id == guest.id
         assert client.get(url, headers=headers).status_code == 200
         assert client.get(url, headers=mine).status_code == 404
-        open_token = make_request(identity="anyone")
+        resp = client.post(
+            base,
+            json={"request_token": make_request(identity="anyone")},
+        )
+        assert resp.status_code == 409
+        assert resp.json()["detail"] == "Sign in to answer"
+        open_token = make_request(
+            identity="anyone",
+            action="comment",
+            target_kind="document",
+            target_path="paper/a.qmd",
+        )
         resp = client.post(
             base,
             json={
@@ -527,7 +546,32 @@ def test_project_change_sets(client: TestClient, db: Session) -> None:
         wrong = {"X-Change-Set-Secret": "nope"}
         assert client.get(url, headers=wrong).status_code == 404
         mine = {"X-Change-Set-Secret": secret}
-        resp = client.post(f"{url}/files", json=body, headers=mine)
+        # Only comments, written so nothing in them runs, since its pull
+        # request runs in CI
+        fake.files[(upstream, anon["branch"], "sub/paper/a.qmd")] = "Hi\n"
+        for text, detail in [
+            ("Bye\n", "Only comments can change"),
+            (
+                'Hi [>> `{python} 1`]{author="Ann"}\n',
+                "Only comments can change",
+            ),
+        ]:
+            resp = client.post(
+                f"{url}/files", json=body | {"text": text}, headers=mine
+            )
+            assert resp.status_code == 409
+            assert resp.json()["detail"] == detail
+        resp = client.post(
+            f"{url}/files",
+            json=body | {"path": "run.py", "text": "x"},
+            headers=mine,
+        )
+        assert resp.json()["detail"] == "Request doesn't cover run.py"
+        resp = client.post(
+            f"{url}/files",
+            json=body | {"text": 'Hi [>> Nice]{author="Ann"}\n'},
+            headers=mine,
+        )
         assert resp.status_code == 200, resp.text
         assert "author" not in fake.commits[-1]
         assert fake.commits[-1]["message"] == (

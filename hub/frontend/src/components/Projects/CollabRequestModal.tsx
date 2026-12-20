@@ -44,7 +44,7 @@ type Identity = NonNullable<CollabRequestPost["identity"]>
 type Action = NonNullable<CollabRequestPost["action"]>
 
 const IDENTITY_HELP: Record<Identity, string> = {
-  anyone: "No sign-in; changes go on branch in this repo, where CI runs them",
+  anyone: "No sign-in; only comments, which owners review in PR",
   account: "Calkit sign-in needed (at submit, to comment or suggest)",
   verified: "Calkit sign-in with this email needed",
   github: "GitHub sign-in needed; changes go in their fork",
@@ -98,7 +98,8 @@ const CollabRequestModal = ({
   const link = !value || (sendLink ?? isEmail)
   const invites =
     targetKind === "project" && (action === "view" || action === "edit")
-  const anyoneAllowed = isPublic && !(invites && action === "edit")
+  // Without signing in, only comments, which can't change what CI runs
+  const anyoneAllowed = isPublic && (action === "comment" || action === "view")
   const close = () => {
     setCreated(null)
     onClose()
@@ -269,8 +270,8 @@ const CollabRequestModal = ({
                     setAction(next)
                     if (
                       identity === "anyone" &&
-                      next === "edit" &&
-                      targetKind === "project"
+                      next !== "comment" &&
+                      next !== "view"
                     ) {
                       setIdentity("account")
                     }
@@ -314,7 +315,11 @@ const CollabRequestModal = ({
                 >
                   <option value="anyone" disabled={!anyoneAllowed}>
                     Anyone with link
-                    {isPublic ? "" : " (public projects)"}
+                    {!isPublic
+                      ? " (public projects)"
+                      : anyoneAllowed
+                        ? ""
+                        : " (comments only)"}
                   </option>
                   <option value="account">Signed in</option>
                   <option value="verified" disabled={!isEmail}>

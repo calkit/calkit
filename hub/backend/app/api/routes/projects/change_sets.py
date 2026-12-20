@@ -458,6 +458,53 @@ def _can_save_directly(
     )
 
 
+def check_comments_only(path: str, old: str | None, new: str) -> None:
+    """Raise a 409 unless a file's new text only changes comments, written
+    so nothing in them runs, for a change set answering a request to
+    comment, e.g., anonymously, which the project's CI might run.
+    """
+    import calkit.latex
+    import calkit.quarto
+
+    def strip(text: str, check: bool = True) -> str | None:
+        if path.lower().endswith(".qmd"):
+            # Last first, so earlier ones' positions hold
+            for c in reversed(calkit.quarto.parse_comments(text)):
+                # Inline code and shortcodes run even in a span
+                raw = text.split("\n")[c.line - 1][c.start : c.end]
+                if check and re.search(r"(?<!\\)`|\{\{<", raw):
+                    return None
+                text = calkit.quarto.delete_comment(text, c)
+            return text
+        lines = text.split("\n")
+        for c in reversed(calkit.latex.parse_comments(lines, path)):
+            block = lines[c.lineno - 1 : c.lineno - 1 + c.nlines]
+            # Only what each format never runs, e.g., one whole HTML comment
+            if c.markdown:
+                inert = bool(
+                    re.fullmatch(
+                        r"\s*<!--(?:(?!-->).)*-->\s*", "\n".join(block), re.S
+                    )
+                )
+            else:
+                mark = "//" if c.typst else "%"
+                inert = all(line.lstrip().startswith(mark) for line in block)
+            if check and not inert:
+                return None
+            del lines[c.lineno - 1 : c.lineno - 1 + c.nlines]
+        return "\n".join(lines)
+
+    if (
+        not path.lower().endswith((".qmd", ".md", ".markdown", ".typ", ".tex"))
+        or old is None
+    ):
+        raise HTTPException(409, f"Comments can't change {path}")
+    stripped = strip(new)
+    # Those it had already, e.g., the owners', needn't be checked
+    if stripped is None or stripped != strip(old, check=False):
+        raise HTTPException(409, "Only comments can change")
+
+
 def get_suggester(user: User | None, record: ChangeSet) -> str:
     """Who suggested a change set, for its commits and PR, which anyone can
     claim to be without signing in, so those names are marked.
@@ -743,6 +790,19 @@ def post_project_change_set_file(
         token,
         params={"ref": record.branch},
     )
+    # Asked only to comment, it can't change anything else, e.g., what CI
+    # runs, since anyone with a link may be answering
+    if (
+        record.request is not None
+        and record.request.action == "comment"
+        and not can_write(project)
+    ):
+        old = (
+            base64.b64decode(existing.json()["content"]).decode()
+            if existing.ok and existing.json().get("encoding") == "base64"
+            else None
+        )
+        check_comments_only(path, old, req.text)
     message = req.message or f"Edit {path}"
     body: dict[str, Any] = {
         "content": base64.b64encode(req.text.encode()).decode(),

@@ -25,6 +25,12 @@ from app.models.core import ROLE_IDS
 from app.tests import authentication_token_from_email, create_random_user
 
 
+def with_token(
+    token: str, headers: dict[str, str] | None = None
+) -> dict[str, str]:
+    return {"X-Collab-Request-Token": token} | (headers or {})
+
+
 def test_project_collab_requests(client: TestClient, db: Session) -> None:
     suffix = uuid.uuid4().hex[:8]
     owner = users.create_user(
@@ -123,7 +129,7 @@ def test_project_collab_requests(client: TestClient, db: Session) -> None:
         assert resp.status_code == 200, resp.text
         created = resp.json()
         token = created["token"]
-        assert created["url"] == f"https://hub.test/requests/{token}"
+        assert created["url"] == f"https://hub.test/requests#{token}"
         assert created["emailed"] and created["status"] == "pending"
         assert created["recipient_account_name"] == pi.account.name
         assert created["identity"] == "account"
@@ -144,20 +150,40 @@ def test_project_collab_requests(client: TestClient, db: Session) -> None:
             priv, json={"identity": "anyone"}, headers=headers[owner.id]
         )
         assert resp.status_code == 400
+        # Without signing in, only to comment or view, which can't change
+        # what CI runs
+        resp = client.post(
+            pub, json={"identity": "anyone"}, headers=headers[owner.id]
+        )
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "Asking to suggest needs sign-in"
         # Its link says what it asks, and why the viewer can't answer it,
         # or, for a suggestion, that they sign in only to submit
-        link = f"/collab-requests/{token}"
-        resp = client.get(link)
+        link_token = token
+        resp = client.get(
+            "/collab-requests/link", headers=with_token(link_token)
+        )
         assert resp.status_code == 200, resp.text
         assert resp.json()["problem"] is None
         assert resp.json()["sign_in_at_submit"]
         assert resp.json()["message"] == "Have a look at the intro"
         assert resp.json()["created_by"] == owner.account.name
-        resp = client.get(link, headers=headers[third.id])
+        resp = client.get(
+            "/collab-requests/link",
+            headers=with_token(link_token, headers[third.id]),
+        )
         assert resp.json()["problem"] == "Request is for someone else"
-        resp = client.get(link, headers=headers[pi.id])
+        resp = client.get(
+            "/collab-requests/link",
+            headers=with_token(link_token, headers[pi.id]),
+        )
         assert resp.json()["problem"] is None
-        assert client.get("/collab-requests/nope").status_code == 404
+        assert (
+            client.get(
+                "/collab-requests/link", headers=with_token("nope")
+            ).status_code
+            == 404
+        )
         # It's on the PI's list, soonest due first, and the project's
         # requests, for its writers, or those it's for
         resp = client.post(
@@ -176,14 +202,20 @@ def test_project_collab_requests(client: TestClient, db: Session) -> None:
         resp = client.get(pub, headers=headers[third.id])
         assert resp.json() == []
         # Accepting it makes it the PI's, in progress
-        resp = client.post(f"{link}/acceptance", headers=headers[pi.id])
+        resp = client.post(
+            "/collab-requests/link/acceptance",
+            headers=with_token(link_token, headers[pi.id]),
+        )
         assert resp.status_code == 200, resp.text
         assert resp.json()["status"] == "accepted"
         request = db.get(CollabRequest, uuid.UUID(created["id"]))
         assert request is not None
         db.refresh(request)
         assert request.accepted_by_user_id == pi.id
-        resp = client.post(f"{link}/acceptance", headers=headers[third.id])
+        resp = client.post(
+            "/collab-requests/link/acceptance",
+            headers=with_token(link_token, headers[third.id]),
+        )
         assert resp.status_code == 409
         # Whoever it's for can mark it completed or decline it, but only
         # its writers cancel or reopen it
@@ -214,7 +246,12 @@ def test_project_collab_requests(client: TestClient, db: Session) -> None:
         resp = client.patch(
             url, json={"status": "cancelled"}, headers=headers[owner.id]
         )
-        assert client.get(f"/collab-requests/{token}").status_code == 200
+        assert (
+            client.get(
+                "/collab-requests/link", headers=with_token(token)
+            ).status_code
+            == 200
+        )
         # Accepting one on a private project lets the PI read it, but
         # never lowers anyone's access
         resp = client.post(
@@ -224,7 +261,8 @@ def test_project_collab_requests(client: TestClient, db: Session) -> None:
         )
         priv_token = resp.json()["token"]
         resp = client.post(
-            f"/collab-requests/{priv_token}/acceptance", headers=headers[pi.id]
+            "/collab-requests/link/acceptance",
+            headers=with_token(priv_token, headers[pi.id]),
         )
         assert resp.status_code == 200, resp.text
         access = db.get(UserProjectAccess, (pi.id, private.id))
@@ -240,8 +278,8 @@ def test_project_collab_requests(client: TestClient, db: Session) -> None:
         db.add(writer)
         db.commit()
         resp = client.post(
-            f"/collab-requests/{resp.json()['token']}/acceptance",
-            headers=headers[writer.id],
+            "/collab-requests/link/acceptance",
+            headers=with_token(resp.json()["token"], headers[writer.id]),
         )
         assert resp.status_code == 200, resp.text
         db.expire_all()
@@ -254,7 +292,10 @@ def test_project_collab_requests(client: TestClient, db: Session) -> None:
         request.expires = utcnow() - timedelta(minutes=1)
         db.add(request)
         db.commit()
-        resp = client.get(link, headers=headers[pi.id])
+        resp = client.get(
+            "/collab-requests/link",
+            headers=with_token(link_token, headers[pi.id]),
+        )
         assert resp.json()["problem"] == "Request expired"
         resp = client.get("/user/collab-requests", headers=headers[pi.id])
         assert created["id"] not in [r["id"] for r in resp.json()]
@@ -356,9 +397,12 @@ def test_collab_request_invitations(client: TestClient, db: Session) -> None:
     )
     assert resp.status_code == 200, resp.text
     token = resp.json()["token"]
-    link = f"/collab-requests/{token}"
+    link_token = token
     for _ in range(2):
-        resp = client.post(f"{link}/acceptance", headers=headers[joiner.id])
+        resp = client.post(
+            "/collab-requests/link/acceptance",
+            headers=with_token(link_token, headers[joiner.id]),
+        )
         assert resp.status_code == 200, resp.text
         assert resp.json()["use_count"] == 1
     db.expire_all()
@@ -366,7 +410,10 @@ def test_collab_request_invitations(client: TestClient, db: Session) -> None:
     assert access is not None and access.role_name == "write"
     assert str(access.request_id) == resp.json()["id"]
     assert client.get(base, headers=headers[joiner.id]).status_code == 200
-    resp = client.post(f"{link}/acceptance", headers=headers[late.id])
+    resp = client.post(
+        "/collab-requests/link/acceptance",
+        headers=with_token(link_token, headers[late.id]),
+    )
     assert resp.status_code == 409
     assert resp.json()["detail"] == "Request used up"
     assert db.get(UserProjectAccess, (late.id, project.id)) is None
@@ -380,8 +427,8 @@ def test_collab_request_invitations(client: TestClient, db: Session) -> None:
     )
     assert resp.status_code == 200, resp.text
     resp = client.post(
-        f"/collab-requests/{view['token']}/acceptance",
-        headers=headers[late.id],
+        "/collab-requests/link/acceptance",
+        headers=with_token(view["token"], headers[late.id]),
     )
     assert resp.status_code == 409
     assert resp.json()["detail"] == "Request cancelled"
@@ -425,7 +472,7 @@ def test_check_request() -> None:
         github_username=None,
     )
     request: Any = SimpleNamespace(
-        action="suggest",
+        action="comment",
         project=SimpleNamespace(is_public=True),
         token_hash="x",
         direction="outbound",
@@ -438,8 +485,12 @@ def test_check_request() -> None:
         target_kind="project",
         target_path=None,
     )
-    # Anyone with the link, anywhere in the project
+    # Anyone with the link, anywhere in the project, only to comment or view
     check_request(session, request, None, "data/x.csv")
+    request.action = "suggest"
+    with pytest.raises(HTTPException, match="Sign in to answer"):
+        check_request(session, request, None)
+    request.action = "comment"
     # A document's covers its folder, and a folder's what's in it
     request.target_kind = "document"
     request.target_path = "paper/paper.qmd"

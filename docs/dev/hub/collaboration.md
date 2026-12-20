@@ -31,8 +31,21 @@ depends on who's making it and what they're answering:
   and it records an inbound request.
 - A request to edit lets its change sets go straight to the default branch.
 
-Someone with a link anyone can answer needn't sign in:
-their change set is theirs by a secret their browser keeps.
+Someone with a link anyone can answer needn't sign in,
+and is only asked to comment or view:
+their change set is theirs by a secret their browser keeps,
+and each save to it must change only comments,
+written so nothing in them runs, e.g., no inline code in a Quarto comment,
+since its pull request runs in the project's CI.
+Comments from someone who can't write are always a pull request,
+never saved straight to the default branch,
+so owners can close an absurd or abusive one
+without it entering the project's history,
+though GitHub keeps every pull request's head.
+
+A link's token is after the "#" in its URL,
+and the frontend sends it to the API in a header,
+so it's in neither server's logs.
 A commit's author is someone's only with a verified email,
 since GitHub credits a commit to whichever account has its author email.
 Otherwise a `Suggested-by` trailer names them,
@@ -69,7 +82,7 @@ to collaborate on it, replacing invite links:
 - Recipient: a Calkit user, who's notified on the hub and by email,
   an email, which gets a link, or anyone with a link.
   One for a Calkit user needn't have a link.
-- Identity: anyone with the link, any Calkit account,
+- Identity: anyone with the link, only to comment or view, any Calkit account,
   one with the recipient's verified email, or a GitHub account.
 - Open: with neither a link nor a recipient, it's open to anyone
   who can read the project and signs in with GitHub,

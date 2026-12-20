@@ -60,9 +60,10 @@ Send the request to a Calkit user, who's notified,
 to an email, or make a link,
 and say who can answer it:
 
-- Anyone with the link, without signing in.
+- Anyone with the link, without signing in, only to comment or view.
   They can give a name, which their commits and pull request show
   as not signed in, and an email, which only you see.
+  Their comments can't change anything else in the document.
 - Anyone signed in to Calkit.
 - Someone signed in with the email you sent it to.
 - Someone signed in with GitHub, whose suggestions go in their own fork.

@@ -210,7 +210,7 @@ INVALID_ACCOUNT_NAMES = [
     "repros",
     "reproduce",
     "reproductions",
-    # Request links, at /requests/{token}
+    # Request links, at /requests#{token}
     "requests",
     "research",
     "reset-password",

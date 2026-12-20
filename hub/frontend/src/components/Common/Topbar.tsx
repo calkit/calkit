@@ -171,10 +171,10 @@ export default function Topbar() {
   // As the header narrows, main links move under More, last first
   const mainLinks = NAV_LINKS.filter((link) => user || !link.signedIn)
   const nInline =
-    useBreakpointValue({ base: 0, md: 0, lg: 2, xl: mainLinks.length }) ??
+    useBreakpointValue({ base: 0, md: 0, lg: 1, xl: mainLinks.length }) ??
     mainLinks.length
   // New org goes under More too, below the width it fits at
-  const newOrgInMore = useBreakpointValue({ base: true, xl: false }) ?? false
+  const newOrgInMore = useBreakpointValue({ base: true, "2xl": false }) ?? false
   const moreLinks = [...mainLinks.slice(nInline), ...MORE_LINKS]
   const nMorePending = moreLinks.reduce(
     (n, link) => n + (getCount(link) ?? 0),
@@ -274,7 +274,7 @@ export default function Topbar() {
                 <Button
                   aria-label="new-org"
                   size="sm"
-                  display={{ base: "none", xl: "inline-flex" }}
+                  display={{ base: "none", "2xl": "inline-flex" }}
                   onClick={newOrgModal.onOpen}
                 >
                   <Icon as={FaPlus} mr={1} />
@@ -308,7 +308,7 @@ export default function Topbar() {
                   <Box
                     as="span"
                     ml={2}
-                    display={{ base: "none", xl: "inline" }}
+                    display={{ base: "none", "2xl": "inline" }}
                   >
                     Help
                   </Box>
@@ -330,7 +330,7 @@ export default function Topbar() {
               title="Docs"
             >
               <Icon as={FiBookOpen} />
-              <Box as="span" ml={2} display={{ base: "none", xl: "inline" }}>
+              <Box as="span" ml={2} display={{ base: "none", "2xl": "inline" }}>
                 Docs
               </Box>
             </Button>
@@ -352,7 +352,8 @@ export default function Topbar() {
                 spacing={0}
                 align="flex-start"
                 lineHeight="short"
-                display={{ base: "none", xl: "flex" }}
+                whiteSpace="nowrap"
+                display={{ base: "none", "2xl": "flex" }}
               >
                 <Link
                   isExternal

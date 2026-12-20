@@ -11311,6 +11311,9 @@ def post_project_collaborator_by_email(
             )
         )
     else:
+        # A removed collaborator's old grant doesn't come back with access
+        if existing.role_id is None:
+            existing.can_push_sessions = False
         if existing.role_id is None or existing.role_id < granted_role_id:
             existing.role_id = granted_role_id
         if req.role == "session":
@@ -11354,6 +11357,7 @@ def delete_project_native_collaborator(
         raise HTTPException(404, "Collaborator not found")
     # Drop the native grant; any cached GitHub-derived access is left as-is.
     row.role_id = None
+    row.can_push_sessions = False
     row.invited_by_user_id = None
     session.add(row)
     session.commit()
@@ -11553,6 +11557,9 @@ def post_project_invitation_redemption(
             )
         )
     else:
+        # A removed collaborator's old grant doesn't come back with access
+        if existing.role_id is None:
+            existing.can_push_sessions = False
         if existing.role_id is None or granted_role_id > existing.role_id:
             # Grant, or upgrade if the invite confers more than they already
             # have (the row may have existed as GitHub-derived access with no

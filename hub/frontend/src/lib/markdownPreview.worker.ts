@@ -101,7 +101,7 @@ function render(docPath: string): string {
   if (content === undefined) throw new Error(`${docPath} isn't loaded`)
   const text = typeof content === "string" ? content : decoder.decode(content)
   // Front matter isn't shown
-  const body = text.replace(/^---\n[\s\S]*?\n---\n/, "")
+  const body = text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "")
   const html = inlineImages(String(pipeline.processSync(body)), docPath)
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${CSS}</style></head><body>${html}</body></html>`
 }

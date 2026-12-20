@@ -23,6 +23,7 @@ import time
 import uuid
 from datetime import datetime
 from typing import Any, Literal
+from urllib.parse import quote
 
 import git
 import requests
@@ -30,6 +31,7 @@ from fastapi import APIRouter, HTTPException
 from git.exc import GitCommandError
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import selectinload
 from sqlmodel import Session, col, func, select
 
 import app.projects
@@ -134,6 +136,8 @@ def has_push_grant(session: Session, project: Project, user: User) -> bool:
                 )
             )
             .where(col(UserProjectAccess.can_push_sessions).is_(True))
+            # Removing a collaborator removes their grant
+            .where(col(UserProjectAccess.role_id).is_not(None))
         ).first()
         is not None
     )
@@ -160,12 +164,21 @@ def _call_github(
 def _get_app_token(upstream: str) -> str:
     owner, name = upstream.split("/", 1)
     try:
-        return github.get_app_installation_token(owner, name)
+        # Only what sessions need, so nothing else can be done with it
+        return github.get_app_installation_token(
+            owner,
+            name,
+            permissions={"contents": "write", "pull_requests": "write"},
+        )
     except github.GitHubAppNotConfigured:
         raise HTTPException(409, "Sessions aren't set up on this hub")
-    except HTTPException:
+    except HTTPException as e:
+        if "returned 404" in str(e.detail):
+            raise HTTPException(
+                409, f"Calkit's GitHub App isn't installed on {upstream}"
+            )
         raise HTTPException(
-            409, f"Calkit's GitHub App isn't installed on {upstream}"
+            409, f"Calkit's GitHub App can't write pull requests to {upstream}"
         )
 
 
@@ -179,6 +192,9 @@ def _get_upstream_token(session: Session, project: Project, user: User) -> str:
         if token is None:
             raise HTTPException(409, "Reconnect GitHub to save")
         return token
+    # Checked on every use, so revoking it stops their open sessions too
+    if not has_push_grant(session, project, user):
+        raise HTTPException(409, "Session access revoked")
     return _get_app_token(upstream)
 
 
@@ -259,28 +275,36 @@ def _refresh_status(
     user: User,
     record: ProjectSession,
 ) -> None:
-    """Catch a submitted session up with its pull request, merged or closed
-    on GitHub.
+    """Catch a submitted session up with its pull request, merged, closed,
+    or reopened on GitHub.
     """
-    if record.status != "submitted" or not record.pr_number:
+    # Closed ones too, since a pull request can be reopened
+    if record.status not in ("submitted", "closed") or not record.pr_number:
         return
     token = _github_token_for_repo(session, user, str(project.github_repo))
     if token is None:
         return
-    resp = _call_github(
-        "GET",
-        f"/repos/{project.github_repo}/pulls/{record.pr_number}",
-        token,
-    )
+    try:
+        resp = _call_github(
+            "GET",
+            f"/repos/{project.github_repo}/pulls/{record.pr_number}",
+            token,
+        )
+    except HTTPException:
+        return
     if not resp.ok:
         return
     pull = resp.json()
+    status: Literal["submitted", "merged", "closed"]
     if pull.get("merged"):
-        record.status = "merged"
+        status = "merged"
     elif pull.get("state") == "closed":
-        record.status = "closed"
+        status = "closed"
     else:
+        status = "submitted"
+    if status == record.status:
         return
+    record.status = status
     session.add(record)
     session.commit()
     session.refresh(record)
@@ -363,12 +387,17 @@ def _get_state(
         if compare.ok:
             state.behind = int(compare.json().get("behind_by") or 0)
             # The branch is the record of its commits, which can come from
-            # elsewhere, e.g., a maintainer's push to its pull request
+            # elsewhere, e.g., a maintainer's push to its pull request, unless
+            # they're all in the default branch now, or too many to list
             commit_shas = [
                 str(c["sha"]) for c in compare.json().get("commits") or []
             ]
-            if record.status in ("open", "submitted") and (
-                commit_shas != record.commit_shas
+            n_total = int(compare.json().get("total_commits") or 0)
+            if (
+                record.status in ("open", "submitted")
+                and commit_shas
+                and len(commit_shas) == n_total
+                and commit_shas != record.commit_shas
             ):
                 record.commit_shas = commit_shas
                 session.add(record)
@@ -406,7 +435,13 @@ def get_project_sessions(
     else:
         query = query.where(col(ProjectSession.archived).is_(None))
     records = session.exec(
-        query.order_by(col(ProjectSession.updated).desc()).limit(200)
+        query.options(
+            selectinload(ProjectSession.user).selectinload(  # type: ignore[arg-type]
+                User.account  # type: ignore[arg-type]
+            )
+        )
+        .order_by(col(ProjectSession.updated).desc())
+        .limit(200)
     ).all()
     for record in records:
         _refresh_status(session, project, current_user, record)
@@ -494,7 +529,7 @@ def post_project_session_file(
     record = _get_record(session, project, current_user, session_id)
     path = _normalize_artifact_file_path(req.path)
     # Workflows would run in the project's CI, or the editor's fork's
-    if re.match(r"^\.(git|github)(/|$)", path):
+    if re.match(r"^\.(git|github)(/|$)", path, re.IGNORECASE):
         raise HTTPException(400, f"Can't save to {path}")
     repo = get_repo(
         project=project, user=current_user, session=session, read_only=True
@@ -502,6 +537,9 @@ def post_project_session_file(
     state, token = _get_state(session, project, current_user, record, repo)
     if token is None:
         raise HTTPException(409, state.problem or "Can't save")
+    if state.head_sha != req.base and not state.exists:
+        # Nothing to pull into yet
+        raise HTTPException(409, "Project changed since loading; reload")
     if state.head_sha != req.base:
         raise HTTPException(409, "Session changed since loading; pull first")
     upstream = str(project.github_repo)
@@ -531,8 +569,15 @@ def post_project_session_file(
                 token,
                 json={"ref": f"refs/heads/{record.branch}", "sha": req.base},
             )
-            if resp.ok:
+            # Already there if an earlier save got this far
+            if resp.ok or (
+                resp.status_code == 422 and "already exists" in resp.text
+            ):
                 break
+            if resp.status_code in (401, 403):
+                raise HTTPException(
+                    502, f"Couldn't start session: {resp.text}"
+                )
             if where != upstream and attempt == 2:
                 _call_github(
                     "POST",
@@ -543,15 +588,21 @@ def post_project_session_file(
             time.sleep(2)
         else:
             raise HTTPException(502, f"Couldn't start session: {resp.text}")
+        # Kept now, so a failed save below doesn't lose the branch
         record.repo = where
+        session.add(record)
+        session.commit()
+        session.refresh(record)
     where = str(record.repo)
     in_fork = where != upstream
     repo_path = posixpath.join((project.path or "").strip("/"), path).lstrip(
         "/"
     )
+    # Escaped, so a name like "%2egithub" or "a#b" can't become another path
+    url_path = "/".join(quote(part, safe="") for part in repo_path.split("/"))
     existing = _call_github(
         "GET",
-        f"/repos/{where}/contents/{repo_path}",
+        f"/repos/{where}/contents/{url_path}",
         token,
         params={"ref": record.branch},
     )
@@ -560,17 +611,26 @@ def post_project_session_file(
         "content": base64.b64encode(req.text.encode()).decode(),
         "branch": record.branch,
     }
-    # The App commits on the editor's behalf; in a fork it's them already
-    if not in_fork:
+    # The App commits on the editor's behalf; in a fork it's them already.
+    # GitHub credits a commit to whoever has its email, so only a verified
+    # one, or else it's the App's.
+    if current_user.email_verified:
+        author_email: str | None = current_user.email
+    elif current_user.github_username:
+        author_email = (
+            f"{current_user.github_username}@users.noreply.github.com"
+        )
+    else:
+        author_email = None
+    if not in_fork and author_email:
         body["author"] = {
             "name": current_user.full_name or current_user.account.name,
-            "email": current_user.email
-            or f"{current_user.github_username}@users.noreply.github.com",
+            "email": author_email,
         }
     if existing.ok and isinstance(existing.json(), dict):
         body["sha"] = existing.json()["sha"]
     resp = _call_github(
-        "PUT", f"/repos/{where}/contents/{repo_path}", token, json=body
+        "PUT", f"/repos/{where}/contents/{url_path}", token, json=body
     )
     if resp.status_code == 409:
         raise HTTPException(409, "Session changed since loading; pull first")
@@ -637,6 +697,12 @@ def post_project_session_pull(
     if resp.status_code == 409:
         raise HTTPException(
             409, f"Conflicts with {state.default_branch}; resolve on GitHub"
+        )
+    # Sessions' tokens can't write workflows, which would run in CI
+    if resp.status_code not in (201, 204) and "workflow" in resp.text:
+        raise HTTPException(
+            409,
+            f"{state.default_branch} changed workflows; pull on GitHub",
         )
     if resp.status_code not in (201, 204):
         raise HTTPException(502, f"Couldn't pull: {resp.text}")

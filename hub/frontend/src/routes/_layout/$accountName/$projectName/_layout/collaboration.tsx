@@ -81,7 +81,6 @@ const ActionsMenu = ({
   disabled,
 }: ActionsMenuProps) => {
   const deleteModal = useDisclosure()
-
   return (
     <>
       <Menu>
@@ -121,20 +120,22 @@ function Sessions() {
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
   const { userHasWriteAccess } = useProject(accountName, projectName)
+  // Only writers see everyone's, which isn't known till the project loads
+  const showEveryone = Boolean(everyone && userHasWriteAccess)
   const sessionsQuery = useQuery({
     queryKey: [
       "projects",
       accountName,
       projectName,
       "sessions",
-      { archived: Boolean(archived), everyone: Boolean(everyone) },
+      { archived: Boolean(archived), everyone: showEveryone },
     ],
     queryFn: () =>
       ProjectsService.getProjectSessions({
         owner_name: accountName,
         project_name: projectName,
         archived: Boolean(archived),
-        everyone: Boolean(everyone && userHasWriteAccess),
+        everyone: showEveryone,
       }).then((response) => response.data),
   })
   const archiveMutation = useMutation({
@@ -205,7 +206,7 @@ function Sessions() {
               <Tr>
                 <Th>#</Th>
                 <Th>Title</Th>
-                {everyone && <Th>By</Th>}
+                {showEveryone && <Th>By</Th>}
                 <Th>Where</Th>
                 <Th>Status</Th>
                 <Th isNumeric>Commits</Th>
@@ -220,6 +221,7 @@ function Sessions() {
                   mine &&
                   !s.archived &&
                   !s.machine_id &&
+                  Boolean(s.doc_path) &&
                   (s.status === "open" || s.status === "submitted")
                 return (
                   <Tr key={s.id}>
@@ -227,7 +229,7 @@ function Sessions() {
                     <Td maxW="320px" isTruncated>
                       {s.title || s.doc_path || "Untitled"}
                     </Td>
-                    {everyone && <Td>{s.account_name}</Td>}
+                    {showEveryone && <Td>{s.account_name}</Td>}
                     <Td>
                       {s.machine_id ? s.workspace_path ?? "Machine" : "Hub"}
                       {" · "}
@@ -324,7 +326,6 @@ function Collaboration() {
         project_name: projectName,
       }).then((response) => response.data),
   })
-
   return (
     <Box>
       <Heading size={"md"}>Collaborators</Heading>

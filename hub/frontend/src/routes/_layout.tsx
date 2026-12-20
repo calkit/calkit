@@ -106,7 +106,7 @@ function Layout() {
   // Check that GitHub users have at least one installation
   const ghAppNotInstalled =
     isGithubUser &&
-    !isGuestEditing() &&
+    !isGuestEditing(location.pathname) &&
     ghAppInstalledQuery.data &&
     !ghAppInstalledQuery.data.total_count
   if (ghAppNotInstalled) {
@@ -130,7 +130,9 @@ function Layout() {
             <>
               {/* If the user doesn't have a subscription, they need to pick one */}
               {/* Guests saving edits needn't pick one first */}
-              {!user || user?.subscription || isGuestEditing() ? (
+              {!user ||
+              user?.subscription ||
+              isGuestEditing(location.pathname) ? (
                 <Box>
                   <Topbar />
                   <Container px={0} maxW="full">

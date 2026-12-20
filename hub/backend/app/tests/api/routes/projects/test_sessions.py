@@ -13,7 +13,9 @@ from sqlmodel import Session
 
 from app import users
 from app.api.routes.projects import sessions
-from app.models import Project, UserCreate
+from app.config import settings
+from app.models import Project, UserCreate, UserProjectAccess
+from app.models.core import ROLE_IDS
 from app.tests import authentication_token_from_email
 
 
@@ -26,6 +28,8 @@ class FakeGitHub:
         self.upstream = upstream
         self.refs: dict[str, dict[str, str]] = {upstream: {"main": "m1"}}
         self.merged: set[int] = set()
+        self.closed: set[int] = set()
+        self.fail_put = False
         self.files: dict[tuple[str, str, str], str] = {}
         self.pulls: list[dict[str, Any]] = []
         self.commits: list[dict[str, Any]] = []
@@ -54,6 +58,8 @@ class FakeGitHub:
             return self.ok({"object": {"sha": self.refs[repo][name]}})
         if method == "POST" and rest == "/git/refs":
             name = body["ref"].removeprefix("refs/heads/")
+            if name in self.refs[repo]:
+                return self.status(422, "Reference already exists")
             self.refs[repo][name] = body["sha"]
             return self.status(201, {})
         if rest.startswith("/contents/"):
@@ -65,6 +71,8 @@ class FakeGitHub:
                     if key in self.files
                     else (self.status(404))
                 )
+            if self.fail_put:
+                return self.status(502, "Server error")
             self.files[(repo, body["branch"], fpath)] = base64.b64decode(
                 body["content"]
             ).decode()
@@ -86,6 +94,7 @@ class FakeGitHub:
             return self.ok(
                 {
                     "behind_by": self.main_ahead,
+                    "total_commits": len(shas),
                     "commits": [{"sha": s} for s in shas],
                 }
             )
@@ -95,8 +104,9 @@ class FakeGitHub:
         if method == "GET" and rest.startswith("/pulls/"):
             number = int(rest.removeprefix("/pulls/"))
             merged = number in self.merged
+            closed = merged or number in self.closed
             return self.ok(
-                {"merged": merged, "state": "closed" if merged else "open"}
+                {"merged": merged, "state": "closed" if closed else "open"}
             )
         if rest == "/pulls" and method == "POST":
             pull = dict(body, number=7 + len(self.pulls))
@@ -150,6 +160,18 @@ def test_project_sessions(
     db.add(project)
     db.commit()
     db.refresh(project)
+    # Granted session access, as by a session invite
+    guest = users.get_user_by_email(session=db, email=settings.EMAIL_TEST_USER)
+    assert guest is not None
+    db.add(
+        UserProjectAccess(
+            user_id=guest.id,
+            project_id=project.id,
+            role_id=ROLE_IDS["read"],
+            can_push_sessions=True,
+        )
+    )
+    db.commit()
     upstream = f"o/r{suffix}"
     fake = FakeGitHub(upstream)
     repo = MagicMock()
@@ -179,8 +201,16 @@ def test_project_sessions(
         patch(f"{m}.expire_shared_read_clone"),
         patch(f"{m}._fetch_from_fork") as fetch_from_fork,
         patch(f"{m}.time.sleep"),
+        patch(
+            "app.api.routes.projects.core.app.projects."
+            "revoke_google_file_grants",
+            return_value=[],
+        ),
     ):
         headers = normal_user_token_headers
+        other = authentication_token_from_email(
+            client=client, email=owner.email, db=db
+        )
         assert client.get(base).status_code == 401
         # Starting one numbers it, and makes no branch until it's saved to,
         # so it builds on the default branch
@@ -230,6 +260,16 @@ def test_project_sessions(
                 headers=headers,
             )
             assert resp.status_code == 400, resp.text
+        # Names are escaped, so they can't turn into another path there
+        resp = client.post(
+            f"{base}/{sid}/files",
+            json=body | {"path": "%2egithub/C# x.yml", "base": "c2"},
+            headers=headers,
+        )
+        assert resp.status_code == 200, resp.text
+        assert (upstream, branch, "sub/%252egithub/C%23%20x.yml") in fake.files
+        fake.ahead[(upstream, branch)].pop()
+        fake.refs[upstream][branch] = "c2"
         # Pulling the default branch in, once it's moved
         fake.main_ahead = 2
         resp = client.get(f"{base}/{sid}", headers=headers)
@@ -261,6 +301,32 @@ def test_project_sessions(
         assert fake.pulls[0]["head"] == f"o:{branch}"
         assert fake.pulls[0]["title"] == "Fix typos"
         assert fake.pulls[0]["body"].endswith("Please check")
+        # Removing them as a collaborator stops their sessions in the
+        # project's repo, and an invite later doesn't bring it back
+        resp = client.delete(
+            f"/projects/{owner.account.name}/{project.name}/collaborators/"
+            f"by-user/{guest.id}",
+            headers=other,
+        )
+        assert resp.status_code == 200, resp.text
+        resp = client.get(f"{base}/{sid}", headers=headers)
+        assert resp.json()["problem"] == "Session access revoked"
+        resp = client.post(
+            f"{base}/{sid}/files",
+            json=body | {"base": resp.json()["head_sha"]},
+            headers=headers,
+        )
+        assert resp.status_code == 409, resp.text
+        assert client.post(
+            f"{base}/{sid}/pull", headers=headers
+        ).status_code == (400)
+        db.expire_all()
+        access = db.get(UserProjectAccess, (guest.id, project.id))
+        assert access is not None and not access.can_push_sessions
+        access.role_id = ROLE_IDS["read"]
+        access.can_push_sessions = True
+        db.add(access)
+        db.commit()
         # Without a grant, a session goes in a fork of the editor's, made on
         # its first save with their own token, and committed as them
         in_fork["value"] = True
@@ -298,6 +364,14 @@ def test_project_sessions(
         # GitHub, until archived, and only writers see everyone's
         resp = client.post(base, json={"doc_path": "b.qmd"}, headers=headers)
         sid3 = resp.json()["id"]
+        # A first save that fails after making its branch can be tried again
+        fake.fail_put = True
+        resp = client.post(f"{base}/{sid3}/files", json=body, headers=headers)
+        assert resp.status_code == 502, resp.text
+        fake.fail_put = False
+        resp = client.post(f"{base}/{sid3}/files", json=body, headers=headers)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["exists"] and resp.json()["n_commits"] == 1
         resp = client.get(base, headers=headers)
         assert [s["id"] for s in resp.json()] == [sid3, sid2, sid]
         fake.merged.add(7)
@@ -310,6 +384,13 @@ def test_project_sessions(
         resp = client.get(f"{base}/{sid}", headers=headers)
         assert resp.json()["status"] == "merged"
         assert resp.json()["problem"] == "Session merged"
+        # Closed on GitHub, then reopened
+        fake.closed.add(8)
+        resp = client.get(f"{base}/{sid2}", headers=headers)
+        assert resp.json()["status"] == "closed"
+        fake.closed.clear()
+        resp = client.get(f"{base}/{sid2}", headers=headers)
+        assert resp.json()["status"] == "submitted"
         assert client.get(
             f"{base}?everyone=true", headers=headers
         ).status_code == (403)
@@ -344,9 +425,6 @@ def test_project_sessions(
         resp = client.delete(f"{base}/{sid}", headers=headers)
         assert resp.status_code == 400
         # Someone else's isn't found
-        other = authentication_token_from_email(
-            client=client, email=owner.email, db=db
-        )
         assert client.get(f"{base}/{sid2}", headers=other).status_code == 404
         resp = client.patch(
             f"{base}/{sid2}", json={"archived": True}, headers=other
@@ -360,26 +438,42 @@ def test_get_target() -> None:
     m = "app.api.routes.projects.sessions"
     session: Any = None
     # Granted, the App pushes to the project's repo
+    # Granted, the App pushes to the project's repo, with a token that can
+    # do only what sessions need
     with (
         patch(f"{m}.has_push_grant", return_value=True),
         patch(
             f"{m}.github.get_app_installation_token", return_value="app-token"
-        ),
+        ) as get_app_installation_token,
     ):
         assert sessions._get_target(session, project, user) == (  # type: ignore[arg-type]
             "app-token",
             "o",
             False,
         )
+    assert get_app_installation_token.call_args.kwargs["permissions"] == {
+        "contents": "write",
+        "pull_requests": "write",
+    }
+    for detail, match in [
+        ("GitHub returned 404 (Not Found)", "isn't installed on o/r"),
+        ("GitHub returned 422 (Bad permissions)", "can't write pull requests"),
+    ]:
+        with (
+            patch(f"{m}.has_push_grant", return_value=True),
+            patch(
+                f"{m}.github.get_app_installation_token",
+                side_effect=HTTPException(502, detail),
+            ),
+            pytest.raises(HTTPException, match=match),
+        ):
+            sessions._get_target(session, project, user)  # type: ignore[arg-type]
+    # Without the grant any more, the App doesn't push for them
     with (
-        patch(f"{m}.has_push_grant", return_value=True),
-        patch(
-            f"{m}.github.get_app_installation_token",
-            side_effect=HTTPException(502, "Not installed"),
-        ),
-        pytest.raises(HTTPException, match="isn't installed on o/r"),
+        patch(f"{m}.has_push_grant", return_value=False),
+        pytest.raises(HTTPException, match="Session access revoked"),
     ):
-        sessions._get_target(session, project, user)  # type: ignore[arg-type]
+        sessions._get_upstream_token(session, project, user)  # type: ignore[arg-type]
     # A writer pushes there with their own token, as for their other writes
     project.current_user_access = "write"
     with (

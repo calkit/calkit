@@ -141,11 +141,18 @@ describe("getDraftEngine", () => {
     expect(getDraftEngine("paper/index.md", "myst")).toBe(mystEngine)
     expect(getDraftEngine("paper.qmd")?.name).toBe("Quarto")
     expect(getDraftEngine("paper.tex")).toBeNull()
-    // Images it shows, but not ones on the web
+    // Images it shows, also with spaces or in HTML, but not ones on the web
     expect(
       markdownEngine.syntax
-        .find("![Fit](figures/fit.png)\n![Logo](https://x.io/l.png)")
+        .find(
+          [
+            "![Fit](figures/fit.png)",
+            '![Logo](https://x.io/l.png "Logo")',
+            "![Two](<my figs/b.png>)",
+            '<img alt="c" src="figures/c.svg" width="50%">',
+          ].join("\n"),
+        )
         .map((r) => r.path),
-    ).toEqual(["figures/fit.png"])
+    ).toEqual(["figures/fit.png", "my figs/b.png", "figures/c.svg"])
   })
 })

@@ -222,7 +222,7 @@ function InsertComponentModal({
   const selectedBg = useColorModeValue("gray.100", "whiteAlpha.200")
   // An input with what it's for above it, since its placeholder goes once
   // it's filled in
-  const field = (label: string, input: ReactNode) => (
+  const renderField = (label: string, input: ReactNode) => (
     <FormControl>
       <FormLabel fontSize="xs" color="ui.dim" mb={0.5}>
         {label}
@@ -358,7 +358,7 @@ function InsertComponentModal({
             )}
           </Box>
           <VStack align="stretch" spacing={2}>
-            {field(
+            {renderField(
               "Path",
               <Input
                 size="sm"
@@ -407,7 +407,7 @@ function InsertComponentModal({
                   </Box>
                 )}
                 <Flex gap={2}>
-                  {field(
+                  {renderField(
                     "Key",
                     <Input
                       size="sm"
@@ -417,7 +417,7 @@ function InsertComponentModal({
                     />,
                   )}
                   <Box width="140px" flexShrink={0}>
-                    {field(
+                    {renderField(
                       "Format",
                       <Input
                         size="sm"
@@ -431,7 +431,7 @@ function InsertComponentModal({
               </>
             ) : (
               <>
-                {field(
+                {renderField(
                   "Caption",
                   <Input
                     size="sm"
@@ -440,7 +440,7 @@ function InsertComponentModal({
                   />,
                 )}
                 {engine.syntax.labeled !== false &&
-                  field(
+                  renderField(
                     "Label, for cross-references",
                     <Input
                       size="sm"
@@ -597,6 +597,15 @@ const DocumentEditor = ({
       }).then((response) => response.data)
       // Unsaved edits are kept under the session from here on
       writeUnsaved(created.id)
+      try {
+        localStorage.removeItem(getUnsavedKey("new"))
+      } catch {
+        // Not allowed, so nothing was kept
+      }
+      queryClient.invalidateQueries({
+        queryKey: ["projects", ownerName, projectName, "sessions"],
+        exact: true,
+      })
       sessionIdRef.current = created.id
       setSessionId(created.id)
       onSessionChange?.(created.id)
@@ -672,7 +681,7 @@ const DocumentEditor = ({
   }
   const signInToSave = () => {
     writeUnsaved()
-    setGuestEditing()
+    setGuestEditing(`/${ownerName}/${projectName}`)
     setPostLoginRedirect(`${window.location.pathname}${window.location.search}`)
     leavingRef.current = true
     navigate({ to: "/login" })
@@ -768,9 +777,14 @@ const DocumentEditor = ({
     initializedRef.current = true
     git.addFiles(projectFiles.files, projectFiles.commitSha)
     try {
+      // Or those made signed out by someone who turned out to be a writer
+      const fromNew = !suggesting && !localStorage.getItem(getUnsavedKey(null))
       const kept = JSON.parse(
-        localStorage.getItem(getUnsavedKey(sessionIdRef.current)) ?? "{}",
+        localStorage.getItem(
+          getUnsavedKey(fromNew ? "new" : sessionIdRef.current),
+        ) ?? "{}",
       ) as Record<string, { base: string; text: string }>
+      if (fromNew) localStorage.removeItem(getUnsavedKey("new"))
       for (const [path, { base, text }] of Object.entries(kept)) {
         git.restore(path, base, text)
       }
@@ -1321,6 +1335,7 @@ const DocumentEditor = ({
         const result = await git.save(commitMessage)
         if (result === "busy") return
         if (result === "saved") {
+          writeUnsaved()
           mixpanel.track(`Saved ${engine.name} changes`, {
             project: `${ownerName}/${projectName}`,
             doc_path: docPath,
@@ -1469,7 +1484,8 @@ const DocumentEditor = ({
                     onClick={() => onSessionChange?.(undefined)}
                     isDisabled={!suggesting || git.dirty.size > 0}
                   >
-                    Editing: save to {contribution?.default_branch ?? "main"}
+                    Editing: save to{" "}
+                    {contribution?.default_branch ?? "default branch"}
                   </MenuItem>
                   <MenuItem
                     onClick={() => onSessionChange?.("new")}
@@ -1551,7 +1567,7 @@ const DocumentEditor = ({
                   : "Code doesn't run here"
               }
             >
-              <Text fontSize="xs" color="ui.dim">
+              <Text fontSize="xs" color="ui.dim" tabIndex={0}>
                 {/* Most Markdown, e.g., a README, needs no stage */}
                 {stage
                   ? `Draft preview; stage ${stage} builds official output`
@@ -1955,18 +1971,24 @@ const DocumentEditor = ({
           <ModalCloseButton />
           <ModalBody>
             <VStack align="stretch" spacing={3}>
-              <Input
-                autoComplete="off"
-                value={submitTitle}
-                onChange={(e) => setSubmitTitle(e.target.value)}
-                placeholder={`Suggestions for ${docPath}`}
-              />
-              <Textarea
-                value={submitNote}
-                onChange={(e) => setSubmitNote(e.target.value)}
-                placeholder="Note to project owners (optional)"
-                rows={4}
-              />
+              <FormControl>
+                <FormLabel fontSize="sm">Title</FormLabel>
+                <Input
+                  autoComplete="off"
+                  value={submitTitle}
+                  onChange={(e) => setSubmitTitle(e.target.value)}
+                  placeholder={`Suggestions for ${docPath}`}
+                />
+              </FormControl>
+              <FormControl>
+                <FormLabel fontSize="sm">Note to project owners</FormLabel>
+                <Textarea
+                  value={submitNote}
+                  onChange={(e) => setSubmitNote(e.target.value)}
+                  placeholder="Optional"
+                  rows={4}
+                />
+              </FormControl>
             </VStack>
           </ModalBody>
           <ModalFooter gap={3}>

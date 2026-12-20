@@ -19,14 +19,27 @@ const MARKDOWN_KINDS: FileKinds = {
   binary: new Set(["png", "jpg", "jpeg", "gif", "svg", "webp"]),
 }
 
-// Images a document shows, by the path written in it
+// Images a document shows, by the path written in it, in Markdown, e.g.,
+// ![](<a b.png>), or HTML, as READMEs often do
 function findImages(text: string): ComponentRef[] {
   const refs: ComponentRef[] = []
-  for (const m of text.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)>?[^)]*\)/g)) {
-    if (/^(?:[a-z]+:|\/\/|#)/i.test(m[1])) continue
-    refs.push({ kind: "figure", path: m[1], from: m.index ?? 0 })
+  const pattern =
+    /!\[[^\]]*\]\(\s*(?:<([^>\n]+)>|([^)\s]+))|<img\b[^>]*?\bsrc=["']([^"']+)["']/gi
+  for (const m of text.matchAll(pattern)) {
+    const path = m[1] ?? m[2] ?? m[3]
+    if (/^(?:[a-z]+:|\/\/|#)/i.test(path)) continue
+    refs.push({ kind: "figure", path, from: m.index ?? 0 })
   }
   return refs
+}
+
+// A path as written, which may be URL-encoded, e.g., "a%20b.png"
+function decodePath(path: string): string {
+  try {
+    return decodeURI(path)
+  } catch {
+    return path
+  }
 }
 
 export const markdownEngine: DocumentEngine = {
@@ -49,7 +62,7 @@ export const markdownEngine: DocumentEngine = {
   async loadComponents(ownerName, projectName, docPath, sources, fetched, ref) {
     const dir = pathB.dirname(docPath)
     const files = findImages(sources[docPath] ?? "").map((r) =>
-      pathB.normalize(pathB.join(dir, decodeURI(r.path))),
+      pathB.normalize(pathB.join(dir, decodePath(r.path))),
     )
     return collectComponents(
       ownerName,

@@ -487,9 +487,13 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
   const showToast = useCustomToast()
   // Changes are committed to the default branch, so not offered on another
   const canWrite = userHasWriteAccess && !ref
-  // Others can edit a public project's drafts in a session of their own
+  // Others can edit a public project's drafts in a session of their own, as
+  // can readers of a private one, e.g., those granted session access
   const isGuest =
-    !userHasWriteAccess && Boolean(projectRequest.data?.is_public) && !ref
+    !userHasWriteAccess &&
+    !ref &&
+    (Boolean(projectRequest.data?.is_public) ||
+      projectRequest.data?.current_user_access === "read")
   const getEditableTarget = (doc: Parameters<typeof getEditTarget>[0]) => {
     const target = getEditTarget(doc)
     if (canWrite || (isGuest && target && target.kind !== "latex")) {
@@ -603,8 +607,9 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
   })
+  // Not in a session left open from before
   const edit = (doc: ListedDoc) =>
-    navigate({ path: doc.path, editor_open: true })
+    navigate({ path: doc.path, editor_open: true, session: undefined })
   const closeViewer = () =>
     navigate({
       path: undefined,
@@ -635,9 +640,12 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
       }).then((response) => response.data),
     enabled: Boolean(user) && !ref,
   })
-  // Those still going, which resuming opens in the editor
+  // Those still going in the hub's editor, which resuming opens
   const sessions = (sessionsQuery.data ?? []).filter(
-    (s) => s.status === "open" || s.status === "submitted",
+    (s) =>
+      (s.status === "open" || s.status === "submitted") &&
+      !s.machine_id &&
+      s.doc_path,
   )
   const labelMutation = useMutation({
     mutationFn: (vars: { path: string; category: DocCategory; kind: string }) =>
@@ -733,7 +741,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
                     onClick={() =>
                       navigate({
                         path: s.doc_path ?? undefined,
-                        editor_open: Boolean(s.doc_path) || undefined,
+                        editor_open: true,
                         session: s.id,
                       })
                     }
@@ -1087,7 +1095,11 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
         editTarget &&
         editTarget.kind !== "latex" && (
           <DocumentEditor
-            key={search.session || !userHasWriteAccess ? "suggest" : "edit"}
+            // Remade when the documents arrive and name its engine, e.g.,
+            // MyST for Markdown a MyST stage builds
+            key={`${search.session || !userHasWriteAccess ? "suggest" : "edit"}:${
+              getDraftEngine(editTarget.path, selected?.stageKind)?.name
+            }`}
             canWrite={userHasWriteAccess}
             session={search.session}
             onSessionChange={(session) => navigate({ session }, true)}

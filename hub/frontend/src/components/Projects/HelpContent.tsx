@@ -225,7 +225,7 @@ function HelpContent({ userHasWriteAccess }: HelpContentProps) {
       </>
     )
   }
-  if (page === "collaborators") {
+  if (page === "collaborators" || page === "collaboration") {
     return (
       <>
         <Text mb={mb}>

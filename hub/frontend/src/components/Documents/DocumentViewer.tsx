@@ -385,6 +385,24 @@ function useSourceComments(
     queryClient.invalidateQueries({ queryKey: pendingKey })
     queryClient.invalidateQueries({ queryKey: ["user", "todos"] })
   }
+  // Resolved elsewhere, e.g., in an editor, a thread's to-dos are done too
+  const caughtUpRef = useRef(new Set<string>())
+  // biome-ignore lint/correctness/useExhaustiveDependencies: when the threads or to-dos change
+  useEffect(() => {
+    if (!canWrite) return
+    for (const c of threads.comments) {
+      if (c.parentId || !c.resolved || caughtUpRef.current.has(c.id)) continue
+      const open = (pendingQuery.data ?? []).some(
+        (t) =>
+          t.thread_id === c.id &&
+          t.comment_state === "in_source" &&
+          t.status === "open",
+      )
+      if (!open) continue
+      caughtUpRef.current.add(c.id)
+      void finishTodos(c.id, true)
+    }
+  }, [threads, pendingQuery.data, canWrite])
   const pending: PendingComment[] = (pendingQuery.data ?? [])
     .filter((t) => t.comment_state === "pending")
     .map((t) => ({

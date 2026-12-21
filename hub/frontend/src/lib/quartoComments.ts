@@ -27,6 +27,9 @@ export interface QmdThread {
   line: number
   start: number
   end: number
+  // The line its marks end in, where replies are on lines of their own,
+  // if not the one they start in
+  endLine?: number
 }
 
 export const COMMENT_CLASS = "quarto-edit-comment"
@@ -231,9 +234,13 @@ export function parseComments(text: string): QmdThread[] {
   const lines = text.split("\n")
   const code = codeLines(lines)
   const out: QmdThread[] = []
+  // Replies read with their thread, by line and where they start
+  const taken = new Set<string>()
   lines.forEach((line, k) => {
     if (code.has(k + 1) || !line.includes("[")) return
-    const marks = findMarks(line)
+    const marks = findMarks(line).filter(
+      (m) => !taken.has(`${k + 1}:${m.start}`),
+    )
     let i = 0
     while (i < marks.length) {
       let mark = marks[i]
@@ -276,13 +283,48 @@ export function parseComments(text: string): QmdThread[] {
         thread.end = marks[i].end
         i++
       }
+      // Replies may each be on a line of their own after it, where it
+      // ends its line, as calkit/quarto.py reads them
+      let endLine = k + 1
+      while (
+        thread.id &&
+        !lines[endLine - 1].slice(thread.end).trim() &&
+        endLine < lines.length &&
+        !code.has(endLine + 1)
+      ) {
+        const below = lines[endLine]
+        let at = below.length - below.replace(/^[ \t>]+/, "").length
+        const replies: Mark[] = []
+        for (const m of findMarks(below)) {
+          if (
+            m.start !== at ||
+            m.kind !== "comment" ||
+            get(m.attrs, "reply-to") !== thread.id
+          ) {
+            break
+          }
+          replies.push(m)
+          at = m.end
+        }
+        if (!replies.length) break
+        endLine++
+        for (const m of replies) {
+          thread.entries.push(
+            toEntry(m, ["author", "email", "date", "reply-to"]),
+          )
+          taken.add(`${endLine}:${m.start}`)
+        }
+        thread.end = at
+      }
+      if (endLine !== k + 1) thread.endLine = endLine
       out.push(thread)
     }
   })
   return out
 }
 
-export function renderComment(t: QmdThread): string {
+// A thread's marks, with a separator before each reply, e.g., a line break
+export function renderComment(t: QmdThread, sep = ""): string {
   // Without a backtick, between which knitr and Jupyter run inline code
   // even escaped, or a shortcode's braces, which Quarto runs
   const escapeText = (s: string) =>
@@ -315,7 +357,7 @@ export function renderComment(t: QmdThread): string {
       attrs.push(...t.attrs)
     }
     attrs.push(...e.attrs)
-    out += `[>> ${escapeText(e.text)}]${renderAttrs(i ? null : t.id, attrs)}`
+    out += `${i ? sep : ""}[>> ${escapeText(e.text)}]${renderAttrs(i ? null : t.id, attrs)}`
   })
   return out
 }
@@ -489,6 +531,30 @@ export function addComment(
     !code.has(i) &&
     lines[i - 1].trim() !== "" &&
     !NOT_PROSE.test(lines[i - 1])
+  // One on nothing goes at the top, in a paragraph of its own under any
+  // front matter, as calkit/quarto.py puts it
+  if (!line && !thread.highlight) {
+    const fmEnd =
+      lines[0]?.trimEnd() === "---"
+        ? lines.findIndex(
+            (l, i) => i > 0 && (l.trimEnd() === "---" || l.trimEnd() === "..."),
+          )
+        : -1
+    const nFm = fmEnd > 0 ? fmEnd + 1 : 0
+    const rendered = renderComment({ ...thread, line: 0, start: 0, end: 0 })
+    const before = nFm ? [""] : []
+    const after = lines[nFm]?.trim() ? [""] : []
+    lines.splice(nFm, 0, ...before, rendered, ...after)
+    return {
+      text: lines.join("\n"),
+      thread: {
+        ...thread,
+        line: nFm + before.length + 1,
+        start: 0,
+        end: rendered.length,
+      },
+    }
+  }
   let first = Math.max(line, 1)
   while (first <= lines.length && !isProse(first)) first++
   if (first > lines.length) {
@@ -561,8 +627,10 @@ export function addComment(
   }
 }
 
-// A thread changed, giving it an ID if it had none, or removed with no
-// change, keeping the text it highlighted
+// A thread changed, giving it an ID if it had none, with each reply on a
+// line of its own where a line can end, i.e., not in a heading or table
+// row, or before more of its line, or removed with no change, keeping the
+// text it highlighted
 export function editComment(
   text: string,
   thread: QmdThread,
@@ -570,6 +638,8 @@ export function editComment(
 ): string {
   const lines = text.split("\n")
   const src = lines[thread.line - 1]
+  const endLine = thread.endLine ?? thread.line
+  const rest = lines[endLine - 1].slice(thread.end)
   let { start } = thread
   let replacement: string
   if (change === null) {
@@ -578,19 +648,28 @@ export function editComment(
       !replacement &&
       start > 0 &&
       src[start - 1] === " " &&
-      (thread.end === src.length || " .,;:!?)".includes(src[thread.end]))
+      (!rest || " .,;:!?)".includes(rest[0]))
     ) {
       start--
     }
   } else {
     const changed = change(thread)
-    replacement = renderComment({
-      ...changed,
-      id: changed.id ?? newCommentId(),
-    })
+    // Indented to stay in a list item or quote
+    const lead = /^(\s*>\s?)*\s*(([-*+]|\d+[.)])\s+)?/.exec(src)?.[0] ?? ""
+    const sep =
+      !rest.trim() && !/^\s*#/.test(src) && !NOT_PROSE.test(src)
+        ? `\n${lead.replace(/[^>\s]/g, " ")}`
+        : ""
+    replacement = renderComment(
+      { ...changed, id: changed.id ?? newCommentId() },
+      sep,
+    )
   }
-  lines[thread.line - 1] =
-    src.slice(0, start) + replacement + src.slice(thread.end)
+  lines.splice(
+    thread.line - 1,
+    endLine - thread.line + 1,
+    src.slice(0, start) + replacement + rest,
+  )
   return lines.join("\n")
 }
 

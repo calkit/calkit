@@ -322,7 +322,8 @@ export const quartoEngine: DocumentEngine = {
       const { line, highlight, occ } = placeComment(text, from, to)
       return addComment(
         text,
-        line,
+        // One on nothing, as the editor asks for it, goes at the top
+        from === 0 && to === 0 ? 0 : line,
         {
           entries: [{ ...entry, attrs: [] }],
           highlight,

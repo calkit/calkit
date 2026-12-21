@@ -123,7 +123,8 @@ const useGitBuffers = ({
   }
   // Poll origin for others' pushes, and check at once when something done
   // in the app may have pushed, e.g., a comment made in the document viewer,
-  // or when coming back to the page from elsewhere
+  // or when coming back to the page from elsewhere, e.g., another window
+  // beside it, which hiding and showing the page doesn't tell of
   // biome-ignore lint/correctness/useExhaustiveDependencies: polls for this project while enabled
   useEffect(() => {
     if (!enabled) return
@@ -149,7 +150,9 @@ const useGitBuffers = ({
       if (document.visibilityState === "visible") void check()
     }
     document.addEventListener("visibilitychange", onVisible)
+    window.addEventListener("focus", onVisible)
     return () => {
+      window.removeEventListener("focus", onVisible)
       cancelled = true
       window.clearInterval(timer)
       unsubscribe()

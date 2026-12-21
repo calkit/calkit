@@ -72,10 +72,33 @@ describe("Quarto engine", () => {
     const text = "---\ntitle: Paper\n---\n\nFirst one.\n\nSecond one.\n"
     const added = quartoEngine.comments.add(text, 0, 0, entry("Overall?"))
     const lines = added.split("\n")
-    expect(lines.slice(0, 3)).toEqual(["---", "title: Paper", "---"])
-    expect(lines[4]).toBe("First one.")
-    expect(lines[5]).toMatch(/^\[>> Overall\?\]/)
-    expect(added).toContain("\n\nSecond one.\n")
+    expect(lines.slice(0, 4)).toEqual(["---", "title: Paper", "---", ""])
+    expect(lines[4]).toMatch(/^\[>> Overall\?\]/)
+    expect(lines.slice(5, 7)).toEqual(["", "First one."])
+    expect(quartoEngine.comments.add("One.\n", 0, 0, entry("Hm?"))).toMatch(
+      /^\[>> Hm\?\][^\n]*\n\nOne\.\n$/,
+    )
+    // Replies each go on a line of their own, read back with the thread,
+    // which resolves and takes more in place
+    const key = quartoEngine.comments.list(added).comments[0].id
+    let replied = quartoEngine.comments.reply(added, key, entry("Yes."))
+    replied = quartoEngine.comments.reply(replied, key, entry("OK."))
+    const out = replied.split("\n")
+    expect(out[5]).toMatch(/^\[>> Yes\.\]\{reply-to=/)
+    expect(out[6]).toMatch(/^\[>> OK\.\]\{reply-to=/)
+    expect(out.slice(7, 9)).toEqual(["", "First one."])
+    const listed = quartoEngine.comments.list(replied).comments
+    expect(listed.map((c) => c.comment)).toEqual(["Overall?", "Yes.", "OK."])
+    expect(listed.filter((c) => c.parentId === null)).toHaveLength(1)
+    const resolved = quartoEngine.comments.resolve(replied, key, true)
+    expect(resolved.split("\n")).toHaveLength(out.length)
+    expect(quartoEngine.comments.list(resolved).open).toBe(0)
+    // But stay in a line that goes on, e.g., after a highlight
+    const mid = quartoEngine.comments.add("A word here.\n", 2, 6, entry("Why?"))
+    const midKey = quartoEngine.comments.list(mid).comments[0].id
+    expect(
+      quartoEngine.comments.reply(mid, midKey, entry("So.")).split("\n"),
+    ).toHaveLength(2)
   })
 
   it("finds and writes Calkit's components", () => {

@@ -147,10 +147,13 @@ def add_comment_to_text(
                 highlight=comment.highlight or None,
                 id=comment_id or calkit.quarto.new_comment_id(),
             )
+            # One on nothing goes at the top
             return str(
                 calkit.quarto.add_comment(
                     text,
-                    max(comment.line or first, first),
+                    max(comment.line or first, first)
+                    if comment.line or comment.highlight
+                    else 0,
                     thread,
                     occ=comment.occurrence,
                 )[0]

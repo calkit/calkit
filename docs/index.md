@@ -6,7 +6,7 @@ from your laptop or HPC cluster
 into Overleaf every time they change,
 plug them in to a Calkit project and you'll always know if they're in sync,
 easily rebuilding what's out of date on demand.
-That is, make your research
+In other words, make your research
 [_single-button reproducible_](https://doi.org/10.1190/1.1822162).
 
 Since Calkit integrates many different tools and platforms

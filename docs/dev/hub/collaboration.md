@@ -13,7 +13,7 @@
 How people work together on a project through the hub,
 so a project lead who knows Git can get comments, edits, and analysis work
 from collaborators who don't,
-and everyone has one queue of what's waiting on them.
+and everyone has one list of what's waiting on them.
 Not user-facing; see [collaboration](../../collaboration.md) for that.
 
 ## Personas
@@ -29,7 +29,9 @@ Not user-facing; see [collaboration](../../collaboration.md) for that.
   and may only have access to a document.
   Asks for changes to the analysis, e.g., another fit or figure.
 - **Reviewer**: comments on documents, with minor edits,
-  e.g., a PI asked to review a draft, who may not want an account.
+  e.g., a PI asked to review a draft,
+  who should be able to open a link, do the work, submit, and move on,
+  without making an account.
 
 ## Principles
 
@@ -48,213 +50,252 @@ Not user-facing; see [collaboration](../../collaboration.md) for that.
   Conversation can be left out of what's made public,
   without rewriting files.
 - **One owner per piece of work.**
-  Each request is assigned to one person, or the project's writers,
+  A todo is assigned to one person, or the project's writers,
   since several assignees leave it unclear whose it is.
+- **No sign-up in the way.**
+  Someone sent a link does what's asked without making an account,
+  which they're offered afterward, never required to.
 
 ## Model
 
-Three tables and a project setting.
-A request is the unit of work: someone asks for something,
-and a conversation follows.
-A share link only grants access, and work done through it is requests.
+A todo is something someone has to do,
+like a GitHub issue and pull request flattened into one thing:
+a plain ask, a comment to address, or suggested changes to review.
+Access is separate:
+sending a todo grants what doing it needs.
 
-### `ProjectRequest`
-
-One piece of work on a project, e.g., an owner asking a PI to comment on a
-draft, a writer asking the lead to try another fit, the lead's own to-do,
-or a visitor's unasked comments, waiting on the writers.
+### `Todo`
 
 - `id`, `project_id`, `number`, numbered per project, e.g., `#12`.
+- `title`, `body`, `due`.
 - Target: `target_kind`, `target_path`, `target_key`,
   addressed as [named entities](../named-entities.md) are,
-  e.g., a document, a figure, a stage, or a comment by its ID.
-- `title`, `due`.
-- Requester: `created_by_user_id`,
-  or, for someone not signed in, `guest_name`, `guest_email`,
-  and `secret_hash`, until they claim it by signing in.
+  all optional and not checked against the project,
+  since what a todo is about may not exist yet, e.g.,
+  "write the conclusion" targets section `conclusion` of
+  `paper/paper.tex`, "fix the fit" targets stage `fit`,
+  and a plain project todo has no target.
+- `kind`, saying what it carries, if anything:
+  - None: just the ask, e.g., "review the intro" or "try another fit".
+  - `comment`: a comment on a document or PDF,
+    with its `path`, `anchor`, e.g., its line and highlighted text,
+    or its place in a PDF, and `comment_state`:
+    `pending` on the hub, `in_source` once written into it,
+    with the comment's ID there, or `rejected`.
+  - `suggestion`: suggested changes on a branch or in a fork,
+    with its `repo`, `branch`, `pr_number`, `commit_shas`,
+    whether it saves `direct`ly to the default branch,
+    and `suggestion_state`:
+    `draft`, `submitted`, `merged`, or `closed`.
+- `parent_id`: the todo it answers,
+  e.g., a PI's comment answering the ask to review a draft.
+- Creator: `created_by_user_id`,
+  or, for someone without an account, the `link_id` they came through,
+  whose recipient it's credited to,
+  or a `guest_name`, `guest_email`, and `secret_hash`,
+  for someone answering a link anyone can.
 - `assignee_user_id`: one person, or none for the project's writers.
-- `waiting_on`: `assignee` or `requester`, i.e., whose turn it is.
-- `status`: `open`, `done`, or `dismissed`,
-  e.g., declined, cancelled, or rejected.
-- `link_id`: the share link it came through, if any,
-  checked on every save, so revoking a link stops its requests.
+- `waiting_on`: `assignee` or `creator`,
+  whose turn it is in its conversation.
+- `status`: `open`, `done`, or `dismissed`.
 
-A request's lane on a board follows from these:
+A comment todo stays the same todo for its whole life:
+pending on the hub, if from someone untrusted,
+then in the source, once accepted, or straight away if trusted,
+still open, as something to address,
+and done once resolved there, or dismissed if rejected.
+A suggestion is done once merged, or dismissed once closed.
 
-- **Ready**: open and waiting on the assignee.
-- **Waiting**: open and waiting on the requester, e.g., for an answer.
-- **Done**: done or dismissed.
+### `TodoReply`
 
-A reply from whoever it's waiting on passes the turn back,
-so a request asking for input moves to Waiting,
-and back to Ready once answered.
-A request someone assigns themselves is a to-do.
+Conversation on a todo: a question, an answer, or "Done".
+A reply never becomes a todo itself,
+though one could be made from it.
+Anything someone else has to act on is a todo of its own,
+e.g., a comment on a document, which is about the document, not the ask.
+A comment todo's replies are its thread:
+written into the source with it when it's accepted,
+or there already, once it is.
 
-### `RequestItem`
+### Access
 
-A request's timeline, appended to:
-
-- `message`: the ask, a reply, or a note.
-- `comment`: a comment on a document or PDF,
-  with its `path`, `anchor`, e.g., its line and highlighted text,
-  or its place in a PDF, and `decision`:
-  `pending`, `accepted`, or `rejected`.
-  Once in the source, it records the comment's ID there.
-- `changes`: edits on a branch, or in a fork,
-  with its `repo`, `branch`, `pr_number`, `commit_shas`,
-  whether it saves `direct`ly to the default branch,
-  and `decision`: `draft`, `submitted`, `merged`, or `closed`.
-- `event`: e.g., accepted, reassigned, or resolved.
-
-Each has an author, like a request's requester.
-
-### `ShareLink`
-
-A link's access, and nothing about work done through it:
-
-- `token_hash`, to look it up, and `token_encrypted`,
-  so whoever made it can copy it again.
-- `action`: `view`, `comment`, `suggest`, or `edit`,
-  and its target, as a request's.
-- `identity`: anyone with it, any Calkit account,
-  or the recipient's verified email.
-- `trusted`: whether comments made through it go straight in.
-- `recipient_email`, `recipient_name`, and `request_id`,
-  for a request emailed to someone without an account.
-- `expires`, `max_uses`, `use_count`, `revoked`.
-
-Using a link, by joining a project or starting a request,
-counts once against `max_uses`, under a row lock.
-Access a link grants records which link it was.
+- **`UserProjectAccess`**, as now, for the whole project,
+  e.g., an invited collaborator's write access,
+  or read access a link grants when used.
+  It could gain an `expires`, checked where project access is computed.
+- **`ProjectPartAccess`**, for part of a project:
+  a target, as a todo's,
+  an `action`: `view`, `comment`, `suggest`, or `edit`,
+  whether comments are `trusted`, i.e., committed straight in,
+  an optional `expires`, the `todo_id` that granted it,
+  and either a `user_id` or a `link_id`.
+  A target that doesn't exist yet is granted on what encloses it,
+  e.g., a section's document.
+  It's a table of its own, since `UserProjectAccess` is one row per user
+  and project, looked up by that pair,
+  and caches what GitHub grants,
+  so rows for parts would break its lookups,
+  or leak into project-wide checks.
+- **`AccessLink`**, a secret link:
+  `token_hash`, to look it up, and `token_encrypted`,
+  so whoever made it can copy it again,
+  `identity`: anyone with it, any Calkit account,
+  or the recipient's verified email,
+  a recipient's `name` and `email`, for a personal link,
+  `expires`, `max_uses`, `use_count`, `revoked`,
+  and the access it gives:
+  a `UserProjectAccess` role once used,
+  or the `ProjectPartAccess` rows pointing to it.
+  Using one counts once against `max_uses`, under a row lock.
 
 ### `Project.public_collab`
 
 `off`, `comment`, or `suggest`:
 whether anyone who can read the project and signs in with GitHub
-can start a request, commenting or suggesting changes in their fork,
-without being asked.
+can make todos on it without being asked,
+commenting, staged, or suggesting changes in their fork.
 
-## Trust
+## Personal links
 
-- **Writers'** comments and edits go straight into the project,
-  or in a suggestion, if they choose.
-- **Trusted collaborators**, e.g., a PI,
-  given a trusted link or request by an admin,
-  and signed in or with a verified email,
-  have their comments committed straight to the default branch,
-  credited to them.
-- **Everyone else's** comments are staged on the hub until a writer
-  accepts them, which writes them into the source in one commit per file,
-  or rejects them, which deletes them.
-  Their edits are suggestions: a branch the hub's GitHub App pushes,
-  for someone sent a link,
-  or a fork of their own, for the public or someone suggesting unasked.
+A link made for one person, e.g., a PI asked to review a draft:
+
+1. The lead enters their name and email,
+   which the hub keeps with the link, not in its URL,
+   and emails it to them, by default,
+   so having it roughly means having that inbox.
+2. They open it, landing on what they were asked to do,
+   e.g., the section to review,
+   with no sign-up and no name to type.
+3. Their comments are trusted, going straight into the source.
+   Their edits are a suggestion, unless an admin let them edit directly,
+   since those would run in CI with the project's secrets.
+4. They select **Submit** and are done,
+   and are offered an account to keep what they did, never required to.
+
+A personal link has one recipient, expires by default,
+and can be revoked, since anyone holding it can act as them.
+
+## Credit
+
+- A signed-in user with a verified email is a commit's author.
+- A personal link's recipient, vouched for by the lead,
+  is credited with a `Co-authored-by: Name <email>` trailer,
+  which GitHub shows on the commit,
+  linking whichever account has that email.
+  Their email is in history for good,
+  so it's public on a public project,
+  and a mistyped one credits someone else.
+- Someone answering a link anyone can answer is credited with a
+  `Suggested-by: Name` trailer, marked "not signed in",
+  since anyone could give that name,
+  and their email, if given, is kept on the hub.
+
+## Views
+
+- **For you**: open todos assigned to the user,
+  or to the writers of a project they write to,
+  and waiting on the assignee,
+  or created by them and waiting on them,
+  soonest due first, then the latest.
+- **Sent**: todos the user created, assigned to someone else,
+  with each one's status, due date, and what came back,
+  e.g., "4 comments".
+- **Board**: the same todos in lanes:
+  Ready, open and waiting on the assignee;
+  Waiting, open and waiting on the creator, e.g., for an answer;
+  and Done.
+  A reply from whoever it's waiting on passes the turn back.
 
 ## Flows
 
-1. **Owner asks for comments on a document.**
-   A request assigned to the recipient, waiting on them,
-   sent to a Calkit user, who's notified, to an email, which gets a link,
-   or as a link anyone can answer, which starts a request per person,
-   so no one sees another's unaccepted comments.
-   They comment in the document viewer and send,
-   which passes the turn to the owner,
-   who accepts, rejects, or replies, passing it back.
-2. **Owner asks for suggested changes.**
-   As above, with a `changes` item,
+1. **Lead asks a PI to review a draft.**
+   A todo assigned to the PI, or to a personal link for them,
+   targeting the section, with a due date,
+   granting trusted comments on the document.
+   Each comment they make is a comment todo,
+   whose parent is the ask, assigned to the lead.
+   Submitting replies "Done" to the ask and closes it,
+   and the comments show up in the lead's For you,
+   to address and resolve.
+2. **Lead asks someone untrusted for comments.**
+   As above, but through a link anyone can answer,
+   so their comments are pending until the lead accepts them,
+   writing them into the source in one commit per file,
+   or rejects them, deleting them.
+3. **Lead asks for suggested changes.**
+   A todo granting suggest on its target.
+   Their edits are a suggestion todo, answering it,
    submitted as a pull request, which a writer merges or closes.
-3. **Admin asks for edits.**
-   As above, with a `changes` item saving straight to the default branch.
-4. **Admin invites someone to collaborate.**
-   A share link to view or edit the whole project,
-   granting access when used, with no request.
-5. **Someone signs in only to send.**
-   On a public project, a link that needs an account
-   can be answered before signing in;
-   signing in claims the request and sends it.
-6. **Owner opens a project to the public.**
-   With `public_collab` on, a visitor starts a request
-   assigned to the writers,
-   commenting, staged, or suggesting changes in their fork.
-7. **Someone suggests changes unasked.**
-   A request assigned to the writers, with a `changes` item in their fork.
-8. **Writer asks for analysis work.**
-   A request assigned to whoever does the analysis,
-   targeting a figure, stage, or script, saying what to try.
-   It's their to-do, Waiting while they ask questions,
+4. **Admin asks for edits.**
+   As above, granting edit, so the suggestion saves straight to the
+   default branch.
+5. **Lead asks a writer to write something.**
+   A todo targeting what may not exist yet,
+   e.g., the paper's conclusion, granting edit on its document,
+   done once they've written it.
+6. **Writer asks for analysis work.**
+   A todo assigned to whoever does the analysis,
+   targeting a figure, stage, or script, saying what to try,
+   Waiting while they ask questions,
    and done once they've pushed the change.
-9. **Lead makes a to-do.**
-   A request assigned to themselves or someone else,
+7. **Lead makes a todo.**
+   Assigned to themselves, or someone else,
    on the project or any part of it.
-10. **Comment becomes a to-do.**
-    A request targeting a comment by its ID,
-    done once the comment is resolved in the source.
+8. **Admin invites someone to collaborate.**
+   A link, or a direct grant, of a `UserProjectAccess` role,
+   with no todo.
+9. **Owner opens a project to the public.**
+   With `public_collab` on, a visitor's comments and suggestions are todos
+   assigned to the writers, staged or in their fork.
+10. **Someone suggests changes unasked.**
+    A suggestion todo assigned to the writers, in their fork.
 11. **Writer comments.**
-    Committed straight into the source, with no request,
-    unless it asks someone to act, when it can become one.
-12. **Pull request made elsewhere.**
-    A request assigned to the writers, with a `changes` item,
-    found when the project's requests are listed,
-    or, better, from the GitHub App's webhooks.
-
-## Queue
-
-A user's Collaboration page is one list across projects:
-open requests waiting on them first,
-i.e., assigned to them, or to the writers of a project they write to,
-and waiting on the assignee,
-or requested by them and waiting on the requester,
-soonest due first, then the latest,
-then those waiting on others.
-A board groups the same requests by lane.
+    Committed straight into the source, as a comment todo,
+    done once resolved.
+12. **Issue or pull request made on GitHub.**
+    A plain or suggestion todo assigned to the writers,
+    with its comments as replies,
+    kept up to date by the GitHub App's webhooks.
 
 ## Where records live
 
-For now, requests are kept in the hub's database.
-Later, trusted and accepted requests, with their conversation,
-could be written into the project as Git refs, as git-bug does,
-rather than tracked files, so they're distributed with every clone,
-change nothing in the working tree, and can be left out of a public mirror.
+For now, todos and their replies are kept in the hub's database.
+Later, trusted and accepted ones could be written into the project as Git
+refs, as git-bug does, rather than tracked files,
+so they're distributed with every clone,
+change nothing in the working tree,
+and can be left out of a public mirror.
 Anything untrusted and unaccepted stays on the hub.
 
 ## Security
 
-These carry over from the branch's first models:
-
 - A link's token is after the "#" in its URL,
   and the frontend sends it to the API in a header,
   so it's in neither server's logs.
-- Only admins make links or requests that grant access, ask for edits,
-  or are trusted.
-- A commit is credited to someone only with a verified email,
-  since GitHub credits a commit to whichever account has its author email.
-  Otherwise a `Suggested-by` trailer names them,
-  marked "not signed in" for a name anyone could give,
-  and an unverified email never goes in a commit,
-  since history, and every pull request's head on GitHub, is for good.
-- The hub writes staged comments into the source with Calkit's own comment
+- Only admins grant edits, or access to a whole private project.
+- The hub writes comments into the source with Calkit's own comment
   writers, escaping what would run, e.g., a Quarto comment's backticks,
   which knitr and Jupyter run even escaped.
 - A branch in the project's repo runs in its CI
   with a token that can write to it once its pull request is open,
-  so only a link someone was sent, or a writer, makes one.
-  The public answer in forks.
-- Sign-in is put off until sending,
-  so a busy reviewer sees what's asked before making an account,
-  and nothing they save runs in CI until its pull request is open.
+  so only someone sent a link, or a writer, makes one.
+  The public suggest in forks.
 
 ## Open questions
 
-- **Names**: `ProjectRequest` and `RequestItem`,
-  since a bare `Request` collides with FastAPI's,
-  shown in the UI as requests, or a to-do when assigned to oneself?
-- **Trust**: an admin-only option on a link or a request,
-  only for people signed in or with a verified email?
-- **Records**: the hub's database for now, and Git refs later?
+- **Visibility**: who sees a todo and its replies;
+  likely those in it and the project's writers,
+  with public todos a per-project option later,
+  which would also decide whether their refs are pushed to a public mirror.
+- **Assigning by email**: a todo assigned to an email with no account,
+  claimed if they sign up with it,
+  or always through a personal link?
+- **Writers' comments as todos**: whether every comment in the source is
+  a todo, indexed from it, or only those someone assigns.
 
 ## Later
 
 - A `Session`: a stretch of work on a machine or in the hub,
   possibly by several people, with its coding agents and terminals,
-  holding any number of requests' changes.
-- Running a stage on someone's data, as a job a request asks for.
+  holding any number of suggestions.
+- Running a stage on someone's data, as a job a todo asks for.

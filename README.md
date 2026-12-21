@@ -19,6 +19,35 @@
 
 <!-- INCLUDE: docs/index.md -->
 
+Calkit helps connect your documents to your calculations.
+It is designed to enable collaborators of all kinds
+and levels of software engineering expertise
+(including AI coding agents)
+to participate in research projects,
+while keeping everything
+[single-button reproducible](https://doi.org/10.1190/1.1822162)
+and faster to understand and iterate on.
+It does this by including and defining the relationships between
+all of a project's code, data, computational environments,
+and of course writing.
+This is advantageous because the figures aren't necessarily done
+when the writing starts,
+and there's no reason you can't start writing before the
+analysis is done.
+
+Calkit is not a literate programming tool like
+Jupyter Notebook, Quarto, or MyST,
+which integrate calculations and prose into the same files.
+Instead Calkit takes a more modular approach.
+Figures, tables, and results can be generated in their
+own scripts or notebooks,
+while easily being included and synced in documents of many formats
+(including those that enable literate programming).
+This enables the analysis and writing stages of a project
+to be worked on with greater focus,
+without the fragmentation and loss of context that comes with
+manual transfers between tools.
+
 Calkit makes it easy to create
 [single-button reproducible](https://doi.org/10.1190/1.1822162)
 research projects.
@@ -60,6 +89,8 @@ Research can benefit in similar ways.
 ![pipeline](https://docs.calkit.org/img/pipeline.png)
 
 ## Why Calkit?
+
+If your research has any long running calculations...
 
 The tools to create single-button reproducible
 research projects already exist, e.g.,

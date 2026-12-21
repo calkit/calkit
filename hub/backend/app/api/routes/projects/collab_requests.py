@@ -294,6 +294,36 @@ def get_request_by_token(
     return request
 
 
+def complete_request(
+    session: Session,
+    request: CollabRequest | None,
+    user_id: uuid.UUID | None,
+    email: str | None,
+    accepted: bool = False,
+) -> None:
+    """Mark a request completed once answered: one for someone when they
+    answer it, and one for anyone with its link once an answer is accepted,
+    e.g., its pull request merged, though its link still works.
+
+    One open to anyone who can read the project stays open.
+    """
+    if (
+        request is None
+        or request.direction != "outbound"
+        or request.status not in ("pending", "accepted")
+        or is_open(request)
+        or not (accepted or has_recipient(request))
+    ):
+        return
+    now = utcnow()
+    request.status = "completed"
+    request.completed = now
+    request.completed_by_user_id = user_id
+    request.completed_by_email = None if user_id else email
+    request.updated = now
+    session.add(request)
+
+
 def get_n_uses(session: Session, request: CollabRequest) -> int:
     """How many times a request has been used: by accepting one that grants
     access, or starting a change set answering it, which someone doing both

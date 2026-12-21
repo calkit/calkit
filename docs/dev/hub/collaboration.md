@@ -126,7 +126,11 @@ are often what holds research up.
 A request is answered in any number of change sets,
 each linked to it, so it's known which link or ask a change came from.
 One sent to someone is completed when their change set is submitted,
-or, for an edit, saved; a link for anyone stays open.
+or, for an edit, saved;
+a link for anyone is completed once an answer is accepted,
+e.g., its pull request merged or its comments accepted,
+though its link still works,
+and one open to anyone who can read the project stays open.
 Its status is checked on every save,
 so cancelling or expiring one stops its change sets saving.
 

@@ -47,6 +47,7 @@ from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
 from app.api.routes.projects.collab_requests import (
     can_write,
     check_request,
+    complete_request,
     get_n_uses,
     get_request_by_token,
     has_recipient,
@@ -332,6 +333,26 @@ def _refresh_status(
     """Catch a submitted change set up with its pull request, merged,
     closed, or reopened on GitHub.
     """
+
+    # Merged, i.e., accepted, or closed, it's done, as is the request it
+    # answers once merged, until reopened
+    def finish() -> None:
+        record.archived = utcnow()
+        if record.status == "merged":
+            complete_request(
+                session,
+                record.request,
+                record.user_id,
+                record.author_email,
+                accepted=True,
+            )
+
+    # E.g., one merged before being finished was
+    if record.status in ("merged", "closed") and record.archived is None:
+        finish()
+        session.add(record)
+        session.commit()
+        session.refresh(record)
     # Closed ones too, since a pull request can be reopened, but not one
     # checked lately
     if record.status not in ("submitted", "closed") or not record.pr_number:
@@ -367,9 +388,8 @@ def _refresh_status(
     if status == record.status:
         return
     record.status = status
-    # Merged, i.e., accepted, or closed, it's done, until reopened
     if status in ("merged", "closed") and record.archived is None:
-        record.archived = utcnow()
+        finish()
     elif status == "submitted":
         record.archived = None
     session.add(record)
@@ -654,24 +674,18 @@ def get_suggester(user: User | None, record: ChangeSet) -> str:
 
 def _complete(session: Session, record: ChangeSet, user: User | None) -> None:
     """Mark the request a change set answers completed, if it was for
-    someone, rather than anyone with its link, who may answer it again.
+    someone, rather than anyone with its link, whose is completed once the
+    change set's accepted.
     """
-    request = record.request
-    if (
-        request is None
-        or request.direction != "outbound"
-        or request.status not in ("pending", "accepted")
-        or not has_recipient(request)
-    ):
-        return
-    request.status = "completed"
-    request.completed = utcnow()
-    request.completed_by_user_id = user.id if user else None
-    request.completed_by_email = (
-        None if user else record.author_email or request.recipient_email
+    complete_request(
+        session,
+        record.request,
+        user.id if user else None,
+        None
+        if user
+        else record.author_email
+        or (record.request.recipient_email if record.request else None),
     )
-    request.updated = utcnow()
-    session.add(request)
 
 
 def _import_pull_requests(
@@ -788,7 +802,12 @@ def get_project_change_sets(
     ).all()
     for record in records:
         _refresh_status(session, project, current_user, record)
-    return [_to_public(project, r) for r in records]
+    # Leaving out those that finished just now, or started again
+    return [
+        _to_public(project, r)
+        for r in records
+        if request_id is not None or (r.archived is not None) == archived
+    ]
 
 
 def get_writable_clause(user: User) -> Any:

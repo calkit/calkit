@@ -31,6 +31,7 @@ from app.api.routes.projects.change_sets import (
 from app.api.routes.projects.collab_requests import (
     can_write,
     check_request,
+    complete_request,
     get_request_by_token,
     has_recipient,
     is_open,
@@ -39,7 +40,6 @@ from app.api.routes.projects.core import (
     _github_token_for_repo,
     _normalize_artifact_file_path,
 )
-from app.core import utcnow
 from app.git import expire_shared_read_clone
 from app.models import (
     CollabRequest,
@@ -516,25 +516,16 @@ def post_project_pending_comments_acceptance(
         commit_shas.append(str(resp.json()["commit"]["sha"]))
     if commit_shas:
         expire_shared_read_clone(project)
-    # A request for someone is done once what they said is accepted
-    now = utcnow()
+    # A request is done once what was said answering it is accepted
     for c in comments:
-        request = c.request
-        if (
-            request is not None
-            and has_recipient(request)
-            and request.status in ("pending", "accepted")
-        ):
-            request.status = "completed"
-            request.completed = now
-            request.completed_by_user_id = c.user_id
-            request.completed_by_email = (
-                None
-                if c.user_id
-                else c.author_email or request.recipient_email
-            )
-            request.updated = now
-            session.add(request)
+        complete_request(
+            session,
+            c.request,
+            c.user_id,
+            c.author_email
+            or (c.request.recipient_email if c.request else None),
+            accepted=True,
+        )
         session.delete(c)
     session.commit()
     return PendingCommentsAccepted(

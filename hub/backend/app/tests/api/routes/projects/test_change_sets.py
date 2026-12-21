@@ -427,21 +427,45 @@ def test_project_change_sets(client: TestClient, db: Session) -> None:
         resp = client.get(base, headers=headers)
         assert [s["id"] for s in resp.json()] == [cid3, cid2, doc_cid, cid]
         fake.merged.add(7)
+        # Done once merged, so no longer listed as open
         resp = client.get(base, headers=headers)
         assert [s["status"] for s in resp.json()] == [
             "open",
             "submitted",
             "open",
-            "merged",
         ]
         resp = client.get(f"{base}/{cid}", headers=headers)
         assert resp.json()["status"] == "merged"
-        # Done once merged, so no longer listed as open
         assert resp.json()["archived"]
-        resp = client.get(base, headers=headers)
-        assert cid not in [s["id"] for s in resp.json()]
         resp = client.get(f"{base}/{cid}", headers=headers)
         assert resp.json()["problem"] == "Change set merged"
+        # Merged before being finished, its link's request too, which is
+        # done once an answer is accepted, though its link still works
+        link_token = make_request(action="comment", identity="anyone")
+        link = get_request(link_token)
+        early = ChangeSet(
+            project_id=project.id,
+            number=50,
+            user_id=guest.id,
+            request_id=link.id,
+            status="merged",
+            pr_number=50,
+            branch="early",
+        )
+        db.add(early)
+        db.commit()
+        resp = client.get(base, headers=headers)
+        assert str(early.id) not in [s["id"] for s in resp.json()]
+        db.refresh(early)
+        assert early.archived is not None
+        assert get_request(link_token).status == "completed"
+        resp = client.post(
+            base, json={"request_token": link_token}, headers=headers
+        )
+        assert resp.status_code == 200, resp.text
+        db.delete(early)
+        db.delete(db.get(ChangeSet, uuid.UUID(resp.json()["id"])))
+        db.commit()
         # Closed on GitHub, then reopened
         fake.closed.add(8)
         resp = client.get(f"{base}/{cid2}", headers=headers)

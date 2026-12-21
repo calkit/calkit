@@ -3384,7 +3384,7 @@
             }
           ],
           "default": null,
-          "description": "Values in this output file that documents show by name, e.g., [{name: fit-slope, key: fit.slope}], which makes it a result.",
+          "description": "Values in this output file that documents show by name, e.g., [{name: fit-slope, key: fit.slope}]. Naming values doesn't make the file a result; 'kind: result' does.",
           "title": "Values"
         }
       },
@@ -9626,7 +9626,7 @@
             }
           ],
           "default": null,
-          "description": "Values in this output file that documents show by name, e.g., [{name: fit-slope, key: fit.slope}], which makes it a result.",
+          "description": "Values in this output file that documents show by name, e.g., [{name: fit-slope, key: fit.slope}]. Naming values doesn't make the file a result; 'kind: result' does.",
           "title": "Values"
         }
       },
@@ -13261,7 +13261,7 @@
             }
           ],
           "default": null,
-          "description": "Which value within the file this result refers to, e.g., 'metrics.mean'. Omit it when the result is the whole file.",
+          "description": "Which part of the file this result is, e.g., 'fit' or 'fit.slope'. Omit it when the result is the whole file.",
           "title": "Key"
         },
         "name": {
@@ -13274,7 +13274,7 @@
             }
           ],
           "default": null,
-          "description": "A short handle for referring to this result, which stays stable if the file is renamed. With a key, it names that value, which documents show by the name alone. Optional, since the path and key already identify it.",
+          "description": "A short handle for referring to this result, which stays stable if the file is renamed. With a key, it names the part of the file there, which documents show by the name alone when it's one value. Optional, since the path and key already identify it.",
           "title": "Name"
         },
         "path": {
@@ -14774,7 +14774,7 @@
             }
           ],
           "default": null,
-          "description": "Values in this output file that documents show by name, e.g., [{name: fit-slope, key: fit.slope}], which makes it a result.",
+          "description": "Values in this output file that documents show by name, e.g., [{name: fit-slope, key: fit.slope}]. Naming values doesn't make the file a result; 'kind: result' does.",
           "title": "Values"
         }
       },

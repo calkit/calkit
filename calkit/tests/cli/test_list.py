@@ -421,6 +421,82 @@ def test_list_results(tmp_dir):
         ["calkit", "list", "results", "--json", "--declared-only"], text=True
     )
     assert json.loads(out) == []
+    # A result is declared by its output's kind, or in results, with a key
+    # for part of a file, and shown with its named values, or its keys
+    with open("results/fit.json", "w") as f:
+        json.dump({"slope": 2.0, "r2": 0.99, "n": 50}, f)
+    with open("results/sweep.json", "w") as f:
+        json.dump({"best": {"x": 3, "y": 1.5}, "all": [1, 2]}, f)
+    with open("results/other.json", "w") as f:
+        json.dump({"a": 1}, f)
+    ck_info = calkit.load_calkit_info()
+    ck_info["results"] = [
+        {
+            "path": "results/sweep.json",
+            "key": "best",
+            "name": "sweep-best",
+            "title": "Best point of the sweep",
+        }
+    ]
+    ck_info["pipeline"] = {
+        "stages": {
+            "fit": {
+                "kind": "shell-command",
+                "command": "echo",
+                "outputs": [
+                    {
+                        "path": "results/fit.json",
+                        "kind": "result",
+                        "name": "fit",
+                        "title": "Line fit",
+                        "values": [{"name": "fit-slope", "key": "slope"}],
+                    },
+                    {
+                        "path": "results/other.json",
+                        "values": [{"name": "other-a", "key": "a"}],
+                    },
+                ],
+            }
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    out = subprocess.check_output(
+        ["calkit", "list", "results", "--json"], text=True
+    )
+    entries = {e.get("name") or e["path"]: e for e in json.loads(out)}
+    assert entries["fit"]["detected"] is False
+    assert entries["fit"]["stages"] == ["fit"]
+    assert [
+        (v["name"], v["key"], v["value"]) for v in entries["fit"]["values"]
+    ] == [("fit-slope", "slope", "2.0")]
+    assert [
+        (v["key"], v["value"]) for v in entries["sweep-best"]["values"]
+    ] == [
+        ("best.x", "3"),
+        ("best.y", "1.5"),
+    ]
+    # Naming an output's values doesn't make it a result
+    assert entries["results/other.json"]["detected"] is True
+    assert "values" not in entries["results/other.json"]
+    out = subprocess.check_output(["calkit", "list", "results"], text=True)
+    assert "fit: Line fit" in out
+    assert "results/fit.json, from fit" in out
+    assert "fit-slope" in out and "2.0" in out
+    assert "sweep-best: Best point of the sweep" in out
+    assert "results/sweep.json at best" in out
+    found = out.split("Not declared")[1]
+    assert "results/other.json" in found and "results/fit.json" not in found
+    out = subprocess.check_output(
+        ["calkit", "list", "results", "--declared-only"], text=True
+    )
+    assert "Not declared" not in out
+    # Showing one by name shows its part of the file
+    out = subprocess.check_output(
+        ["calkit", "show", "result", "sweep-best"], text=True
+    )
+    assert "sweep-best: Best point of the sweep" in out
+    assert "best.x" in out and "all" not in out
 
 
 def test_list_presentations(tmp_dir):
@@ -723,6 +799,7 @@ def test_list_values_and_documents(tmp_dir):
                     "outputs": [
                         {
                             "path": "results/fit.json",
+                            "kind": "result",
                             "name": "fit",
                             "title": "Fit",
                             "values": [{"name": "slope", "key": "fit.slope"}],
@@ -746,10 +823,7 @@ def test_list_values_and_documents(tmp_dir):
     values = json.loads(result.output)
     assert [
         (v["name"], v["key"], v["value"], v["stages"]) for v in values
-    ] == [
-        ("r2", "r2", 0.9, ["fit"]),
-        ("slope", "fit.slope", 2.5, ["fit"]),
-    ]
+    ] == [("slope", "fit.slope", 2.5, ["fit"])]
     result = runner.invoke(calkit_app, ["ls", "docs", "--json"])
     assert result.exit_code == 0, result.output
     assert [(d["path"], d["type"]) for d in json.loads(result.output)] == [

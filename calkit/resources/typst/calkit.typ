@@ -106,9 +106,8 @@
     let name = str(e.name)
     let key = e.at("key", default: none)
     let legacy = counts.at(name) > 1 or name.match(regex("^[A-Za-z0-9][A-Za-z0-9_-]*$")) == none
-    let kind = if key == none or legacy { "result" } else { "value" }
-    if kind == "result" and name in out.result { continue }
-    out = add(out, kind, name, (path: _norm(e.path), key: if kind == "value" { key }))
+    if name in out.result { continue }
+    out = add(out, "result", name, (path: _norm(e.path), key: if not legacy { key }))
   }
   let stages = info.at("pipeline", default: none)
   stages = if type(stages) == dictionary { stages.at("stages", default: none) }
@@ -119,9 +118,7 @@
     for o in _list(outputs) {
       if type(o) != dictionary or "path" not in o { continue }
       let path = _norm(prefix + o.path)
-      // One naming values is a result, which needn't say so
-      let values = _list(o.at("values", default: none))
-      let kind = o.at("kind", default: if values.len() > 0 { "result" } else { none })
+      let kind = o.at("kind", default: none)
       if o.at("name", default: none) != none and kind != none {
         out = add(out, kind, o.name, (path: path, key: none))
       }
@@ -577,7 +574,9 @@
 // results file by its path, or a result's name, and key
 #let ckvalue(source, key: none, format: none, ..args) = {
   let key = if args.pos().len() > 0 { args.pos().at(0) } else if key != none { key } else {
-    _names().value.at(source, default: (key: none)).key
+    // A value's name, or a result's with a key, which is the part there
+    let names = _names()
+    names.value.at(source, default: names.result.at(source, default: (key: none))).key
   }
   let path = _results_path(source)
   if path in _missing { return _mark(path, "??") }

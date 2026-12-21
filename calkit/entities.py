@@ -48,9 +48,12 @@ def get_entities(ck_info: dict) -> dict[str, dict[str, Entity]]:
     """A project's named entities by kind and name, from calkit.yaml's
     sections and its stages' outputs.
 
-    A result with a key names a value, and one without names the file.
-    Results and values share names, since a document's ``ckvalue`` looks
-    in both. Two entities with one name, unless they're the same thing
+    A result is declared on purpose, in ``results`` or as a stage output
+    of ``kind: result``, and with a key it's the part of its file at that
+    key, so one file can hold several. Values are keys into a file, named
+    on its stage's output, and naming them doesn't make the file a
+    result. Results and values share names, since a document's
+    ``ckvalue`` looks in both. Two entities with one name, unless they're the same thing
     declared twice, e.g., a figure a stage outputs and the figures section
     gives a title, is an error, since a reference to it would be ambiguous,
     and so is one thing with two names. A name in ``results`` that
@@ -163,7 +166,7 @@ def get_entities(ck_info: dict) -> dict[str, dict[str, Entity]]:
         key = entry.get("key")
         add(
             Entity(
-                "value" if key else "result",
+                "result",
                 str(entry["name"]),
                 path,
                 str(key) if key else None,
@@ -186,10 +189,7 @@ def get_entities(ck_info: dict) -> dict[str, dict[str, Entity]]:
             path = norm(output.get("path"), stage.get("wdir"))
             if path is None:
                 continue
-            # One naming values is a result, which needn't say so
-            output_kind = output.get("kind") or (
-                "result" if output.get("values") else None
-            )
+            output_kind = output.get("kind")
             if output.get("name") and output_kind:
                 add(
                     Entity(
@@ -218,6 +218,19 @@ def get_entities(ck_info: dict) -> dict[str, dict[str, Entity]]:
                         )
                     )
     return out
+
+
+def get_value(
+    entities: dict[str, dict[str, Entity]], name: str
+) -> Entity | None:
+    """The value a document shows by a name alone: a named value, or else a
+    result with a key, which is the part of its file at that key.
+    """
+    value = entities.get("value", {}).get(name)
+    if value is not None:
+        return value
+    result = entities.get("result", {}).get(name)
+    return result if result is not None and result.key else None
 
 
 def get_path(ck_info: dict, kind: str, name: str) -> str | None:

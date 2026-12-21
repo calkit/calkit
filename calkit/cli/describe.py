@@ -459,7 +459,8 @@ def describe_project(
         "description": ck_info.get("description"),
         "figures": count_named(figures),
         "tables": count_named(tables),
-        "results": count_named(results),
+        # Declared, rather than every results file found
+        "results": count_named([r for r in results if not r["detected"]]),
         "values": len(entities.get("value", {})),
         "datasets": count_named(datasets),
         "documents": {
@@ -537,12 +538,19 @@ def _describe_entity(kind: str, ref: str, as_json: bool) -> None:
 
     ck_info = calkit.load_calkit_info()
     try:
-        entities = calkit.entities.get_entities(ck_info).get(kind, {})
+        registry = calkit.entities.get_entities(ck_info)
     except ValueError as e:
         raise_error(str(e))
-    entity = entities.get(ref)
+    entities = registry.get(kind, {})
+    # A result with a key is a value too, shown by its name alone
+    entity = (
+        calkit.entities.get_value(registry, ref)
+        if kind == "value"
+        else entities.get(ref)
+    )
     if entity is None and kind == "value":
-        known = ", ".join(sorted(entities)) or "none"
+        keyed = {n for n, e in registry.get("result", {}).items() if e.key}
+        known = ", ".join(sorted({*entities, *keyed})) or "none"
         raise_error(f"No value named {ref} (named values: {known})")
     if entity is None:
         entity = next((e for e in entities.values() if e.path == ref), None)

@@ -28,8 +28,14 @@ def test_get_entities():
                         },
                         {
                             "path": "out/fit.json",
+                            "kind": "result",
                             "name": "fit-out",
+                            "title": "Line fit",
                             "values": [{"name": "slope", "key": "fit.slope"}],
+                        },
+                        {
+                            "path": "out/sweep.json",
+                            "values": [{"name": "best", "key": "best.x"}],
                         },
                     ],
                 }
@@ -41,14 +47,24 @@ def test_get_entities():
     assert entities["figure"] == {
         "fit": Entity("figure", "fit", "figures/fit.png", None, "figures")
     }
-    assert entities["result"]["fit-results"].path == "results/fit.json"
-    # An output naming values is a result without saying so
-    assert entities["result"]["fit-out"].path == "analysis/out/fit.json"
-    # A result with a key names a value, and outputs are relative to wdir
-    assert {n: (e.path, e.key) for n, e in entities["value"].items()} == {
-        "r2": ("results/fit.json", "r2"),
-        "slope": ("analysis/out/fit.json", "fit.slope"),
+    # A result is declared, in results, with a key for part of its file,
+    # or by its output's kind, and outputs are relative to wdir
+    assert {
+        n: (e.path, e.key, e.title) for n, e in entities["result"].items()
+    } == {
+        "fit-results": ("results/fit.json", None, None),
+        "r2": ("results/fit.json", "r2", None),
+        "fit-out": ("analysis/out/fit.json", None, "Line fit"),
     }
+    # Naming an output's values doesn't make it a result
+    assert {n: (e.path, e.key) for n, e in entities["value"].items()} == {
+        "slope": ("analysis/out/fit.json", "fit.slope"),
+        "best": ("analysis/out/sweep.json", "best.x"),
+    }
+    # A document shows a value, or a result with a key, by its name alone
+    assert calkit.entities.get_value(entities, "slope").key == "fit.slope"
+    assert calkit.entities.get_value(entities, "r2").key == "r2"
+    assert calkit.entities.get_value(entities, "fit-results") is None
     assert calkit.entities.get_path(ck_info, "figure", "fit") == (
         "figures/fit.png"
     )

@@ -336,8 +336,8 @@ class PathOutput(Model):
     values: list[NamedValue] | None = Field(
         default=None,
         description="Values in this output file that documents show by "
-        "name, e.g., [{name: fit-slope, key: fit.slope}], which makes it a "
-        "result.",
+        "name, e.g., [{name: fit-slope, key: fit.slope}]. Naming values "
+        "doesn't make the file a result; 'kind: result' does.",
     )
     storage: Literal["git", "dvc", "dvc-zip"] | None = Field(
         default="dvc",
@@ -376,9 +376,10 @@ class PathOutput(Model):
             )
         if self.values and self.kind not in (None, "result"):
             raise ValueError("Only a result output can name 'values'")
-        # One naming values is a result, which needn't say so
-        if self.name is not None and self.kind is None and not self.values:
-            raise ValueError("A named output needs a 'kind'")
+        if self.name is not None and self.kind is None:
+            raise ValueError(
+                "A named output needs a 'kind', e.g., 'kind: result'"
+            )
         return self
 
     def get_ignore_patterns(self, wdir: str | None = None) -> list[str]:

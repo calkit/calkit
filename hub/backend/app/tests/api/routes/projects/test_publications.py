@@ -1002,7 +1002,7 @@ def test_post_project_typst_components(
         assert body["provenance"] is None
         assert body["files"] == ["calkit.yaml"]
         post(path="paper/paper.md", status=422)
-        # Names resolve to what calkit.yaml names, a value's with its key
+        # Names resolve to what calkit.yaml names, a result's with its key
         body = post(
             {"paper/paper.typ": '#ckfigure("plot")\n#ckvalue("x-val")\n'}
         )
@@ -1023,7 +1023,7 @@ def test_post_project_typst_components(
             for e in resp.json()
         } == {
             ("result", "fit", "results/m.json", None, None),
-            ("value", "x-val", "results/m.json", "x", None),
+            ("result", "x-val", "results/m.json", "x", None),
             ("figure", "plot", "figures/plot.png", None, "Plot"),
         }
         # A path named many times is listed once, and more unsaved text

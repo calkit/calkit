@@ -3044,7 +3044,7 @@ def results_by_name(ck_info: dict) -> dict[str, str | tuple[str, str]]:
     import calkit.entities
 
     entities = calkit.entities.get_entities(ck_info)
-    named_values = entities.get("value", {})
+    registered = {*entities.get("value", {}), *entities.get("result", {})}
     out: dict[str, str | tuple[str, str]] = {}
     entries = ck_info.get("results")
     for entry in entries if isinstance(entries, list) else []:
@@ -3052,13 +3052,13 @@ def results_by_name(ck_info: dict) -> dict[str, str | tuple[str, str]]:
             continue
         name = entry.get("name")
         path = entry.get("path")
-        # One with a key names a value, added below, unless its name
-        # couldn't be one, which is still read as a result's, as before
+        # Added below, unless its name couldn't be one, which is still
+        # read as a result's, as before
         if (
             not name
             or not isinstance(name, str)
             or not path
-            or name in named_values
+            or name in registered
         ):
             continue
         if name in out and out[name] != path:
@@ -3067,8 +3067,9 @@ def results_by_name(ck_info: dict) -> dict[str, str | tuple[str, str]]:
                 f"'{path}'); names must be unique to refer to one"
             )
         out[name] = Path(str(path)).as_posix()
+    # One with a key shows the part of its file there by its name alone
     for name, result in entities.get("result", {}).items():
-        out.setdefault(name, result.path)
+        out[name] = (result.path, result.key) if result.key else result.path
     for name, value in entities.get("value", {}).items():
         out[name] = (value.path, value.key or "")
     return out

@@ -498,7 +498,9 @@ def test_describe_project(tmp_dir):
     desc = json.loads(result.output)
     assert (desc["name"], desc["title"]) == ("p", "A project")
     assert desc["figures"] == {"count": 1, "named": 1}
-    assert desc["values"] == 1
+    # A result with a key is a result, not a named value
+    assert desc["results"] == {"count": 1, "named": 1}
+    assert desc["values"] == 0
     assert desc["documents"] == {
         "publications": 1,
         "presentations": 1,

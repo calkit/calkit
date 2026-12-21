@@ -5232,9 +5232,32 @@ def list_artifacts(
     if ck_info is None:
         ck_info = calkit.load_calkit_info(wdir=wdir)
     declared = [o for o in ck_info.get(kind) or [] if isinstance(o, dict)]
+    # Or declared on the stage output that makes it, by its kind
+    listed = {o.get("path") for o in declared}
+    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    for stage_name, stage in stages.items():
+        if not isinstance(stage, dict):
+            continue
+        for output in stage.get("outputs") or []:
+            if (
+                not isinstance(output, dict)
+                or output.get("kind") != kind.removesuffix("s")
+                or not isinstance(output.get("path"), str)
+            ):
+                continue
+            path = posixpath.normpath(
+                posixpath.join(stage.get("wdir") or "", output["path"])
+            )
+            if path not in listed:
+                declared.append(
+                    {
+                        "path": path,
+                        "declared_in": f"pipeline.stages.{stage_name}.outputs",
+                    }
+                )
+                listed.add(path)
     entries = [{**o, "detected": False} for o in declared]
     if not declared_only:
-        listed = {o.get("path") for o in declared}
         found = calkit.detect.detect_project_artifacts(
             wdir=wdir, ck_info=ck_info
         )

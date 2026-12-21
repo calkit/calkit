@@ -1140,7 +1140,11 @@ def read_ck_usage(
             second = None
         if "#" in first + (second or ""):
             continue
-        entity = entities.get(kind, {}).get(first)
+        entity = (
+            calkit.entities.get_value(entities, first)
+            if kind == "value"
+            else entities.get(kind, {}).get(first)
+        )
         if kind == "value" and second is None:
             component = CkComponent(
                 kind,
@@ -2140,7 +2144,11 @@ def expand_ck_components(
             return match.group(0)
         # A brace group after a name isn't its argument
         rest = ""
-        entity = entities.get(kind, {}).get(first.strip())
+        entity = (
+            calkit.entities.get_value(entities, first.strip())
+            if kind == "value"
+            else entities.get(kind, {}).get(first.strip())
+        )
         result = entities.get("result", {}).get(first.strip())
         if entity is not None:
             if second is not None:

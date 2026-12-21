@@ -41,6 +41,18 @@ These are decided:
 - **A value is linked by its own name,
   or by a set's name or path with a key,**
   as documents write it, e.g., `\ckvalue{fit-results}{rmse}`.
+- **A result is declared, never implied:**
+  <!-- TODO: needs human review -->
+  in `results`, or as a stage output of `kind: result`,
+  with a name, and a title and description that someone who knows what
+  the project is about, but not how it works, could read on their own.
+  Naming an output's values doesn't make it a result,
+  so a project's results are the findings someone chose to put forward,
+  not every JSON file a stage writes.
+  A result's values are the keys in it,
+  and one file can hold several results, each at its own key.
+  `calkit list results` shows each with its values:
+  those named in it, or else all its keys.
 - **A value and a set of values can't share a name,**
   since allowing it later breaks nothing, and forbidding it later would.
 - **Values Calkit stores itself,**
@@ -92,10 +104,12 @@ as keys in calkit.yaml.
 <!-- TODO: needs human review -->
 - **By path, with an optional name:** figures, tables, datasets,
   documents, and results, in their sections or on the stage output that
-  makes them, and values, i.e., entries in `results` with a `key`, or an
-  output's `values`.
-  A value's name is shown alone, e.g., `#ckvalue("fit-slope")`;
-  a result's name with a key is the value at that key,
+  makes them, and values, i.e., an output's `values`.
+  <!-- TODO: needs human review -->
+  An entry in `results` with a `key` is the result at that key,
+  which documents show by its name alone, as they do a value,
+  e.g., `#ckvalue("fit-slope")`;
+  a result's name with a key is the value at that key in its file,
   e.g., `#ckvalue("metrics", "n")`, as before values had names;
   a value's name with a key reads its file the same way.
 - **By kind, without a name:** a notebook's `cell_outputs`,
@@ -122,6 +136,9 @@ A path is where an entity is stored, if it's stored on its own:
   Series, e.g., `n_samples` 55, `mean` 55.445, and `std` 544.343,
   stored as a file, e.g., JSON, or as a key within one, since a result
   can nest others.
+  <!-- TODO: needs human review -->
+  It's declared rather than inferred,
+  so the project's results are the ones someone chose to name.
 - **A table** is rows and columns, like a DataFrame.
 - **A value** is one key into a result, e.g., `results/fit.json` and
   `fit.slope`, so it's a first-class entity without a file of its own.
@@ -155,9 +172,18 @@ pipeline:
           kind: figure
           name: fit
         - path: results/fit.json
+          kind: result
+          name: fit-results
+          title: Line fit to the calibration data
           values:
             - name: fit-slope
               key: fit.slope
+results:
+  # Part of a file as a result of its own
+  - name: sweep-best
+    path: results/sweep.json
+    key: best
+    title: Best point of the parameter sweep
 figures:
   # Something no stage makes, or a title for one that a stage does
   - name: setup-photo
@@ -209,6 +235,13 @@ Whether new documents may still use paths is open, below.
 `calkit list figures`, `calkit list values`, and so on list the registry,
 wherever each entity was declared,
 and the hub shows the same list on each kind's page.
+
+<!-- TODO: needs human review -->
+
+`calkit list results` shows each declared result's name, title,
+and values as a table of keys and values,
+so the project's findings read at a glance,
+then lists the results files found but not declared.
 
 Since names are what references and comments hold,
 renaming one is the breaking change, not moving a file.

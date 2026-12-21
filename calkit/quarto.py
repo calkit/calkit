@@ -3227,14 +3227,14 @@ def get_provenance_records(
     # As Calkit reads calkit.yaml, since Pandoc's YAML reader takes some
     # keys for other types, e.g., n for false
     try:
-        named = calkit.entities.get_entities(ck_info).get("value", {})
+        entities = calkit.entities.get_entities(ck_info)
     except ValueError:
-        named = {}
+        entities = {}
+    results = entities.get("result", {})
+    # A result with a key is shown by its name alone too
+    named = {n: e for n, e in results.items() if e.key}
+    named.update(entities.get("value", {}))
     names = {n: {"path": e.path, "key": e.key} for n, e in named.items()}
-    try:
-        results = calkit.entities.get_entities(ck_info).get("result", {})
-    except ValueError:
-        results = {}
     return {
         "components": records,
         "values": value_records,

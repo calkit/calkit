@@ -2697,7 +2697,7 @@ Options:
 
 List results in the project.
 
-Shown with the stage that writes each one, which is what 'calkit run' would use to bring it up to date.
+A declared result, in calkit.yaml's results or as a stage output of 'kind: result', is shown with its values: those calkit.yaml names in it, or else its keys. Each is shown with the stage that writes it, which is what 'calkit run' would use to bring it up to date. Result files found but not declared are listed after them.
 
 Usage:
 

@@ -844,9 +844,11 @@ const DocumentEditor = ({
         const entity = named.get(`${c.kind}:${c.path}`)
         return entity ? { ...c, path: entity.path, name: c.path } : c
       }
-      // A value's name alone, or a result's name or a value's file with
-      // a key
-      const value = named.get(`value:${c.path}`)
+      // A value's name alone, or a result's with a key, which is the part
+      // of its file there, or a result's name or a value's file with a key
+      const keyed = named.get(`result:${c.path}`)
+      const value =
+        named.get(`value:${c.path}`) ?? (keyed?.key ? keyed : undefined)
       if (!c.key && value) {
         return { ...c, path: value.path, key: value.key ?? "", name: c.path }
       }

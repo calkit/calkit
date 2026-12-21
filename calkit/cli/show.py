@@ -576,10 +576,20 @@ def show_result(
     import calkit.pipeline
     import calkit.results
 
+    # By its name, a result is the part of its file at its key, if any
+    result_entity = None
     if os.path.isfile("calkit.yaml"):
-        path = calkit.entities.resolve_path(
-            calkit.load_calkit_info(), "result", path
-        )
+        ck_info = calkit.load_calkit_info()
+        if calkit.entities.NAME_RE.match(path):
+            try:
+                result_entity = (
+                    calkit.entities.get_entities(ck_info)
+                    .get("result", {})
+                    .get(path)
+                )
+            except ValueError:
+                pass
+        path = calkit.entities.resolve_path(ck_info, "result", path)
     content = None
     if git_ref is not None:
         try:
@@ -602,6 +612,8 @@ def show_result(
         for key in value.split(",")
         if key.strip()
     ]
+    if not selected and result_entity is not None and result_entity.key:
+        selected = [result_entity.key]
     try:
         result = calkit.results.read_result(
             path, content=content, keys=selected or None, depth=depth
@@ -616,6 +628,8 @@ def show_result(
     from rich.markup import escape
     from rich.table import Table
 
+    if result_entity is not None and result_entity.title:
+        typer.echo(f"{result_entity.name}: {result_entity.title}")
     typer.echo(path + (f" @ {git_ref}" if git_ref else ""))
     rendered = Table(header_style="bold", box=box.SIMPLE, pad_edge=False)
     rendered.add_column("key")

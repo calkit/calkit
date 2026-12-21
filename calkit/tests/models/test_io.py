@@ -169,3 +169,19 @@ def test_path_output_names():
     ]
     with pytest.raises(ValueError, match="needs a .kind."):
         PathOutput(path="a.png", name="a")
+    # Naming its values doesn't make it a result, so a name still needs one
+    with pytest.raises(ValueError, match="needs a .kind."):
+        PathOutput(path="a.json", name="a", values=[{"name": "x", "key": "k"}])
+    assert (
+        PathOutput(
+            path="a.json",
+            kind="result",
+            name="a",
+            values=[{"name": "x", "key": "k"}],
+        ).kind
+        == "result"
+    )
+    with pytest.raises(ValueError, match="Only a result"):
+        PathOutput(
+            path="a.png", kind="figure", values=[{"name": "x", "key": "k"}]
+        )

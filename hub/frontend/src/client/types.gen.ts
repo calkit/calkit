@@ -9480,7 +9480,7 @@ export type TodoReplyPost = {
   /**
    * Body
    */
-  body: string
+  body?: string | null
   /**
    * Status
    */
@@ -20663,9 +20663,11 @@ export type PostProjectTodoReplyError =
 
 export type PostProjectTodoReplyResponses = {
   /**
+   * Response Projects-Post Project Todo Reply
+   *
    * Successful Response
    */
-  200: TodoReplyPublic
+  200: TodoReplyPublic | null
 }
 
 export type PostProjectTodoReplyResponse =

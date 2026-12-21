@@ -11,7 +11,12 @@ import {
 import { Box } from "@chakra-ui/react"
 import { useQuery } from "@tanstack/react-query"
 import { useRouter } from "@tanstack/react-router"
-import React, { type MouseEvent, useMemo } from "react"
+import React, {
+  type MouseEvent,
+  createContext,
+  useContext,
+  useMemo,
+} from "react"
 import ReactMarkdown from "react-markdown"
 import rehypeKatex from "rehype-katex"
 import rehypeRaw from "rehype-raw"
@@ -64,6 +69,11 @@ interface MarkdownProps {
    * images become links, so nothing loads from elsewhere by itself.
    */
   untrusted?: boolean
+  /**
+   * Opens a link into the hub some other way than going to its page, e.g.,
+   * a figure in a modal, returning whether it did.
+   */
+  onLinkClick?: (href: string) => boolean
 }
 
 /** The repo path an image source points at, resolved against the directory
@@ -138,10 +148,16 @@ const H3 = (props: any) => {
 const p = (props: any) => {
   return <Text my={2} mt={3} {...props} />
 }
+// What opens a link in place of following it, saying whether it did
+const LinkClickContext = createContext<((href: string) => boolean) | undefined>(
+  undefined,
+)
+
 // A link into the hub goes through the router, rather than loading the
 // page again
 const BlueLink = (props: any) => {
   const router = useRouter({ warn: false })
+  const onLinkClick = useContext(LinkClickContext)
   const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
     props.onClick?.(e)
     const href = String(props.href ?? "")
@@ -153,7 +169,6 @@ const BlueLink = (props: any) => {
       e.shiftKey ||
       e.altKey ||
       props.target === "_blank" ||
-      !router ||
       !href ||
       href.startsWith("#")
     ) {
@@ -166,6 +181,11 @@ const BlueLink = (props: any) => {
       return
     }
     if (url.origin !== window.location.origin) return
+    if (onLinkClick?.(url.href)) {
+      e.preventDefault()
+      return
+    }
+    if (!router) return
     e.preventDefault()
     router.history.push(`${url.pathname}${url.search}${url.hash}`)
   }
@@ -253,6 +273,7 @@ const Markdown = ({
   foldedProse = false,
   repo,
   untrusted = false,
+  onLinkClick,
 }: MarkdownProps) => {
   const tableBorderColor = useColorModeValue("gray.200", "whiteAlpha.300")
   const tableHeaderBg = useColorModeValue("gray.50", "whiteAlpha.100")
@@ -420,23 +441,25 @@ const Markdown = ({
         },
       }}
     >
-      <ReactMarkdown
-        components={components}
-        allowedElements={
-          inline
-            ? ["p", "span", "em", "strong", "del", "code", "br"]
-            : undefined
-        }
-        unwrapDisallowed={inline}
-        remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[
-          ...(untrusted ? [] : [rehypeRaw]),
-          [rehypeSanitize, sanitizeSchema],
-          rehypeKatex,
-        ]}
-      >
-        {foldedProse ? expandFoldedParagraphs(children) : children}
-      </ReactMarkdown>
+      <LinkClickContext.Provider value={onLinkClick}>
+        <ReactMarkdown
+          components={components}
+          allowedElements={
+            inline
+              ? ["p", "span", "em", "strong", "del", "code", "br"]
+              : undefined
+          }
+          unwrapDisallowed={inline}
+          remarkPlugins={[remarkGfm, remarkMath]}
+          rehypePlugins={[
+            ...(untrusted ? [] : [rehypeRaw]),
+            [rehypeSanitize, sanitizeSchema],
+            rehypeKatex,
+          ]}
+        >
+          {foldedProse ? expandFoldedParagraphs(children) : children}
+        </ReactMarkdown>
+      </LinkClickContext.Provider>
     </Box>
   )
 }

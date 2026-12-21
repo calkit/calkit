@@ -11625,11 +11625,12 @@ export class ProjectsService {
    * Post Project Todo Reply
    *
    * Reply to a todo, passing the turn from whoever it's waiting on to
-   * the other, and closing it, e.g., "Done", for whoever can.
+   * the other, close it, for whoever can, or both.
    *
    * Anyone signed in who can read the project replies, as on a GitHub
    * issue, and whoever was sent it through a link, or made it without an
-   * account.
+   * account. A writer's reply goes to the GitHub issue it's mirrored to,
+   * too.
    */
   public static postProjectTodoReply<ThrowOnError extends boolean = true>(
     parameters: {

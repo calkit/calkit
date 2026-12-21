@@ -2093,6 +2093,10 @@ class TodoReply(SQLModel, table=True):
     body: str = Field(
         sa_column=sqlalchemy.Column(sqlalchemy.Text, nullable=False)
     )
+    # Its comment on the GitHub issue the todo is mirrored to
+    issue_comment_id: int | None = Field(
+        default=None, sa_type=sqlalchemy.BigInteger
+    )
     created: datetime = Field(default_factory=utcnow)
     # Relationships
     todo: Todo = Relationship(back_populates="replies")

@@ -16916,9 +16916,16 @@ export const TodoPublicSchema = {
 export const TodoReplyPostSchema = {
   properties: {
     body: {
-      type: "string",
-      maxLength: 20000,
-      minLength: 1,
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 20000,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Body",
     },
     status: {
@@ -16935,7 +16942,6 @@ export const TodoReplyPostSchema = {
     },
   },
   type: "object",
-  required: ["body"],
   title: "TodoReplyPost",
 } as const
 

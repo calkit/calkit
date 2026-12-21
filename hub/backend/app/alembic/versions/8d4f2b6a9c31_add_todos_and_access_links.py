@@ -154,6 +154,7 @@ def upgrade():
         sa.Column("link_id", sa.Uuid(), nullable=True),
         sa.Column("guest_name", string(255), nullable=True),
         sa.Column("body", sa.Text(), nullable=False),
+        sa.Column("issue_comment_id", sa.BigInteger(), nullable=True),
         sa.Column("created", sa.DateTime(), nullable=False),
         sa.ForeignKeyConstraint(["todo_id"], ["todo.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["user_id"], ["user.id"], ondelete="SET NULL"),

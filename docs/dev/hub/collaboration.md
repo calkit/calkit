@@ -8,7 +8,7 @@
     replacing the branch's `CollabRequest` and `ChangeSet` models.
     Not built yet: GitHub webhooks,
     so issues and pull requests are read when a project's todos are
-    listed, without their comments,
+    listed, and an issue's comments when its todo is opened,
     and comments made outside the hub becoming todos.
 
 <!-- TODO: needs human review -->
@@ -301,6 +301,21 @@ so they're distributed with every clone,
 change nothing in the working tree,
 and can be left out of a public mirror.
 Anything untrusted and unaccepted stays on the hub.
+
+Moving a todo on the board changes only the hub's record,
+and its GitHub issue's, if it has one; nothing is committed.
+Planned, not built:
+
+- A comment on something with no source to hold it, e.g., a figure,
+  is kept in the project under `.calkit/comments`,
+  as a document's comments are kept in its source.
+- `calkit list todos` lists what's open, unresolved comments included,
+  and something like `calkit update comment --resolve --id ...` resolves
+  one from a machine.
+- Someday, plain todos might be kept in the project too,
+  e.g., in `TODO.md` files.
+
+Whether these are tracked files or Git refs is open.
 
 ## Security
 

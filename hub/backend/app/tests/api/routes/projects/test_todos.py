@@ -15,6 +15,7 @@ from app.models import (
     AccessLink,
     Notification,
     Project,
+    ProjectComment,
     ProjectPartAccess,
     Todo,
     UserCreate,
@@ -28,11 +29,23 @@ def test_todos(client: TestClient, db: Session) -> None:
     def call_github(method: str, path: str, token: str, **kwargs: Any) -> Any:
         github_calls.append((method, path, kwargs.get("json")))
         if method == "POST":
-            return MagicMock(ok=True, json=lambda: {"number": 9})
+            return MagicMock(ok=True, json=lambda: {"number": 9, "id": 77})
+        if path.endswith("/comments"):
+            return MagicMock(ok=True, json=lambda: issue_comments)
         listed = [] if path.endswith("/pulls") else github_issues
         return MagicMock(ok=True, json=lambda: listed)
 
     github_calls: list[tuple[str, str, Any]] = []
+    issue_comments: list[dict[str, Any]] = [
+        {"id": 77, "url": "c/77", "body": "On it", "created_at": "2030-01-01"},
+        {
+            "id": 78,
+            "url": "c/78",
+            "user": {"login": "octo"},
+            "body": "From GitHub",
+            "created_at": "2030-01-02T00:00:00Z",
+        },
+    ]
     github_issues: list[dict[str, Any]] = [
         {"number": 5, "title": "Newer", "user": {}},
         {
@@ -476,6 +489,85 @@ def test_todos(client: TestClient, db: Session) -> None:
             assert resp.status_code == 200, resp.text
             assert resp.json()["issue_number"] is None
             assert not [c for c in github_calls[n_calls:] if c[0] == "POST"]
+            # A writer's reply goes to its issue too, and to the thread
+            # the issue was made from, e.g., a figure's comment
+            newer = f"{base}/{from_issues[1]['number']}"
+            thread = ProjectComment(
+                project_id=project.id,
+                user_id=owner.id,
+                comment="Bigger labels",
+                artifact_type="figure",
+                artifact_path="fig.png",
+                external_url=f"https://github.com/o/priv{suffix}/issues/5",
+            )
+            db.add(thread)
+            db.commit()
+            resp = client.post(
+                f"{newer}/replies",
+                json={"body": "On it"},
+                headers=headers[owner.id],
+            )
+            assert resp.status_code == 200, resp.text
+            method, path, sent = github_calls[-1]
+            assert (method, path) == (
+                "POST",
+                f"/repos/o/priv{suffix}/issues/5/comments",
+            )
+            assert sent["body"].endswith("On it")
+            db.expire_all()
+            in_thread = db.exec(
+                select(ProjectComment).where(
+                    ProjectComment.parent_id == thread.id
+                )
+            ).all()
+            assert [c.comment for c in in_thread] == ["On it"]
+            # Listed with those made there, each once
+            resp = client.get(f"{newer}/replies", headers=headers[owner.id])
+            assert [(r["author"], r["body"]) for r in resp.json()] == [
+                (owner.account.name, "On it"),
+                ("octo", "From GitHub"),
+            ]
+            # Marked done without a reply, nothing is said there, and its
+            # thread is resolved
+            n_calls = len(github_calls)
+            resp = client.post(
+                f"{newer}/replies",
+                json={"status": "done"},
+                headers=headers[owner.id],
+            )
+            assert resp.status_code == 200, resp.text
+            assert resp.json() is None
+            assert [c[0] for c in github_calls[n_calls:]] == ["PATCH"]
+            resp = client.get(f"{newer}/replies", headers=headers[owner.id])
+            assert len(resp.json()) == 2
+            db.expire_all()
+            assert all(
+                c.resolved is not None
+                for c in db.exec(
+                    select(ProjectComment).where(
+                        ProjectComment.project_id == project.id
+                    )
+                ).all()
+            )
+            # Reopening the thread where it is reopens the to-do
+            with patch(
+                f"{routes}.core._github_token_for_repo", return_value=None
+            ):
+                resp = client.patch(
+                    f"/projects/{owner.account.name}/{project.name}"
+                    f"/comments/{thread.id}",
+                    json={"resolved": False},
+                    headers=headers[owner.id],
+                )
+            assert resp.status_code == 200, resp.text
+            resp = client.get(newer, headers=headers[owner.id])
+            assert resp.json()["status"] == "open"
+            assert (
+                client.post(
+                    f"{newer}/replies", json={}, headers=headers[owner.id]
+                ).status_code
+                == 422
+            )
             # Open there still, e.g., reopened, it's open here again
             resp = client.get(base, headers=headers[owner.id])
             assert number in [t["number"] for t in resp.json()]

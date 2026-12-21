@@ -203,6 +203,7 @@ from app.models import (
     Result,
     StageStatus,
     Table,
+    Todo,
     TypstComponents,
     TypstComponentsRequest,
     User,
@@ -5275,6 +5276,24 @@ def patch_project_comment(
             session.add(child)
             if child.id:
                 queue.append(child.id)
+    # The to-do its GitHub issue is listed as is done with it
+    issue = re.search(r"/issues/(\d+)/?$", comment.external_url or "")
+    todo = (
+        session.exec(
+            select(Todo).where(
+                Todo.project_id == project.id,
+                Todo.issue_number == int(issue.group(1)),
+                col(Todo.kind).is_(None),
+            )
+        ).first()
+        if issue
+        else None
+    )
+    if todo is not None:
+        todo.status = "done" if patch.resolved else "open"
+        todo.closed = now
+        todo.updated = utcnow()
+        session.add(todo)
     session.commit()
     session.refresh(comment)
     if patch.resolved:

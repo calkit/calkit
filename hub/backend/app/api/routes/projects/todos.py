@@ -49,7 +49,10 @@ from app.api.routes.projects.access import (
     notify,
     send_todo_email,
 )
-from app.api.routes.projects.core import _github_token_for_repo
+from app.api.routes.projects.core import (
+    _github_token_for_repo,
+    _make_github_authorship_prefix,
+)
 from app.config import settings
 from app.core import utcnow
 from app.models import (
@@ -204,8 +207,9 @@ class TodoPatch(BaseModel):
 
 
 class TodoReplyPost(BaseModel):
-    body: str = Field(min_length=1, max_length=20_000)
-    # Closing it too, e.g., "Done"
+    # None only closes it
+    body: str | None = Field(default=None, min_length=1, max_length=20_000)
+    # Closing it too
     status: Literal["done", "dismissed"] | None = None
 
 
@@ -814,7 +818,24 @@ def sync_issue(
     Failing is an error only if strict, e.g., when closing it.
     """
     upstream = project.github_repo
-    if not todo.issue_number or not upstream or user is None:
+    if not todo.issue_number or not upstream:
+        return
+    # The thread the issue was made from, e.g., a figure's comment, is
+    # resolved with it
+    root = get_issue_thread(session, project, todo)
+    if root is not None and (root.resolved is None) != (todo.status == "open"):
+        resolved = None if todo.status == "open" else utcnow()
+        for c in [
+            root,
+            *session.exec(
+                select(ProjectComment).where(
+                    ProjectComment.parent_id == root.id
+                )
+            ).all(),
+        ]:
+            c.resolved = resolved
+            session.add(c)
+    if user is None:
         return
     try:
         token = _github_token_for_repo(session, user, upstream)
@@ -1401,7 +1422,7 @@ def get_project_todo_replies(
         .where(TodoReply.todo_id == todo.id)
         .order_by(col(TodoReply.created))
     ).all()
-    return [
+    public = [
         TodoReplyPublic(
             id=r.id,
             author=get_reply_author(r),
@@ -1411,6 +1432,118 @@ def get_project_todo_replies(
         )
         for r in replies
     ]
+    # With those made on its GitHub issue, e.g., from a figure's comments
+    upstream = project.github_repo
+    if not todo.issue_number or not upstream or current_user is None:
+        return public
+    try:
+        token = _github_token_for_repo(session, current_user, upstream)
+        resp = (
+            github.call_api(
+                "GET",
+                f"/repos/{upstream}/issues/{todo.issue_number}/comments",
+                token,
+                params={"per_page": 100},
+            )
+            if token
+            else None
+        )
+    except HTTPException:
+        resp = None
+    if resp is None or not resp.ok:
+        return public
+    mirrored = {r.issue_comment_id for r in replies}
+    for comment in resp.json():
+        if comment.get("id") in mirrored:
+            continue
+        login = (comment.get("user") or {}).get("login") or ""
+        author = (
+            users.get_user_by_github_username(
+                session=session, github_username=login
+            )
+            if login
+            else None
+        )
+        try:
+            created = datetime.fromisoformat(
+                str(comment.get("created_at")).replace("Z", "+00:00")
+            ).replace(tzinfo=None)
+        except ValueError:
+            continue
+        public.append(
+            TodoReplyPublic(
+                id=uuid.uuid5(uuid.NAMESPACE_URL, str(comment.get("url"))),
+                author=get_user_name(author) if author else login or "GitHub",
+                account_name=author.account.name if author else None,
+                body=str(comment.get("body") or ""),
+                created=created,
+            )
+        )
+    return sorted(public, key=lambda r: r.created)
+
+
+def get_issue_thread(
+    session: Session, project: Project, todo: Todo
+) -> ProjectComment | None:
+    """The comment a to-do's GitHub issue was made from, e.g., one on a
+    figure, if it's still kept on the hub."""
+    if not todo.issue_number or not project.github_repo:
+        return None
+    return session.exec(
+        select(ProjectComment).where(
+            ProjectComment.project_id == project.id,
+            ProjectComment.external_url
+            == f"https://github.com/{project.github_repo}/issues/"
+            f"{todo.issue_number}",
+            col(ProjectComment.parent_id).is_(None),
+            col(ProjectComment.moved_to_source).is_(None),
+        )
+    ).first()
+
+
+def add_issue_comment(
+    session: Session, project: Project, user: User, todo: Todo, body: str
+) -> int | None:
+    """Post a reply to the GitHub issue a to-do is mirrored to, and to the
+    thread the issue was made from, e.g., a figure's comment, returning the
+    comment's ID on GitHub.
+
+    Only for the project's writers, since someone without a GitHub account
+    posts as Calkit's App.
+    """
+    upstream = project.github_repo
+    if not todo.issue_number or not upstream or not can_write(project):
+        return None
+    root = get_issue_thread(session, project, todo)
+    if root is not None:
+        session.add(
+            ProjectComment(
+                project_id=project.id,
+                artifact_path=root.artifact_path,
+                artifact_type=root.artifact_type,
+                comment=body,
+                user_id=user.id,
+                parent_id=root.id,
+            )
+        )
+    try:
+        token = _github_token_for_repo(session, user, upstream)
+        resp = (
+            github.call_api(
+                "POST",
+                f"/repos/{upstream}/issues/{todo.issue_number}/comments",
+                token,
+                json={"body": f"{_make_github_authorship_prefix(user)}{body}"},
+            )
+            if token
+            else None
+        )
+    except HTTPException:
+        resp = None
+    if resp is None or not resp.ok:
+        logger.warning("Reply not posted to GitHub issue in %s", upstream)
+        return None
+    return resp.json().get("id")
 
 
 @router.post("/projects/{owner_name}/{project_name}/todos/{number}/replies")
@@ -1422,13 +1555,14 @@ def post_project_todo_reply(
     session: SessionDep,
     current_user: CurrentUserOptional,
     secret: str | None = SecretHeader,
-) -> TodoReplyPublic:
+) -> TodoReplyPublic | None:
     """Reply to a todo, passing the turn from whoever it's waiting on to
-    the other, and closing it, e.g., "Done", for whoever can.
+    the other, close it, for whoever can, or both.
 
     Anyone signed in who can read the project replies, as on a GitHub
     issue, and whoever was sent it through a link, or made it without an
-    account.
+    account. A writer's reply goes to the GitHub issue it's mirrored to,
+    too.
     """
     project = get_project(owner_name, project_name, session, current_user)
     todo = get_todo(session, project, number)
@@ -1439,7 +1573,11 @@ def post_project_todo_reply(
     holder = is_link_holder(session, todo, current_user)
     if current_user is None and not (mine or holder):
         raise HTTPException(403, "Sign in to reply")
-    if mine:
+    if req.body is None and req.status is None:
+        raise HTTPException(422, "Nothing to reply")
+    if req.body is None:
+        pass
+    elif mine:
         todo.waiting_on = "assignee"
     elif is_assignee(session, project, todo, current_user):
         todo.waiting_on = "creator"
@@ -1457,16 +1595,24 @@ def post_project_todo_reply(
         set_status(todo, req.status)
         if changed:
             sync_issue(session, project, current_user, todo, strict=True)
+    todo.updated = utcnow()
+    session.add(todo)
+    if req.body is None:
+        session.commit()
+        return None
     reply = TodoReply(
         todo_id=todo.id,
         user_id=current_user.id if current_user else None,
         link_id=link.id if link is not None and holder else None,
         guest_name=todo.guest_name if current_user is None and mine else None,
         body=req.body,
+        issue_comment_id=add_issue_comment(
+            session, project, current_user, todo, req.body
+        )
+        if current_user is not None
+        else None,
     )
-    todo.updated = utcnow()
     session.add(reply)
-    session.add(todo)
     # Whoever's turn it is now hears of it
     to_user = (
         todo.created_by_user_id

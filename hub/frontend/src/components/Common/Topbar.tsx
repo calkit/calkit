@@ -107,6 +107,8 @@ const NavLink = ({
       px={2}
       py={1}
       rounded={"md"}
+      display="inline-flex"
+      alignItems="center"
       _hover={{ textDecoration: "none", bg: hoverBg }}
     >
       {label}

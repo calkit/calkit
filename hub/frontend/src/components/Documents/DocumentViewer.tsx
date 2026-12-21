@@ -1305,7 +1305,7 @@ export default function DocumentViewer({
         owner_name: ownerName,
         project_name: projectName,
         number: commentRequest!.parentNumber!,
-        todoReplyPost: { body: "Done", status: "done" },
+        todoReplyPost: { status: "done" },
         ...getTodoSecretHeaders(ownerName, projectName),
       }),
     onSuccess: () => {

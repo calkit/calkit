@@ -175,7 +175,8 @@ and is done once the comment is resolved.
 
 A project's To-do page lists the project's to-dos,
 with its GitHub issues among them:
-closing one in either place closes the other.
+closing one in either place closes the other,
+and replies made in either show in both.
 Its Collaborators page lists who has access and the links you've sent,
 which you can revoke.
 

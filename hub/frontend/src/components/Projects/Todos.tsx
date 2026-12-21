@@ -38,6 +38,10 @@ import { ProjectsService, type TodoPublic } from "../../client"
 import useCustomToast from "../../hooks/useCustomToast"
 import useProject from "../../hooks/useProject"
 import { handleError } from "../../lib/errors"
+import {
+  ArtifactCompareModal,
+  type ArtifactKind,
+} from "../Common/ArtifactCompareModal"
 import Markdown from "../Common/Markdown"
 import { timeAgo } from "./RecentChanges"
 
@@ -136,9 +140,8 @@ const ARTIFACT_ROUTES: Record<string, string> = {
   file: "files",
 }
 
-// Where a to-do about a comment is dealt with, rather than in a modal: its
-// document's viewer, on the comment, or the page of what it was made on,
-// e.g., a figure
+// Where a to-do about a document's comment is dealt with, rather than in a
+// modal: its document's viewer, on the comment
 function getTodoHref(todo: TodoPublic): string | null {
   const base = `/${todo.owner_name}/${todo.project_name}`
   if (todo.kind === "comment" && todo.comment_state !== "rejected") {
@@ -151,13 +154,7 @@ function getTodoHref(todo: TodoPublic): string | null {
     const search = new URLSearchParams({ path, ...(comment && { comment }) })
     return `${base}/documents?${search}`
   }
-  const route =
-    !todo.kind && todo.issue_number && todo.target_kind
-      ? ARTIFACT_ROUTES[todo.target_kind]
-      : undefined
-  return route && todo.target_path
-    ? `${base}/${route}?path=${encodeURIComponent(todo.target_path)}`
-    : null
+  return null
 }
 
 interface TodosProps {
@@ -637,7 +634,7 @@ function TodoDetail({ todo, onClose }: TodoDetailProps) {
     mutationFn: (status: "done" | "dismissed" | null) =>
       ProjectsService.postProjectTodoReply({
         ...params,
-        todoReplyPost: { body: reply.trim() || "Done", status },
+        todoReplyPost: { body: reply.trim() || null, status },
       }),
     onSuccess: () => {
       setReply("")
@@ -716,6 +713,39 @@ function TodoDetail({ todo, onClose }: TodoDetailProps) {
     await navigator.clipboard.writeText(todo.link_url)
     showToast("Copied", "Link copied", "success")
   }
+  // What it's about, e.g., a figure, opened over it, so closing it leaves
+  // the to-dos as they were
+  const [artifact, setArtifact] = useState<{
+    ownerName: string
+    projectName: string
+    path: string
+    kind: ArtifactKind
+  } | null>(null)
+  const openArtifact = (href: string) => {
+    let url: URL
+    try {
+      url = new URL(href, window.location.href)
+    } catch {
+      return false
+    }
+    const [, ownerName, projectName, page] = url.pathname.split("/")
+    const linkedPath = url.searchParams.get("path")
+    const kind = Object.keys(ARTIFACT_ROUTES).find(
+      (k) => ARTIFACT_ROUTES[k] === page,
+    )
+    if (!ownerName || !projectName || !linkedPath || !kind) return false
+    setArtifact({
+      ownerName,
+      projectName,
+      path: linkedPath,
+      kind: kind as ArtifactKind,
+    })
+    return true
+  }
+  const targetKind =
+    !todo.kind && todo.target_kind && todo.target_kind in ARTIFACT_ROUTES
+      ? (todo.target_kind as ArtifactKind)
+      : null
   const isOpen = todo.status === "open"
   const isSubmitted =
     todo.kind === "suggestion" && todo.suggestion_state === "submitted"
@@ -728,213 +758,241 @@ function TodoDetail({ todo, onClose }: TodoDetailProps) {
     Boolean(todo.assignee || todo.assignee_email)
   const replies = repliesQuery.data ?? []
   return (
-    <Modal
-      isOpen
-      onClose={onClose}
-      size={todo.kind === "suggestion" ? "4xl" : "xl"}
-      scrollBehavior="inside"
-    >
-      <ModalOverlay />
-      <ModalContent>
-        <ModalHeader pr={10}>
-          {getTodoTitle(todo)}{" "}
-          <Text as="span" color="ui.dim" fontWeight="normal">
-            #{todo.number}
-          </Text>
-        </ModalHeader>
-        <ModalCloseButton />
-        <ModalBody>
-          <Text fontSize="sm" color="ui.dim" mb={3}>
-            {todo.owner_name}/{todo.project_name} · From {todo.creator} · To{" "}
-            {todo.assignee ?? todo.assignee_email ?? "writers"}
-            {path && ` · ${path}`}
-            {todo.due && ` · ${getDueText(todo.due)}`}
-            {todo.reminded && ` · Reminded ${getTimeAgo(todo.reminded)}`}
-          </Text>
-          {todo.highlight && (
-            <Text
-              color="ui.dim"
-              borderLeftWidth={2}
-              pl={3}
-              mb={2}
-              noOfLines={4}
-            >
-              {todo.highlight}
+    <>
+      <Modal
+        isOpen
+        onClose={onClose}
+        size={todo.kind === "suggestion" ? "4xl" : "xl"}
+        scrollBehavior="inside"
+      >
+        <ModalOverlay />
+        <ModalContent>
+          <ModalHeader pr={10}>
+            {getTodoTitle(todo)}{" "}
+            <Text as="span" color="ui.dim" fontWeight="normal">
+              #{todo.number}
             </Text>
-          )}
-          {todo.body ? (
-            <Box mb={3}>
-              <Markdown>{todo.body}</Markdown>
-            </Box>
-          ) : (
-            !todo.kind && (
-              <Text color="ui.dim" fontSize="sm" mb={3}>
-                No description
-              </Text>
-            )
-          )}
-          <HStack spacing={3} fontSize="sm">
-            {(userHasWriteAccess || todo.mine || todo.needs_user) && (
-              <Select
-                size="xs"
-                width="auto"
-                aria-label="Lane"
-                value={todo.lane ?? "ready"}
-                isDisabled={moveMutation.isPending}
-                onChange={(e) => moveMutation.mutate(e.target.value as Lane)}
+          </ModalHeader>
+          <ModalCloseButton />
+          <ModalBody>
+            <Text fontSize="sm" color="ui.dim" mb={3}>
+              {todo.owner_name}/{todo.project_name} · From {todo.creator} · To{" "}
+              {todo.assignee ?? todo.assignee_email ?? "writers"}
+              {path && ` · ${path}`}
+              {todo.due && ` · ${getDueText(todo.due)}`}
+              {todo.reminded && ` · Reminded ${getTimeAgo(todo.reminded)}`}
+            </Text>
+            {todo.highlight && (
+              <Text
+                color="ui.dim"
+                borderLeftWidth={2}
+                pl={3}
+                mb={2}
+                noOfLines={4}
               >
-                {LANES.filter(
-                  (lane) => lane.key === todo.lane || canMoveTo(todo, lane.key),
-                ).map((lane) => (
-                  <option key={lane.key} value={lane.key}>
-                    {lane.label}
-                  </option>
-                ))}
-              </Select>
+                {todo.highlight}
+              </Text>
             )}
-            {todo.pr_url && (
-              <Link href={todo.pr_url} isExternal>
-                PR #{todo.pr_number} on GitHub
-              </Link>
-            )}
-            {todo.issue_url && (
-              <Link href={todo.issue_url} isExternal>
-                Issue #{todo.issue_number} on GitHub
-              </Link>
-            )}
-          </HStack>
-          {todo.kind === "suggestion" && !todo.direct && (
-            <Box mt={3}>
-              <Heading size="xs" mb={2}>
-                Changes
-              </Heading>
-              <SuggestionChanges todo={todo} />
-            </Box>
-          )}
-          <Stack spacing={3} mt={4}>
-            {replies.map((r) => (
-              <Box key={r.id} borderLeftWidth={2} pl={3}>
-                <Text fontSize="sm" color="ui.dim">
-                  {r.author} · {getTimeAgo(r.created)}
-                </Text>
-                <Text whiteSpace="pre-wrap">{r.body}</Text>
+            {todo.body ? (
+              <Box mb={3}>
+                <Markdown onLinkClick={openArtifact}>{todo.body}</Markdown>
               </Box>
-            ))}
-          </Stack>
-          {isOpen && (
-            <Textarea
-              mt={4}
-              autoComplete="off"
-              value={reply}
-              onChange={(e) => setReply(e.target.value)}
-              placeholder={
-                todo.waiting_on === "creator" && todo.mine
-                  ? "Answer"
-                  : "Question or answer"
-              }
-              rows={3}
-            />
-          )}
-        </ModalBody>
-        <ModalFooter gap={2} flexWrap="wrap">
-          {todo.link_url && (
-            <Button size="sm" onClick={copyLink}>
-              Copy link
-            </Button>
-          )}
-          {canRemind && (
-            <Button
-              size="sm"
-              onClick={() => remindMutation.mutate()}
-              isLoading={remindMutation.isPending}
-            >
-              Remind
-            </Button>
-          )}
-          {!isOpen && !todo.kind && (
-            <Button
-              size="sm"
-              onClick={() => statusMutation.mutate("open")}
-              isLoading={statusMutation.isPending}
-            >
-              Reopen
-            </Button>
-          )}
-          {path && (
-            <Button size="sm" onClick={open}>
-              {isDraft && todo.mine ? "Open in editor" : "Open document"}
-            </Button>
-          )}
-          <Box flex="1" />
-          {isOpen && (
-            <Button
-              size="sm"
-              onClick={() => replyMutation.mutate(null)}
-              isDisabled={!reply.trim()}
-              isLoading={
-                replyMutation.isPending && replyMutation.variables === null
-              }
-            >
-              Reply
-            </Button>
-          )}
-          {isPending && userHasWriteAccess && (
-            <>
+            ) : (
+              !todo.kind && (
+                <Text color="ui.dim" fontSize="sm" mb={3}>
+                  No description
+                </Text>
+              )
+            )}
+            <HStack spacing={3} fontSize="sm">
+              {(userHasWriteAccess || todo.mine || todo.needs_user) && (
+                <Select
+                  size="xs"
+                  width="auto"
+                  aria-label="Lane"
+                  value={todo.lane ?? "ready"}
+                  isDisabled={moveMutation.isPending}
+                  onChange={(e) => moveMutation.mutate(e.target.value as Lane)}
+                >
+                  {LANES.filter(
+                    (lane) =>
+                      lane.key === todo.lane || canMoveTo(todo, lane.key),
+                  ).map((lane) => (
+                    <option key={lane.key} value={lane.key}>
+                      {lane.label}
+                    </option>
+                  ))}
+                </Select>
+              )}
+              {todo.pr_url && (
+                <Link href={todo.pr_url} isExternal>
+                  PR #{todo.pr_number} on GitHub
+                </Link>
+              )}
+              {todo.issue_url && (
+                <Link href={todo.issue_url} isExternal>
+                  Issue #{todo.issue_number} on GitHub
+                </Link>
+              )}
+            </HStack>
+            {todo.kind === "suggestion" && !todo.direct && (
+              <Box mt={3}>
+                <Heading size="xs" mb={2}>
+                  Changes
+                </Heading>
+                <SuggestionChanges todo={todo} />
+              </Box>
+            )}
+            <Stack spacing={3} mt={4}>
+              {replies.map((r) => (
+                <Box key={r.id} borderLeftWidth={2} pl={3}>
+                  <Text fontSize="sm" color="ui.dim">
+                    {r.author} · {getTimeAgo(r.created)}
+                  </Text>
+                  <Text whiteSpace="pre-wrap">{r.body}</Text>
+                </Box>
+              ))}
+            </Stack>
+            {isOpen && (
+              <Textarea
+                mt={4}
+                autoComplete="off"
+                value={reply}
+                onChange={(e) => setReply(e.target.value)}
+                placeholder={
+                  todo.issue_url && userHasWriteAccess
+                    ? "Reply (also posted to GitHub issue)"
+                    : "Reply"
+                }
+                rows={3}
+              />
+            )}
+          </ModalBody>
+          <ModalFooter gap={2} flexWrap="wrap">
+            {todo.link_url && (
+              <Button size="sm" onClick={copyLink}>
+                Copy link
+              </Button>
+            )}
+            {canRemind && (
+              <Button
+                size="sm"
+                onClick={() => remindMutation.mutate()}
+                isLoading={remindMutation.isPending}
+              >
+                Remind
+              </Button>
+            )}
+            {!isOpen && !todo.kind && (
+              <Button
+                size="sm"
+                onClick={() => statusMutation.mutate("open")}
+                isLoading={statusMutation.isPending}
+              >
+                Reopen
+              </Button>
+            )}
+            {path && (
+              <Button size="sm" onClick={open}>
+                {isDraft && todo.mine ? "Open in editor" : "Open document"}
+              </Button>
+            )}
+            {targetKind && todo.target_path && (
+              <Button
+                size="sm"
+                onClick={() =>
+                  setArtifact({
+                    ownerName: todo.owner_name,
+                    projectName: todo.project_name,
+                    path: todo.target_path ?? "",
+                    kind: targetKind,
+                  })
+                }
+              >
+                Open {targetKind}
+              </Button>
+            )}
+            <Box flex="1" />
+            {isOpen && (
+              <Button
+                size="sm"
+                onClick={() => replyMutation.mutate(null)}
+                isDisabled={!reply.trim()}
+                isLoading={
+                  replyMutation.isPending && replyMutation.variables === null
+                }
+              >
+                Reply
+              </Button>
+            )}
+            {isPending && userHasWriteAccess && (
+              <>
+                <Button
+                  size="sm"
+                  onClick={() => statusMutation.mutate("dismissed")}
+                  isLoading={statusMutation.isPending}
+                  isDisabled={acceptMutation.isPending}
+                >
+                  Dismiss
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => acceptMutation.mutate()}
+                  isLoading={acceptMutation.isPending}
+                  isDisabled={statusMutation.isPending}
+                >
+                  Accept
+                </Button>
+              </>
+            )}
+            {isSubmitted && (userHasWriteAccess || todo.mine) && (
               <Button
                 size="sm"
                 onClick={() => statusMutation.mutate("dismissed")}
                 isLoading={statusMutation.isPending}
-                isDisabled={acceptMutation.isPending}
+                isDisabled={mergeMutation.isPending}
               >
-                Dismiss
+                Close
               </Button>
+            )}
+            {isSubmitted && userHasWriteAccess && (
               <Button
                 size="sm"
                 variant="primary"
-                onClick={() => acceptMutation.mutate()}
-                isLoading={acceptMutation.isPending}
+                onClick={() => mergeMutation.mutate()}
+                isLoading={mergeMutation.isPending}
                 isDisabled={statusMutation.isPending}
               >
-                Accept
+                Merge
               </Button>
-            </>
-          )}
-          {isSubmitted && (userHasWriteAccess || todo.mine) && (
-            <Button
-              size="sm"
-              onClick={() => statusMutation.mutate("dismissed")}
-              isLoading={statusMutation.isPending}
-              isDisabled={mergeMutation.isPending}
-            >
-              Close
-            </Button>
-          )}
-          {isSubmitted && userHasWriteAccess && (
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={() => mergeMutation.mutate()}
-              isLoading={mergeMutation.isPending}
-              isDisabled={statusMutation.isPending}
-            >
-              Merge
-            </Button>
-          )}
-          {isOpen && !todo.kind && (
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={() => replyMutation.mutate("done")}
-              isLoading={
-                replyMutation.isPending && replyMutation.variables === "done"
-              }
-            >
-              Done
-            </Button>
-          )}
-        </ModalFooter>
-      </ModalContent>
-    </Modal>
+            )}
+            {isOpen && !todo.kind && (
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => replyMutation.mutate("done")}
+                isLoading={
+                  replyMutation.isPending && replyMutation.variables === "done"
+                }
+              >
+                {reply.trim() ? "Reply and mark done" : "Mark done"}
+              </Button>
+            )}
+          </ModalFooter>
+        </ModalContent>
+      </Modal>
+      {artifact && (
+        <ArtifactCompareModal
+          isOpen
+          onClose={() => setArtifact(null)}
+          ownerName={artifact.ownerName}
+          projectName={artifact.projectName}
+          path={artifact.path}
+          kind={artifact.kind}
+        />
+      )}
+    </>
   )
 }
 

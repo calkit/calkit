@@ -29,7 +29,7 @@ import {
   Textarea,
   VStack,
 } from "@chakra-ui/react"
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { AxiosError } from "axios"
 import { useState } from "react"
 import { FiCopy } from "react-icons/fi"
@@ -38,6 +38,38 @@ import useCustomToast from "../../hooks/useCustomToast"
 import { handleError } from "../../lib/errors"
 
 type Grant = NonNullable<TodoPost["grant"]>
+
+/**
+ * A project's collaborators, to suggest as an input is typed in, by
+ * username, each with their name.
+ */
+export function CollaboratorOptions({
+  id,
+  ownerName,
+  projectName,
+}: { id: string; ownerName: string; projectName: string }) {
+  const collaboratorsQuery = useQuery({
+    queryKey: ["projects", ownerName, projectName, "collaborators"],
+    queryFn: () =>
+      ProjectsService.getProjectCollaborators({
+        owner_name: ownerName,
+        project_name: projectName,
+      }).then((response) => response.data),
+    retry: false,
+    staleTime: 60_000,
+  })
+  return (
+    <datalist id={id}>
+      {(collaboratorsQuery.data ?? [])
+        .filter((c) => c.account_name)
+        .map((c) => (
+          <option key={c.account_name} value={c.account_name ?? ""}>
+            {c.full_name ?? c.account_name}
+          </option>
+        ))}
+    </datalist>
+  )
+}
 
 interface TodoModalProps {
   isOpen: boolean
@@ -278,6 +310,7 @@ const TodoModal = ({
                   <Input
                     value={recipient}
                     {...noAutofill}
+                    list="todo-recipients"
                     onChange={(e) => setRecipient(e.target.value)}
                     placeholder={
                       invite
@@ -286,6 +319,11 @@ const TodoModal = ({
                           ? "Me"
                           : "Anyone with link"
                     }
+                  />
+                  <CollaboratorOptions
+                    id="todo-recipients"
+                    ownerName={ownerName}
+                    projectName={projectName}
                   />
                   <FormHelperText>
                     {plain ? "Calkit username" : "Email or Calkit username"}

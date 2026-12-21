@@ -145,6 +145,18 @@ const H2 = (props: any) => {
 const H3 = (props: any) => {
   return <Heading size="sm" my={2} {...props} />
 }
+const blockquote = (props: any) => {
+  return (
+    <Box
+      as="blockquote"
+      borderLeftWidth={2}
+      pl={3}
+      my={2}
+      color="ui.dim"
+      {...props}
+    />
+  )
+}
 const p = (props: any) => {
   return <Text my={2} mt={3} {...props} />
 }
@@ -399,6 +411,7 @@ const Markdown = ({
       ol: OrderedList,
       ul: UnorderedList,
       p: inline ? inlineParagraph : p,
+      blockquote,
       pre,
       code,
       a: BlueLink,

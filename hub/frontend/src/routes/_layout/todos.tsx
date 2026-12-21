@@ -10,6 +10,7 @@ import {
   Flex,
   Heading,
   Icon,
+  Input,
 } from "@chakra-ui/react"
 import { useQuery } from "@tanstack/react-query"
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router"
@@ -20,14 +21,22 @@ import Todos from "../../components/Projects/Todos"
 import { isLoggedIn } from "../../hooks/useAuth"
 import { pageWidthNoSidebar } from "../../lib/layout"
 
-const searchSchema = z.object({
-  // Only what they sent, rather than what's waiting on them
-  sent: z.boolean().optional(),
-  // Done, rather than still to do
-  done: z.boolean().optional(),
-  // As a list, rather than the board
-  list: z.boolean().optional(),
-})
+// Whatever else is there is kept, since what's opened over the to-dos,
+// e.g., a document's viewer, keeps its own state in the address
+const searchSchema = z
+  .object({
+    // Only what they sent, rather than what's waiting on them
+    sent: z.boolean().optional(),
+    // Done, rather than still to do
+    done: z.boolean().optional(),
+    // As a list, rather than the board
+    list: z.boolean().optional(),
+    // Only those with this text
+    q: z.string().optional(),
+    // The to-do open, as owner/project/number
+    todo: z.string().optional(),
+  })
+  .passthrough()
 
 export const Route = createFileRoute("/_layout/todos")({
   component: UserTodos,
@@ -38,7 +47,7 @@ export const Route = createFileRoute("/_layout/todos")({
 })
 
 function UserTodos() {
-  const { sent, done, list } = Route.useSearch()
+  const { sent, done, list, q } = Route.useSearch()
   const board = !list
   const navigate = useNavigate({ from: Route.fullPath })
   const view = sent ? "sent" : "for-you"
@@ -55,14 +64,18 @@ function UserTodos() {
     sent?: boolean
     done?: boolean
     list?: boolean
+    q?: string
   }) =>
     navigate({
+      replace: "q" in next,
       search: (prev) => {
         const merged = { ...prev, ...next }
         return {
+          ...merged,
           sent: merged.sent || undefined,
           done: merged.done || undefined,
           list: merged.list || undefined,
+          q: merged.q || undefined,
         }
       },
     })
@@ -109,12 +122,22 @@ function UserTodos() {
             List
           </Button>
         </ButtonGroup>
+        <Input
+          size="sm"
+          maxW="260px"
+          type="search"
+          aria-label="Search to-dos"
+          placeholder="Search"
+          value={q ?? ""}
+          onChange={(e) => setSearch({ q: e.target.value })}
+        />
       </Flex>
       <Todos
         todos={todosQuery.data ?? []}
         isLoading={todosQuery.isPending}
         showProject
         board={board}
+        query={q}
         emptyText={
           sent
             ? done

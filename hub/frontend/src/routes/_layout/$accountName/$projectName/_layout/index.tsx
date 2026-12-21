@@ -79,6 +79,12 @@ export const Route = createFileRoute(
         // Path of the file open in the text editor (README.md or
         // calkit.yaml from the cards here), so a refresh keeps it open.
         edit_file: z.string().optional(),
+        // The to-do open from the list here, with what's shown over it,
+        // e.g., a figure, and the comment a document opens on
+        todo: z.coerce.number().optional(),
+        show: z.string().optional(),
+        show_as: z.string().optional(),
+        comment: z.string().optional(),
       })
       .parse(search),
 })

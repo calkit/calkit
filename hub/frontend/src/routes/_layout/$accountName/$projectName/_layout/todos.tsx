@@ -3,7 +3,14 @@
  * comments to address, suggested changes to review, and anything else to
  * do, as a board or a list, with the forms to make a request or a to-do.
  */
-import { Box, Button, ButtonGroup, Flex, Heading } from "@chakra-ui/react"
+import {
+  Box,
+  Button,
+  ButtonGroup,
+  Flex,
+  Heading,
+  Input,
+} from "@chakra-ui/react"
 import { useQuery } from "@tanstack/react-query"
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
 import { z } from "zod"
@@ -13,16 +20,22 @@ import TodoModal from "../../../../../components/Projects/TodoModal"
 import Todos from "../../../../../components/Projects/Todos"
 import useProject from "../../../../../hooks/useProject"
 
-const searchSchema = z.object({
-  // The to-do open, by number, e.g., from a notification
-  todo: z.coerce.number().optional(),
-  // Which form is open: to request something of someone, or make a to-do
-  new: z.enum(["request", "todo"]).optional(),
-  // Done, rather than still to do
-  done: z.boolean().optional(),
-  // As a list, rather than the board
-  list: z.boolean().optional(),
-})
+// Whatever else is there is kept, since what's opened over the to-dos,
+// e.g., a document's viewer, keeps its own state in the address
+const searchSchema = z
+  .object({
+    // The to-do open, by number, e.g., from a notification
+    todo: z.coerce.number().optional(),
+    // Only those with this text
+    q: z.string().optional(),
+    // Which form is open: to request something of someone, or make a to-do
+    new: z.enum(["request", "todo"]).optional(),
+    // Done, rather than still to do
+    done: z.boolean().optional(),
+    // As a list, rather than the board
+    list: z.boolean().optional(),
+  })
+  .passthrough()
 
 export const Route = createFileRoute(
   "/_layout/$accountName/$projectName/_layout/todos",
@@ -33,7 +46,7 @@ export const Route = createFileRoute(
 
 function ProjectTodos() {
   const { accountName, projectName } = Route.useParams()
-  const { todo, done, list, new: newKind } = Route.useSearch()
+  const { todo, done, list, q, new: newKind } = Route.useSearch()
   const board = !list
   const navigate = useNavigate({ from: Route.fullPath })
   const { userHasWriteAccess, projectRequest } = useProject(
@@ -56,15 +69,17 @@ function ProjectTodos() {
     new?: "request" | "todo"
     done?: boolean
     list?: boolean
+    q?: string
   }) =>
     navigate({
+      replace: "q" in next,
       search: (prev) => {
         const merged = { ...prev, ...next }
         return {
-          todo: merged.todo,
-          new: merged.new,
+          ...merged,
           done: merged.done || undefined,
           list: merged.list || undefined,
+          q: merged.q || undefined,
         }
       },
     })
@@ -93,6 +108,15 @@ function ProjectTodos() {
           </>
         )}
         <Box flex="1" />
+        <Input
+          size="sm"
+          maxW="260px"
+          type="search"
+          aria-label="Search to-dos"
+          placeholder="Search"
+          value={q ?? ""}
+          onChange={(e) => setSearch({ q: e.target.value })}
+        />
         {!board && (
           <ButtonGroup size="sm" isAttached variant="outline">
             <Button isActive={!done} onClick={() => setSearch({ done: false })}>
@@ -119,9 +143,8 @@ function ProjectTodos() {
         todos={todos}
         isLoading={todosQuery.isPending}
         board={board}
+        query={q}
         emptyText={done ? "Nothing done" : "Nothing to do"}
-        openNumber={todo}
-        onOpenChange={(number) => setSearch({ todo: number })}
       />
       {userHasWriteAccess && newKind && (
         <TodoModal

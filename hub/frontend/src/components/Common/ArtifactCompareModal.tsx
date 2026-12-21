@@ -237,7 +237,11 @@ function ArtifactContent({
     if (path.endsWith(".pdf") || url.includes(".pdf")) {
       return (
         <Box height="75vh" width="100%">
-          <PdfDocumentViewer url={url} source="compare" />
+          <PdfDocumentViewer
+            url={url}
+            source="compare"
+            defaultScale="page-width"
+          />
         </Box>
       )
     }

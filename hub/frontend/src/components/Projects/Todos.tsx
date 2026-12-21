@@ -13,6 +13,7 @@ import {
   Flex,
   HStack,
   Heading,
+  Input,
   Link,
   Modal,
   ModalBody,
@@ -30,20 +31,26 @@ import {
   useColorModeValue,
 } from "@chakra-ui/react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useNavigate, useRouter } from "@tanstack/react-router"
+import { useNavigate, useSearch } from "@tanstack/react-router"
 import type { AxiosError } from "axios"
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { FaGithub } from "react-icons/fa"
 import { ProjectsService, type TodoPublic } from "../../client"
 import useCustomToast from "../../hooks/useCustomToast"
-import useProject from "../../hooks/useProject"
+import useProject, {
+  useProjectPresentations,
+  useProjectPublications,
+} from "../../hooks/useProject"
+import { listDocuments } from "../../lib/documents"
 import { handleError } from "../../lib/errors"
 import {
   ArtifactCompareModal,
   type ArtifactKind,
 } from "../Common/ArtifactCompareModal"
 import Markdown from "../Common/Markdown"
+import DocumentViewer from "../Documents/DocumentViewer"
 import { timeAgo } from "./RecentChanges"
+import { CollaboratorOptions } from "./TodoModal"
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -140,21 +147,51 @@ const ARTIFACT_ROUTES: Record<string, string> = {
   file: "files",
 }
 
+// What's open, kept in the address, so it's there after a reload, with the
+// page behind left as it was
+interface OpenSearch {
+  // The to-do, by number, or across projects, as owner/project/number
+  todo?: number | string
+  // What's shown over the to-dos, e.g., a figure or document, by path
+  show?: string
+  show_as?: string
+  // The comment a document opens on
+  comment?: string
+}
+
+const CLOSED: OpenSearch = {
+  todo: undefined,
+  show: undefined,
+  show_as: undefined,
+  comment: undefined,
+}
+
+// With what a document's viewer keeps there too
+const SHOWN_CLOSED = {
+  show: undefined,
+  show_as: undefined,
+  comment: undefined,
+  view: undefined,
+  file: undefined,
+  diff: undefined,
+  at: undefined,
+  section: undefined,
+}
+
 // Where a to-do about a document's comment is dealt with, rather than in a
-// modal: its document's viewer, on the comment
-function getTodoHref(todo: TodoPublic): string | null {
-  const base = `/${todo.owner_name}/${todo.project_name}`
-  if (todo.kind === "comment" && todo.comment_state !== "rejected") {
-    const path = todo.doc_path ?? todo.path
-    if (!path) return null
-    const comment =
+// modal of its own: its document's viewer, on the comment
+function getTodoDocument(todo: TodoPublic): OpenSearch | null {
+  if (todo.kind !== "comment" || todo.comment_state === "rejected") return null
+  const path = todo.doc_path ?? todo.path
+  if (!path) return null
+  return {
+    show: path,
+    show_as: "document",
+    comment:
       todo.comment_state === "pending"
         ? `pending:${todo.number}`
-        : todo.thread_id
-    const search = new URLSearchParams({ path, ...(comment && { comment }) })
-    return `${base}/documents?${search}`
+        : todo.thread_id ?? undefined,
   }
-  return null
 }
 
 interface TodosProps {
@@ -166,39 +203,77 @@ interface TodosProps {
   // As a checklist, e.g., on a project's home page, rather than cards
   checklist?: boolean
   emptyText: string
-  // The one open, by number, where the page keeps it, e.g., in its address
-  openNumber?: number
-  onOpenChange?: (number: number | undefined) => void
+  // Text to show only those matching, e.g., in a title or who it's from
+  query?: string
 }
 
 const Todos = ({
-  todos,
+  todos: allTodos,
   isLoading,
   showProject = false,
   board = false,
   checklist = false,
   emptyText,
-  openNumber,
-  onOpenChange,
+  query = "",
 }: TodosProps) => {
-  const [ownOpened, setOwnOpened] = useState<TodoPublic | null>(null)
-  const opened = onOpenChange
-    ? todos.find((t) => t.number === openNumber) ?? null
-    : ownOpened
-  const setOpened = (todo: TodoPublic | null) =>
-    onOpenChange ? onOpenChange(todo?.number) : setOwnOpened(todo)
-  const router = useRouter()
-  const open = (todo: TodoPublic) => {
-    const href = getTodoHref(todo)
-    if (href) router.history.push(href)
-    else setOpened(todo)
-  }
-  // One opened by its number, e.g., from a notification, goes there too
-  const openedHref = opened ? getTodoHref(opened) : null
+  const search = useSearch({ strict: false }) as OpenSearch
+  const navigate = useNavigate()
+  const setOpen = (change: OpenSearch, replace = false) =>
+    navigate({
+      to: ".",
+      replace,
+      search: (prev: any) => ({ ...prev, ...change }),
+    } as any)
+  const getKey = (todo: TodoPublic) =>
+    showProject
+      ? `${todo.owner_name}/${todo.project_name}/${todo.number}`
+      : String(todo.number)
+  const opened =
+    search.todo == null
+      ? null
+      : allTodos.find((t) => getKey(t) === String(search.todo)) ?? null
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const todos = words.length
+    ? allTodos.filter((t) => {
+        const text = [
+          getTodoTitle(t),
+          t.body,
+          t.creator,
+          t.assignee,
+          t.assignee_email,
+          t.path,
+          t.doc_path,
+          t.target_path,
+          `${t.owner_name}/${t.project_name}`,
+          `#${t.number}`,
+        ]
+          .join("\n")
+          .toLowerCase()
+        return words.every((word) => text.includes(word))
+      })
+    : allTodos
+  const open = (todo: TodoPublic) =>
+    setOpen({
+      ...CLOSED,
+      todo: showProject ? getKey(todo) : todo.number,
+      ...getTodoDocument(todo),
+    })
+  // One opened by its number alone, e.g., from a notification, shows its
+  // document too
+  const direct = opened ? getTodoDocument(opened) : null
+  const directPath = search.show ? null : direct?.show
   // biome-ignore lint/correctness/useExhaustiveDependencies: only when what's opened changes
   useEffect(() => {
-    if (openedHref) router.history.replace(openedHref)
-  }, [openedHref])
+    if (direct && directPath) setOpen(direct, true)
+  }, [directPath])
+  // A document is shown in its viewer, which has its comments
+  const showsDocument =
+    search.show_as === "document" || search.show_as === "publication"
+  const closeShown = () =>
+    setOpen(
+      // A comment's to-do is only ever its document
+      direct ? { ...CLOSED, ...SHOWN_CLOSED } : SHOWN_CLOSED,
+    )
   const laneBg = useColorModeValue("gray.50", "whiteAlpha.50")
   const overBg = useColorModeValue("blue.50", "whiteAlpha.200")
   const queryClient = useQueryClient()
@@ -335,10 +410,33 @@ const Todos = ({
       ) : (
         <Text color="ui.dim">{emptyText}</Text>
       )}
-      {opened && !openedHref && (
+      {opened && !direct && !(search.show && showsDocument) && (
         <TodoDetail
-          todo={todos.find((t) => t.id === opened.id) ?? opened}
-          onClose={() => setOpened(null)}
+          todo={opened}
+          onClose={() => setOpen(CLOSED)}
+          onShow={(path, kind) => setOpen({ show: path, show_as: kind })}
+        />
+      )}
+      {opened && search.show && showsDocument && (
+        <TodoDocument
+          key={search.show}
+          todo={opened}
+          path={search.show}
+          onClose={closeShown}
+        />
+      )}
+      {opened && search.show && !showsDocument && (
+        <ArtifactCompareModal
+          isOpen
+          onClose={closeShown}
+          ownerName={opened.owner_name}
+          projectName={opened.project_name}
+          path={search.show}
+          kind={
+            (search.show_as && search.show_as in ARTIFACT_ROUTES
+              ? search.show_as
+              : "file") as ArtifactKind
+          }
         />
       )}
     </>
@@ -366,8 +464,11 @@ function TodoRow({
   const githubUrl = todo.issue_url ?? todo.pr_url
   const borderColor = useColorModeValue("gray.200", "gray.600")
   const state = getStateText(todo)
+  const assignee = todo.assignee ?? todo.assignee_email
   const who = todo.mine
-    ? `To ${todo.assignee ?? todo.assignee_email ?? "writers"}`
+    ? assignee
+      ? `To ${assignee}`
+      : "Unassigned"
     : `From ${todo.creator}`
   return (
     <Box
@@ -507,6 +608,90 @@ function TodoCheckRow({
 interface TodoDetailProps {
   todo: TodoPublic
   onClose: () => void
+  // Show something of its project over the to-dos, e.g., a figure
+  onShow: (path: string, kind: string) => void
+}
+
+/**
+ * A to-do's document in its viewer, with its comments, over the to-dos.
+ */
+function TodoDocument({
+  todo,
+  path,
+  onClose,
+}: { todo: TodoPublic; path: string; onClose: () => void }) {
+  const ownerName = todo.owner_name
+  const projectName = todo.project_name
+  const navigate = useNavigate()
+  const { userHasWriteAccess, projectRequest } = useProject(
+    ownerName,
+    projectName,
+  )
+  const documentsQuery = useQuery({
+    queryKey: ["projects", ownerName, projectName, "documents", undefined],
+    queryFn: () =>
+      ProjectsService.getProjectDocuments({
+        owner_name: ownerName,
+        project_name: projectName,
+      }).then((response) => response.data),
+  })
+  const { publicationsRequest } = useProjectPublications(ownerName, projectName)
+  const { presentationsRequest } = useProjectPresentations(
+    ownerName,
+    projectName,
+  )
+  const docs = useMemo(
+    () =>
+      listDocuments(
+        documentsQuery.data ?? [],
+        publicationsRequest.data ?? [],
+        presentationsRequest.data ?? [],
+      ),
+    [documentsQuery.data, publicationsRequest.data, presentationsRequest.data],
+  )
+  if (
+    documentsQuery.isPending ||
+    publicationsRequest.isPending ||
+    presentationsRequest.isPending
+  ) {
+    return null
+  }
+  const doc =
+    docs.find((d) => d.path === path) ?? docs.find((d) => d.sourcePath === path)
+  // Not one of the project's documents, so shown as any file is
+  if (!doc) {
+    return (
+      <ArtifactCompareModal
+        isOpen
+        onClose={onClose}
+        ownerName={ownerName}
+        projectName={projectName}
+        path={path}
+        kind="file"
+      />
+    )
+  }
+  return (
+    <DocumentViewer
+      doc={doc}
+      ownerName={ownerName}
+      projectName={projectName}
+      canWrite={userHasWriteAccess}
+      userHasWriteAccess={userHasWriteAccess}
+      isPublic={Boolean(projectRequest.data?.is_public)}
+      onClose={onClose}
+      onEdit={
+        userHasWriteAccess && doc.sourcePath
+          ? () =>
+              navigate({
+                to: "/$accountName/$projectName/documents",
+                params: { accountName: ownerName, projectName },
+                search: { path: doc.path, editor_open: true },
+              })
+          : undefined
+      }
+    />
+  )
 }
 
 // A suggestion's changes, file by file, as its pull request has them
@@ -598,7 +783,7 @@ function SuggestionChanges({ todo }: { todo: TodoPublic }) {
 }
 
 // A to-do opened: what it asks, its conversation, and what can be done
-function TodoDetail({ todo, onClose }: TodoDetailProps) {
+function TodoDetail({ todo, onClose, onShow }: TodoDetailProps) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
@@ -676,6 +861,24 @@ function TodoDetail({ todo, onClose }: TodoDetailProps) {
     onSuccess: refresh,
     onError: (err: AxiosError) => handleError(err, showToast),
   })
+  // To someone else, by username, or no one
+  const assignMutation = useMutation({
+    mutationFn: (accountName: string) =>
+      ProjectsService.patchProjectTodo({
+        ...params,
+        todoPatch: accountName
+          ? { assignee_account_name: accountName }
+          : { unassign: true },
+      }),
+    onSuccess: refresh,
+    onError: (err: AxiosError) => handleError(err, showToast),
+  })
+  const assign = (value: string) => {
+    const accountName = value.replace(/^@/, "")
+    if (accountName !== (todo.assignee_account_name ?? "")) {
+      assignMutation.mutate(accountName)
+    }
+  }
   const remindMutation = useMutation({
     mutationFn: () => ProjectsService.postProjectTodoReminder(params),
     onSuccess: () => {
@@ -696,31 +899,29 @@ function TodoDetail({ todo, onClose }: TodoDetailProps) {
       : null)
   const isDraft =
     todo.kind === "suggestion" && todo.suggestion_state === "draft"
+  // A draft of theirs goes on in the editor, which is a page
   const open = () =>
-    navigate({
-      to: "/$accountName/$projectName/documents",
-      params: {
-        accountName: todo.owner_name,
-        projectName: todo.project_name,
-      },
-      search:
-        isDraft && todo.mine
-          ? { path: path!, editor_open: true, suggestion: String(todo.number) }
-          : { path: path! },
-    })
+    isDraft && todo.mine
+      ? navigate({
+          to: "/$accountName/$projectName/documents",
+          params: {
+            accountName: todo.owner_name,
+            projectName: todo.project_name,
+          },
+          search: {
+            path: path!,
+            editor_open: true,
+            suggestion: String(todo.number),
+          },
+        })
+      : onShow(path!, "document")
   const copyLink = async () => {
     if (!todo.link_url) return
     await navigator.clipboard.writeText(todo.link_url)
     showToast("Copied", "Link copied", "success")
   }
-  // What it's about, e.g., a figure, opened over it, so closing it leaves
-  // the to-dos as they were
-  const [artifact, setArtifact] = useState<{
-    ownerName: string
-    projectName: string
-    path: string
-    kind: ArtifactKind
-  } | null>(null)
+  // What it links to in its project, e.g., a figure, opens over it, so
+  // closing it leaves the to-dos as they were
   const openArtifact = (href: string) => {
     let url: URL
     try {
@@ -730,16 +931,19 @@ function TodoDetail({ todo, onClose }: TodoDetailProps) {
     }
     const [, ownerName, projectName, page] = url.pathname.split("/")
     const linkedPath = url.searchParams.get("path")
-    const kind = Object.keys(ARTIFACT_ROUTES).find(
-      (k) => ARTIFACT_ROUTES[k] === page,
-    )
-    if (!ownerName || !projectName || !linkedPath || !kind) return false
-    setArtifact({
-      ownerName,
-      projectName,
-      path: linkedPath,
-      kind: kind as ArtifactKind,
-    })
+    const kind =
+      page === "documents"
+        ? "document"
+        : Object.keys(ARTIFACT_ROUTES).find((k) => ARTIFACT_ROUTES[k] === page)
+    if (
+      ownerName !== todo.owner_name ||
+      projectName !== todo.project_name ||
+      !linkedPath ||
+      !kind
+    ) {
+      return false
+    }
+    onShow(linkedPath, kind)
     return true
   }
   const targetKind =
@@ -776,8 +980,10 @@ function TodoDetail({ todo, onClose }: TodoDetailProps) {
           <ModalCloseButton />
           <ModalBody>
             <Text fontSize="sm" color="ui.dim" mb={3}>
-              {todo.owner_name}/{todo.project_name} · From {todo.creator} · To{" "}
-              {todo.assignee ?? todo.assignee_email ?? "writers"}
+              {todo.owner_name}/{todo.project_name} · From {todo.creator} ·{" "}
+              {todo.assignee ?? todo.assignee_email
+                ? `To ${todo.assignee ?? todo.assignee_email}`
+                : "Unassigned"}
               {path && ` · ${path}`}
               {todo.due && ` · ${getDueText(todo.due)}`}
               {todo.reminded && ` · Reminded ${getTimeAgo(todo.reminded)}`}
@@ -823,6 +1029,31 @@ function TodoDetail({ todo, onClose }: TodoDetailProps) {
                     </option>
                   ))}
                 </Select>
+              )}
+              {userHasWriteAccess && (
+                <>
+                  <Input
+                    // Shown again when someone else is assigned
+                    key={todo.assignee_account_name ?? ""}
+                    size="xs"
+                    width="170px"
+                    aria-label="Assignee"
+                    placeholder="Assignee"
+                    autoComplete="off"
+                    list={`todo-assignees-${todo.id}`}
+                    defaultValue={todo.assignee_account_name ?? ""}
+                    isDisabled={assignMutation.isPending}
+                    onBlur={(e) => assign(e.target.value.trim())}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") e.currentTarget.blur()
+                    }}
+                  />
+                  <CollaboratorOptions
+                    id={`todo-assignees-${todo.id}`}
+                    ownerName={todo.owner_name}
+                    projectName={todo.project_name}
+                  />
+                </>
               )}
               {todo.pr_url && (
                 <Link href={todo.pr_url} isExternal>
@@ -900,14 +1131,7 @@ function TodoDetail({ todo, onClose }: TodoDetailProps) {
             {targetKind && todo.target_path && (
               <Button
                 size="sm"
-                onClick={() =>
-                  setArtifact({
-                    ownerName: todo.owner_name,
-                    projectName: todo.project_name,
-                    path: todo.target_path ?? "",
-                    kind: targetKind,
-                  })
-                }
+                onClick={() => onShow(todo.target_path ?? "", targetKind)}
               >
                 Open {targetKind}
               </Button>
@@ -982,16 +1206,6 @@ function TodoDetail({ todo, onClose }: TodoDetailProps) {
           </ModalFooter>
         </ModalContent>
       </Modal>
-      {artifact && (
-        <ArtifactCompareModal
-          isOpen
-          onClose={() => setArtifact(null)}
-          ownerName={artifact.ownerName}
-          projectName={artifact.projectName}
-          path={artifact.path}
-          kind={artifact.kind}
-        />
-      )}
     </>
   )
 }

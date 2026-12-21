@@ -158,3 +158,30 @@ def test_path_output_ignore():
         with pytest.raises(pydantic.ValidationError):
             PathOutput(path="results", storage=storage, ignore=["*.log"])
     assert PathOutput(path="results", storage=None, ignore=[]).ignore == []
+
+
+def test_path_output_names():
+    # Unset, what names it is left out, which older CLIs don't accept
+    assert "kind" not in PathOutput(path="a.png").model_dump()
+    out = PathOutput(path="a.json", values=[{"name": "x", "key": 0}])
+    assert out.model_dump(exclude_none=True)["values"] == [
+        {"name": "x", "key": "0"}
+    ]
+    with pytest.raises(ValueError, match="needs a .kind."):
+        PathOutput(path="a.png", name="a")
+    # Naming its values doesn't make it a result, so a name still needs one
+    with pytest.raises(ValueError, match="needs a .kind."):
+        PathOutput(path="a.json", name="a", values=[{"name": "x", "key": "k"}])
+    assert (
+        PathOutput(
+            path="a.json",
+            kind="result",
+            name="a",
+            values=[{"name": "x", "key": "k"}],
+        ).kind
+        == "result"
+    )
+    with pytest.raises(ValueError, match="Only a result"):
+        PathOutput(
+            path="a.png", kind="figure", values=[{"name": "x", "key": "k"}]
+        )

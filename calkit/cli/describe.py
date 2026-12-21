@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import pathlib
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 
@@ -402,6 +402,242 @@ def describe_connections(
             )
 
 
+@describe_app.command(name="project|proj")
+def describe_project(
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print as JSON.")
+    ] = False,
+) -> None:
+    """Give an overview of the project: what it is, and how many of each
+    kind of thing it has, e.g., figures, values, documents, and stages.
+
+    Each kind is listed with 'calkit list <kind>'. Whether the pipeline is
+    up to date is 'calkit status'.
+    """
+    import calkit.entities
+    import calkit.pipeline
+    import calkit.results
+    import calkit.tables
+    from calkit.questions import check_questions
+
+    if not os.path.isfile("calkit.yaml"):
+        raise_error("No calkit.yaml here")
+    ck_info = calkit.load_calkit_info()
+    try:
+        entities = calkit.entities.get_entities(ck_info)
+    except ValueError as e:
+        warn(str(e), err=as_json)
+        entities = {}
+
+    def count_named(entries: list[dict]) -> dict:
+        return {
+            "count": len(entries),
+            "named": sum(1 for e in entries if e.get("name")),
+        }
+
+    def declared(section: str) -> list:
+        return [o for o in ck_info.get(section) or [] if o]
+
+    figures = calkit.pipeline.list_artifacts("figures", ck_info=ck_info)
+    results = calkit.pipeline.list_artifacts(
+        "results",
+        ck_info=ck_info,
+        pending_extensions=calkit.results.EXTENSIONS,
+    )
+    datasets = calkit.pipeline.list_artifacts("datasets", ck_info=ck_info)
+    tables = calkit.tables.list_tables(ck_info=ck_info)
+    questions = check_questions(
+        ck_info=ck_info,
+        check_pipeline=False,
+        check_history=False,
+        check_changes=False,
+    ).questions
+    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    desc: dict[str, Any] = {
+        "name": ck_info.get("name") or os.path.basename(os.getcwd()),
+        "title": ck_info.get("title"),
+        "description": ck_info.get("description"),
+        "figures": count_named(figures),
+        "tables": count_named(tables),
+        # Declared, rather than every results file found
+        "results": count_named([r for r in results if not r["detected"]]),
+        "values": len(entities.get("value", {})),
+        "datasets": count_named(datasets),
+        "documents": {
+            "publications": len(declared("publications")),
+            "presentations": len(declared("presentations")),
+            "documents": len(declared("documents")),
+        },
+        "notebooks": len(declared("notebooks")),
+        "stages": len(stages),
+        "environments": len(ck_info.get("environments") or {}),
+        "questions": {
+            "count": len(questions),
+            "answered": sum(1 for q in questions if q.answered),
+        },
+        "references": len(declared("references")),
+        "subprojects": len(declared("subprojects")),
+    }
+    if as_json:
+        echo_json(desc)
+        return
+
+    def plural(n: int, noun: str) -> str:
+        return f"{n} {noun}" + ("s" if n != 1 else "")
+
+    def with_named(counts: dict) -> str:
+        named = f", {counts['named']} named" if counts["named"] else ""
+        return f"{counts['count']}{named}"
+
+    title = f": {desc['title']}" if desc["title"] else ""
+    typer.echo(f"{desc['name']}{title}")
+    if desc["description"]:
+        typer.echo(desc["description"])
+    typer.echo("")
+    docs = desc["documents"]
+    rows = {
+        "Figures": with_named(desc["figures"]),
+        "Tables": with_named(desc["tables"]),
+        "Results": with_named(desc["results"]),
+        "Named values": desc["values"],
+        "Datasets": with_named(desc["datasets"]),
+        "Documents": f"{sum(docs.values())} ("
+        + ", ".join(
+            plural(n, kind.removesuffix("s")) for kind, n in docs.items() if n
+        )
+        + ")"
+        if sum(docs.values())
+        else 0,
+        "Notebooks": desc["notebooks"],
+        "Pipeline stages": desc["stages"],
+        "Environments": desc["environments"],
+        "Questions": f"{desc['questions']['count']}, "
+        f"{desc['questions']['answered']} answered"
+        if desc["questions"]["count"]
+        else 0,
+        "References": desc["references"],
+        "Subprojects": desc["subprojects"],
+    }
+    width = max(len(label) for label in rows)
+    for label, val in rows.items():
+        typer.echo(f"{label + ':':<{width + 1}} {val}")
+    typer.echo("")
+    typer.echo(
+        "List each with 'calkit list <kind>', e.g., 'calkit list figures'; "
+        "see what's out of date with 'calkit status'"
+    )
+
+
+def _describe_entity(kind: str, ref: str, as_json: bool) -> None:
+    """Describe a figure, table, result, or value by its name, or by its
+    path if it has none, then the file it's in, as 'describe file' does.
+    """
+    import calkit.entities
+    import calkit.pipeline
+    from calkit.questions import read_evidence_file, resolve_key
+
+    ck_info = calkit.load_calkit_info()
+    try:
+        registry = calkit.entities.get_entities(ck_info)
+    except ValueError as e:
+        raise_error(str(e))
+    entities = registry.get(kind, {})
+    # A result with a key is a value too, shown by its name alone
+    entity = (
+        calkit.entities.get_value(registry, ref)
+        if kind == "value"
+        else entities.get(ref)
+    )
+    if entity is None and kind == "value":
+        keyed = {n for n, e in registry.get("result", {}).items() if e.key}
+        known = ", ".join(sorted({*entities, *keyed})) or "none"
+        raise_error(f"No value named {ref} (named values: {known})")
+    if entity is None:
+        entity = next((e for e in entities.values() if e.path == ref), None)
+    path = entity.path if entity is not None else ref
+    desc: dict = {
+        "kind": kind,
+        "name": entity.name if entity else None,
+        "path": path,
+        "key": entity.key if entity else None,
+        "title": entity.title if entity else None,
+        "description": entity.description if entity else None,
+        "declared_in": entity.declared_in if entity else None,
+    }
+    if kind == "value" and entity is not None:
+        try:
+            desc["value"] = resolve_key(
+                read_evidence_file(path), entity.key or ""
+            )
+        except Exception as e:
+            desc["value"] = None
+            desc["problem"] = f"Can't read it yet: {e}"
+    if as_json:
+        try:
+            (annotated,) = calkit.pipeline.annotate_artifacts(
+                [dict(desc)], ck_info=ck_info, status=True
+            )
+        except RuntimeError as e:
+            raise_error(f"Failed to determine status: {e}")
+        echo_json(annotated)
+        return
+    _echo_description(desc)
+    if os.path.isfile(path):
+        typer.echo("")
+        describe_file(path)
+    elif entity is None:
+        raise_error(
+            f"No {kind} named {ref}, and {ref} doesn't exist; see "
+            f"'calkit list {kind}s'"
+        )
+
+
+@describe_app.command(name="figure|fig")
+def describe_figure(
+    ref: Annotated[str, typer.Argument(help="Name or path of a figure.")],
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print as JSON.")
+    ] = False,
+) -> None:
+    """Describe a figure, what made it, and whether it's reproducible."""
+    _describe_entity("figure", ref, as_json)
+
+
+@describe_app.command(name="table|tbl")
+def describe_table(
+    ref: Annotated[str, typer.Argument(help="Name or path of a table.")],
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print as JSON.")
+    ] = False,
+) -> None:
+    """Describe a table, what made it, and whether it's reproducible."""
+    _describe_entity("table", ref, as_json)
+
+
+@describe_app.command(name="result|res")
+def describe_result(
+    ref: Annotated[str, typer.Argument(help="Name or path of a result.")],
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print as JSON.")
+    ] = False,
+) -> None:
+    """Describe a result, what made it, and whether it's reproducible."""
+    _describe_entity("result", ref, as_json)
+
+
+@describe_app.command(name="value|val")
+def describe_value(
+    name: Annotated[str, typer.Argument(help="Name of a value.")],
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print as JSON.")
+    ] = False,
+) -> None:
+    """Describe a value calkit.yaml names: what it is now, where it's
+    read from, what made it, and whether it's reproducible.
+    """
+    _describe_entity("value", name, as_json)
+
+
 @describe_app.command(name="file")
 def describe_file(
     path: Annotated[str, typer.Argument(help="Path of a file.")],
@@ -558,7 +794,27 @@ def describe_file(
         name = kind.removesuffix("s") if kind != "misc" else "file"
         typer.echo(f"{rel_path}: {name}" + (f" '{title}'" if title else ""))
     else:
-        typer.echo(f"{rel_path}: not declared in calkit.yaml")
+        # Or named on a stage's output
+        import calkit.entities
+
+        entity = next(
+            (
+                e
+                for kind_name in ("figure", "table", "result", "dataset")
+                for e in [
+                    calkit.entities.get_by_path(ck_info, kind_name).get(
+                        rel_path
+                    )
+                ]
+                if e is not None
+            ),
+            None,
+        )
+        if entity is not None:
+            title = f" '{entity.title}'" if entity.title else ""
+            typer.echo(f"{rel_path}: {entity.kind} {entity.name}{title}")
+        else:
+            typer.echo(f"{rel_path}: not declared in calkit.yaml")
     if stage is not None:
         typer.echo(f"Made by stage: {stage}")
         if stale_stages:

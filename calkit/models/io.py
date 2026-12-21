@@ -3,7 +3,13 @@
 import os
 from typing import Any, Literal
 
-from pydantic import ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    ConfigDict,
+    Field,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from calkit.models.base import Model
 
@@ -300,8 +306,39 @@ class DatabaseTableInput(Input):
     table_name: str
 
 
+class NamedValue(Model):
+    """A value in an output file, named so documents can show it by the
+    name alone."""
+
+    name: str = Field(description="Name of the value, e.g., 'fit-slope'.")
+    key: str = Field(description="Where it is in the file, e.g., 'fit.slope'.")
+    model_config = ConfigDict(extra="forbid", coerce_numbers_to_str=True)
+
+
 class PathOutput(Model):
     path: str = Field(description="Path to the output file or directory.")
+    kind: Literal["figure", "table", "dataset", "result"] | None = Field(
+        default=None,
+        description="What it is, so it can be named and listed with the "
+        "project's others of that kind.",
+    )
+    name: str | None = Field(
+        default=None,
+        description="What documents and links refer to it by instead of "
+        "its path, unique among its kind in the project. Needs 'kind'.",
+    )
+    title: str | None = Field(
+        default=None, description="A human-readable title."
+    )
+    description: str | None = Field(
+        default=None, description="A longer description."
+    )
+    values: list[NamedValue] | None = Field(
+        default=None,
+        description="Values in this output file that documents show by "
+        "name, e.g., [{name: fit-slope, key: fit.slope}]. Naming values "
+        "doesn't make the file a result; 'kind: result' does.",
+    )
     storage: Literal["git", "dvc", "dvc-zip"] | None = Field(
         default="dvc",
         description="Where to store this output. Use null to leave it "
@@ -319,11 +356,29 @@ class PathOutput(Model):
     # Do not allow extra keys
     model_config = ConfigDict(extra="forbid")
 
+    @model_serializer(mode="wrap")
+    def drop_unset_names(self, handler: Any) -> Any:
+        """Leave out what names it when unset, which a CLI from before
+        outputs could be named doesn't accept.
+        """
+        data = handler(self)
+        if isinstance(data, dict):
+            for field in ("kind", "name", "values", "title", "description"):
+                if data.get(field) is None:
+                    data.pop(field, None)
+        return data
+
     @model_validator(mode="after")
     def check_ignore_storage(self) -> "PathOutput":
         if self.ignore and self.storage not in ("git", "dvc"):
             raise ValueError(
                 "'ignore' only applies to outputs stored with Git or DVC"
+            )
+        if self.values and self.kind not in (None, "result"):
+            raise ValueError("Only a result output can name 'values'")
+        if self.name is not None and self.kind is None:
+            raise ValueError(
+                "A named output needs a 'kind', e.g., 'kind: result'"
             )
         return self
 

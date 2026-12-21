@@ -351,6 +351,11 @@ class _CalkitObject(Model):
         default=None,
         description="Name of the pipeline stage that produces this.",
     )
+    name: str | None = Field(
+        default=None,
+        description="What documents and links refer to it by instead of "
+        "its path, unique among its kind in the project, e.g., 'fit'.",
+    )
 
 
 # Every place an artifact can have come from. One union shared by every
@@ -565,14 +570,16 @@ class Result(_CalkitObject):
 
     key: str | None = Field(
         default=None,
-        description="Which value within the file this result refers to, "
-        "e.g., 'metrics.mean'. Omit it when the result is the whole file.",
+        description="Which part of the file this result is, e.g., 'fit' or "
+        "'fit.slope'. Omit it when the result is the whole file.",
     )
     name: str | None = Field(
         default=None,
         description="A short handle for referring to this result, which "
-        "stays stable if the file is renamed. Optional, since the path and "
-        "key already identify it.",
+        "stays stable if the file is renamed. With a key, it names the "
+        "part of the file there, which documents show by the name alone "
+        "when it's one value. Optional, since the path and key already "
+        "identify it.",
     )
 
 

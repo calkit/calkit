@@ -1493,8 +1493,9 @@ def add(
     from dvc.exceptions import NotDvcRepoError
     from git.exc import GitCommandError, InvalidGitRepositoryError
 
-    def git_add(*paths_to_add: str) -> None:
-        """Stage paths, saying why rather than stopping if Git refuses.
+    def git_add(*paths_to_add: str, quiet: bool = False) -> bool:
+        """Stage paths, saying why rather than stopping if Git refuses,
+        unless ``quiet``, returning whether it staged them.
 
         Git refuses for reasons that don't make the rest of what was asked
         for wrong, e.g., a path a .gitignore excludes, and this used to
@@ -1534,7 +1535,12 @@ def add(
             # the part worth reading
             reason = (e.stderr or str(e)).strip()
             reason = reason.removeprefix("stderr: ").strip("'")
-            warn(f"Failed to add {', '.join(paths_to_add)} to Git: {reason}")
+            if not quiet:
+                warn(
+                    f"Failed to add {', '.join(paths_to_add)} to Git: {reason}"
+                )
+            return False
+        return True
 
     def dvc_add(path: str) -> None:
         # A project below this one's data goes in its own DVC repo, since
@@ -1976,6 +1982,12 @@ def add(
         lock_out_paths = calkit.dvc.get_lock_out_paths()
         cached_out_paths: set[str] | None = None
         dvc_scm = None
+        # Listed once rather than asked about each file, since a directory
+        # split into its files can hold thousands, e.g., a site's assets
+        top_dir = os.path.realpath(str(repo.working_tree_dir))
+        tracked = set(repo.git.ls_files("-z").split("\0"))
+        # Staged together at the end, for the same reason
+        git_queue: list[str] = []
         for path in paths:
             # Check if this path is already registered as a zip
             posix_path = Path(path).as_posix()
@@ -2005,8 +2017,17 @@ def add(
                     typer.echo(f"Adding {path} via DVC zip")
                     calkit.dvc.zip.add(path)
                 continue
-            in_git = bool(repo.git.ls_files("--", os.path.abspath(path)))
             is_dir = os.path.isdir(path)
+            if is_dir:
+                in_git = bool(repo.git.ls_files("--", os.path.abspath(path)))
+            else:
+                # A link is tracked as itself, so only its folder resolves
+                folder, fname = os.path.split(os.path.abspath(path))
+                full_path = os.path.join(os.path.realpath(folder), fname)
+                in_git = (
+                    Path(os.path.relpath(full_path, top_dir)).as_posix()
+                    in tracked
+                )
             # Whether it was named or found in a directory, it's never added
             can_ignore = not (in_git or is_dir or disable_auto_ignore)
             if can_ignore and auto_ignore(path):
@@ -2040,7 +2061,7 @@ def add(
                     typer.echo(
                         f"Adding {path} to Git since it's already in the repo"
                     )
-                    git_add(path)
+                    git_queue.append(path)
             elif path in dvc_paths:
                 if dry_run:
                     typer.echo(
@@ -2146,7 +2167,22 @@ def add(
                     typer.echo(f"Would add {path} to Git")
                 else:
                     typer.echo(f"Adding {path} to Git")
-                    git_add(path)
+                    git_queue.append(path)
+        # In chunks, so no command line gets too long, e.g., Windows' at
+        # 32,767 characters, and one at a time where Git refuses one, so the
+        # rest are still staged
+        chunks: list[list[str]] = []
+        length = 0
+        for queued in git_queue:
+            if not chunks or length + len(queued) > 8000:
+                chunks.append([])
+                length = 0
+            chunks[-1].append(queued)
+            length += len(queued) + 1
+        for chunk in chunks:
+            if not git_add(*chunk, quiet=len(chunk) > 1):
+                for queued in chunk if len(chunk) > 1 else []:
+                    git_add(queued)
     if not dry_run:
         if commit_message is not None:
             try:

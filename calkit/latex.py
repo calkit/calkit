@@ -21,6 +21,7 @@ from calkit.core import (
     OUTPUT_SOURCE_DATE_EPOCH,
     ensure_local_dir,
     is_path_within,
+    ryaml,
 )
 
 if TYPE_CHECKING:
@@ -1002,12 +1003,15 @@ _BRACED = r"\{[^{}]*\}"
 for _ in range(5):
     _BRACED = r"\{(?:[^{}]|" + _BRACED + r")*\}"
 # calkit.sty's commands, each with an optional [...] and its {...} args, of
-# which only \ckvalue has two, so a brace group after another is left alone
+# which only \ckvalue has two, unless its first is a name, so a brace group
+# after another is left alone
 _CK_COMMAND_RE = re.compile(
     r"\\ck(?P<kind>(?P<value>v)alue|figure|table|include)"
     rf"\s*(?:\[(?P<option>(?:[^\]{{}}]|{_BRACED})*)\])?"
     r"\s*\{(?P<first>[^}]*)\}"
-    r"(?(value)\s*\{(?P<second>[^}]*)\})"
+    # A value's key, which follows a path past spaces, and a name only
+    # right after it, as calkit.sty reads it
+    r"(?(value)(?:(?P<gap>\s*)\{(?P<second>[^}]*)\})?)"
 )
 # \ckrefval[format]{citation key}{name}, a value quoted from a reference,
 # which reads from the file Calkit writes them all to
@@ -1054,6 +1058,8 @@ class CkComponent:
     # quoted from a reference by its citation key, since TeX can't name the
     # file its values are written to
     label: str | None = None
+    # The name the document refers to it by, which calkit.yaml declares
+    name: str | None = None
 
 
 def ref_component(key: str, name: str, format: str = "") -> CkComponent:
@@ -1083,7 +1089,9 @@ def _read_leniently(path: str) -> str | None:
 
 
 def read_ck_usage(
-    document: str, read: Callable[[str], str | None] = _read_leniently
+    document: str,
+    read: Callable[[str], str | None] = _read_leniently,
+    entities: dict | None = None,
 ) -> tuple[bool, list[CkComponent]]:
     """Whether a document loads calkit.sty, and the components it includes
     with its commands, including in the files it inputs, in order and
@@ -1095,7 +1103,16 @@ def read_ck_usage(
     they aren't components. Nor are commands in a macro's definition, whose
     arguments are its parameters, e.g., ``#1``, until used, which can't be
     followed.
+
+    A component referred to by name is found in ``entities``, as
+    ``calkit.entities.get_entities`` returns them, or else the ones
+    calkit.yaml declares, read with ``read``. A value given no key is one
+    calkit.yaml names, returned without a key if nothing does, and a name
+    given a key is a result's, or a value's file, as before values had
+    names.
     """
+    import calkit.entities
+
     lines = flatten(document, read=read)
     text = "\n".join(_strip_comments(line.text) for line in lines)
     loads = any(
@@ -1104,18 +1121,52 @@ def read_ck_usage(
     )
     if not loads:
         return False, []
+    if entities is None:
+        entities = {}
+        ck_text = read("calkit.yaml")
+        if ck_text:
+            try:
+                entities = calkit.entities.get_entities(
+                    ryaml.load(ck_text) or {}
+                )
+            except Exception:
+                pass
     found: list[tuple[int, CkComponent]] = []
     for match in _CK_COMMAND_RE.finditer(text):
         kind, option, first = match.group("kind", "option", "first")
-        option, second = option or "", match.group("second") or ""
-        if "#" in first + second:
+        option, second = (option or "").strip(), match.group("second")
+        first = first.strip()
+        if match.group("gap") and calkit.entities.NAME_RE.match(first):
+            second = None
+        if "#" in first + (second or ""):
             continue
-        if kind == "value":
+        entity = (
+            calkit.entities.get_value(entities, first)
+            if kind == "value"
+            else entities.get(kind, {}).get(first)
+        )
+        if kind == "value" and second is None:
             component = CkComponent(
-                kind, first.strip(), second.strip(), option.strip()
+                kind,
+                entity.path if entity else first,
+                entity.key if entity else None,
+                option,
+                name=first,
             )
+        elif kind == "value":
+            # A name and a key, which calkit.sty looks up by both
+            named = entities.get("result", {}).get(first) or entity
+            component = CkComponent(
+                kind,
+                named.path if named else first,
+                second.strip(),
+                option,
+                label=first if named else None,
+            )
+        elif entity is not None:
+            component = CkComponent(kind, entity.path, name=first)
         else:
-            component = CkComponent(kind, first.strip())
+            component = CkComponent(kind, first)
         found.append((match.start(), component))
     for match in _CK_REFVAL_RE.finditer(text):
         option, first, second = match.group("option", "first", "second")
@@ -1698,6 +1749,8 @@ def plan_ck_components(
     lines = ["%% Written by Calkit from what the documents here include.\n"]
     if link_base:
         lines.append(f"\\cklinkbase{{{link_base}}}\n")
+    # A figure and a table can share a name, but not in values.tex
+    file_names: dict[str, str] = {}
     for c in components:
         if c.kind == "value":
             continue
@@ -1707,11 +1760,12 @@ def plan_ck_components(
             continue
         # A CSV or TSV table's cells are written for calkit.sty to lay out,
         # rather than the file being copied
+        shown = c.name or c.path
         if c.kind == "table" and posixpath.splitext(rel)[1].lower() in (
             ".csv",
             ".tsv",
         ):
-            start = f"\\cksettable{{{c.path}}}{{"
+            start = f"\\cksettable{{{shown}}}{{"
             if not here:
                 kept_line = next(
                     (
@@ -1728,16 +1782,22 @@ def plan_ck_components(
                 continue
             try:
                 rows = calkit.tables.read_rows(read_text(rel), rel)
-                lines.append(tex_table(c.path, rows))
+                lines.append(tex_table(shown, rows))
             except Exception as e:
                 problems.append(f"{rel}: {e}")
+            continue
+        if c.name and file_names.setdefault(c.name, rel) != rel:
+            problems.append(
+                f"'{c.name}' names both {file_names[c.name]} and {rel}; "
+                "give them different names"
+            )
             continue
         files[rel] = files.get(rel, False) or here
         # Where TeX finds one named without an extension, and nothing for one
         # named in full, so values.tex is the same whether or not the file
         # could be copied
-        if rel != c.path:
-            lines.append(f"\\cksetfile{{{c.path}}}{{{rel}}}\n")
+        if rel != shown:
+            lines.append(f"\\cksetfile{{{shown}}}{{{rel}}}\n")
     loaded: dict[str, Any] = {}
     # Formats are applied by calkit.sty, so a value is written once however
     # many ways it's formatted
@@ -1760,10 +1820,26 @@ def plan_ck_components(
             problem = f"Unknown format '{fmt}' for {what}; shown unformatted"
             if problem not in problems:
                 problems.append(problem)
-        if c.kind != "value" or (c.path, c.key) in written:
+        # Once for each label calkit.sty looks it up by
+        shown = c.label or c.name or c.path
+        if c.kind != "value" or (shown, c.key) in written:
             continue
-        written.add((c.path, c.key))
+        written.add((shown, c.key))
+        if c.key is None:
+            # So a PDF bookmark, which can't look ahead, takes no key
+            lines.append(f"\\cksetname{{{c.path}}}{{}}\n")
+            problems.append(f"calkit.yaml names no value '{c.path}'")
+            continue
         rel, problem, here = find(c)
+        # A percent-encoded file-parts path, e.g., for a reference key with
+        # a colon, would otherwise start a TeX comment
+        tex_rel = rel.replace("%", "\\%").replace("#", "\\#") if rel else rel
+        if c.name:
+            link = f"results?path={tex_rel}\\string&key={c.key}" if rel else ""
+            lines.append(f"\\cksetname{{{c.name}}}{{{link}}}\n")
+        elif c.label and rel:
+            # What a name given a key links to
+            lines.append(f"\\cksetpath{{{c.label}}}{{{tex_rel}}}\n")
         if rel is None:
             # A reference with no values recorded has no file of them
             problems.append(
@@ -1773,9 +1849,11 @@ def plan_ck_components(
                 else str(problem)
             )
             continue
-        name = c.label or c.path
+        name = c.label or c.name or c.path
+        # A value shown by name is looked up without a key
+        tex_key = "" if c.name else c.key
         if not here:
-            start = f"\\cksetvalue{{{name}}}{{{c.key}}}{{"
+            start = f"\\cksetvalue{{{name}}}{{{tex_key}}}{{"
             kept_line = next(
                 (
                     line + "\n"
@@ -1805,7 +1883,7 @@ def plan_ck_components(
             problems.append(f"{c.key} from {c.path}: {e}")
             continue
         lines.append(
-            f"\\cksetvalue{{{name}}}{{{c.key}}}{{{kind}}}{{{text}}}\n"
+            f"\\cksetvalue{{{name}}}{{{tex_key}}}{{{kind}}}{{{text}}}\n"
         )
     return CkMapping(files=files, values="".join(lines), problems=problems)
 
@@ -2034,11 +2112,20 @@ def expand_ck_components(
     a ``\\cknum`` of the number, which calkit.sty formats. A command whose
     component can't be found is left alone, to print as ``??``.
     """
+    import calkit.entities
     import calkit.google
     import calkit.tables
     from calkit.questions import read_evidence_file, resolve_key
 
     doc_dir = os.path.dirname(document)
+    entities: dict = {}
+    try:
+        with open(
+            os.path.join(data_root, "calkit.yaml"), encoding="utf-8"
+        ) as f:
+            entities = calkit.entities.get_entities(ryaml.load(f) or {})
+    except Exception:
+        pass
     own_options = {
         *calkit.google.FIGURE_OPTIONS,
         calkit.google.SLIDE_OPTION,
@@ -2055,10 +2142,37 @@ def expand_ck_components(
         )
         if "#" in first + (second or ""):
             return match.group(0)
-        c = CkComponent(kind, first.strip(), (second or "").strip() or None)
+        # A brace group after a name isn't its argument
+        rest = ""
+        entity = (
+            calkit.entities.get_value(entities, first.strip())
+            if kind == "value"
+            else entities.get(kind, {}).get(first.strip())
+        )
+        result = entities.get("result", {}).get(first.strip())
+        if entity is not None:
+            if second is not None:
+                rest = match.string[match.end("first") + 1 : match.end()]
+            c = CkComponent(kind, entity.path, entity.key)
+        elif kind == "value" and result is not None and second is not None:
+            c = CkComponent(kind, result.path, second.strip())
+        elif kind == "value" and second is None:
+            return match.group(0)
+        else:
+            c = CkComponent(
+                kind, first.strip(), (second or "").strip() or None
+            )
         rel, _ = component_path(c, is_file)
         if rel is None:
             return match.group(0)
+        shown = replace_component(c, rel, option)
+        return match.group(0) if shown is None else shown + rest
+
+    def replace_component(
+        c: CkComponent, rel: str, option: str | None
+    ) -> str | None:
+        """What a component shows, or None to leave its command alone."""
+        kind = c.kind
         if kind == "figure":
             name = posixpath.relpath(rel, doc_dir or ".")
             # Without the options only \ckfigure takes
@@ -2076,8 +2190,8 @@ def expand_ck_components(
                 with open(os.path.join(data_root, rel), encoding="utf-8") as f:
                     rows = calkit.tables.read_rows(f.read(), rel)
             except Exception:
-                return match.group(0)
-            return render_table(rows, option or "", first.strip())
+                return None
+            return render_table(rows, option or "", c.path)
         if kind in ("table", "include"):
             return _read_leniently(os.path.join(data_root, rel)) or ""
         try:
@@ -2085,7 +2199,7 @@ def expand_ck_components(
                 read_evidence_file(os.path.join(data_root, rel)), c.key or ""
             )
         except Exception:
-            return match.group(0)
+            return None
         value_kind, text = tex_value(value)
         if value_kind == "t":
             return text

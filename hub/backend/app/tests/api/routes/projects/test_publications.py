@@ -870,7 +870,13 @@ def test_post_project_typst_components(
     }
     ck_info = {
         "name": "p",
-        "results": [{"name": "fit", "path": "results/m.json"}],
+        "results": [
+            {"name": "fit", "path": "results/m.json"},
+            {"name": "x-val", "path": "results/m.json", "key": "x"},
+        ],
+        "figures": [
+            {"path": "figures/plot.png", "name": "plot", "title": "Plot"}
+        ],
         "references": [
             {
                 "path": "refs.bib",
@@ -996,6 +1002,30 @@ def test_post_project_typst_components(
         assert body["provenance"] is None
         assert body["files"] == ["calkit.yaml"]
         post(path="paper/paper.md", status=422)
+        # Names resolve to what calkit.yaml names, a result's with its key
+        body = post(
+            {"paper/paper.typ": '#ckfigure("plot")\n#ckvalue("x-val")\n'}
+        )
+        assert body["files"] == [
+            "calkit.yaml",
+            "figures/plot.png",
+            "results/m.json",
+        ]
+        assert body["problems"] == []
+        assert "results/m.json:x" in body["provenance"]["values"]
+        # Which the editor lists, by name
+        resp = client.get(
+            "/projects/o/p/entities", headers=normal_user_token_headers
+        )
+        assert resp.status_code == 200, resp.text
+        assert {
+            (e["kind"], e["name"], e["path"], e["key"], e["title"])
+            for e in resp.json()
+        } == {
+            ("result", "fit", "results/m.json", None, None),
+            ("result", "x-val", "results/m.json", "x", None),
+            ("figure", "plot", "figures/plot.png", None, "Plot"),
+        }
         # A path named many times is listed once, and more unsaved text
         # than an editor sends is refused
         body = post({"paper/paper.typ": '#ckfigure("figures/x.png")\n' * 50})

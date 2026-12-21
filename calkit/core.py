@@ -602,6 +602,9 @@ AUTO_IGNORE_DIR_NAMES = [".ipynb_checkpoints", "__pycache__", "node_modules"]
 # File names ignored wherever they are, each by one .gitignore line, e.g.,
 # the lock files Office and LibreOffice keep beside a document that's open
 AUTO_IGNORE_NAME_PATTERNS = ["~$*", ".~lock.*#"]
+# What MyST downloads and works in under _build, e.g., its site theme,
+# rather than what it builds, e.g., _build/site
+AUTO_IGNORE_MYST_BUILD_DIRS = ["templates", "cache", "temp", "logs"]
 
 
 def get_auto_ignore_path(path: str) -> str | None:
@@ -620,6 +623,12 @@ def get_auto_ignore_path(path: str) -> str | None:
     for n, part in enumerate(parts[:-1]):
         if part in AUTO_IGNORE_DIR_NAMES:
             return "/".join(parts[: n + 1]) + "/"
+        if (
+            part == "_build"
+            and n + 2 < len(parts)
+            and parts[n + 1] in AUTO_IGNORE_MYST_BUILD_DIRS
+        ):
+            return "/".join(parts[: n + 2]) + "/"
     for pattern in AUTO_IGNORE_NAME_PATTERNS:
         if fnmatchcase(parts[-1], pattern):
             return pattern

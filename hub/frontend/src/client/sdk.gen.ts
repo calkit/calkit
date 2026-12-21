@@ -173,6 +173,8 @@ import type {
   GetProjectDvcOutputsResponses,
   GetProjectDvcOutputTextDiffErrors,
   GetProjectDvcOutputTextDiffResponses,
+  GetProjectEntitiesErrors,
+  GetProjectEntitiesResponses,
   GetProjectEnvironmentsErrors,
   GetProjectEnvironmentsResponses,
   GetProjectErrors,
@@ -5945,6 +5947,49 @@ export class ProjectsService {
         ...options?.headers,
         ...params.headers,
       },
+    })
+  }
+
+  /**
+   * Get Project Entities
+   *
+   * What calkit.yaml names, e.g., figures, tables, results, and values,
+   * which documents can refer to by name.
+   */
+  public static getProjectEntities<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      ref?: string | null
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectEntitiesResponses,
+    GetProjectEntitiesErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "query", key: "ref" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectEntitiesResponses,
+      GetProjectEntitiesErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/entities",
+      ...options,
+      ...params,
     })
   }
 

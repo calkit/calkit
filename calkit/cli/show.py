@@ -289,7 +289,7 @@ def show_latex_diff(
 
 @show_app.command(name="table|tbl")
 def show_table(
-    path: Annotated[str, typer.Argument(help="Path to the table.")],
+    path: Annotated[str, typer.Argument(help="Name or path of the table.")],
     columns: Annotated[
         list[str] | None,
         typer.Option(
@@ -367,9 +367,14 @@ def show_table(
     old commit for DVC to hash, and what it couldn't check is reported
     rather than assumed current.
     """
+    import calkit.entities
     import calkit.pipeline
     import calkit.tables
 
+    if os.path.isfile("calkit.yaml"):
+        path = calkit.entities.resolve_path(
+            calkit.load_calkit_info(), "table", path
+        )
     content = None
     if git_ref is not None:
         try:
@@ -513,7 +518,7 @@ def _is_number(value: str) -> bool:
 
 @show_app.command(name="result|res")
 def show_result(
-    path: Annotated[str, typer.Argument(help="Path to the result.")],
+    path: Annotated[str, typer.Argument(help="Name or path of the result.")],
     keys: Annotated[
         list[str] | None,
         typer.Option(
@@ -567,9 +572,24 @@ def show_result(
     whether the stage that writes the result has been run since its inputs
     last changed.
     """
+    import calkit.entities
     import calkit.pipeline
     import calkit.results
 
+    # By its name, a result is the part of its file at its key, if any
+    result_entity = None
+    if os.path.isfile("calkit.yaml"):
+        ck_info = calkit.load_calkit_info()
+        if calkit.entities.NAME_RE.match(path):
+            try:
+                result_entity = (
+                    calkit.entities.get_entities(ck_info)
+                    .get("result", {})
+                    .get(path)
+                )
+            except ValueError:
+                pass
+        path = calkit.entities.resolve_path(ck_info, "result", path)
     content = None
     if git_ref is not None:
         try:
@@ -592,6 +612,8 @@ def show_result(
         for key in value.split(",")
         if key.strip()
     ]
+    if not selected and result_entity is not None and result_entity.key:
+        selected = [result_entity.key]
     try:
         result = calkit.results.read_result(
             path, content=content, keys=selected or None, depth=depth
@@ -606,6 +628,8 @@ def show_result(
     from rich.markup import escape
     from rich.table import Table
 
+    if result_entity is not None and result_entity.title:
+        typer.echo(f"{result_entity.name}: {result_entity.title}")
     typer.echo(path + (f" @ {git_ref}" if git_ref else ""))
     rendered = Table(header_style="bold", box=box.SIMPLE, pad_edge=False)
     rendered.add_column("key")

@@ -188,6 +188,66 @@ def list_results(
     )
 
 
+def get_result_values(
+    path: str,
+    key: str | None = None,
+    ck_info: dict | None = None,
+    limit: int | None = None,
+) -> dict[str, Any]:
+    """A result's values: those calkit.yaml names in its file, under its
+    key if it has one, or else every key there, as ``read_result`` reads
+    them, up to ``limit``, with how many there are.
+
+    Each item has its ``key``, ``value``, and ``type``, and ``name`` if
+    it's named.
+    """
+    import calkit.entities
+    from calkit.questions import resolve_key
+
+    try:
+        named = calkit.entities.get_entities(ck_info or {}).get("value", {})
+    except ValueError:
+        named = {}
+    names = {
+        v.key: n
+        for n, v in named.items()
+        if v.path == path
+        and v.key
+        and (not key or v.key == key or v.key.startswith(key + "."))
+    }
+    if names:
+        data = load_result(path)
+        items = []
+        for value_key, name in names.items():
+            try:
+                found = resolve_key(data, value_key)
+            except KeyError:
+                found = None
+            items.append(
+                {
+                    "name": name,
+                    "key": value_key,
+                    "value": format_value(found),
+                    "type": type(found).__name__,
+                }
+            )
+    else:
+        items = read_result(path, keys=[key] if key else None)["items"]
+    return {"items": items[:limit], "n_values": len(items)}
+
+
+def format_value(value: Any) -> str:
+    """A value as ``show result`` prints it, with a container on one line
+    as JSON."""
+    import json
+
+    if isinstance(value, bool) or value is None:
+        return json.dumps(value)
+    if isinstance(value, (int, float, str)):
+        return str(value)
+    return json.dumps(value, default=str)
+
+
 def load_result(path: str, content: bytes | None = None) -> Any:
     """A result file's contents, loaded.
 
@@ -229,8 +289,6 @@ def read_result(
     ``depth`` stops flattening and shows the rest of a value as JSON,
     which keeps a deeply nested file readable.
     """
-    import json
-
     from calkit.questions import resolve_key
 
     def flatten(
@@ -253,14 +311,6 @@ def read_result(
             child = f"{prefix}.{key}" if prefix else key
             out += flatten(item, None if depth is None else depth - 1, child)
         return out
-
-    def format_value(value: Any) -> str:
-        if isinstance(value, bool) or value is None:
-            return json.dumps(value)
-        if isinstance(value, (int, float, str)):
-            return str(value)
-        # A container that flattening stopped at, kept on one line
-        return json.dumps(value, default=str)
 
     data = load_result(path, content=content)
     selected: list[tuple[str, Any]] = []

@@ -294,7 +294,8 @@ const ComponentModal = ({
               />
             </Box>
           )}
-          {imageType && stageName && (
+          {/* A notebook's figure is run from the notebook, offered above */}
+          {imageType && stageName && !codePath?.endsWith(".ipynb") && (
             <Box mt={2}>
               <FigureEditLauncher
                 ownerName={ownerName}

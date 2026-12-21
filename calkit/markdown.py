@@ -2949,7 +2949,11 @@ def get_shown_values(
     results = results_by_name(ck_info)
     try:
         stat = os.stat(fpath)
-        signature = [stat.st_size, stat.st_mtime_ns, results]
+        # As JSON reads it back, e.g., a named value's file and key as a
+        # list, so it matches what's cached
+        signature = json.loads(
+            json.dumps([stat.st_size, stat.st_mtime_ns, results])
+        )
     except OSError:
         return []
     try:
@@ -3027,23 +3031,35 @@ def get_pdf_file_parts(
     return parts
 
 
-def results_by_name(ck_info: dict) -> dict[str, str]:
+def results_by_name(ck_info: dict) -> dict[str, str | tuple[str, str]]:
     """A project's declared results keyed by name, for the compact markers
-    that refer to one.
+    that refer to one, and its declared values, each as its file and key,
+    which a marker shows by name alone.
 
     Results without a name are skipped, since a compact marker can still
     name their path. A name used twice is an error rather than a silent
     choice between them: which file a document quotes would then depend on
     the order entries happen to sit in.
     """
-    out: dict[str, str] = {}
+    import calkit.entities
+
+    entities = calkit.entities.get_entities(ck_info)
+    registered = {*entities.get("value", {}), *entities.get("result", {})}
+    out: dict[str, str | tuple[str, str]] = {}
     entries = ck_info.get("results")
     for entry in entries if isinstance(entries, list) else []:
         if not isinstance(entry, dict):
             continue
         name = entry.get("name")
         path = entry.get("path")
-        if not name or not isinstance(name, str) or not path:
+        # Added below, unless its name couldn't be one, which is still
+        # read as a result's, as before
+        if (
+            not name
+            or not isinstance(name, str)
+            or not path
+            or name in registered
+        ):
             continue
         if name in out and out[name] != path:
             raise ValueError(
@@ -3051,6 +3067,11 @@ def results_by_name(ck_info: dict) -> dict[str, str]:
                 f"'{path}'); names must be unique to refer to one"
             )
         out[name] = Path(str(path)).as_posix()
+    # One with a key shows the part of its file there by its name alone
+    for name, result in entities.get("result", {}).items():
+        out[name] = (result.path, result.key) if result.key else result.path
+    for name, value in entities.get("value", {}).items():
+        out[name] = (value.path, value.key or "")
     return out
 
 
@@ -3061,14 +3082,19 @@ def _unquote(text: str) -> str:
 
 
 def _ckvalue_args(
-    args_text: str, path: str, line: int, block_source: str | None = None
+    args_text: str,
+    path: str,
+    line: int,
+    block_source: str | None = None,
+    results: dict[str, str | tuple[str, str]] | None = None,
 ) -> dict:
     """A compact marker's arguments, by the rules a Python call follows.
 
     Positional arguments fill source, key and format in that order, and may
     be given by name instead; a positional after a keyword, a slot filled
     twice, or a name that is not a parameter is an error rather than a
-    silently dropped argument.
+    silently dropped argument. A declared value's name in ``results`` needs
+    no key, and with one, is read as its file, as a result's name is.
     """
     if args_text.startswith("["):
         option = args_text[1:].split("]", 1)[0]
@@ -3138,6 +3164,9 @@ def _ckvalue_args(
                 path=path,
                 line=line,
             )
+    named = (results or {}).get(got["source"]) if kind != "path" else None
+    if isinstance(named, tuple) and "key" not in got:
+        got["key"] = named[1]
     if "key" not in got:
         raise MarkdownParseError(
             f"'ckvalue {got['source']}' names no key; give one positionally "
@@ -3151,7 +3180,7 @@ def _ckvalue_args(
 
 def _resolve_source(
     source: str,
-    results: dict[str, str] | None,
+    results: dict[str, str | tuple[str, str]] | None,
     path: str,
     line: int,
     kind: str = "",
@@ -3166,7 +3195,9 @@ def _resolve_source(
     """
     from calkit.notebooks import get_notebook_values_path
 
-    def get_results_path(source_path: str) -> str:
+    def get_results_path(source_path: str | tuple[str, str]) -> str:
+        if isinstance(source_path, tuple):
+            source_path = source_path[0]
         source_path = Path(source_path).as_posix()
         if source_path.lower().endswith(".ipynb"):
             return get_notebook_values_path(source_path)
@@ -3213,7 +3244,7 @@ def _ck_format(option: str | None) -> str | None:
 def extract_values(
     text: str,
     markdown_path: str,
-    results: dict[str, str] | None = None,
+    results: dict[str, str | tuple[str, str]] | None = None,
 ) -> list[MarkdownValue]:
     """Find the value markers in Markdown text, in document order.
 
@@ -3299,7 +3330,11 @@ def extract_values(
                 continue
             if m.group("ctext") is not None:
                 got = _ckvalue_args(
-                    m.group("args"), path, i + 1, block_source=block_path
+                    m.group("args"),
+                    path,
+                    i + 1,
+                    block_source=block_path,
+                    results=results,
                 )
                 values.append(
                     MarkdownValue(
@@ -3473,7 +3508,7 @@ def set_values(
     text: str,
     markdown_path: str,
     wdir: str | None = None,
-    results: dict[str, str] | None = None,
+    results: dict[str, str | tuple[str, str]] | None = None,
     data: dict[str, Any] | None = None,
 ) -> tuple[str, bool]:
     """Rewrite each value marker's text from its results file.
@@ -3655,7 +3690,9 @@ def get_image_paths(
 
 
 def pdf_inputs(
-    text: str, markdown_path: str, results: dict[str, str] | None = None
+    text: str,
+    markdown_path: str,
+    results: dict[str, str | tuple[str, str]] | None = None,
 ) -> list[str]:
     """What building a Markdown file into a PDF reads besides the file:
     the results files its values come from and the images it shows, as
@@ -3689,7 +3726,7 @@ def prepare_for_pdf(
     text: str,
     markdown_path: str,
     link: Any = None,
-    results: dict[str, str] | None = None,
+    results: dict[str, str | tuple[str, str]] | None = None,
 ) -> str:
     """Markdown as pandoc should see it: each value marker becomes the value
     it shows, which ``set_values`` will have brought up to date, as a link

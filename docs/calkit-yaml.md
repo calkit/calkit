@@ -306,6 +306,7 @@ elsewhere records `imported_from` instead, like a dataset does.
 | `title`         | str \| None                                                                                                          | no       | null    | A human-readable title.                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `description`   | str \| None                                                                                                          | no       | null    | A longer description.                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `stage`         | str \| None                                                                                                          | no       | null    | Name of the pipeline stage that produces this.                                                                                                                                                                                                                                                                                                                                                                                       |
+| `name`          | str \| None                                                                                                          | no       | null    | What documents and links refer to it by instead of its path, unique among its kind in the project, e.g., 'fit'.                                                                                                                                                                                                                                                                                                                      |
 | `created_by`    | _Person \| list[_Person] \| None                                                                                     | no       | null    | Who created this primary artifact here, e.g., collected or measured the data, drew the figure, or took the photo, rather than it being produced by the pipeline or obtained from elsewhere. A primary artifact has no upstream source to point at, so naming who produced it is the only way to tell it apart from one whose provenance was never recorded. Each person discloses the generative AI tools they used via ``with_ai``. |
 | `imported_from` | _ImportedFromProject \| _ImportedFromUrl \| _ImportedFromDoi \| _ImportedFromGit \| _ImportedFromDescription \| None | no       | null    | Where this came from, if imported.                                                                                                                                                                                                                                                                                                                                                                                                   |
 
@@ -320,14 +321,14 @@ apart, so the identity is really the `(path, key)` pair. Which part of
 a file a result refers to is left open on purpose: other forms of
 addressing can be added without reshaping what a result is.
 
-| Parameter     | Type        | Required | Default | Description                                                                                                                                   |
-| ------------- | ----------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `path`        | str         | yes      |         | Path to the file, relative to the project root.                                                                                               |
-| `title`       | str \| None | no       | null    | A human-readable title.                                                                                                                       |
-| `description` | str \| None | no       | null    | A longer description.                                                                                                                         |
-| `stage`       | str \| None | no       | null    | Name of the pipeline stage that produces this.                                                                                                |
-| `key`         | str \| None | no       | null    | Which value within the file this result refers to, e.g., 'metrics.mean'. Omit it when the result is the whole file.                           |
-| `name`        | str \| None | no       | null    | A short handle for referring to this result, which stays stable if the file is renamed. Optional, since the path and key already identify it. |
+| Parameter     | Type        | Required | Default | Description                                                                                                                                                                                                                                                |
+| ------------- | ----------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`        | str         | yes      |         | Path to the file, relative to the project root.                                                                                                                                                                                                            |
+| `title`       | str \| None | no       | null    | A human-readable title.                                                                                                                                                                                                                                    |
+| `description` | str \| None | no       | null    | A longer description.                                                                                                                                                                                                                                      |
+| `stage`       | str \| None | no       | null    | Name of the pipeline stage that produces this.                                                                                                                                                                                                             |
+| `name`        | str \| None | no       | null    | A short handle for referring to this result, which stays stable if the file is renamed. With a key, it names the part of the file there, which documents show by the name alone when it's one value. Optional, since the path and key already identify it. |
+| `key`         | str \| None | no       | null    | Which part of the file this result is, e.g., 'fit' or 'fit.slope'. Omit it when the result is the whole file.                                                                                                                                              |
 
 #### `Document`
 
@@ -340,12 +341,13 @@ Its format is read from its extension, e.g., `.tex` for LaTeX or
 `.qmd` for Quarto. Labeling it moves its entry into `publications`
 or `presentations`.
 
-| Parameter     | Type        | Required | Default | Description                                                                                     |
-| ------------- | ----------- | -------- | ------- | ----------------------------------------------------------------------------------------------- |
-| `path`        | str         | yes      |         | Path to the file, relative to the project root.                                                 |
-| `title`       | str \| None | no       | null    | A human-readable title.                                                                         |
-| `description` | str \| None | no       | null    | A longer description.                                                                           |
-| `stage`       | str \| None | no       | null    | Name of the pipeline stage that builds it, e.g., a source file into a PDF, or that produces it. |
+| Parameter     | Type        | Required | Default | Description                                                                                                     |
+| ------------- | ----------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------- |
+| `path`        | str         | yes      |         | Path to the file, relative to the project root.                                                                 |
+| `title`       | str \| None | no       | null    | A human-readable title.                                                                                         |
+| `description` | str \| None | no       | null    | A longer description.                                                                                           |
+| `stage`       | str \| None | no       | null    | Name of the pipeline stage that builds it, e.g., a source file into a PDF, or that produces it.                 |
+| `name`        | str \| None | no       | null    | What documents and links refer to it by instead of its path, unique among its kind in the project, e.g., 'fit'. |
 
 #### `Publication`
 
@@ -355,26 +357,28 @@ Whether it has been published is not written down but derived: a
 publication of record has a DOI, so `is_published` is true exactly
 when `doi` is set, and reads the same on the hub and in the CLI.
 
-| Parameter       | Type                                                                                                                 | Required | Default | Description                                                                                         |
-| --------------- | -------------------------------------------------------------------------------------------------------------------- | -------- | ------- | --------------------------------------------------------------------------------------------------- |
-| `path`          | str                                                                                                                  | yes      |         | Path to the file, relative to the project root.                                                     |
-| `title`         | str \| None                                                                                                          | no       | null    | A human-readable title.                                                                             |
-| `description`   | str \| None                                                                                                          | no       | null    | A longer description.                                                                               |
-| `stage`         | str \| None                                                                                                          | no       | null    | Name of the pipeline stage that produces this.                                                      |
-| `kind`          | Literal['journal-article', 'conference-paper', 'proposal', 'report', 'blog', 'book', 'thesis', 'phd-thesis'] \| None | no       | null    |                                                                                                     |
-| `doi`           | str \| None                                                                                                          | no       | null    | This publication's own DOI, once it has one. Setting it is what marks the publication as published. |
-| `imported_from` | _ImportedFromProject \| _ImportedFromUrl \| _ImportedFromDoi \| _ImportedFromGit \| _ImportedFromDescription \| None | no       | null    | Where this came from, if imported.                                                                  |
-| `reviews`       | list[PublicationReview]                                                                                              | no       |         | Reviews of this publication, whether written in this project or received.                           |
+| Parameter       | Type                                                                                                                 | Required | Default | Description                                                                                                     |
+| --------------- | -------------------------------------------------------------------------------------------------------------------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------- |
+| `path`          | str                                                                                                                  | yes      |         | Path to the file, relative to the project root.                                                                 |
+| `title`         | str \| None                                                                                                          | no       | null    | A human-readable title.                                                                                         |
+| `description`   | str \| None                                                                                                          | no       | null    | A longer description.                                                                                           |
+| `stage`         | str \| None                                                                                                          | no       | null    | Name of the pipeline stage that produces this.                                                                  |
+| `name`          | str \| None                                                                                                          | no       | null    | What documents and links refer to it by instead of its path, unique among its kind in the project, e.g., 'fit'. |
+| `kind`          | Literal['journal-article', 'conference-paper', 'proposal', 'report', 'blog', 'book', 'thesis', 'phd-thesis'] \| None | no       | null    |                                                                                                                 |
+| `doi`           | str \| None                                                                                                          | no       | null    | This publication's own DOI, once it has one. Setting it is what marks the publication as published.             |
+| `imported_from` | _ImportedFromProject \| _ImportedFromUrl \| _ImportedFromDoi \| _ImportedFromGit \| _ImportedFromDescription \| None | no       | null    | Where this came from, if imported.                                                                              |
+| `reviews`       | list[PublicationReview]                                                                                              | no       |         | Reviews of this publication, whether written in this project or received.                                       |
 
 #### `Presentation`
 
-| Parameter     | Type                                | Required | Default | Description                                     |
-| ------------- | ----------------------------------- | -------- | ------- | ----------------------------------------------- |
-| `path`        | str                                 | yes      |         | Path to the file, relative to the project root. |
-| `title`       | str \| None                         | no       | null    | A human-readable title.                         |
-| `description` | str \| None                         | no       | null    | A longer description.                           |
-| `stage`       | str \| None                         | no       | null    | Name of the pipeline stage that produces this.  |
-| `kind`        | Literal['slides', 'poster'] \| None | no       | null    | What kind of presentation this is.              |
+| Parameter     | Type                                | Required | Default | Description                                                                                                     |
+| ------------- | ----------------------------------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------- |
+| `path`        | str                                 | yes      |         | Path to the file, relative to the project root.                                                                 |
+| `title`       | str \| None                         | no       | null    | A human-readable title.                                                                                         |
+| `description` | str \| None                         | no       | null    | A longer description.                                                                                           |
+| `stage`       | str \| None                         | no       | null    | Name of the pipeline stage that produces this.                                                                  |
+| `name`        | str \| None                         | no       | null    | What documents and links refer to it by instead of its path, unique among its kind in the project, e.g., 'fit'. |
+| `kind`        | Literal['slides', 'poster'] \| None | no       | null    | What kind of presentation this is.                                                                              |
 
 #### `Table`
 
@@ -393,12 +397,13 @@ per-column types and units that belong with symbol metadata rather than
 being invented separately here. Both are free to add later; a field
 shipped early is not free to remove.
 
-| Parameter     | Type        | Required | Default | Description                                     |
-| ------------- | ----------- | -------- | ------- | ----------------------------------------------- |
-| `path`        | str         | yes      |         | Path to the file, relative to the project root. |
-| `title`       | str \| None | no       | null    | A human-readable title.                         |
-| `description` | str \| None | no       | null    | A longer description.                           |
-| `stage`       | str \| None | no       | null    | Name of the pipeline stage that produces this.  |
+| Parameter     | Type        | Required | Default | Description                                                                                                     |
+| ------------- | ----------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------- |
+| `path`        | str         | yes      |         | Path to the file, relative to the project root.                                                                 |
+| `title`       | str \| None | no       | null    | A human-readable title.                                                                                         |
+| `description` | str \| None | no       | null    | A longer description.                                                                                           |
+| `stage`       | str \| None | no       | null    | Name of the pipeline stage that produces this.                                                                  |
+| `name`        | str \| None | no       | null    | What documents and links refer to it by instead of its path, unique among its kind in the project, e.g., 'fit'. |
 
 #### `MiscArtifact`
 
@@ -415,6 +420,7 @@ answer is missing rather than merely absent.
 | `title`         | str \| None                                                                                                          | no       | null    | A human-readable title.                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `description`   | str \| None                                                                                                          | no       | null    | A longer description.                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `stage`         | str \| None                                                                                                          | no       | null    | Name of the pipeline stage that produces this.                                                                                                                                                                                                                                                                                                                                                                                       |
+| `name`          | str \| None                                                                                                          | no       | null    | What documents and links refer to it by instead of its path, unique among its kind in the project, e.g., 'fit'.                                                                                                                                                                                                                                                                                                                      |
 | `created_by`    | _Person \| list[_Person] \| None                                                                                     | no       | null    | Who created this primary artifact here, e.g., collected or measured the data, drew the figure, or took the photo, rather than it being produced by the pipeline or obtained from elsewhere. A primary artifact has no upstream source to point at, so naming who produced it is the only way to tell it apart from one whose provenance was never recorded. Each person discloses the generative AI tools they used via ``with_ai``. |
 | `imported_from` | _ImportedFromProject \| _ImportedFromUrl \| _ImportedFromDoi \| _ImportedFromGit \| _ImportedFromDescription \| None | no       | null    | Where this came from, if imported.                                                                                                                                                                                                                                                                                                                                                                                                   |
 

@@ -50,7 +50,11 @@ import HeadingContents, {
 } from "../Common/HeadingContents"
 import Tooltip from "../Common/Tooltip"
 
-import { ProjectsService, type Publication } from "../../client"
+import {
+  type NamedEntity,
+  ProjectsService,
+  type Publication,
+} from "../../client"
 import useAuth from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import useGitBuffers from "../../hooks/useGitBuffers"
@@ -171,7 +175,13 @@ interface ProjectObjects {
     key?: string | null
     name?: string | null
   }[]
+  // What calkit.yaml names, which documents can refer to by name
+  entities: NamedEntity[]
 }
+
+// A component a document shows, with a name it's written by resolved to
+// the file, and the key, it stands for
+type ShownComponent = ComponentRef & { name?: string }
 
 const KIND_ICONS = {
   figure: FiImage,
@@ -797,7 +807,7 @@ const DocumentEditor = ({
     queryKey: ["projects", ownerName, projectName, "document-objects"],
     queryFn: async (): Promise<ProjectObjects> => {
       const ids = { owner_name: ownerName, project_name: projectName }
-      const [figures, tables, results] = await Promise.all([
+      const [figures, tables, results, entities] = await Promise.all([
         ProjectsService.getProjectFigures({ ...ids, limit: 100 }).then(
           (r) => r.data.items,
           () => [],
@@ -810,19 +820,49 @@ const DocumentEditor = ({
           (r) => r.data,
           () => [],
         ),
+        ProjectsService.getProjectEntities(ids).then(
+          (r) => r.data,
+          () => [],
+        ),
       ])
-      return { figures, tables, results }
+      return { figures, tables, results, entities }
     },
     enabled: isOpen,
   })
-  // What the document's files show, once each
+  // A value can name its results file
+  const getResultsPath = (source: string) =>
+    objects?.results.find((r) => r.name === source)?.path ?? source
+  // What the document's files show, once each, so one shown by name and
+  // by path is listed once
   // biome-ignore lint/correctness/useExhaustiveDependencies: docVersion says the buffers changed
   const referenced = useMemo(() => {
+    const named = new Map(
+      (objects?.entities ?? []).map((e) => [`${e.kind}:${e.name}`, e]),
+    )
+    const resolve = (c: ComponentRef): ShownComponent => {
+      if (c.kind !== "value") {
+        const entity = named.get(`${c.kind}:${c.path}`)
+        return entity ? { ...c, path: entity.path, name: c.path } : c
+      }
+      // A value's name alone, or a result's with a key, which is the part
+      // of its file there, or a result's name or a value's file with a key
+      const keyed = named.get(`result:${c.path}`)
+      const value =
+        named.get(`value:${c.path}`) ?? (keyed?.key ? keyed : undefined)
+      if (!c.key && value) {
+        return { ...c, path: value.path, key: value.key ?? "", name: c.path }
+      }
+      const file = named.get(`result:${c.path}`) ?? value
+      return { ...c, path: file?.path ?? getResultsPath(c.path) }
+    }
     const seen = new Set<string>()
-    const out: ComponentRef[] = []
+    const out: ShownComponent[] = []
     for (const p of git.textPaths) {
       if (!engine.isProse(p)) continue
-      for (const c of engine.syntax.find(git.buffersRef.current.get(p) ?? "")) {
+      for (const written of engine.syntax.find(
+        git.buffersRef.current.get(p) ?? "",
+      )) {
+        const c = resolve(written)
         const id = `${c.kind}:${c.path}:${c.key ?? ""}`
         if (seen.has(id)) continue
         seen.add(id)
@@ -830,23 +870,26 @@ const DocumentEditor = ({
       }
     }
     return out
-  }, [engine, git.textPaths, docVersion, ready])
-  // A value can name its results file
-  const getResultsPath = (source: string) =>
-    objects?.results.find((r) => r.name === source)?.path ?? source
-  const getTitle = (c: ComponentRef): string => {
+  }, [engine, git.textPaths, docVersion, ready, objects])
+  const getTitle = (c: ShownComponent): string => {
+    const entity = c.name
+      ? objects?.entities.find((e) => e.kind === c.kind && e.name === c.name)
+      : undefined
     if (c.kind === "value") {
-      const path = getResultsPath(c.path)
       return (
-        objects?.results.find((r) => r.path === path && r.key === c.key)
+        objects?.results.find((r) => r.path === c.path && r.key === c.key)
           ?.title ??
+        entity?.title ??
+        c.name ??
         c.key ??
         c.path
       )
     }
     const list = c.kind === "table" ? objects?.tables : objects?.figures
     return (
+      entity?.title ??
       list?.find((o) => o.path === c.path)?.title ??
+      c.name ??
       c.path.split("/").pop() ??
       c.path
     )
@@ -1366,8 +1409,7 @@ const DocumentEditor = ({
                   ) : (
                     <VStack align="stretch" spacing={0}>
                       {referenced.map((c) => {
-                        const path =
-                          c.kind === "value" ? getResultsPath(c.path) : c.path
+                        const path = c.path
                         const issue = flagged.find(
                           (f) =>
                             f.key ===

@@ -509,7 +509,7 @@ end
 
 -- An image with the div's figure options and classes, e.g., fig-pos or
 -- .lightbox, as Quarto reads them on one
-local function get_image(el, url)
+local function get_image(el, url, path)
   local attributes = {}
   for key, value in pairs(el.attributes) do
     if not OWN_ATTRIBUTES[key] and key ~= "alt" then
@@ -517,8 +517,7 @@ local function get_image(el, url)
     end
   end
   table.sort(attributes, function(a, b) return a[1] < b[1] end)
-  local src = (el.attributes.src or ""):gsub("^/+", "")
-  table.insert(attributes, {"data-ck-path", normpath(src)})
+  table.insert(attributes, {"data-ck-path", path})
   local alt = el.attributes.alt and words(el.attributes.alt)
     or pandoc.Inlines({})
   return pandoc.Image(alt, url, "", pandoc.Attr("", el.classes, attributes))
@@ -737,14 +736,15 @@ end
 
 local function component_div(el, kind)
   local src = el.attributes.src or ""
-  local path = normpath(src:gsub("^/+", ""))
   local data = load_records()
   local record = data and (data.components or {})[src] or nil
+  -- Where Calkit found one the document names, or else as written
+  local path = record and record.path or normpath(src:gsub("^/+", ""))
   local url = record and record.url or get_url(path)
   local out = pandoc.Blocks({})
   if kind == "figure" then
     out:extend(get_figure(
-      el, pandoc.Blocks({pandoc.Plain({get_image(el, url)})})
+      el, pandoc.Blocks({pandoc.Plain({get_image(el, url, path)})})
     ))
   elseif kind == "table" then
     local content = get_table(path, el.attributes.rows)
@@ -1362,6 +1362,8 @@ end
 
 local project_dir = nil
 local result_paths = nil
+-- Values calkit.yaml names, each as its file and key
+local value_names = nil
 local data_by_path = {}
 
 local function load_data(path)
@@ -1387,21 +1389,48 @@ local function load_data(path)
   return data_by_path[path]
 end
 
--- A results file by declared name in calkit.yaml, or else as a path
+-- A results file by declared name in calkit.yaml, or a value's, or else
+-- as a path
 local function get_results_path(source, kind)
   if result_paths == nil then
     result_paths = {}
+    value_names = {}
     local content = read_file(pandoc.path.join({project_dir, "calkit.yaml"}))
     local info = content and load_yaml(content) or {}
     for _, result in ipairs(info.results or {}) do
       if type(result) == "table" and result.name and result.path then
         result_paths[result.name] = result.path
+        if result.key then
+          value_names[result.name] = {path = result.path, key = result.key}
+        end
       end
     end
+    local pipeline = type(info.pipeline) == "table" and info.pipeline or {}
+    for _, stage in pairs(pipeline.stages or {}) do
+      local prefix = type(stage) == "table" and stage.wdir
+        and (tostring(stage.wdir):gsub("/+$", "") .. "/") or ""
+      for _, out in ipairs(type(stage) == "table" and stage.outputs or {}) do
+        for _, v in ipairs(type(out) == "table" and out.values or {}) do
+          if type(v) == "table" and v.name and v.key then
+            value_names[v.name] = {path = prefix .. out.path, key = v.key}
+          end
+        end
+      end
+    end
+  end
+  -- Calkit's reading of them, where it wrote one before rendering
+  local data = load_records()
+  for name, v in pairs(data and data.names or {}) do
+    value_names[name] = v
+  end
+  for name, p in pairs(data and data.results or {}) do
+    result_paths[name] = p
   end
   local path = source
   if kind ~= "path" and result_paths[source] ~= nil then
     path = result_paths[source]
+  elseif kind ~= "path" and value_names[source] ~= nil then
+    path = value_names[source].path
   end
   -- A notebook stands for the values the pipeline saves from its cells
   if path:lower():match("%.ipynb$") then
@@ -1726,6 +1755,12 @@ return {
     end
     local source, key, fmt = slots[1], slots[2], slots[3]
     local path = get_results_path(source, kind)
+    -- A value calkit.yaml names needs no key, and with one, is read as
+    -- its file
+    local named = kind ~= "path" and value_names[source] or nil
+    if named ~= nil and key == "" then
+      key = tostring(named.key)
+    end
     local data = load_data(path)
     if data == nil then
       quarto.log.warning(
@@ -1858,7 +1893,9 @@ def _split_provenance_arg(args: str) -> tuple[str, bool]:
 
 
 def extract_values(
-    text: str, document_path: str, results: dict[str, str] | None = None
+    text: str,
+    document_path: str,
+    results: dict[str, str | tuple[str, str]] | None = None,
 ) -> list[QuartoValue]:
     """Find the ``ckvalue`` shortcodes in a document, in order.
 
@@ -1880,7 +1917,7 @@ def extract_values(
         found = []
         for m in _SHORTCODE_RE.finditer(line):
             args, provenance = _split_provenance_arg(m.group("args").strip())
-            got = _ckvalue_args(args, path, i + 1)
+            got = _ckvalue_args(args, path, i + 1, results=results)
             found.append(
                 (
                     m.start(),
@@ -2226,11 +2263,16 @@ def has_components(text: str) -> bool:
 
 
 def get_component(
-    name: str, src: str, options: dict[str, str], line: int = 0
+    name: str,
+    src: str,
+    options: dict[str, str],
+    line: int = 0,
+    entities: dict | None = None,
 ) -> Component | None:
     """A component from its class or directive name, the file it names,
-    relative to the project, and its options, or None for another name or
-    no file.
+    relative to the project, or its name in ``entities``, as
+    ``calkit.entities.get_entities`` returns them, and its options, or None
+    for another name or no file.
     """
     kind = COMPONENT_KINDS.get(name)
     src = src.strip()
@@ -2242,10 +2284,13 @@ def get_component(
     except ValueError:
         all_rows = str(options.get("rows")).strip().lower() == "all"
         rows = None if all_rows else TABLE_ROW_LIMIT
+    entity = (entities or {}).get(kind, {}).get(src)
     return Component(
         kind=kind,
         src=src,
-        path=posixpath.normpath(src.replace("\\", "/").lstrip("/")),
+        path=entity.path
+        if entity is not None
+        else posixpath.normpath(src.replace("\\", "/").lstrip("/")),
         label=options.get("label") or options.get("name") or "",
         line=line,
         rows=rows,
@@ -2263,12 +2308,15 @@ def get_value_key(value: QuartoValue) -> str:
     return f"{value.path}:{value.key}"
 
 
-def extract_components(text: str) -> list[Component]:
+def extract_components(
+    text: str, entities: dict | None = None
+) -> list[Component]:
     """Find the ``ckfigure``, ``cktable``, and ``ckinclude`` divs in a
     Quarto document, in order, skipping those in code blocks.
 
     Each names its file with ``src``, relative to the project, as
-    ``ckvalue`` does, and its id is what it's referred to by.
+    ``ckvalue`` does, or by its name in ``entities``, and its id is what
+    it's referred to by.
     """
     divs = []
     fence = None
@@ -2301,7 +2349,11 @@ def extract_components(text: str) -> list[Component]:
                 )
         for name in classes:
             component = get_component(
-                name, attrs.get("src", ""), attrs, line=i + 1
+                name,
+                attrs.get("src", ""),
+                attrs,
+                line=i + 1,
+                entities=entities,
             )
             if component is not None:
                 divs.append(component)
@@ -3141,6 +3193,8 @@ def get_provenance_records(
             continue
         records[component.src] = {
             "kind": component.kind,
+            # Where it is, for one the document names
+            "path": component.path,
             # As the document refers to it, for an image
             "url": posixpath.relpath(
                 component.path, posixpath.dirname(document_path) or "."
@@ -3168,7 +3222,25 @@ def get_provenance_records(
                     get_value_provenance(value) if wanted_values else None
                 ),
             }
-    return {"components": records, "values": value_records}
+    import calkit.entities
+
+    # As Calkit reads calkit.yaml, since Pandoc's YAML reader takes some
+    # keys for other types, e.g., n for false
+    try:
+        entities = calkit.entities.get_entities(ck_info)
+    except ValueError:
+        entities = {}
+    results = entities.get("result", {})
+    # A result with a key is shown by its name alone too
+    named = {n: e for n, e in results.items() if e.key}
+    named.update(entities.get("value", {}))
+    names = {n: {"path": e.path, "key": e.key} for n, e in named.items()}
+    return {
+        "components": records,
+        "values": value_records,
+        "names": names,
+        "results": {n: e.path for n, e in results.items()},
+    }
 
 
 def get_provenance_path(document_path: str) -> str:

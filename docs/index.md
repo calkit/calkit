@@ -8,14 +8,13 @@ plug them in to a Calkit project and keep them in sync automatically.
 In other words, make your research
 [_single-button reproducible_](https://doi.org/10.1190/1.1822162).
 
-Since Calkit ties together many different tools and platforms
+Since Calkit integrates many different tools and platforms
 used throughout the research lifecycle,
 team members of all kinds and levels of software engineering
 expertise can contribute effectively
 via the command line interface (CLI),
 Overleaf, Microsoft Word, Google Docs,
-or the [Calkit Hub](https://calkit.io) without fragmentation or siloing
-of information.
+or the [Calkit Hub](https://calkit.io) without fragmentation or silos.
 AI coding agents become more trustworthy collaborators
 as they build inside the same framework and tools,
 improving the ability to understand, verify, and validate their work.

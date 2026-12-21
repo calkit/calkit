@@ -25,8 +25,9 @@ When they select **Submit suggestion**, they're asked to sign in with
 GitHub, and come back to their edits.
 Their changes go in their own fork, as a pull request,
 which shows up on the project's To-do page,
-where you see what changed and select **Merge** or **Close**,
-or review it on GitHub.
+where you see the document with their changes tracked,
+accept or dismiss each one, and select **Mark done**, which merges it,
+or **Close**, or review it on GitHub.
 
 This works on any public project unless you turn it off;
 see [below](#let-the-public-comment-or-suggest).
@@ -34,10 +35,10 @@ see [below](#let-the-public-comment-or-suggest).
 ## Get a PI's comments on a draft
 
 1. Open the document in the hub and select **Share**.
-2. Enter their email in **To** and their name in **Name**.
-   Set **Access** to **Comment**, and, optionally, a due date and a
-   message saying what you'd like.
-3. Select **Send**.
+2. Enter their email in **To**, set **Access** to **Comment**,
+   and, optionally, add a message saying what you'd like.
+   Their name and a due date are under **More options**.
+3. Select **Send**, or **Create link** to send it yourself.
 
 They're emailed a link of their own,
 which opens the document with commenting on.
@@ -68,7 +69,7 @@ Accepting writes them into the document;
 rejecting removes them, so they never enter the project's history.
 
 To skip the review for someone you trust,
-turn on **Comments do not require approval**.
+turn on **Comments do not require approval**, under **More options**.
 
 ## Have someone suggest changes to a document
 
@@ -78,6 +79,17 @@ and their saves go in a suggestion of their own,
 which they submit when they're done,
 as a pull request for you to review and merge,
 from its to-do on the hub or on GitHub.
+
+<!-- TODO: needs human review -->
+
+Their suggestion goes on a branch in your project's repo,
+where your GitHub Actions run on it as on your own.
+For someone you trust less, turn on **Require GitHub sign-in**,
+and it comes from their own fork instead,
+as any outsider's pull request does, without your repo's secrets.
+A link that lets someone change anything expires,
+after 30 days unless you say otherwise, in case it leaks.
+
 
 Admins can set **Access** to **Edit directly** instead,
 so their saves go straight into the project,

@@ -148,6 +148,7 @@ or there already, once it is.
   a target, as a todo's,
   an `action`: `view`, `comment`, `suggest`, or `edit`,
   whether comments are `trusted`, i.e., committed straight in,
+  whether suggestions go `in_fork`, which needs GitHub sign-in,
   an optional `expires`, the `todo_id` that granted it,
   and either a `user_id` or a `link_id`.
   A target that doesn't exist yet is granted on what encloses it,
@@ -329,7 +330,8 @@ Whether these are tracked files or Git refs is open.
 - A branch in the project's repo runs in its CI
   with a token that can write to it once its pull request is open,
   so only someone sent a link, or a writer, makes one.
-  The public suggest in forks.
+  The public suggest in forks, as does anyone whose access says so,
+  and a link that lets its holder change anything always expires.
 
 ## Visibility
 
@@ -347,3 +349,11 @@ until accepted.
   possibly by several people, with its coding agents and terminals,
   holding any number of suggestions.
 - Running a stage on someone's data, as a job a todo asks for.
+
+<!-- TODO: needs human review -->
+
+- Todos and comments kept in the project's repo,
+  without a diff for whoever pulls, e.g., with git-bug or Git objects of
+  our own, rather than tracked files.
+- A todo's priority, to sort a board's lanes by,
+  which are sorted by due date, then latest updated.

@@ -38,6 +38,7 @@ nav:
   - Installation: installation.md
   - Quickstart: quickstart.md
   - Sharing and collaboration:
+      - Collaboration: collaboration.md
       - Calkit hub: hub/index.md
       - Running your own hub: hub/self-hosting.md
       - Kits: kits.md

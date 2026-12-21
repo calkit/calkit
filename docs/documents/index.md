@@ -53,6 +53,8 @@ Comments made in the editor go in the suggestion too,
 since they're kept in the document's source.
 When they're done, Submit opens a pull request for you to review and merge.
 
+See [collaboration](../collaboration.md) for how people in each role
+work together.
 To ask someone for comments, suggestions, or edits,
 select **Share** in the editor, or **New request** on the project's
 Collaboration page.

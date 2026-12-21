@@ -1,6 +1,6 @@
 # Home
 
-Calkit helps connect your documents to your calculations.
+Calkit helps you connect your calculations to your documents.
 It is designed to enable collaborators of all kinds
 and levels of software engineering expertise
 (including AI coding agents)
@@ -24,20 +24,19 @@ while easily being included and synced in documents of many formats
 (including those that enable literate programming).
 This enables the analysis and writing stages of a project
 to be worked on with greater focus,
-without the fragmentation and loss of context that come with
-manual transfers between tools.
+while keeping it easy to jump back and forth as needed.
 
 ## Compatibility
 
-The following programming languages and environments
-can be connected to the following writing tools and document formats
-(multiple in each project if desired):
+The following computing and analysis tools
+can be connected to the following writing and presentation tools
+and formats:
 
 <table>
   <thead>
     <tr>
-      <th>Programming languages and environments</th>
-      <th>Document formats and tools</th>
+      <th>Computation and analysis</th>
+      <th>Writing and presentation</th>
     </tr>
   </thead>
   <tbody>
@@ -65,7 +64,6 @@ can be connected to the following writing tools and document formats
           <li>PowerPoint (pptx)</li>
           <li>Google Slides</li>
           <li>Markdown</li>
-          <li>More coming soon...</li>
         </ul>
       </td>
     </tr>
@@ -74,11 +72,11 @@ can be connected to the following writing tools and document formats
 
 ## How it works
 
-The processes that create documents' components such as figures,
-tables, and results are added as stages in a reproducible pipeline
+The processes that create documents' components, such as figures,
+tables, and results, are added as stages in a reproducible pipeline
 to form a directed acyclic graph (DAG) based on their inputs and outputs.
-Adapter modules for each document format enable including these
-components in a way that enables Calkit to know when they have changed
+Adapters for each document format enable including these
+components such that Calkit knows when they have changed
 and which stages need to be rerun to bring everything up to date.
 Stages are cached so expensive computations are not rerun unnecessarily,
 and all outputs can be backed up and shared with collaborators.

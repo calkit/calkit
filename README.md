@@ -25,30 +25,30 @@ and levels of software engineering expertise
 (including AI coding agents)
 to participate in research projects
 without fragmenting and siloing the information in different tools.
-Projects remain complete with all context, yet modular,
-reproducible, and are therefore easier to iterate on,
+Projects remain complete with all context, yet modular
+and single-button reproducible, and are therefore easier to iterate on,
 understand, verify, and validate.
 Calkit's integration and automation
-is advantageous because the figures aren't necessarily done
+are advantageous because the figures aren't necessarily done
 when the writing starts,
-and it's a good idea start writing right from the beginning.
+and it's a good idea to start writing right from the beginning.
 
 Calkit is not a literate programming tool like
 Jupyter Notebook, Quarto, or MyST,
 which integrate calculations and prose into the same files.
-Instead Calkit takes a more modular approach.
+Instead, Calkit takes a more modular approach.
 Figures, tables, and results can be generated in their
 own scripts or notebooks,
 while easily being included and synced in documents of many formats
 (including those that enable literate programming).
 This enables the analysis and writing stages of a project
 to be worked on with greater focus,
-without the fragmentation and loss of context that comes with
+without the fragmentation and loss of context that come with
 manual transfers between tools.
 
 ## Compatibility
 
-The following programming languages, environments
+The following programming languages and environments
 can be connected to the following writing tools and document formats
 (multiple in each project if desired):
 
@@ -110,17 +110,18 @@ can be connected to the following writing tools and document formats
   important artifacts like datasets, models, figures, or article PDFs,
   allowing you to work on all parts of a project without hopping around to
   different tools.
-- [Computational environment management](https://docs.calkit.org/environments) with support for many
-  languages and environment managers: Conda, Docker, uv, Julia, Renv, and more.
-  No need to create and update environments on your own. Calkit will handle
-  them as needed.
+- [Computational environment management](https://docs.calkit.org/environments) with support for
+  many languages and environment managers: Conda, Docker, uv, Julia, renv,
+  and more.
+  No need to create and sync environments on your own.
+  Calkit will handle them as needed.
 - An environment-aware build system or [pipeline](https://docs.calkit.org/pipeline) with
   a simple declarative syntax and
-  output caching so you don't need to think about which steps or stages
+  output caching, so you don't need to think about which steps or stages
   need to be rerun after changing any part of the project.
   Simply call `calkit run`.
   Compose your pipeline from many different kinds of stages,
-  including simple scripts, commands, Jupyter Notebooks, LaTeX, and more.
+  including simple scripts, commands, Jupyter notebooks, LaTeX, and more.
 - Tools to automatically build a reproducible pipeline from work you're
   already doing.
   Run a script, notebook, or LaTeX document with
@@ -133,10 +134,10 @@ can be connected to the following writing tools and document formats
   [hub](https://github.com/calkit/calkit/tree/main/hub)
   web app to facilitate backup, collaboration,
   and sharing throughout the entire research lifecycle.
-- [Overleaf integration](https://docs.calkit.org/overleaf/), so
+- [Overleaf integration](https://docs.calkit.org/overleaf), so
   analysis, visualization, and writing can all stay in sync
   (no more manual uploads!).
-- Support for running on [high performance computing (HPC)](https://docs.calkit.org/hpc) systems
+- Support for running on [high-performance computing (HPC)](https://docs.calkit.org/hpc) systems
   that use PBS or SLURM schedulers.
 - Support for automated running with
   [GitHub Actions](https://docs.calkit.org/tutorials/github-actions).

@@ -6,7 +6,9 @@
     with Pete.
     It's the design the collaboration work was rebuilt on,
     replacing the branch's `CollabRequest` and `ChangeSet` models.
-    Not built yet: GitHub issues and webhooks,
+    Not built yet: GitHub webhooks,
+    so issues and pull requests are read when a project's todos are
+    listed, without their comments,
     and comments made outside the hub becoming todos.
 
 <!-- TODO: needs human review -->
@@ -101,6 +103,15 @@ sending a todo grants what doing it needs.
 - `waiting_on`: `assignee` or `creator`,
   whose turn it is in its conversation.
 - `status`: `open`, `done`, or `dismissed`.
+- `stage`: `backlog`, `ready`, or `in_progress`,
+  how far along it is while open, for a board's lanes.
+- `issue_number`: the GitHub issue it's mirrored to.
+  A plain todo made on the hub is made there too,
+  and an issue made there is a todo here,
+  each closed with the other.
+  What an issue has no place for, e.g., its stage,
+  is kept in a comment at the end of the issue's body,
+  which GitHub doesn't show.
 
 Every comment is a todo until resolved,
 including those made outside the hub, e.g., on a machine or in Overleaf,
@@ -164,6 +175,11 @@ or there already, once it is.
 whether anyone who can read the project and signs in with GitHub
 can make todos on it without being asked,
 commenting, staged, or suggesting changes in their fork.
+`suggest` by default, since anyone can open a pull request from a fork
+on GitHub anyway,
+and it lets a link to a public project's editor work for whoever
+follows it:
+they edit before signing in, and sign in to submit.
 
 ## Personal links
 
@@ -213,10 +229,12 @@ and can be revoked, since anyone holding it can act as them.
   since a lead's progress often hinges on others' replies,
   and they're the one who follows up.
   **Remind** emails or notifies the assignee again.
-- **Board**: the same todos in lanes:
-  Ready, open and waiting on the assignee;
-  Waiting, open and waiting on the creator, e.g., for an answer;
-  and Done.
+- **Board**, the default: the same todos in lanes:
+  Backlog, Ready, and In progress, by its stage;
+  Awaiting input, open and waiting on the creator, e.g., for an answer;
+  and Done, for those done lately, e.g., in the past 2 weeks.
+  Dragging one to another lane sets its stage, whose turn it is,
+  or its status.
   A reply from whoever it's waiting on passes the turn back.
 
 ## Flows
@@ -269,6 +287,10 @@ and can be revoked, since anyone holding it can act as them.
     A plain or suggestion todo assigned to the writers,
     with its comments as replies,
     kept up to date by the GitHub App's webhooks.
+13. **Someone follows a link to a public project's editor.**
+    They edit, with the preview rebuilding, before signing in,
+    then sign in with GitHub to submit,
+    which makes a suggestion todo in their fork, as in 10.
 
 ## Where records live
 

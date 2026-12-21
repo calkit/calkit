@@ -10,8 +10,26 @@ by what you want from them.
 
 Anything someone has to do, e.g., review a draft or try another fit,
 is a **to-do** on the hub.
-Sending one gives them the access it needs,
-and it waits on your **Collaboration** page until it's done.
+Requesting something of someone gives them the access it needs,
+and it waits on your **To-do** page until it's done.
+
+## Let anyone suggest changes from a link
+
+Open a document in the hub, select **Edit**,
+and copy the page's address.
+Anyone you send it to, e.g., in a GitHub discussion,
+lands in the editor, with a preview that rebuilds as they type.
+They don't need an account to try it.
+
+When they select **Submit suggestion**, they're asked to sign in with
+GitHub, and come back to their edits.
+Their changes go in their own fork, as a pull request,
+which shows up on the project's To-do page,
+where you see what changed and select **Merge** or **Close**,
+or review it on GitHub.
+
+This works on any public project unless you turn it off;
+see [below](#let-the-public-comment-or-suggest).
 
 ## Get a PI's comments on a draft
 
@@ -26,13 +44,13 @@ which opens the document with commenting on.
 They don't make an account or type their name.
 Their comments go straight into the document,
 credited to them,
-and show up on your Collaboration page to address.
+and show up on your To-do page to address.
 When they're done, they select **Mark done**,
 which closes the to-do.
 
 Anyone holding that link can comment as them,
 so it expires after 30 days by default,
-and you can revoke it from the project's Collaboration page.
+and you can revoke it from the project's Collaborators page.
 
 ## Get comments from someone you don't know well
 
@@ -50,7 +68,7 @@ Accepting writes them into the document;
 rejecting removes them, so they never enter the project's history.
 
 To skip the review for someone you trust,
-turn on **Comments go straight in**.
+turn on **Comments do not require approval**.
 
 ## Have someone suggest changes to a document
 
@@ -58,7 +76,8 @@ Share the document with **Access** set to **Suggest changes**.
 They edit it in the hub,
 and their saves go in a suggestion of their own,
 which they submit when they're done,
-as a pull request for you to review and merge on GitHub.
+as a pull request for you to review and merge,
+from its to-do on the hub or on GitHub.
 
 Admins can set **Access** to **Edit directly** instead,
 so their saves go straight into the project,
@@ -70,25 +89,31 @@ in which case it gives access to the document it'll be in.
 
 ## Ask someone to change the analysis
 
-On the project's Collaboration page, select **New to-do**,
+On the project's To-do page, select **New request**,
 give it a title saying what to try, e.g., "Try a quadratic fit",
 and set **Path** to the script, notebook, or folder involved.
 Send it to whoever does the analysis by their Calkit username.
+A request can be for anything, e.g., a review, some writing,
+or a new figure.
 
-They see it on their Collaboration page,
+They see it on their To-do page,
 where either of you can reply,
 e.g., to ask which data to use.
-It shows as **Waiting** while it's your turn to answer,
+It shows as **Awaiting input** while it's your turn to answer,
 and they mark it **Done** once they've pushed the change.
 
 Someone reading the paper can also comment where the result shows up,
 e.g., on a figure's caption or a sentence with a number,
-which the project's writers see on their Collaboration pages,
+which the project's writers see on their To-do pages,
 and with `calkit list comments` on their machine.
+
+To note something for yourself, select **New to-do** instead.
+It's yours unless you name someone else,
+and it's added to the project's GitHub issues too.
 
 ## Work with a co-author on their own machine
 
-On the project's Collaboration page, select **Invite**,
+On the project's Collaborators page, select **Invite**,
 enter their email or Calkit username,
 and set **Role** to **Write (collaborator)**.
 Select **Add GitHub collaborator** instead to add them to the
@@ -106,8 +131,7 @@ They save and push their work with `calkit save`,
 and get others' changes with `calkit sync`,
 as described in [version control](../version-control.md).
 To get your review first, they can push a branch and open a pull
-request, which shows up as a suggestion on the project's Collaboration
-page.
+request, which shows up as a suggestion on the project's To-do page.
 
 Comments live in the documents' source files,
 so they come along with the project.
@@ -130,7 +154,7 @@ and bring their tracked changes back.
 
 ## Keep track of what's waiting on you
 
-Your **Collaboration** page, in the hub's header,
+Your **To-do** page, in the hub's header,
 lists to-dos across all your projects:
 
 - **For you**: what's waiting on you,
@@ -139,38 +163,42 @@ lists to-dos across all your projects:
 - **Sent**: what you asked others for,
   with what's come back, e.g., "4 back, 2 open".
 
-Show them as a list or as a board,
-with lanes for **Ready**, **Waiting**, and **Done**.
+They're on a board, with lanes for **Backlog**, **Ready**,
+**In progress**, **Awaiting input**, and **Done**,
+which shows what was done lately, e.g., in the past 2 weeks.
+Drag one to another lane to move it, or show them as a list.
 Open one to reply, mark it **Done**,
 **Remind** whoever it's waiting on,
 copy its link again, or go where it's done.
+A comment's to-do opens its document on that comment,
+and is done once the comment is resolved.
 
-A project's Collaboration page lists the project's to-dos,
-who has access, and the links you've sent,
+A project's To-do page lists the project's to-dos,
+with its GitHub issues among them:
+closing one in either place closes the other.
+Its Collaborators page lists who has access and the links you've sent,
 which you can revoke.
 
 ## Let the public comment or suggest
 
-On a public project, anyone can suggest changes by signing in with
-GitHub.
+On a public project, anyone can comment or suggest changes by signing
+in with GitHub, as they could open a pull request on GitHub.
 Their changes go in their own fork,
 so your GitHub Actions treat them like any outsider's pull request,
-without your repo's secrets.
+without your repo's secrets,
+and their comments wait for your review.
 
-To let anyone who can read the project comment or suggest changes
-without being asked,
-set **Open to public** on its Collaboration page to **Comments** or
-**Suggestions**.
-Their comments wait for your review.
+To limit that, set **Open to public** on the project's Collaborators
+page to **Comments** or **Off**.
 
 ## Access levels
 
 - **Read**: view a private project.
-- **Write**: edit the project, and send to-dos.
+- **Write**: edit the project, and make requests.
 - **Admin**: also invite people and give edit access.
 - **Owner**: full control of the project.
 
-A to-do gives access to only what it's about,
+A request gives access to only what it's about,
 e.g., one document and the files in its folder,
 so you don't need to give someone access to the whole project
 to get their help on part of it.
@@ -183,7 +211,7 @@ or run in its GitHub Actions, until you accept them.
 The hub writes comments into the source so nothing in one runs,
 e.g., a Quarto comment's inline code.
 
-Suggestions from someone you sent a to-do go on a branch in your repo,
+Suggestions from someone you sent a request go on a branch in your repo,
 which Calkit's GitHub App pushes,
 so they need no GitHub account.
 Once submitted, your GitHub Actions run them with your repo's secrets,

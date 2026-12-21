@@ -291,15 +291,17 @@ const TodoModal = ({
                     {plain ? "Calkit username" : "Email or Calkit username"}
                   </FormHelperText>
                 </FormControl>
-                <FormControl>
-                  <FormLabel fontSize="sm">Name</FormLabel>
-                  <Input
-                    value={name}
-                    {...noAutofill}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder={isEmail ? "For their commits" : "Optional"}
-                  />
-                </FormControl>
+                {!plain && (
+                  <FormControl>
+                    <FormLabel fontSize="sm">Name</FormLabel>
+                    <Input
+                      value={name}
+                      {...noAutofill}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder={isEmail ? "For their commits" : "Optional"}
+                    />
+                  </FormControl>
+                )}
               </SimpleGrid>
               {invite ? (
                 <FormControl>

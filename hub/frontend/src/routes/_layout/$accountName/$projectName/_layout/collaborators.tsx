@@ -1,6 +1,6 @@
 /**
  * A project's collaborators: who's in it, the invite links sent, access
- * given to parts of it, e.g., by a review request, and whether the public
+ * given to parts of it, e.g., by a request, and whether the public
  * can comment or suggest changes.
  */
 import {
@@ -327,7 +327,7 @@ function Links() {
           </TableContainer>
         ) : (
           <Text color="ui.dim">
-            None given; requesting a review gives access to what it's about
+            None given; a request gives access to what it's about
           </Text>
         )}
       </Box>

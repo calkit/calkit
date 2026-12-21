@@ -1,7 +1,7 @@
 /**
- * A project's to-dos: reviews requested, comments to address, suggested
- * changes to review, and anything else to do, as a list or a board, with
- * the forms to request a review or make a to-do.
+ * A project's to-dos: requests to collaborators, e.g., for a review,
+ * comments to address, suggested changes to review, and anything else to
+ * do, as a board or a list, with the forms to make a request or a to-do.
  */
 import { Box, Button, ButtonGroup, Flex, Heading } from "@chakra-ui/react"
 import { useQuery } from "@tanstack/react-query"
@@ -16,8 +16,8 @@ import useProject from "../../../../../hooks/useProject"
 const searchSchema = z.object({
   // The to-do open, by number, e.g., from a notification
   todo: z.coerce.number().optional(),
-  // Which form is open: to request a review, or make a to-do
-  new: z.enum(["review", "todo"]).optional(),
+  // Which form is open: to request something of someone, or make a to-do
+  new: z.enum(["request", "todo"]).optional(),
   // Done, rather than still to do
   done: z.boolean().optional(),
   // As a list, rather than the board
@@ -53,7 +53,7 @@ function ProjectTodos() {
   })
   const setSearch = (next: {
     todo?: number
-    new?: "review" | "todo"
+    new?: "request" | "todo"
     done?: boolean
     list?: boolean
   }) =>
@@ -83,9 +83,9 @@ function ProjectTodos() {
             <Button
               size="sm"
               variant="primary"
-              onClick={() => setSearch({ new: "review" })}
+              onClick={() => setSearch({ new: "request" })}
             >
-              Request review
+              New request
             </Button>
             <Button size="sm" onClick={() => setSearch({ new: "todo" })}>
               New to-do
@@ -131,7 +131,7 @@ function ProjectTodos() {
           ownerName={accountName}
           projectName={projectName}
           isPublic={Boolean(projectRequest.data?.is_public)}
-          review={newKind === "review"}
+          request={newKind === "request"}
         />
       )}
     </Box>

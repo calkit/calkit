@@ -1,9 +1,9 @@
 /**
- * Requesting a review, e.g., a PI's of a draft, from the viewer, the
- * editor, or a project's to-dos, which gives the access it needs to a
- * Calkit user, an email, sent a link of their own, or anyone with a link;
- * making a plain to-do; or inviting someone to collaborate on the whole
- * project by a link.
+ * Requesting something of a collaborator, e.g., a review, some writing, or
+ * a new figure, from the viewer, the editor, or a project's to-dos, which
+ * gives the access it needs to a Calkit user, an email, sent a link of
+ * their own, or anyone with a link; making a plain to-do; or inviting
+ * someone to collaborate on the whole project by a link.
  */
 import {
   Box,
@@ -49,8 +49,8 @@ interface TodoModalProps {
   target?: { kind: "document" | "path"; path: string }
   // Inviting to the whole project instead
   invite?: boolean
-  // Requesting a review, which gives access, rather than a plain to-do
-  review?: boolean
+  // A request to someone, which gives access, rather than a plain to-do
+  request?: boolean
   // Access to give first, e.g., to comment, from the viewer
   defaultGrant?: Grant
 }
@@ -78,18 +78,18 @@ const TodoModal = ({
   isPublic,
   target,
   invite,
-  review: reviewProp,
+  request: requestProp,
   defaultGrant = "comment",
 }: TodoModalProps) => {
-  // Sharing a document is asking for its review
-  const review = reviewProp ?? Boolean(target)
+  // Sharing a document is a request about it
+  const request = requestProp ?? Boolean(target)
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
   const [title, setTitle] = useState("")
   const [path, setPath] = useState("")
   const [recipient, setRecipient] = useState("")
   const [name, setName] = useState("")
-  const [grant, setGrant] = useState<Grant | "">(review ? defaultGrant : "")
+  const [grant, setGrant] = useState<Grant | "">(request ? defaultGrant : "")
   const [trusted, setTrusted] = useState<boolean | null>(null)
   const [role, setRole] = useState<"write" | "read">("write")
   const [due, setDue] = useState("")
@@ -198,9 +198,9 @@ const TodoModal = ({
           {invite
             ? "Invite to project"
             : target
-              ? `Request review of ${target.path}`
-              : review
-                ? "Request review"
+              ? `Share ${target.path}`
+              : request
+                ? "New request"
                 : "New to-do"}
         </ModalHeader>
         <ModalCloseButton />
@@ -249,8 +249,8 @@ const TodoModal = ({
                     onChange={(e) => setTitle(e.target.value)}
                     placeholder={
                       defaultTitle ||
-                      (review
-                        ? "E.g., Review the introduction"
+                      (request
+                        ? "E.g., Review the introduction, or add a figure"
                         : "E.g., Try another fit")
                     }
                     isRequired={!defaultTitle}

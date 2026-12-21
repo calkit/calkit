@@ -4,15 +4,13 @@ Calkit helps connect your documents to your calculations.
 It is designed to enable collaborators of all kinds
 and levels of software engineering expertise
 (including AI coding agents)
-to participate in research projects,
-while keeping everything
-[single-button reproducible](https://doi.org/10.1190/1.1822162),
-as well as faster to understand and iterate on.
-It does this by including and defining the relationships between
-all of a project's code, data, computational environments,
-and of course writing, allowing them all to be brought
-into alignment with a single command.
-This is advantageous because the figures aren't necessarily done
+to participate in research projects
+without fragmenting and siloing the information in different tools.
+Projects remain complete with all context, yet modular,
+reproducible, and are therefore easier to iterate on,
+understand, verify, and validate.
+Calkit's integration and automation
+is advantageous because the figures aren't necessarily done
 when the writing starts,
 and there's no reason you can't start writing before the
 analysis is done.

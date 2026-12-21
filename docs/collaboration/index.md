@@ -90,7 +90,6 @@ as any outsider's pull request does, without your repo's secrets.
 A link that lets someone change anything expires,
 after 30 days unless you say otherwise, in case it leaks.
 
-
 Admins can set **Access** to **Edit directly** instead,
 so their saves go straight into the project,
 e.g., for a co-author writing a section.

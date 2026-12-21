@@ -207,25 +207,35 @@ ea_printed = float(
     ).group(1)
 )
 
-# The spectra, from a script
+# The spectra, from a script, which also saves the peak wavelength, so the
+# tutorial has a results file to add a value to
 with open(os.path.join(analysis, "plot_spectra.py"), "w") as f:
     f.write("""import glob
+import json
+import os
 
 import matplotlib.pyplot as plt
 import pandas as pd
 
 fig, ax = plt.subplots(figsize=(5, 3.5))
+total = 0
 for f in sorted(glob.glob("data/*_run*.csv")):
     df = pd.read_csv(f)
     temp = f.split("_")[-1].replace(".csv", "")
     first = df.iloc[0, 1:]
     wavelengths = [int(c[1:]) for c in first.index]
     ax.plot(wavelengths, first.values, label=temp)
+    total = total + first.values
 ax.set_xlabel("Wavelength (nm)")
 ax.set_ylabel("Absorbance")
 ax.legend()
 fig.tight_layout()
 fig.savefig("figures/spectra.png", dpi=200)
+
+peak_wavelength = wavelengths[total.argmax()]
+os.makedirs("results", exist_ok=True)
+with open("results/spectra.json", "w") as out:
+    json.dump({"peak_wavelength_nm": peak_wavelength}, out, indent=2)
 """)
 subprocess.run([sys.executable, "plot_spectra.py"], cwd=analysis, check=True)
 

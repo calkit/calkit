@@ -118,7 +118,8 @@ The analysis folder has:
   measured at each temperature, saves `figures/decay.png`, and prints the
   rate constants.
 - `plot_spectra.py`, which plots the absorbance spectrum at the start of
-  each run and saves `figures/spectra.png`.
+  each run, saves `figures/spectra.png`, and saves the peak wavelength to
+  `results/spectra.json`.
 - `arrhenius.ipynb`, which fits the rate constants against temperature to
   get the activation energy. Its rate constants are typed into a cell,
   copied from `fit_rates.ipynb`'s output, and it reads the temperature log

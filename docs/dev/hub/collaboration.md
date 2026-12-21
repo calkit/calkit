@@ -94,11 +94,20 @@ sending a todo grants what doing it needs.
   whose recipient it's credited to,
   or a `guest_name`, `guest_email`, and `secret_hash`,
   for someone answering a link anyone can.
-- `assignee_user_id`: one person, or none for the project's writers.
+- `assignee_user_id`: one person, or none for the project's writers,
+  or `assignee_email`, for someone without an account,
+  claimed when they sign up with it.
 - `waiting_on`: `assignee` or `creator`,
   whose turn it is in its conversation.
 - `status`: `open`, `done`, or `dismissed`.
 
+Every comment is a todo until resolved,
+including those made outside the hub, e.g., on a machine or in Overleaf,
+which the hub finds in the project's documents when they're pushed,
+since the source is their record.
+A comment worth keeping with nothing left to do is resolved,
+which keeps it in the source, marked resolved, and off everyone's list;
+one not worth keeping is deleted.
 A comment todo stays the same todo for its whole life:
 pending on the hub, if from someone untrusted,
 then in the source, once accepted, or straight away if trusted,
@@ -198,8 +207,11 @@ and can be revoked, since anyone holding it can act as them.
   or created by them and waiting on them,
   soonest due first, then the latest.
 - **Sent**: todos the user created, assigned to someone else,
-  with each one's status, due date, and what came back,
-  e.g., "4 comments".
+  with each one's status, due date, how long it's waited,
+  and what came back, e.g., "4 comments",
+  since a lead's progress often hinges on others' replies,
+  and they're the one who follows up.
+  **Remind** emails or notifies the assignee again.
 - **Board**: the same todos in lanes:
   Ready, open and waiting on the assignee;
   Waiting, open and waiting on the creator, e.g., for an answer;
@@ -281,17 +293,15 @@ Anything untrusted and unaccepted stays on the hub.
   so only someone sent a link, or a writer, makes one.
   The public suggest in forks.
 
-## Open questions
+## Visibility
 
-- **Visibility**: who sees a todo and its replies;
-  likely those in it and the project's writers,
-  with public todos a per-project option later,
-  which would also decide whether their refs are pushed to a public mirror.
-- **Assigning by email**: a todo assigned to an email with no account,
-  claimed if they sign up with it,
-  or always through a personal link?
-- **Writers' comments as todos**: whether every comment in the source is
-  a todo, indexed from it, or only those someone assigns.
+Todos follow the project, as GitHub issues and pull requests do:
+on a public project, anyone can see them and their replies,
+and on a private one, anyone who can read it,
+or the part a todo is on.
+What's pending on the hub, e.g., an untrusted person's comment,
+is seen only by whoever made it and the project's writers,
+until accepted.
 
 ## Later
 

@@ -173,23 +173,30 @@ const PROBLEM_MARKS = [
       textUnderlineOffset: "3px",
     },
   }),
-  hoverTooltip((view, pos) => {
-    const mark = view.state
-      .field(problemMarks)
-      .find((m) => pos >= m.from && pos <= m.to)
-    if (!mark) return null
-    return {
-      pos: mark.from,
-      end: mark.to,
-      above: true,
-      create: () => {
-        const dom = document.createElement("div")
-        dom.textContent = mark.message
-        dom.style.cssText = "padding:2px 8px;font-size:12px;max-width:420px"
-        return { dom }
-      },
-    }
-  }),
+  hoverTooltip(
+    (view, pos) => {
+      const mark = view.state
+        .field(problemMarks)
+        .find((m) => pos >= m.from && pos <= m.to)
+      if (!mark) return null
+      return {
+        pos: mark.from,
+        end: mark.to,
+        above: true,
+        create: () => {
+          const dom = document.createElement("div")
+          dom.textContent = mark.message
+          dom.style.cssText = "padding:2px 8px;font-size:12px;max-width:420px"
+          return { dom }
+        },
+      }
+    },
+    // Gone once what it's about is edited or rendered again
+    {
+      hideOnChange: true,
+      hideOn: (tr) => tr.effects.some((e) => e.is(setProblemMarks)),
+    },
+  ),
 ]
 
 // Comments go in the panel rather than the text, and suggested changes look

@@ -12,6 +12,8 @@ import {
 } from "./client"
 import { client } from "./client.gen"
 import type {
+  AccessLinkPatch,
+  AccessLinkPost,
   AddOrgMemberErrors,
   AddOrgMemberResponses,
   AppApiRoutesLoginOAuthCodeExchange,
@@ -26,14 +28,10 @@ import type {
   BodyProjectsPutProjectContents,
   BodyUsersPostUserGooglePresentationFigure,
   BoxAuthStartRequest,
-  ChangeSetFile,
-  ChangeSetPatch,
-  ChangeSetPost,
-  ChangeSetSubmission,
   CheckIn,
-  CollabRequestPatch,
-  CollabRequestPost,
   CommentReply,
+  CommentTodoAcceptance,
+  CommentTodoPost,
   ContentPatch,
   CreateReleaseGithubReleaseErrors,
   CreateReleaseGithubReleaseResponses,
@@ -44,18 +42,18 @@ import type {
   DatasetPost,
   DeleteAccountStorageErrors,
   DeleteAccountStorageResponses,
+  DeleteCurrentUserErrors,
   DeleteCurrentUserResponses,
   DeleteFeatureVoteErrors,
   DeleteFeatureVoteResponses,
   DeleteMachineErrors,
   DeleteMachineResponses,
+  DeleteMachineSelfErrors,
   DeleteMachineSelfResponses,
   DeleteOrgMemberErrors,
   DeleteOrgMemberResponses,
   DeleteProjectByIdErrors,
   DeleteProjectByIdResponses,
-  DeleteProjectChangeSetErrors,
-  DeleteProjectChangeSetResponses,
   DeleteProjectCollaboratorErrors,
   DeleteProjectCollaboratorResponses,
   DeleteProjectCommentErrors,
@@ -69,8 +67,8 @@ import type {
   DeleteProjectMapPathsResponses,
   DeleteProjectNativeCollaboratorErrors,
   DeleteProjectNativeCollaboratorResponses,
-  DeleteProjectPendingCommentErrors,
-  DeleteProjectPendingCommentResponses,
+  DeleteProjectPartAccessErrors,
+  DeleteProjectPartAccessResponses,
   DeleteProjectQuestionErrors,
   DeleteProjectQuestionResponses,
   DeleteProjectReferenceItemErrors,
@@ -80,6 +78,8 @@ import type {
   DeleteProjectReleaseErrors,
   DeleteProjectReleaseResponses,
   DeleteProjectResponses,
+  DeleteProjectTodoErrors,
+  DeleteProjectTodoResponses,
   DeleteReleaseShareErrors,
   DeleteReleaseShareResponses,
   DeleteUserErrors,
@@ -121,14 +121,17 @@ import type {
   GetAccountStorageResponses,
   GetArxivPdfErrors,
   GetArxivPdfResponses,
-  GetCollabRequestLinkErrors,
-  GetCollabRequestLinkResponses,
+  GetCurrentAccessLinkErrors,
+  GetCurrentAccessLinkResponses,
+  GetCurrentUserErrors,
   GetCurrentUserResponses,
   GetDatasetsErrors,
   GetDatasetsResponses,
   GetDiscountCodeErrors,
   GetDiscountCodeResponses,
+  GetFeaturedProjectsErrors,
   GetFeaturedProjectsResponses,
+  GetFeatureVotesErrors,
   GetFeatureVotesResponses,
   GetFeatureVoteStatusErrors,
   GetFeatureVoteStatusResponses,
@@ -136,8 +139,11 @@ import type {
   GetFeedbackResponses,
   GetHubStatsErrors,
   GetHubStatsResponses,
+  GetHubVersionErrors,
   GetHubVersionResponses,
+  GetMachineSelfErrors,
   GetMachineSelfResponses,
+  GetMachinesErrors,
   GetMachinesResponses,
   GetNotificationsErrors,
   GetNotificationsResponses,
@@ -149,20 +155,16 @@ import type {
   GetOrgUsersResponses,
   GetOwnedProjectsErrors,
   GetOwnedProjectsResponses,
+  GetProjectAccessLinksErrors,
+  GetProjectAccessLinksResponses,
   GetProjectActivityErrors,
   GetProjectActivityResponses,
   GetProjectAppErrors,
   GetProjectAppResponses,
   GetProjectAppsErrors,
   GetProjectAppsResponses,
-  GetProjectChangeSetErrors,
-  GetProjectChangeSetResponses,
-  GetProjectChangeSetsErrors,
-  GetProjectChangeSetsResponses,
   GetProjectCollaboratorsErrors,
   GetProjectCollaboratorsResponses,
-  GetProjectCollabRequestsErrors,
-  GetProjectCollabRequestsResponses,
   GetProjectCommentsErrors,
   GetProjectCommentsResponses,
   GetProjectCommitErrors,
@@ -230,8 +232,8 @@ import type {
   GetProjectNotebooksResponses,
   GetProjectOverleafSyncStatusErrors,
   GetProjectOverleafSyncStatusResponses,
-  GetProjectPendingCommentsErrors,
-  GetProjectPendingCommentsResponses,
+  GetProjectPartAccessErrors,
+  GetProjectPartAccessResponses,
   GetProjectPipelineErrors,
   GetProjectPipelineResponses,
   GetProjectPipelineRunLogsErrors,
@@ -271,8 +273,16 @@ import type {
   GetProjectStorageResponses,
   GetProjectStorageUsageErrors,
   GetProjectStorageUsageResponses,
+  GetProjectSuggestionErrors,
+  GetProjectSuggestionResponses,
   GetProjectTablesErrors,
   GetProjectTablesResponses,
+  GetProjectTodoErrors,
+  GetProjectTodoRepliesErrors,
+  GetProjectTodoRepliesResponses,
+  GetProjectTodoResponses,
+  GetProjectTodosErrors,
+  GetProjectTodosResponses,
   GetProjectWorkspacesErrors,
   GetProjectWorkspacesResponses,
   GetProjectZoteroCollectionsErrors,
@@ -295,47 +305,59 @@ import type {
   GetReleaseStalenessResponses,
   GetReleaseViewErrors,
   GetReleaseViewResponses,
+  GetSubscriptionPlansErrors,
   GetSubscriptionPlansResponses,
   GetTemplatesErrors,
   GetTemplatesResponses,
-  GetUserChangeSetsToReviewErrors,
-  GetUserChangeSetsToReviewResponses,
-  GetUserCollabRequestsErrors,
-  GetUserCollabRequestsResponses,
+  GetUserConnectedAccountsErrors,
   GetUserConnectedAccountsResponses,
+  GetUserGithubAppInstallationsErrors,
   GetUserGithubAppInstallationsResponses,
   GetUserGithubReposErrors,
   GetUserGithubReposResponses,
+  GetUserGithubTokenErrors,
   GetUserGithubTokenResponses,
   GetUserGoogleFileErrors,
   GetUserGoogleFileExportErrors,
   GetUserGoogleFileExportResponses,
   GetUserGoogleFileResponses,
+  GetUserGooglePickerErrors,
   GetUserGooglePickerResponses,
   GetUserGooglePresentationComponentsErrors,
   GetUserGooglePresentationComponentsResponses,
   GetUserGooglePresentationSlidesErrors,
   GetUserGooglePresentationSlidesResponses,
+  GetUserHuggingfaceAccountErrors,
   GetUserHuggingfaceAccountResponses,
+  GetUserOnboardingFlagsErrors,
   GetUserOnboardingFlagsResponses,
+  GetUserOrgsErrors,
   GetUserOrgsResponses,
+  GetUserOverleafSessionErrors,
   GetUserOverleafSessionResponses,
   GetUserOverleafSyncErrors,
   GetUserOverleafSyncResponses,
+  GetUserOverleafTokenErrors,
   GetUserOverleafTokenResponses,
-  GetUserPendingCommentsToReviewResponses,
+  GetUserS3ConnectionsErrors,
   GetUserS3ConnectionsResponses,
   GetUserServiceStorageErrors,
   GetUserServiceStorageResponses,
   GetUserStorageByIdErrors,
   GetUserStorageByIdResponses,
+  GetUserStorageErrors,
   GetUserStorageResponses,
+  GetUserStorageTransferErrors,
   GetUserStorageTransferResponses,
+  GetUserTodosErrors,
+  GetUserTodosResponses,
   GetUserTokensErrors,
   GetUserTokensResponses,
   GetUserTotpErrors,
   GetUserTotpResponses,
+  GetUserZenodoTokenErrors,
   GetUserZenodoTokenResponses,
+  GetWorkspacesErrors,
   GetWorkspacesResponses,
   GitHubReleasePost,
   GitHubTokenReq,
@@ -371,6 +393,7 @@ import type {
   LogoutRequest,
   MachinePost,
   MapPathsPost,
+  MarkAllNotificationsReadErrors,
   MarkAllNotificationsReadResponses,
   MarkNotificationReadErrors,
   MarkNotificationReadResponses,
@@ -390,10 +413,8 @@ import type {
   ParseReleaseUrlResponses,
   PatchFeedbackErrors,
   PatchFeedbackResponses,
-  PatchProjectChangeSetErrors,
-  PatchProjectChangeSetResponses,
-  PatchProjectCollabRequestErrors,
-  PatchProjectCollabRequestResponses,
+  PatchProjectAccessLinkErrors,
+  PatchProjectAccessLinkResponses,
   PatchProjectCommentErrors,
   PatchProjectCommentResponses,
   PatchProjectContentsErrors,
@@ -404,16 +425,16 @@ import type {
   PatchProjectLatexCommentErrors,
   PatchProjectLatexCommentResponses,
   PatchProjectResponses,
+  PatchProjectTodoErrors,
+  PatchProjectTodoResponses,
   PatchUserTokenErrors,
   PatchUserTokenResponses,
-  PendingCommentAcceptance,
-  PendingCommentPost,
   PipelinePut,
   PipelineRunPost,
   PipelineStageEdit,
   PipelineStagePut,
-  PostCollabRequestAcceptanceErrors,
-  PostCollabRequestAcceptanceResponses,
+  PostCurrentAccessLinkUseErrors,
+  PostCurrentAccessLinkUseResponses,
   PostDiscountCodeErrors,
   PostDiscountCodeResponses,
   PostExternalReleaseErrors,
@@ -432,6 +453,7 @@ import type {
   PostLogoutResponses,
   PostMachineCheckInErrors,
   PostMachineCheckInResponses,
+  PostMachineCliTokenErrors,
   PostMachineCliTokenRequestErrors,
   PostMachineCliTokenRequestResponses,
   PostMachineCliTokenResponses,
@@ -449,24 +471,22 @@ import type {
   PostMachineWakeResponses,
   PostOrgErrors,
   PostOrgResponses,
+  PostProjectAccessLinkErrors,
+  PostProjectAccessLinkResponses,
   PostProjectBoxFolderErrors,
   PostProjectBoxFolderResponses,
-  PostProjectChangeSetErrors,
-  PostProjectChangeSetFileErrors,
-  PostProjectChangeSetFileResponses,
-  PostProjectChangeSetPullErrors,
-  PostProjectChangeSetPullResponses,
-  PostProjectChangeSetResponses,
-  PostProjectChangeSetSubmissionErrors,
-  PostProjectChangeSetSubmissionResponses,
   PostProjectCollaboratorByEmailErrors,
   PostProjectCollaboratorByEmailResponses,
-  PostProjectCollabRequestErrors,
-  PostProjectCollabRequestResponses,
   PostProjectCommentErrors,
   PostProjectCommentReplyErrors,
   PostProjectCommentReplyResponses,
   PostProjectCommentResponses,
+  PostProjectCommentTodoErrors,
+  PostProjectCommentTodoResponses,
+  PostProjectCommentTodosAcceptanceErrors,
+  PostProjectCommentTodosAcceptanceResponses,
+  PostProjectCommentTodosClaimErrors,
+  PostProjectCommentTodosClaimResponses,
   PostProjectDatasetErrors,
   PostProjectDatasetResponses,
   PostProjectDatasetUploadErrors,
@@ -526,12 +546,6 @@ import type {
   PostProjectOverleafPublicationResponses,
   PostProjectOverleafSyncErrors,
   PostProjectOverleafSyncResponses,
-  PostProjectPendingCommentErrors,
-  PostProjectPendingCommentResponses,
-  PostProjectPendingCommentsAcceptanceErrors,
-  PostProjectPendingCommentsAcceptanceResponses,
-  PostProjectPendingCommentsClaimErrors,
-  PostProjectPendingCommentsClaimResponses,
   PostProjectPipelineExportStageErrors,
   PostProjectPipelineExportStageResponses,
   PostProjectPipelineRunErrors,
@@ -559,8 +573,22 @@ import type {
   PostProjectStageFromScriptOrNotebookResponses,
   PostProjectStatusErrors,
   PostProjectStatusResponses,
+  PostProjectSuggestionErrors,
+  PostProjectSuggestionFileErrors,
+  PostProjectSuggestionFileResponses,
+  PostProjectSuggestionPullErrors,
+  PostProjectSuggestionPullResponses,
+  PostProjectSuggestionResponses,
+  PostProjectSuggestionSubmissionErrors,
+  PostProjectSuggestionSubmissionResponses,
   PostProjectSyncErrors,
   PostProjectSyncResponses,
+  PostProjectTodoErrors,
+  PostProjectTodoReminderErrors,
+  PostProjectTodoReminderResponses,
+  PostProjectTodoReplyErrors,
+  PostProjectTodoReplyResponses,
+  PostProjectTodoResponses,
   PostProjectTypstComponentsErrors,
   PostProjectTypstComponentsResponses,
   PostProjectUploadErrors,
@@ -579,6 +607,7 @@ import type {
   PostUserEmailChangeCodeResponses,
   PostUserEmailVerificationConfirmErrors,
   PostUserEmailVerificationConfirmResponses,
+  PostUserEmailVerificationErrors,
   PostUserEmailVerificationResponses,
   PostUserGithubAuthErrors,
   PostUserGithubAuthResponses,
@@ -596,11 +625,13 @@ import type {
   PostUserHuggingfaceAuthStartResponses,
   PostUserS3ConnectionErrors,
   PostUserS3ConnectionResponses,
+  PostUserSessionsEndOthersErrors,
   PostUserSessionsEndOthersResponses,
   PostUserTokenErrors,
   PostUserTokenResponses,
   PostUserTotpConfirmErrors,
   PostUserTotpConfirmResponses,
+  PostUserTotpErrors,
   PostUserTotpResponses,
   PostUserTotpVerifyErrors,
   PostUserTotpVerifyResponses,
@@ -608,6 +639,7 @@ import type {
   PostUserZenodoAuthResponses,
   PostUserZoteroAuthErrors,
   PostUserZoteroAuthResponses,
+  PostUserZoteroAuthStartErrors,
   PostUserZoteroAuthStartResponses,
   PostVerifyEmailErrors,
   PostVerifyEmailResponses,
@@ -698,9 +730,16 @@ import type {
   StageFromScriptOrNotebookPost,
   StagePost,
   SubscriptionUpdate,
+  SuggestionFile,
+  SuggestionPost,
+  SuggestionSubmission,
   TestEmailErrors,
   TestEmailResponses,
+  TestTokenErrors,
   TestTokenResponses,
+  TodoPatch,
+  TodoPost,
+  TodoReplyPost,
   TokenPatch,
   TokenPost,
   TokenPut,
@@ -838,10 +877,10 @@ export class LoginService {
    */
   public static testToken<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<TestTokenResponses, unknown, ThrowOnError> {
+  ): RequestResult<TestTokenResponses, TestTokenErrors, ThrowOnError> {
     return (options?.client ?? client).post<
       TestTokenResponses,
-      unknown,
+      TestTokenErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -1397,10 +1436,14 @@ export class UsersService {
    */
   public static deleteCurrentUser<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<DeleteCurrentUserResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    DeleteCurrentUserResponses,
+    DeleteCurrentUserErrors,
+    ThrowOnError
+  > {
     return (options?.client ?? client).delete<
       DeleteCurrentUserResponses,
-      unknown,
+      DeleteCurrentUserErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -1417,10 +1460,14 @@ export class UsersService {
    */
   public static getCurrentUser<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<GetCurrentUserResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    GetCurrentUserResponses,
+    GetCurrentUserErrors,
+    ThrowOnError
+  > {
     return (options?.client ?? client).get<
       GetCurrentUserResponses,
-      unknown,
+      GetCurrentUserErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -1514,10 +1561,14 @@ export class UsersService {
    */
   public static postUserSessionsEndOthers<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<PostUserSessionsEndOthersResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    PostUserSessionsEndOthersResponses,
+    PostUserSessionsEndOthersErrors,
+    ThrowOnError
+  > {
     return (options?.client ?? client).post<
       PostUserSessionsEndOthersResponses,
-      unknown,
+      PostUserSessionsEndOthersErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -1574,10 +1625,14 @@ export class UsersService {
    */
   public static postUserEmailVerification<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<PostUserEmailVerificationResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    PostUserEmailVerificationResponses,
+    PostUserEmailVerificationErrors,
+    ThrowOnError
+  > {
     return (options?.client ?? client).post<
       PostUserEmailVerificationResponses,
-      unknown,
+      PostUserEmailVerificationErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -2105,12 +2160,12 @@ export class UsersService {
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
     GetUserGithubAppInstallationsResponses,
-    unknown,
+    GetUserGithubAppInstallationsErrors,
     ThrowOnError
   > {
     return (options?.client ?? client).get<
       GetUserGithubAppInstallationsResponses,
-      unknown,
+      GetUserGithubAppInstallationsErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -2125,10 +2180,14 @@ export class UsersService {
    */
   public static getUserConnectedAccounts<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<GetUserConnectedAccountsResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    GetUserConnectedAccountsResponses,
+    GetUserConnectedAccountsErrors,
+    ThrowOnError
+  > {
     return (options?.client ?? client).get<
       GetUserConnectedAccountsResponses,
-      unknown,
+      GetUserConnectedAccountsErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -2178,10 +2237,14 @@ export class UsersService {
    */
   public static getUserZenodoToken<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<GetUserZenodoTokenResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    GetUserZenodoTokenResponses,
+    GetUserZenodoTokenErrors,
+    ThrowOnError
+  > {
     return (options?.client ?? client).get<
       GetUserZenodoTokenResponses,
-      unknown,
+      GetUserZenodoTokenErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -2196,10 +2259,14 @@ export class UsersService {
    */
   public static getUserGithubToken<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<GetUserGithubTokenResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    GetUserGithubTokenResponses,
+    GetUserGithubTokenErrors,
+    ThrowOnError
+  > {
     return (options?.client ?? client).get<
       GetUserGithubTokenResponses,
-      unknown,
+      GetUserGithubTokenErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -2292,10 +2359,14 @@ export class UsersService {
    */
   public static getUserHuggingfaceAccount<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<GetUserHuggingfaceAccountResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    GetUserHuggingfaceAccountResponses,
+    GetUserHuggingfaceAccountErrors,
+    ThrowOnError
+  > {
     return (options?.client ?? client).get<
       GetUserHuggingfaceAccountResponses,
-      unknown,
+      GetUserHuggingfaceAccountErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -2386,10 +2457,14 @@ export class UsersService {
    */
   public static getUserOverleafToken<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<GetUserOverleafTokenResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    GetUserOverleafTokenResponses,
+    GetUserOverleafTokenErrors,
+    ThrowOnError
+  > {
     return (options?.client ?? client).get<
       GetUserOverleafTokenResponses,
-      unknown,
+      GetUserOverleafTokenErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -2441,10 +2516,14 @@ export class UsersService {
    */
   public static getUserOverleafSession<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<GetUserOverleafSessionResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    GetUserOverleafSessionResponses,
+    GetUserOverleafSessionErrors,
+    ThrowOnError
+  > {
     return (options?.client ?? client).get<
       GetUserOverleafSessionResponses,
-      unknown,
+      GetUserOverleafSessionErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -2537,10 +2616,14 @@ export class UsersService {
    */
   public static getUserGooglePicker<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<GetUserGooglePickerResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    GetUserGooglePickerResponses,
+    GetUserGooglePickerErrors,
+    ThrowOnError
+  > {
     return (options?.client ?? client).get<
       GetUserGooglePickerResponses,
-      unknown,
+      GetUserGooglePickerErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -2929,10 +3012,14 @@ export class UsersService {
    */
   public static postUserZoteroAuthStart<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<PostUserZoteroAuthStartResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    PostUserZoteroAuthStartResponses,
+    PostUserZoteroAuthStartErrors,
+    ThrowOnError
+  > {
     return (options?.client ?? client).post<
       PostUserZoteroAuthStartResponses,
-      unknown,
+      PostUserZoteroAuthStartErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -2986,10 +3073,14 @@ export class UsersService {
    */
   public static getUserS3Connections<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<GetUserS3ConnectionsResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    GetUserS3ConnectionsResponses,
+    GetUserS3ConnectionsErrors,
+    ThrowOnError
+  > {
     return (options?.client ?? client).get<
       GetUserS3ConnectionsResponses,
-      unknown,
+      GetUserS3ConnectionsErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -3177,10 +3268,14 @@ export class UsersService {
    */
   public static getUserStorage<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<GetUserStorageResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    GetUserStorageResponses,
+    GetUserStorageErrors,
+    ThrowOnError
+  > {
     return (options?.client ?? client).get<
       GetUserStorageResponses,
-      unknown,
+      GetUserStorageErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -3244,10 +3339,14 @@ export class UsersService {
    */
   public static getUserOnboardingFlags<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<GetUserOnboardingFlagsResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    GetUserOnboardingFlagsResponses,
+    GetUserOnboardingFlagsErrors,
+    ThrowOnError
+  > {
     return (options?.client ?? client).get<
       GetUserOnboardingFlagsResponses,
-      unknown,
+      GetUserOnboardingFlagsErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -3361,10 +3460,10 @@ export class UsersService {
    */
   public static postUserTotp<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<PostUserTotpResponses, unknown, ThrowOnError> {
+  ): RequestResult<PostUserTotpResponses, PostUserTotpErrors, ThrowOnError> {
     return (options?.client ?? client).post<
       PostUserTotpResponses,
-      unknown,
+      PostUserTotpErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -3463,10 +3562,10 @@ export class MiscService {
    */
   public static getHubVersion<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<GetHubVersionResponses, unknown, ThrowOnError> {
+  ): RequestResult<GetHubVersionResponses, GetHubVersionErrors, ThrowOnError> {
     return (options?.client ?? client).get<
       GetHubVersionResponses,
-      unknown,
+      GetHubVersionErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -3655,10 +3754,14 @@ export class MiscService {
    */
   public static getSubscriptionPlans<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<GetSubscriptionPlansResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    GetSubscriptionPlansResponses,
+    GetSubscriptionPlansErrors,
+    ThrowOnError
+  > {
     return (options?.client ?? client).get<
       GetSubscriptionPlansResponses,
-      unknown,
+      GetSubscriptionPlansErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -3777,10 +3880,14 @@ export class MiscService {
    */
   public static markAllNotificationsRead<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<MarkAllNotificationsReadResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    MarkAllNotificationsReadResponses,
+    MarkAllNotificationsReadErrors,
+    ThrowOnError
+  > {
     return (options?.client ?? client).post<
       MarkAllNotificationsReadResponses,
-      unknown,
+      MarkAllNotificationsReadErrors,
       ThrowOnError
     >({
       security: [{ scheme: "bearer", type: "http" }],
@@ -3964,10 +4071,14 @@ export class ProjectsService {
    */
   public static getFeaturedProjects<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<GetFeaturedProjectsResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    GetFeaturedProjectsResponses,
+    GetFeaturedProjectsErrors,
+    ThrowOnError
+  > {
     return (options?.client ?? client).get<
       GetFeaturedProjectsResponses,
-      unknown,
+      GetFeaturedProjectsErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -10355,22 +10466,20 @@ export class ProjectsService {
   }
 
   /**
-   * Get Project Collab Requests
+   * Get Project Access Links
    *
-   * A project's requests, for its writers, or else those open to anyone
-   * who can read it and those for or by the user, still to do, i.e.,
-   * pending or accepted, or done, latest first.
+   * A project's links, for its writers, latest first.
    */
-  public static getProjectCollabRequests<ThrowOnError extends boolean = true>(
+  public static getProjectAccessLinks<ThrowOnError extends boolean = true>(
     parameters: {
       owner_name: string
       project_name: string
-      status?: "active" | "done"
+      revoked?: boolean
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
-    GetProjectCollabRequestsResponses,
-    GetProjectCollabRequestsErrors,
+    GetProjectAccessLinksResponses,
+    GetProjectAccessLinksErrors,
     ThrowOnError
   > {
     const params = buildClientParams(
@@ -10380,43 +10489,41 @@ export class ProjectsService {
           args: [
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
-            { in: "query", key: "status" },
+            { in: "query", key: "revoked" },
           ],
         },
       ],
     )
     return (options?.client ?? client).get<
-      GetProjectCollabRequestsResponses,
-      GetProjectCollabRequestsErrors,
+      GetProjectAccessLinksResponses,
+      GetProjectAccessLinksErrors,
       ThrowOnError
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/collab-requests",
+      url: "/projects/{owner_name}/{project_name}/access-links",
       ...options,
       ...params,
     })
   }
 
   /**
-   * Post Project Collab Request
+   * Post Project Access Link
    *
-   * Ask someone, or anyone with the link or who can read the project, to
-   * work on part of it, emailing and notifying whoever it's for.
-   *
-   * Only admins ask for what grants access, e.g., to view a private project
-   * or edit a whole one, as an invitation to collaborate.
+   * Make a link giving a role on the project, e.g., inviting someone to
+   * collaborate, or access to parts of it, emailing it to its recipient,
+   * if any.
    */
-  public static postProjectCollabRequest<ThrowOnError extends boolean = true>(
+  public static postProjectAccessLink<ThrowOnError extends boolean = true>(
     parameters: {
       owner_name: string
       project_name: string
-      collabRequestPost: CollabRequestPost
+      accessLinkPost: AccessLinkPost
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
-    PostProjectCollabRequestResponses,
-    PostProjectCollabRequestErrors,
+    PostProjectAccessLinkResponses,
+    PostProjectAccessLinkErrors,
     ThrowOnError
   > {
     const params = buildClientParams(
@@ -10426,19 +10533,19 @@ export class ProjectsService {
           args: [
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
-            { key: "collabRequestPost", map: "body" },
+            { key: "accessLinkPost", map: "body" },
           ],
         },
       ],
     )
     return (options?.client ?? client).post<
-      PostProjectCollabRequestResponses,
-      PostProjectCollabRequestErrors,
+      PostProjectAccessLinkResponses,
+      PostProjectAccessLinkErrors,
       ThrowOnError
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/collab-requests",
+      url: "/projects/{owner_name}/{project_name}/access-links",
       ...options,
       ...params,
       headers: {
@@ -10450,64 +10557,22 @@ export class ProjectsService {
   }
 
   /**
-   * Get User Collab Requests
+   * Patch Project Access Link
    *
-   * Requests for the user to do, across projects, soonest due first, or,
-   * if ``sent``, those they sent, latest first.
+   * Revoke a link, for whoever made it or an admin, which stops what it
+   * gives, but not roles it granted when used.
    */
-  public static getUserCollabRequests<ThrowOnError extends boolean = true>(
-    parameters?: {
-      sent?: boolean
-      status?: "active" | "done"
-    },
-    options?: Options<never, ThrowOnError>,
-  ): RequestResult<
-    GetUserCollabRequestsResponses,
-    GetUserCollabRequestsErrors,
-    ThrowOnError
-  > {
-    const params = buildClientParams(
-      [parameters],
-      [
-        {
-          args: [
-            { in: "query", key: "sent" },
-            { in: "query", key: "status" },
-          ],
-        },
-      ],
-    )
-    return (options?.client ?? client).get<
-      GetUserCollabRequestsResponses,
-      GetUserCollabRequestsErrors,
-      ThrowOnError
-    >({
-      responseType: "json",
-      security: [{ scheme: "bearer", type: "http" }],
-      url: "/user/collab-requests",
-      ...options,
-      ...params,
-    })
-  }
-
-  /**
-   * Patch Project Collab Request
-   *
-   * Change a request's status: its writers cancel, reopen, or decline
-   * one, or mark one completed, and whoever it's for accepts, declines, or
-   * marks it completed.
-   */
-  public static patchProjectCollabRequest<ThrowOnError extends boolean = true>(
+  public static patchProjectAccessLink<ThrowOnError extends boolean = true>(
     parameters: {
       owner_name: string
       project_name: string
-      request_id: string
-      collabRequestPatch: CollabRequestPatch
+      link_id: string
+      accessLinkPatch: AccessLinkPatch
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
-    PatchProjectCollabRequestResponses,
-    PatchProjectCollabRequestErrors,
+    PatchProjectAccessLinkResponses,
+    PatchProjectAccessLinkErrors,
     ThrowOnError
   > {
     const params = buildClientParams(
@@ -10517,20 +10582,20 @@ export class ProjectsService {
           args: [
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
-            { in: "path", key: "request_id" },
-            { key: "collabRequestPatch", map: "body" },
+            { in: "path", key: "link_id" },
+            { key: "accessLinkPatch", map: "body" },
           ],
         },
       ],
     )
     return (options?.client ?? client).patch<
-      PatchProjectCollabRequestResponses,
-      PatchProjectCollabRequestErrors,
+      PatchProjectAccessLinkResponses,
+      PatchProjectAccessLinkErrors,
       ThrowOnError
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/collab-requests/{request_id}",
+      url: "/projects/{owner_name}/{project_name}/access-links/{link_id}",
       ...options,
       ...params,
       headers: {
@@ -10542,95 +10607,19 @@ export class ProjectsService {
   }
 
   /**
-   * Get Collab Request Link
+   * Get Project Part Access
    *
-   * What a request's link asks, for anyone with it, and why the viewer
-   * can't answer it, if they can't.
+   * Access to parts of a project granted to users, for its writers.
    */
-  public static getCollabRequestLink<ThrowOnError extends boolean = true>(
-    parameters: {
-      "X-Collab-Request-Token": string
-    },
-    options?: Options<never, ThrowOnError>,
-  ): RequestResult<
-    GetCollabRequestLinkResponses,
-    GetCollabRequestLinkErrors,
-    ThrowOnError
-  > {
-    const params = buildClientParams(
-      [parameters],
-      [{ args: [{ in: "headers", key: "X-Collab-Request-Token" }] }],
-    )
-    return (options?.client ?? client).get<
-      GetCollabRequestLinkResponses,
-      GetCollabRequestLinkErrors,
-      ThrowOnError
-    >({
-      responseType: "json",
-      security: [{ scheme: "bearer", type: "http" }],
-      url: "/collab-requests/link",
-      ...options,
-      ...params,
-    })
-  }
-
-  /**
-   * Post Collab Request Acceptance
-   *
-   * Accept a request by its link, granting what it asks, e.g., joining a
-   * project as a collaborator.
-   *
-   * Accepting again changes nothing, so opening its link again doesn't use
-   * it up.
-   */
-  public static postCollabRequestAcceptance<
-    ThrowOnError extends boolean = true,
-  >(
-    parameters: {
-      "X-Collab-Request-Token": string
-    },
-    options?: Options<never, ThrowOnError>,
-  ): RequestResult<
-    PostCollabRequestAcceptanceResponses,
-    PostCollabRequestAcceptanceErrors,
-    ThrowOnError
-  > {
-    const params = buildClientParams(
-      [parameters],
-      [{ args: [{ in: "headers", key: "X-Collab-Request-Token" }] }],
-    )
-    return (options?.client ?? client).post<
-      PostCollabRequestAcceptanceResponses,
-      PostCollabRequestAcceptanceErrors,
-      ThrowOnError
-    >({
-      responseType: "json",
-      security: [{ scheme: "bearer", type: "http" }],
-      url: "/collab-requests/link/acceptance",
-      ...options,
-      ...params,
-    })
-  }
-
-  /**
-   * Get Project Change Sets
-   *
-   * The user's change sets on a project, or, for those who can write to
-   * it, everyone's, either still going or archived, latest first, e.g.,
-   * those answering a request.
-   */
-  public static getProjectChangeSets<ThrowOnError extends boolean = true>(
+  public static getProjectPartAccess<ThrowOnError extends boolean = true>(
     parameters: {
       owner_name: string
       project_name: string
-      everyone?: boolean
-      archived?: boolean
-      request_id?: string | null
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
-    GetProjectChangeSetsResponses,
-    GetProjectChangeSetsErrors,
+    GetProjectPartAccessResponses,
+    GetProjectPartAccessErrors,
     ThrowOnError
   > {
     const params = buildClientParams(
@@ -10640,42 +10629,299 @@ export class ProjectsService {
           args: [
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
-            { in: "query", key: "everyone" },
-            { in: "query", key: "archived" },
-            { in: "query", key: "request_id" },
           ],
         },
       ],
     )
     return (options?.client ?? client).get<
-      GetProjectChangeSetsResponses,
-      GetProjectChangeSetsErrors,
+      GetProjectPartAccessResponses,
+      GetProjectPartAccessErrors,
       ThrowOnError
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/change-sets",
+      url: "/projects/{owner_name}/{project_name}/part-access",
       ...options,
       ...params,
     })
   }
 
   /**
-   * Post Project Change Set
+   * Delete Project Part Access
    *
-   * Start a change set, whose branch is made on its first save, if it
+   * Take back access to part of a project, for its admins, or whoever
+   * granted it.
+   */
+  public static deleteProjectPartAccess<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      part_access_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    DeleteProjectPartAccessResponses,
+    DeleteProjectPartAccessErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "part_access_id" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).delete<
+      DeleteProjectPartAccessResponses,
+      DeleteProjectPartAccessErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/part-access/{part_access_id}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Get Current Access Link
+   *
+   * What a link gives and what it's for, for whoever has it, and why the
+   * viewer can't use it, if they can't.
+   */
+  public static getCurrentAccessLink<ThrowOnError extends boolean = true>(
+    parameters: {
+      "X-Access-Link-Token": string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetCurrentAccessLinkResponses,
+    GetCurrentAccessLinkErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ in: "headers", key: "X-Access-Link-Token" }] }],
+    )
+    return (options?.client ?? client).get<
+      GetCurrentAccessLinkResponses,
+      GetCurrentAccessLinkErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/access-links/current",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Current Access Link Use
+   *
+   * Use a link signed in, granting its role on the whole project, or the
+   * parts it gives access to, to the user, so they keep it without the
+   * link, and reading a private project, adding to any access they have,
+   * never lowering it.
+   *
+   * Using one again changes nothing, so opening it again doesn't use it up.
+   */
+  public static postCurrentAccessLinkUse<ThrowOnError extends boolean = true>(
+    parameters: {
+      "X-Access-Link-Token": string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostCurrentAccessLinkUseResponses,
+    PostCurrentAccessLinkUseErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ in: "headers", key: "X-Access-Link-Token" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostCurrentAccessLinkUseResponses,
+      PostCurrentAccessLinkUseErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/access-links/current/use",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Comment Todo
+   *
+   * Comment on a document, for someone asked to, or anyone, if the
+   * project's open to the public's comments: straight into its source, if
+   * trusted, or else waiting for a writer to accept it.
+   */
+  public static postProjectCommentTodo<ThrowOnError extends boolean = true>(
+    parameters: {
+      "X-Todo-Secret"?: string | null
+      owner_name: string
+      project_name: string
+      commentTodoPost: CommentTodoPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectCommentTodoResponses,
+    PostProjectCommentTodoErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "headers", key: "X-Todo-Secret" },
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { key: "commentTodoPost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectCommentTodoResponses,
+      PostProjectCommentTodoErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/todos/comments",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Project Comment Todos Claim
+   *
+   * Make the todos someone made before signing in theirs.
+   */
+  public static postProjectCommentTodosClaim<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      "X-Todo-Secret"?: string | null
+      owner_name: string
+      project_name: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectCommentTodosClaimResponses,
+    PostProjectCommentTodosClaimErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "headers", key: "X-Todo-Secret" },
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectCommentTodosClaimResponses,
+      PostProjectCommentTodosClaimErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/todos/comments/claim",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Comment Todos Acceptance
+   *
+   * Accept pending comments into their documents' sources, committed to
+   * the default branch as the writer accepting them, crediting whoever made
+   * them, one commit to each file. They stay open, to address.
+   */
+  public static postProjectCommentTodosAcceptance<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      commentTodoAcceptance: CommentTodoAcceptance
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectCommentTodosAcceptanceResponses,
+    PostProjectCommentTodosAcceptanceErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { key: "commentTodoAcceptance", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectCommentTodosAcceptanceResponses,
+      PostProjectCommentTodosAcceptanceErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/todos/comments/acceptance",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Project Suggestion
+   *
+   * Start a suggestion, whose branch is made on its first save, if it
    * could be saved.
    */
-  public static postProjectChangeSet<ThrowOnError extends boolean = true>(
+  public static postProjectSuggestion<ThrowOnError extends boolean = true>(
     parameters: {
+      "X-Todo-Secret"?: string | null
       owner_name: string
       project_name: string
-      changeSetPost: ChangeSetPost
+      suggestionPost: SuggestionPost
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
-    PostProjectChangeSetResponses,
-    PostProjectChangeSetErrors,
+    PostProjectSuggestionResponses,
+    PostProjectSuggestionErrors,
     ThrowOnError
   > {
     const params = buildClientParams(
@@ -10683,21 +10929,22 @@ export class ProjectsService {
       [
         {
           args: [
+            { in: "headers", key: "X-Todo-Secret" },
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
-            { key: "changeSetPost", map: "body" },
+            { key: "suggestionPost", map: "body" },
           ],
         },
       ],
     )
     return (options?.client ?? client).post<
-      PostProjectChangeSetResponses,
-      PostProjectChangeSetErrors,
+      PostProjectSuggestionResponses,
+      PostProjectSuggestionErrors,
       ThrowOnError
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/change-sets",
+      url: "/projects/{owner_name}/{project_name}/todos/suggestions",
       ...options,
       ...params,
       headers: {
@@ -10709,56 +10956,21 @@ export class ProjectsService {
   }
 
   /**
-   * Get User Change Sets To Review
+   * Get Project Suggestion
    *
-   * Others' submitted change sets, i.e., open pull requests, on projects
-   * the user owns or can write to, or answering their requests, latest
-   * first.
+   * A suggestion of the user's, and what the editor builds on.
    */
-  public static getUserChangeSetsToReview<ThrowOnError extends boolean = true>(
-    parameters?: {
-      refresh?: boolean
-    },
-    options?: Options<never, ThrowOnError>,
-  ): RequestResult<
-    GetUserChangeSetsToReviewResponses,
-    GetUserChangeSetsToReviewErrors,
-    ThrowOnError
-  > {
-    const params = buildClientParams(
-      [parameters],
-      [{ args: [{ in: "query", key: "refresh" }] }],
-    )
-    return (options?.client ?? client).get<
-      GetUserChangeSetsToReviewResponses,
-      GetUserChangeSetsToReviewErrors,
-      ThrowOnError
-    >({
-      responseType: "json",
-      security: [{ scheme: "bearer", type: "http" }],
-      url: "/user/change-sets/to-review",
-      ...options,
-      ...params,
-    })
-  }
-
-  /**
-   * Delete Project Change Set
-   *
-   * Close a change set that wasn't submitted, archiving it, and leaving
-   * its branch, if any, on GitHub.
-   */
-  public static deleteProjectChangeSet<ThrowOnError extends boolean = true>(
+  public static getProjectSuggestion<ThrowOnError extends boolean = true>(
     parameters: {
-      "X-Change-Set-Secret"?: string | null
+      "X-Todo-Secret"?: string | null
       owner_name: string
       project_name: string
-      change_set_id: string
+      number: number
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
-    DeleteProjectChangeSetResponses,
-    DeleteProjectChangeSetErrors,
+    GetProjectSuggestionResponses,
+    GetProjectSuggestionErrors,
     ThrowOnError
   > {
     const params = buildClientParams(
@@ -10766,43 +10978,383 @@ export class ProjectsService {
       [
         {
           args: [
-            { in: "headers", key: "X-Change-Set-Secret" },
+            { in: "headers", key: "X-Todo-Secret" },
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
-            { in: "path", key: "change_set_id" },
+            { in: "path", key: "number" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectSuggestionResponses,
+      GetProjectSuggestionErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/todos/{number}/suggestion",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Suggestion File
+   *
+   * Save a file to a suggestion, making its branch, in a fork if it goes
+   * in one, on its first save.
+   */
+  public static postProjectSuggestionFile<ThrowOnError extends boolean = true>(
+    parameters: {
+      "X-Todo-Secret"?: string | null
+      owner_name: string
+      project_name: string
+      number: number
+      suggestionFile: SuggestionFile
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectSuggestionFileResponses,
+    PostProjectSuggestionFileErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "headers", key: "X-Todo-Secret" },
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "number" },
+            { key: "suggestionFile", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectSuggestionFileResponses,
+      PostProjectSuggestionFileErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/todos/{number}/files",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Project Suggestion Pull
+   *
+   * Merge the default branch into a suggestion, bringing in changes made
+   * there since it started.
+   */
+  public static postProjectSuggestionPull<ThrowOnError extends boolean = true>(
+    parameters: {
+      "X-Todo-Secret"?: string | null
+      owner_name: string
+      project_name: string
+      number: number
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectSuggestionPullResponses,
+    PostProjectSuggestionPullErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "headers", key: "X-Todo-Secret" },
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "number" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectSuggestionPullResponses,
+      PostProjectSuggestionPullErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/todos/{number}/pull",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Suggestion Submission
+   *
+   * Submit a suggestion for review as a pull request, which answers the
+   * todo it was asked for in, if the submitter was who it was for. Saving
+   * to it after updates the pull request.
+   */
+  public static postProjectSuggestionSubmission<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      "X-Todo-Secret"?: string | null
+      owner_name: string
+      project_name: string
+      number: number
+      suggestionSubmission: SuggestionSubmission
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectSuggestionSubmissionResponses,
+    PostProjectSuggestionSubmissionErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "headers", key: "X-Todo-Secret" },
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "number" },
+            { key: "suggestionSubmission", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectSuggestionSubmissionResponses,
+      PostProjectSuggestionSubmissionErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/todos/{number}/submission",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get Project Todos
+   *
+   * A project's todos, as anyone who can read it sees them, or the
+   * user's own, latest first, picking up its pull requests made elsewhere,
+   * and those merged or closed since, for its writers.
+   */
+  public static getProjectTodos<ThrowOnError extends boolean = true>(
+    parameters: {
+      "X-Todo-Secret"?: string | null
+      owner_name: string
+      project_name: string
+      status?: "open" | "closed" | "all"
+      kind?: "comment" | "suggestion" | "plain" | null
+      doc_path?: string | null
+      parent_number?: number | null
+      mine?: boolean
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectTodosResponses,
+    GetProjectTodosErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "headers", key: "X-Todo-Secret" },
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "query", key: "status" },
+            { in: "query", key: "kind" },
+            { in: "query", key: "doc_path" },
+            { in: "query", key: "parent_number" },
+            { in: "query", key: "mine" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectTodosResponses,
+      GetProjectTodosErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/todos",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Todo
+   *
+   * Make a todo, for oneself, someone else, or anyone with a link,
+   * granting what doing it needs, and notifying and emailing whoever it's
+   * for.
+   *
+   * Someone who can't write to the project only asks its writers, granting
+   * nothing, e.g., a writer asking for another fit.
+   */
+  public static postProjectTodo<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      todoPost: TodoPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectTodoResponses,
+    PostProjectTodoErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { key: "todoPost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectTodoResponses,
+      PostProjectTodoErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/todos",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get User Todos
+   *
+   * Todos across projects: for the user, i.e., theirs to do, or
+   * answering theirs, or what they sent others, with what came back, soonest
+   * due first, then the latest.
+   */
+  public static getUserTodos<ThrowOnError extends boolean = true>(
+    parameters?: {
+      view?: "for-you" | "sent" | "all"
+      status?: "open" | "closed" | "all"
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<GetUserTodosResponses, GetUserTodosErrors, ThrowOnError> {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "view" },
+            { in: "query", key: "status" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetUserTodosResponses,
+      GetUserTodosErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/todos",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Delete Project Todo
+   *
+   * Withdraw a comment of one's own still pending on the hub, so it's
+   * never in the project's history, or delete a todo with nothing in the
+   * project yet, for whoever made it or an admin.
+   */
+  public static deleteProjectTodo<ThrowOnError extends boolean = true>(
+    parameters: {
+      "X-Todo-Secret"?: string | null
+      owner_name: string
+      project_name: string
+      number: number
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    DeleteProjectTodoResponses,
+    DeleteProjectTodoErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "headers", key: "X-Todo-Secret" },
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "number" },
           ],
         },
       ],
     )
     return (options?.client ?? client).delete<
-      DeleteProjectChangeSetResponses,
-      DeleteProjectChangeSetErrors,
+      DeleteProjectTodoResponses,
+      DeleteProjectTodoErrors,
       ThrowOnError
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/change-sets/{change_set_id}",
+      url: "/projects/{owner_name}/{project_name}/todos/{number}",
       ...options,
       ...params,
     })
   }
 
   /**
-   * Get Project Change Set
-   *
-   * A change set of the user's, and what the editor builds on.
+   * Get Project Todo
    */
-  public static getProjectChangeSet<ThrowOnError extends boolean = true>(
+  public static getProjectTodo<ThrowOnError extends boolean = true>(
     parameters: {
-      "X-Change-Set-Secret"?: string | null
+      "X-Todo-Secret"?: string | null
       owner_name: string
       project_name: string
-      change_set_id: string
+      number: number
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
-    GetProjectChangeSetResponses,
-    GetProjectChangeSetErrors,
+    GetProjectTodoResponses,
+    GetProjectTodoErrors,
     ThrowOnError
   > {
     const params = buildClientParams(
@@ -10810,45 +11362,46 @@ export class ProjectsService {
       [
         {
           args: [
-            { in: "headers", key: "X-Change-Set-Secret" },
+            { in: "headers", key: "X-Todo-Secret" },
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
-            { in: "path", key: "change_set_id" },
+            { in: "path", key: "number" },
           ],
         },
       ],
     )
     return (options?.client ?? client).get<
-      GetProjectChangeSetResponses,
-      GetProjectChangeSetErrors,
+      GetProjectTodoResponses,
+      GetProjectTodoErrors,
       ThrowOnError
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/change-sets/{change_set_id}",
+      url: "/projects/{owner_name}/{project_name}/todos/{number}",
       ...options,
       ...params,
     })
   }
 
   /**
-   * Patch Project Change Set
+   * Patch Project Todo
    *
-   * Rename a change set, or archive it once its work is done, or bring it
-   * back.
+   * Change a todo, e.g., mark it done, for whoever made it, whoever it's
+   * for, or the project's writers, who reject a pending comment by
+   * dismissing it, and alone reassign one.
    */
-  public static patchProjectChangeSet<ThrowOnError extends boolean = true>(
+  public static patchProjectTodo<ThrowOnError extends boolean = true>(
     parameters: {
-      "X-Change-Set-Secret"?: string | null
+      "X-Todo-Secret"?: string | null
       owner_name: string
       project_name: string
-      change_set_id: string
-      changeSetPatch: ChangeSetPatch
+      number: number
+      todoPatch: TodoPatch
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
-    PatchProjectChangeSetResponses,
-    PatchProjectChangeSetErrors,
+    PatchProjectTodoResponses,
+    PatchProjectTodoErrors,
     ThrowOnError
   > {
     const params = buildClientParams(
@@ -10856,23 +11409,23 @@ export class ProjectsService {
       [
         {
           args: [
-            { in: "headers", key: "X-Change-Set-Secret" },
+            { in: "headers", key: "X-Todo-Secret" },
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
-            { in: "path", key: "change_set_id" },
-            { key: "changeSetPatch", map: "body" },
+            { in: "path", key: "number" },
+            { key: "todoPatch", map: "body" },
           ],
         },
       ],
     )
     return (options?.client ?? client).patch<
-      PatchProjectChangeSetResponses,
-      PatchProjectChangeSetErrors,
+      PatchProjectTodoResponses,
+      PatchProjectTodoErrors,
       ThrowOnError
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/change-sets/{change_set_id}",
+      url: "/projects/{owner_name}/{project_name}/todos/{number}",
       ...options,
       ...params,
       headers: {
@@ -10884,23 +11437,21 @@ export class ProjectsService {
   }
 
   /**
-   * Post Project Change Set File
+   * Get Project Todo Replies
    *
-   * Save a file to a change set, making its branch, in a fork if it goes
-   * in one, on its first save.
+   * A todo's conversation, oldest first.
    */
-  public static postProjectChangeSetFile<ThrowOnError extends boolean = true>(
+  public static getProjectTodoReplies<ThrowOnError extends boolean = true>(
     parameters: {
-      "X-Change-Set-Secret"?: string | null
+      "X-Todo-Secret"?: string | null
       owner_name: string
       project_name: string
-      change_set_id: string
-      changeSetFile: ChangeSetFile
+      number: number
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
-    PostProjectChangeSetFileResponses,
-    PostProjectChangeSetFileErrors,
+    GetProjectTodoRepliesResponses,
+    GetProjectTodoRepliesErrors,
     ThrowOnError
   > {
     const params = buildClientParams(
@@ -10908,194 +11459,49 @@ export class ProjectsService {
       [
         {
           args: [
-            { in: "headers", key: "X-Change-Set-Secret" },
+            { in: "headers", key: "X-Todo-Secret" },
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
-            { in: "path", key: "change_set_id" },
-            { key: "changeSetFile", map: "body" },
-          ],
-        },
-      ],
-    )
-    return (options?.client ?? client).post<
-      PostProjectChangeSetFileResponses,
-      PostProjectChangeSetFileErrors,
-      ThrowOnError
-    >({
-      responseType: "json",
-      security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/change-sets/{change_set_id}/files",
-      ...options,
-      ...params,
-      headers: {
-        "Content-Type": "application/json",
-        ...options?.headers,
-        ...params.headers,
-      },
-    })
-  }
-
-  /**
-   * Post Project Change Set Pull
-   *
-   * Merge the default branch into a change set, bringing in changes made
-   * there since it started.
-   */
-  public static postProjectChangeSetPull<ThrowOnError extends boolean = true>(
-    parameters: {
-      "X-Change-Set-Secret"?: string | null
-      owner_name: string
-      project_name: string
-      change_set_id: string
-    },
-    options?: Options<never, ThrowOnError>,
-  ): RequestResult<
-    PostProjectChangeSetPullResponses,
-    PostProjectChangeSetPullErrors,
-    ThrowOnError
-  > {
-    const params = buildClientParams(
-      [parameters],
-      [
-        {
-          args: [
-            { in: "headers", key: "X-Change-Set-Secret" },
-            { in: "path", key: "owner_name" },
-            { in: "path", key: "project_name" },
-            { in: "path", key: "change_set_id" },
-          ],
-        },
-      ],
-    )
-    return (options?.client ?? client).post<
-      PostProjectChangeSetPullResponses,
-      PostProjectChangeSetPullErrors,
-      ThrowOnError
-    >({
-      responseType: "json",
-      security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/change-sets/{change_set_id}/pull",
-      ...options,
-      ...params,
-    })
-  }
-
-  /**
-   * Post Project Change Set Submission
-   *
-   * Submit a change set for review as a pull request, completing the
-   * request it answers. Saving to it after updates the pull request.
-   */
-  public static postProjectChangeSetSubmission<
-    ThrowOnError extends boolean = true,
-  >(
-    parameters: {
-      "X-Change-Set-Secret"?: string | null
-      owner_name: string
-      project_name: string
-      change_set_id: string
-      changeSetSubmission: ChangeSetSubmission
-    },
-    options?: Options<never, ThrowOnError>,
-  ): RequestResult<
-    PostProjectChangeSetSubmissionResponses,
-    PostProjectChangeSetSubmissionErrors,
-    ThrowOnError
-  > {
-    const params = buildClientParams(
-      [parameters],
-      [
-        {
-          args: [
-            { in: "headers", key: "X-Change-Set-Secret" },
-            { in: "path", key: "owner_name" },
-            { in: "path", key: "project_name" },
-            { in: "path", key: "change_set_id" },
-            { key: "changeSetSubmission", map: "body" },
-          ],
-        },
-      ],
-    )
-    return (options?.client ?? client).post<
-      PostProjectChangeSetSubmissionResponses,
-      PostProjectChangeSetSubmissionErrors,
-      ThrowOnError
-    >({
-      responseType: "json",
-      security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/change-sets/{change_set_id}/submit",
-      ...options,
-      ...params,
-      headers: {
-        "Content-Type": "application/json",
-        ...options?.headers,
-        ...params.headers,
-      },
-    })
-  }
-
-  /**
-   * Get Project Pending Comments
-   *
-   * Comments waiting on a writer: all of a project's, or a document's,
-   * for its writers, and otherwise the user's own, oldest first.
-   */
-  public static getProjectPendingComments<ThrowOnError extends boolean = true>(
-    parameters: {
-      "X-Pending-Comment-Secret"?: string | null
-      owner_name: string
-      project_name: string
-      doc_path?: string | null
-    },
-    options?: Options<never, ThrowOnError>,
-  ): RequestResult<
-    GetProjectPendingCommentsResponses,
-    GetProjectPendingCommentsErrors,
-    ThrowOnError
-  > {
-    const params = buildClientParams(
-      [parameters],
-      [
-        {
-          args: [
-            { in: "headers", key: "X-Pending-Comment-Secret" },
-            { in: "path", key: "owner_name" },
-            { in: "path", key: "project_name" },
-            { in: "query", key: "doc_path" },
+            { in: "path", key: "number" },
           ],
         },
       ],
     )
     return (options?.client ?? client).get<
-      GetProjectPendingCommentsResponses,
-      GetProjectPendingCommentsErrors,
+      GetProjectTodoRepliesResponses,
+      GetProjectTodoRepliesErrors,
       ThrowOnError
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/pending-comments",
+      url: "/projects/{owner_name}/{project_name}/todos/{number}/replies",
       ...options,
       ...params,
     })
   }
 
   /**
-   * Post Project Pending Comment
+   * Post Project Todo Reply
    *
-   * Leave a comment answering a request to comment, for a writer to
-   * accept into the document's source or reject.
+   * Reply to a todo, passing the turn from whoever it's waiting on to
+   * the other, and closing it, e.g., "Done", for whoever can.
+   *
+   * Anyone signed in who can read the project replies, as on a GitHub
+   * issue, and whoever was sent it through a link, or made it without an
+   * account.
    */
-  public static postProjectPendingComment<ThrowOnError extends boolean = true>(
+  public static postProjectTodoReply<ThrowOnError extends boolean = true>(
     parameters: {
-      "X-Pending-Comment-Secret"?: string | null
+      "X-Todo-Secret"?: string | null
       owner_name: string
       project_name: string
-      pendingCommentPost: PendingCommentPost
+      number: number
+      todoReplyPost: TodoReplyPost
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
-    PostProjectPendingCommentResponses,
-    PostProjectPendingCommentErrors,
+    PostProjectTodoReplyResponses,
+    PostProjectTodoReplyErrors,
     ThrowOnError
   > {
     const params = buildClientParams(
@@ -11103,22 +11509,23 @@ export class ProjectsService {
       [
         {
           args: [
-            { in: "headers", key: "X-Pending-Comment-Secret" },
+            { in: "headers", key: "X-Todo-Secret" },
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
-            { key: "pendingCommentPost", map: "body" },
+            { in: "path", key: "number" },
+            { key: "todoReplyPost", map: "body" },
           ],
         },
       ],
     )
     return (options?.client ?? client).post<
-      PostProjectPendingCommentResponses,
-      PostProjectPendingCommentErrors,
+      PostProjectTodoReplyResponses,
+      PostProjectTodoReplyErrors,
       ThrowOnError
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/pending-comments",
+      url: "/projects/{owner_name}/{project_name}/todos/{number}/replies",
       ...options,
       ...params,
       headers: {
@@ -11130,23 +11537,21 @@ export class ProjectsService {
   }
 
   /**
-   * Post Project Pending Comments Claim
+   * Post Project Todo Reminder
    *
-   * Make the comments someone left before signing in theirs, which sends
-   * those answering a request needing an account.
+   * Remind whoever a todo is for, by email and notification, for whoever
+   * made it or the project's writers, once a day at most.
    */
-  public static postProjectPendingCommentsClaim<
-    ThrowOnError extends boolean = true,
-  >(
+  public static postProjectTodoReminder<ThrowOnError extends boolean = true>(
     parameters: {
-      "X-Pending-Comment-Secret"?: string | null
       owner_name: string
       project_name: string
+      number: number
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
-    PostProjectPendingCommentsClaimResponses,
-    PostProjectPendingCommentsClaimErrors,
+    PostProjectTodoReminderResponses,
+    PostProjectTodoReminderErrors,
     ThrowOnError
   > {
     const params = buildClientParams(
@@ -11154,147 +11559,23 @@ export class ProjectsService {
       [
         {
           args: [
-            { in: "headers", key: "X-Pending-Comment-Secret" },
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
+            { in: "path", key: "number" },
           ],
         },
       ],
     )
     return (options?.client ?? client).post<
-      PostProjectPendingCommentsClaimResponses,
-      PostProjectPendingCommentsClaimErrors,
+      PostProjectTodoReminderResponses,
+      PostProjectTodoReminderErrors,
       ThrowOnError
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/pending-comments/claim",
+      url: "/projects/{owner_name}/{project_name}/todos/{number}/reminder",
       ...options,
       ...params,
-    })
-  }
-
-  /**
-   * Delete Project Pending Comment
-   *
-   * Reject a comment, for a writer, or withdraw one's own, either way
-   * deleting it, so it's never in the project's history.
-   */
-  public static deleteProjectPendingComment<
-    ThrowOnError extends boolean = true,
-  >(
-    parameters: {
-      "X-Pending-Comment-Secret"?: string | null
-      owner_name: string
-      project_name: string
-      comment_id: string
-    },
-    options?: Options<never, ThrowOnError>,
-  ): RequestResult<
-    DeleteProjectPendingCommentResponses,
-    DeleteProjectPendingCommentErrors,
-    ThrowOnError
-  > {
-    const params = buildClientParams(
-      [parameters],
-      [
-        {
-          args: [
-            { in: "headers", key: "X-Pending-Comment-Secret" },
-            { in: "path", key: "owner_name" },
-            { in: "path", key: "project_name" },
-            { in: "path", key: "comment_id" },
-          ],
-        },
-      ],
-    )
-    return (options?.client ?? client).delete<
-      DeleteProjectPendingCommentResponses,
-      DeleteProjectPendingCommentErrors,
-      ThrowOnError
-    >({
-      responseType: "json",
-      security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/pending-comments/{comment_id}",
-      ...options,
-      ...params,
-    })
-  }
-
-  /**
-   * Post Project Pending Comments Acceptance
-   *
-   * Accept comments into their documents' sources, committed to the
-   * default branch, one commit to each file, and delete them from the hub.
-   */
-  public static postProjectPendingCommentsAcceptance<
-    ThrowOnError extends boolean = true,
-  >(
-    parameters: {
-      owner_name: string
-      project_name: string
-      pendingCommentAcceptance: PendingCommentAcceptance
-    },
-    options?: Options<never, ThrowOnError>,
-  ): RequestResult<
-    PostProjectPendingCommentsAcceptanceResponses,
-    PostProjectPendingCommentsAcceptanceErrors,
-    ThrowOnError
-  > {
-    const params = buildClientParams(
-      [parameters],
-      [
-        {
-          args: [
-            { in: "path", key: "owner_name" },
-            { in: "path", key: "project_name" },
-            { key: "pendingCommentAcceptance", map: "body" },
-          ],
-        },
-      ],
-    )
-    return (options?.client ?? client).post<
-      PostProjectPendingCommentsAcceptanceResponses,
-      PostProjectPendingCommentsAcceptanceErrors,
-      ThrowOnError
-    >({
-      responseType: "json",
-      security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/pending-comments/acceptance",
-      ...options,
-      ...params,
-      headers: {
-        "Content-Type": "application/json",
-        ...options?.headers,
-        ...params.headers,
-      },
-    })
-  }
-
-  /**
-   * Get User Pending Comments To Review
-   *
-   * Documents with comments waiting on the user's review, on projects
-   * they own or can write to, or answering their requests, latest first.
-   */
-  public static getUserPendingCommentsToReview<
-    ThrowOnError extends boolean = true,
-  >(
-    options?: Options<never, ThrowOnError>,
-  ): RequestResult<
-    GetUserPendingCommentsToReviewResponses,
-    unknown,
-    ThrowOnError
-  > {
-    return (options?.client ?? client).get<
-      GetUserPendingCommentsToReviewResponses,
-      unknown,
-      ThrowOnError
-    >({
-      responseType: "json",
-      security: [{ scheme: "bearer", type: "http" }],
-      url: "/user/pending-comments/to-review",
-      ...options,
     })
   }
 }
@@ -12158,10 +12439,10 @@ export class OrgsService {
    */
   public static getUserOrgs<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<GetUserOrgsResponses, unknown, ThrowOnError> {
+  ): RequestResult<GetUserOrgsResponses, GetUserOrgsErrors, ThrowOnError> {
     return (options?.client ?? client).get<
       GetUserOrgsResponses,
-      unknown,
+      GetUserOrgsErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -12718,10 +12999,14 @@ export class FeedbackService {
    */
   public static getFeatureVotes<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<GetFeatureVotesResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    GetFeatureVotesResponses,
+    GetFeatureVotesErrors,
+    ThrowOnError
+  > {
     return (options?.client ?? client).get<
       GetFeatureVotesResponses,
-      unknown,
+      GetFeatureVotesErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -12858,10 +13143,14 @@ export class StorageService {
    */
   public static getUserStorageTransfer<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<GetUserStorageTransferResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    GetUserStorageTransferResponses,
+    GetUserStorageTransferErrors,
+    ThrowOnError
+  > {
     return (options?.client ?? client).get<
       GetUserStorageTransferResponses,
-      unknown,
+      GetUserStorageTransferErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -13160,10 +13449,10 @@ export class MachinesService {
    */
   public static getMachines<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<GetMachinesResponses, unknown, ThrowOnError> {
+  ): RequestResult<GetMachinesResponses, GetMachinesErrors, ThrowOnError> {
     return (options?.client ?? client).get<
       GetMachinesResponses,
-      unknown,
+      GetMachinesErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -13216,10 +13505,14 @@ export class MachinesService {
    */
   public static deleteMachineSelf<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<DeleteMachineSelfResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    DeleteMachineSelfResponses,
+    DeleteMachineSelfErrors,
+    ThrowOnError
+  > {
     return (options?.client ?? client).delete<
       DeleteMachineSelfResponses,
-      unknown,
+      DeleteMachineSelfErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -13237,10 +13530,14 @@ export class MachinesService {
    */
   public static getMachineSelf<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<GetMachineSelfResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    GetMachineSelfResponses,
+    GetMachineSelfErrors,
+    ThrowOnError
+  > {
     return (options?.client ?? client).get<
       GetMachineSelfResponses,
-      unknown,
+      GetMachineSelfErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -13470,10 +13767,14 @@ export class MachinesService {
    */
   public static postMachineCliToken<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<PostMachineCliTokenResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    PostMachineCliTokenResponses,
+    PostMachineCliTokenErrors,
+    ThrowOnError
+  > {
     return (options?.client ?? client).post<
       PostMachineCliTokenResponses,
-      unknown,
+      PostMachineCliTokenErrors,
       ThrowOnError
     >({
       responseType: "json",
@@ -13578,10 +13879,10 @@ export class MachinesService {
    */
   public static getWorkspaces<ThrowOnError extends boolean = true>(
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<GetWorkspacesResponses, unknown, ThrowOnError> {
+  ): RequestResult<GetWorkspacesResponses, GetWorkspacesErrors, ThrowOnError> {
     return (options?.client ?? client).get<
       GetWorkspacesResponses,
-      unknown,
+      GetWorkspacesErrors,
       ThrowOnError
     >({
       responseType: "json",

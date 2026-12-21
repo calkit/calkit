@@ -1,0 +1,326 @@
+"""Tests for ``app.api.routes.projects.todos``."""
+
+import uuid
+from datetime import timedelta
+from unittest.mock import MagicMock, patch
+
+from fastapi.testclient import TestClient
+from sqlmodel import Session, select
+
+from app import users
+from app.core import utcnow
+from app.models import (
+    AccessLink,
+    Notification,
+    Project,
+    ProjectPartAccess,
+    Todo,
+    UserCreate,
+    UserProjectAccess,
+)
+from app.models.core import ROLE_IDS
+from app.tests import authentication_token_from_email, create_random_user
+
+
+def test_todos(client: TestClient, db: Session) -> None:
+    suffix = uuid.uuid4().hex[:8]
+    owner = users.create_user(
+        session=db,
+        user_create=UserCreate(
+            email=f"owner-{suffix}@example.com",
+            password="ownerpassword123",
+            account_name=f"owner{suffix}",
+        ),
+    )
+    project = Project(
+        name=f"priv{suffix}",
+        title="Todos",
+        git_repo_url=f"https://github.com/o/priv{suffix}",
+        owner_account_id=owner.account.id,
+        is_public=False,
+    )
+    db.add(project)
+    # A writer, a PI with a verified email who can't read it yet, and
+    # someone else
+    writer = create_random_user(db)
+    pi = create_random_user(db)
+    pi.email_verified_at = utcnow()
+    third = create_random_user(db)
+    db.add(pi)
+    db.commit()
+    db.add(
+        UserProjectAccess(
+            user_id=writer.id, project_id=project.id, role_id=ROLE_IDS["write"]
+        )
+    )
+    db.commit()
+    headers = {
+        user.id: authentication_token_from_email(
+            client=client, email=user.email, db=db
+        )
+        for user in (owner, writer, pi, third)
+    }
+    base = f"/projects/{owner.account.name}/{project.name}/todos"
+    settings = MagicMock(frontend_host="https://hub.test", emails_enabled=True)
+    access = "app.api.routes.projects.access"
+    with (
+        patch("app.projects._resolve_github_collaborator_access"),
+        patch(f"{access}.messaging.send_email") as send_email,
+        patch(f"{access}.settings", settings),
+        patch("app.api.routes.projects.todos.settings", settings),
+    ):
+        # A writer makes one for themselves, on what may not exist yet
+        resp = client.post(
+            base,
+            json={
+                "title": "Write conclusion",
+                "target_kind": "section",
+                "target_path": "/paper/paper.tex",
+                "target_key": "conclusion",
+            },
+            headers=headers[writer.id],
+        )
+        assert resp.status_code == 200, resp.text
+        own = resp.json()
+        assert own["number"] == 1 and own["target_path"] == "paper/paper.tex"
+        assert own["assignee"] is None and own["creator_account_name"] == (
+            writer.account.name
+        )
+        assert not own["emailed"] and not send_email.called
+        # Asking the PI, who can't read it, to comment on the paper grants
+        # that, which only admins do, and reading the project, notifying
+        # and emailing them
+        due = (utcnow() + timedelta(days=3)).isoformat()
+        ask = {
+            "title": "Review intro",
+            "body": "Mostly the first section",
+            "due": due,
+            "target_kind": "section",
+            "target_path": "paper/paper.tex",
+            "target_key": "intro",
+            "assignee_account_name": pi.account.name,
+            "grant": "comment",
+        }
+        resp = client.post(base, json=ask, headers=headers[writer.id])
+        assert resp.status_code == 403
+        resp = client.post(base, json=ask, headers=headers[owner.id])
+        assert resp.status_code == 200, resp.text
+        review = resp.json()
+        assert review["assignee_account_name"] == pi.account.name
+        assert review["emailed"] and review["notified"]
+        assert send_email.call_args.kwargs["email_to"] == pi.email
+        assert "asked you to: Review intro" in (
+            send_email.call_args.kwargs["subject"]
+        )
+        grant = db.exec(
+            select(ProjectPartAccess).where(ProjectPartAccess.user_id == pi.id)
+        ).one()
+        assert (grant.target_kind, grant.target_path, grant.action) == (
+            "document",
+            "paper/paper.tex",
+            "comment",
+        )
+        assert not grant.trusted and str(grant.todo_id) == review["id"]
+        row = db.get(UserProjectAccess, (pi.id, project.id))
+        assert row is not None and row.role_id == ROLE_IDS["read"]
+        notification = db.exec(
+            select(Notification).where(Notification.user_id == pi.id)
+        ).one()
+        assert notification.link.endswith(f"collaboration?todo={review['number']}")
+        # Someone without an account gets a personal link to it, emailed,
+        # trusted by default, expiring, with no sign-up
+        resp = client.post(
+            base,
+            json=ask
+            | {
+                "assignee_account_name": None,
+                "assignee_email": "prof@example.com",
+                "assignee_name": "Prof\nCo-authored-by: X <x@y.z>",
+            },
+            headers=headers[owner.id],
+        )
+        assert resp.status_code == 200, resp.text
+        personal = resp.json()
+        assert personal["assignee"] == "prof@example.com"
+        assert personal["has_link"] and personal["emailed"]
+        token = personal["link_url"].split("#", 1)[1]
+        assert send_email.call_args.kwargs["html_content"].count(token)
+        link = db.exec(
+            select(AccessLink).where(AccessLink.todo_id == uuid.UUID(personal["id"]))
+        ).one()
+        assert link.recipient_name == "Prof Co-authored-by: X <x@y.z>"
+        assert link.identity == "anyone" and link.expires is not None
+        assert link.part_access[0].trusted
+        # A link anyone can use for it, which needs access to give
+        resp = client.post(
+            base,
+            json={"title": "Comments?", "link": True},
+            headers=headers[owner.id],
+        )
+        assert resp.status_code == 400
+        resp = client.post(
+            base,
+            json={
+                "title": "Comments?",
+                "link": True,
+                "grant": "comment",
+                "target_path": "paper/paper.tex",
+            },
+            headers=headers[owner.id],
+        )
+        assert resp.status_code == 200, resp.text
+        anyone = resp.json()
+        assert anyone["assignee"] == "Anyone with link"
+        # Someone who can't write asks the writers, granting nothing
+        resp = client.post(
+            base,
+            json={"title": "Other fit", "assignee_account_name": writer.account.name},
+            headers=headers[pi.id],
+        )
+        assert resp.status_code == 403
+        resp = client.post(
+            base,
+            json={"title": "Other fit", "target_kind": "stage", "target_key": "fit"},
+            headers=headers[pi.id],
+        )
+        assert resp.status_code == 200, resp.text
+        fit = resp.json()
+        assert client.post(
+            base, json={"title": "x"}, headers=headers[third.id]
+        ).status_code == 403
+        # Anyone who can read the project sees its todos
+        resp = client.get(base, headers=headers[pi.id])
+        assert [t["number"] for t in resp.json()] == [
+            fit["number"],
+            anyone["number"],
+            personal["number"],
+            review["number"],
+            own["number"],
+        ]
+        # For you: the PI's to do; the writers', for those unassigned, but
+        # not those sent to a link, which only whoever sent them follows
+        resp = client.get("/user/todos", headers=headers[pi.id])
+        assert [t["number"] for t in resp.json()] == [review["number"]]
+        assert resp.json()[0]["needs_user"]
+        resp = client.get("/user/todos", headers=headers[writer.id])
+        assert [t["number"] for t in resp.json()] == [fit["number"], own["number"]]
+        resp = client.get("/user/todos?view=sent", headers=headers[owner.id])
+        assert {t["number"] for t in resp.json()} == {
+            review["number"],
+            personal["number"],
+            anyone["number"],
+        }
+        # Soonest due first
+        assert resp.json()[0]["due"] is not None
+        # The PI asks a question, passing the turn back to the owner, who
+        # answers, passing it back
+        url = f"{base}/{review['number']}"
+        resp = client.post(
+            f"{url}/replies",
+            json={"body": "Which intro?"},
+            headers=headers[pi.id],
+        )
+        assert resp.status_code == 200, resp.text
+        resp = client.get("/user/todos", headers=headers[owner.id])
+        assert review["number"] in [t["number"] for t in resp.json()]
+        assert client.get("/user/todos", headers=headers[pi.id]).json() == []
+        resp = client.post(
+            f"{url}/replies",
+            json={"body": "Section 1"},
+            headers=headers[owner.id],
+        )
+        resp = client.get("/user/todos", headers=headers[pi.id])
+        assert [t["number"] for t in resp.json()] == [review["number"]]
+        resp = client.get(f"{url}/replies", headers=headers[third.id])
+        assert resp.status_code == 403
+        resp = client.get(f"{url}/replies", headers=headers[writer.id])
+        assert [r["body"] for r in resp.json()] == ["Which intro?", "Section 1"]
+        assert resp.json()[0]["account_name"] == pi.account.name
+        # Done, replying so, which only whoever can closes
+        resp = client.post(
+            f"{url}/replies",
+            json={"body": "Done", "status": "done"},
+            headers=headers[pi.id],
+        )
+        assert resp.status_code == 200, resp.text
+        resp = client.get(url, headers=headers[owner.id])
+        assert resp.json()["status"] == "done" and resp.json()["closed"]
+        assert resp.json()["n_replies"] == 3
+        resp = client.get("/user/todos?status=closed", headers=headers[pi.id])
+        assert [t["number"] for t in resp.json()] == [review["number"]]
+        # Reopened by whoever made it, and reminded once a day at most
+        resp = client.patch(
+            url, json={"status": "open"}, headers=headers[owner.id]
+        )
+        assert resp.json()["status"] == "open"
+        resp = client.post(f"{url}/reminder", headers=headers[pi.id])
+        assert resp.status_code == 403
+        resp = client.post(f"{url}/reminder", headers=headers[owner.id])
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["reminded"]
+        assert send_email.call_args.kwargs["subject"].startswith("Reminder: ")
+        resp = client.post(f"{url}/reminder", headers=headers[owner.id])
+        assert resp.status_code == 429
+        # A personal link's recipient is reminded with their link again
+        resp = client.post(
+            f"{base}/{personal['number']}/reminder", headers=headers[owner.id]
+        )
+        assert resp.status_code == 200, resp.text
+        assert send_email.call_args.kwargs["email_to"] == "prof@example.com"
+        assert token in send_email.call_args.kwargs["html_content"]
+        # Only writers reassign, and only to someone who can read it
+        fit_url = f"{base}/{fit['number']}"
+        resp = client.patch(
+            fit_url,
+            json={"assignee_account_name": writer.account.name},
+            headers=headers[pi.id],
+        )
+        assert resp.status_code == 403
+        resp = client.patch(
+            fit_url,
+            json={"assignee_account_name": third.account.name},
+            headers=headers[owner.id],
+        )
+        assert resp.status_code == 409
+        resp = client.patch(
+            fit_url,
+            json={"assignee_account_name": writer.account.name},
+            headers=headers[owner.id],
+        )
+        assert resp.json()["assignee_account_name"] == writer.account.name
+        # Someone else can't change one, and only its maker or an admin
+        # deletes one
+        resp = client.patch(
+            fit_url, json={"status": "done"}, headers=headers[third.id]
+        )
+        assert resp.status_code == 403
+        assert client.delete(fit_url, headers=headers[writer.id]).status_code == (
+            403
+        )
+        assert client.delete(fit_url, headers=headers[pi.id]).status_code == 200
+        assert client.get(fit_url, headers=headers[pi.id]).status_code == 404
+        # Sent by email to someone who signs up with it later, it's theirs
+        resp = client.post(
+            base,
+            json={"title": "Later", "assignee_email": f"later-{suffix}@example.com"},
+            headers=headers[owner.id],
+        )
+        assert resp.status_code == 200, resp.text
+        later = create_random_user(db)
+        later.email = f"later-{suffix}@example.com"
+        later.email_verified_at = utcnow()
+        db.add(later)
+        db.add(
+            UserProjectAccess(
+                user_id=later.id, project_id=project.id, role_id=ROLE_IDS["read"]
+            )
+        )
+        db.commit()
+        later_headers = authentication_token_from_email(
+            client=client, email=later.email, db=db
+        )
+        resp = client.get("/user/todos", headers=later_headers)
+        assert [t["title"] for t in resp.json()] == ["Later"]
+        db.expire_all()
+        todo = db.exec(select(Todo).where(Todo.title == "Later")).one()
+        assert todo.assignee_user_id == later.id

@@ -1,0 +1,310 @@
+"""Tests for ``app.api.routes.projects.access``."""
+
+import uuid
+from datetime import timedelta
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import MagicMock, patch
+
+from fastapi.testclient import TestClient
+from sqlmodel import Session, select
+
+from app import users
+from app.api.routes.projects.access import covers, get_access
+from app.core import utcnow
+from app.models import (
+    AccessLink,
+    Project,
+    ProjectPartAccess,
+    UserCreate,
+    UserProjectAccess,
+)
+from app.models.core import ROLE_IDS
+from app.tests import authentication_token_from_email, create_random_user
+
+
+def with_token(
+    token: str, headers: dict[str, str] | None = None
+) -> dict[str, str]:
+    return {"X-Access-Link-Token": token} | (headers or {})
+
+
+def test_access_links(client: TestClient, db: Session) -> None:
+    suffix = uuid.uuid4().hex[:8]
+    owner = users.create_user(
+        session=db,
+        user_create=UserCreate(
+            email=f"owner-{suffix}@example.com",
+            password="ownerpassword123",
+            account_name=f"owner{suffix}",
+        ),
+    )
+    private = Project(
+        name=f"priv{suffix}",
+        title="Private",
+        git_repo_url=f"https://github.com/o/priv{suffix}",
+        owner_account_id=owner.account.id,
+        is_public=False,
+    )
+    db.add(private)
+    pi = create_random_user(db)
+    pi.email_verified_at = utcnow()
+    writer = create_random_user(db)
+    third = create_random_user(db)
+    db.add(pi)
+    db.commit()
+    db.add(
+        UserProjectAccess(
+            user_id=writer.id, project_id=private.id, role_id=ROLE_IDS["write"]
+        )
+    )
+    db.commit()
+    headers = {
+        user.id: authentication_token_from_email(
+            client=client, email=user.email, db=db
+        )
+        for user in (owner, pi, writer, third)
+    }
+    base = f"/projects/{owner.account.name}/{private.name}"
+    m = "app.api.routes.projects.access"
+    settings = MagicMock(frontend_host="https://hub.test", emails_enabled=True)
+    with (
+        patch("app.projects._resolve_github_collaborator_access"),
+        patch(f"{m}.messaging.send_email") as send_email,
+        patch(f"{m}.settings", settings),
+        patch(f"{m}.app.projects.share_project_google_files") as share,
+    ):
+        # Only admins invite, i.e., grant a role, or make links anyone can
+        # use on a private project, which let them read it
+        invite = {"role": "write", "recipient_email": "new@example.com"}
+        resp = client.post(
+            f"{base}/access-links", json=invite, headers=headers[writer.id]
+        )
+        assert resp.status_code == 403
+        resp = client.post(
+            f"{base}/access-links",
+            json={
+                "identity": "anyone",
+                "part_access": [{"target_path": "paper/a.qmd"}],
+            },
+            headers=headers[writer.id],
+        )
+        assert resp.status_code == 403
+        assert (
+            client.post(
+                f"{base}/access-links", json={}, headers=headers[owner.id]
+            ).status_code
+            == 400
+        )
+        # A role needs someone signed in to grant it to
+        resp = client.post(
+            f"{base}/access-links",
+            json=invite | {"identity": "anyone"},
+            headers=headers[owner.id],
+        )
+        assert resp.status_code == 400
+        # Inviting by a link emails it, which can be copied again by admins,
+        # but not writers, since it grants access
+        resp = client.post(
+            f"{base}/access-links",
+            json=invite | {"max_uses": 1, "expires_days": 7},
+            headers=headers[owner.id],
+        )
+        assert resp.status_code == 200, resp.text
+        created = resp.json()
+        assert created["emailed"] and created["role"] == "write"
+        token = created["url"].split("#", 1)[1]
+        assert created["url"] == f"https://hub.test/links#{token}"
+        assert send_email.call_args.kwargs["email_to"] == "new@example.com"
+        assert "invited you to collaborate" in (
+            send_email.call_args.kwargs["subject"]
+        )
+        resp = client.get(f"{base}/access-links", headers=headers[writer.id])
+        assert [lk["url"] for lk in resp.json()] == [None]
+        resp = client.get(f"{base}/access-links", headers=headers[third.id])
+        assert resp.status_code == 403
+        # Whoever has it sees what it gives, signing in to use it
+        resp = client.get("/access-links/current", headers=with_token(token))
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["needs_sign_in"] and not resp.json()["is_public"]
+        assert resp.json()["recipient_email"] is None
+        assert resp.json()["problem"] == "Sign in to continue"
+        assert (
+            client.get(
+                "/access-links/current", headers=with_token("nope")
+            ).status_code
+            == 404
+        )
+        # Using it makes them a collaborator, once, and again changes
+        # nothing, so opening it again doesn't use it up
+        for _ in range(2):
+            resp = client.post(
+                "/access-links/current/use",
+                headers=with_token(token, headers[third.id]),
+            )
+            assert resp.status_code == 200, resp.text
+            assert resp.json()["use_count"] == 1
+        access = db.get(UserProjectAccess, (third.id, private.id))
+        assert access is not None and access.role_id == ROLE_IDS["write"]
+        assert access.invited_by_user_id == owner.id
+        assert str(access.link_id) == created["id"]
+        assert share.call_count == 1
+        # Used up, it grants no one else
+        resp = client.post(
+            "/access-links/current/use",
+            headers=with_token(token, headers[pi.id]),
+        )
+        assert resp.status_code == 409
+        assert resp.json()["detail"] == "Link used up"
+        # Never lowering anyone's access
+        read_link = client.post(
+            f"{base}/access-links",
+            json={"role": "read"},
+            headers=headers[owner.id],
+        ).json()
+        read_token = read_link["url"].split("#", 1)[1]
+        resp = client.post(
+            "/access-links/current/use",
+            headers=with_token(read_token, headers[writer.id]),
+        )
+        assert resp.status_code == 200, resp.text
+        db.expire_all()
+        access = db.get(UserProjectAccess, (writer.id, private.id))
+        assert access is not None and access.role_id == ROLE_IDS["write"]
+        # Revoked, by whoever made it or an admin, it does nothing
+        resp = client.patch(
+            f"{base}/access-links/{read_link['id']}",
+            json={"revoked": True},
+            headers=headers[owner.id],
+        )
+        assert resp.status_code == 200 and resp.json()["revoked"]
+        resp = client.get(
+            "/access-links/current", headers=with_token(read_token)
+        )
+        assert resp.json()["problem"] == "Link revoked"
+        resp = client.post(
+            "/access-links/current/use",
+            headers=with_token(read_token, headers[pi.id]),
+        )
+        assert resp.status_code == 409
+        resp = client.get(
+            f"{base}/access-links?revoked=true", headers=headers[owner.id]
+        )
+        assert [lk["id"] for lk in resp.json()] == [read_link["id"]]
+        # A personal link to comment on a document, for someone without an
+        # account, lets them read the private project, with no sign-in
+        resp = client.post(
+            f"{base}/access-links",
+            json={
+                "identity": "anyone",
+                "recipient_name": "Dr. P",
+                "recipient_email": "p@example.com",
+                "send_email": False,
+                "part_access": [
+                    {
+                        "target_path": "paper/a.qmd",
+                        "action": "comment",
+                        "trusted": True,
+                    }
+                ],
+            },
+            headers=headers[owner.id],
+        )
+        assert resp.status_code == 200, resp.text
+        assert not resp.json()["emailed"]
+        part_token = resp.json()["url"].split("#", 1)[1]
+        assert client.get(base).status_code == 403
+        resp = client.get(base, headers=with_token(part_token))
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["current_user_access"] == "read"
+        resp = client.get("/access-links/current", headers=with_token(part_token))
+        assert resp.json()["problem"] is None
+        assert not resp.json()["needs_sign_in"]
+        assert resp.json()["part_access"][0]["trusted"]
+        # Not another project's
+        other = Project(
+            name=f"other{suffix}",
+            title="Other",
+            git_repo_url=f"https://github.com/o/other{suffix}",
+            owner_account_id=owner.account.id,
+        )
+        db.add(other)
+        db.commit()
+        resp = client.get(
+            f"/projects/{owner.account.name}/{other.name}",
+            headers=with_token(part_token),
+        )
+        assert resp.status_code == 403
+        # Or once it's expired
+        link = db.exec(
+            select(AccessLink).where(AccessLink.recipient_name == "Dr. P")
+        ).one()
+        link.expires = utcnow() - timedelta(days=1)
+        db.add(link)
+        db.commit()
+        assert client.get(base, headers=with_token(part_token)).status_code == (
+            403
+        )
+        # Someone signed in keeps its access without it once they use it,
+        # and reads the private project
+        link.expires = None
+        db.add(link)
+        db.commit()
+        resp = client.post(
+            "/access-links/current/use",
+            headers=with_token(part_token, headers[pi.id]),
+        )
+        assert resp.status_code == 200, resp.text
+        grants = db.exec(
+            select(ProjectPartAccess).where(ProjectPartAccess.user_id == pi.id)
+        ).all()
+        assert [(g.target_path, g.action, g.trusted) for g in grants] == [
+            ("paper/a.qmd", "comment", True)
+        ]
+        resp = client.get(f"{base}/part-access", headers=headers[owner.id])
+        assert [g["account_name"] for g in resp.json()] == [pi.account.name]
+        # Taken back by an admin
+        resp = client.delete(
+            f"{base}/part-access/{grants[0].id}", headers=headers[owner.id]
+        )
+        assert resp.status_code == 200, resp.text
+        assert client.get(f"{base}/part-access", headers=headers[owner.id]).json() == []
+
+
+def test_get_access(db: Session) -> None:
+    project_id = uuid.uuid4()
+    project: Any = SimpleNamespace(
+        id=project_id, current_user_access="owner", public_collab="off"
+    )
+    # Everything for a writer, trusted
+    access = get_access(db, project, None, "a.qmd")
+    assert (access.action, access.trusted, access.via) == (
+        "edit",
+        True,
+        "writer",
+    )
+    # Nothing otherwise, saying why
+    project.current_user_access = "read"
+    access = get_access(db, project, None, "a.qmd")
+    assert access.action is None and access.problem == "Sign in to continue"
+    assert not access.allows("view")
+    # The public, signed in with GitHub, comment or suggest in their forks
+    user: Any = SimpleNamespace(id=uuid.uuid4(), github_username=None)
+    project.public_collab = "suggest"
+    assert get_access(db, project, user).action is None
+    user.github_username = "gh"
+    access = get_access(db, project, user)
+    assert access.allows("suggest") and not access.allows("edit")
+    assert access.in_fork and not access.trusted
+    # A grant on a document covers the files in its folder, and a folder's
+    # what's in it, or, at the top, everything
+    grant: Any = SimpleNamespace(target_kind="document", target_path="p/a.qmd")
+    assert covers(grant, "p/a.qmd") and covers(grant, "p/fig.png")
+    assert not covers(grant, "data/x.csv") and covers(grant, None)
+    grant.target_path = "a.qmd"
+    assert covers(grant, "data/x.csv")
+    grant = SimpleNamespace(target_kind="path", target_path="figs")
+    assert covers(grant, "figs") and covers(grant, "figs/a.png")
+    assert not covers(grant, "figsx/a.png")
+    grant = SimpleNamespace(target_kind="project", target_path=None)
+    assert covers(grant, "anything")

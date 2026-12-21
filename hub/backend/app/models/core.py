@@ -898,6 +898,13 @@ class Project(ProjectBase, table=True):
         default=None, min_length=3, max_length=255
     )
     owner_account_id: uuid.UUID = Field(foreign_key="account.id")
+    # Whether anyone who can read it and signs in with GitHub can comment on
+    # it or suggest changes in their fork without being asked
+    public_collab: Literal["off", "comment", "suggest"] = Field(
+        default="off",
+        sa_type=sqlalchemy.String(16),
+        sa_column_kwargs={"server_default": "off"},
+    )
     # When this project's Overleaf links were last read out of its
     # calkit.yaml. Set even when nothing was found, so a project without
     # any links isn't re-read on every lookup.
@@ -952,10 +959,10 @@ class Project(ProjectBase, table=True):
     google_files: list["ProjectGoogleFile"] = Relationship(
         back_populates="project", cascade_delete=True
     )
-    collab_requests: list["CollabRequest"] = Relationship(
+    access_links: list["AccessLink"] = Relationship(
         back_populates="project", cascade_delete=True
     )
-    change_sets: list["ChangeSet"] = Relationship(
+    todos: list["Todo"] = Relationship(
         back_populates="project", cascade_delete=True
     )
     project_comments: list["ProjectComment"] = Relationship(
@@ -1130,10 +1137,10 @@ class UserProjectAccess(SQLModel, table=True):
     invited_by_user_id: uuid.UUID | None = Field(
         default=None, foreign_key="user.id"
     )
-    # The request whose acceptance granted ``role_id``, if one did, e.g., to
-    # see who joined by a link, or take back what a request granted
-    request_id: uuid.UUID | None = Field(
-        default=None, foreign_key="collabrequest.id", ondelete="SET NULL"
+    # The link that granted ``role_id``, if one did, e.g., to see who joined
+    # by a link, or take back what a link granted
+    link_id: uuid.UUID | None = Field(
+        default=None, foreign_key="accesslink.id", ondelete="SET NULL"
     )
     created: datetime = Field(default_factory=utcnow)
     updated: datetime = Field(
@@ -1846,207 +1853,240 @@ class OverleafLink(SQLModel, table=True):
     project: Project = Relationship(back_populates="overleaf_links")
 
 
-class CollabRequest(SQLModel, table=True):
-    """A request to work on part of a project: to view, comment on, suggest
-    changes to, or edit it, e.g., a document, sent to someone, or, inbound,
-    made by someone who started suggesting changes unasked. Those sent to
-    someone are their to-do list, e.g., a PI's reviews, and one asking to
-    view or edit a project is an invitation to collaborate on it.
+class AccessLink(SQLModel, table=True):
+    """A secret link to a project, or part of it, giving the access its
+    ``ProjectPartAccess`` rows say, or, once used by someone signed in, a
+    role on the whole project, e.g., an invitation to collaborate.
 
-    It's answered in any number of change sets linked to it, so what came
-    from which request, e.g., a link sent out, is known. An outbound one may
-    have an unguessable link, of which only the hash is kept; one with
-    neither a link nor a recipient is open to anyone who can read the
-    project, e.g., to let the public comment.
+    One for a single person, e.g., a PI asked to review a draft, keeps their
+    name and email, so they needn't sign in or say who they are. Only its
+    token's hash is kept, to look it up, and the token encrypted, so whoever
+    made it can copy it again.
     """
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     project_id: uuid.UUID = Field(foreign_key="project.id", index=True)
-    direction: Literal["outbound", "inbound"] = Field(
-        default="outbound", sa_type=sqlalchemy.String(16)
-    )
-    # Who asked: a writer for an outbound one, or whoever started suggesting
     created_by_user_id: uuid.UUID | None = Field(
-        default=None, foreign_key="user.id", ondelete="SET NULL", index=True
-    )
-    token_hash: str | None = Field(
-        default=None, unique=True, index=True, max_length=64
-    )
-    # So whoever sent it, or can manage it, can copy its link again
-    token_encrypted: str | None = Field(default=None, max_length=512)
-    action: Literal["view", "comment", "suggest", "edit"] = Field(
-        default="suggest", sa_type=sqlalchemy.String(16)
-    )
-    # What it's for, e.g., "project", "document", "path", "section",
-    # "figure", "publication", "release", "stage", "reference", or "dataset",
-    # at a path in the project, and, inside that, a key, e.g., a section's
-    # label, if any
-    target_kind: str = Field(default="project", max_length=32)
-    target_path: str | None = Field(default=None, max_length=1024)
-    target_key: str | None = Field(default=None, max_length=255)
-    # Who it's for, if not anyone with the link
-    recipient_user_id: uuid.UUID | None = Field(
-        default=None, foreign_key="user.id", ondelete="SET NULL", index=True
-    )
-    recipient_email: str | None = Field(default=None, max_length=320)
-    recipient_name: str | None = Field(default=None, max_length=255)
-    # Who can fulfill it: anyone with the link, who may give a name and
-    # email for their commits; someone signed in to Calkit; someone signed
-    # in with the recipient's verified email; or someone signed in with
-    # GitHub, whose suggestions go in a fork of theirs
-    identity: Literal["anyone", "account", "verified", "github"] = Field(
-        default="account", sa_type=sqlalchemy.String(16)
-    )
-    title: str | None = Field(default=None, max_length=255)
-    message: str | None = Field(
-        default=None, sa_column=sqlalchemy.Column(sqlalchemy.Text)
-    )
-    # Soft deadline, e.g., to sort a recipient's requests by; expiring is
-    # what stops it working
-    due: datetime | None = None
-    expires: datetime | None = None
-    # How many people may accept one with a link for no one in particular
-    max_uses: int | None = None
-    use_count: int = 0
-    # Pending until whoever it's for accepts it, then in progress till it's
-    # completed, e.g., by their change set's being submitted, or else
-    # cancelled by whoever asked, or declined
-    status: Literal[
-        "pending", "accepted", "completed", "cancelled", "declined"
-    ] = Field(default="pending", sa_type=sqlalchemy.String(16))
-    # Accepting one for someone grants them what it asks of them, e.g.,
-    # reading a private project to comment on it, which only adds to access
-    # they have, and puts it on their list of requests
-    accepted: datetime | None = None
-    accepted_by_user_id: uuid.UUID | None = Field(
-        default=None, foreign_key="user.id", ondelete="SET NULL", index=True
-    )
-    completed: datetime | None = None
-    # Who completed it, or, for someone not signed in, their email, if any
-    completed_by_user_id: uuid.UUID | None = Field(
         default=None, foreign_key="user.id", ondelete="SET NULL"
     )
-    completed_by_email: str | None = Field(default=None, max_length=320)
+    token_hash: str = Field(unique=True, index=True, max_length=64)
+    token_encrypted: str | None = Field(default=None, max_length=512)
+    # Who can use it: anyone with it, anyone signed in to Calkit, or someone
+    # signed in with the recipient's verified email
+    identity: Literal["anyone", "account", "verified"] = Field(
+        default="account", sa_type=sqlalchemy.String(16)
+    )
+    recipient_name: str | None = Field(default=None, max_length=255)
+    recipient_email: str | None = Field(default=None, max_length=320)
+    # The role on the whole project it grants once used, if any
+    role_id: int | None = Field(
+        default=None, ge=min(ROLE_IDS.values()), le=max(ROLE_IDS.values())
+    )
+    # The todo it was made for, if any, e.g., an ask to review a draft
+    todo_id: uuid.UUID | None = Field(
+        default=None, foreign_key="todo.id", ondelete="SET NULL"
+    )
+    expires: datetime | None = None
+    max_uses: int | None = None
+    use_count: int = 0
+    revoked: bool = False
     created: datetime = Field(default_factory=utcnow)
     updated: datetime = Field(default_factory=utcnow)
     # Relationships
-    project: Project = Relationship(back_populates="collab_requests")
+    project: Project = Relationship(back_populates="access_links")
     created_by: User | None = Relationship(
         sa_relationship_kwargs={
-            "foreign_keys": "[CollabRequest.created_by_user_id]"
+            "foreign_keys": "[AccessLink.created_by_user_id]"
         }
     )
-    change_sets: list["ChangeSet"] = Relationship(back_populates="request")
+    part_access: list["ProjectPartAccess"] = Relationship(
+        back_populates="link", cascade_delete=True
+    )
 
 
-class ChangeSet(SQLModel, table=True):
-    """A set of changes to a project by one person, like a pull request:
-    commits on a branch of its own, submitted for review, or straight to the
-    default branch, until they archive it. Comments count, since they're in
-    the project's files.
+class ProjectPartAccess(SQLModel, table=True):
+    """Access to part of a project, e.g., to comment on a document, for a
+    user, or for whoever has a link, granted when a todo asking for that work
+    is sent, until it expires.
 
-    Made in the hub's editor so far, e.g., by someone suggesting changes, in
-    answer to a request or not.
+    A whole project's access is ``UserProjectAccess``, one row per user and
+    project, which these would break.
+    """
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    project_id: uuid.UUID = Field(foreign_key="project.id", index=True)
+    # The project, a document, which covers the files in its folder, or a
+    # folder
+    target_kind: Literal["project", "document", "path"] = Field(
+        default="document", sa_type=sqlalchemy.String(16)
+    )
+    target_path: str | None = Field(default=None, max_length=1024)
+    action: Literal["view", "comment", "suggest", "edit"] = Field(
+        default="comment", sa_type=sqlalchemy.String(16)
+    )
+    # Whether comments go straight into the source, rather than waiting on
+    # the hub for a writer to accept them
+    trusted: bool = False
+    user_id: uuid.UUID | None = Field(
+        default=None, foreign_key="user.id", ondelete="CASCADE", index=True
+    )
+    link_id: uuid.UUID | None = Field(
+        default=None,
+        foreign_key="accesslink.id",
+        ondelete="CASCADE",
+        index=True,
+    )
+    todo_id: uuid.UUID | None = Field(
+        default=None, foreign_key="todo.id", ondelete="SET NULL"
+    )
+    granted_by_user_id: uuid.UUID | None = Field(
+        default=None, foreign_key="user.id", ondelete="SET NULL"
+    )
+    expires: datetime | None = None
+    created: datetime = Field(default_factory=utcnow)
+    # Relationships
+    link: AccessLink | None = Relationship(back_populates="part_access")
+
+
+class Todo(SQLModel, table=True):
+    """Something someone has to do on a project, like a GitHub issue and
+    pull request flattened into one: a plain ask, e.g., to review a draft or
+    try another fit, a comment to address, or suggested changes to review.
+
+    One person owns it, or, with no assignee, the project's writers. Its
+    conversation is its replies. A comment from someone untrusted waits on
+    the hub until a writer accepts it into the source, or rejects it, so it
+    never enters the project's history.
     """
 
     __table_args__ = (
         sqlalchemy.UniqueConstraint(
-            "project_id", "number", name="uq_changeset_project_number"
+            "project_id", "number", name="uq_todo_project_number"
         ),
     )
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     project_id: uuid.UUID = Field(foreign_key="project.id", index=True)
-    # Who made it, or None for someone with a request's link who isn't
-    # signed in, who may have given a name and email
-    user_id: uuid.UUID | None = Field(
-        default=None, foreign_key="user.id", ondelete="SET NULL", index=True
-    )
-    author_name: str | None = Field(default=None, max_length=255)
-    author_email: str | None = Field(default=None, max_length=320)
-    # What lets someone not signed in change it, hashed
-    secret_hash: str | None = Field(default=None, max_length=64)
-    request_id: uuid.UUID | None = Field(
-        default=None,
-        foreign_key="collabrequest.id",
-        ondelete="SET NULL",
-        index=True,
-    )
     # Counted per project, e.g., 12 for #12
     number: int
     title: str | None = Field(default=None, max_length=255)
-    # The document it was started on, which resuming opens
-    doc_path: str | None = Field(default=None, max_length=1024)
-    # Whether it saves straight to the default branch, without review
-    direct: bool = False
-    branch: str = Field(max_length=255)
-    # The repo the branch is in, e.g., the user's fork, once it's pushed
-    repo: str | None = Field(default=None, max_length=255)
-    pr_number: int | None = None
-    status: Literal["open", "submitted", "merged", "closed"] = Field(
+    body: str | None = Field(
+        default=None, sa_column=sqlalchemy.Column(sqlalchemy.Text)
+    )
+    due: datetime | None = None
+    # What it's about, addressed as named entities are, e.g., section
+    # "conclusion" of "paper/paper.tex", which may not exist yet
+    target_kind: str | None = Field(default=None, max_length=32)
+    target_path: str | None = Field(default=None, max_length=1024)
+    target_key: str | None = Field(default=None, max_length=255)
+    # What it carries, if anything beyond the ask
+    kind: Literal["comment", "suggestion"] | None = Field(
+        default=None, sa_type=sqlalchemy.String(16)
+    )
+    # The todo it answers, e.g., the ask a PI's comment answers
+    parent_id: uuid.UUID | None = Field(
+        default=None, foreign_key="todo.id", ondelete="SET NULL", index=True
+    )
+    # Who made it: a user, whoever a link was for, or someone answering a
+    # link anyone can, by the name and email they gave, which stay on the
+    # hub, and a secret their browser keeps until they sign in
+    created_by_user_id: uuid.UUID | None = Field(
+        default=None, foreign_key="user.id", ondelete="SET NULL", index=True
+    )
+    link_id: uuid.UUID | None = Field(
+        default=None, foreign_key="accesslink.id", ondelete="SET NULL"
+    )
+    guest_name: str | None = Field(default=None, max_length=255)
+    guest_email: str | None = Field(default=None, max_length=320)
+    secret_hash: str | None = Field(default=None, max_length=64, index=True)
+    # Who owns it: a user, an email until they sign up with it, or, with
+    # neither, the project's writers
+    assignee_user_id: uuid.UUID | None = Field(
+        default=None, foreign_key="user.id", ondelete="SET NULL", index=True
+    )
+    assignee_email: str | None = Field(default=None, max_length=320)
+    # Whose turn it is in its conversation
+    waiting_on: Literal["assignee", "creator"] = Field(
+        default="assignee", sa_type=sqlalchemy.String(16)
+    )
+    status: Literal["open", "done", "dismissed"] = Field(
         default="open", sa_type=sqlalchemy.String(16)
     )
-    # Commits it made, in order
-    commit_shas: list[str] = Field(
-        default_factory=list,
-        sa_column=sqlalchemy.Column(
-            sqlalchemy.JSON, nullable=False, server_default="[]"
-        ),
-    )
-    # When its owner said the work was done
-    archived: datetime | None = None
-    created: datetime = Field(default_factory=utcnow)
-    updated: datetime = Field(default_factory=utcnow)
-    # Relationships
-    project: Project = Relationship(back_populates="change_sets")
-    user: User | None = Relationship(
-        sa_relationship_kwargs={"foreign_keys": "[ChangeSet.user_id]"}
-    )
-    request: CollabRequest | None = Relationship(back_populates="change_sets")
-
-
-class PendingComment(SQLModel, table=True):
-    """A comment from someone asked to comment who can't write, held on the
-    hub until a writer accepts it, when the hub writes it into the
-    document's source on the default branch, or rejects it, when it's
-    deleted, so it's never in the project's history.
-    """
-
-    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
-    project_id: uuid.UUID = Field(foreign_key="project.id", index=True)
-    request_id: uuid.UUID | None = Field(
-        default=None,
-        foreign_key="collabrequest.id",
-        ondelete="SET NULL",
-        index=True,
-    )
-    # Whoever made it, signed in, or else by a secret their browser keeps,
-    # and the name and email they gave, which stay on the hub
-    user_id: uuid.UUID | None = Field(
-        default=None, foreign_key="user.id", ondelete="SET NULL"
-    )
-    author_name: str | None = Field(default=None, max_length=255)
-    author_email: str | None = Field(default=None, max_length=320)
-    secret_hash: str | None = Field(default=None, max_length=64, index=True)
-    # The document it's on, e.g., a PDF, and the source file it goes in
-    doc_path: str = Field(max_length=1024)
-    path: str = Field(max_length=1024)
-    text: str = Field(
-        sa_column=sqlalchemy.Column(sqlalchemy.Text, nullable=False)
-    )
-    # Where it goes: a line and the text there it's about, or text selected
-    # in a PDF, found again when accepted
+    closed: datetime | None = None
+    reminded: datetime | None = None
+    # The document a comment was made on, e.g., a PDF, or a suggestion
+    # started on, and the source file a comment goes in
+    doc_path: str | None = Field(default=None, max_length=1024)
+    path: str | None = Field(default=None, max_length=1024)
+    # Where a comment goes: a line and the text there it's about, or text
+    # selected in a PDF, found again when it's written in
     anchor: dict = Field(
         default_factory=dict,
         sa_column=sqlalchemy.Column(
             sqlalchemy.JSON, nullable=False, server_default="{}"
         ),
     )
-    # A thread in the source it replies to, by its ID
+    # A thread in the source a comment replies to, by its ID
     thread_id: str | None = Field(default=None, max_length=64)
+    # Pending on the hub, in the source, or rejected
+    comment_state: Literal["pending", "in_source", "rejected"] | None = Field(
+        default=None, sa_type=sqlalchemy.String(16)
+    )
+    # A suggestion's branch, the repo it's in, e.g., a fork, once pushed, and
+    # its pull request, or straight to the default branch
+    branch: str | None = Field(default=None, max_length=255)
+    repo: str | None = Field(default=None, max_length=255)
+    pr_number: int | None = None
+    direct: bool = False
+    commit_shas: list[str] = Field(
+        default_factory=list,
+        sa_column=sqlalchemy.Column(
+            sqlalchemy.JSON, nullable=False, server_default="[]"
+        ),
+    )
+    suggestion_state: (
+        Literal["draft", "submitted", "merged", "closed"] | None
+    ) = Field(default=None, sa_type=sqlalchemy.String(16))
     created: datetime = Field(default_factory=utcnow)
+    updated: datetime = Field(default_factory=utcnow)
+    # Relationships
+    project: Project = Relationship(back_populates="todos")
+    created_by: User | None = Relationship(
+        sa_relationship_kwargs={"foreign_keys": "[Todo.created_by_user_id]"}
+    )
+    assignee: User | None = Relationship(
+        sa_relationship_kwargs={"foreign_keys": "[Todo.assignee_user_id]"}
+    )
+    link: AccessLink | None = Relationship(
+        sa_relationship_kwargs={"foreign_keys": "[Todo.link_id]"}
+    )
+    replies: list["TodoReply"] = Relationship(
+        back_populates="todo", cascade_delete=True
+    )
 
+
+class TodoReply(SQLModel, table=True):
+    """A message in a todo's conversation, e.g., a question, an answer, or
+    "Done"."""
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    todo_id: uuid.UUID = Field(
+        foreign_key="todo.id", ondelete="CASCADE", index=True
+    )
+    user_id: uuid.UUID | None = Field(
+        default=None, foreign_key="user.id", ondelete="SET NULL"
+    )
+    link_id: uuid.UUID | None = Field(
+        default=None, foreign_key="accesslink.id", ondelete="SET NULL"
+    )
+    guest_name: str | None = Field(default=None, max_length=255)
+    body: str = Field(
+        sa_column=sqlalchemy.Column(sqlalchemy.Text, nullable=False)
+    )
+    created: datetime = Field(default_factory=utcnow)
+    # Relationships
+    todo: Todo = Relationship(back_populates="replies")
     user: User | None = Relationship()
-    request: CollabRequest | None = Relationship()
+    link: AccessLink | None = Relationship()
 
 
 class ProjectGoogleFile(SQLModel, table=True):

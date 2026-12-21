@@ -1,0 +1,883 @@
+"""Suggestion todos: changes to a project by one person, like pull
+requests, made in the hub's editor so far, asked for or not.
+
+Each one's saves are commits on a branch of its own, submitted as a pull
+request for whoever asked, or the project's writers, to review, or, for
+someone who can edit, if they'd rather, commits straight to the default
+branch. Where it goes, and whose token makes it, depends on who's making
+it:
+
+- A writer pushes to the project's repo with their own token.
+- Someone granted access to suggest or edit, or sent a link that does, has
+  the hub's GitHub App push to the project's repo, which needs no GitHub
+  account of theirs, but runs their changes in the project's CI once
+  submitted, since whoever granted it vouched for them.
+- The public, if the project's open to their suggestions, suggest in a
+  fork in their own GitHub account, made with their token, so the
+  project's CI treats it as any outsider's pull request, without its
+  secrets.
+
+Someone with a link anyone can use needn't sign in: their suggestion is
+theirs by a secret their browser keeps.
+"""
+
+import base64
+import logging
+import posixpath
+import re
+import secrets
+import time
+import uuid
+from typing import Any, Literal
+from urllib.parse import quote
+
+import git
+from fastapi import APIRouter, HTTPException
+from git.exc import GitCommandError
+from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import Session, col, func, select
+
+from app import github, users
+from app.api.deps import CurrentUserOptional, SessionDep
+from app.api.routes.projects.access import (
+    Access,
+    count_uses,
+    get_access,
+    get_current_link,
+)
+from app.api.routes.projects.comment_todos import (
+    SourceComment,
+    add_comment_to_text,
+    place_on_pdf,
+)
+from app.api.routes.projects.core import (
+    _github_token_for_repo,
+    _normalize_artifact_file_path,
+)
+from app.api.routes.projects.todos import (
+    SecretHeader,
+    TodoCreated,
+    TodoPublic,
+    add_todo,
+    get_creator_name,
+    get_parent,
+    get_project,
+    get_trailer,
+    is_assignee,
+    set_status,
+    to_public,
+)
+from app.core import utcnow
+from app.git import (
+    _FETCHED_REF_NS,
+    GIT_FETCH_TIMEOUT,
+    expire_shared_read_clone,
+    get_default_branch,
+    get_repo,
+)
+from app.models import Project, Todo, TodoReply, User
+from app.security import hash_refresh_token
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+# When each suggestion's pull request was last checked on GitHub, so pages
+# listing them don't ask on every load
+STATUS_TTL_SECONDS = 60
+_STATUS_CHECKED: dict[uuid.UUID, float] = {}
+
+
+class SuggestionPost(BaseModel):
+    doc_path: str | None = Field(default=None, max_length=1024)
+    title: str | None = Field(default=None, max_length=255)
+    # The todo it answers; by default, the one the request's link was sent
+    # for
+    parent_number: int | None = None
+    # Straight to the default branch, for someone who can edit it
+    direct: bool = False
+    # For someone not signed in, and not sent a link of their own
+    author_name: str | None = Field(default=None, max_length=255)
+    author_email: EmailStr | None = None
+
+
+class SuggestionState(TodoPublic):
+    # Whether its branch exists, once something's saved
+    exists: bool = False
+    # What the editor builds on: its head, or, before anything's saved, the
+    # default branch's
+    head_sha: str | None = None
+    default_branch: str | None = None
+    # Commits on the default branch it doesn't have
+    behind: int = 0
+    # Why saving isn't possible, if it isn't
+    problem: str | None = None
+
+
+class SuggestionFile(BaseModel):
+    path: str
+    # Its text, or a comment the hub writes into it
+    text: str | None = None
+    comment: SourceComment | None = None
+    message: str | None = None
+    # The head the text was edited on, so others' saves aren't replaced
+    base: str
+
+
+class SuggestionSubmission(BaseModel):
+    title: str = Field(min_length=1, max_length=255)
+    # A note to whoever reviews it
+    body: str | None = None
+
+
+def get_user_token(session: Session, user: User | None) -> str:
+    if user is None:
+        raise HTTPException(409, "Sign in to save")
+    if not user.github_username:
+        raise HTTPException(409, "GitHub account needed to save")
+    try:
+        return users.get_github_token(session=session, user=user)
+    except HTTPException:
+        raise HTTPException(409, "Reconnect GitHub to save")
+
+
+def get_target(
+    session: Session,
+    project: Project,
+    user: User | None,
+    path: str | None = None,
+) -> tuple[str, str, bool, Access]:
+    """The token to save a suggestion with, the account it's saved in,
+    whether that's a fork, and the access it's saved by, or a 409 saying
+    why it can't be saved, e.g., to a path in the project.
+
+    Access is checked on every use, so revoking it stops saving.
+    """
+    upstream = str(project.github_repo)
+    owner = upstream.split("/")[0]
+    access = get_access(session, project, user, path)
+    if not access.allows("suggest"):
+        raise HTTPException(409, access.problem or "Can't suggest here")
+    if access.via == "writer":
+        assert user is not None
+        token = _github_token_for_repo(
+            session,
+            user,
+            upstream,
+            permissions={"contents": "write", "pull_requests": "write"},
+        )
+        if token is None:
+            raise HTTPException(409, "Reconnect GitHub to save")
+        return token, owner, False, access
+    if not access.in_fork:
+        return github.get_app_write_token(upstream), owner, False, access
+    token = get_user_token(session, user)
+    assert user is not None
+    return token, str(user.github_username), True, access
+
+
+def fetch_from_fork(repo: git.Repo, fork: str, branch: str, sha: str) -> None:
+    """Put a fork's suggestion head in the hub's clone, so the editor can
+    load it, where loading a ref looks for one fetched on demand.
+    """
+    try:
+        repo.commit(sha)
+        return
+    except ValueError:
+        pass
+    try:
+        repo.git.fetch(
+            [
+                f"https://github.com/{fork}.git",
+                f"+refs/heads/{branch}:{_FETCHED_REF_NS}/{sha}",
+            ],
+            kill_after_timeout=GIT_FETCH_TIMEOUT,
+        )
+    except GitCommandError as e:
+        logger.warning(f"Couldn't fetch {branch} from {fork}: {e}")
+
+
+def set_suggestion_state(
+    todo: Todo, state: Literal["draft", "submitted", "merged", "closed"]
+) -> None:
+    """Set a suggestion's state, and its todo's with it: done once merged,
+    i.e., accepted, dismissed once closed, and open again if reopened."""
+    todo.suggestion_state = state
+    set_status(
+        todo,
+        {"merged": "done", "closed": "dismissed"}.get(state, "open"),  # type: ignore[arg-type]
+    )
+
+
+def refresh_status(
+    session: Session, project: Project, user: User | None, todo: Todo
+) -> None:
+    """Catch a submitted suggestion up with its pull request, merged,
+    closed, or reopened on GitHub, unless checked lately.
+    """
+    if todo.suggestion_state not in ("submitted", "closed", "merged"):
+        return
+    # Its todo, e.g., one imported merged, follows its state
+    expected = {"merged": "done", "closed": "dismissed"}.get(
+        str(todo.suggestion_state), "open"
+    )
+    if todo.status != expected:
+        set_suggestion_state(todo, todo.suggestion_state)
+        session.add(todo)
+        session.commit()
+        session.refresh(todo)
+    # Closed ones too, since a pull request can be reopened
+    if todo.suggestion_state == "merged" or not todo.pr_number:
+        return
+    now = time.monotonic()
+    if now - _STATUS_CHECKED.get(todo.id, -1e9) < STATUS_TTL_SECONDS:
+        return
+    _STATUS_CHECKED[todo.id] = now
+    upstream = str(project.github_repo)
+    try:
+        token = (
+            _github_token_for_repo(session, user, upstream)
+            if user
+            else github.get_app_write_token(upstream)
+        )
+        if token is None:
+            return
+        resp = github.call_api(
+            "GET", f"/repos/{upstream}/pulls/{todo.pr_number}", token
+        )
+    except HTTPException:
+        return
+    if not resp.ok:
+        return
+    pull = resp.json()
+    state: Literal["submitted", "merged", "closed"]
+    if pull.get("merged"):
+        state = "merged"
+    elif pull.get("state") == "closed":
+        state = "closed"
+    else:
+        state = "submitted"
+    if state == todo.suggestion_state:
+        return
+    set_suggestion_state(todo, state)
+    session.add(todo)
+    session.commit()
+    session.refresh(todo)
+
+
+def is_mine(
+    session: Session, todo: Todo, user: User | None, secret: str | None
+) -> bool:
+    """Whether a suggestion is the user's, whoever has its secret, or, for
+    one made through a personal link, whoever has the link."""
+    if user is not None:
+        return todo.created_by_user_id == user.id
+    if (
+        todo.secret_hash
+        and secret
+        and secrets.compare_digest(
+            hash_refresh_token(secret), todo.secret_hash
+        )
+    ):
+        return True
+    link = get_current_link(session)
+    return (
+        link is not None
+        and link.recipient_name is not None
+        and todo.link_id == link.id
+        and todo.secret_hash is None
+    )
+
+
+def get_suggestion(
+    session: Session,
+    project: Project,
+    user: User | None,
+    number: int,
+    secret: str | None,
+) -> Todo:
+    """A suggestion of the user's, or of whoever has its secret or link."""
+    todo = session.exec(
+        select(Todo).where(
+            Todo.project_id == project.id,
+            Todo.number == number,
+            Todo.kind == "suggestion",
+        )
+    ).first()
+    if todo is None or not is_mine(session, todo, user, secret):
+        raise HTTPException(404, "Suggestion not found")
+    return todo
+
+
+def get_state(
+    session: Session,
+    project: Project,
+    user: User | None,
+    todo: Todo,
+    repo: git.Repo,
+) -> tuple[SuggestionState, str | None]:
+    """A suggestion as it stands on GitHub, and the token to change it
+    with, if it can be.
+    """
+    refresh_status(session, project, user, todo)
+    upstream = str(project.github_repo)
+    default = get_default_branch(repo)
+    try:
+        out = str(repo.git.ls_remote(["origin", f"refs/heads/{default}"]))
+    except GitCommandError:
+        out = ""
+    state = SuggestionState(
+        **to_public(session, todo, user).model_dump(),
+        default_branch=default,
+        head_sha=out.split()[0] if out.strip() else None,
+    )
+    token: str | None = None
+    try:
+        token, account, _, access = get_target(
+            session, project, user, todo.doc_path
+        )
+        # Where it's saved can't change, e.g., if a writer is a writer no
+        # longer
+        if todo.repo is not None and todo.repo.split("/")[0] != account:
+            raise HTTPException(409, "Can't save here any more")
+        if todo.direct and not access.allows("edit"):
+            raise HTTPException(409, "Can't edit directly any more")
+    except HTTPException as e:
+        state.problem = str(e.detail)
+    if todo.suggestion_state in ("merged", "closed"):
+        state.problem = f"Suggestion {todo.suggestion_state}"
+    # Straight to the default branch, which is its head
+    if todo.direct:
+        state.exists = True
+        return state, None if state.problem else token
+    if todo.repo is None or token is None or todo.branch is None:
+        return state, None if state.problem else token
+    ref = github.call_api(
+        "GET", f"/repos/{todo.repo}/git/ref/heads/{todo.branch}", token
+    )
+    if ref.ok:
+        state.exists = True
+        state.head_sha = ref.json()["object"]["sha"]
+        head = f"{todo.repo.split('/')[0]}:{todo.branch}"
+        compare = github.call_api(
+            "GET", f"/repos/{upstream}/compare/{default}...{head}", token
+        )
+        if compare.ok:
+            state.behind = int(compare.json().get("behind_by") or 0)
+            # The branch is the record of its commits, which can come from
+            # elsewhere, e.g., a maintainer's push to its pull request, unless
+            # they're all in the default branch now, or too many to list
+            commit_shas = [
+                str(c["sha"]) for c in compare.json().get("commits") or []
+            ]
+            n_total = int(compare.json().get("total_commits") or 0)
+            if (
+                todo.suggestion_state in ("draft", "submitted")
+                and commit_shas
+                and len(commit_shas) == n_total
+                and commit_shas != todo.commit_shas
+            ):
+                todo.commit_shas = commit_shas
+                session.add(todo)
+                session.commit()
+                session.refresh(todo)
+                state.n_commits = len(commit_shas)
+        if todo.repo != upstream and state.head_sha:
+            fetch_from_fork(repo, todo.repo, todo.branch, state.head_sha)
+    return state, None if state.problem else token
+
+
+def import_pull_requests(
+    session: Session, project: Project, user: User
+) -> None:
+    """Record the project's open pull requests made elsewhere, e.g., on
+    GitHub or by pushing a branch, as suggestions, so all its suggestions
+    are listed together, its writers' own included.
+    """
+    upstream = project.github_repo
+    if not upstream:
+        return
+    try:
+        token = _github_token_for_repo(session, user, upstream)
+        if token is None:
+            return
+        resp = github.call_api(
+            "GET",
+            f"/repos/{upstream}/pulls",
+            token,
+            params={"state": "open", "per_page": 100},
+        )
+    except HTTPException:
+        return
+    if not resp.ok or not isinstance(resp.json(), list):
+        return
+    known = set(
+        session.exec(
+            select(Todo.pr_number).where(
+                Todo.project_id == project.id,
+                col(Todo.pr_number).is_not(None),
+            )
+        ).all()
+    )
+    for pr in resp.json():
+        if pr["number"] in known:
+            continue
+        login = (pr.get("user") or {}).get("login") or ""
+        author = (
+            users.get_user_by_github_username(
+                session=session, github_username=login
+            )
+            if login
+            else None
+        )
+        head_repo = ((pr.get("head") or {}).get("repo") or {}).get("full_name")
+        number = (
+            session.exec(
+                select(func.max(Todo.number)).where(
+                    Todo.project_id == project.id
+                )
+            ).one()
+            or 0
+        ) + 1
+        session.add(
+            Todo(
+                project_id=project.id,
+                number=number,
+                kind="suggestion",
+                created_by_user_id=author.id if author else None,
+                guest_name=None if author else login or None,
+                title=str(pr.get("title") or "")[:255] or None,
+                branch=str((pr.get("head") or {}).get("ref") or "")[:255],
+                repo=head_repo or upstream,
+                pr_number=pr["number"],
+                suggestion_state="submitted",
+            )
+        )
+        try:
+            session.commit()
+        except IntegrityError:
+            # Numbered by another listing at once; it's found next time
+            session.rollback()
+
+
+@router.post("/projects/{owner_name}/{project_name}/todos/suggestions")
+def post_project_suggestion(
+    owner_name: str,
+    project_name: str,
+    req: SuggestionPost,
+    session: SessionDep,
+    current_user: CurrentUserOptional,
+    secret: str | None = SecretHeader,
+) -> TodoCreated:
+    """Start a suggestion, whose branch is made on its first save, if it
+    could be saved.
+    """
+    project = get_project(
+        owner_name, project_name, session, current_user, github=True
+    )
+    doc_path = (
+        _normalize_artifact_file_path(req.doc_path) if req.doc_path else None
+    )
+    _, _, _, access = get_target(session, project, current_user, doc_path)
+    if req.direct and not access.allows("edit"):
+        raise HTTPException(403, "Only editors can save directly")
+    link = access.link if current_user is None else None
+    personal = link is not None and bool(link.recipient_name)
+    guest = current_user is None and not personal
+    new_secret = None
+    if guest:
+        if (
+            link is not None
+            and link.max_uses is not None
+            and (count_uses(session, link) >= link.max_uses)
+        ):
+            raise HTTPException(409, "Link used up")
+        new_secret = secret or secrets.token_urlsafe(32)
+    parent = get_parent(session, project, req.parent_number)
+    if parent is None and access.link is not None and access.link.todo_id:
+        parent = session.get(Todo, access.link.todo_id)
+    todo = Todo(
+        project_id=project.id,
+        number=0,
+        kind="suggestion",
+        title=req.title,
+        doc_path=doc_path,
+        target_kind="document" if doc_path else None,
+        target_path=doc_path,
+        direct=req.direct,
+        suggestion_state="draft",
+        parent_id=parent.id if parent else None,
+        created_by_user_id=current_user.id if current_user else None,
+        link_id=link.id if link is not None else None,
+        # On one line, so it can't add trailers to commit messages
+        guest_name=" ".join(req.author_name.split())[:255] or None
+        if guest and req.author_name
+        else None,
+        guest_email=str(req.author_email)
+        if guest and req.author_email
+        else None,
+        secret_hash=hash_refresh_token(new_secret) if new_secret else None,
+        # Whoever asked for it reviews it, or else the project's writers
+        assignee_user_id=parent.created_by_user_id if parent else None,
+    )
+    todo = add_todo(session, todo)
+    # The ID too, since subprojects share a repo; one saving straight to the
+    # default branch gets its name on its first save
+    if not req.direct:
+        todo.branch = f"calkit/changes/{todo.number}-{todo.id.hex[:7]}"
+        session.add(todo)
+        session.commit()
+        session.refresh(todo)
+    return TodoCreated(
+        **to_public(session, todo, current_user, new_secret).model_dump(),
+        # Only shown when it's new, rather than one they had
+        secret=new_secret if new_secret != secret else None,
+    )
+
+
+@router.get("/projects/{owner_name}/{project_name}/todos/{number}/suggestion")
+def get_project_suggestion(
+    owner_name: str,
+    project_name: str,
+    number: int,
+    session: SessionDep,
+    current_user: CurrentUserOptional,
+    secret: str | None = SecretHeader,
+) -> SuggestionState:
+    """A suggestion of the user's, and what the editor builds on."""
+    project = get_project(
+        owner_name, project_name, session, current_user, github=True
+    )
+    todo = get_suggestion(session, project, current_user, number, secret)
+    repo = get_repo(
+        project=project, user=current_user, session=session, read_only=True
+    )
+    return get_state(session, project, current_user, todo, repo)[0]
+
+
+@router.post("/projects/{owner_name}/{project_name}/todos/{number}/files")
+def post_project_suggestion_file(
+    owner_name: str,
+    project_name: str,
+    number: int,
+    req: SuggestionFile,
+    session: SessionDep,
+    current_user: CurrentUserOptional,
+    secret: str | None = SecretHeader,
+) -> SuggestionState:
+    """Save a file to a suggestion, making its branch, in a fork if it goes
+    in one, on its first save.
+    """
+    project = get_project(
+        owner_name, project_name, session, current_user, github=True
+    )
+    todo = get_suggestion(session, project, current_user, number, secret)
+    path = _normalize_artifact_file_path(req.path)
+    # Workflows would run in the project's CI, or the editor's fork's
+    if re.match(r"^\.(git|github)(/|$)", path, re.IGNORECASE):
+        raise HTTPException(400, f"Can't save to {path}")
+    repo = get_repo(
+        project=project, user=current_user, session=session, read_only=True
+    )
+    state, token = get_state(session, project, current_user, todo, repo)
+    if token is None:
+        raise HTTPException(409, state.problem or "Can't save")
+    # As far as the access it's made by covers
+    token, _, in_fork, _ = get_target(session, project, current_user, path)
+    if state.head_sha != req.base and not state.exists:
+        # Nothing to pull into yet
+        raise HTTPException(409, "Project changed since loading; reload")
+    # A comment goes in the text as it is, wherever that's got to
+    if state.head_sha != req.base and req.comment is None:
+        raise HTTPException(409, "Changed since loading; pull first")
+    upstream = str(project.github_repo)
+    if todo.direct and not todo.branch:
+        todo.branch = str(state.default_branch)
+        todo.repo = upstream
+    branch = str(todo.branch)
+    if not state.exists:
+        where = todo.repo
+        if where is None:
+            where = upstream
+            if in_fork:
+                resp = github.call_api(
+                    "POST",
+                    f"/repos/{upstream}/forks",
+                    token,
+                    json={"default_branch_only": True},
+                )
+                if not resp.ok:
+                    raise HTTPException(
+                        502, f"Couldn't fork {upstream}: {resp.text}"
+                    )
+                where = str(resp.json()["full_name"])
+        # A new fork takes a moment to be ready, and an old one may need
+        # syncing to have the commit
+        for attempt in range(10):
+            resp = github.call_api(
+                "POST",
+                f"/repos/{where}/git/refs",
+                token,
+                json={"ref": f"refs/heads/{branch}", "sha": req.base},
+            )
+            # Already there if an earlier save got this far
+            if resp.ok or (
+                resp.status_code == 422 and "already exists" in resp.text
+            ):
+                break
+            if resp.status_code in (401, 403):
+                raise HTTPException(
+                    502, f"Couldn't start suggestion: {resp.text}"
+                )
+            if where != upstream and attempt == 2:
+                github.call_api(
+                    "POST",
+                    f"/repos/{where}/merge-upstream",
+                    token,
+                    json={"branch": state.default_branch},
+                )
+            time.sleep(2)
+        else:
+            raise HTTPException(502, f"Couldn't start suggestion: {resp.text}")
+        # Kept now, so a failed save below doesn't lose the branch
+        todo.repo = where
+        session.add(todo)
+        session.commit()
+        session.refresh(todo)
+    where = str(todo.repo)
+    in_fork = where != upstream
+    repo_path = posixpath.join((project.path or "").strip("/"), path).lstrip(
+        "/"
+    )
+    # Escaped, so a name like "%2egithub" or "a#b" can't become another path
+    url_path = "/".join(quote(part, safe="") for part in repo_path.split("/"))
+    existing = github.call_api(
+        "GET",
+        f"/repos/{where}/contents/{url_path}",
+        token,
+        params={"ref": branch},
+    )
+    text = req.text
+    author = get_creator_name(todo)
+    if req.comment is not None:
+        if not (existing.ok and existing.json().get("encoding") == "base64"):
+            raise HTTPException(409, f"Comments can't go in {path}")
+        old = base64.b64decode(existing.json()["content"]).decode()
+        comment = req.comment
+        if comment.pdf_path and comment.pdf_highlight:
+            comment = place_on_pdf(
+                session,
+                owner_name,
+                project_name,
+                current_user,
+                path,
+                old,
+                comment,
+            )
+        text = add_comment_to_text(path, old, comment, author)
+    if text is None:
+        raise HTTPException(400, "Text needed")
+    message = req.message or f"Edit {path}"
+    body: dict[str, Any] = {
+        "content": base64.b64encode(text.encode()).decode(),
+        "branch": branch,
+    }
+    # The App commits on the editor's behalf; in a fork it's them already.
+    # GitHub credits a commit to whoever has its email, so it's only an
+    # author's if it's theirs for sure, and otherwise in a trailer.
+    author_email: str | None = None
+    if current_user and current_user.email_verified:
+        author_email = current_user.email
+    elif current_user and current_user.github_username:
+        author_email = (
+            f"{current_user.github_username}@users.noreply.github.com"
+        )
+    if not in_fork and author_email and current_user:
+        body["author"] = {
+            "name": current_user.full_name or current_user.account.name,
+            "email": author_email,
+        }
+    elif not in_fork:
+        message = f"{message}\n\n{get_trailer(todo)}"
+    body["message"] = message
+    if existing.ok and isinstance(existing.json(), dict):
+        body["sha"] = existing.json()["sha"]
+    resp = github.call_api(
+        "PUT", f"/repos/{where}/contents/{url_path}", token, json=body
+    )
+    if resp.status_code == 409:
+        raise HTTPException(409, "Changed since loading; pull first")
+    if not resp.ok:
+        raise HTTPException(502, f"Couldn't save {path}: {resp.text}")
+    commit_sha = str(resp.json()["commit"]["sha"])
+    if not in_fork:
+        expire_shared_read_clone(project, branch, head=commit_sha)
+    todo.commit_shas = [*todo.commit_shas, commit_sha]
+    todo.updated = utcnow()
+    session.add(todo)
+    session.commit()
+    session.refresh(todo)
+    state = get_state(session, project, current_user, todo, repo)[0]
+    if todo.direct:
+        state.head_sha = commit_sha
+    return state
+
+
+@router.post("/projects/{owner_name}/{project_name}/todos/{number}/pull")
+def post_project_suggestion_pull(
+    owner_name: str,
+    project_name: str,
+    number: int,
+    session: SessionDep,
+    current_user: CurrentUserOptional,
+    secret: str | None = SecretHeader,
+) -> SuggestionState:
+    """Merge the default branch into a suggestion, bringing in changes made
+    there since it started.
+    """
+    project = get_project(
+        owner_name, project_name, session, current_user, github=True
+    )
+    todo = get_suggestion(session, project, current_user, number, secret)
+    if todo.direct:
+        raise HTTPException(400, "Saved straight to default branch")
+    repo = get_repo(
+        project=project, user=current_user, session=session, read_only=True
+    )
+    state, token = get_state(session, project, current_user, todo, repo)
+    if token is None or not state.exists:
+        raise HTTPException(400, state.problem or "Nothing saved yet")
+    where = str(todo.repo)
+    branch = str(todo.branch)
+    in_fork = where != project.github_repo
+    # A fork's default branch is caught up first, as what's merged
+    if in_fork:
+        resp = github.call_api(
+            "POST",
+            f"/repos/{where}/merge-upstream",
+            token,
+            json={"branch": state.default_branch},
+        )
+        if not resp.ok:
+            raise HTTPException(
+                409,
+                f"Couldn't update {state.default_branch} in {where}; "
+                "update it on GitHub",
+            )
+    resp = github.call_api(
+        "POST",
+        f"/repos/{where}/merges",
+        token,
+        json={
+            "base": branch,
+            "head": state.default_branch,
+            "commit_message": f"Merge {state.default_branch} into suggestion",
+        },
+    )
+    if resp.status_code == 409:
+        raise HTTPException(
+            409, f"Conflicts with {state.default_branch}; resolve on GitHub"
+        )
+    # Suggestions' tokens can't write workflows, which would run in CI
+    if resp.status_code not in (201, 204) and "workflow" in resp.text:
+        raise HTTPException(
+            409,
+            f"{state.default_branch} changed workflows; pull on GitHub",
+        )
+    if resp.status_code not in (201, 204):
+        raise HTTPException(502, f"Couldn't pull: {resp.text}")
+    if resp.status_code == 201:
+        commit_sha = str(resp.json()["sha"])
+        if not in_fork:
+            expire_shared_read_clone(project, branch, head=commit_sha)
+        todo.commit_shas = [*todo.commit_shas, commit_sha]
+        todo.updated = utcnow()
+        session.add(todo)
+        session.commit()
+        session.refresh(todo)
+    return get_state(session, project, current_user, todo, repo)[0]
+
+
+@router.post("/projects/{owner_name}/{project_name}/todos/{number}/submission")
+def post_project_suggestion_submission(
+    owner_name: str,
+    project_name: str,
+    number: int,
+    req: SuggestionSubmission,
+    session: SessionDep,
+    current_user: CurrentUserOptional,
+    secret: str | None = SecretHeader,
+) -> SuggestionState:
+    """Submit a suggestion for review as a pull request, which answers the
+    todo it was asked for in, if the submitter was who it was for. Saving
+    to it after updates the pull request.
+    """
+    project = get_project(
+        owner_name, project_name, session, current_user, github=True
+    )
+    todo = get_suggestion(session, project, current_user, number, secret)
+    if todo.direct:
+        raise HTTPException(400, "Saved straight to default branch")
+    repo = get_repo(
+        project=project, user=current_user, session=session, read_only=True
+    )
+    state, token = get_state(session, project, current_user, todo, repo)
+    if token is None or not state.exists:
+        raise HTTPException(400, state.problem or "Nothing saved yet")
+    upstream = str(project.github_repo)
+    head = f"{str(todo.repo).split('/')[0]}:{todo.branch}"
+    name = get_creator_name(todo)
+    note = f"\n\n{req.body.strip()}" if req.body and req.body.strip() else ""
+    resp = github.call_api(
+        "GET",
+        f"/repos/{upstream}/pulls",
+        token,
+        params={"head": head, "state": "open"},
+    )
+    if resp.ok and resp.json():
+        pr_number = int(resp.json()[0]["number"])
+    else:
+        resp = github.call_api(
+            "POST",
+            f"/repos/{upstream}/pulls",
+            token,
+            json={
+                "title": req.title,
+                "head": head,
+                "base": state.default_branch,
+                "body": f"Suggested by {name} on Calkit.{note}",
+                "maintainer_can_modify": True,
+            },
+        )
+        if not resp.ok:
+            raise HTTPException(502, f"Couldn't submit: {resp.text}")
+        pr_number = int(resp.json()["number"])
+    todo.title = req.title
+    todo.body = req.body or todo.body
+    todo.pr_number = pr_number
+    set_suggestion_state(todo, "submitted")
+    todo.waiting_on = "assignee"
+    todo.updated = utcnow()
+    session.add(todo)
+    # Whoever asked for it hears back, with the ask done, if it was theirs
+    parent = session.get(Todo, todo.parent_id) if todo.parent_id else None
+    if (
+        parent is not None
+        and parent.status == "open"
+        and is_assignee(session, project, parent, current_user)
+    ):
+        session.add(
+            TodoReply(
+                todo_id=parent.id,
+                user_id=current_user.id if current_user else None,
+                link_id=todo.link_id,
+                guest_name=todo.guest_name,
+                body=f"Submitted suggestion #{todo.number}",
+            )
+        )
+        set_status(parent, "done")
+        session.add(parent)
+    session.commit()
+    session.refresh(todo)
+    return get_state(session, project, current_user, todo, repo)[0]

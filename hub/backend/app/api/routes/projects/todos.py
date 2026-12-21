@@ -1,0 +1,1228 @@
+"""Todos: what someone has to do on a project, like GitHub issues and pull
+requests flattened into one thing: a plain ask, e.g., to review a draft or
+try another fit, a comment to address, or suggested changes to review.
+
+One person owns each, or, with no assignee, the project's writers, or, for
+one sent through a link anyone can use, whoever has it. Sending one grants
+what doing it needs, e.g., commenting on a document, to the assignee, or
+through a link, emailed to someone without an account. Its conversation is
+its replies, which pass the turn between whoever made it and whoever it's
+assigned to, and what comes back answering it, e.g., a reviewer's comments,
+are todos of their own, whose parent it is.
+
+Comment and suggestion todos are made in ``comment_todos`` and
+``suggestions``, since they carry more.
+"""
+
+import logging
+import secrets
+import uuid
+from collections.abc import Sequence
+from datetime import datetime, timedelta
+from typing import Any, Literal
+
+from fastapi import APIRouter, Header, HTTPException
+from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import Session, and_, col, func, or_, select
+
+import app.projects
+from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
+from app.api.routes.projects.access import (
+    Action,
+    Identity,
+    PartAccessPost,
+    can_write,
+    check_grantable,
+    get_current_link,
+    get_link_problem,
+    get_link_url,
+    get_project_with_access,
+    get_url,
+    is_admin,
+    make_link,
+    normalize_target_path,
+    notify,
+    send_todo_email,
+)
+from app.config import settings
+from app.core import utcnow
+from app.models import (
+    AccessLink,
+    Account,
+    Project,
+    ProjectPartAccess,
+    Todo,
+    TodoReply,
+    User,
+    UserOrgMembership,
+    UserProjectAccess,
+)
+from app.models.core import ROLE_IDS
+from app.security import decrypt_secret, hash_refresh_token
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+# What makes a todo made by someone not signed in theirs, which their
+# browser keeps
+SecretHeader = Header(default=None, alias="X-Todo-Secret")
+
+# How long a personal link lasts unless said otherwise
+LINK_DAYS = 30
+
+
+class TodoPost(BaseModel):
+    title: str = Field(min_length=1, max_length=255)
+    body: str | None = Field(default=None, max_length=20_000)
+    due: datetime | None = None
+    # What it's about, e.g., section "conclusion" of "paper/paper.tex",
+    # which may not exist yet
+    target_kind: str | None = Field(default=None, max_length=32)
+    target_path: str | None = Field(default=None, max_length=1024)
+    target_key: str | None = Field(default=None, max_length=255)
+    parent_number: int | None = None
+    # Who it's for: a Calkit user, or an email, sent a link of their own if
+    # they have no account, or else the project's writers
+    assignee_account_name: str | None = Field(default=None, max_length=255)
+    assignee_email: EmailStr | None = None
+    assignee_name: str | None = Field(default=None, max_length=255)
+    # What doing it needs, granted on its target, or what encloses it
+    grant: Action | None = None
+    # Whether comments go straight into the source; by default, a personal
+    # link's do
+    trusted: bool | None = None
+    # A link anyone can use for it, rather than a person
+    link: bool = False
+    link_identity: Identity = "anyone"
+    expires_days: int | None = Field(default=None, ge=1, le=365)
+    send_email: bool = True
+
+
+class TodoPublic(BaseModel):
+    id: uuid.UUID
+    number: int
+    owner_name: str
+    project_name: str
+    title: str | None = None
+    body: str | None = None
+    due: datetime | None = None
+    target_kind: str | None = None
+    target_path: str | None = None
+    target_key: str | None = None
+    kind: Literal["comment", "suggestion"] | None = None
+    parent_number: int | None = None
+    # Who made it, marked when no one signed in for the name
+    creator: str
+    creator_account_name: str | None = None
+    # Who it's for: a user, an email, a link's recipient or whoever has it,
+    # or, with none of those, the project's writers
+    assignee: str | None = None
+    assignee_account_name: str | None = None
+    assignee_email: str | None = None
+    has_link: bool = False
+    waiting_on: Literal["assignee", "creator"]
+    status: Literal["open", "done", "dismissed"]
+    closed: datetime | None = None
+    reminded: datetime | None = None
+    created: datetime
+    updated: datetime
+    n_replies: int = 0
+    # What came back answering it, e.g., a reviewer's comments
+    n_children: int = 0
+    n_children_open: int = 0
+    # Whether it's the user's own, or whoever has its secret
+    mine: bool = False
+    # Whether the user's turn it is
+    needs_user: bool = False
+    # A comment's document, source file, where, and state
+    doc_path: str | None = None
+    path: str | None = None
+    highlight: str | None = None
+    pdf_highlight: dict[str, Any] | None = None
+    thread_id: str | None = None
+    comment_state: Literal["pending", "in_source", "rejected"] | None = None
+    # A suggestion's branch, the fork it's in, if any, and pull request
+    branch: str | None = None
+    fork: str | None = None
+    pr_number: int | None = None
+    pr_url: str | None = None
+    direct: bool = False
+    suggestion_state: (
+        Literal["draft", "submitted", "merged", "closed"] | None
+    ) = None
+    n_commits: int = 0
+    # The link it was sent through, for whoever can copy it again
+    link_url: str | None = None
+
+
+class TodoCreated(TodoPublic):
+    # For someone not signed in, what makes it and later ones theirs, shown
+    # only when it's made
+    secret: str | None = None
+    emailed: bool = False
+    notified: bool = False
+
+
+class TodoPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    body: str | None = Field(default=None, max_length=20_000)
+    due: datetime | None = None
+    clear_due: bool = False
+    status: Literal["open", "done", "dismissed"] | None = None
+    waiting_on: Literal["assignee", "creator"] | None = None
+    assignee_account_name: str | None = Field(default=None, max_length=255)
+    # To the project's writers
+    unassign: bool = False
+
+
+class TodoReplyPost(BaseModel):
+    body: str = Field(min_length=1, max_length=20_000)
+    # Closing it too, e.g., "Done"
+    status: Literal["done", "dismissed"] | None = None
+
+
+class TodoReplyPublic(BaseModel):
+    id: uuid.UUID
+    author: str
+    account_name: str | None = None
+    body: str
+    created: datetime
+
+
+def get_project(
+    owner_name: str,
+    project_name: str,
+    session: Session,
+    user: User | None,
+    github: bool = False,
+) -> Project:
+    """A project the user, or whoever has the request's link, can read,
+    with a GitHub repo, if that's needed."""
+    project = app.projects.get_project(
+        session=session,
+        owner_name=owner_name,
+        project_name=project_name,
+        current_user=user,
+        min_access_level="read",
+    )
+    if github and not project.github_repo:
+        raise HTTPException(409, "Project has no GitHub repo")
+    return project
+
+
+def get_user_name(user: User) -> str:
+    account = user.account.name
+    return f"{user.full_name} (@{account})" if user.full_name else account
+
+
+def get_creator_name(todo: Todo) -> str:
+    """Who made a todo, for its card and its commits: a user, a link's
+    recipient, vouched for by whoever sent it, or a name anyone could give,
+    marked as such."""
+    if todo.created_by is not None:
+        return get_user_name(todo.created_by)
+    if todo.link is not None and todo.link.recipient_name:
+        return todo.link.recipient_name
+    return f"{todo.guest_name or 'Someone with link'} (not signed in)"
+
+
+def get_trailer(todo: Todo) -> str:
+    """The trailer crediting a todo's creator in a commit someone else
+    makes: as a co-author, linked to whichever GitHub account has their
+    email, only if it's theirs for sure, i.e., verified, or vouched for by
+    whoever sent them a link, and otherwise named, unlinked."""
+    user = todo.created_by
+    if user is not None:
+        name = user.full_name or user.account.name
+        if user.email_verified:
+            return f"Co-authored-by: {name} <{user.email}>"
+        if user.github_username:
+            email = f"{user.github_username}@users.noreply.github.com"
+            return f"Co-authored-by: {name} <{email}>"
+        return f"Suggested-by: {get_user_name(user)}"
+    link = todo.link
+    if link is not None and link.recipient_name and link.recipient_email:
+        return (
+            f"Co-authored-by: {link.recipient_name} <{link.recipient_email}>"
+        )
+    return f"Suggested-by: {get_creator_name(todo)}"
+
+
+def is_mine(todo: Todo, user: User | None, secret: str | None) -> bool:
+    """Whether a user made a todo, or whoever has its secret, or the link
+    the request came with, for one made through a personal link."""
+    if user is not None and todo.created_by_user_id == user.id:
+        return True
+    if (
+        todo.created_by_user_id is None
+        and todo.secret_hash
+        and secret
+        and secrets.compare_digest(
+            hash_refresh_token(secret), todo.secret_hash
+        )
+    ):
+        return True
+    return False
+
+
+def is_link_holder(session: Session, todo: Todo, user: User | None) -> bool:
+    """Whether the request came with the usable link a todo was sent
+    through."""
+    link = get_current_link(session)
+    return (
+        link is not None
+        and link.todo_id == todo.id
+        and get_link_problem(link, user) is None
+    )
+
+
+def is_assignee(
+    session: Session, project: Project, todo: Todo, user: User | None
+) -> bool:
+    """Whether it's a user's, or the link holder's, to do."""
+    if user is not None:
+        if todo.assignee_user_id == user.id:
+            return True
+        if (
+            todo.assignee_email
+            and todo.assignee_user_id is None
+            and user.email_verified
+            and user.email.lower() == todo.assignee_email.lower()
+        ):
+            return True
+    if todo.assignee_user_id is None and not todo.assignee_email:
+        links = get_links(session, [todo.id])
+        if not links.get(todo.id):
+            return can_write(project)
+    return is_link_holder(session, todo, user)
+
+
+def can_see(
+    project: Project, todo: Todo, user: User | None, secret: str | None
+) -> bool:
+    """Whether someone who can read a project can see a todo on it, which
+    is all of them, as with GitHub issues, but what's pending on the hub,
+    e.g., an untrusted person's comment, or a draft, which only whoever
+    made it and the project's writers see."""
+    staged = todo.comment_state in ("pending", "rejected") or (
+        todo.suggestion_state == "draft"
+    )
+    return not staged or can_write(project) or is_mine(todo, user, secret)
+
+
+def get_links(
+    session: Session, todo_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, list[AccessLink]]:
+    """The links todos were sent through, by todo."""
+    out: dict[uuid.UUID, list[AccessLink]] = {}
+    if not todo_ids:
+        return out
+    for link in session.exec(
+        select(AccessLink).where(col(AccessLink.todo_id).in_(todo_ids))
+    ).all():
+        assert link.todo_id is not None
+        out.setdefault(link.todo_id, []).append(link)
+    return out
+
+
+def to_public_list(
+    session: Session,
+    todos: Sequence[Todo],
+    user: User | None,
+    secret: str | None = None,
+    projects: dict[uuid.UUID, Project] | None = None,
+) -> list[TodoPublic]:
+    """Todos as shown, counting what's on each in a few queries, with the
+    user's access to their projects, if known."""
+    ids = [t.id for t in todos]
+    n_replies: dict[uuid.UUID, int] = {}
+    children: dict[uuid.UUID, tuple[int, int]] = {}
+    parents: dict[uuid.UUID, int] = {}
+    if ids:
+        n_replies = dict(
+            session.exec(
+                select(TodoReply.todo_id, func.count())
+                .where(col(TodoReply.todo_id).in_(ids))
+                .group_by(col(TodoReply.todo_id))
+            ).all()
+        )
+        for parent_id, status, n in session.exec(
+            select(Todo.parent_id, Todo.status, func.count())
+            .where(col(Todo.parent_id).in_(ids))
+            .group_by(col(Todo.parent_id), col(Todo.status))
+        ).all():
+            assert parent_id is not None
+            total, n_open = children.get(parent_id, (0, 0))
+            children[parent_id] = (
+                total + n,
+                n_open + (n if status == "open" else 0),
+            )
+        parent_ids = [t.parent_id for t in todos if t.parent_id]
+        if parent_ids:
+            parents = dict(
+                session.exec(
+                    select(Todo.id, Todo.number).where(
+                        col(Todo.id).in_(parent_ids)
+                    )
+                ).all()
+            )
+    links = get_links(session, ids)
+    out = []
+    for t in todos:
+        project = (projects or {}).get(t.project_id) or t.project
+        writer = can_write(project)
+        anchor = t.anchor or {}
+        pdf = anchor.get("pdf_highlight")
+        upstream = project.github_repo
+        todo_links = links.get(t.id, [])
+        assignee = None
+        if t.assignee is not None:
+            assignee = get_user_name(t.assignee)
+        elif t.assignee_email:
+            assignee = t.assignee_email
+        elif todo_links:
+            assignee = todo_links[0].recipient_name or "Anyone with link"
+        mine = is_mine(t, user, secret)
+        own_turn = t.status == "open" and (
+            (t.waiting_on == "creator" and mine)
+            or (
+                t.waiting_on == "assignee"
+                and user is not None
+                # Not a draft, which isn't anyone's to review yet
+                and t.suggestion_state != "draft"
+                and (
+                    t.assignee_user_id == user.id
+                    or (
+                        t.assignee_user_id is None
+                        and not t.assignee_email
+                        and not todo_links
+                        and writer
+                    )
+                )
+            )
+        )
+        n_total, n_open = children.get(t.id, (0, 0))
+        out.append(
+            TodoPublic(
+                id=t.id,
+                number=t.number,
+                owner_name=project.owner_account.name,
+                project_name=project.address,
+                title=t.title,
+                body=t.body,
+                due=t.due,
+                target_kind=t.target_kind,
+                target_path=t.target_path,
+                target_key=t.target_key,
+                kind=t.kind,
+                parent_number=parents.get(t.parent_id)
+                if t.parent_id
+                else None,
+                creator=get_creator_name(t),
+                creator_account_name=t.created_by.account.name
+                if t.created_by
+                else None,
+                assignee=assignee,
+                assignee_account_name=t.assignee.account.name
+                if t.assignee
+                else None,
+                assignee_email=t.assignee_email
+                if writer
+                or (user is not None and t.created_by_user_id == user.id)
+                else None,
+                has_link=bool(todo_links),
+                waiting_on=t.waiting_on,
+                status=t.status,
+                closed=t.closed,
+                reminded=t.reminded,
+                created=t.created,
+                updated=t.updated,
+                n_replies=n_replies.get(t.id, 0),
+                n_children=n_total,
+                n_children_open=n_open,
+                mine=mine,
+                needs_user=own_turn,
+                doc_path=t.doc_path,
+                path=t.path,
+                highlight=anchor.get("highlight")
+                or ((pdf or {}).get("content") or {}).get("text"),
+                pdf_highlight=pdf,
+                thread_id=t.thread_id,
+                comment_state=t.comment_state,
+                branch=t.branch,
+                fork=t.repo if t.repo and t.repo != upstream else None,
+                pr_number=t.pr_number,
+                pr_url=f"https://github.com/{upstream}/pull/{t.pr_number}"
+                if t.pr_number
+                else None,
+                direct=t.direct,
+                suggestion_state=t.suggestion_state,
+                n_commits=len(t.commit_shas),
+                link_url=next(
+                    (
+                        url
+                        for lk in todo_links
+                        if (url := get_link_url(lk, user, project))
+                    ),
+                    None,
+                ),
+            )
+        )
+    return out
+
+
+def to_public(
+    session: Session, todo: Todo, user: User | None, secret: str | None = None
+) -> TodoPublic:
+    return to_public_list(session, [todo], user, secret)[0]
+
+
+def add_todo(session: Session, todo: Todo) -> Todo:
+    """Add a todo numbered after its project's latest, trying again if
+    another took the number first, and commit it."""
+    for attempt in range(3):
+        todo.number = (
+            session.exec(
+                select(func.max(Todo.number)).where(
+                    Todo.project_id == todo.project_id
+                )
+            ).one()
+            or 0
+        ) + 1
+        session.add(todo)
+        try:
+            session.commit()
+            break
+        except IntegrityError:
+            session.rollback()
+            if attempt == 2:
+                raise HTTPException(409, "Couldn't number todo; retry")
+    session.refresh(todo)
+    return todo
+
+
+def get_todo(session: Session, project: Project, number: int) -> Todo:
+    todo = session.exec(
+        select(Todo).where(
+            Todo.project_id == project.id, Todo.number == number
+        )
+    ).first()
+    if todo is None:
+        raise HTTPException(404, "Todo not found")
+    return todo
+
+
+def get_parent(
+    session: Session, project: Project, number: int | None
+) -> Todo | None:
+    return get_todo(session, project, number) if number is not None else None
+
+
+def set_status(
+    todo: Todo, status: Literal["open", "done", "dismissed"]
+) -> None:
+    if status == todo.status:
+        return
+    todo.status = status
+    todo.closed = None if status == "open" else utcnow()
+    todo.updated = utcnow()
+
+
+def get_writable_clause(user: User) -> Any:
+    """A SQL predicate for projects a user can write to: their own, those
+    of orgs they write for, and those granted them, or nested in one that
+    is, since a grant is kept on the top-level project.
+    """
+    write_roles = [ROLE_IDS["write"], ROLE_IDS["admin"], ROLE_IDS["owner"]]
+    granted = select(UserProjectAccess.project_id).where(
+        UserProjectAccess.user_id == user.id,
+        col(UserProjectAccess.role_id).in_(write_roles),
+    )
+    org_accounts = select(Account.id).where(
+        col(Account.org_id).in_(
+            select(UserOrgMembership.org_id).where(
+                UserOrgMembership.user_id == user.id,
+                col(UserOrgMembership.role_id).in_(write_roles),
+            )
+        )
+    )
+    return or_(
+        Project.owner_account_id == user.account.id,
+        col(Project.owner_account_id).in_(org_accounts),
+        col(Project.id).in_(granted),
+        col(Project.superproject_id).in_(granted),
+    )
+
+
+def get_frontend_url(project: Project, number: int) -> str:
+    return (
+        f"{settings.frontend_host.rstrip('/')}/{project.owner_account.name}/"
+        f"{project.address}/collaboration?todo={number}"
+    )
+
+
+@router.post("/projects/{owner_name}/{project_name}/todos")
+def post_project_todo(
+    owner_name: str,
+    project_name: str,
+    req: TodoPost,
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> TodoCreated:
+    """Make a todo, for oneself, someone else, or anyone with a link,
+    granting what doing it needs, and notifying and emailing whoever it's
+    for.
+
+    Someone who can't write to the project only asks its writers, granting
+    nothing, e.g., a writer asking for another fit.
+    """
+    project = get_project(owner_name, project_name, session, current_user)
+    writer = can_write(project)
+    assigning = bool(req.assignee_account_name or req.assignee_email)
+    if not writer and (assigning or req.grant or req.link):
+        raise HTTPException(403, "Only writers assign or grant")
+    parent = get_parent(session, project, req.parent_number)
+    target_path = normalize_target_path(req.target_path)
+    # Who it's for, if a Calkit user, by account name, or an email they're
+    # known to have
+    assignee: User | None = None
+    if req.assignee_account_name:
+        account = session.exec(
+            select(Account).where(Account.name == req.assignee_account_name)
+        ).first()
+        if account is None or account.user is None:
+            raise HTTPException(404, f"No user {req.assignee_account_name}")
+        assignee = account.user
+    elif req.assignee_email:
+        assignee = session.exec(
+            select(User).where(
+                func.lower(User.email) == str(req.assignee_email).lower()
+            )
+        ).first()
+        if assignee is not None and not assignee.email_verified:
+            assignee = None
+    assignee_email = (
+        str(req.assignee_email)
+        if req.assignee_email and not assignee
+        else None
+    )
+    personal = assignee_email is not None
+    if personal and req.link:
+        raise HTTPException(400, "Link is for anyone or assignee, not both")
+    # What doing it needs, on its target, or what encloses it, e.g., a
+    # section's document, which someone without an account needs at least
+    # to view through their link
+    action = req.grant or ("view" if personal else None)
+    grant: PartAccessPost | None = None
+    if action is not None:
+        grant = PartAccessPost(
+            target_kind="path"
+            if req.target_kind == "path"
+            else ("document" if target_path else "project"),
+            target_path=target_path,
+            action=action,
+            trusted=req.trusted if req.trusted is not None else personal,
+        )
+    # Someone who can't read a private project reads it once they have
+    # access to part of it
+    assignee_project = (
+        get_project_with_access(session, project.root, assignee)
+        if assignee is not None
+        else None
+    )
+    assignee_reads = (
+        assignee_project is not None
+        and assignee_project.current_user_access is not None
+    )
+    assignee_writes = assignee_project is not None and can_write(
+        assignee_project
+    )
+    if assignee_project is not None:
+        # The request's project's access was replaced by the assignee's
+        project = get_project(owner_name, project_name, session, current_user)
+    if grant is not None and not assignee_writes:
+        check_grantable(
+            project,
+            [grant],
+            None,
+            req.link_identity if req.link or personal else None,
+        )
+    if assignee is not None and not assignee_reads and not is_admin(project):
+        raise HTTPException(403, "Only admins can grant access")
+    if req.link and grant is None:
+        raise HTTPException(400, "Access needed for link")
+    todo = Todo(
+        project_id=project.id,
+        number=0,
+        title=req.title,
+        body=req.body,
+        due=req.due,
+        target_kind=req.target_kind,
+        target_path=target_path,
+        target_key=req.target_key,
+        parent_id=parent.id if parent else None,
+        created_by_user_id=current_user.id,
+        assignee_user_id=assignee.id if assignee else None,
+        assignee_email=assignee_email,
+    )
+    todo = add_todo(session, todo)
+    # Granted, through a link, or to the assignee, who also reads a
+    # private project
+    token = None
+    expires = (
+        utcnow() + timedelta(days=req.expires_days or LINK_DAYS)
+        if req.link or personal or req.expires_days
+        else None
+    )
+    if grant is not None and (req.link or personal):
+        _, token = make_link(
+            session,
+            project,
+            current_user,
+            part_access=[grant],
+            identity="anyone" if personal else req.link_identity,
+            recipient_name=req.assignee_name if personal else None,
+            recipient_email=assignee_email,
+            expires=expires,
+            todo_id=todo.id,
+        )
+    elif grant is not None and assignee is not None and not assignee_writes:
+        session.add(
+            ProjectPartAccess(
+                project_id=project.id,
+                target_kind=grant.target_kind,
+                target_path=grant.target_path,
+                action=grant.action,
+                trusted=grant.trusted,
+                user_id=assignee.id,
+                todo_id=todo.id,
+                granted_by_user_id=current_user.id,
+                expires=expires,
+            )
+        )
+    if assignee is not None and not assignee_reads:
+        session.add(
+            UserProjectAccess(
+                user_id=assignee.id,
+                project_id=project.root.id,
+                role_id=ROLE_IDS["read"],
+                invited_by_user_id=current_user.id,
+            )
+        )
+    requester = current_user.full_name or current_user.account.name
+    notified = False
+    if assignee is not None and assignee.id != current_user.id:
+        notify(
+            session,
+            assignee.id,
+            project,
+            f"{requester} asked you to: {req.title}",
+            f"/{project.owner_account.name}/{project.address}"
+            f"/collaboration?todo={todo.number}",
+        )
+        notified = True
+    session.commit()
+    session.refresh(todo)
+    emailed = False
+    email_to = assignee_email or (
+        assignee.email
+        if assignee is not None and assignee.id != current_user.id
+        else None
+    )
+    if req.send_email and email_to:
+        emailed = send_todo_email(
+            email_to,
+            project_name=project.address,
+            requester=requester,
+            title=req.title,
+            message=req.body,
+            due=req.due,
+            link=get_url(token)
+            if token
+            else get_frontend_url(project, todo.number),
+        )
+    out = to_public(session, todo, current_user)
+    if token is not None:
+        out.link_url = get_url(token)
+    return TodoCreated(**out.model_dump(), emailed=emailed, notified=notified)
+
+
+@router.get("/projects/{owner_name}/{project_name}/todos")
+def get_project_todos(
+    owner_name: str,
+    project_name: str,
+    session: SessionDep,
+    current_user: CurrentUserOptional,
+    status: Literal["open", "closed", "all"] = "open",
+    kind: Literal["comment", "suggestion", "plain"] | None = None,
+    doc_path: str | None = None,
+    parent_number: int | None = None,
+    mine: bool = False,
+    secret: str | None = SecretHeader,
+) -> list[TodoPublic]:
+    """A project's todos, as anyone who can read it sees them, or the
+    user's own, latest first, picking up its pull requests made elsewhere,
+    and those merged or closed since, for its writers.
+    """
+    from app.api.routes.projects import suggestions
+
+    project = get_project(owner_name, project_name, session, current_user)
+    if (
+        can_write(project)
+        and current_user is not None
+        and kind in (None, "suggestion")
+        and status != "closed"
+    ):
+        suggestions.import_pull_requests(session, project, current_user)
+    query = select(Todo).where(Todo.project_id == project.id)
+    if status == "open":
+        query = query.where(Todo.status == "open")
+    elif status == "closed":
+        query = query.where(Todo.status != "open")
+    if kind == "plain":
+        query = query.where(col(Todo.kind).is_(None))
+    elif kind is not None:
+        query = query.where(Todo.kind == kind)
+    if doc_path is not None:
+        query = query.where(Todo.doc_path == doc_path)
+    if parent_number is not None:
+        parent = get_todo(session, project, parent_number)
+        query = query.where(Todo.parent_id == parent.id)
+    if mine:
+        clauses = []
+        if current_user is not None:
+            clauses.append(col(Todo.created_by_user_id) == current_user.id)
+        if secret:
+            clauses.append(col(Todo.secret_hash) == hash_refresh_token(secret))
+        link = get_current_link(session)
+        if link is not None and link.recipient_name:
+            clauses.append(col(Todo.link_id) == link.id)
+        if not clauses:
+            return []
+        query = query.where(or_(*clauses))
+    todos = session.exec(
+        query.order_by(col(Todo.updated).desc()).limit(500)
+    ).all()
+    for t in todos:
+        if t.kind == "suggestion":
+            suggestions.refresh_status(session, project, current_user, t)
+    return to_public_list(
+        session,
+        [
+            t
+            for t in todos
+            if can_see(project, t, current_user, secret)
+            # Leaving out those that finished just now, or started again
+            and (status == "all" or (t.status == "open") == (status == "open"))
+        ],
+        current_user,
+        secret,
+        projects={project.id: project},
+    )
+
+
+@router.get("/user/todos")
+def get_user_todos(
+    session: SessionDep,
+    current_user: CurrentUser,
+    view: Literal["for-you", "sent", "all"] = "for-you",
+    status: Literal["open", "closed", "all"] = "open",
+) -> list[TodoPublic]:
+    """Todos across projects: for the user, i.e., theirs to do, or
+    answering theirs, or what they sent others, with what came back, soonest
+    due first, then the latest.
+    """
+    # Someone sent a todo by email has it once they've verified it
+    if current_user.email_verified:
+        for t in session.exec(
+            select(Todo).where(
+                col(Todo.assignee_user_id).is_(None),
+                func.lower(Todo.assignee_email) == current_user.email.lower(),
+            )
+        ).all():
+            t.assignee_user_id = current_user.id
+            session.add(t)
+        session.commit()
+    sent_by_link = select(AccessLink.todo_id).where(
+        col(AccessLink.todo_id).is_not(None)
+    )
+    to_writers = and_(
+        col(Todo.assignee_user_id).is_(None),
+        col(Todo.assignee_email).is_(None),
+        col(Todo.id).not_in(sent_by_link),
+        col(Todo.project_id).in_(
+            select(Project.id).where(get_writable_clause(current_user))
+        ),
+    )
+    assigned = and_(
+        or_(Todo.assignee_user_id == current_user.id, to_writers),
+        # Not drafts, which aren't anyone's to review yet
+        or_(
+            col(Todo.suggestion_state).is_(None),
+            col(Todo.suggestion_state) != "draft",
+        ),
+    )
+    # Open ones whose turn it is, and closed ones that were theirs
+    for_you = (
+        or_(
+            and_(Todo.waiting_on == "assignee", assigned),
+            and_(
+                Todo.waiting_on == "creator",
+                Todo.created_by_user_id == current_user.id,
+            ),
+        )
+        if status == "open"
+        else assigned
+    )
+    sent = and_(
+        Todo.created_by_user_id == current_user.id,
+        or_(
+            col(Todo.assignee_user_id).is_(None),
+            Todo.assignee_user_id != current_user.id,
+        ),
+    )
+    query = select(Todo)
+    if view == "for-you":
+        query = query.where(for_you)
+    elif view == "sent":
+        query = query.where(sent)
+    else:
+        query = query.where(or_(for_you, sent))
+    if status == "open":
+        query = query.where(Todo.status == "open")
+    elif status == "closed":
+        query = query.where(Todo.status != "open")
+    todos = session.exec(
+        query.order_by(col(Todo.updated).desc()).limit(500)
+    ).all()
+    # Each project with the user's access, which decides what they see
+    projects: dict[uuid.UUID, Project] = {}
+    visible = []
+    for t in todos:
+        if t.project_id not in projects:
+            projects[t.project_id] = get_project_with_access(
+                session, t.project, current_user
+            )
+        project = projects[t.project_id]
+        if project.current_user_access is None and t.assignee_user_id != (
+            current_user.id
+        ):
+            continue
+        if can_see(project, t, current_user, None):
+            visible.append(t)
+    far = datetime.max
+
+    def get_sort_key(t: Todo) -> tuple[datetime, float]:
+        return (t.due or far, -t.updated.timestamp())
+
+    visible.sort(key=get_sort_key)
+    return to_public_list(session, visible, current_user, projects=projects)
+
+
+@router.get("/projects/{owner_name}/{project_name}/todos/{number}")
+def get_project_todo(
+    owner_name: str,
+    project_name: str,
+    number: int,
+    session: SessionDep,
+    current_user: CurrentUserOptional,
+    secret: str | None = SecretHeader,
+) -> TodoPublic:
+    project = get_project(owner_name, project_name, session, current_user)
+    todo = get_todo(session, project, number)
+    if not can_see(project, todo, current_user, secret):
+        raise HTTPException(404, "Todo not found")
+    if todo.kind == "suggestion":
+        from app.api.routes.projects import suggestions
+
+        suggestions.refresh_status(session, project, current_user, todo)
+    return to_public(session, todo, current_user, secret)
+
+
+@router.patch("/projects/{owner_name}/{project_name}/todos/{number}")
+def patch_project_todo(
+    owner_name: str,
+    project_name: str,
+    number: int,
+    req: TodoPatch,
+    session: SessionDep,
+    current_user: CurrentUserOptional,
+    secret: str | None = SecretHeader,
+) -> TodoPublic:
+    """Change a todo, e.g., mark it done, for whoever made it, whoever it's
+    for, or the project's writers, who reject a pending comment by
+    dismissing it, and alone reassign one.
+    """
+    project = get_project(owner_name, project_name, session, current_user)
+    todo = get_todo(session, project, number)
+    if not can_see(project, todo, current_user, secret):
+        raise HTTPException(404, "Todo not found")
+    writer = can_write(project)
+    mine = is_mine(todo, current_user, secret)
+    assigned = is_assignee(session, project, todo, current_user)
+    if not (writer or mine or assigned):
+        raise HTTPException(403, "Not yours to change")
+    if req.title is not None or req.body is not None:
+        if not (writer or mine):
+            raise HTTPException(403, "Only its maker or writers can edit it")
+        if req.title is not None:
+            todo.title = req.title
+        if req.body is not None:
+            todo.body = req.body
+    if req.due is not None or req.clear_due:
+        todo.due = None if req.clear_due else req.due
+    if req.assignee_account_name is not None or req.unassign:
+        if not writer:
+            raise HTTPException(403, "Only writers reassign")
+        if req.unassign:
+            todo.assignee_user_id = None
+        else:
+            account = session.exec(
+                select(Account).where(
+                    Account.name == req.assignee_account_name
+                )
+            ).first()
+            if account is None or account.user is None:
+                raise HTTPException(
+                    404, f"No user {req.assignee_account_name}"
+                )
+            target = get_project_with_access(session, project, account.user)
+            if target.current_user_access is None:
+                raise HTTPException(409, "They can't read the project")
+            project = get_project(
+                owner_name, project_name, session, current_user
+            )
+            todo.assignee_user_id = account.user.id
+        todo.assignee_email = None
+        todo.waiting_on = "assignee"
+    if req.waiting_on is not None:
+        todo.waiting_on = req.waiting_on
+    if req.status is not None:
+        # What's pending is accepted into the source, and a suggestion's
+        # state follows its pull request
+        if todo.comment_state == "pending" and req.status == "done":
+            raise HTTPException(409, "Accept comment to put it in source")
+        if todo.comment_state == "pending" and req.status == "dismissed":
+            if not writer:
+                raise HTTPException(403, "Only writers reject; delete instead")
+            todo.comment_state = "rejected"
+        if todo.suggestion_state == "submitted" and req.status != "open":
+            raise HTTPException(409, "Merge or close its pull request")
+        if todo.suggestion_state == "draft" and req.status == "dismissed":
+            todo.suggestion_state = "closed"
+        set_status(todo, req.status)
+    todo.updated = utcnow()
+    session.add(todo)
+    session.commit()
+    session.refresh(todo)
+    return to_public(session, todo, current_user, secret)
+
+
+@router.delete("/projects/{owner_name}/{project_name}/todos/{number}")
+def delete_project_todo(
+    owner_name: str,
+    project_name: str,
+    number: int,
+    session: SessionDep,
+    current_user: CurrentUserOptional,
+    secret: str | None = SecretHeader,
+) -> None:
+    """Withdraw a comment of one's own still pending on the hub, so it's
+    never in the project's history, or delete a todo with nothing in the
+    project yet, for whoever made it or an admin."""
+    project = get_project(owner_name, project_name, session, current_user)
+    todo = get_todo(session, project, number)
+    if not can_see(project, todo, current_user, secret):
+        raise HTTPException(404, "Todo not found")
+    if not (is_mine(todo, current_user, secret) or is_admin(project)):
+        raise HTTPException(403, "Not yours to delete")
+    if todo.comment_state == "in_source" or todo.suggestion_state in (
+        "submitted",
+        "merged",
+    ):
+        raise HTTPException(409, "In project already; dismiss instead")
+    session.delete(todo)
+    session.commit()
+
+
+def get_reply_author(reply: TodoReply) -> str:
+    if reply.user is not None:
+        return get_user_name(reply.user)
+    if reply.link is not None and reply.link.recipient_name:
+        return reply.link.recipient_name
+    return f"{reply.guest_name or 'Someone with link'} (not signed in)"
+
+
+@router.get("/projects/{owner_name}/{project_name}/todos/{number}/replies")
+def get_project_todo_replies(
+    owner_name: str,
+    project_name: str,
+    number: int,
+    session: SessionDep,
+    current_user: CurrentUserOptional,
+    secret: str | None = SecretHeader,
+) -> list[TodoReplyPublic]:
+    """A todo's conversation, oldest first."""
+    project = get_project(owner_name, project_name, session, current_user)
+    todo = get_todo(session, project, number)
+    if not can_see(project, todo, current_user, secret):
+        raise HTTPException(404, "Todo not found")
+    replies = session.exec(
+        select(TodoReply)
+        .where(TodoReply.todo_id == todo.id)
+        .order_by(col(TodoReply.created))
+    ).all()
+    return [
+        TodoReplyPublic(
+            id=r.id,
+            author=get_reply_author(r),
+            account_name=r.user.account.name if r.user else None,
+            body=r.body,
+            created=r.created,
+        )
+        for r in replies
+    ]
+
+
+@router.post("/projects/{owner_name}/{project_name}/todos/{number}/replies")
+def post_project_todo_reply(
+    owner_name: str,
+    project_name: str,
+    number: int,
+    req: TodoReplyPost,
+    session: SessionDep,
+    current_user: CurrentUserOptional,
+    secret: str | None = SecretHeader,
+) -> TodoReplyPublic:
+    """Reply to a todo, passing the turn from whoever it's waiting on to
+    the other, and closing it, e.g., "Done", for whoever can.
+
+    Anyone signed in who can read the project replies, as on a GitHub
+    issue, and whoever was sent it through a link, or made it without an
+    account.
+    """
+    project = get_project(owner_name, project_name, session, current_user)
+    todo = get_todo(session, project, number)
+    if not can_see(project, todo, current_user, secret):
+        raise HTTPException(404, "Todo not found")
+    mine = is_mine(todo, current_user, secret)
+    link = get_current_link(session) if current_user is None else None
+    holder = is_link_holder(session, todo, current_user)
+    if current_user is None and not (mine or holder):
+        raise HTTPException(403, "Sign in to reply")
+    if mine:
+        todo.waiting_on = "assignee"
+    elif is_assignee(session, project, todo, current_user):
+        todo.waiting_on = "creator"
+    if req.status is not None:
+        if not (
+            mine
+            or can_write(project)
+            or holder
+            or (is_assignee(session, project, todo, current_user))
+        ):
+            raise HTTPException(403, "Not yours to close")
+        if todo.kind is not None:
+            raise HTTPException(409, "Close it from its comment or suggestion")
+        set_status(todo, req.status)
+    reply = TodoReply(
+        todo_id=todo.id,
+        user_id=current_user.id if current_user else None,
+        link_id=link.id if link is not None and holder else None,
+        guest_name=todo.guest_name if current_user is None and mine else None,
+        body=req.body,
+    )
+    todo.updated = utcnow()
+    session.add(reply)
+    session.add(todo)
+    # Whoever's turn it is now hears of it
+    to_user = (
+        todo.created_by_user_id
+        if todo.waiting_on == "creator"
+        else todo.assignee_user_id
+    )
+    if to_user is not None and (
+        current_user is None or to_user != current_user.id
+    ):
+        notify(
+            session,
+            to_user,
+            project,
+            f"{get_reply_author(reply) if reply.user or reply.link else 'Someone'}"
+            f" replied: {todo.title or f'#{todo.number}'}",
+            f"/{project.owner_account.name}/{project.address}"
+            f"/collaboration?todo={todo.number}",
+        )
+    session.commit()
+    session.refresh(reply)
+    return TodoReplyPublic(
+        id=reply.id,
+        author=get_reply_author(reply),
+        account_name=reply.user.account.name if reply.user else None,
+        body=reply.body,
+        created=reply.created,
+    )
+
+
+@router.post("/projects/{owner_name}/{project_name}/todos/{number}/reminder")
+def post_project_todo_reminder(
+    owner_name: str,
+    project_name: str,
+    number: int,
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> TodoPublic:
+    """Remind whoever a todo is for, by email and notification, for whoever
+    made it or the project's writers, once a day at most."""
+    project = get_project(owner_name, project_name, session, current_user)
+    todo = get_todo(session, project, number)
+    if not (todo.created_by_user_id == current_user.id or can_write(project)):
+        raise HTTPException(403, "Only its maker or writers remind")
+    if todo.status != "open":
+        raise HTTPException(409, f"Todo {todo.status}")
+    if todo.reminded and todo.reminded > utcnow() - timedelta(days=1):
+        raise HTTPException(429, "Reminded today already")
+    requester = current_user.full_name or current_user.account.name
+    title = todo.title or f"#{todo.number}"
+    email_to = None
+    url = get_frontend_url(project, todo.number)
+    if todo.assignee is not None:
+        email_to = todo.assignee.email
+        notify(
+            session,
+            todo.assignee.id,
+            project,
+            f"{requester} reminded you: {title}",
+            f"/{project.owner_account.name}/{project.address}"
+            f"/collaboration?todo={todo.number}",
+        )
+    else:
+        email_to = todo.assignee_email
+        # Someone sent a personal link gets it again
+        for link in get_links(session, [todo.id]).get(todo.id, []):
+            if link.recipient_email and link.token_encrypted:
+                email_to = email_to or link.recipient_email
+                try:
+                    url = get_url(decrypt_secret(link.token_encrypted))
+                except ValueError:
+                    pass
+    if email_to is None and todo.assignee is None:
+        raise HTTPException(409, "No one to remind")
+    if email_to:
+        send_todo_email(
+            email_to,
+            project_name=project.address,
+            requester=requester,
+            title=title,
+            message=todo.body,
+            due=todo.due,
+            link=url,
+            reminder=True,
+        )
+    todo.reminded = utcnow()
+    session.add(todo)
+    session.commit()
+    session.refresh(todo)
+    return to_public(session, todo, current_user)

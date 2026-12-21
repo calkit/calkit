@@ -5,6 +5,306 @@ export type ClientOptions = {
 }
 
 /**
+ * AccessLinkCreated
+ */
+export type AccessLinkCreated = {
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Owner Name
+   */
+  owner_name: string
+  /**
+   * Project Name
+   */
+  project_name: string
+  /**
+   * Role
+   */
+  role?: string | null
+  /**
+   * Part Access
+   */
+  part_access?: Array<PartAccessPublic>
+  /**
+   * Identity
+   */
+  identity: "anyone" | "account" | "verified"
+  /**
+   * Recipient Name
+   */
+  recipient_name?: string | null
+  /**
+   * Recipient Email
+   */
+  recipient_email?: string | null
+  /**
+   * Todo Number
+   */
+  todo_number?: number | null
+  /**
+   * Expires
+   */
+  expires?: string | null
+  /**
+   * Max Uses
+   */
+  max_uses?: number | null
+  /**
+   * Use Count
+   */
+  use_count?: number
+  /**
+   * Revoked
+   */
+  revoked?: boolean
+  /**
+   * Created By
+   */
+  created_by?: string | null
+  /**
+   * Created
+   */
+  created: string
+  /**
+   * Url
+   */
+  url?: string | null
+  /**
+   * Emailed
+   */
+  emailed?: boolean
+}
+
+/**
+ * AccessLinkCurrent
+ *
+ * What a link gives, for whoever has it.
+ */
+export type AccessLinkCurrent = {
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Owner Name
+   */
+  owner_name: string
+  /**
+   * Project Name
+   */
+  project_name: string
+  /**
+   * Role
+   */
+  role?: string | null
+  /**
+   * Part Access
+   */
+  part_access?: Array<PartAccessPublic>
+  /**
+   * Identity
+   */
+  identity: "anyone" | "account" | "verified"
+  /**
+   * Recipient Name
+   */
+  recipient_name?: string | null
+  /**
+   * Recipient Email
+   */
+  recipient_email?: string | null
+  /**
+   * Todo Number
+   */
+  todo_number?: number | null
+  /**
+   * Expires
+   */
+  expires?: string | null
+  /**
+   * Max Uses
+   */
+  max_uses?: number | null
+  /**
+   * Use Count
+   */
+  use_count?: number
+  /**
+   * Revoked
+   */
+  revoked?: boolean
+  /**
+   * Created By
+   */
+  created_by?: string | null
+  /**
+   * Created
+   */
+  created: string
+  /**
+   * Url
+   */
+  url?: string | null
+  /**
+   * Is Public
+   */
+  is_public: boolean
+  /**
+   * Todo Title
+   */
+  todo_title?: string | null
+  /**
+   * Todo Body
+   */
+  todo_body?: string | null
+  /**
+   * Todo Due
+   */
+  todo_due?: string | null
+  /**
+   * Todo Target Kind
+   */
+  todo_target_kind?: string | null
+  /**
+   * Todo Target Path
+   */
+  todo_target_path?: string | null
+  /**
+   * Todo Target Key
+   */
+  todo_target_key?: string | null
+  /**
+   * Problem
+   */
+  problem?: string | null
+  /**
+   * Needs Sign In
+   */
+  needs_sign_in?: boolean
+}
+
+/**
+ * AccessLinkPatch
+ */
+export type AccessLinkPatch = {
+  /**
+   * Revoked
+   */
+  revoked?: boolean | null
+}
+
+/**
+ * AccessLinkPost
+ */
+export type AccessLinkPost = {
+  /**
+   * Role
+   */
+  role?: "read" | "write" | "admin" | null
+  /**
+   * Part Access
+   */
+  part_access?: Array<PartAccessPost>
+  /**
+   * Identity
+   */
+  identity?: "anyone" | "account" | "verified"
+  /**
+   * Recipient Name
+   */
+  recipient_name?: string | null
+  /**
+   * Recipient Email
+   */
+  recipient_email?: string | null
+  /**
+   * Send Email
+   */
+  send_email?: boolean
+  /**
+   * Expires Days
+   */
+  expires_days?: number | null
+  /**
+   * Max Uses
+   */
+  max_uses?: number | null
+}
+
+/**
+ * AccessLinkPublic
+ */
+export type AccessLinkPublic = {
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Owner Name
+   */
+  owner_name: string
+  /**
+   * Project Name
+   */
+  project_name: string
+  /**
+   * Role
+   */
+  role?: string | null
+  /**
+   * Part Access
+   */
+  part_access?: Array<PartAccessPublic>
+  /**
+   * Identity
+   */
+  identity: "anyone" | "account" | "verified"
+  /**
+   * Recipient Name
+   */
+  recipient_name?: string | null
+  /**
+   * Recipient Email
+   */
+  recipient_email?: string | null
+  /**
+   * Todo Number
+   */
+  todo_number?: number | null
+  /**
+   * Expires
+   */
+  expires?: string | null
+  /**
+   * Max Uses
+   */
+  max_uses?: number | null
+  /**
+   * Use Count
+   */
+  use_count?: number
+  /**
+   * Revoked
+   */
+  revoked?: boolean
+  /**
+   * Created By
+   */
+  created_by?: string | null
+  /**
+   * Created
+   */
+  created: string
+  /**
+   * Url
+   */
+  url?: string | null
+}
+
+/**
  * AccountPublic
  */
 export type AccountPublic = {
@@ -477,474 +777,6 @@ export type BoxAuthStartRequest = {
 }
 
 /**
- * ChangeSetComment
- *
- * A comment the hub writes into a file, for someone asked only to
- * comment, so nothing else they send reaches it: a new thread, or a reply
- * to or resolving one of the file's by its ID.
- */
-export type ChangeSetComment = {
-  /**
-   * Text
-   */
-  text?: string | null
-  /**
-   * Line
-   */
-  line?: number | null
-  /**
-   * Highlight
-   */
-  highlight?: string | null
-  /**
-   * Occurrence
-   */
-  occurrence?: number
-  /**
-   * Thread Id
-   */
-  thread_id?: string | null
-  /**
-   * Resolved
-   */
-  resolved?: boolean | null
-  /**
-   * Pdf Path
-   */
-  pdf_path?: string | null
-  pdf_highlight?: CommentHighlight | null
-}
-
-/**
- * ChangeSetCreated
- */
-export type ChangeSetCreated = {
-  /**
-   * Id
-   */
-  id: string
-  /**
-   * Number
-   */
-  number: number
-  /**
-   * Title
-   */
-  title?: string | null
-  /**
-   * Doc Path
-   */
-  doc_path?: string | null
-  /**
-   * Direct
-   */
-  direct?: boolean
-  /**
-   * Status
-   */
-  status: "open" | "submitted" | "merged" | "closed"
-  /**
-   * User Id
-   */
-  user_id?: string | null
-  /**
-   * Author
-   */
-  author: string
-  /**
-   * Account Name
-   */
-  account_name?: string | null
-  /**
-   * Request Id
-   */
-  request_id?: string | null
-  /**
-   * Branch
-   */
-  branch: string
-  /**
-   * Fork
-   */
-  fork?: string | null
-  /**
-   * Pr Number
-   */
-  pr_number?: number | null
-  /**
-   * Pr Url
-   */
-  pr_url?: string | null
-  /**
-   * N Commits
-   */
-  n_commits?: number
-  /**
-   * Archived
-   */
-  archived?: string | null
-  /**
-   * Created
-   */
-  created: string
-  /**
-   * Updated
-   */
-  updated: string
-  /**
-   * Secret
-   */
-  secret?: string | null
-}
-
-/**
- * ChangeSetFile
- */
-export type ChangeSetFile = {
-  /**
-   * Path
-   */
-  path: string
-  /**
-   * Text
-   */
-  text?: string | null
-  comment?: ChangeSetComment | null
-  /**
-   * Message
-   */
-  message?: string | null
-  /**
-   * Base
-   */
-  base: string
-}
-
-/**
- * ChangeSetPatch
- */
-export type ChangeSetPatch = {
-  /**
-   * Title
-   */
-  title?: string | null
-  /**
-   * Archived
-   */
-  archived?: boolean | null
-}
-
-/**
- * ChangeSetPost
- */
-export type ChangeSetPost = {
-  /**
-   * Doc Path
-   */
-  doc_path?: string | null
-  /**
-   * Title
-   */
-  title?: string | null
-  /**
-   * Request Token
-   */
-  request_token?: string | null
-  /**
-   * Request Id
-   */
-  request_id?: string | null
-  /**
-   * Direct
-   */
-  direct?: boolean
-  /**
-   * Author Name
-   */
-  author_name?: string | null
-  /**
-   * Author Email
-   */
-  author_email?: string | null
-}
-
-/**
- * ChangeSetPublic
- */
-export type ChangeSetPublic = {
-  /**
-   * Id
-   */
-  id: string
-  /**
-   * Number
-   */
-  number: number
-  /**
-   * Title
-   */
-  title?: string | null
-  /**
-   * Doc Path
-   */
-  doc_path?: string | null
-  /**
-   * Direct
-   */
-  direct?: boolean
-  /**
-   * Status
-   */
-  status: "open" | "submitted" | "merged" | "closed"
-  /**
-   * User Id
-   */
-  user_id?: string | null
-  /**
-   * Author
-   */
-  author: string
-  /**
-   * Account Name
-   */
-  account_name?: string | null
-  /**
-   * Request Id
-   */
-  request_id?: string | null
-  /**
-   * Branch
-   */
-  branch: string
-  /**
-   * Fork
-   */
-  fork?: string | null
-  /**
-   * Pr Number
-   */
-  pr_number?: number | null
-  /**
-   * Pr Url
-   */
-  pr_url?: string | null
-  /**
-   * N Commits
-   */
-  n_commits?: number
-  /**
-   * Archived
-   */
-  archived?: string | null
-  /**
-   * Created
-   */
-  created: string
-  /**
-   * Updated
-   */
-  updated: string
-}
-
-/**
- * ChangeSetState
- */
-export type ChangeSetState = {
-  /**
-   * Id
-   */
-  id: string
-  /**
-   * Number
-   */
-  number: number
-  /**
-   * Title
-   */
-  title?: string | null
-  /**
-   * Doc Path
-   */
-  doc_path?: string | null
-  /**
-   * Direct
-   */
-  direct?: boolean
-  /**
-   * Status
-   */
-  status: "open" | "submitted" | "merged" | "closed"
-  /**
-   * User Id
-   */
-  user_id?: string | null
-  /**
-   * Author
-   */
-  author: string
-  /**
-   * Account Name
-   */
-  account_name?: string | null
-  /**
-   * Request Id
-   */
-  request_id?: string | null
-  /**
-   * Branch
-   */
-  branch: string
-  /**
-   * Fork
-   */
-  fork?: string | null
-  /**
-   * Pr Number
-   */
-  pr_number?: number | null
-  /**
-   * Pr Url
-   */
-  pr_url?: string | null
-  /**
-   * N Commits
-   */
-  n_commits?: number
-  /**
-   * Archived
-   */
-  archived?: string | null
-  /**
-   * Created
-   */
-  created: string
-  /**
-   * Updated
-   */
-  updated: string
-  /**
-   * Exists
-   */
-  exists?: boolean
-  /**
-   * Head Sha
-   */
-  head_sha?: string | null
-  /**
-   * Default Branch
-   */
-  default_branch?: string | null
-  /**
-   * Behind
-   */
-  behind?: number
-  /**
-   * Problem
-   */
-  problem?: string | null
-}
-
-/**
- * ChangeSetSubmission
- */
-export type ChangeSetSubmission = {
-  /**
-   * Title
-   */
-  title: string
-  /**
-   * Body
-   */
-  body?: string | null
-}
-
-/**
- * ChangeSetToReview
- */
-export type ChangeSetToReview = {
-  /**
-   * Id
-   */
-  id: string
-  /**
-   * Number
-   */
-  number: number
-  /**
-   * Title
-   */
-  title?: string | null
-  /**
-   * Doc Path
-   */
-  doc_path?: string | null
-  /**
-   * Direct
-   */
-  direct?: boolean
-  /**
-   * Status
-   */
-  status: "open" | "submitted" | "merged" | "closed"
-  /**
-   * User Id
-   */
-  user_id?: string | null
-  /**
-   * Author
-   */
-  author: string
-  /**
-   * Account Name
-   */
-  account_name?: string | null
-  /**
-   * Request Id
-   */
-  request_id?: string | null
-  /**
-   * Branch
-   */
-  branch: string
-  /**
-   * Fork
-   */
-  fork?: string | null
-  /**
-   * Pr Number
-   */
-  pr_number?: number | null
-  /**
-   * Pr Url
-   */
-  pr_url?: string | null
-  /**
-   * N Commits
-   */
-  n_commits?: number
-  /**
-   * Archived
-   */
-  archived?: string | null
-  /**
-   * Created
-   */
-  created: string
-  /**
-   * Updated
-   */
-  updated: string
-  /**
-   * Owner Name
-   */
-  owner_name: string
-  /**
-   * Project Name
-   */
-  project_name: string
-}
-
-/**
  * CheckIn
  *
  * What a machine reports each time it checks in.
@@ -1042,506 +874,6 @@ export type CliToken = {
 }
 
 /**
- * CollabRequestCreated
- */
-export type CollabRequestCreated = {
-  /**
-   * Id
-   */
-  id: string
-  /**
-   * Direction
-   */
-  direction: "outbound" | "inbound"
-  /**
-   * Action
-   */
-  action: "view" | "comment" | "suggest" | "edit"
-  /**
-   * Target Kind
-   */
-  target_kind: string
-  /**
-   * Target Path
-   */
-  target_path?: string | null
-  /**
-   * Target Key
-   */
-  target_key?: string | null
-  /**
-   * Recipient Email
-   */
-  recipient_email?: string | null
-  /**
-   * Recipient Name
-   */
-  recipient_name?: string | null
-  /**
-   * Recipient Account Name
-   */
-  recipient_account_name?: string | null
-  /**
-   * Identity
-   */
-  identity: "anyone" | "account" | "verified" | "github"
-  /**
-   * Has Link
-   */
-  has_link: boolean
-  /**
-   * Is Open
-   */
-  is_open: boolean
-  /**
-   * Title
-   */
-  title?: string | null
-  /**
-   * Message
-   */
-  message?: string | null
-  /**
-   * Due
-   */
-  due?: string | null
-  /**
-   * Expires
-   */
-  expires?: string | null
-  /**
-   * Max Uses
-   */
-  max_uses?: number | null
-  /**
-   * Use Count
-   */
-  use_count?: number
-  /**
-   * Status
-   */
-  status: "pending" | "accepted" | "completed" | "cancelled" | "declined"
-  /**
-   * Accepted
-   */
-  accepted?: string | null
-  /**
-   * Completed
-   */
-  completed?: string | null
-  /**
-   * Completed By
-   */
-  completed_by?: string | null
-  /**
-   * Created By
-   */
-  created_by?: string | null
-  /**
-   * Created
-   */
-  created: string
-  /**
-   * Updated
-   */
-  updated: string
-  /**
-   * Owner Name
-   */
-  owner_name: string
-  /**
-   * Project Name
-   */
-  project_name: string
-  /**
-   * N Change Sets
-   */
-  n_change_sets?: number
-  /**
-   * N To Review
-   */
-  n_to_review?: number
-  /**
-   * N Pending Comments
-   */
-  n_pending_comments?: number
-  /**
-   * Url
-   */
-  url?: string | null
-  /**
-   * Token
-   */
-  token?: string | null
-  /**
-   * Emailed
-   */
-  emailed?: boolean
-  /**
-   * Notified
-   */
-  notified?: boolean
-}
-
-/**
- * CollabRequestLink
- */
-export type CollabRequestLink = {
-  /**
-   * Id
-   */
-  id: string
-  /**
-   * Direction
-   */
-  direction: "outbound" | "inbound"
-  /**
-   * Action
-   */
-  action: "view" | "comment" | "suggest" | "edit"
-  /**
-   * Target Kind
-   */
-  target_kind: string
-  /**
-   * Target Path
-   */
-  target_path?: string | null
-  /**
-   * Target Key
-   */
-  target_key?: string | null
-  /**
-   * Recipient Email
-   */
-  recipient_email?: string | null
-  /**
-   * Recipient Name
-   */
-  recipient_name?: string | null
-  /**
-   * Recipient Account Name
-   */
-  recipient_account_name?: string | null
-  /**
-   * Identity
-   */
-  identity: "anyone" | "account" | "verified" | "github"
-  /**
-   * Has Link
-   */
-  has_link: boolean
-  /**
-   * Is Open
-   */
-  is_open: boolean
-  /**
-   * Title
-   */
-  title?: string | null
-  /**
-   * Message
-   */
-  message?: string | null
-  /**
-   * Due
-   */
-  due?: string | null
-  /**
-   * Expires
-   */
-  expires?: string | null
-  /**
-   * Max Uses
-   */
-  max_uses?: number | null
-  /**
-   * Use Count
-   */
-  use_count?: number
-  /**
-   * Status
-   */
-  status: "pending" | "accepted" | "completed" | "cancelled" | "declined"
-  /**
-   * Accepted
-   */
-  accepted?: string | null
-  /**
-   * Completed
-   */
-  completed?: string | null
-  /**
-   * Completed By
-   */
-  completed_by?: string | null
-  /**
-   * Created By
-   */
-  created_by?: string | null
-  /**
-   * Created
-   */
-  created: string
-  /**
-   * Updated
-   */
-  updated: string
-  /**
-   * Owner Name
-   */
-  owner_name: string
-  /**
-   * Project Name
-   */
-  project_name: string
-  /**
-   * N Change Sets
-   */
-  n_change_sets?: number
-  /**
-   * N To Review
-   */
-  n_to_review?: number
-  /**
-   * N Pending Comments
-   */
-  n_pending_comments?: number
-  /**
-   * Url
-   */
-  url?: string | null
-  /**
-   * Is Public
-   */
-  is_public: boolean
-  /**
-   * Problem
-   */
-  problem?: string | null
-  /**
-   * Sign In At Submit
-   */
-  sign_in_at_submit?: boolean
-}
-
-/**
- * CollabRequestPatch
- */
-export type CollabRequestPatch = {
-  /**
-   * Status
-   */
-  status: "pending" | "accepted" | "completed" | "cancelled" | "declined"
-}
-
-/**
- * CollabRequestPost
- */
-export type CollabRequestPost = {
-  /**
-   * Action
-   */
-  action?: "view" | "comment" | "suggest" | "edit"
-  /**
-   * Target Kind
-   */
-  target_kind?:
-    | "project"
-    | "document"
-    | "path"
-    | "section"
-    | "figure"
-    | "table"
-    | "publication"
-    | "presentation"
-    | "release"
-    | "stage"
-    | "notebook"
-    | "script"
-    | "reference"
-    | "dataset"
-  /**
-   * Target Path
-   */
-  target_path?: string | null
-  /**
-   * Target Key
-   */
-  target_key?: string | null
-  /**
-   * Recipient Account Name
-   */
-  recipient_account_name?: string | null
-  /**
-   * Recipient Email
-   */
-  recipient_email?: string | null
-  /**
-   * Recipient Name
-   */
-  recipient_name?: string | null
-  /**
-   * Identity
-   */
-  identity?: "anyone" | "account" | "verified" | "github"
-  /**
-   * Link
-   */
-  link?: boolean
-  /**
-   * Title
-   */
-  title?: string | null
-  /**
-   * Message
-   */
-  message?: string | null
-  /**
-   * Due
-   */
-  due?: string | null
-  /**
-   * Expires Days
-   */
-  expires_days?: number | null
-  /**
-   * Max Uses
-   */
-  max_uses?: number | null
-}
-
-/**
- * CollabRequestPublic
- */
-export type CollabRequestPublic = {
-  /**
-   * Id
-   */
-  id: string
-  /**
-   * Direction
-   */
-  direction: "outbound" | "inbound"
-  /**
-   * Action
-   */
-  action: "view" | "comment" | "suggest" | "edit"
-  /**
-   * Target Kind
-   */
-  target_kind: string
-  /**
-   * Target Path
-   */
-  target_path?: string | null
-  /**
-   * Target Key
-   */
-  target_key?: string | null
-  /**
-   * Recipient Email
-   */
-  recipient_email?: string | null
-  /**
-   * Recipient Name
-   */
-  recipient_name?: string | null
-  /**
-   * Recipient Account Name
-   */
-  recipient_account_name?: string | null
-  /**
-   * Identity
-   */
-  identity: "anyone" | "account" | "verified" | "github"
-  /**
-   * Has Link
-   */
-  has_link: boolean
-  /**
-   * Is Open
-   */
-  is_open: boolean
-  /**
-   * Title
-   */
-  title?: string | null
-  /**
-   * Message
-   */
-  message?: string | null
-  /**
-   * Due
-   */
-  due?: string | null
-  /**
-   * Expires
-   */
-  expires?: string | null
-  /**
-   * Max Uses
-   */
-  max_uses?: number | null
-  /**
-   * Use Count
-   */
-  use_count?: number
-  /**
-   * Status
-   */
-  status: "pending" | "accepted" | "completed" | "cancelled" | "declined"
-  /**
-   * Accepted
-   */
-  accepted?: string | null
-  /**
-   * Completed
-   */
-  completed?: string | null
-  /**
-   * Completed By
-   */
-  completed_by?: string | null
-  /**
-   * Created By
-   */
-  created_by?: string | null
-  /**
-   * Created
-   */
-  created: string
-  /**
-   * Updated
-   */
-  updated: string
-  /**
-   * Owner Name
-   */
-  owner_name: string
-  /**
-   * Project Name
-   */
-  project_name: string
-  /**
-   * N Change Sets
-   */
-  n_change_sets?: number
-  /**
-   * N To Review
-   */
-  n_to_review?: number
-  /**
-   * N Pending Comments
-   */
-  n_pending_comments?: number
-  /**
-   * Url
-   */
-  url?: string | null
-}
-
-/**
  * Collaborator
  */
 export type Collaborator = {
@@ -1604,6 +936,77 @@ export type CommentReply = {
    * Body
    */
   body: string
+}
+
+/**
+ * CommentTodoAcceptance
+ */
+export type CommentTodoAcceptance = {
+  /**
+   * Numbers
+   */
+  numbers: Array<number>
+}
+
+/**
+ * CommentTodoPost
+ */
+export type CommentTodoPost = {
+  /**
+   * Doc Path
+   */
+  doc_path: string
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Text
+   */
+  text: string
+  /**
+   * Line
+   */
+  line?: number | null
+  /**
+   * Highlight
+   */
+  highlight?: string | null
+  /**
+   * Occurrence
+   */
+  occurrence?: number
+  pdf_highlight?: CommentHighlight | null
+  /**
+   * Thread Id
+   */
+  thread_id?: string | null
+  /**
+   * Parent Number
+   */
+  parent_number?: number | null
+  /**
+   * Author Name
+   */
+  author_name?: string | null
+  /**
+   * Author Email
+   */
+  author_email?: string | null
+}
+
+/**
+ * CommentTodosAccepted
+ */
+export type CommentTodosAccepted = {
+  /**
+   * N Accepted
+   */
+  n_accepted: number
+  /**
+   * Commit Shas
+   */
+  commit_shas: Array<string>
 }
 
 /**
@@ -5270,204 +4673,71 @@ export type OverleafSyncStatusFile = {
 }
 
 /**
- * PendingCommentAcceptance
+ * PartAccessPost
  */
-export type PendingCommentAcceptance = {
+export type PartAccessPost = {
   /**
-   * Ids
+   * Target Kind
    */
-  ids: Array<string>
+  target_kind?: "project" | "document" | "path"
+  /**
+   * Target Path
+   */
+  target_path?: string | null
+  /**
+   * Action
+   */
+  action?: "view" | "comment" | "suggest" | "edit"
+  /**
+   * Trusted
+   */
+  trusted?: boolean
 }
 
 /**
- * PendingCommentCreated
+ * PartAccessPublic
  */
-export type PendingCommentCreated = {
+export type PartAccessPublic = {
+  /**
+   * Target Kind
+   */
+  target_kind?: "project" | "document" | "path"
+  /**
+   * Target Path
+   */
+  target_path?: string | null
+  /**
+   * Action
+   */
+  action?: "view" | "comment" | "suggest" | "edit"
+  /**
+   * Trusted
+   */
+  trusted?: boolean
   /**
    * Id
    */
   id: string
   /**
-   * Doc Path
+   * Account Name
    */
-  doc_path: string
+  account_name?: string | null
   /**
-   * Path
+   * Link Id
    */
-  path: string
+  link_id?: string | null
   /**
-   * Author
+   * Todo Number
    */
-  author: string
+  todo_number?: number | null
   /**
-   * Text
+   * Expires
    */
-  text: string
-  /**
-   * Highlight
-   */
-  highlight?: string | null
-  /**
-   * Pdf Highlight
-   */
-  pdf_highlight?: {
-    [key: string]: unknown
-  } | null
-  /**
-   * Thread Id
-   */
-  thread_id?: string | null
+  expires?: string | null
   /**
    * Created
    */
   created: string
-  /**
-   * Mine
-   */
-  mine?: boolean
-  /**
-   * Secret
-   */
-  secret?: string | null
-}
-
-/**
- * PendingCommentPost
- */
-export type PendingCommentPost = {
-  /**
-   * Doc Path
-   */
-  doc_path: string
-  /**
-   * Path
-   */
-  path: string
-  /**
-   * Text
-   */
-  text: string
-  /**
-   * Line
-   */
-  line?: number | null
-  /**
-   * Highlight
-   */
-  highlight?: string | null
-  /**
-   * Occurrence
-   */
-  occurrence?: number
-  pdf_highlight?: CommentHighlight | null
-  /**
-   * Thread Id
-   */
-  thread_id?: string | null
-  /**
-   * Request Token
-   */
-  request_token?: string | null
-  /**
-   * Request Id
-   */
-  request_id?: string | null
-  /**
-   * Author Name
-   */
-  author_name?: string | null
-  /**
-   * Author Email
-   */
-  author_email?: string | null
-}
-
-/**
- * PendingCommentPublic
- */
-export type PendingCommentPublic = {
-  /**
-   * Id
-   */
-  id: string
-  /**
-   * Doc Path
-   */
-  doc_path: string
-  /**
-   * Path
-   */
-  path: string
-  /**
-   * Author
-   */
-  author: string
-  /**
-   * Text
-   */
-  text: string
-  /**
-   * Highlight
-   */
-  highlight?: string | null
-  /**
-   * Pdf Highlight
-   */
-  pdf_highlight?: {
-    [key: string]: unknown
-  } | null
-  /**
-   * Thread Id
-   */
-  thread_id?: string | null
-  /**
-   * Created
-   */
-  created: string
-  /**
-   * Mine
-   */
-  mine?: boolean
-}
-
-/**
- * PendingCommentsAccepted
- */
-export type PendingCommentsAccepted = {
-  /**
-   * N Accepted
-   */
-  n_accepted: number
-  /**
-   * Commit Shas
-   */
-  commit_shas: Array<string>
-}
-
-/**
- * PendingCommentsToReview
- */
-export type PendingCommentsToReview = {
-  /**
-   * Owner Name
-   */
-  owner_name: string
-  /**
-   * Project Name
-   */
-  project_name: string
-  /**
-   * Doc Path
-   */
-  doc_path: string
-  /**
-   * N Comments
-   */
-  n_comments: number
-  /**
-   * Latest
-   */
-  latest: string
 }
 
 /**
@@ -8729,6 +7999,45 @@ export type SoftwareItem = {
 }
 
 /**
+ * SourceComment
+ *
+ * A comment the hub writes into a file, so nothing else someone sends
+ * reaches it: a new thread, or a reply to or resolving one of the file's
+ * by its ID.
+ */
+export type SourceComment = {
+  /**
+   * Text
+   */
+  text?: string | null
+  /**
+   * Line
+   */
+  line?: number | null
+  /**
+   * Highlight
+   */
+  highlight?: string | null
+  /**
+   * Occurrence
+   */
+  occurrence?: number
+  /**
+   * Thread Id
+   */
+  thread_id?: string | null
+  /**
+   * Resolved
+   */
+  resolved?: boolean | null
+  /**
+   * Pdf Path
+   */
+  pdf_path?: string | null
+  pdf_highlight?: CommentHighlight | null
+}
+
+/**
  * StageFile
  *
  * A file a new stage needs, e.g., a script or the file a figure is
@@ -9064,6 +8373,273 @@ export type SubscriptionUpdate = {
 }
 
 /**
+ * SuggestionFile
+ */
+export type SuggestionFile = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Text
+   */
+  text?: string | null
+  comment?: SourceComment | null
+  /**
+   * Message
+   */
+  message?: string | null
+  /**
+   * Base
+   */
+  base: string
+}
+
+/**
+ * SuggestionPost
+ */
+export type SuggestionPost = {
+  /**
+   * Doc Path
+   */
+  doc_path?: string | null
+  /**
+   * Title
+   */
+  title?: string | null
+  /**
+   * Parent Number
+   */
+  parent_number?: number | null
+  /**
+   * Direct
+   */
+  direct?: boolean
+  /**
+   * Author Name
+   */
+  author_name?: string | null
+  /**
+   * Author Email
+   */
+  author_email?: string | null
+}
+
+/**
+ * SuggestionState
+ */
+export type SuggestionState = {
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Number
+   */
+  number: number
+  /**
+   * Owner Name
+   */
+  owner_name: string
+  /**
+   * Project Name
+   */
+  project_name: string
+  /**
+   * Title
+   */
+  title?: string | null
+  /**
+   * Body
+   */
+  body?: string | null
+  /**
+   * Due
+   */
+  due?: string | null
+  /**
+   * Target Kind
+   */
+  target_kind?: string | null
+  /**
+   * Target Path
+   */
+  target_path?: string | null
+  /**
+   * Target Key
+   */
+  target_key?: string | null
+  /**
+   * Kind
+   */
+  kind?: "comment" | "suggestion" | null
+  /**
+   * Parent Number
+   */
+  parent_number?: number | null
+  /**
+   * Creator
+   */
+  creator: string
+  /**
+   * Creator Account Name
+   */
+  creator_account_name?: string | null
+  /**
+   * Assignee
+   */
+  assignee?: string | null
+  /**
+   * Assignee Account Name
+   */
+  assignee_account_name?: string | null
+  /**
+   * Assignee Email
+   */
+  assignee_email?: string | null
+  /**
+   * Has Link
+   */
+  has_link?: boolean
+  /**
+   * Waiting On
+   */
+  waiting_on: "assignee" | "creator"
+  /**
+   * Status
+   */
+  status: "open" | "done" | "dismissed"
+  /**
+   * Closed
+   */
+  closed?: string | null
+  /**
+   * Reminded
+   */
+  reminded?: string | null
+  /**
+   * Created
+   */
+  created: string
+  /**
+   * Updated
+   */
+  updated: string
+  /**
+   * N Replies
+   */
+  n_replies?: number
+  /**
+   * N Children
+   */
+  n_children?: number
+  /**
+   * N Children Open
+   */
+  n_children_open?: number
+  /**
+   * Mine
+   */
+  mine?: boolean
+  /**
+   * Needs User
+   */
+  needs_user?: boolean
+  /**
+   * Doc Path
+   */
+  doc_path?: string | null
+  /**
+   * Path
+   */
+  path?: string | null
+  /**
+   * Highlight
+   */
+  highlight?: string | null
+  /**
+   * Pdf Highlight
+   */
+  pdf_highlight?: {
+    [key: string]: unknown
+  } | null
+  /**
+   * Thread Id
+   */
+  thread_id?: string | null
+  /**
+   * Comment State
+   */
+  comment_state?: "pending" | "in_source" | "rejected" | null
+  /**
+   * Branch
+   */
+  branch?: string | null
+  /**
+   * Fork
+   */
+  fork?: string | null
+  /**
+   * Pr Number
+   */
+  pr_number?: number | null
+  /**
+   * Pr Url
+   */
+  pr_url?: string | null
+  /**
+   * Direct
+   */
+  direct?: boolean
+  /**
+   * Suggestion State
+   */
+  suggestion_state?: "draft" | "submitted" | "merged" | "closed" | null
+  /**
+   * N Commits
+   */
+  n_commits?: number
+  /**
+   * Link Url
+   */
+  link_url?: string | null
+  /**
+   * Exists
+   */
+  exists?: boolean
+  /**
+   * Head Sha
+   */
+  head_sha?: string | null
+  /**
+   * Default Branch
+   */
+  default_branch?: string | null
+  /**
+   * Behind
+   */
+  behind?: number
+  /**
+   * Problem
+   */
+  problem?: string | null
+}
+
+/**
+ * SuggestionSubmission
+ */
+export type SuggestionSubmission = {
+  /**
+   * Title
+   */
+  title: string
+  /**
+   * Body
+   */
+  body?: string | null
+}
+
+/**
  * TOTPCode
  */
 export type TotpCode = {
@@ -9272,6 +8848,526 @@ export type TextDiff = {
    * Truncated
    */
   truncated?: boolean
+}
+
+/**
+ * TodoCreated
+ */
+export type TodoCreated = {
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Number
+   */
+  number: number
+  /**
+   * Owner Name
+   */
+  owner_name: string
+  /**
+   * Project Name
+   */
+  project_name: string
+  /**
+   * Title
+   */
+  title?: string | null
+  /**
+   * Body
+   */
+  body?: string | null
+  /**
+   * Due
+   */
+  due?: string | null
+  /**
+   * Target Kind
+   */
+  target_kind?: string | null
+  /**
+   * Target Path
+   */
+  target_path?: string | null
+  /**
+   * Target Key
+   */
+  target_key?: string | null
+  /**
+   * Kind
+   */
+  kind?: "comment" | "suggestion" | null
+  /**
+   * Parent Number
+   */
+  parent_number?: number | null
+  /**
+   * Creator
+   */
+  creator: string
+  /**
+   * Creator Account Name
+   */
+  creator_account_name?: string | null
+  /**
+   * Assignee
+   */
+  assignee?: string | null
+  /**
+   * Assignee Account Name
+   */
+  assignee_account_name?: string | null
+  /**
+   * Assignee Email
+   */
+  assignee_email?: string | null
+  /**
+   * Has Link
+   */
+  has_link?: boolean
+  /**
+   * Waiting On
+   */
+  waiting_on: "assignee" | "creator"
+  /**
+   * Status
+   */
+  status: "open" | "done" | "dismissed"
+  /**
+   * Closed
+   */
+  closed?: string | null
+  /**
+   * Reminded
+   */
+  reminded?: string | null
+  /**
+   * Created
+   */
+  created: string
+  /**
+   * Updated
+   */
+  updated: string
+  /**
+   * N Replies
+   */
+  n_replies?: number
+  /**
+   * N Children
+   */
+  n_children?: number
+  /**
+   * N Children Open
+   */
+  n_children_open?: number
+  /**
+   * Mine
+   */
+  mine?: boolean
+  /**
+   * Needs User
+   */
+  needs_user?: boolean
+  /**
+   * Doc Path
+   */
+  doc_path?: string | null
+  /**
+   * Path
+   */
+  path?: string | null
+  /**
+   * Highlight
+   */
+  highlight?: string | null
+  /**
+   * Pdf Highlight
+   */
+  pdf_highlight?: {
+    [key: string]: unknown
+  } | null
+  /**
+   * Thread Id
+   */
+  thread_id?: string | null
+  /**
+   * Comment State
+   */
+  comment_state?: "pending" | "in_source" | "rejected" | null
+  /**
+   * Branch
+   */
+  branch?: string | null
+  /**
+   * Fork
+   */
+  fork?: string | null
+  /**
+   * Pr Number
+   */
+  pr_number?: number | null
+  /**
+   * Pr Url
+   */
+  pr_url?: string | null
+  /**
+   * Direct
+   */
+  direct?: boolean
+  /**
+   * Suggestion State
+   */
+  suggestion_state?: "draft" | "submitted" | "merged" | "closed" | null
+  /**
+   * N Commits
+   */
+  n_commits?: number
+  /**
+   * Link Url
+   */
+  link_url?: string | null
+  /**
+   * Secret
+   */
+  secret?: string | null
+  /**
+   * Emailed
+   */
+  emailed?: boolean
+  /**
+   * Notified
+   */
+  notified?: boolean
+}
+
+/**
+ * TodoPatch
+ */
+export type TodoPatch = {
+  /**
+   * Title
+   */
+  title?: string | null
+  /**
+   * Body
+   */
+  body?: string | null
+  /**
+   * Due
+   */
+  due?: string | null
+  /**
+   * Clear Due
+   */
+  clear_due?: boolean
+  /**
+   * Status
+   */
+  status?: "open" | "done" | "dismissed" | null
+  /**
+   * Waiting On
+   */
+  waiting_on?: "assignee" | "creator" | null
+  /**
+   * Assignee Account Name
+   */
+  assignee_account_name?: string | null
+  /**
+   * Unassign
+   */
+  unassign?: boolean
+}
+
+/**
+ * TodoPost
+ */
+export type TodoPost = {
+  /**
+   * Title
+   */
+  title: string
+  /**
+   * Body
+   */
+  body?: string | null
+  /**
+   * Due
+   */
+  due?: string | null
+  /**
+   * Target Kind
+   */
+  target_kind?: string | null
+  /**
+   * Target Path
+   */
+  target_path?: string | null
+  /**
+   * Target Key
+   */
+  target_key?: string | null
+  /**
+   * Parent Number
+   */
+  parent_number?: number | null
+  /**
+   * Assignee Account Name
+   */
+  assignee_account_name?: string | null
+  /**
+   * Assignee Email
+   */
+  assignee_email?: string | null
+  /**
+   * Assignee Name
+   */
+  assignee_name?: string | null
+  /**
+   * Grant
+   */
+  grant?: "view" | "comment" | "suggest" | "edit" | null
+  /**
+   * Trusted
+   */
+  trusted?: boolean | null
+  /**
+   * Link
+   */
+  link?: boolean
+  /**
+   * Link Identity
+   */
+  link_identity?: "anyone" | "account" | "verified"
+  /**
+   * Expires Days
+   */
+  expires_days?: number | null
+  /**
+   * Send Email
+   */
+  send_email?: boolean
+}
+
+/**
+ * TodoPublic
+ */
+export type TodoPublic = {
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Number
+   */
+  number: number
+  /**
+   * Owner Name
+   */
+  owner_name: string
+  /**
+   * Project Name
+   */
+  project_name: string
+  /**
+   * Title
+   */
+  title?: string | null
+  /**
+   * Body
+   */
+  body?: string | null
+  /**
+   * Due
+   */
+  due?: string | null
+  /**
+   * Target Kind
+   */
+  target_kind?: string | null
+  /**
+   * Target Path
+   */
+  target_path?: string | null
+  /**
+   * Target Key
+   */
+  target_key?: string | null
+  /**
+   * Kind
+   */
+  kind?: "comment" | "suggestion" | null
+  /**
+   * Parent Number
+   */
+  parent_number?: number | null
+  /**
+   * Creator
+   */
+  creator: string
+  /**
+   * Creator Account Name
+   */
+  creator_account_name?: string | null
+  /**
+   * Assignee
+   */
+  assignee?: string | null
+  /**
+   * Assignee Account Name
+   */
+  assignee_account_name?: string | null
+  /**
+   * Assignee Email
+   */
+  assignee_email?: string | null
+  /**
+   * Has Link
+   */
+  has_link?: boolean
+  /**
+   * Waiting On
+   */
+  waiting_on: "assignee" | "creator"
+  /**
+   * Status
+   */
+  status: "open" | "done" | "dismissed"
+  /**
+   * Closed
+   */
+  closed?: string | null
+  /**
+   * Reminded
+   */
+  reminded?: string | null
+  /**
+   * Created
+   */
+  created: string
+  /**
+   * Updated
+   */
+  updated: string
+  /**
+   * N Replies
+   */
+  n_replies?: number
+  /**
+   * N Children
+   */
+  n_children?: number
+  /**
+   * N Children Open
+   */
+  n_children_open?: number
+  /**
+   * Mine
+   */
+  mine?: boolean
+  /**
+   * Needs User
+   */
+  needs_user?: boolean
+  /**
+   * Doc Path
+   */
+  doc_path?: string | null
+  /**
+   * Path
+   */
+  path?: string | null
+  /**
+   * Highlight
+   */
+  highlight?: string | null
+  /**
+   * Pdf Highlight
+   */
+  pdf_highlight?: {
+    [key: string]: unknown
+  } | null
+  /**
+   * Thread Id
+   */
+  thread_id?: string | null
+  /**
+   * Comment State
+   */
+  comment_state?: "pending" | "in_source" | "rejected" | null
+  /**
+   * Branch
+   */
+  branch?: string | null
+  /**
+   * Fork
+   */
+  fork?: string | null
+  /**
+   * Pr Number
+   */
+  pr_number?: number | null
+  /**
+   * Pr Url
+   */
+  pr_url?: string | null
+  /**
+   * Direct
+   */
+  direct?: boolean
+  /**
+   * Suggestion State
+   */
+  suggestion_state?: "draft" | "submitted" | "merged" | "closed" | null
+  /**
+   * N Commits
+   */
+  n_commits?: number
+  /**
+   * Link Url
+   */
+  link_url?: string | null
+}
+
+/**
+ * TodoReplyPost
+ */
+export type TodoReplyPost = {
+  /**
+   * Body
+   */
+  body: string
+  /**
+   * Status
+   */
+  status?: "done" | "dismissed" | null
+}
+
+/**
+ * TodoReplyPublic
+ */
+export type TodoReplyPublic = {
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Author
+   */
+  author: string
+  /**
+   * Account Name
+   */
+  account_name?: string | null
+  /**
+   * Body
+   */
+  body: string
+  /**
+   * Created
+   */
+  created: string
 }
 
 /**
@@ -10894,6 +10990,15 @@ export type TestTokenData = {
   url: "/login/test-token"
 }
 
+export type TestTokenErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type TestTokenError = TestTokenErrors[keyof TestTokenErrors]
+
 export type TestTokenResponses = {
   /**
    * Successful Response
@@ -11336,6 +11441,16 @@ export type DeleteCurrentUserData = {
   url: "/user"
 }
 
+export type DeleteCurrentUserErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type DeleteCurrentUserError =
+  DeleteCurrentUserErrors[keyof DeleteCurrentUserErrors]
+
 export type DeleteCurrentUserResponses = {
   /**
    * Successful Response
@@ -11352,6 +11467,16 @@ export type GetCurrentUserData = {
   query?: never
   url: "/user"
 }
+
+export type GetCurrentUserErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetCurrentUserError =
+  GetCurrentUserErrors[keyof GetCurrentUserErrors]
 
 export type GetCurrentUserResponses = {
   /**
@@ -11424,6 +11549,16 @@ export type PostUserSessionsEndOthersData = {
   url: "/user/sessions/end-others"
 }
 
+export type PostUserSessionsEndOthersErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostUserSessionsEndOthersError =
+  PostUserSessionsEndOthersErrors[keyof PostUserSessionsEndOthersErrors]
+
 export type PostUserSessionsEndOthersResponses = {
   /**
    * Successful Response
@@ -11467,6 +11602,16 @@ export type PostUserEmailVerificationData = {
   query?: never
   url: "/user/email-verification"
 }
+
+export type PostUserEmailVerificationErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostUserEmailVerificationError =
+  PostUserEmailVerificationErrors[keyof PostUserEmailVerificationErrors]
 
 export type PostUserEmailVerificationResponses = {
   /**
@@ -11922,6 +12067,16 @@ export type GetUserGithubAppInstallationsData = {
   url: "/user/github-app-installations"
 }
 
+export type GetUserGithubAppInstallationsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserGithubAppInstallationsError =
+  GetUserGithubAppInstallationsErrors[keyof GetUserGithubAppInstallationsErrors]
+
 export type GetUserGithubAppInstallationsResponses = {
   /**
    * Successful Response
@@ -11938,6 +12093,16 @@ export type GetUserConnectedAccountsData = {
   query?: never
   url: "/user/connected-accounts"
 }
+
+export type GetUserConnectedAccountsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserConnectedAccountsError =
+  GetUserConnectedAccountsErrors[keyof GetUserConnectedAccountsErrors]
 
 export type GetUserConnectedAccountsResponses = {
   /**
@@ -11983,6 +12148,16 @@ export type GetUserZenodoTokenData = {
   url: "/user/zenodo-token"
 }
 
+export type GetUserZenodoTokenErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserZenodoTokenError =
+  GetUserZenodoTokenErrors[keyof GetUserZenodoTokenErrors]
+
 export type GetUserZenodoTokenResponses = {
   /**
    * Successful Response
@@ -11999,6 +12174,16 @@ export type GetUserGithubTokenData = {
   query?: never
   url: "/user/github-token"
 }
+
+export type GetUserGithubTokenErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserGithubTokenError =
+  GetUserGithubTokenErrors[keyof GetUserGithubTokenErrors]
 
 export type GetUserGithubTokenResponses = {
   /**
@@ -12071,6 +12256,16 @@ export type GetUserHuggingfaceAccountData = {
   url: "/user/huggingface-account"
 }
 
+export type GetUserHuggingfaceAccountErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserHuggingfaceAccountError =
+  GetUserHuggingfaceAccountErrors[keyof GetUserHuggingfaceAccountErrors]
+
 export type GetUserHuggingfaceAccountResponses = {
   /**
    * Successful Response
@@ -12142,6 +12337,16 @@ export type GetUserOverleafTokenData = {
   url: "/user/overleaf-token"
 }
 
+export type GetUserOverleafTokenErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserOverleafTokenError =
+  GetUserOverleafTokenErrors[keyof GetUserOverleafTokenErrors]
+
 export type GetUserOverleafTokenResponses = {
   /**
    * Successful Response
@@ -12185,6 +12390,16 @@ export type GetUserOverleafSessionData = {
   query?: never
   url: "/user/overleaf-session"
 }
+
+export type GetUserOverleafSessionErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserOverleafSessionError =
+  GetUserOverleafSessionErrors[keyof GetUserOverleafSessionErrors]
 
 export type GetUserOverleafSessionResponses = {
   /**
@@ -12256,6 +12471,16 @@ export type GetUserGooglePickerData = {
   query?: never
   url: "/user/google/picker"
 }
+
+export type GetUserGooglePickerErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserGooglePickerError =
+  GetUserGooglePickerErrors[keyof GetUserGooglePickerErrors]
 
 export type GetUserGooglePickerResponses = {
   /**
@@ -12561,6 +12786,16 @@ export type PostUserZoteroAuthStartData = {
   url: "/user/zotero-auth/start"
 }
 
+export type PostUserZoteroAuthStartErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostUserZoteroAuthStartError =
+  PostUserZoteroAuthStartErrors[keyof PostUserZoteroAuthStartErrors]
+
 export type PostUserZoteroAuthStartResponses = {
   /**
    * Successful Response
@@ -12604,6 +12839,16 @@ export type GetUserS3ConnectionsData = {
   query?: never
   url: "/user/s3-connections"
 }
+
+export type GetUserS3ConnectionsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserS3ConnectionsError =
+  GetUserS3ConnectionsErrors[keyof GetUserS3ConnectionsErrors]
 
 export type GetUserS3ConnectionsResponses = {
   /**
@@ -12757,6 +13002,16 @@ export type GetUserStorageData = {
   url: "/user/storage"
 }
 
+export type GetUserStorageErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserStorageError =
+  GetUserStorageErrors[keyof GetUserStorageErrors]
+
 export type GetUserStorageResponses = {
   /**
    * Successful Response
@@ -12809,6 +13064,16 @@ export type GetUserOnboardingFlagsData = {
   query?: never
   url: "/user/onboarding-flags"
 }
+
+export type GetUserOnboardingFlagsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserOnboardingFlagsError =
+  GetUserOnboardingFlagsErrors[keyof GetUserOnboardingFlagsErrors]
 
 export type GetUserOnboardingFlagsResponses = {
   /**
@@ -12907,6 +13172,15 @@ export type PostUserTotpData = {
   url: "/user/totp"
 }
 
+export type PostUserTotpErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostUserTotpError = PostUserTotpErrors[keyof PostUserTotpErrors]
+
 export type PostUserTotpResponses = {
   /**
    * Successful Response
@@ -12977,6 +13251,15 @@ export type GetHubVersionData = {
   query?: never
   url: "/version"
 }
+
+export type GetHubVersionErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetHubVersionError = GetHubVersionErrors[keyof GetHubVersionErrors]
 
 export type GetHubVersionResponses = {
   /**
@@ -13157,6 +13440,16 @@ export type GetSubscriptionPlansData = {
   url: "/subscription-plans"
 }
 
+export type GetSubscriptionPlansErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetSubscriptionPlansError =
+  GetSubscriptionPlansErrors[keyof GetSubscriptionPlansErrors]
+
 export type GetSubscriptionPlansResponses = {
   /**
    * Response Misc-Get Subscription Plans
@@ -13276,6 +13569,16 @@ export type MarkAllNotificationsReadData = {
   query?: never
   url: "/notifications/read-all"
 }
+
+export type MarkAllNotificationsReadErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type MarkAllNotificationsReadError =
+  MarkAllNotificationsReadErrors[keyof MarkAllNotificationsReadErrors]
 
 export type MarkAllNotificationsReadResponses = {
   /**
@@ -13431,6 +13734,16 @@ export type GetFeaturedProjectsData = {
   query?: never
   url: "/projects/featured"
 }
+
+export type GetFeaturedProjectsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetFeaturedProjectsError =
+  GetFeaturedProjectsErrors[keyof GetFeaturedProjectsErrors]
 
 export type GetFeaturedProjectsResponses = {
   /**
@@ -19111,7 +19424,7 @@ export type PostProjectLatexCommentsMoveResponses = {
 export type PostProjectLatexCommentsMoveResponse =
   PostProjectLatexCommentsMoveResponses[keyof PostProjectLatexCommentsMoveResponses]
 
-export type GetProjectCollabRequestsData = {
+export type GetProjectAccessLinksData = {
   body?: never
   path: {
     /**
@@ -19125,37 +19438,37 @@ export type GetProjectCollabRequestsData = {
   }
   query?: {
     /**
-     * Status
+     * Revoked
      */
-    status?: "active" | "done"
+    revoked?: boolean
   }
-  url: "/projects/{owner_name}/{project_name}/collab-requests"
+  url: "/projects/{owner_name}/{project_name}/access-links"
 }
 
-export type GetProjectCollabRequestsErrors = {
+export type GetProjectAccessLinksErrors = {
   /**
    * Validation Error
    */
   422: HttpValidationError
 }
 
-export type GetProjectCollabRequestsError =
-  GetProjectCollabRequestsErrors[keyof GetProjectCollabRequestsErrors]
+export type GetProjectAccessLinksError =
+  GetProjectAccessLinksErrors[keyof GetProjectAccessLinksErrors]
 
-export type GetProjectCollabRequestsResponses = {
+export type GetProjectAccessLinksResponses = {
   /**
-   * Response Projects-Get Project Collab Requests
+   * Response Projects-Get Project Access Links
    *
    * Successful Response
    */
-  200: Array<CollabRequestPublic>
+  200: Array<AccessLinkPublic>
 }
 
-export type GetProjectCollabRequestsResponse =
-  GetProjectCollabRequestsResponses[keyof GetProjectCollabRequestsResponses]
+export type GetProjectAccessLinksResponse =
+  GetProjectAccessLinksResponses[keyof GetProjectAccessLinksResponses]
 
-export type PostProjectCollabRequestData = {
-  body: CollabRequestPost
+export type PostProjectAccessLinkData = {
+  body: AccessLinkPost
   path: {
     /**
      * Owner Name
@@ -19167,174 +19480,108 @@ export type PostProjectCollabRequestData = {
     project_name: string
   }
   query?: never
-  url: "/projects/{owner_name}/{project_name}/collab-requests"
+  url: "/projects/{owner_name}/{project_name}/access-links"
 }
 
-export type PostProjectCollabRequestErrors = {
+export type PostProjectAccessLinkErrors = {
   /**
    * Validation Error
    */
   422: HttpValidationError
 }
 
-export type PostProjectCollabRequestError =
-  PostProjectCollabRequestErrors[keyof PostProjectCollabRequestErrors]
+export type PostProjectAccessLinkError =
+  PostProjectAccessLinkErrors[keyof PostProjectAccessLinkErrors]
 
-export type PostProjectCollabRequestResponses = {
+export type PostProjectAccessLinkResponses = {
   /**
    * Successful Response
    */
-  200: CollabRequestCreated
+  200: AccessLinkCreated
 }
 
-export type PostProjectCollabRequestResponse =
-  PostProjectCollabRequestResponses[keyof PostProjectCollabRequestResponses]
+export type PostProjectAccessLinkResponse =
+  PostProjectAccessLinkResponses[keyof PostProjectAccessLinkResponses]
 
-export type GetUserCollabRequestsData = {
-  body?: never
-  path?: never
-  query?: {
+export type PatchProjectAccessLinkData = {
+  body: AccessLinkPatch
+  path: {
     /**
-     * Sent
+     * Owner Name
      */
-    sent?: boolean
+    owner_name: string
     /**
-     * Status
+     * Project Name
      */
-    status?: "active" | "done"
+    project_name: string
+    /**
+     * Link Id
+     */
+    link_id: string
   }
-  url: "/user/collab-requests"
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/access-links/{link_id}"
 }
 
-export type GetUserCollabRequestsErrors = {
+export type PatchProjectAccessLinkErrors = {
   /**
    * Validation Error
    */
   422: HttpValidationError
 }
 
-export type GetUserCollabRequestsError =
-  GetUserCollabRequestsErrors[keyof GetUserCollabRequestsErrors]
+export type PatchProjectAccessLinkError =
+  PatchProjectAccessLinkErrors[keyof PatchProjectAccessLinkErrors]
 
-export type GetUserCollabRequestsResponses = {
+export type PatchProjectAccessLinkResponses = {
   /**
-   * Response Projects-Get User Collab Requests
+   * Successful Response
+   */
+  200: AccessLinkPublic
+}
+
+export type PatchProjectAccessLinkResponse =
+  PatchProjectAccessLinkResponses[keyof PatchProjectAccessLinkResponses]
+
+export type GetProjectPartAccessData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/part-access"
+}
+
+export type GetProjectPartAccessErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectPartAccessError =
+  GetProjectPartAccessErrors[keyof GetProjectPartAccessErrors]
+
+export type GetProjectPartAccessResponses = {
+  /**
+   * Response Projects-Get Project Part Access
    *
    * Successful Response
    */
-  200: Array<CollabRequestPublic>
+  200: Array<PartAccessPublic>
 }
 
-export type GetUserCollabRequestsResponse =
-  GetUserCollabRequestsResponses[keyof GetUserCollabRequestsResponses]
+export type GetProjectPartAccessResponse =
+  GetProjectPartAccessResponses[keyof GetProjectPartAccessResponses]
 
-export type PatchProjectCollabRequestData = {
-  body: CollabRequestPatch
-  path: {
-    /**
-     * Owner Name
-     */
-    owner_name: string
-    /**
-     * Project Name
-     */
-    project_name: string
-    /**
-     * Request Id
-     */
-    request_id: string
-  }
-  query?: never
-  url: "/projects/{owner_name}/{project_name}/collab-requests/{request_id}"
-}
-
-export type PatchProjectCollabRequestErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError
-}
-
-export type PatchProjectCollabRequestError =
-  PatchProjectCollabRequestErrors[keyof PatchProjectCollabRequestErrors]
-
-export type PatchProjectCollabRequestResponses = {
-  /**
-   * Successful Response
-   */
-  200: CollabRequestPublic
-}
-
-export type PatchProjectCollabRequestResponse =
-  PatchProjectCollabRequestResponses[keyof PatchProjectCollabRequestResponses]
-
-export type GetCollabRequestLinkData = {
-  body?: never
-  headers: {
-    /**
-     * X-Collab-Request-Token
-     */
-    "X-Collab-Request-Token": string
-  }
-  path?: never
-  query?: never
-  url: "/collab-requests/link"
-}
-
-export type GetCollabRequestLinkErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError
-}
-
-export type GetCollabRequestLinkError =
-  GetCollabRequestLinkErrors[keyof GetCollabRequestLinkErrors]
-
-export type GetCollabRequestLinkResponses = {
-  /**
-   * Successful Response
-   */
-  200: CollabRequestLink
-}
-
-export type GetCollabRequestLinkResponse =
-  GetCollabRequestLinkResponses[keyof GetCollabRequestLinkResponses]
-
-export type PostCollabRequestAcceptanceData = {
-  body?: never
-  headers: {
-    /**
-     * X-Collab-Request-Token
-     */
-    "X-Collab-Request-Token": string
-  }
-  path?: never
-  query?: never
-  url: "/collab-requests/link/acceptance"
-}
-
-export type PostCollabRequestAcceptanceErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError
-}
-
-export type PostCollabRequestAcceptanceError =
-  PostCollabRequestAcceptanceErrors[keyof PostCollabRequestAcceptanceErrors]
-
-export type PostCollabRequestAcceptanceResponses = {
-  /**
-   * Successful Response
-   */
-  200: CollabRequestLink
-}
-
-export type PostCollabRequestAcceptanceResponse =
-  PostCollabRequestAcceptanceResponses[keyof PostCollabRequestAcceptanceResponses]
-
-export type GetProjectChangeSetsData = {
+export type DeleteProjectPartAccessData = {
   body?: never
   path: {
     /**
@@ -19345,572 +19592,106 @@ export type GetProjectChangeSetsData = {
      * Project Name
      */
     project_name: string
-  }
-  query?: {
     /**
-     * Everyone
+     * Part Access Id
      */
-    everyone?: boolean
-    /**
-     * Archived
-     */
-    archived?: boolean
-    /**
-     * Request Id
-     */
-    request_id?: string | null
-  }
-  url: "/projects/{owner_name}/{project_name}/change-sets"
-}
-
-export type GetProjectChangeSetsErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError
-}
-
-export type GetProjectChangeSetsError =
-  GetProjectChangeSetsErrors[keyof GetProjectChangeSetsErrors]
-
-export type GetProjectChangeSetsResponses = {
-  /**
-   * Response Projects-Get Project Change Sets
-   *
-   * Successful Response
-   */
-  200: Array<ChangeSetPublic>
-}
-
-export type GetProjectChangeSetsResponse =
-  GetProjectChangeSetsResponses[keyof GetProjectChangeSetsResponses]
-
-export type PostProjectChangeSetData = {
-  body: ChangeSetPost
-  path: {
-    /**
-     * Owner Name
-     */
-    owner_name: string
-    /**
-     * Project Name
-     */
-    project_name: string
+    part_access_id: string
   }
   query?: never
-  url: "/projects/{owner_name}/{project_name}/change-sets"
+  url: "/projects/{owner_name}/{project_name}/part-access/{part_access_id}"
 }
 
-export type PostProjectChangeSetErrors = {
+export type DeleteProjectPartAccessErrors = {
   /**
    * Validation Error
    */
   422: HttpValidationError
 }
 
-export type PostProjectChangeSetError =
-  PostProjectChangeSetErrors[keyof PostProjectChangeSetErrors]
+export type DeleteProjectPartAccessError =
+  DeleteProjectPartAccessErrors[keyof DeleteProjectPartAccessErrors]
 
-export type PostProjectChangeSetResponses = {
-  /**
-   * Successful Response
-   */
-  200: ChangeSetCreated
-}
-
-export type PostProjectChangeSetResponse =
-  PostProjectChangeSetResponses[keyof PostProjectChangeSetResponses]
-
-export type GetUserChangeSetsToReviewData = {
-  body?: never
-  path?: never
-  query?: {
-    /**
-     * Refresh
-     */
-    refresh?: boolean
-  }
-  url: "/user/change-sets/to-review"
-}
-
-export type GetUserChangeSetsToReviewErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError
-}
-
-export type GetUserChangeSetsToReviewError =
-  GetUserChangeSetsToReviewErrors[keyof GetUserChangeSetsToReviewErrors]
-
-export type GetUserChangeSetsToReviewResponses = {
-  /**
-   * Response Projects-Get User Change Sets To Review
-   *
-   * Successful Response
-   */
-  200: Array<ChangeSetToReview>
-}
-
-export type GetUserChangeSetsToReviewResponse =
-  GetUserChangeSetsToReviewResponses[keyof GetUserChangeSetsToReviewResponses]
-
-export type DeleteProjectChangeSetData = {
-  body?: never
-  headers?: {
-    /**
-     * X-Change-Set-Secret
-     */
-    "X-Change-Set-Secret"?: string | null
-  }
-  path: {
-    /**
-     * Owner Name
-     */
-    owner_name: string
-    /**
-     * Project Name
-     */
-    project_name: string
-    /**
-     * Change Set Id
-     */
-    change_set_id: string
-  }
-  query?: never
-  url: "/projects/{owner_name}/{project_name}/change-sets/{change_set_id}"
-}
-
-export type DeleteProjectChangeSetErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError
-}
-
-export type DeleteProjectChangeSetError =
-  DeleteProjectChangeSetErrors[keyof DeleteProjectChangeSetErrors]
-
-export type DeleteProjectChangeSetResponses = {
-  /**
-   * Successful Response
-   */
-  200: ChangeSetPublic
-}
-
-export type DeleteProjectChangeSetResponse =
-  DeleteProjectChangeSetResponses[keyof DeleteProjectChangeSetResponses]
-
-export type GetProjectChangeSetData = {
-  body?: never
-  headers?: {
-    /**
-     * X-Change-Set-Secret
-     */
-    "X-Change-Set-Secret"?: string | null
-  }
-  path: {
-    /**
-     * Owner Name
-     */
-    owner_name: string
-    /**
-     * Project Name
-     */
-    project_name: string
-    /**
-     * Change Set Id
-     */
-    change_set_id: string
-  }
-  query?: never
-  url: "/projects/{owner_name}/{project_name}/change-sets/{change_set_id}"
-}
-
-export type GetProjectChangeSetErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError
-}
-
-export type GetProjectChangeSetError =
-  GetProjectChangeSetErrors[keyof GetProjectChangeSetErrors]
-
-export type GetProjectChangeSetResponses = {
-  /**
-   * Successful Response
-   */
-  200: ChangeSetState
-}
-
-export type GetProjectChangeSetResponse =
-  GetProjectChangeSetResponses[keyof GetProjectChangeSetResponses]
-
-export type PatchProjectChangeSetData = {
-  body: ChangeSetPatch
-  headers?: {
-    /**
-     * X-Change-Set-Secret
-     */
-    "X-Change-Set-Secret"?: string | null
-  }
-  path: {
-    /**
-     * Owner Name
-     */
-    owner_name: string
-    /**
-     * Project Name
-     */
-    project_name: string
-    /**
-     * Change Set Id
-     */
-    change_set_id: string
-  }
-  query?: never
-  url: "/projects/{owner_name}/{project_name}/change-sets/{change_set_id}"
-}
-
-export type PatchProjectChangeSetErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError
-}
-
-export type PatchProjectChangeSetError =
-  PatchProjectChangeSetErrors[keyof PatchProjectChangeSetErrors]
-
-export type PatchProjectChangeSetResponses = {
-  /**
-   * Successful Response
-   */
-  200: ChangeSetPublic
-}
-
-export type PatchProjectChangeSetResponse =
-  PatchProjectChangeSetResponses[keyof PatchProjectChangeSetResponses]
-
-export type PostProjectChangeSetFileData = {
-  body: ChangeSetFile
-  headers?: {
-    /**
-     * X-Change-Set-Secret
-     */
-    "X-Change-Set-Secret"?: string | null
-  }
-  path: {
-    /**
-     * Owner Name
-     */
-    owner_name: string
-    /**
-     * Project Name
-     */
-    project_name: string
-    /**
-     * Change Set Id
-     */
-    change_set_id: string
-  }
-  query?: never
-  url: "/projects/{owner_name}/{project_name}/change-sets/{change_set_id}/files"
-}
-
-export type PostProjectChangeSetFileErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError
-}
-
-export type PostProjectChangeSetFileError =
-  PostProjectChangeSetFileErrors[keyof PostProjectChangeSetFileErrors]
-
-export type PostProjectChangeSetFileResponses = {
-  /**
-   * Successful Response
-   */
-  200: ChangeSetState
-}
-
-export type PostProjectChangeSetFileResponse =
-  PostProjectChangeSetFileResponses[keyof PostProjectChangeSetFileResponses]
-
-export type PostProjectChangeSetPullData = {
-  body?: never
-  headers?: {
-    /**
-     * X-Change-Set-Secret
-     */
-    "X-Change-Set-Secret"?: string | null
-  }
-  path: {
-    /**
-     * Owner Name
-     */
-    owner_name: string
-    /**
-     * Project Name
-     */
-    project_name: string
-    /**
-     * Change Set Id
-     */
-    change_set_id: string
-  }
-  query?: never
-  url: "/projects/{owner_name}/{project_name}/change-sets/{change_set_id}/pull"
-}
-
-export type PostProjectChangeSetPullErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError
-}
-
-export type PostProjectChangeSetPullError =
-  PostProjectChangeSetPullErrors[keyof PostProjectChangeSetPullErrors]
-
-export type PostProjectChangeSetPullResponses = {
-  /**
-   * Successful Response
-   */
-  200: ChangeSetState
-}
-
-export type PostProjectChangeSetPullResponse =
-  PostProjectChangeSetPullResponses[keyof PostProjectChangeSetPullResponses]
-
-export type PostProjectChangeSetSubmissionData = {
-  body: ChangeSetSubmission
-  headers?: {
-    /**
-     * X-Change-Set-Secret
-     */
-    "X-Change-Set-Secret"?: string | null
-  }
-  path: {
-    /**
-     * Owner Name
-     */
-    owner_name: string
-    /**
-     * Project Name
-     */
-    project_name: string
-    /**
-     * Change Set Id
-     */
-    change_set_id: string
-  }
-  query?: never
-  url: "/projects/{owner_name}/{project_name}/change-sets/{change_set_id}/submit"
-}
-
-export type PostProjectChangeSetSubmissionErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError
-}
-
-export type PostProjectChangeSetSubmissionError =
-  PostProjectChangeSetSubmissionErrors[keyof PostProjectChangeSetSubmissionErrors]
-
-export type PostProjectChangeSetSubmissionResponses = {
-  /**
-   * Successful Response
-   */
-  200: ChangeSetState
-}
-
-export type PostProjectChangeSetSubmissionResponse =
-  PostProjectChangeSetSubmissionResponses[keyof PostProjectChangeSetSubmissionResponses]
-
-export type GetProjectPendingCommentsData = {
-  body?: never
-  headers?: {
-    /**
-     * X-Pending-Comment-Secret
-     */
-    "X-Pending-Comment-Secret"?: string | null
-  }
-  path: {
-    /**
-     * Owner Name
-     */
-    owner_name: string
-    /**
-     * Project Name
-     */
-    project_name: string
-  }
-  query?: {
-    /**
-     * Doc Path
-     */
-    doc_path?: string | null
-  }
-  url: "/projects/{owner_name}/{project_name}/pending-comments"
-}
-
-export type GetProjectPendingCommentsErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError
-}
-
-export type GetProjectPendingCommentsError =
-  GetProjectPendingCommentsErrors[keyof GetProjectPendingCommentsErrors]
-
-export type GetProjectPendingCommentsResponses = {
-  /**
-   * Response Projects-Get Project Pending Comments
-   *
-   * Successful Response
-   */
-  200: Array<PendingCommentPublic>
-}
-
-export type GetProjectPendingCommentsResponse =
-  GetProjectPendingCommentsResponses[keyof GetProjectPendingCommentsResponses]
-
-export type PostProjectPendingCommentData = {
-  body: PendingCommentPost
-  headers?: {
-    /**
-     * X-Pending-Comment-Secret
-     */
-    "X-Pending-Comment-Secret"?: string | null
-  }
-  path: {
-    /**
-     * Owner Name
-     */
-    owner_name: string
-    /**
-     * Project Name
-     */
-    project_name: string
-  }
-  query?: never
-  url: "/projects/{owner_name}/{project_name}/pending-comments"
-}
-
-export type PostProjectPendingCommentErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError
-}
-
-export type PostProjectPendingCommentError =
-  PostProjectPendingCommentErrors[keyof PostProjectPendingCommentErrors]
-
-export type PostProjectPendingCommentResponses = {
-  /**
-   * Successful Response
-   */
-  200: PendingCommentCreated
-}
-
-export type PostProjectPendingCommentResponse =
-  PostProjectPendingCommentResponses[keyof PostProjectPendingCommentResponses]
-
-export type PostProjectPendingCommentsClaimData = {
-  body?: never
-  headers?: {
-    /**
-     * X-Pending-Comment-Secret
-     */
-    "X-Pending-Comment-Secret"?: string | null
-  }
-  path: {
-    /**
-     * Owner Name
-     */
-    owner_name: string
-    /**
-     * Project Name
-     */
-    project_name: string
-  }
-  query?: never
-  url: "/projects/{owner_name}/{project_name}/pending-comments/claim"
-}
-
-export type PostProjectPendingCommentsClaimErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError
-}
-
-export type PostProjectPendingCommentsClaimError =
-  PostProjectPendingCommentsClaimErrors[keyof PostProjectPendingCommentsClaimErrors]
-
-export type PostProjectPendingCommentsClaimResponses = {
-  /**
-   * Response Projects-Post Project Pending Comments Claim
-   *
-   * Successful Response
-   */
-  200: Array<PendingCommentPublic>
-}
-
-export type PostProjectPendingCommentsClaimResponse =
-  PostProjectPendingCommentsClaimResponses[keyof PostProjectPendingCommentsClaimResponses]
-
-export type DeleteProjectPendingCommentData = {
-  body?: never
-  headers?: {
-    /**
-     * X-Pending-Comment-Secret
-     */
-    "X-Pending-Comment-Secret"?: string | null
-  }
-  path: {
-    /**
-     * Owner Name
-     */
-    owner_name: string
-    /**
-     * Project Name
-     */
-    project_name: string
-    /**
-     * Comment Id
-     */
-    comment_id: string
-  }
-  query?: never
-  url: "/projects/{owner_name}/{project_name}/pending-comments/{comment_id}"
-}
-
-export type DeleteProjectPendingCommentErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError
-}
-
-export type DeleteProjectPendingCommentError =
-  DeleteProjectPendingCommentErrors[keyof DeleteProjectPendingCommentErrors]
-
-export type DeleteProjectPendingCommentResponses = {
+export type DeleteProjectPartAccessResponses = {
   /**
    * Successful Response
    */
   200: unknown
 }
 
-export type PostProjectPendingCommentsAcceptanceData = {
-  body: PendingCommentAcceptance
+export type GetCurrentAccessLinkData = {
+  body?: never
+  headers: {
+    /**
+     * X-Access-Link-Token
+     */
+    "X-Access-Link-Token": string
+  }
+  path?: never
+  query?: never
+  url: "/access-links/current"
+}
+
+export type GetCurrentAccessLinkErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetCurrentAccessLinkError =
+  GetCurrentAccessLinkErrors[keyof GetCurrentAccessLinkErrors]
+
+export type GetCurrentAccessLinkResponses = {
+  /**
+   * Successful Response
+   */
+  200: AccessLinkCurrent
+}
+
+export type GetCurrentAccessLinkResponse =
+  GetCurrentAccessLinkResponses[keyof GetCurrentAccessLinkResponses]
+
+export type PostCurrentAccessLinkUseData = {
+  body?: never
+  headers: {
+    /**
+     * X-Access-Link-Token
+     */
+    "X-Access-Link-Token": string
+  }
+  path?: never
+  query?: never
+  url: "/access-links/current/use"
+}
+
+export type PostCurrentAccessLinkUseErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostCurrentAccessLinkUseError =
+  PostCurrentAccessLinkUseErrors[keyof PostCurrentAccessLinkUseErrors]
+
+export type PostCurrentAccessLinkUseResponses = {
+  /**
+   * Successful Response
+   */
+  200: AccessLinkCurrent
+}
+
+export type PostCurrentAccessLinkUseResponse =
+  PostCurrentAccessLinkUseResponses[keyof PostCurrentAccessLinkUseResponses]
+
+export type PostProjectCommentTodoData = {
+  body: CommentTodoPost
+  headers?: {
+    /**
+     * X-Todo-Secret
+     */
+    "X-Todo-Secret"?: string | null
+  }
   path: {
     /**
      * Owner Name
@@ -19922,47 +19703,741 @@ export type PostProjectPendingCommentsAcceptanceData = {
     project_name: string
   }
   query?: never
-  url: "/projects/{owner_name}/{project_name}/pending-comments/acceptance"
+  url: "/projects/{owner_name}/{project_name}/todos/comments"
 }
 
-export type PostProjectPendingCommentsAcceptanceErrors = {
+export type PostProjectCommentTodoErrors = {
   /**
    * Validation Error
    */
   422: HttpValidationError
 }
 
-export type PostProjectPendingCommentsAcceptanceError =
-  PostProjectPendingCommentsAcceptanceErrors[keyof PostProjectPendingCommentsAcceptanceErrors]
+export type PostProjectCommentTodoError =
+  PostProjectCommentTodoErrors[keyof PostProjectCommentTodoErrors]
 
-export type PostProjectPendingCommentsAcceptanceResponses = {
+export type PostProjectCommentTodoResponses = {
   /**
    * Successful Response
    */
-  200: PendingCommentsAccepted
+  200: TodoCreated
 }
 
-export type PostProjectPendingCommentsAcceptanceResponse =
-  PostProjectPendingCommentsAcceptanceResponses[keyof PostProjectPendingCommentsAcceptanceResponses]
+export type PostProjectCommentTodoResponse =
+  PostProjectCommentTodoResponses[keyof PostProjectCommentTodoResponses]
 
-export type GetUserPendingCommentsToReviewData = {
+export type PostProjectCommentTodosClaimData = {
   body?: never
-  path?: never
+  headers?: {
+    /**
+     * X-Todo-Secret
+     */
+    "X-Todo-Secret"?: string | null
+  }
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
   query?: never
-  url: "/user/pending-comments/to-review"
+  url: "/projects/{owner_name}/{project_name}/todos/comments/claim"
 }
 
-export type GetUserPendingCommentsToReviewResponses = {
+export type PostProjectCommentTodosClaimErrors = {
   /**
-   * Response Projects-Get User Pending Comments To Review
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectCommentTodosClaimError =
+  PostProjectCommentTodosClaimErrors[keyof PostProjectCommentTodosClaimErrors]
+
+export type PostProjectCommentTodosClaimResponses = {
+  /**
+   * Response Projects-Post Project Comment Todos Claim
    *
    * Successful Response
    */
-  200: Array<PendingCommentsToReview>
+  200: Array<TodoPublic>
 }
 
-export type GetUserPendingCommentsToReviewResponse =
-  GetUserPendingCommentsToReviewResponses[keyof GetUserPendingCommentsToReviewResponses]
+export type PostProjectCommentTodosClaimResponse =
+  PostProjectCommentTodosClaimResponses[keyof PostProjectCommentTodosClaimResponses]
+
+export type PostProjectCommentTodosAcceptanceData = {
+  body: CommentTodoAcceptance
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/todos/comments/acceptance"
+}
+
+export type PostProjectCommentTodosAcceptanceErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectCommentTodosAcceptanceError =
+  PostProjectCommentTodosAcceptanceErrors[keyof PostProjectCommentTodosAcceptanceErrors]
+
+export type PostProjectCommentTodosAcceptanceResponses = {
+  /**
+   * Successful Response
+   */
+  200: CommentTodosAccepted
+}
+
+export type PostProjectCommentTodosAcceptanceResponse =
+  PostProjectCommentTodosAcceptanceResponses[keyof PostProjectCommentTodosAcceptanceResponses]
+
+export type PostProjectSuggestionData = {
+  body: SuggestionPost
+  headers?: {
+    /**
+     * X-Todo-Secret
+     */
+    "X-Todo-Secret"?: string | null
+  }
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/todos/suggestions"
+}
+
+export type PostProjectSuggestionErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectSuggestionError =
+  PostProjectSuggestionErrors[keyof PostProjectSuggestionErrors]
+
+export type PostProjectSuggestionResponses = {
+  /**
+   * Successful Response
+   */
+  200: TodoCreated
+}
+
+export type PostProjectSuggestionResponse =
+  PostProjectSuggestionResponses[keyof PostProjectSuggestionResponses]
+
+export type GetProjectSuggestionData = {
+  body?: never
+  headers?: {
+    /**
+     * X-Todo-Secret
+     */
+    "X-Todo-Secret"?: string | null
+  }
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * Number
+     */
+    number: number
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/todos/{number}/suggestion"
+}
+
+export type GetProjectSuggestionErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectSuggestionError =
+  GetProjectSuggestionErrors[keyof GetProjectSuggestionErrors]
+
+export type GetProjectSuggestionResponses = {
+  /**
+   * Successful Response
+   */
+  200: SuggestionState
+}
+
+export type GetProjectSuggestionResponse =
+  GetProjectSuggestionResponses[keyof GetProjectSuggestionResponses]
+
+export type PostProjectSuggestionFileData = {
+  body: SuggestionFile
+  headers?: {
+    /**
+     * X-Todo-Secret
+     */
+    "X-Todo-Secret"?: string | null
+  }
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * Number
+     */
+    number: number
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/todos/{number}/files"
+}
+
+export type PostProjectSuggestionFileErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectSuggestionFileError =
+  PostProjectSuggestionFileErrors[keyof PostProjectSuggestionFileErrors]
+
+export type PostProjectSuggestionFileResponses = {
+  /**
+   * Successful Response
+   */
+  200: SuggestionState
+}
+
+export type PostProjectSuggestionFileResponse =
+  PostProjectSuggestionFileResponses[keyof PostProjectSuggestionFileResponses]
+
+export type PostProjectSuggestionPullData = {
+  body?: never
+  headers?: {
+    /**
+     * X-Todo-Secret
+     */
+    "X-Todo-Secret"?: string | null
+  }
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * Number
+     */
+    number: number
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/todos/{number}/pull"
+}
+
+export type PostProjectSuggestionPullErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectSuggestionPullError =
+  PostProjectSuggestionPullErrors[keyof PostProjectSuggestionPullErrors]
+
+export type PostProjectSuggestionPullResponses = {
+  /**
+   * Successful Response
+   */
+  200: SuggestionState
+}
+
+export type PostProjectSuggestionPullResponse =
+  PostProjectSuggestionPullResponses[keyof PostProjectSuggestionPullResponses]
+
+export type PostProjectSuggestionSubmissionData = {
+  body: SuggestionSubmission
+  headers?: {
+    /**
+     * X-Todo-Secret
+     */
+    "X-Todo-Secret"?: string | null
+  }
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * Number
+     */
+    number: number
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/todos/{number}/submission"
+}
+
+export type PostProjectSuggestionSubmissionErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectSuggestionSubmissionError =
+  PostProjectSuggestionSubmissionErrors[keyof PostProjectSuggestionSubmissionErrors]
+
+export type PostProjectSuggestionSubmissionResponses = {
+  /**
+   * Successful Response
+   */
+  200: SuggestionState
+}
+
+export type PostProjectSuggestionSubmissionResponse =
+  PostProjectSuggestionSubmissionResponses[keyof PostProjectSuggestionSubmissionResponses]
+
+export type GetProjectTodosData = {
+  body?: never
+  headers?: {
+    /**
+     * X-Todo-Secret
+     */
+    "X-Todo-Secret"?: string | null
+  }
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: {
+    /**
+     * Status
+     */
+    status?: "open" | "closed" | "all"
+    /**
+     * Kind
+     */
+    kind?: "comment" | "suggestion" | "plain" | null
+    /**
+     * Doc Path
+     */
+    doc_path?: string | null
+    /**
+     * Parent Number
+     */
+    parent_number?: number | null
+    /**
+     * Mine
+     */
+    mine?: boolean
+  }
+  url: "/projects/{owner_name}/{project_name}/todos"
+}
+
+export type GetProjectTodosErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectTodosError =
+  GetProjectTodosErrors[keyof GetProjectTodosErrors]
+
+export type GetProjectTodosResponses = {
+  /**
+   * Response Projects-Get Project Todos
+   *
+   * Successful Response
+   */
+  200: Array<TodoPublic>
+}
+
+export type GetProjectTodosResponse =
+  GetProjectTodosResponses[keyof GetProjectTodosResponses]
+
+export type PostProjectTodoData = {
+  body: TodoPost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/todos"
+}
+
+export type PostProjectTodoErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectTodoError =
+  PostProjectTodoErrors[keyof PostProjectTodoErrors]
+
+export type PostProjectTodoResponses = {
+  /**
+   * Successful Response
+   */
+  200: TodoCreated
+}
+
+export type PostProjectTodoResponse =
+  PostProjectTodoResponses[keyof PostProjectTodoResponses]
+
+export type GetUserTodosData = {
+  body?: never
+  path?: never
+  query?: {
+    /**
+     * View
+     */
+    view?: "for-you" | "sent" | "all"
+    /**
+     * Status
+     */
+    status?: "open" | "closed" | "all"
+  }
+  url: "/user/todos"
+}
+
+export type GetUserTodosErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserTodosError = GetUserTodosErrors[keyof GetUserTodosErrors]
+
+export type GetUserTodosResponses = {
+  /**
+   * Response Projects-Get User Todos
+   *
+   * Successful Response
+   */
+  200: Array<TodoPublic>
+}
+
+export type GetUserTodosResponse =
+  GetUserTodosResponses[keyof GetUserTodosResponses]
+
+export type DeleteProjectTodoData = {
+  body?: never
+  headers?: {
+    /**
+     * X-Todo-Secret
+     */
+    "X-Todo-Secret"?: string | null
+  }
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * Number
+     */
+    number: number
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/todos/{number}"
+}
+
+export type DeleteProjectTodoErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type DeleteProjectTodoError =
+  DeleteProjectTodoErrors[keyof DeleteProjectTodoErrors]
+
+export type DeleteProjectTodoResponses = {
+  /**
+   * Successful Response
+   */
+  200: unknown
+}
+
+export type GetProjectTodoData = {
+  body?: never
+  headers?: {
+    /**
+     * X-Todo-Secret
+     */
+    "X-Todo-Secret"?: string | null
+  }
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * Number
+     */
+    number: number
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/todos/{number}"
+}
+
+export type GetProjectTodoErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectTodoError =
+  GetProjectTodoErrors[keyof GetProjectTodoErrors]
+
+export type GetProjectTodoResponses = {
+  /**
+   * Successful Response
+   */
+  200: TodoPublic
+}
+
+export type GetProjectTodoResponse =
+  GetProjectTodoResponses[keyof GetProjectTodoResponses]
+
+export type PatchProjectTodoData = {
+  body: TodoPatch
+  headers?: {
+    /**
+     * X-Todo-Secret
+     */
+    "X-Todo-Secret"?: string | null
+  }
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * Number
+     */
+    number: number
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/todos/{number}"
+}
+
+export type PatchProjectTodoErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PatchProjectTodoError =
+  PatchProjectTodoErrors[keyof PatchProjectTodoErrors]
+
+export type PatchProjectTodoResponses = {
+  /**
+   * Successful Response
+   */
+  200: TodoPublic
+}
+
+export type PatchProjectTodoResponse =
+  PatchProjectTodoResponses[keyof PatchProjectTodoResponses]
+
+export type GetProjectTodoRepliesData = {
+  body?: never
+  headers?: {
+    /**
+     * X-Todo-Secret
+     */
+    "X-Todo-Secret"?: string | null
+  }
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * Number
+     */
+    number: number
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/todos/{number}/replies"
+}
+
+export type GetProjectTodoRepliesErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectTodoRepliesError =
+  GetProjectTodoRepliesErrors[keyof GetProjectTodoRepliesErrors]
+
+export type GetProjectTodoRepliesResponses = {
+  /**
+   * Response Projects-Get Project Todo Replies
+   *
+   * Successful Response
+   */
+  200: Array<TodoReplyPublic>
+}
+
+export type GetProjectTodoRepliesResponse =
+  GetProjectTodoRepliesResponses[keyof GetProjectTodoRepliesResponses]
+
+export type PostProjectTodoReplyData = {
+  body: TodoReplyPost
+  headers?: {
+    /**
+     * X-Todo-Secret
+     */
+    "X-Todo-Secret"?: string | null
+  }
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * Number
+     */
+    number: number
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/todos/{number}/replies"
+}
+
+export type PostProjectTodoReplyErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectTodoReplyError =
+  PostProjectTodoReplyErrors[keyof PostProjectTodoReplyErrors]
+
+export type PostProjectTodoReplyResponses = {
+  /**
+   * Successful Response
+   */
+  200: TodoReplyPublic
+}
+
+export type PostProjectTodoReplyResponse =
+  PostProjectTodoReplyResponses[keyof PostProjectTodoReplyResponses]
+
+export type PostProjectTodoReminderData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * Number
+     */
+    number: number
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/todos/{number}/reminder"
+}
+
+export type PostProjectTodoReminderErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectTodoReminderError =
+  PostProjectTodoReminderErrors[keyof PostProjectTodoReminderErrors]
+
+export type PostProjectTodoReminderResponses = {
+  /**
+   * Successful Response
+   */
+  200: TodoPublic
+}
+
+export type PostProjectTodoReminderResponse =
+  PostProjectTodoReminderResponses[keyof PostProjectTodoReminderResponses]
 
 export type GetReferencesData = {
   body?: never
@@ -20733,6 +21208,15 @@ export type GetUserOrgsData = {
   url: "/user/orgs"
 }
 
+export type GetUserOrgsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserOrgsError = GetUserOrgsErrors[keyof GetUserOrgsErrors]
+
 export type GetUserOrgsResponses = {
   /**
    * Response Orgs-Get User Orgs
@@ -21247,6 +21731,16 @@ export type GetFeatureVotesData = {
   url: "/feature-votes"
 }
 
+export type GetFeatureVotesErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetFeatureVotesError =
+  GetFeatureVotesErrors[keyof GetFeatureVotesErrors]
+
 export type GetFeatureVotesResponses = {
   /**
    * Response Feedback-Get Feature Votes
@@ -21371,6 +21865,16 @@ export type GetUserStorageTransferData = {
   query?: never
   url: "/user/storage-transfer"
 }
+
+export type GetUserStorageTransferErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserStorageTransferError =
+  GetUserStorageTransferErrors[keyof GetUserStorageTransferErrors]
 
 export type GetUserStorageTransferResponses = {
   /**
@@ -21605,6 +22109,15 @@ export type GetMachinesData = {
   url: "/machines"
 }
 
+export type GetMachinesErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetMachinesError = GetMachinesErrors[keyof GetMachinesErrors]
+
 export type GetMachinesResponses = {
   /**
    * Response Machines-Get Machines
@@ -21650,6 +22163,16 @@ export type DeleteMachineSelfData = {
   url: "/machines/self"
 }
 
+export type DeleteMachineSelfErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type DeleteMachineSelfError =
+  DeleteMachineSelfErrors[keyof DeleteMachineSelfErrors]
+
 export type DeleteMachineSelfResponses = {
   /**
    * Successful Response
@@ -21666,6 +22189,16 @@ export type GetMachineSelfData = {
   query?: never
   url: "/machines/self"
 }
+
+export type GetMachineSelfErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetMachineSelfError =
+  GetMachineSelfErrors[keyof GetMachineSelfErrors]
 
 export type GetMachineSelfResponses = {
   /**
@@ -21870,6 +22403,16 @@ export type PostMachineCliTokenData = {
   url: "/machines/cli-token"
 }
 
+export type PostMachineCliTokenErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostMachineCliTokenError =
+  PostMachineCliTokenErrors[keyof PostMachineCliTokenErrors]
+
 export type PostMachineCliTokenResponses = {
   /**
    * Successful Response
@@ -21940,6 +22483,15 @@ export type GetWorkspacesData = {
   query?: never
   url: "/workspaces"
 }
+
+export type GetWorkspacesErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetWorkspacesError = GetWorkspacesErrors[keyof GetWorkspacesErrors]
 
 export type GetWorkspacesResponses = {
   /**

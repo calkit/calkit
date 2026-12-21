@@ -20,6 +20,11 @@
 <!-- INCLUDE: docs/index.md -->
 
 Calkit helps you connect your calculations to your documents.
+Instead of manually uploading figures and copy/pasting numbers
+from notebooks and scripts on your laptop or HPC cluster
+to Overleaf every time they change,
+keep the whole project integrated so it stays in sync automatically.
+
 It is designed to enable collaborators of all kinds
 and levels of software engineering expertise
 (including AI coding agents)

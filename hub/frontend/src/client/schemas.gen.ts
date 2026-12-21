@@ -15716,6 +15716,17 @@ export const TemplatePublicSchema = {
       ],
       title: "Document Kinds",
     },
+    subdir: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Subdir",
+    },
   },
   type: "object",
   required: ["name", "kind", "title"],

@@ -500,6 +500,8 @@ def new_project(
                 if verbose:
                     typer.echo(f"Using known template {project}")
                 template_git_url = known.git_repo_url
+                # One kept in a folder of its repo, among others
+                template_subdir = template_subdir or known.subdir
             else:
                 typer.echo(f"Fetching Git repo URL for {project} from the hub")
                 try:

@@ -4387,13 +4387,14 @@ def test_resolve_project_template(client: TestClient, db: Session) -> None:
     owner = project.owner_account.user
     # A template this hub hosts is preferred: being a project here is what
     # lets its outputs be copied into the new project's storage
-    found, url = _resolve_project_template(
+    found, url, subdir = _resolve_project_template(
         session=db,
         current_user=owner,
         template=f"{project.owner_account.name}/{project.name}",
     )
     assert found is not None and found.id == project.id
     assert url == project.git_repo_url
+    assert subdir is None
     # One this hub has never heard of still works if the package knows it:
     # it lives on its own hub and its repo is readable from anywhere, which
     # is what makes the built-in templates usable from a dev instance
@@ -4406,11 +4407,21 @@ def test_resolve_project_template(client: TestClient, db: Session) -> None:
         ).first()
         is None
     ), "this test means nothing if the hub happens to host the template"
-    found, url = _resolve_project_template(
+    found, url, subdir = _resolve_project_template(
         session=db, current_user=owner, template="calkit/example-r"
     )
     assert found is None
     assert url == "https://github.com/calkit/example-r"
+    assert subdir is None
+    # One kept in a folder of its repo, among others, says which
+    found, url, subdir = _resolve_project_template(
+        session=db, current_user=owner, template="calkit/example-quarto"
+    )
+    assert (found, url, subdir) == (
+        None,
+        "https://github.com/calkit/calkit",
+        "examples/quarto",
+    )
     # Neither hosted nor known is a 404 that names the template, since it
     # came off a list this hub offered
     with pytest.raises(HTTPException) as exc:

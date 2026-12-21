@@ -16,7 +16,13 @@ from app import users
 from app.api.routes.projects import suggestions
 from app.api.routes.projects.access import Access
 from app.core import utcnow
-from app.models import Project, ProjectPartAccess, Todo, UserCreate
+from app.models import (
+    Notification,
+    Project,
+    ProjectPartAccess,
+    Todo,
+    UserCreate,
+)
 from app.tests import authentication_token_from_email, create_random_user
 
 
@@ -370,6 +376,17 @@ def test_suggestions(client: TestClient, db: Session) -> None:
         assert fake.pulls[0]["head"] == f"o:{branch}"
         assert fake.pulls[0]["title"] == "Fix typos"
         assert fake.pulls[0]["body"].endswith("Please check")
+        # Which links back to where it's reviewed on the hub, as does what
+        # tells the owner there's one to review
+        link = f"/{owner.account.name}/{project.name}/todos?todo={number}"
+        assert "[on Calkit](" in fake.pulls[0]["body"]
+        assert f"{link})." in fake.pulls[0]["body"]
+        told = db.exec(
+            select(Notification).where(Notification.user_id == owner.id)
+        ).all()
+        assert [(n.message.split(": ")[1], n.link) for n in told] == [
+            ("Fix typos", link)
+        ]
         resp = client.get(f"{todos}/{ask['number']}", headers=other)
         assert resp.json()["status"] == "done"
         assert resp.json()["n_children"] == 1
@@ -619,10 +636,11 @@ def test_suggestions(client: TestClient, db: Session) -> None:
             f"{url4}/submission", json={"title": "From Ann"}, headers=mine
         )
         assert resp.status_code == 200, resp.text
-        assert fake.pulls[-1]["body"] == (
+        assert fake.pulls[-1]["body"].startswith(
             "Suggested by Ann Co-authored-by: V <v@x.com> (not signed in)"
-            " on Calkit."
+            " [on Calkit]("
         )
+        assert fake.pulls[-1]["body"].endswith(").")
         # A link's uses include whoever started something with it
         db.expire_all()
         lk = (

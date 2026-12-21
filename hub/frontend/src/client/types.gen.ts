@@ -8921,6 +8921,10 @@ export type TemplatePublic = {
    * Document Kinds
    */
   document_kinds?: Array<string> | null
+  /**
+   * Subdir
+   */
+  subdir?: string | null
 }
 
 /**

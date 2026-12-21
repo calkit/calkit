@@ -15,6 +15,8 @@ from calkit.templates.latex import GITIGNORE as LATEX_GITIGNORE
 # A project template is a real project someone can open, fork, and read,
 # which is a thing a hub has and a Python package doesn't.
 CALKIT_HUB_URL = "https://calkit.io"
+# Calkit's own repo, whose examples are templates too
+CALKIT_REPO_URL = "https://github.com/calkit/calkit"
 
 
 class Template(BaseModel):
@@ -125,6 +127,9 @@ class ProjectTemplate(Template):
     # Where the repo itself is, so starting from a known template doesn't
     # need a hub to be reachable, or logged into, to find out.
     git_repo_url: str = ""
+    # Its folder in the repo, for one kept among others, e.g., an example
+    # in Calkit's own repo
+    subdir: str | None = None
 
     @model_validator(mode="after")
     def set_locations(self) -> ProjectTemplate:
@@ -225,6 +230,27 @@ TEMPLATES: dict[str, dict[str, Template]] = {
             name="example-basic",
             title="Basic example",
             description="uv environment, Python analysis, LaTeX paper.",
+        ),
+        "example-quarto": ProjectTemplate(
+            name="example-quarto",
+            title="Quarto example",
+            description="Julia simulation, Python notebook, Quarto report.",
+            git_repo_url=CALKIT_REPO_URL,
+            subdir="examples/quarto",
+        ),
+        "example-myst": ProjectTemplate(
+            name="example-myst",
+            title="MyST example",
+            description="Python analysis, MyST site with figure and values.",
+            git_repo_url=CALKIT_REPO_URL,
+            subdir="examples/myst",
+        ),
+        "example-markdown": ProjectTemplate(
+            name="example-markdown",
+            title="Runnable README example",
+            description="Pipeline and environments in README code blocks.",
+            git_repo_url=CALKIT_REPO_URL,
+            subdir="examples/markdown",
         ),
         "example-analytics": ProjectTemplate(
             name="example-analytics",

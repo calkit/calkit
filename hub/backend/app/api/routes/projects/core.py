@@ -837,7 +837,7 @@ def get_owned_projects(
 
 def _resolve_project_template(
     session: Session, current_user: User, template: str
-) -> tuple[Project | None, str]:
+) -> tuple[Project | None, str, str | None]:
     """Work out which repo a new project should be started from.
 
     A template hosted here is preferred: being a project on this hub is
@@ -849,8 +849,9 @@ def _resolve_project_template(
     which is what makes the built-in templates work on a hub that doesn't
     host them, a local dev instance included.
 
-    Returns the project if this hub has one, and the Git repo URL to pull
-    from either way.
+    Returns the project if this hub has one, the Git repo URL to pull
+    from either way, and the template's folder in that repo, if it's kept
+    among others, e.g., one of Calkit's examples.
     """
     if template.count("/") != 1:
         raise HTTPException(
@@ -865,7 +866,11 @@ def _resolve_project_template(
             current_user=current_user,
             min_access_level="read",
         )
-        return template_project, template_project.git_repo_url
+        return (
+            template_project,
+            template_project.git_repo_url,
+            template_project.path or None,
+        )
     except HTTPException as e:
         if e.status_code not in (403, 404):
             raise
@@ -882,7 +887,26 @@ def _resolve_project_template(
     logger.info(
         f"Template {template} isn't hosted here; using {known.git_repo_url}"
     )
-    return None, known.git_repo_url
+    return None, known.git_repo_url, known.subdir
+
+
+def _copy_template_dir(git_repo_url: str, subdir: str, dest: str) -> str:
+    """Copy a template kept in a folder of its repo, e.g., one of Calkit's
+    examples, into a new project's repo, returning the commit it's from.
+
+    Only that folder is fetched, and none of the repo's history comes with
+    it, which is of everything else in the repo too.
+    """
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        template_repo = git.Repo.clone_from(
+            git_repo_url, tmp_dir, depth=1, filter="blob:none", sparse=True
+        )
+        template_repo.git.sparse_checkout("set", subdir)
+        src = os.path.join(tmp_dir, subdir)
+        if not os.path.isdir(src):
+            raise HTTPException(404, f"Template has no folder {subdir}")
+        shutil.copytree(src, dest, dirs_exist_ok=True)
+        return str(template_repo.head.commit.hexsha)
 
 
 def _commit_new_project(session: Session) -> None:
@@ -951,8 +975,13 @@ def post_project(
     # First check if template even exists, if specified
     template_project: Project | None = None
     template_git_repo_url: str | None = None
+    template_subdir: str | None = None
     if project_in.template is not None:
-        template_project, template_git_repo_url = _resolve_project_template(
+        (
+            template_project,
+            template_git_repo_url,
+            template_subdir,
+        ) = _resolve_project_template(
             session=session,
             current_user=current_user,
             template=project_in.template,
@@ -1233,8 +1262,21 @@ def post_project(
                 user=current_user,
                 fresh=True,
             )
+            if project_in.template is not None and template_subdir:
+                # Only a folder of its repo, so its files are copied, and
+                # its history, which is the whole repo's, is left
+                template_git_rev = _copy_template_dir(
+                    str(template_git_repo_url),
+                    template_subdir,
+                    str(repo.working_dir),
+                )
+                _clear_template_pipeline_outputs(str(repo.working_dir))
+                repo.git.add("-A")
+                repo.git.commit(
+                    ["-m", f"Start from template {project_in.template}"]
+                )
             # If we have a template, set as upstream and pull from it
-            if project_in.template is not None:
+            elif project_in.template is not None:
                 repo.git.remote(["add", "upstream", template_git_repo_url])
                 repo.git.pull(["upstream", repo.active_branch.name])
                 # Read off the remote-tracking ref while it is still here.
@@ -1301,12 +1343,26 @@ def post_project(
                         )
                     )
                 repo.git.add(".devcontainer")
-            # Create the README
-            logger.info("Creating README.md")
-            with open(os.path.join(repo.working_dir, "README.md"), "w") as f:
+            # Create the README, or for a template's, which is its
+            # instructions, and may be its pipeline, give it the project's
+            # title and description
+            readme_fpath = os.path.join(repo.working_dir, "README.md")
+            if project_in.template is not None and os.path.isfile(
+                readme_fpath
+            ):
+                logger.info("Updating README.md")
+                with open(readme_fpath, encoding="utf-8") as f:
+                    txt = calkit.update_readme_content(
+                        f.read(),
+                        project_title=project_in.title,
+                        project_description=project_in.description,
+                    )
+            else:
+                logger.info("Creating README.md")
                 txt = f"# {project_in.title}\n\n"
                 if project_in.description is not None:
                     txt += f"\n{project_in.description}\n"
+            with open(readme_fpath, "w", encoding="utf-8") as f:
                 f.write(txt)
             repo.git.add("README.md")
             # Setup the DVC remote

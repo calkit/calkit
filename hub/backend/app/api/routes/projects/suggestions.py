@@ -53,6 +53,7 @@ from app.api.routes.projects.comment_todos import (
     place_on_pdf,
 )
 from app.api.routes.projects.core import (
+    _fan_out_notifications,
     _github_token_for_repo,
     _normalize_artifact_file_path,
 )
@@ -71,6 +72,7 @@ from app.api.routes.projects.todos import (
     set_status,
     to_public,
 )
+from app.config import settings
 from app.core import utcnow
 from app.git import (
     _FETCHED_REF_NS,
@@ -865,6 +867,11 @@ def post_project_suggestion_submission(
     head = f"{str(todo.repo).split('/')[0]}:{todo.branch}"
     name = get_creator_name(todo)
     note = f"\n\n{req.body.strip()}" if req.body and req.body.strip() else ""
+    # Where it's reviewed on the hub
+    link = (
+        f"/{project.owner_account.name}/{project.address}"
+        f"/todos?todo={todo.number}"
+    )
     resp = github.call_api(
         "GET",
         f"/repos/{upstream}/pulls",
@@ -882,7 +889,10 @@ def post_project_suggestion_submission(
                 "title": req.title,
                 "head": head,
                 "base": state.default_branch,
-                "body": f"Suggested by {name} on Calkit.{note}",
+                "body": (
+                    f"Suggested by {name} [on Calkit]"
+                    f"({settings.frontend_host.rstrip('/')}{link}).{note}"
+                ),
                 "maintainer_can_modify": True,
             },
         )
@@ -892,6 +902,15 @@ def post_project_suggestion_submission(
     todo.title = req.title
     todo.body = req.body or todo.body
     todo.pr_number = pr_number
+    # The project's members hear of one newly submitted, to review it
+    if todo.suggestion_state != "submitted":
+        _fan_out_notifications(
+            session=session,
+            project=project,
+            commenter_id=current_user.id if current_user else uuid.uuid4(),
+            message=f"{name} suggested changes: {req.title}"[:500],
+            link=link,
+        )
     set_suggestion_state(todo, "submitted")
     todo.waiting_on = "assignee"
     # Ready for the writers to review

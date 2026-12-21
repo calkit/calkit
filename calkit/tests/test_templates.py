@@ -39,6 +39,20 @@ def test_get_templates():
     assert {t.kind for t in projects} == {"project"}
     # Every one says what it is, since a picker shows both
     assert all(t.title and t.description for t in projects)
+    # Calkit's own examples are among them, each in its folder of the repo,
+    # named as its calkit.yaml names it
+    in_repo = {t.name: t for t in projects if t.subdir}
+    assert {"example-quarto", "example-myst", "example-markdown"} <= set(
+        in_repo
+    )
+    repo_dir = os.path.dirname(os.path.dirname(calkit.__file__))
+    for name, template in in_repo.items():
+        assert template.git_repo_url == "https://github.com/calkit/calkit"
+        if os.path.isdir(os.path.join(repo_dir, "examples")):
+            ck_info = calkit.load_calkit_info(
+                wdir=os.path.join(repo_dir, template.subdir)
+            )
+            assert (ck_info["owner"], ck_info["name"]) == ("calkit", name)
     latex = calkit.templates.get_templates(kind="latex")
     assert "latex/article" in [t.ref for t in latex]
     assert "latex/pnas" in [t.ref for t in latex]

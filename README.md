@@ -91,6 +91,24 @@ can be connected to the following writing tools and document formats
   </tbody>
 </table>
 
+## How it works
+
+The processes that create documents' components such as figures,
+tables, and results are added as stages in a reproducible pipeline
+to form a directed acyclic graph (DAG) based on their inputs and outputs.
+Adapter modules for each document format enable including these
+components in a way that enables Calkit to know when they have changed
+and which stages need to be rerun to bring everything up to date.
+Stages are cached so expensive computations are not rerun unnecessarily,
+and all outputs can be backed up and shared with collaborators.
+
+Stages can be created in forward mode,
+where the scripts and notebooks are built first,
+and their outputs are imported into documents,
+or in reverse mode,
+where components already included can be linked back to the
+processes that created them.
+
 ## Features
 
 - [Research questions and answers](https://docs.calkit.org/questions) as a high-level view

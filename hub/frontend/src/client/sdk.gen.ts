@@ -577,6 +577,8 @@ import type {
   PostProjectStageFromScriptOrNotebookResponses,
   PostProjectStatusErrors,
   PostProjectStatusResponses,
+  PostProjectSuggestionDismissalErrors,
+  PostProjectSuggestionDismissalResponses,
   PostProjectSuggestionErrors,
   PostProjectSuggestionFileErrors,
   PostProjectSuggestionFileResponses,
@@ -736,6 +738,7 @@ import type {
   StageFromScriptOrNotebookPost,
   StagePost,
   SubscriptionUpdate,
+  SuggestionDismissal,
   SuggestionFile,
   SuggestionPost,
   SuggestionSubmission,
@@ -11246,6 +11249,59 @@ export class ProjectsService {
       url: "/projects/{owner_name}/{project_name}/todos/{number}/changes",
       ...options,
       ...params,
+    })
+  }
+
+  /**
+   * Post Project Suggestion Dismissal
+   *
+   * Take one change out of a submitted suggestion, for a writer
+   * reviewing it: its lines go back to what the default branch has, in a
+   * commit on the suggestion's branch, so merging it takes only the rest.
+   */
+  public static postProjectSuggestionDismissal<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      number: number
+      suggestionDismissal: SuggestionDismissal
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectSuggestionDismissalResponses,
+    PostProjectSuggestionDismissalErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "number" },
+            { key: "suggestionDismissal", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectSuggestionDismissalResponses,
+      PostProjectSuggestionDismissalErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/todos/{number}/dismissals",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
     })
   }
 

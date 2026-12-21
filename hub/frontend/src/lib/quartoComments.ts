@@ -346,6 +346,112 @@ export function findComment(
   )
 }
 
+// What an insert or delete mark's text can't have, which Markdown would
+// read as markup the mark would split, or as the mark's end
+const UNMARKABLE = /[\\[\]`*_$\{\}"<>~^@|]/
+// What starts a block on a line, e.g., a heading or list item, which stays
+// outside a mark on the rest of it
+const BLOCK_LEAD = /^\s*(#{1,6}\s+|[-*+]\s+|\d+[.)]\s+|>\s+)?/
+
+// A file's text with suggested changes written as editorial marks, so it
+// renders with them tracked: words put in as inserted, and words taken
+// out as deleted, where a mark can go, i.e., on a prose line changed to
+// another, or put in, outside code, math, and the like. Anywhere else,
+// the text is as changed. Each change gives its lines in the text, from a
+// line numbered from 1, and those it replaced.
+export function markChanges(
+  text: string,
+  changes: { newStart: number; oldLines: string[]; newLines: string[] }[],
+): string {
+  // The longest run of tokens two lines share, in order, as pairs of
+  // their places in each
+  const getCommon = (a: string[], b: string[]): [number, number][] => {
+    const n = Array.from({ length: a.length + 1 }, () =>
+      new Array<number>(b.length + 1).fill(0),
+    )
+    for (let i = a.length - 1; i >= 0; i--) {
+      for (let j = b.length - 1; j >= 0; j--) {
+        n[i][j] =
+          a[i] === b[j]
+            ? n[i + 1][j + 1] + 1
+            : Math.max(n[i + 1][j], n[i][j + 1])
+      }
+    }
+    const pairs: [number, number][] = []
+    for (let i = 0, j = 0; i < a.length && j < b.length; ) {
+      if (a[i] === b[j]) pairs.push([i++, j++])
+      else if (n[i + 1][j] >= n[i][j + 1]) i++
+      else j++
+    }
+    return pairs
+  }
+  // With the space around what's marked left outside the mark
+  const mark = (kind: "++" | "--", words: string) => {
+    const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(words)
+    return m?.[2] ? `${m[1]}[${kind} ${m[2]}]${m[3]}` : words
+  }
+  const lines = text.split("\n")
+  const code = codeLines(lines)
+  for (const { newStart, oldLines, newLines } of changes) {
+    // Only where each line has the one it replaced, or replaced none
+    if (oldLines.length && oldLines.length !== newLines.length) continue
+    newLines.forEach((line, k) => {
+      const i = newStart + k
+      if (
+        lines[i - 1] !== line ||
+        code.has(i) ||
+        !line.trim() ||
+        NOT_PROSE.test(line)
+      ) {
+        return
+      }
+      const lead = BLOCK_LEAD.exec(line)?.[0] ?? ""
+      const body = line.slice(lead.length)
+      if (!oldLines.length) {
+        if (!UNMARKABLE.test(body)) lines[i - 1] = lead + mark("++", body)
+        return
+      }
+      const old = oldLines[k]
+      if ((BLOCK_LEAD.exec(old)?.[0] ?? "") !== lead) return
+      // Where a mark can't go in the line, e.g., in code or another mark
+      const taken: [number, number][] = findMarks(body).map((m) => [
+        m.start,
+        m.end,
+      ])
+      for (const m of body.matchAll(PROTECTED)) {
+        taken.push([m.index, m.index + m[0].length])
+      }
+      const a = old.slice(lead.length).split(/(\s+)/)
+      const b = body.split(/(\s+)/)
+      let out = ""
+      let [i0, j0, pos] = [0, 0, 0]
+      for (const [ia, jb] of [...getCommon(a, b), [a.length, b.length]]) {
+        const gone = a.slice(i0, ia).join("")
+        const added = b.slice(j0, jb).join("")
+        if (gone || added) {
+          const end = pos + added.length
+          if (
+            UNMARKABLE.test(gone + added) ||
+            taken.some(([s, e]) => s < end && pos < e) ||
+            taken.some(([s, e]) => s < pos && pos < e)
+          ) {
+            return
+          }
+          out += mark("--", gone) + mark("++", added)
+          pos = end
+        }
+        if (jb < b.length) {
+          out += b[jb]
+          pos += b[jb].length
+        }
+        ;[i0, j0] = [ia + 1, jb + 1]
+      }
+      lines[i - 1] = lead + out
+    })
+  }
+  return lines.join("\n")
+}
+
 // Where a highlight's text is on a line, outside marks, code, and the
 // like, as Markdown reads it, which is where a highlight can go
 export function findHighlightable(src: string, text: string): number[] {

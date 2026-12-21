@@ -5,6 +5,7 @@ import {
   commentDate,
   editComment,
   findComment,
+  markChanges,
   newCommentId,
   orderAttributes,
   parseComments,
@@ -266,5 +267,71 @@ describe("quarto comments", () => {
     for (const [src, expected] of cases) {
       expect(orderAttributes(src)).toBe(expected)
     }
+  })
+})
+
+describe("markChanges", () => {
+  it("writes changed words as insert and delete marks where they can go", () => {
+    const text = [
+      "---",
+      "title: New title",
+      "---",
+      "",
+      "# The new heading",
+      "",
+      "The wake recovers quickly, as `code now` shows.",
+      "A whole new line.",
+      "",
+      "- An item, changed",
+      "",
+      "```python",
+      "x = 2",
+      "```",
+      "",
+      "See [the docs](https://new.example.com) here.",
+    ].join("\n")
+    const marked = markChanges(text, [
+      // In front matter, so left as changed
+      {
+        newStart: 2,
+        oldLines: ["title: Old title"],
+        newLines: ["title: New title"],
+      },
+      {
+        newStart: 5,
+        oldLines: ["# The old heading"],
+        newLines: ["# The new heading"],
+      },
+      {
+        newStart: 7,
+        oldLines: ["The wake recovers slowly, as `code now` shows."],
+        newLines: ["The wake recovers quickly, as `code now` shows."],
+      },
+      { newStart: 8, oldLines: [], newLines: ["A whole new line."] },
+      {
+        newStart: 10,
+        oldLines: ["- An item"],
+        newLines: ["- An item, changed"],
+      },
+      // In code, and in a link's target
+      { newStart: 13, oldLines: ["x = 1"], newLines: ["x = 2"] },
+      {
+        newStart: 16,
+        oldLines: ["See [the docs](https://old.example.com) here."],
+        newLines: ["See [the docs](https://new.example.com) here."],
+      },
+      // Not the line that's there, e.g., changed since
+      { newStart: 9, oldLines: ["a"], newLines: ["b"] },
+    ]).split("\n")
+    expect(marked[1]).toBe("title: New title")
+    expect(marked[4]).toBe("# The [-- old][++ new] heading")
+    expect(marked[6]).toBe(
+      "The wake recovers [-- slowly,][++ quickly,] as `code now` shows.",
+    )
+    expect(marked[7]).toBe("[++ A whole new line.]")
+    expect(marked[9]).toBe("- An [-- item][++ item, changed]")
+    expect(marked[12]).toBe("x = 2")
+    expect(marked[15]).toBe("See [the docs](https://new.example.com) here.")
+    expect(marked[8]).toBe("")
   })
 })

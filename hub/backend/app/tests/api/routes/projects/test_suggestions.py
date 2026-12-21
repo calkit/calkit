@@ -523,10 +523,13 @@ def test_suggestions(client: TestClient, db: Session) -> None:
         assert resp.json()["suggestion_state"] == "closed"
         # Whoever reviews one sees what it changes, without leaving the hub
         url99 = f"{todos}/{imported[0]['number']}"
+        fake.refs["f/r"] = {"typo": "t1"}
+        fake.files[("f/r", "typo", "paper.qmd")] = "the\nend\n"
         resp = client.get(f"{url99}/changes", headers=other)
         assert resp.status_code == 200, resp.text
         assert resp.json() == [
             {
+                "text": "the\nend\n",
                 "path": "paper.qmd",
                 "status": "modified",
                 "additions": 1,
@@ -538,6 +541,33 @@ def test_suggestions(client: TestClient, db: Session) -> None:
         # allows nothing else
         resp = client.post(f"{url99}/merge", headers=headers)
         assert resp.status_code == 403, resp.text
+        # A writer reviewing it takes one change out, which goes back to
+        # what the default branch has, on the suggestion's branch
+        gone = {
+            "path": "paper.qmd",
+            "new_start": 1,
+            "new_lines": ["the"],
+            "old_lines": ["teh"],
+        }
+        resp = client.post(f"{url99}/dismissals", json=gone, headers=headers)
+        assert resp.status_code == 403, resp.text
+        resp = client.post(f"{url99}/dismissals", json=gone, headers=other)
+        assert resp.status_code == 200, resp.text
+        assert fake.files[("f/r", "typo", "paper.qmd")] == "teh\nend\n"
+        assert fake.commits[-1]["message"] == (
+            "Dismiss suggested change to paper.qmd"
+        )
+        assert resp.json()[0]["text"] == "teh\nend\n"
+        # Not if the lines aren't what's there anymore
+        resp = client.post(f"{url99}/dismissals", json=gone, headers=other)
+        assert resp.status_code == 409, resp.text
+        # Lines it added go, and lines it took out come back
+        assert suggestions.revert_lines("a\nb\nc\n", 2, ["b"], []) == "a\nc\n"
+        assert suggestions.revert_lines("a\nc\n", 2, [], ["b"]) == "a\nb\nc\n"
+        assert (
+            suggestions.revert_lines("a\nB\nC\n", 2, ["B", "C"], ["b"])
+            == "a\nb\n"
+        )
         # One that conflicts with the default branch says so, and isn't
         # merged, until that's resolved, with what was last known standing
         # while GitHub works it out

@@ -23,6 +23,7 @@ import {
   addComment,
   editComment,
   findHighlightable,
+  markChanges,
   newCommentId,
   parseComments,
 } from "./quartoComments"
@@ -287,6 +288,7 @@ export const quartoEngine: DocumentEngine = {
       ref,
     )
   },
+  markChanges,
   comments: {
     list(text) {
       const threads = parseComments(text)

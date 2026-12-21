@@ -42,9 +42,7 @@ def test_get_templates():
     # Calkit's own examples are among them, each in its folder of the repo,
     # named as its calkit.yaml names it
     in_repo = {t.name: t for t in projects if t.subdir}
-    assert {"example-quarto", "example-myst", "example-markdown"} <= set(
-        in_repo
-    )
+    assert {"example-quarto", "example-myst"} <= set(in_repo)
     repo_dir = os.path.dirname(os.path.dirname(calkit.__file__))
     for name, template in in_repo.items():
         assert template.git_repo_url == "https://github.com/calkit/calkit"

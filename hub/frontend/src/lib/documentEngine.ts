@@ -203,6 +203,14 @@ export interface DocumentEngine {
   ): Promise<DocumentComponents>
   comments: DocumentComments
   syntax: ComponentSyntax
+  // A file's text with suggested changes written so it renders with them
+  // tracked, i.e., what was put in and taken out shown as such, if it can
+  // show that. Each change gives its lines in the text, from a line
+  // numbered from 1, and the lines it replaced.
+  markChanges?(
+    text: string,
+    changes: { newStart: number; oldLines: string[]; newLines: string[] }[],
+  ): string
 }
 
 type ProvenanceNode = { value?: string; children?: ProvenanceNode[] }

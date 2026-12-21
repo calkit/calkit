@@ -8457,6 +8457,32 @@ export type SuggestionChange = {
    * Patch
    */
   patch?: string | null
+  /**
+   * Text
+   */
+  text?: string | null
+}
+
+/**
+ * SuggestionDismissal
+ */
+export type SuggestionDismissal = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * New Start
+   */
+  new_start: number
+  /**
+   * New Lines
+   */
+  new_lines: Array<string>
+  /**
+   * Old Lines
+   */
+  old_lines: Array<string>
 }
 
 /**
@@ -20279,6 +20305,48 @@ export type GetProjectSuggestionChangesResponses = {
 
 export type GetProjectSuggestionChangesResponse =
   GetProjectSuggestionChangesResponses[keyof GetProjectSuggestionChangesResponses]
+
+export type PostProjectSuggestionDismissalData = {
+  body: SuggestionDismissal
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * Number
+     */
+    number: number
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/todos/{number}/dismissals"
+}
+
+export type PostProjectSuggestionDismissalErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectSuggestionDismissalError =
+  PostProjectSuggestionDismissalErrors[keyof PostProjectSuggestionDismissalErrors]
+
+export type PostProjectSuggestionDismissalResponses = {
+  /**
+   * Response Projects-Post Project Suggestion Dismissal
+   *
+   * Successful Response
+   */
+  200: Array<SuggestionChange>
+}
+
+export type PostProjectSuggestionDismissalResponse =
+  PostProjectSuggestionDismissalResponses[keyof PostProjectSuggestionDismissalResponses]
 
 export type PostProjectSuggestionMergeData = {
   body?: never

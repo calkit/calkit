@@ -14832,10 +14832,52 @@ export const SuggestionChangeSchema = {
       ],
       title: "Patch",
     },
+    text: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Text",
+    },
   },
   type: "object",
   required: ["path", "status"],
   title: "SuggestionChange",
+} as const
+
+export const SuggestionDismissalSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    new_start: {
+      type: "integer",
+      minimum: 1,
+      title: "New Start",
+    },
+    new_lines: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "New Lines",
+    },
+    old_lines: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Old Lines",
+    },
+  },
+  type: "object",
+  required: ["path", "new_start", "new_lines", "old_lines"],
+  title: "SuggestionDismissal",
 } as const
 
 export const SuggestionFileSchema = {

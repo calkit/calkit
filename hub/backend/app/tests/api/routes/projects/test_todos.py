@@ -162,7 +162,7 @@ def test_todos(client: TestClient, db: Session) -> None:
         notification = db.exec(
             select(Notification).where(Notification.user_id == pi.id)
         ).one()
-        assert notification.link.endswith(f"todos?todo={review['number']}")
+        assert notification.link.endswith(f"todo?todo={review['number']}")
         # Someone without an account gets a personal link to it, emailed,
         # trusted by default, expiring, with no sign-up
         resp = client.post(

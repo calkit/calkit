@@ -245,13 +245,6 @@ TEMPLATES: dict[str, dict[str, Template]] = {
             git_repo_url=CALKIT_REPO_URL,
             subdir="examples/myst",
         ),
-        "example-markdown": ProjectTemplate(
-            name="example-markdown",
-            title="Runnable README example",
-            description="Pipeline and environments in README code blocks.",
-            git_repo_url=CALKIT_REPO_URL,
-            subdir="examples/markdown",
-        ),
         "example-analytics": ProjectTemplate(
             name="example-analytics",
             title="Analytics example",

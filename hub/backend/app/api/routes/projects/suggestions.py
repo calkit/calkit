@@ -143,6 +143,29 @@ class SuggestionChange(BaseModel):
     deletions: int = 0
     # Its diff, unless it's binary, or too large for GitHub to give
     patch: str | None = None
+    # Its text as suggested, for the first few that are text
+    text: str | None = None
+
+
+class SuggestionDismissal(BaseModel):
+    # In the repo, as the change it's of gives it
+    path: str
+    # The suggested lines to take out, from this line, numbered from 1,
+    # which is where those it took out go back in, if it only took out
+    new_start: int = Field(ge=1)
+    new_lines: list[str]
+    # What the default branch has there instead
+    old_lines: list[str]
+
+
+# How many changed files' text is read for showing them as suggested
+MAX_CHANGED_TEXTS = 10
+
+
+def quote_path(path: str) -> str:
+    """A path in a GitHub API URL, escaped, so a name like "%2egithub" or
+    "a#b" can't become another path."""
+    return "/".join(quote(part, safe="") for part in path.split("/"))
 
 
 def get_user_token(session: Session, user: User | None) -> str:
@@ -696,8 +719,7 @@ def post_project_suggestion_file(
     repo_path = posixpath.join((project.path or "").strip("/"), path).lstrip(
         "/"
     )
-    # Escaped, so a name like "%2egithub" or "a#b" can't become another path
-    url_path = "/".join(quote(part, safe="") for part in repo_path.split("/"))
+    url_path = quote_path(repo_path)
     existing = github.call_api(
         "GET",
         f"/repos/{where}/contents/{url_path}",
@@ -948,29 +970,18 @@ def post_project_suggestion_submission(
     return get_state(session, project, current_user, todo, repo)[0]
 
 
-@router.get("/projects/{owner_name}/{project_name}/todos/{number}/changes")
-def get_project_suggestion_changes(
-    owner_name: str,
-    project_name: str,
-    number: int,
-    session: SessionDep,
-    current_user: CurrentUserOptional,
-    secret: str | None = SecretHeader,
+def get_changes(
+    session: Session, project: Project, user: User | None, todo: Todo
 ) -> list[SuggestionChange]:
-    """The files a suggestion changes, with their diffs, for whoever
-    reviews it, from its pull request, or its branch before it has one."""
-    project = get_project(owner_name, project_name, session, current_user)
-    todo = get_todo(session, project, number)
-    if todo.kind != "suggestion" or not can_see(
-        project, todo, current_user, secret
-    ):
-        raise HTTPException(404, "Suggestion not found")
+    """The files a suggestion changes, with their diffs, from its pull
+    request, or its branch before it has one, and, for the first few that
+    are text, the text as suggested."""
     upstream = project.github_repo
     if not upstream or todo.direct:
         return []
     token = (
-        _github_token_for_repo(session, current_user, upstream)
-        if current_user
+        _github_token_for_repo(session, user, upstream)
+        if user
         else github.get_app_write_token(upstream)
     )
     if token is None:
@@ -998,7 +1009,7 @@ def get_project_suggestion_changes(
         return []
     if not isinstance(files, list):
         raise HTTPException(502, "Couldn't get its changes from GitHub")
-    return [
+    changes = [
         SuggestionChange(
             path=f["filename"],
             status=f.get("status") or "modified",
@@ -1008,6 +1019,139 @@ def get_project_suggestion_changes(
         )
         for f in files
     ]
+    # Their text as suggested, to show a document with its changes
+    where = todo.repo or upstream
+    n_read = 0
+    for change in changes:
+        if (
+            not todo.branch
+            or change.patch is None
+            or change.status == "removed"
+            or n_read >= MAX_CHANGED_TEXTS
+        ):
+            continue
+        n_read += 1
+        resp = github.call_api(
+            "GET",
+            f"/repos/{where}/contents/{quote_path(change.path)}",
+            token,
+            params={"ref": todo.branch},
+        )
+        if resp.ok and resp.json().get("encoding") == "base64":
+            try:
+                change.text = base64.b64decode(resp.json()["content"]).decode()
+            except ValueError:
+                continue
+    return changes
+
+
+@router.get("/projects/{owner_name}/{project_name}/todos/{number}/changes")
+def get_project_suggestion_changes(
+    owner_name: str,
+    project_name: str,
+    number: int,
+    session: SessionDep,
+    current_user: CurrentUserOptional,
+    secret: str | None = SecretHeader,
+) -> list[SuggestionChange]:
+    """The files a suggestion changes, with their diffs, for whoever
+    reviews it, from its pull request, or its branch before it has one."""
+    project = get_project(owner_name, project_name, session, current_user)
+    todo = get_todo(session, project, number)
+    if todo.kind != "suggestion" or not can_see(
+        project, todo, current_user, secret
+    ):
+        raise HTTPException(404, "Suggestion not found")
+    return get_changes(session, project, current_user, todo)
+
+
+def revert_lines(
+    text: str, new_start: int, new_lines: list[str], old_lines: list[str]
+) -> str:
+    """A file's text with one suggested change taken out: the lines it
+    has from a line, numbered from 1, go back to what they were, which may
+    be none, or lines it took out go back in before that line.
+
+    Raises ``ValueError`` if those aren't the lines there, e.g., it changed
+    since.
+    """
+    lines = text.split("\n")
+    start = new_start - 1
+    if lines[start : start + len(new_lines)] != new_lines:
+        raise ValueError("Lines changed")
+    return "\n".join(
+        lines[:start] + old_lines + lines[start + len(new_lines) :]
+    )
+
+
+@router.post("/projects/{owner_name}/{project_name}/todos/{number}/dismissals")
+def post_project_suggestion_dismissal(
+    owner_name: str,
+    project_name: str,
+    number: int,
+    req: SuggestionDismissal,
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> list[SuggestionChange]:
+    """Take one change out of a submitted suggestion, for a writer
+    reviewing it: its lines go back to what the default branch has, in a
+    commit on the suggestion's branch, so merging it takes only the rest.
+    """
+    project = get_project(owner_name, project_name, session, current_user)
+    if not can_write(project):
+        raise HTTPException(403, "Only writers review")
+    todo = get_todo(session, project, number)
+    if todo.kind != "suggestion":
+        raise HTTPException(404, "Suggestion not found")
+    if todo.suggestion_state != "submitted" or not todo.branch or todo.direct:
+        raise HTTPException(409, "Nothing submitted to review")
+    upstream = str(project.github_repo)
+    token = _github_token_for_repo(session, current_user, upstream)
+    if token is None:
+        raise HTTPException(409, "Connect GitHub to review")
+    path = req.path.strip("/")
+    if ".." in path.split("/"):
+        raise HTTPException(400, f"Can't change {path}")
+    where = todo.repo or upstream
+    url = f"/repos/{where}/contents/{quote_path(path)}"
+    existing = github.call_api("GET", url, token, params={"ref": todo.branch})
+    if not (existing.ok and existing.json().get("encoding") == "base64"):
+        raise HTTPException(409, f"Can't change {path}")
+    try:
+        text = revert_lines(
+            base64.b64decode(existing.json()["content"]).decode(),
+            req.new_start,
+            req.new_lines,
+            req.old_lines,
+        )
+    except ValueError:
+        raise HTTPException(409, "Changed since loading; reload")
+    resp = github.call_api(
+        "PUT",
+        url,
+        token,
+        json={
+            "message": f"Dismiss suggested change to {path}",
+            "content": base64.b64encode(text.encode()).decode(),
+            "branch": todo.branch,
+            "sha": existing.json()["sha"],
+        },
+    )
+    if not resp.ok:
+        # E.g., a fork whose owner doesn't let maintainers edit it
+        try:
+            why = str(resp.json().get("message") or "")
+        except ValueError:
+            why = ""
+        raise HTTPException(
+            409, f"Couldn't change its branch: {why or resp.status_code}"
+        )
+    todo.commit_shas = [*todo.commit_shas, str(resp.json()["commit"]["sha"])]
+    todo.updated = utcnow()
+    session.add(todo)
+    session.commit()
+    session.refresh(todo)
+    return get_changes(session, project, current_user, todo)
 
 
 @router.post("/projects/{owner_name}/{project_name}/todos/{number}/merge")

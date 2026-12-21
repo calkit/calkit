@@ -10,7 +10,8 @@ In other words, make your research
 
 Additionally, instead of forcing non-software-engineers on your team to
 learn Git/GitHub,
-let them write in Overleaf, Word, or Google Docs with no risk
+let them write in Overleaf, Word, Google Docs
+or the Calkit Hub with no risk
 of information loss or silos.
 AI coding agents become more trustworthy collaborators
 as they build inside the same framework, improving understandability

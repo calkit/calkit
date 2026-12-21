@@ -20,67 +20,42 @@
 <!-- INCLUDE: docs/index.md -->
 
 Calkit connects your documents to your calculations and collaborators.
-Instead of manually running notebooks or scripts on your laptop or HPC cluster,
-uploading figures and copy/pasting numbers
+Instead of manually uploading figures and copy/pasting numbers
+from your laptop or HPC cluster
 into Overleaf every time they change,
-plug them in to a Calkit project and keep them in sync automatically.
-In other words, make your research
+plug them in to a Calkit project and easily keep them in sync,
+rerunning on demand.
+That is, make your research
 [_single-button reproducible_](https://doi.org/10.1190/1.1822162).
 
 Since Calkit integrates many different tools and platforms
 used throughout the research lifecycle,
-team members of all kinds and levels of software engineering
+team members of all kinds and levels of
 expertise can contribute effectively
-via the command line interface (CLI),
+through the command line interface (CLI),
 Overleaf, Microsoft Word, Google Docs,
 or the [Calkit Hub](https://calkit.io) without fragmentation or silos.
 AI coding agents become more trustworthy collaborators
 as they build inside the same framework and tools,
 improving the ability to understand, verify, and validate their work.
 
-## Compatibility
+Head over to [calkit.io](https://calkit.io) or install the CLI to get
+started.
 
-The following computing and analysis tools
-can be connected to the following writing and presentation tools
-and formats:
+macOS/Linux:
 
-<table>
-  <thead>
-    <tr>
-      <th>Computation and analysis</th>
-      <th>Writing and presentation</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td>
-        <ul>
-          <li>Python (uv, venv, Pixi, Conda)</li>
-          <li>R (renv, Pixi, Conda)</li>
-          <li>Julia</li>
-          <li>MATLAB</li>
-          <li>SLURM</li>
-          <li>PBS</li>
-          <li>Jupyter Notebook</li>
-          <li>Docker</li>
-          <li>Nix</li>
-        </ul>
-      </td>
-      <td>
-        <ul>
-          <li>LaTeX (local and Overleaf)</li>
-          <li>Word (docx)</li>
-          <li>Quarto</li>
-          <li>MyST</li>
-          <li>Typst</li>
-          <li>PowerPoint (pptx)</li>
-          <li>Google Slides</li>
-          <li>Markdown</li>
-        </ul>
-      </td>
-    </tr>
-  </tbody>
-</table>
+```sh
+curl -LsSf install.calkit.org | sh
+```
+
+Windows:
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm install-ps1.calkit.org | iex"
+```
+
+For more information and options, see the
+[installation documentation](https://docs.calkit.org/installation).
 
 ## Features
 

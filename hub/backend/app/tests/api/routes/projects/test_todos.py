@@ -31,7 +31,15 @@ def test_todos(client: TestClient, db: Session) -> None:
 
     github_calls: list[tuple[str, str, Any]] = []
     github_issues: list[dict[str, Any]] = [
-        {"number": 3, "title": "Fix axis", "body": "Units", "user": {}},
+        {"number": 5, "title": "Newer", "user": {}},
+        {
+            "number": 3,
+            "title": "Fix axis",
+            "body": "Units",
+            "user": {},
+            "created_at": "2026-01-02T03:04:05Z",
+            "updated_at": "2026-01-03T00:00:00Z",
+        },
         {"number": 4, "title": "A PR", "pull_request": {}, "user": {}},
     ]
     suffix = uuid.uuid4().hex[:8]
@@ -375,14 +383,18 @@ def test_todos(client: TestClient, db: Session) -> None:
         ):
             resp = client.get(base, headers=headers[owner.id])
             from_issues = [t for t in resp.json() if t["issue_number"]]
-            assert [t["title"] for t in from_issues] == ["Fix axis"]
+            assert [t["title"] for t in from_issues] == ["Newer", "Fix axis"]
+            # Numbered and dated in the order they were made there
+            from_issues = from_issues[::-1]
+            assert from_issues[0]["number"] < from_issues[1]["number"]
+            assert from_issues[0]["created"].startswith("2026-01-02T03:04:05")
             assert from_issues[0]["body"] == "Units"
             assert from_issues[0]["issue_url"] == (
                 f"https://github.com/o/priv{suffix}/issues/3"
             )
-            # Listed again, it isn't made again
+            # Listed again, they aren't made again
             resp = client.get(base, headers=headers[owner.id])
-            assert len([t for t in resp.json() if t["issue_number"]]) == 1
+            assert len([t for t in resp.json() if t["issue_number"]]) == 2
             # Done here closes it there
             number = from_issues[0]["number"]
             resp = client.patch(

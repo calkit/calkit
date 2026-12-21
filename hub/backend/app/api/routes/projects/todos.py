@@ -628,10 +628,22 @@ def import_issues(session: Session, project: Project, user: User) -> None:
             continue
         session.add(todo)
     session.commit()
-    for number, issue in issues.items():
+    # Oldest first, so they're numbered and dated in the order they were made
+    for number, issue in sorted(issues.items()):
         if number in known:
             continue
         login = (issue.get("user") or {}).get("login") or ""
+        times = {}
+        for field, key in (
+            ("created", "created_at"),
+            ("updated", "updated_at"),
+        ):
+            try:
+                times[field] = datetime.fromisoformat(
+                    str(issue.get(key)).replace("Z", "+00:00")
+                ).replace(tzinfo=None)
+            except ValueError:
+                continue
         author = (
             users.get_user_by_github_username(
                 session=session, github_username=login
@@ -650,6 +662,7 @@ def import_issues(session: Session, project: Project, user: User) -> None:
                     created_by_user_id=author.id if author else None,
                     guest_name=None if author else login or None,
                     issue_number=number,
+                    **times,
                 ),
             )
         except HTTPException:

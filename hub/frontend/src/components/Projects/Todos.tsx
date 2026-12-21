@@ -459,6 +459,20 @@ function TodoDetail({ todo, onClose }: TodoDetailProps) {
     },
     onError: (err: AxiosError) => handleError(err, showToast),
   })
+  // A guest's comment waits on the hub until a writer puts it in the source
+  const acceptMutation = useMutation({
+    mutationFn: () =>
+      ProjectsService.postProjectCommentTodosAcceptance({
+        owner_name: todo.owner_name,
+        project_name: todo.project_name,
+        commentTodoAcceptance: { numbers: [todo.number] },
+      }),
+    onSuccess: () => {
+      showToast("Accepted", "Comment added to document", "success")
+      refresh()
+    },
+    onError: (err: AxiosError) => handleError(err, showToast),
+  })
   const remindMutation = useMutation({
     mutationFn: () => ProjectsService.postProjectTodoReminder(params),
     onSuccess: () => {
@@ -499,6 +513,8 @@ function TodoDetail({ todo, onClose }: TodoDetailProps) {
   const isOpen = todo.status === "open"
   const isSubmitted =
     todo.kind === "suggestion" && todo.suggestion_state === "submitted"
+  const isPending =
+    isOpen && todo.kind === "comment" && todo.comment_state === "pending"
   const canRemind =
     todo.mine &&
     isOpen &&
@@ -637,6 +653,27 @@ function TodoDetail({ todo, onClose }: TodoDetailProps) {
             >
               Reply
             </Button>
+          )}
+          {isPending && userHasWriteAccess && (
+            <>
+              <Button
+                size="sm"
+                onClick={() => statusMutation.mutate("dismissed")}
+                isLoading={statusMutation.isPending}
+                isDisabled={acceptMutation.isPending}
+              >
+                Dismiss
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => acceptMutation.mutate()}
+                isLoading={acceptMutation.isPending}
+                isDisabled={statusMutation.isPending}
+              >
+                Accept
+              </Button>
+            </>
           )}
           {isSubmitted && (userHasWriteAccess || todo.mine) && (
             <Button

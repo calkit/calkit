@@ -12,8 +12,7 @@ understand, verify, and validate.
 Calkit's integration and automation
 is advantageous because the figures aren't necessarily done
 when the writing starts,
-and there's no reason you can't start writing before the
-analysis is done.
+and it's a good idea start writing right from the beginning.
 
 Calkit is not a literate programming tool like
 Jupyter Notebook, Quarto, or MyST,

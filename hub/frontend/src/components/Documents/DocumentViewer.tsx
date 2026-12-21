@@ -255,7 +255,7 @@ export interface CommentRequest {
   personal?: boolean
   trusted: boolean
   note?: string | null
-  // The todo they answer, e.g., the ask to review
+  // The to-do they answer, e.g., the ask to review
   parentNumber?: number | null
 }
 

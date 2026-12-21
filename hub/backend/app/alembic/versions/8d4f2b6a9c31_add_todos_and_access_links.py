@@ -99,6 +99,7 @@ def upgrade():
         sa.Column("branch", string(255), nullable=True),
         sa.Column("repo", string(255), nullable=True),
         sa.Column("pr_number", sa.Integer(), nullable=True),
+        sa.Column("issue_number", sa.Integer(), nullable=True),
         sa.Column("direct", sa.Boolean(), nullable=False),
         sa.Column(
             "commit_shas", sa.JSON(), nullable=False, server_default="[]"

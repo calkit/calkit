@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import timedelta
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
@@ -23,6 +24,16 @@ from app.tests import authentication_token_from_email, create_random_user
 
 
 def test_todos(client: TestClient, db: Session) -> None:
+    def call_github(method: str, path: str, token: str, **kwargs: Any) -> Any:
+        github_calls.append((method, path, kwargs.get("json")))
+        listed = [] if path.endswith("/pulls") else github_issues
+        return MagicMock(ok=True, json=lambda: listed)
+
+    github_calls: list[tuple[str, str, Any]] = []
+    github_issues: list[dict[str, Any]] = [
+        {"number": 3, "title": "Fix axis", "body": "Units", "user": {}},
+        {"number": 4, "title": "A PR", "pull_request": {}, "user": {}},
+    ]
     suffix = uuid.uuid4().hex[:8]
     owner = users.create_user(
         session=db,
@@ -127,9 +138,7 @@ def test_todos(client: TestClient, db: Session) -> None:
         notification = db.exec(
             select(Notification).where(Notification.user_id == pi.id)
         ).one()
-        assert notification.link.endswith(
-            f"collaboration?todo={review['number']}"
-        )
+        assert notification.link.endswith(f"todos?todo={review['number']}")
         # Someone without an account gets a personal link to it, emailed,
         # trusted by default, expiring, with no sign-up
         resp = client.post(
@@ -203,7 +212,7 @@ def test_todos(client: TestClient, db: Session) -> None:
             ).status_code
             == 403
         )
-        # Anyone who can read the project sees its todos
+        # Anyone who can read the project sees its to-dos
         resp = client.get(base, headers=headers[pi.id])
         assert [t["number"] for t in resp.json()] == [
             fit["number"],
@@ -352,3 +361,45 @@ def test_todos(client: TestClient, db: Session) -> None:
         db.expire_all()
         todo = db.exec(select(Todo).where(Todo.title == "Later")).one()
         assert todo.assignee_user_id == later.id
+        # GitHub issues are listed as to-dos, for writers, without the pull
+        # requests among them, and kept in step both ways
+        routes = "app.api.routes.projects"
+        with (
+            patch(f"{routes}.todos._github_token_for_repo", return_value="t"),
+            patch(
+                f"{routes}.suggestions._github_token_for_repo",
+                return_value="t",
+            ),
+            patch("app.github.call_api", call_github),
+            patch(f"{routes}.todos.ISSUES_TTL_SECONDS", 0),
+        ):
+            resp = client.get(base, headers=headers[owner.id])
+            from_issues = [t for t in resp.json() if t["issue_number"]]
+            assert [t["title"] for t in from_issues] == ["Fix axis"]
+            assert from_issues[0]["body"] == "Units"
+            assert from_issues[0]["issue_url"] == (
+                f"https://github.com/o/priv{suffix}/issues/3"
+            )
+            # Listed again, it isn't made again
+            resp = client.get(base, headers=headers[owner.id])
+            assert len([t for t in resp.json() if t["issue_number"]]) == 1
+            # Done here closes it there
+            number = from_issues[0]["number"]
+            resp = client.patch(
+                f"{base}/{number}",
+                json={"status": "done"},
+                headers=headers[owner.id],
+            )
+            assert resp.status_code == 200, resp.text
+            assert github_calls[-1] == (
+                "PATCH",
+                f"/repos/o/priv{suffix}/issues/3",
+                {"state": "closed"},
+            )
+            # Open there still, e.g., reopened, it's open here again
+            resp = client.get(base, headers=headers[owner.id])
+            assert number in [t["number"] for t in resp.json()]
+            # Closed there, it's done here
+            github_issues.clear()
+            resp = client.get(base, headers=headers[owner.id])
+            assert number not in [t["number"] for t in resp.json()]

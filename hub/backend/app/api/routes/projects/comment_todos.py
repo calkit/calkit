@@ -89,7 +89,7 @@ class CommentTodoPost(BaseModel):
     pdf_highlight: CommentHighlight | None = None
     # A thread in the source it replies to, by its ID
     thread_id: str | None = Field(default=None, max_length=64)
-    # The todo it answers, e.g., the ask to review a draft; by default, the
+    # The to-do it answers, e.g., the ask to review a draft; by default, the
     # one the request's link was sent for
     parent_number: int | None = None
     # For someone not signed in, and not sent a link of their own

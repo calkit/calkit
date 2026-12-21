@@ -492,8 +492,8 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
   // Changes are committed to the default branch, so not offered on another
   const canWrite = userHasWriteAccess && !ref
   // What the viewer can do on the open document, if they can't write:
-  // what a todo granted them, a link they were sent allows, or the public
-  // can, e.g., commenting, and the todo it's for
+  // what a to-do granted them, a link they were sent allows, or the public
+  // can, e.g., commenting, and the to-do it's for
   const accessQuery = useQuery({
     queryKey: [
       "projects",
@@ -803,7 +803,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
                   color="ui.dim"
                   onClick={() =>
                     routerNavigate({
-                      to: "/$accountName/$projectName/collaboration",
+                      to: "/$accountName/$projectName/todos",
                       params: { accountName, projectName },
                     })
                   }

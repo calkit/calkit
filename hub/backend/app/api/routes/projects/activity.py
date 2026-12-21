@@ -151,7 +151,7 @@ def _db_activity(
                 title=f"{who} joined as {access.role_name}",
                 actor=who,
                 id=f"{access.user_id}:{access.project_id}",
-                link="collaboration",
+                link="collaborators",
             )
         )
     comments = session.exec(

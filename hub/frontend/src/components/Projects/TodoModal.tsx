@@ -1,8 +1,9 @@
 /**
- * Sending a todo, e.g., asking a PI to review a draft, from the viewer, the
- * editor, or the Collaboration page, granting what doing it needs, to a
- * Calkit user, an email, sent a link of their own, or anyone with a link,
- * or inviting someone to collaborate on the whole project by a link.
+ * Requesting a review, e.g., a PI's of a draft, from the viewer, the
+ * editor, or a project's to-dos, which gives the access it needs to a
+ * Calkit user, an email, sent a link of their own, or anyone with a link;
+ * making a plain to-do; or inviting someone to collaborate on the whole
+ * project by a link.
  */
 import {
   Box,
@@ -48,7 +49,9 @@ interface TodoModalProps {
   target?: { kind: "document" | "path"; path: string }
   // Inviting to the whole project instead
   invite?: boolean
-  // Access to grant first, e.g., to comment, from the viewer
+  // Requesting a review, which gives access, rather than a plain to-do
+  review?: boolean
+  // Access to give first, e.g., to comment, from the viewer
   defaultGrant?: Grant
 }
 
@@ -75,15 +78,18 @@ const TodoModal = ({
   isPublic,
   target,
   invite,
+  review: reviewProp,
   defaultGrant = "comment",
 }: TodoModalProps) => {
+  // Sharing a document is asking for its review
+  const review = reviewProp ?? Boolean(target)
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
   const [title, setTitle] = useState("")
   const [path, setPath] = useState("")
   const [recipient, setRecipient] = useState("")
   const [name, setName] = useState("")
-  const [grant, setGrant] = useState<Grant | "">(target ? defaultGrant : "")
+  const [grant, setGrant] = useState<Grant | "">(review ? defaultGrant : "")
   const [trusted, setTrusted] = useState<boolean | null>(null)
   const [role, setRole] = useState<"write" | "read">("write")
   const [due, setDue] = useState("")
@@ -192,8 +198,10 @@ const TodoModal = ({
           {invite
             ? "Invite to project"
             : target
-              ? `Ask about ${target.path}`
-              : "New todo"}
+              ? `Request review of ${target.path}`
+              : review
+                ? "Request review"
+                : "New to-do"}
         </ModalHeader>
         <ModalCloseButton />
         <ModalBody>
@@ -211,7 +219,8 @@ const TodoModal = ({
               {sent.url ? (
                 <Box>
                   <Text fontSize="sm" mb={2}>
-                    Copy link to share; it's also on Collaboration.
+                    Copy link to share; it's also on{" "}
+                    {invite ? "Collaborators" : "its to-do"}.
                   </Text>
                   <HStack>
                     <Code flex="1" isTruncated p={2}>
@@ -238,7 +247,12 @@ const TodoModal = ({
                     value={title}
                     {...noAutofill}
                     onChange={(e) => setTitle(e.target.value)}
-                    placeholder={defaultTitle || "E.g., Try another fit"}
+                    placeholder={
+                      defaultTitle ||
+                      (review
+                        ? "E.g., Review the introduction"
+                        : "E.g., Try another fit")
+                    }
                     isRequired={!defaultTitle}
                   />
                 </FormControl>

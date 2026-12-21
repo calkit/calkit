@@ -934,7 +934,7 @@ def post_current_access_link_use(
             session.rollback()
             raise HTTPException(409, "Link used up")
         link.use_count += 1
-    # Someone a todo was sent to by email has it once they sign in with it
+    # Someone a to-do was sent to by email has it once they sign in with it
     if link.todo_id is not None:
         todo = session.get(Todo, link.todo_id)
         if (

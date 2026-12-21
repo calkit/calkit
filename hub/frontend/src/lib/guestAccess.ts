@@ -1,7 +1,7 @@
 /**
  * What lets someone without an account, or not signed in, keep working on
  * a project: the access link they were sent, sent with every request about
- * its project, and the secret making the todos they made theirs, both kept
+ * its project, and the secret making the to-dos they made theirs, both kept
  * in this browser by project.
  */
 
@@ -42,9 +42,19 @@ export const saveAccessLinkToken = (
   token: string,
 ) => write(getLinkKey(ownerName, projectName), token)
 
-/** The link token for the project an API path is about, if any. */
-export const getAccessLinkTokenForPath = (path: string | undefined) => {
-  const match = /^\/projects\/([^/?#]+)\/([^/?#]+)/.exec(path ?? "")
+/**
+ * The link token for the project an API request is about, if any, from its
+ * URL, which the client gives whole, e.g., with the API's own address and
+ * path before "/projects".
+ */
+export const getAccessLinkTokenForUrl = (url: string | undefined) => {
+  let path = url ?? ""
+  try {
+    path = new URL(path, "http://localhost").pathname
+  } catch {
+    // Not a URL, so taken as a path
+  }
+  const match = /(?:^|\/)projects\/([^/?#]+)\/([^/?#]+)/.exec(path)
   if (!match) return null
   try {
     return getAccessLinkToken(
@@ -65,7 +75,7 @@ export const saveTodoSecret = (
   secret: string | null,
 ) => write(getSecretKey(ownerName, projectName), secret)
 
-/** Headers making a project's todos made without an account theirs. */
+/** Headers making a project's to-dos made without an account theirs. */
 export const getTodoSecretHeaders = (
   ownerName: string,
   projectName: string,

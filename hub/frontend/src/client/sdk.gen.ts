@@ -275,6 +275,8 @@ import type {
   GetProjectStorageResponses,
   GetProjectStorageUsageErrors,
   GetProjectStorageUsageResponses,
+  GetProjectSuggestionChangesErrors,
+  GetProjectSuggestionChangesResponses,
   GetProjectSuggestionErrors,
   GetProjectSuggestionResponses,
   GetProjectTablesErrors,
@@ -578,6 +580,8 @@ import type {
   PostProjectSuggestionErrors,
   PostProjectSuggestionFileErrors,
   PostProjectSuggestionFileResponses,
+  PostProjectSuggestionMergeErrors,
+  PostProjectSuggestionMergeResponses,
   PostProjectSuggestionPullErrors,
   PostProjectSuggestionPullResponses,
   PostProjectSuggestionResponses,
@@ -11195,6 +11199,96 @@ export class ProjectsService {
         ...options?.headers,
         ...params.headers,
       },
+    })
+  }
+
+  /**
+   * Get Project Suggestion Changes
+   *
+   * The files a suggestion changes, with their diffs, for whoever
+   * reviews it, from its pull request, or its branch before it has one.
+   */
+  public static getProjectSuggestionChanges<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      "X-Todo-Secret"?: string | null
+      owner_name: string
+      project_name: string
+      number: number
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectSuggestionChangesResponses,
+    GetProjectSuggestionChangesErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "headers", key: "X-Todo-Secret" },
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "number" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectSuggestionChangesResponses,
+      GetProjectSuggestionChangesErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/todos/{number}/changes",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Suggestion Merge
+   *
+   * Merge a submitted suggestion's pull request, for the project's
+   * writers, which makes it done.
+   */
+  public static postProjectSuggestionMerge<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      number: number
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectSuggestionMergeResponses,
+    PostProjectSuggestionMergeErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "number" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectSuggestionMergeResponses,
+      PostProjectSuggestionMergeErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/todos/{number}/merge",
+      ...options,
+      ...params,
     })
   }
 

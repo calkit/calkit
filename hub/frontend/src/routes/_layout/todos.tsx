@@ -1,7 +1,7 @@
 /**
- * Todos across projects for the signed-in user: those waiting on them,
- * e.g., a PI's review to do or comments to address, and those they sent
- * others, to follow up on, as a list or a board.
+ * To-dos across projects for the signed-in user: those waiting on them,
+ * e.g., a review to do or comments to address, and those they sent others,
+ * to follow up on, as a list or a board.
  */
 import {
   Button,
@@ -28,15 +28,15 @@ const searchSchema = z.object({
   board: z.boolean().optional(),
 })
 
-export const Route = createFileRoute("/_layout/collaboration")({
-  component: Collaboration,
+export const Route = createFileRoute("/_layout/todos")({
+  component: UserTodos,
   validateSearch: (search) => searchSchema.parse(search),
   beforeLoad: () => {
     if (!isLoggedIn()) throw redirect({ to: "/login" })
   },
 })
 
-function Collaboration() {
+function UserTodos() {
   const { sent, done, board } = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
   const view = sent ? "sent" : "for-you"
@@ -67,7 +67,7 @@ function Collaboration() {
   return (
     <Container maxW={pageWidthNoSidebar} py={6}>
       <Heading size="md" mb={4}>
-        Collaboration
+        To-dos
       </Heading>
       <Flex gap={3} mb={4} wrap="wrap">
         <ButtonGroup size="sm" isAttached variant="outline">

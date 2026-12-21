@@ -16,6 +16,7 @@ Comment and suggestion todos are made in ``comment_todos`` and
 
 import logging
 import secrets
+import time
 import uuid
 from collections.abc import Sequence
 from datetime import datetime, timedelta
@@ -27,6 +28,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, and_, col, func, or_, select
 
 import app.projects
+from app import github, users
 from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
 from app.api.routes.projects.access import (
     Action,
@@ -45,6 +47,7 @@ from app.api.routes.projects.access import (
     notify,
     send_todo_email,
 )
+from app.api.routes.projects.core import _github_token_for_repo
 from app.config import settings
 from app.core import utcnow
 from app.models import (
@@ -65,7 +68,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# What makes a todo made by someone not signed in theirs, which their
+# What makes a to-do made by someone not signed in theirs, which their
 # browser keeps
 SecretHeader = Header(default=None, alias="X-Todo-Secret")
 
@@ -153,6 +156,9 @@ class TodoPublic(BaseModel):
         Literal["draft", "submitted", "merged", "closed"] | None
     ) = None
     n_commits: int = 0
+    # The GitHub issue it was made from
+    issue_number: int | None = None
+    issue_url: str | None = None
     # The link it was sent through, for whoever can copy it again
     link_url: str | None = None
 
@@ -460,6 +466,10 @@ def to_public_list(
                 direct=t.direct,
                 suggestion_state=t.suggestion_state,
                 n_commits=len(t.commit_shas),
+                issue_number=t.issue_number,
+                issue_url=f"https://github.com/{upstream}/issues/{t.issue_number}"
+                if t.issue_number
+                else None,
                 link_url=next(
                     (
                         url
@@ -498,7 +508,7 @@ def add_todo(session: Session, todo: Todo) -> Todo:
         except IntegrityError:
             session.rollback()
             if attempt == 2:
-                raise HTTPException(409, "Couldn't number todo; retry")
+                raise HTTPException(409, "Couldn't number to-do; retry")
     session.refresh(todo)
     return todo
 
@@ -510,7 +520,7 @@ def get_todo(session: Session, project: Project, number: int) -> Todo:
         )
     ).first()
     if todo is None:
-        raise HTTPException(404, "Todo not found")
+        raise HTTPException(404, "To-do not found")
     return todo
 
 
@@ -559,8 +569,114 @@ def get_writable_clause(user: User) -> Any:
 def get_frontend_url(project: Project, number: int) -> str:
     return (
         f"{settings.frontend_host.rstrip('/')}/{project.owner_account.name}/"
-        f"{project.address}/collaboration?todo={number}"
+        f"{project.address}/todos?todo={number}"
     )
+
+
+# How long a project's GitHub issues are taken as read
+ISSUES_TTL_SECONDS = 60
+_ISSUES_CHECKED: dict[uuid.UUID, float] = {}
+
+
+def import_issues(session: Session, project: Project, user: User) -> None:
+    """Record the project's open GitHub issues as todos for its writers, so
+    everything to do is listed together, and catch up those closed or
+    reopened there, unless checked lately.
+    """
+    upstream = project.github_repo
+    if not upstream:
+        return
+    now = time.monotonic()
+    if now - _ISSUES_CHECKED.get(project.id, -1e9) < ISSUES_TTL_SECONDS:
+        return
+    _ISSUES_CHECKED[project.id] = now
+    try:
+        token = _github_token_for_repo(session, user, upstream)
+        if token is None:
+            return
+        resp = github.call_api(
+            "GET",
+            f"/repos/{upstream}/issues",
+            token,
+            params={"state": "open", "per_page": 100},
+        )
+    except HTTPException:
+        return
+    if not resp.ok or not isinstance(resp.json(), list):
+        return
+    # Pull requests are issues to GitHub, and suggestions here
+    issues = {
+        int(i["number"]): i for i in resp.json() if "pull_request" not in i
+    }
+    known = {
+        t.issue_number: t
+        for t in session.exec(
+            select(Todo).where(
+                Todo.project_id == project.id,
+                col(Todo.issue_number).is_not(None),
+            )
+        ).all()
+    }
+    # One missing from a full page may only be further down the list
+    complete = len(resp.json()) < 100
+    for number, todo in known.items():
+        if number in issues and todo.status != "open":
+            set_status(todo, "open")
+        elif number not in issues and todo.status == "open" and complete:
+            set_status(todo, "done")
+        else:
+            continue
+        session.add(todo)
+    session.commit()
+    for number, issue in issues.items():
+        if number in known:
+            continue
+        login = (issue.get("user") or {}).get("login") or ""
+        author = (
+            users.get_user_by_github_username(
+                session=session, github_username=login
+            )
+            if login
+            else None
+        )
+        try:
+            add_todo(
+                session,
+                Todo(
+                    project_id=project.id,
+                    number=0,
+                    title=str(issue.get("title") or "")[:255] or None,
+                    body=issue.get("body") or None,
+                    created_by_user_id=author.id if author else None,
+                    guest_name=None if author else login or None,
+                    issue_number=number,
+                ),
+            )
+        except HTTPException:
+            # Numbered by another listing at once; it's found next time
+            return
+
+
+def set_issue_state(
+    session: Session, project: Project, user: User | None, todo: Todo
+) -> None:
+    """Close or reopen the GitHub issue a todo was made from, to match it."""
+    upstream = project.github_repo
+    if not todo.issue_number or not upstream or user is None:
+        return
+    token = _github_token_for_repo(session, user, upstream)
+    resp = (
+        github.call_api(
+            "PATCH",
+            f"/repos/{upstream}/issues/{todo.issue_number}",
+            token,
+            json={"state": "open" if todo.status == "open" else "closed"},
+        )
+        if token
+        else None
+    )
+    if resp is None or not resp.ok:
+        raise HTTPException(502, "Couldn't update its issue on GitHub")
 
 
 @router.post("/projects/{owner_name}/{project_name}/todos")
@@ -720,7 +836,7 @@ def post_project_todo(
             project,
             f"{requester} asked you to: {req.title}",
             f"/{project.owner_account.name}/{project.address}"
-            f"/collaboration?todo={todo.number}",
+            f"/todos?todo={todo.number}",
         )
         notified = True
     session.commit()
@@ -776,6 +892,13 @@ def get_project_todos(
         and status != "closed"
     ):
         suggestions.import_pull_requests(session, project, current_user)
+    if (
+        can_write(project)
+        and current_user is not None
+        and kind in (None, "plain")
+        and not mine
+    ):
+        import_issues(session, project, current_user)
     query = select(Todo).where(Todo.project_id == project.id)
     if status == "open":
         query = query.where(Todo.status == "open")
@@ -834,7 +957,7 @@ def get_user_todos(
     answering theirs, or what they sent others, with what came back, soonest
     due first, then the latest.
     """
-    # Someone sent a todo by email has it once they've verified it
+    # Someone sent a to-do by email has it once they've verified it
     if current_user.email_verified:
         for t in session.exec(
             select(Todo).where(
@@ -933,7 +1056,7 @@ def get_project_todo(
     project = get_project(owner_name, project_name, session, current_user)
     todo = get_todo(session, project, number)
     if not can_see(project, todo, current_user, secret):
-        raise HTTPException(404, "Todo not found")
+        raise HTTPException(404, "To-do not found")
     if todo.kind == "suggestion":
         from app.api.routes.projects import suggestions
 
@@ -958,7 +1081,7 @@ def patch_project_todo(
     project = get_project(owner_name, project_name, session, current_user)
     todo = get_todo(session, project, number)
     if not can_see(project, todo, current_user, secret):
-        raise HTTPException(404, "Todo not found")
+        raise HTTPException(404, "To-do not found")
     writer = can_write(project)
     mine = is_mine(todo, current_user, secret)
     assigned = is_assignee(session, project, todo, current_user)
@@ -1008,11 +1131,20 @@ def patch_project_todo(
             if not writer:
                 raise HTTPException(403, "Only writers reject; delete instead")
             todo.comment_state = "rejected"
-        if todo.suggestion_state == "submitted" and req.status != "open":
-            raise HTTPException(409, "Merge or close its pull request")
+        if todo.suggestion_state == "submitted" and req.status == "done":
+            raise HTTPException(409, "Merge it instead")
+        if todo.suggestion_state == "submitted" and req.status == "dismissed":
+            from app.api.routes.projects import suggestions
+
+            suggestions.close_pull_request(
+                session, project, current_user, todo
+            )
         if todo.suggestion_state == "draft" and req.status == "dismissed":
             todo.suggestion_state = "closed"
+        changed = req.status != todo.status
         set_status(todo, req.status)
+        if changed:
+            set_issue_state(session, project, current_user, todo)
     todo.updated = utcnow()
     session.add(todo)
     session.commit()
@@ -1035,7 +1167,7 @@ def delete_project_todo(
     project = get_project(owner_name, project_name, session, current_user)
     todo = get_todo(session, project, number)
     if not can_see(project, todo, current_user, secret):
-        raise HTTPException(404, "Todo not found")
+        raise HTTPException(404, "To-do not found")
     if not (is_mine(todo, current_user, secret) or is_admin(project)):
         raise HTTPException(403, "Not yours to delete")
     if todo.comment_state == "in_source" or todo.suggestion_state in (
@@ -1068,7 +1200,7 @@ def get_project_todo_replies(
     project = get_project(owner_name, project_name, session, current_user)
     todo = get_todo(session, project, number)
     if not can_see(project, todo, current_user, secret):
-        raise HTTPException(404, "Todo not found")
+        raise HTTPException(404, "To-do not found")
     replies = session.exec(
         select(TodoReply)
         .where(TodoReply.todo_id == todo.id)
@@ -1106,7 +1238,7 @@ def post_project_todo_reply(
     project = get_project(owner_name, project_name, session, current_user)
     todo = get_todo(session, project, number)
     if not can_see(project, todo, current_user, secret):
-        raise HTTPException(404, "Todo not found")
+        raise HTTPException(404, "To-do not found")
     mine = is_mine(todo, current_user, secret)
     link = get_current_link(session) if current_user is None else None
     holder = is_link_holder(session, todo, current_user)
@@ -1126,7 +1258,10 @@ def post_project_todo_reply(
             raise HTTPException(403, "Not yours to close")
         if todo.kind is not None:
             raise HTTPException(409, "Close it from its comment or suggestion")
+        changed = req.status != todo.status
         set_status(todo, req.status)
+        if changed:
+            set_issue_state(session, project, current_user, todo)
     reply = TodoReply(
         todo_id=todo.id,
         user_id=current_user.id if current_user else None,
@@ -1153,7 +1288,7 @@ def post_project_todo_reply(
             f"{get_reply_author(reply) if reply.user or reply.link else 'Someone'}"
             f" replied: {todo.title or f'#{todo.number}'}",
             f"/{project.owner_account.name}/{project.address}"
-            f"/collaboration?todo={todo.number}",
+            f"/todos?todo={todo.number}",
         )
     session.commit()
     session.refresh(reply)
@@ -1181,7 +1316,7 @@ def post_project_todo_reminder(
     if not (todo.created_by_user_id == current_user.id or can_write(project)):
         raise HTTPException(403, "Only its maker or writers remind")
     if todo.status != "open":
-        raise HTTPException(409, f"Todo {todo.status}")
+        raise HTTPException(409, f"To-do {todo.status}")
     if todo.reminded and todo.reminded > utcnow() - timedelta(days=1):
         raise HTTPException(429, "Reminded today already")
     requester = current_user.full_name or current_user.account.name
@@ -1196,7 +1331,7 @@ def post_project_todo_reminder(
             project,
             f"{requester} reminded you: {title}",
             f"/{project.owner_account.name}/{project.address}"
-            f"/collaboration?todo={todo.number}",
+            f"/todos?todo={todo.number}",
         )
     else:
         email_to = todo.assignee_email

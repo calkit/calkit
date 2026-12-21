@@ -107,12 +107,12 @@ interface DocumentEditorProps {
   // on the first save, or none to edit directly, if allowed
   suggestion?: string
   onSuggestionChange?: (suggestion: string | undefined) => void
-  // What someone who can't write can do here, e.g., granted by a todo, or
-  // through a link, and the todo a new suggestion answers
+  // What someone who can't write can do here, e.g., granted by a to-do, or
+  // through a link, and the to-do a new suggestion answers
   access?: AccessCurrent | null
   // What they were asked, e.g., the todo's message, shown while working
   accessNote?: string | null
-  // Whether the project is public, for whom a todo can be for
+  // Whether the project is public, for whom a to-do can be for
   isPublic?: boolean
 }
 

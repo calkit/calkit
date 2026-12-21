@@ -22,6 +22,7 @@ import { FaCubes } from "react-icons/fa"
 import {
   FiBarChart2,
   FiBookOpen,
+  FiCheckSquare,
   FiDatabase,
   FiFileText,
   FiFolder,
@@ -85,10 +86,11 @@ export const projectNavItems: ProjectNavItem[] = [
   { icon: SiJupyter, title: "Notebooks", path: "/notebooks", more: true },
   { icon: IoLibraryOutline, title: "References", path: "/references" },
   { icon: FiGitBranch, title: "History", path: "/history" },
+  { icon: FiCheckSquare, title: "To-dos", path: "/todos" },
   {
     icon: FiUsers,
-    title: "Collaboration",
-    path: "/collaboration",
+    title: "Collaborators",
+    path: "/collaborators",
     requiresLogin: true,
   },
   { icon: FiTag, title: "Releases", path: "/releases", more: true },

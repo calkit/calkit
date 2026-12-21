@@ -13,7 +13,7 @@ import { client } from "./client/client.gen"
 import NotFound from "./components/Common/NotFound"
 import { initAnalytics, sensitivePropertyBlacklist } from "./lib/analytics"
 import { forceRefreshAccessToken, getValidAccessToken } from "./lib/auth"
-import { getAccessLinkTokenForPath } from "./lib/guestAccess"
+import { getAccessLinkTokenForUrl } from "./lib/guestAccess"
 import { reloadOnStaleChunk } from "./lib/staleChunks"
 import { toBrowserPath, toRoutePath } from "./lib/subprojects"
 import { routeTree } from "./routeTree.gen"
@@ -31,7 +31,7 @@ client.instance.interceptors.request.use(async (config) => {
     config.headers.Authorization = `Bearer ${token}`
   }
   // A link to a project, e.g., a reviewer's, goes with what's about it
-  const linkToken = getAccessLinkTokenForPath(config.url)
+  const linkToken = getAccessLinkTokenForUrl(config.url)
   if (linkToken && !config.headers["X-Access-Link-Token"]) {
     config.headers["X-Access-Link-Token"] = linkToken
   }

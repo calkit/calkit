@@ -2037,6 +2037,8 @@ class Todo(SQLModel, table=True):
     branch: str | None = Field(default=None, max_length=255)
     repo: str | None = Field(default=None, max_length=255)
     pr_number: int | None = None
+    # The GitHub issue it was made from, kept in step with it
+    issue_number: int | None = None
     direct: bool = False
     commit_shas: list[str] = Field(
         default_factory=list,

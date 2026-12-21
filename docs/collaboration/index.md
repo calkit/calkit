@@ -9,7 +9,7 @@ This page walks through common ways of working with people,
 by what you want from them.
 
 Anything someone has to do, e.g., review a draft or try another fit,
-is a **todo** on the hub.
+is a **to-do** on the hub.
 Sending one gives them the access it needs,
 and it waits on your **Collaboration** page until it's done.
 
@@ -28,7 +28,7 @@ Their comments go straight into the document,
 credited to them,
 and show up on your Collaboration page to address.
 When they're done, they select **Mark done**,
-which closes the todo.
+which closes the to-do.
 
 Anyone holding that link can comment as them,
 so it expires after 30 days by default,
@@ -64,13 +64,13 @@ Admins can set **Access** to **Edit directly** instead,
 so their saves go straight into the project,
 e.g., for a co-author writing a section.
 
-A todo can be about something that doesn't exist yet,
+A to-do can be about something that doesn't exist yet,
 e.g., "Write the conclusion" for a section of `paper/paper.tex`,
 in which case it gives access to the document it'll be in.
 
 ## Ask someone to change the analysis
 
-On the project's Collaboration page, select **New todo**,
+On the project's Collaboration page, select **New to-do**,
 give it a title saying what to try, e.g., "Try a quadratic fit",
 and set **Path** to the script, notebook, or folder involved.
 Send it to whoever does the analysis by their Calkit username.
@@ -131,7 +131,7 @@ and bring their tracked changes back.
 ## Keep track of what's waiting on you
 
 Your **Collaboration** page, in the hub's header,
-lists todos across all your projects:
+lists to-dos across all your projects:
 
 - **For you**: what's waiting on you,
   e.g., a review you were asked for, comments to address,
@@ -145,7 +145,7 @@ Open one to reply, mark it **Done**,
 **Remind** whoever it's waiting on,
 copy its link again, or go where it's done.
 
-A project's Collaboration page lists the project's todos,
+A project's Collaboration page lists the project's to-dos,
 who has access, and the links you've sent,
 which you can revoke.
 
@@ -166,11 +166,11 @@ Their comments wait for your review.
 ## Access levels
 
 - **Read**: view a private project.
-- **Write**: edit the project, and send todos.
+- **Write**: edit the project, and send to-dos.
 - **Admin**: also invite people and give edit access.
 - **Owner**: full control of the project.
 
-A todo gives access to only what it's about,
+A to-do gives access to only what it's about,
 e.g., one document and the files in its folder,
 so you don't need to give someone access to the whole project
 to get their help on part of it.
@@ -183,7 +183,7 @@ or run in its GitHub Actions, until you accept them.
 The hub writes comments into the source so nothing in one runs,
 e.g., a Quarto comment's inline code.
 
-Suggestions from someone you sent a todo go on a branch in your repo,
+Suggestions from someone you sent a to-do go on a branch in your repo,
 which Calkit's GitHub App pushes,
 so they need no GitHub account.
 Once submitted, your GitHub Actions run them with your repo's secrets,

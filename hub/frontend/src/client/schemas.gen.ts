@@ -14801,6 +14801,43 @@ export const SubscriptionUpdateSchema = {
   title: "SubscriptionUpdate",
 } as const
 
+export const SuggestionChangeSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    status: {
+      type: "string",
+      title: "Status",
+    },
+    additions: {
+      type: "integer",
+      title: "Additions",
+      default: 0,
+    },
+    deletions: {
+      type: "integer",
+      title: "Deletions",
+      default: 0,
+    },
+    patch: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Patch",
+    },
+  },
+  type: "object",
+  required: ["path", "status"],
+  title: "SuggestionChange",
+} as const
+
 export const SuggestionFileSchema = {
   properties: {
     path: {
@@ -15284,6 +15321,28 @@ export const SuggestionStateSchema = {
       type: "integer",
       title: "N Commits",
       default: 0,
+    },
+    issue_number: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Issue Number",
+    },
+    issue_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Issue Url",
     },
     link_url: {
       anyOf: [
@@ -16054,6 +16113,28 @@ export const TodoCreatedSchema = {
       title: "N Commits",
       default: 0,
     },
+    issue_number: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Issue Number",
+    },
+    issue_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Issue Url",
+    },
     link_url: {
       anyOf: [
         {
@@ -16729,6 +16810,28 @@ export const TodoPublicSchema = {
       type: "integer",
       title: "N Commits",
       default: 0,
+    },
+    issue_number: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Issue Number",
+    },
+    issue_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Issue Url",
     },
     link_url: {
       anyOf: [

@@ -114,6 +114,29 @@ class FakeGitHub:
             if head is None:
                 return self.ok(self.external)
             return self.ok([p for p in self.pulls if p["head"] == head])
+        if method == "GET" and rest == "":
+            return self.ok({"default_branch": "main"})
+        if method == "GET" and rest.endswith("/files"):
+            return self.ok(
+                [
+                    {
+                        "filename": "paper.qmd",
+                        "status": "modified",
+                        "additions": 1,
+                        "deletions": 1,
+                        "patch": "@@ -1 +1 @@\n-teh\n+the",
+                    }
+                ]
+            )
+        if method == "PUT" and rest.endswith("/merge"):
+            # Merge commits aren't allowed, as on a repo set to squash
+            if "merge_method" not in body:
+                return self.status(405, {"message": "Not allowed"})
+            self.merged.add(int(parts[5]))
+            return self.ok({"merged": True})
+        if method == "PATCH" and rest.startswith("/pulls/"):
+            self.closed.add(int(parts[5]))
+            return self.ok({})
         if method == "GET" and rest.startswith("/pulls/"):
             number = int(rest.removeprefix("/pulls/"))
             merged = number in self.merged
@@ -352,7 +375,7 @@ def test_suggestions(client: TestClient, db: Session) -> None:
         assert resp.json()[0]["body"] == f"Submitted suggestion #{number}"
         resp = client.get("/user/todos", headers=other)
         assert number in [t["number"] for t in resp.json()]
-        # Its todo follows its pull request, not anyone's say
+        # Its to-do follows its pull request, not anyone's say
         resp = client.patch(url, json={"status": "done"}, headers=other)
         assert resp.status_code == 409
         # Taking back the grant stops it saving to the project's repo
@@ -464,12 +487,40 @@ def test_suggestions(client: TestClient, db: Session) -> None:
         assert {8, 99} <= {t["pr_number"] for t in resp.json()}
         resp = client.get("/user/todos", headers=headers)
         assert [t for t in resp.json() if t["kind"] == "suggestion"] == []
-        # Closing a draft dismisses it, but not a submitted one
+        # Closing a draft dismisses it
         resp = client.patch(
             url3, json={"status": "dismissed"}, headers=headers
         )
         assert resp.status_code == 200, resp.text
         assert resp.json()["suggestion_state"] == "closed"
+        # Whoever reviews one sees what it changes, without leaving the hub
+        url99 = f"{todos}/{imported[0]['number']}"
+        resp = client.get(f"{url99}/changes", headers=other)
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == [
+            {
+                "path": "paper.qmd",
+                "status": "modified",
+                "additions": 1,
+                "deletions": 1,
+                "patch": "@@ -1 +1 @@\n-teh\n+the",
+            }
+        ]
+        # Only writers merge, which makes it done, squashing where the repo
+        # allows nothing else
+        resp = client.post(f"{url99}/merge", headers=headers)
+        assert resp.status_code == 403, resp.text
+        resp = client.post(f"{url99}/merge", headers=other)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["suggestion_state"] == "merged"
+        assert resp.json()["status"] == "done"
+        assert 99 in fake.merged
+        assert client.post(f"{url99}/merge", headers=other).status_code == 409
+        # Dismissing a submitted one closes its pull request
+        resp = client.patch(url2, json={"status": "dismissed"}, headers=other)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["suggestion_state"] == "closed"
+        assert 8 in fake.closed
         # Someone else's isn't found
         assert client.get(f"{url2}/suggestion", headers=other).status_code == (
             404

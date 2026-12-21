@@ -1,12 +1,13 @@
 /**
- * Todos as the Collaboration pages list them: rows or a board in lanes,
- * each opening where it's done, with its conversation, reminders, and
- * closing it.
+ * To-dos as pages list them: rows or a board in lanes, each opening in a
+ * modal with what it asks, its conversation, and what can be done about it,
+ * e.g., a suggestion's changes to review and merge.
  */
 import {
   Badge,
   Box,
   Button,
+  Checkbox,
   Flex,
   HStack,
   Heading,
@@ -31,7 +32,9 @@ import type { AxiosError } from "axios"
 import { useState } from "react"
 import { ProjectsService, type TodoPublic } from "../../client"
 import useCustomToast from "../../hooks/useCustomToast"
+import useProject from "../../hooks/useProject"
 import { handleError } from "../../lib/errors"
+import Markdown from "../Common/Markdown"
 import { timeAgo } from "./RecentChanges"
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -71,7 +74,7 @@ function getTodoTitle(todo: TodoPublic): string {
   if (todo.kind === "suggestion") {
     return `Suggestion for ${todo.doc_path ?? "project"}`
   }
-  return todo.body?.split("\n")[0] || `Todo #${todo.number}`
+  return todo.body?.split("\n")[0] || `To-do #${todo.number}`
 }
 
 // Its state, beyond open or closed, e.g., a comment pending review
@@ -112,7 +115,12 @@ interface TodosProps {
   // Across projects, so each says which
   showProject?: boolean
   board?: boolean
+  // As a checklist, e.g., on a project's home page, rather than cards
+  checklist?: boolean
   emptyText: string
+  // The one open, by number, where the page keeps it, e.g., in its address
+  openNumber?: number
+  onOpenChange?: (number: number | undefined) => void
 }
 
 const Todos = ({
@@ -120,9 +128,17 @@ const Todos = ({
   isLoading,
   showProject = false,
   board = false,
+  checklist = false,
   emptyText,
+  openNumber,
+  onOpenChange,
 }: TodosProps) => {
-  const [opened, setOpened] = useState<TodoPublic | null>(null)
+  const [ownOpened, setOwnOpened] = useState<TodoPublic | null>(null)
+  const opened = onOpenChange
+    ? todos.find((t) => t.number === openNumber) ?? null
+    : ownOpened
+  const setOpened = (todo: TodoPublic | null) =>
+    onOpenChange ? onOpenChange(todo?.number) : setOwnOpened(todo)
   const laneBg = useColorModeValue("gray.50", "whiteAlpha.50")
   if (isLoading) {
     return (
@@ -133,14 +149,17 @@ const Todos = ({
       </Stack>
     )
   }
-  const renderRow = (todo: TodoPublic) => (
-    <TodoRow
-      key={todo.id}
-      todo={todo}
-      showProject={showProject}
-      onOpen={() => setOpened(todo)}
-    />
-  )
+  const renderRow = (todo: TodoPublic) =>
+    checklist ? (
+      <TodoCheckRow key={todo.id} todo={todo} onOpen={() => setOpened(todo)} />
+    ) : (
+      <TodoRow
+        key={todo.id}
+        todo={todo}
+        showProject={showProject}
+        onOpen={() => setOpened(todo)}
+      />
+    )
   return (
     <>
       {board ? (
@@ -158,7 +177,7 @@ const Todos = ({
           })}
         </SimpleGrid>
       ) : todos.length ? (
-        <Stack spacing={2}>{todos.map(renderRow)}</Stack>
+        <Stack spacing={checklist ? 1 : 2}>{todos.map(renderRow)}</Stack>
       ) : (
         <Text color="ui.dim">{emptyText}</Text>
       )}
@@ -234,17 +253,160 @@ function TodoRow({ todo, showProject, onOpen }: TodoRowProps) {
   )
 }
 
+// One to-do as a line to check off, opening it for the rest
+function TodoCheckRow({
+  todo,
+  onOpen,
+}: { todo: TodoPublic; onOpen: () => void }) {
+  const queryClient = useQueryClient()
+  const showToast = useCustomToast()
+  const { userHasWriteAccess } = useProject(todo.owner_name, todo.project_name)
+  const mutation = useMutation({
+    mutationFn: (status: "open" | "done") =>
+      ProjectsService.patchProjectTodo({
+        owner_name: todo.owner_name,
+        project_name: todo.project_name,
+        number: todo.number,
+        todoPatch: { status },
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["user", "todos"] })
+      queryClient.invalidateQueries({
+        queryKey: ["projects", todo.owner_name, todo.project_name, "todos"],
+      })
+    },
+    onError: (err: AxiosError) => handleError(err, showToast),
+  })
+  const state = getStateText(todo)
+  return (
+    <Flex alignItems="flex-start">
+      {/* A comment or suggestion is closed where it's dealt with, e.g.,
+          by merging it, not checked off */}
+      <Checkbox
+        aria-label={`Mark #${todo.number} done`}
+        isChecked={todo.status !== "open"}
+        isDisabled={
+          Boolean(todo.kind) ||
+          !(userHasWriteAccess || todo.mine) ||
+          mutation.isPending
+        }
+        onChange={(e) => mutation.mutate(e.target.checked ? "done" : "open")}
+        mt={1}
+      />
+      <Text ml={2}>
+        <Link onClick={onOpen}>{getTodoTitle(todo)}</Link>{" "}
+        <Text as="span" color="ui.dim" fontSize="sm">
+          #{todo.number}
+          {state ? ` · ${state}` : ""}
+          {todo.due && todo.status === "open"
+            ? ` · ${getDueText(todo.due)}`
+            : ""}
+        </Text>
+      </Text>
+    </Flex>
+  )
+}
+
 interface TodoDetailProps {
   todo: TodoPublic
   onClose: () => void
 }
 
-// A todo opened: what it asks, its conversation, and what can be done
+// A suggestion's changes, file by file, as its pull request has them
+function SuggestionChanges({ todo }: { todo: TodoPublic }) {
+  const addedBg = useColorModeValue("green.50", "rgba(46,160,67,0.15)")
+  const removedBg = useColorModeValue("red.50", "rgba(248,81,73,0.15)")
+  const changesQuery = useQuery({
+    queryKey: [
+      "projects",
+      todo.owner_name,
+      todo.project_name,
+      "todos",
+      todo.number,
+      "changes",
+      todo.n_commits ?? 0,
+    ],
+    queryFn: () =>
+      ProjectsService.getProjectSuggestionChanges({
+        owner_name: todo.owner_name,
+        project_name: todo.project_name,
+        number: todo.number,
+      }).then((response) => response.data),
+    retry: false,
+  })
+  if (changesQuery.isPending) return <Skeleton height="80px" />
+  if (changesQuery.isError) {
+    return (
+      <Text fontSize="sm" color="ui.dim">
+        Changes unavailable
+      </Text>
+    )
+  }
+  const changes = changesQuery.data ?? []
+  if (!changes.length) {
+    return (
+      <Text fontSize="sm" color="ui.dim">
+        No changes saved
+      </Text>
+    )
+  }
+  return (
+    <Stack spacing={3}>
+      {changes.map((change) => (
+        <Box key={change.path} borderWidth={1} borderRadius="md">
+          <Flex px={2} py={1} gap={2} fontSize="sm" borderBottomWidth={1}>
+            <Text fontFamily="mono" noOfLines={1} flex="1">
+              {change.path}
+            </Text>
+            {change.status !== "modified" && <Badge>{change.status}</Badge>}
+            <Text color="green.400">+{change.additions}</Text>
+            <Text color="red.400">−{change.deletions}</Text>
+          </Flex>
+          {change.patch ? (
+            <Box
+              as="pre"
+              fontSize="xs"
+              fontFamily="mono"
+              overflowX="auto"
+              maxH="320px"
+              overflowY="auto"
+            >
+              {change.patch.split("\n").map((line, i) => (
+                <Box
+                  key={i}
+                  px={2}
+                  whiteSpace="pre-wrap"
+                  bg={
+                    line.startsWith("+")
+                      ? addedBg
+                      : line.startsWith("-")
+                        ? removedBg
+                        : undefined
+                  }
+                  color={line.startsWith("@@") ? "ui.dim" : undefined}
+                >
+                  {line || " "}
+                </Box>
+              ))}
+            </Box>
+          ) : (
+            <Text px={2} py={1} fontSize="xs" color="ui.dim">
+              No text diff
+            </Text>
+          )}
+        </Box>
+      ))}
+    </Stack>
+  )
+}
+
+// A to-do opened: what it asks, its conversation, and what can be done
 function TodoDetail({ todo, onClose }: TodoDetailProps) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
   const [reply, setReply] = useState("")
+  const { userHasWriteAccess } = useProject(todo.owner_name, todo.project_name)
   const params = {
     owner_name: todo.owner_name,
     project_name: todo.project_name,
@@ -289,6 +451,14 @@ function TodoDetail({ todo, onClose }: TodoDetailProps) {
     onSuccess: refresh,
     onError: (err: AxiosError) => handleError(err, showToast),
   })
+  const mergeMutation = useMutation({
+    mutationFn: () => ProjectsService.postProjectSuggestionMerge(params),
+    onSuccess: () => {
+      showToast("Merged", `#${todo.number} merged`, "success")
+      refresh()
+    },
+    onError: (err: AxiosError) => handleError(err, showToast),
+  })
   const remindMutation = useMutation({
     mutationFn: () => ProjectsService.postProjectTodoReminder(params),
     onSuccess: () => {
@@ -302,35 +472,33 @@ function TodoDetail({ todo, onClose }: TodoDetailProps) {
     onError: (err: AxiosError) => handleError(err, showToast),
   })
   // Where it's done, e.g., a comment's document
-  const open = () => {
-    const projectParams = {
-      accountName: todo.owner_name,
-      projectName: todo.project_name,
-    }
-    const path =
-      todo.doc_path ??
-      (todo.target_kind === "document" || todo.target_kind === "path"
-        ? todo.target_path
-        : null)
-    if (!path) {
-      navigate({ to: "/$accountName/$projectName", params: projectParams })
-      return
-    }
+  const path =
+    todo.doc_path ??
+    (todo.target_kind === "document" || todo.target_kind === "path"
+      ? todo.target_path
+      : null)
+  const isDraft =
+    todo.kind === "suggestion" && todo.suggestion_state === "draft"
+  const open = () =>
     navigate({
       to: "/$accountName/$projectName/documents",
-      params: projectParams,
+      params: {
+        accountName: todo.owner_name,
+        projectName: todo.project_name,
+      },
       search:
-        todo.kind === "suggestion" && todo.suggestion_state === "draft"
-          ? { path, editor_open: true, suggestion: String(todo.number) }
-          : { path },
+        isDraft && todo.mine
+          ? { path: path!, editor_open: true, suggestion: String(todo.number) }
+          : { path: path! },
     })
-  }
   const copyLink = async () => {
     if (!todo.link_url) return
     await navigator.clipboard.writeText(todo.link_url)
     showToast("Copied", "Link copied", "success")
   }
   const isOpen = todo.status === "open"
+  const isSubmitted =
+    todo.kind === "suggestion" && todo.suggestion_state === "submitted"
   const canRemind =
     todo.mine &&
     isOpen &&
@@ -338,7 +506,12 @@ function TodoDetail({ todo, onClose }: TodoDetailProps) {
     Boolean(todo.assignee || todo.assignee_email)
   const replies = repliesQuery.data ?? []
   return (
-    <Modal isOpen onClose={onClose} size="xl">
+    <Modal
+      isOpen
+      onClose={onClose}
+      size={todo.kind === "suggestion" ? "4xl" : "xl"}
+      scrollBehavior="inside"
+    >
       <ModalOverlay />
       <ModalContent>
         <ModalHeader pr={10}>
@@ -352,23 +525,51 @@ function TodoDetail({ todo, onClose }: TodoDetailProps) {
           <Text fontSize="sm" color="ui.dim" mb={3}>
             {todo.owner_name}/{todo.project_name} · From {todo.creator} · To{" "}
             {todo.assignee ?? todo.assignee_email ?? "writers"}
+            {path && ` · ${path}`}
             {todo.due && ` · ${getDueText(todo.due)}`}
             {todo.reminded && ` · Reminded ${getTimeAgo(todo.reminded)}`}
           </Text>
-          {todo.body && (
-            <Text whiteSpace="pre-wrap" mb={3}>
-              {todo.highlight && (
-                <Text as="span" display="block" color="ui.dim" mb={1}>
-                  “{todo.highlight}”
-                </Text>
-              )}
-              {todo.body}
+          {todo.highlight && (
+            <Text
+              color="ui.dim"
+              borderLeftWidth={2}
+              pl={3}
+              mb={2}
+              noOfLines={4}
+            >
+              {todo.highlight}
             </Text>
           )}
-          {todo.pr_url && (
-            <Link href={todo.pr_url} isExternal fontSize="sm">
-              PR #{todo.pr_number}
-            </Link>
+          {todo.body ? (
+            <Box mb={3}>
+              <Markdown>{todo.body}</Markdown>
+            </Box>
+          ) : (
+            !todo.kind && (
+              <Text color="ui.dim" fontSize="sm" mb={3}>
+                No description
+              </Text>
+            )
+          )}
+          <HStack spacing={3} fontSize="sm">
+            {todo.pr_url && (
+              <Link href={todo.pr_url} isExternal>
+                PR #{todo.pr_number} on GitHub
+              </Link>
+            )}
+            {todo.issue_url && (
+              <Link href={todo.issue_url} isExternal>
+                Issue #{todo.issue_number} on GitHub
+              </Link>
+            )}
+          </HStack>
+          {todo.kind === "suggestion" && !todo.direct && (
+            <Box mt={3}>
+              <Heading size="xs" mb={2}>
+                Changes
+              </Heading>
+              <SuggestionChanges todo={todo} />
+            </Box>
           )}
           <Stack spacing={3} mt={4}>
             {replies.map((r) => (
@@ -410,7 +611,7 @@ function TodoDetail({ todo, onClose }: TodoDetailProps) {
               Remind
             </Button>
           )}
-          {!isOpen && (
+          {!isOpen && !todo.kind && (
             <Button
               size="sm"
               onClick={() => statusMutation.mutate("open")}
@@ -419,36 +620,57 @@ function TodoDetail({ todo, onClose }: TodoDetailProps) {
               Reopen
             </Button>
           )}
+          {path && (
+            <Button size="sm" onClick={open}>
+              {isDraft && todo.mine ? "Open in editor" : "Open document"}
+            </Button>
+          )}
           <Box flex="1" />
           {isOpen && (
-            <>
-              <Button
-                size="sm"
-                onClick={() => replyMutation.mutate(null)}
-                isDisabled={!reply.trim()}
-                isLoading={
-                  replyMutation.isPending && replyMutation.variables === null
-                }
-              >
-                Reply
-              </Button>
-              {!todo.kind && (
-                <Button
-                  size="sm"
-                  onClick={() => replyMutation.mutate("done")}
-                  isLoading={
-                    replyMutation.isPending &&
-                    replyMutation.variables === "done"
-                  }
-                >
-                  Done
-                </Button>
-              )}
-            </>
+            <Button
+              size="sm"
+              onClick={() => replyMutation.mutate(null)}
+              isDisabled={!reply.trim()}
+              isLoading={
+                replyMutation.isPending && replyMutation.variables === null
+              }
+            >
+              Reply
+            </Button>
           )}
-          <Button size="sm" variant="primary" onClick={open}>
-            Open
-          </Button>
+          {isSubmitted && (userHasWriteAccess || todo.mine) && (
+            <Button
+              size="sm"
+              onClick={() => statusMutation.mutate("dismissed")}
+              isLoading={statusMutation.isPending}
+              isDisabled={mergeMutation.isPending}
+            >
+              Close
+            </Button>
+          )}
+          {isSubmitted && userHasWriteAccess && (
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => mergeMutation.mutate()}
+              isLoading={mergeMutation.isPending}
+              isDisabled={statusMutation.isPending}
+            >
+              Merge
+            </Button>
+          )}
+          {isOpen && !todo.kind && (
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => replyMutation.mutate("done")}
+              isLoading={
+                replyMutation.isPending && replyMutation.variables === "done"
+              }
+            >
+              Done
+            </Button>
+          )}
         </ModalFooter>
       </ModalContent>
     </Modal>

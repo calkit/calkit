@@ -39,9 +39,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, func, select
 
 from app import github, users
-from app.api.deps import CurrentUserOptional, SessionDep
+from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
 from app.api.routes.projects.access import (
     Access,
+    can_write,
     count_uses,
     get_access,
     get_current_link,
@@ -60,9 +61,11 @@ from app.api.routes.projects.todos import (
     TodoCreated,
     TodoPublic,
     add_todo,
+    can_see,
     get_creator_name,
     get_parent,
     get_project,
+    get_todo,
     get_trailer,
     is_assignee,
     set_status,
@@ -92,7 +95,7 @@ _STATUS_CHECKED: dict[uuid.UUID, float] = {}
 class SuggestionPost(BaseModel):
     doc_path: str | None = Field(default=None, max_length=1024)
     title: str | None = Field(default=None, max_length=255)
-    # The todo it answers; by default, the one the request's link was sent
+    # The to-do it answers; by default, the one the request's link was sent
     # for
     parent_number: int | None = None
     # Straight to the default branch, for someone who can edit it
@@ -129,6 +132,15 @@ class SuggestionSubmission(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     # A note to whoever reviews it
     body: str | None = None
+
+
+class SuggestionChange(BaseModel):
+    path: str
+    status: str
+    additions: int = 0
+    deletions: int = 0
+    # Its diff, unless it's binary, or too large for GitHub to give
+    patch: str | None = None
 
 
 def get_user_token(session: Session, user: User | None) -> str:
@@ -218,7 +230,7 @@ def refresh_status(
     """
     if todo.suggestion_state not in ("submitted", "closed", "merged"):
         return
-    # Its todo, e.g., one imported merged, follows its state
+    # Its to-do, e.g., one imported merged, follows its state
     expected = {"merged": "done", "closed": "dismissed"}.get(
         str(todo.suggestion_state), "open"
     )
@@ -264,6 +276,28 @@ def refresh_status(
     session.add(todo)
     session.commit()
     session.refresh(todo)
+
+
+def close_pull_request(
+    session: Session, project: Project, user: User | None, todo: Todo
+) -> None:
+    """Close a submitted suggestion's pull request on GitHub, and the
+    suggestion with it."""
+    upstream = str(project.github_repo)
+    token = _github_token_for_repo(session, user, upstream) if user else None
+    resp = (
+        github.call_api(
+            "PATCH",
+            f"/repos/{upstream}/pulls/{todo.pr_number}",
+            token,
+            json={"state": "closed"},
+        )
+        if token and todo.pr_number
+        else None
+    )
+    if resp is None or not resp.ok:
+        raise HTTPException(502, "Couldn't close its pull request")
+    todo.suggestion_state = "closed"
 
 
 def is_mine(
@@ -881,3 +915,109 @@ def post_project_suggestion_submission(
     session.commit()
     session.refresh(todo)
     return get_state(session, project, current_user, todo, repo)[0]
+
+
+@router.get("/projects/{owner_name}/{project_name}/todos/{number}/changes")
+def get_project_suggestion_changes(
+    owner_name: str,
+    project_name: str,
+    number: int,
+    session: SessionDep,
+    current_user: CurrentUserOptional,
+    secret: str | None = SecretHeader,
+) -> list[SuggestionChange]:
+    """The files a suggestion changes, with their diffs, for whoever
+    reviews it, from its pull request, or its branch before it has one."""
+    project = get_project(owner_name, project_name, session, current_user)
+    todo = get_todo(session, project, number)
+    if todo.kind != "suggestion" or not can_see(
+        project, todo, current_user, secret
+    ):
+        raise HTTPException(404, "Suggestion not found")
+    upstream = project.github_repo
+    if not upstream or todo.direct:
+        return []
+    token = (
+        _github_token_for_repo(session, current_user, upstream)
+        if current_user
+        else github.get_app_write_token(upstream)
+    )
+    if token is None:
+        raise HTTPException(409, "Connect GitHub to see its changes")
+    if todo.pr_number:
+        resp = github.call_api(
+            "GET",
+            f"/repos/{upstream}/pulls/{todo.pr_number}/files",
+            token,
+            params={"per_page": 100},
+        )
+        files = resp.json() if resp.ok else None
+    elif todo.repo and todo.branch:
+        info = github.call_api("GET", f"/repos/{upstream}", token)
+        default = info.json().get("default_branch") if info.ok else None
+        head = f"{todo.repo.split('/')[0]}:{todo.branch}"
+        resp = github.call_api(
+            "GET", f"/repos/{upstream}/compare/{default}...{head}", token
+        )
+        # Nothing saved yet, so no branch to compare
+        if resp.status_code == 404:
+            return []
+        files = resp.json().get("files") if resp.ok else None
+    else:
+        return []
+    if not isinstance(files, list):
+        raise HTTPException(502, "Couldn't get its changes from GitHub")
+    return [
+        SuggestionChange(
+            path=f["filename"],
+            status=f.get("status") or "modified",
+            additions=int(f.get("additions") or 0),
+            deletions=int(f.get("deletions") or 0),
+            patch=f.get("patch"),
+        )
+        for f in files
+    ]
+
+
+@router.post("/projects/{owner_name}/{project_name}/todos/{number}/merge")
+def post_project_suggestion_merge(
+    owner_name: str,
+    project_name: str,
+    number: int,
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> TodoPublic:
+    """Merge a submitted suggestion's pull request, for the project's
+    writers, which makes it done."""
+    project = get_project(owner_name, project_name, session, current_user)
+    if not can_write(project):
+        raise HTTPException(403, "Only writers merge")
+    todo = get_todo(session, project, number)
+    if todo.kind != "suggestion":
+        raise HTTPException(404, "Suggestion not found")
+    refresh_status(session, project, current_user, todo)
+    if todo.suggestion_state != "submitted" or not todo.pr_number:
+        raise HTTPException(409, "Nothing submitted to merge")
+    upstream = str(project.github_repo)
+    token = _github_token_for_repo(session, current_user, upstream)
+    if token is None:
+        raise HTTPException(409, "Connect GitHub to merge")
+    path = f"/repos/{upstream}/pulls/{todo.pr_number}/merge"
+    resp = github.call_api("PUT", path, token, json={})
+    # A repo may not allow merge commits
+    if resp.status_code == 405:
+        resp = github.call_api(
+            "PUT", path, token, json={"merge_method": "squash"}
+        )
+    if not resp.ok:
+        try:
+            why = str(resp.json().get("message") or "")
+        except ValueError:
+            why = ""
+        raise HTTPException(409, f"Couldn't merge: {why or resp.status_code}")
+    set_suggestion_state(todo, "merged")
+    todo.updated = utcnow()
+    session.add(todo)
+    session.commit()
+    session.refresh(todo)
+    return to_public(session, todo, current_user)

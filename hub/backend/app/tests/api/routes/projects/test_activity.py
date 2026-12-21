@@ -163,7 +163,7 @@ def test_get_project_activity(
         assert comment["id"] == str(top.id)
         assert comment["link"] == "figures?path=figures%2Fplot.png"
         assert collab["title"] == "Colla Borator joined as write"
-        assert collab["link"] == "collaboration"
+        assert collab["link"] == "collaborators"
         assert older_push["title"] == "Pushed 2 files to DVC storage"
         assert older_push["actor"] == project.owner_account_name
         assert release["title"] == "Released v1.0.0"

@@ -8434,6 +8434,32 @@ export type SubscriptionUpdate = {
 }
 
 /**
+ * SuggestionChange
+ */
+export type SuggestionChange = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Status
+   */
+  status: string
+  /**
+   * Additions
+   */
+  additions?: number
+  /**
+   * Deletions
+   */
+  deletions?: number
+  /**
+   * Patch
+   */
+  patch?: string | null
+}
+
+/**
  * SuggestionFile
  */
 export type SuggestionFile = {
@@ -8660,6 +8686,14 @@ export type SuggestionState = {
    * N Commits
    */
   n_commits?: number
+  /**
+   * Issue Number
+   */
+  issue_number?: number | null
+  /**
+   * Issue Url
+   */
+  issue_url?: string | null
   /**
    * Link Url
    */
@@ -9086,6 +9120,14 @@ export type TodoCreated = {
    */
   n_commits?: number
   /**
+   * Issue Number
+   */
+  issue_number?: number | null
+  /**
+   * Issue Url
+   */
+  issue_url?: string | null
+  /**
    * Link Url
    */
   link_url?: string | null
@@ -9385,6 +9427,14 @@ export type TodoPublic = {
    * N Commits
    */
   n_commits?: number
+  /**
+   * Issue Number
+   */
+  issue_number?: number | null
+  /**
+   * Issue Url
+   */
+  issue_url?: string | null
   /**
    * Link Url
    */
@@ -20133,6 +20183,94 @@ export type PostProjectSuggestionSubmissionResponses = {
 
 export type PostProjectSuggestionSubmissionResponse =
   PostProjectSuggestionSubmissionResponses[keyof PostProjectSuggestionSubmissionResponses]
+
+export type GetProjectSuggestionChangesData = {
+  body?: never
+  headers?: {
+    /**
+     * X-Todo-Secret
+     */
+    "X-Todo-Secret"?: string | null
+  }
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * Number
+     */
+    number: number
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/todos/{number}/changes"
+}
+
+export type GetProjectSuggestionChangesErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectSuggestionChangesError =
+  GetProjectSuggestionChangesErrors[keyof GetProjectSuggestionChangesErrors]
+
+export type GetProjectSuggestionChangesResponses = {
+  /**
+   * Response Projects-Get Project Suggestion Changes
+   *
+   * Successful Response
+   */
+  200: Array<SuggestionChange>
+}
+
+export type GetProjectSuggestionChangesResponse =
+  GetProjectSuggestionChangesResponses[keyof GetProjectSuggestionChangesResponses]
+
+export type PostProjectSuggestionMergeData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * Number
+     */
+    number: number
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/todos/{number}/merge"
+}
+
+export type PostProjectSuggestionMergeErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectSuggestionMergeError =
+  PostProjectSuggestionMergeErrors[keyof PostProjectSuggestionMergeErrors]
+
+export type PostProjectSuggestionMergeResponses = {
+  /**
+   * Successful Response
+   */
+  200: TodoPublic
+}
+
+export type PostProjectSuggestionMergeResponse =
+  PostProjectSuggestionMergeResponses[keyof PostProjectSuggestionMergeResponses]
 
 export type GetProjectTodosData = {
   body?: never

@@ -4,8 +4,8 @@ Calkit connects your documents to your calculations and collaborators.
 Instead of manually uploading figures and copy/pasting numbers
 from your laptop or HPC cluster
 into Overleaf every time they change,
-plug them in to a Calkit project and easily keep them in sync,
-rerunning on demand.
+plug them in to a Calkit project and you'll always know if they're in sync,
+easily rebuilding what's out of date on demand.
 That is, make your research
 [_single-button reproducible_](https://doi.org/10.1190/1.1822162).
 

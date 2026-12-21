@@ -96,6 +96,9 @@ export const documentsSearchSchema = z.object({
   editor_open: z.boolean().optional(),
   // Whether the editor is showing the comment threads in the source
   editor_comments: z.boolean().optional(),
+  // The comment the viewer opens on, by its thread's ID, or "pending:" and
+  // its to-do's number while it waits to be accepted
+  comment: z.string().optional(),
   // The suggestion the editor saves changes to, by number, "new" for one
   // started on the first save
   suggestion: z.string().optional(),

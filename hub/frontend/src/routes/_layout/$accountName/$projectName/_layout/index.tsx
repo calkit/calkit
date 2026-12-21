@@ -401,7 +401,7 @@ function ProjectView() {
             <Flex width="full" alignItems="center" mb={2}>
               <Box>
                 <Flex>
-                  <Heading size="md">To-dos</Heading>
+                  <Heading size="md">To-do</Heading>
                   {userHasWriteAccess ? (
                     <>
                       <IconButton

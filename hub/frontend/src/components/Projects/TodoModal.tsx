@@ -83,6 +83,8 @@ const TodoModal = ({
 }: TodoModalProps) => {
   // Sharing a document is a request about it
   const request = requestProp ?? Boolean(target)
+  // A plain to-do, for whoever makes it unless they name someone
+  const plain = !invite && !request
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
   const [title, setTitle] = useState("")
@@ -151,6 +153,7 @@ const TodoModal = ({
           assignee_email: isEmail ? value : null,
           assignee_account_name: isAccount ? value : null,
           assignee_name: name.trim() || null,
+          assign_self: plain && !value,
           grant: grant || null,
           trusted: grant === "comment" ? trusted : null,
           link: linkForAnyone,
@@ -269,7 +272,7 @@ const TodoModal = ({
                   <FormHelperText>May not exist yet</FormHelperText>
                 </FormControl>
               )}
-              <SimpleGrid columns={2} spacing={3}>
+              <SimpleGrid columns={plain ? 1 : 2} spacing={3}>
                 <FormControl>
                   <FormLabel fontSize="sm">To</FormLabel>
                   <Input
@@ -279,12 +282,14 @@ const TodoModal = ({
                     placeholder={
                       invite
                         ? "Anyone signed in with link"
-                        : grant
-                          ? "Anyone with link"
-                          : "Project writers"
+                        : plain
+                          ? "Me"
+                          : "Anyone with link"
                     }
                   />
-                  <FormHelperText>Email or Calkit username</FormHelperText>
+                  <FormHelperText>
+                    {plain ? "Calkit username" : "Email or Calkit username"}
+                  </FormHelperText>
                 </FormControl>
                 <FormControl>
                   <FormLabel fontSize="sm">Name</FormLabel>
@@ -314,14 +319,13 @@ const TodoModal = ({
                     </FormHelperText>
                   )}
                 </FormControl>
-              ) : (
+              ) : plain ? null : (
                 <FormControl>
                   <FormLabel fontSize="sm">Access</FormLabel>
                   <Select
                     value={grant}
-                    onChange={(e) => setGrant(e.target.value as Grant | "")}
+                    onChange={(e) => setGrant(e.target.value as Grant)}
                   >
-                    <option value="">None</option>
                     <option value="view">View</option>
                     <option value="comment">Comment</option>
                     <option value="suggest">Suggest changes</option>
@@ -346,11 +350,11 @@ const TodoModal = ({
                     onChange={(e) => setTrusted(e.target.checked)}
                   />
                   <FormLabel htmlFor="trusted" fontSize="sm" mb={0}>
-                    Comments go straight in
+                    Comments do not require approval
                   </FormLabel>
                 </FormControl>
               )}
-              <SimpleGrid columns={invite ? 1 : 2} spacing={3}>
+              <SimpleGrid columns={invite || plain ? 1 : 2} spacing={3}>
                 {!invite && (
                   <FormControl>
                     <FormLabel fontSize="sm">Due</FormLabel>
@@ -361,21 +365,25 @@ const TodoModal = ({
                     />
                   </FormControl>
                 )}
-                <FormControl>
-                  <FormLabel fontSize="sm">Access expires in days</FormLabel>
-                  <Input
-                    type="number"
-                    min={1}
-                    max={365}
-                    value={expiresDays}
-                    onChange={(e) => setExpiresDays(e.target.value)}
-                    placeholder={isEmail || linkForAnyone ? "30" : "Never"}
-                  />
-                </FormControl>
+                {!plain && (
+                  <FormControl>
+                    <FormLabel fontSize="sm">Access expires in days</FormLabel>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={365}
+                      value={expiresDays}
+                      onChange={(e) => setExpiresDays(e.target.value)}
+                      placeholder={isEmail || linkForAnyone ? "30" : "Never"}
+                    />
+                  </FormControl>
+                )}
               </SimpleGrid>
               {!invite && (
                 <FormControl>
-                  <FormLabel fontSize="sm">Message</FormLabel>
+                  <FormLabel fontSize="sm">
+                    {plain ? "Description" : "Message"}
+                  </FormLabel>
                   <Textarea
                     value={body}
                     onChange={(e) => setBody(e.target.value)}

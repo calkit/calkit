@@ -14,7 +14,9 @@ Comment and suggestion todos are made in ``comment_todos`` and
 ``suggestions``, since they carry more.
 """
 
+import json
 import logging
+import re
 import secrets
 import time
 import uuid
@@ -54,6 +56,7 @@ from app.models import (
     AccessLink,
     Account,
     Project,
+    ProjectComment,
     ProjectPartAccess,
     Todo,
     TodoReply,
@@ -91,6 +94,8 @@ class TodoPost(BaseModel):
     assignee_account_name: str | None = Field(default=None, max_length=255)
     assignee_email: EmailStr | None = None
     assignee_name: str | None = Field(default=None, max_length=255)
+    # For whoever makes it, e.g., a note of something they mean to do
+    assign_self: bool = False
     # What doing it needs, granted on its target, or what encloses it
     grant: Action | None = None
     # Whether comments go straight into the source; by default, a personal
@@ -101,6 +106,10 @@ class TodoPost(BaseModel):
     link_identity: Identity = "anyone"
     expires_days: int | None = Field(default=None, ge=1, le=365)
     send_email: bool = True
+
+
+# A board's lanes
+Lane = Literal["backlog", "ready", "in_progress", "awaiting", "done"]
 
 
 class TodoPublic(BaseModel):
@@ -127,6 +136,9 @@ class TodoPublic(BaseModel):
     has_link: bool = False
     waiting_on: Literal["assignee", "creator"]
     status: Literal["open", "done", "dismissed"]
+    stage: Literal["backlog", "ready", "in_progress"] = "ready"
+    # Where it is on a board
+    lane: Lane = "ready"
     closed: datetime | None = None
     reminded: datetime | None = None
     created: datetime
@@ -171,6 +183,12 @@ class TodoCreated(TodoPublic):
     notified: bool = False
 
 
+def get_lane(todo: Todo) -> Lane:
+    if todo.status != "open":
+        return "done"
+    return "awaiting" if todo.waiting_on == "creator" else todo.stage
+
+
 class TodoPatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=255)
     body: str | None = Field(default=None, max_length=20_000)
@@ -178,6 +196,8 @@ class TodoPatch(BaseModel):
     clear_due: bool = False
     status: Literal["open", "done", "dismissed"] | None = None
     waiting_on: Literal["assignee", "creator"] | None = None
+    # Moved on a board, which sets its status, whose turn it is, and stage
+    lane: Lane | None = None
     assignee_account_name: str | None = Field(default=None, max_length=255)
     # To the project's writers
     unassign: bool = False
@@ -441,6 +461,8 @@ def to_public_list(
                 has_link=bool(todo_links),
                 waiting_on=t.waiting_on,
                 status=t.status,
+                stage=t.stage,
+                lane=get_lane(t),
                 closed=t.closed,
                 reminded=t.reminded,
                 created=t.created,
@@ -575,6 +597,8 @@ def get_frontend_url(project: Project, number: int) -> str:
 
 # How long a project's GitHub issues are taken as read
 ISSUES_TTL_SECONDS = 60
+# How long GitHub may take to list an issue just made or reopened
+ISSUE_LAG_SECONDS = 120
 _ISSUES_CHECKED: dict[uuid.UUID, float] = {}
 
 
@@ -622,15 +646,52 @@ def import_issues(session: Session, project: Project, user: User) -> None:
     for number, todo in known.items():
         if number in issues and todo.status != "open":
             set_status(todo, "open")
-        elif number not in issues and todo.status == "open" and complete:
+        elif (
+            number not in issues
+            and todo.status == "open"
+            and complete
+            # One just made may not be listed yet
+            and todo.updated < utcnow() - timedelta(seconds=ISSUE_LAG_SECONDS)
+        ):
             set_status(todo, "done")
         else:
             continue
         session.add(todo)
     session.commit()
+    # Those made from comments on something, e.g., a figure, are about it
+    commented = {
+        c.external_url: c
+        for c in session.exec(
+            select(ProjectComment).where(
+                ProjectComment.project_id == project.id,
+                col(ProjectComment.external_url).is_not(None),
+            )
+        ).all()
+    }
     # Oldest first, so they're numbered and dated in the order they were made
     for number, issue in sorted(issues.items()):
+        comment = commented.get(issue.get("html_url"))
+        body, details = split_issue_body(issue.get("body"))
+        if number in known and known[number].kind:
+            continue
         if number in known:
+            # Edits made there, and what it's about, if not known yet
+            todo = known[number]
+            title = str(issue.get("title") or "")[:255] or None
+            target = (
+                (comment.artifact_type, comment.artifact_path)
+                if comment is not None and todo.target_path is None
+                else (todo.target_kind, todo.target_path)
+            )
+            if (todo.title, todo.body, todo.target_kind, todo.target_path) != (
+                title,
+                body,
+                *target,
+            ):
+                todo.title, todo.body = title, body
+                todo.target_kind, todo.target_path = target
+                session.add(todo)
+                session.commit()
             continue
         login = (issue.get("user") or {}).get("login") or ""
         times = {}
@@ -658,10 +719,15 @@ def import_issues(session: Session, project: Project, user: User) -> None:
                     project_id=project.id,
                     number=0,
                     title=str(issue.get("title") or "")[:255] or None,
-                    body=issue.get("body") or None,
+                    body=body,
                     created_by_user_id=author.id if author else None,
                     guest_name=None if author else login or None,
                     issue_number=number,
+                    stage=details.get("stage")
+                    if details.get("stage") in ("ready", "in_progress")
+                    else "backlog",
+                    target_kind=comment.artifact_type if comment else None,
+                    target_path=comment.artifact_path if comment else None,
                     **times,
                 ),
             )
@@ -670,25 +736,112 @@ def import_issues(session: Session, project: Project, user: User) -> None:
             return
 
 
-def set_issue_state(
-    session: Session, project: Project, user: User | None, todo: Todo
+# A to-do's details, kept in a comment at the end of its GitHub issue
+ISSUE_DETAILS = re.compile(r"\s*<!-- calkit-todo (\{.*?\}) -->\s*$", re.S)
+
+
+def get_issue_body(todo: Todo) -> str:
+    """A to-do's body as its GitHub issue has it: ending with a comment,
+    which GitHub doesn't show, holding what an issue has no place for,
+    e.g., its stage.
+    """
+    details = {
+        "number": todo.number,
+        "stage": todo.stage,
+        "waiting_on": todo.waiting_on,
+        "due": todo.due.date().isoformat() if todo.due else None,
+    }
+    return (
+        f"{todo.body or ''}\n\n<!-- calkit-todo {json.dumps(details)} -->"
+    ).lstrip()
+
+
+def split_issue_body(body: str | None) -> tuple[str | None, dict[str, Any]]:
+    """A GitHub issue's body without the to-do's details at its end, and
+    those details."""
+    text = body or ""
+    match = ISSUE_DETAILS.search(text)
+    if match is None:
+        return text or None, {}
+    try:
+        details = json.loads(match.group(1))
+    except ValueError:
+        details = {}
+    return text[: match.start()] or None, (
+        details if isinstance(details, dict) else {}
+    )
+
+
+def add_issue(
+    session: Session, project: Project, user: User, todo: Todo
 ) -> None:
-    """Close or reopen the GitHub issue a todo was made from, to match it."""
+    """Mirror a to-do to a new GitHub issue, so it's in the repo's own list
+    too, if whoever made it can make one there.
+    """
+    upstream = project.github_repo
+    if not upstream:
+        return
+    try:
+        token = _github_token_for_repo(session, user, upstream)
+        resp = (
+            github.call_api(
+                "POST",
+                f"/repos/{upstream}/issues",
+                token,
+                json={"title": todo.title, "body": get_issue_body(todo)},
+            )
+            if token
+            else None
+        )
+    except HTTPException:
+        resp = None
+    if resp is None or not resp.ok:
+        logger.warning("No GitHub issue made for to-do in %s", upstream)
+        return
+    todo.issue_number = int(resp.json()["number"])
+    session.add(todo)
+
+
+def sync_issue(
+    session: Session,
+    project: Project,
+    user: User | None,
+    todo: Todo,
+    strict: bool = False,
+) -> None:
+    """Bring the GitHub issue a to-do is mirrored to up to date with it:
+    open or closed, its title, and its body, with the to-do's details.
+    Failing is an error only if strict, e.g., when closing it.
+    """
     upstream = project.github_repo
     if not todo.issue_number or not upstream or user is None:
         return
-    token = _github_token_for_repo(session, user, upstream)
-    resp = (
-        github.call_api(
-            "PATCH",
-            f"/repos/{upstream}/issues/{todo.issue_number}",
-            token,
-            json={"state": "open" if todo.status == "open" else "closed"},
+    try:
+        token = _github_token_for_repo(session, user, upstream)
+        resp = (
+            github.call_api(
+                "PATCH",
+                f"/repos/{upstream}/issues/{todo.issue_number}",
+                token,
+                json={
+                    "state": "open" if todo.status == "open" else "closed",
+                    # A comment's issue is written by its thread
+                    **(
+                        {}
+                        if todo.kind
+                        else {
+                            "title": todo.title or f"To-do #{todo.number}",
+                            "body": get_issue_body(todo),
+                        }
+                    ),
+                },
+            )
+            if token
+            else None
         )
-        if token
-        else None
-    )
-    if resp is None or not resp.ok:
+    except HTTPException:
+        resp = None
+    if (resp is None or not resp.ok) and strict:
         raise HTTPException(502, "Couldn't update its issue on GitHub")
 
 
@@ -709,7 +862,9 @@ def post_project_todo(
     """
     project = get_project(owner_name, project_name, session, current_user)
     writer = can_write(project)
-    assigning = bool(req.assignee_account_name or req.assignee_email)
+    assigning = bool(
+        req.assignee_account_name or req.assignee_email or req.assign_self
+    )
     if not writer and (assigning or req.grant or req.link):
         raise HTTPException(403, "Only writers assign or grant")
     parent = get_parent(session, project, req.parent_number)
@@ -732,6 +887,8 @@ def post_project_todo(
         ).first()
         if assignee is not None and not assignee.email_verified:
             assignee = None
+    elif req.assign_self:
+        assignee = current_user
     assignee_email = (
         str(req.assignee_email)
         if req.assignee_email and not assignee
@@ -795,6 +952,13 @@ def post_project_todo(
         created_by_user_id=current_user.id,
         assignee_user_id=assignee.id if assignee else None,
         assignee_email=assignee_email,
+        # Asked of someone else, it's ready for them; a note to oneself, or
+        # the writers, waits in the backlog
+        stage="ready"
+        if assignee_email
+        or req.link
+        or (assignee is not None and assignee.id != current_user.id)
+        else "backlog",
     )
     todo = add_todo(session, todo)
     # Granted, through a link, or to the assignee, who also reads a
@@ -840,6 +1004,10 @@ def post_project_todo(
                 invited_by_user_id=current_user.id,
             )
         )
+    # A plain one is in the repo's issues too; a request's access and link
+    # are only here
+    if grant is None and not req.link:
+        add_issue(session, project, current_user, todo)
     requester = current_user.full_name or current_user.account.name
     notified = False
     if assignee is not None and assignee.id != current_user.id:
@@ -1133,8 +1301,22 @@ def patch_project_todo(
             todo.assignee_user_id = account.user.id
         todo.assignee_email = None
         todo.waiting_on = "assignee"
+    if req.lane is not None:
+        # A comment or suggestion is closed where it's dealt with, e.g., by
+        # merging it
+        if todo.kind and (req.lane == "done") != (todo.status != "open"):
+            raise HTTPException(
+                409, "Closed where it's dealt with, e.g., by merging"
+            )
+        req.status = "done" if req.lane == "done" else "open"
+        if req.lane == "awaiting":
+            req.waiting_on = "creator"
+        elif req.lane != "done":
+            req.waiting_on = "assignee"
+            todo.stage = req.lane
     if req.waiting_on is not None:
         todo.waiting_on = req.waiting_on
+    closing = False
     if req.status is not None:
         # What's pending is accepted into the source, and a suggestion's
         # state follows its pull request
@@ -1154,10 +1336,10 @@ def patch_project_todo(
             )
         if todo.suggestion_state == "draft" and req.status == "dismissed":
             todo.suggestion_state = "closed"
-        changed = req.status != todo.status
+        closing = req.status != todo.status
         set_status(todo, req.status)
-        if changed:
-            set_issue_state(session, project, current_user, todo)
+    # Its issue on GitHub follows, which must work to close or reopen it
+    sync_issue(session, project, current_user, todo, strict=closing)
     todo.updated = utcnow()
     session.add(todo)
     session.commit()
@@ -1274,7 +1456,7 @@ def post_project_todo_reply(
         changed = req.status != todo.status
         set_status(todo, req.status)
         if changed:
-            set_issue_state(session, project, current_user, todo)
+            sync_issue(session, project, current_user, todo, strict=True)
     reply = TodoReply(
         todo_id=todo.id,
         user_id=current_user.id if current_user else None,

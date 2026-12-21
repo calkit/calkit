@@ -10,7 +10,8 @@ import {
 } from "@chakra-ui/react"
 import { Box } from "@chakra-ui/react"
 import { useQuery } from "@tanstack/react-query"
-import React, { useMemo } from "react"
+import { useRouter } from "@tanstack/react-router"
+import React, { type MouseEvent, useMemo } from "react"
 import ReactMarkdown from "react-markdown"
 import rehypeKatex from "rehype-katex"
 import rehypeRaw from "rehype-raw"
@@ -137,8 +138,38 @@ const H3 = (props: any) => {
 const p = (props: any) => {
   return <Text my={2} mt={3} {...props} />
 }
+// A link into the hub goes through the router, rather than loading the
+// page again
 const BlueLink = (props: any) => {
-  return <Link variant="blue" {...props} />
+  const router = useRouter({ warn: false })
+  const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    props.onClick?.(e)
+    const href = String(props.href ?? "")
+    if (
+      e.defaultPrevented ||
+      e.button !== 0 ||
+      e.metaKey ||
+      e.ctrlKey ||
+      e.shiftKey ||
+      e.altKey ||
+      props.target === "_blank" ||
+      !router ||
+      !href ||
+      href.startsWith("#")
+    ) {
+      return
+    }
+    let url: URL
+    try {
+      url = new URL(href, window.location.href)
+    } catch {
+      return
+    }
+    if (url.origin !== window.location.origin) return
+    e.preventDefault()
+    router.history.push(`${url.pathname}${url.search}${url.hash}`)
+  }
+  return <Link variant="blue" {...props} onClick={onClick} />
 }
 
 // An image in untrusted text, as a link to it rather than a request for it

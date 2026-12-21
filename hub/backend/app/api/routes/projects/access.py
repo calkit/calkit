@@ -729,7 +729,15 @@ def get_project_current_part_access(
     link = access.link or get_current_link(session)
     if link is not None and link.project_id != project.id:
         link = None
-    todo = session.get(Todo, link.todo_id) if link and link.todo_id else None
+    # A link's to-do is about what it gives access to, not the whole project
+    target_path = normalize_target_path(path)
+    todo = (
+        session.get(Todo, link.todo_id)
+        if link
+        and link.todo_id
+        and any(covers(g, target_path) for g in link.part_access)
+        else None
+    )
     # Otherwise the latest still open granting the user access there
     if todo is None and current_user is not None and access.via == "grant":
         grants = session.exec(

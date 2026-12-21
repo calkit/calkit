@@ -259,7 +259,10 @@ def test_access_links(client: TestClient, db: Session) -> None:
         assert resp.status_code == 403
         # Or once it's expired
         link = db.exec(
-            select(AccessLink).where(AccessLink.recipient_name == "Dr. P")
+            select(AccessLink).where(
+                AccessLink.project_id == private.id,
+                AccessLink.recipient_name == "Dr. P",
+            )
         ).one()
         link.expires = utcnow() - timedelta(days=1)
         db.add(link)

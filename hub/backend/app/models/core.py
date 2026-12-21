@@ -2013,6 +2013,13 @@ class Todo(SQLModel, table=True):
     status: Literal["open", "done", "dismissed"] = Field(
         default="open", sa_type=sqlalchemy.String(16)
     )
+    # How far along it is while open, for a board's lanes; awaiting input
+    # is told by whose turn it is, and done by its status
+    stage: Literal["backlog", "ready", "in_progress"] = Field(
+        default="ready",
+        sa_type=sqlalchemy.String(16),
+        sa_column_kwargs={"server_default": "ready"},
+    )
     closed: datetime | None = None
     reminded: datetime | None = None
     # The document a comment was made on, e.g., a PDF, or a suggestion

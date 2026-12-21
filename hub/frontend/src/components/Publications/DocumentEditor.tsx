@@ -1678,9 +1678,11 @@ const DocumentEditor = ({
                   Submit suggestion
                 </Button>
               )}
-            <Text fontSize="xs" color="ui.dim" whiteSpace="nowrap">
-              <Kbd>{IS_MAC ? "⌘" : "Ctrl"}</Kbd>+<Kbd>S</Kbd> to save
-            </Text>
+            {(!suggesting || user || anonymous) && (
+              <Text fontSize="xs" color="ui.dim" whiteSpace="nowrap">
+                <Kbd>{IS_MAC ? "⌘" : "Ctrl"}</Kbd>+<Kbd>S</Kbd> to save
+              </Text>
+            )}
             <Button
               size="sm"
               variant={commentsOpen ? "solid" : "ghost"}

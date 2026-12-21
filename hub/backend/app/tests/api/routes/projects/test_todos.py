@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from app import users
+from app.api.routes.projects.todos import split_issue_body
 from app.core import utcnow
 from app.models import (
     AccessLink,
@@ -26,6 +27,8 @@ from app.tests import authentication_token_from_email, create_random_user
 def test_todos(client: TestClient, db: Session) -> None:
     def call_github(method: str, path: str, token: str, **kwargs: Any) -> Any:
         github_calls.append((method, path, kwargs.get("json")))
+        if method == "POST":
+            return MagicMock(ok=True, json=lambda: {"number": 9})
         listed = [] if path.endswith("/pulls") else github_issues
         return MagicMock(ok=True, json=lambda: listed)
 
@@ -339,6 +342,37 @@ def test_todos(client: TestClient, db: Session) -> None:
             client.delete(fit_url, headers=headers[pi.id]).status_code == 200
         )
         assert client.get(fit_url, headers=headers[pi.id]).status_code == 404
+        # Made for oneself, it's theirs, without telling them so
+        resp = client.post(
+            base,
+            json={"title": "Mine", "assign_self": True},
+            headers=headers[owner.id],
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["assignee_account_name"] == owner.account.name
+        assert not resp.json()["notified"] and not resp.json()["emailed"]
+        # It waits in the backlog, and moves across a board's lanes, which
+        # say whose turn it is and whether it's done
+        mine = resp.json()
+        assert mine["lane"] == "backlog"
+        for lane, status, waiting_on in (
+            ("in_progress", "open", "assignee"),
+            ("awaiting", "open", "creator"),
+            ("done", "done", "creator"),
+            ("ready", "open", "assignee"),
+        ):
+            resp = client.patch(
+                f"{base}/{mine['number']}",
+                json={"lane": lane},
+                headers=headers[owner.id],
+            )
+            assert resp.status_code == 200, resp.text
+            moved = resp.json()
+            assert moved["lane"] == lane
+            assert (moved["status"], moved["waiting_on"]) == (
+                status,
+                waiting_on,
+            )
         # Sent by email to someone who signs up with it later, it's theirs
         resp = client.post(
             base,
@@ -380,6 +414,7 @@ def test_todos(client: TestClient, db: Session) -> None:
             ),
             patch("app.github.call_api", call_github),
             patch(f"{routes}.todos.ISSUES_TTL_SECONDS", 0),
+            patch(f"{routes}.todos.ISSUE_LAG_SECONDS", -1),
         ):
             resp = client.get(base, headers=headers[owner.id])
             from_issues = [t for t in resp.json() if t["issue_number"]]
@@ -403,11 +438,44 @@ def test_todos(client: TestClient, db: Session) -> None:
                 headers=headers[owner.id],
             )
             assert resp.status_code == 200, resp.text
-            assert github_calls[-1] == (
+            method, path, sent = github_calls[-1]
+            assert (method, path) == (
                 "PATCH",
                 f"/repos/o/priv{suffix}/issues/3",
-                {"state": "closed"},
             )
+            # With its details at the end of its body, which GitHub hides
+            assert sent["state"] == "closed" and sent["title"] == "Fix axis"
+            assert sent["body"].startswith("Units\n\n<!-- calkit-todo {")
+            assert split_issue_body(sent["body"])[0] == "Units"
+            assert split_issue_body(sent["body"])[1]["stage"] == "backlog"
+            # A plain one made here is made there too, and linked to it,
+            # but not a request, whose access is only here
+            resp = client.post(
+                base,
+                json={"title": "Refit", "body": "With weights"},
+                headers=headers[owner.id],
+            )
+            assert resp.status_code == 200, resp.text
+            assert resp.json()["issue_number"] == 9
+            method, path, sent = github_calls[-1]
+            assert (method, path) == ("POST", f"/repos/o/priv{suffix}/issues")
+            assert sent["title"] == "Refit"
+            assert split_issue_body(sent["body"])[0] == "With weights"
+            n_calls = len(github_calls)
+            resp = client.post(
+                base,
+                json={
+                    "title": "Check it",
+                    "target_kind": "path",
+                    "target_path": "a.qmd",
+                    "grant": "comment",
+                    "link": True,
+                },
+                headers=headers[owner.id],
+            )
+            assert resp.status_code == 200, resp.text
+            assert resp.json()["issue_number"] is None
+            assert not [c for c in github_calls[n_calls:] if c[0] == "POST"]
             # Open there still, e.g., reopened, it's open here again
             resp = client.get(base, headers=headers[owner.id])
             assert number in [t["number"] for t in resp.json()]

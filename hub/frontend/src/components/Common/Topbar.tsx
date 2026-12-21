@@ -52,7 +52,7 @@ interface NavItem {
 // and the rest is under More, as are main links that don't fit
 const NAV_LINKS: NavItem[] = [
   { label: "Projects", to: "/projects" },
-  { label: "To-dos", to: "/todos", signedIn: true },
+  { label: "To-do", to: "/todos", signedIn: true },
   { label: "Workspaces", to: "/workspaces", signedIn: true },
 ]
 const MORE_LINKS: NavItem[] = [

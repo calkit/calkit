@@ -1,7 +1,9 @@
 /**
- * To-dos as pages list them: rows or a board in lanes, each opening in a
- * modal with what it asks, its conversation, and what can be done about it,
- * e.g., a suggestion's changes to review and merge.
+ * To-dos as pages list them: rows or a board in lanes to drag them
+ * between, each opening where it's dealt with: a comment's in its document's
+ * viewer, and the rest in a modal with what it asks, its conversation, and
+ * what can be done about it, e.g., a suggestion's changes to review and
+ * merge.
  */
 import {
   Badge,
@@ -19,6 +21,7 @@ import {
   ModalFooter,
   ModalHeader,
   ModalOverlay,
+  Select,
   SimpleGrid,
   Skeleton,
   Stack,
@@ -27,9 +30,10 @@ import {
   useColorModeValue,
 } from "@chakra-ui/react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useNavigate } from "@tanstack/react-router"
+import { useNavigate, useRouter } from "@tanstack/react-router"
 import type { AxiosError } from "axios"
-import { useState } from "react"
+import { useEffect, useState } from "react"
+import { FaGithub } from "react-icons/fa"
 import { ProjectsService, type TodoPublic } from "../../client"
 import useCustomToast from "../../hooks/useCustomToast"
 import useProject from "../../hooks/useProject"
@@ -97,17 +101,64 @@ function getStateText(todo: TodoPublic): string | null {
   return null
 }
 
-// Which lane of the board it's in
-function getLane(todo: TodoPublic): "ready" | "waiting" | "done" {
-  if (todo.status !== "open") return "done"
-  return todo.waiting_on === "assignee" ? "ready" : "waiting"
+type Lane = NonNullable<TodoPublic["lane"]>
+
+const LANES: { key: Lane; label: string }[] = [
+  { key: "backlog", label: "Backlog" },
+  { key: "ready", label: "Ready" },
+  { key: "in_progress", label: "In progress" },
+  { key: "awaiting", label: "Awaiting input" },
+  { key: "done", label: "Done" },
+]
+
+// How far back the Done lane goes, in days, kept in the browser
+const DONE_DAYS_KEY = "calkit:todos:done-days"
+const DONE_DAYS = [
+  { days: 7, label: "Past week" },
+  { days: 14, label: "Past 2 weeks" },
+  { days: 30, label: "Past month" },
+  { days: 0, label: "All" },
+]
+
+// Whether someone may move it between lanes; a comment or suggestion is
+// closed where it's dealt with, e.g., by merging, so it stays in or out of
+// Done
+function canMoveTo(todo: TodoPublic, lane: Lane): boolean {
+  if (todo.lane === lane) return false
+  return !todo.kind || (lane === "done") === (todo.lane === "done")
 }
 
-const LANES = [
-  { key: "ready", label: "Ready" },
-  { key: "waiting", label: "Waiting" },
-  { key: "done", label: "Done" },
-] as const
+// Pages for what a comment made into a GitHub issue was on, by its kind
+const ARTIFACT_ROUTES: Record<string, string> = {
+  figure: "figures",
+  publication: "publications",
+  notebook: "notebooks",
+  file: "files",
+}
+
+// Where a to-do about a comment is dealt with, rather than in a modal: its
+// document's viewer, on the comment, or the page of what it was made on,
+// e.g., a figure
+function getTodoHref(todo: TodoPublic): string | null {
+  const base = `/${todo.owner_name}/${todo.project_name}`
+  if (todo.kind === "comment" && todo.comment_state !== "rejected") {
+    const path = todo.doc_path ?? todo.path
+    if (!path) return null
+    const comment =
+      todo.comment_state === "pending"
+        ? `pending:${todo.number}`
+        : todo.thread_id
+    const search = new URLSearchParams({ path, ...(comment && { comment }) })
+    return `${base}/documents?${search}`
+  }
+  const route =
+    !todo.kind && todo.issue_number && todo.target_kind
+      ? ARTIFACT_ROUTES[todo.target_kind]
+      : undefined
+  return route && todo.target_path
+    ? `${base}/${route}?path=${encodeURIComponent(todo.target_path)}`
+    : null
+}
 
 interface TodosProps {
   todos: TodoPublic[]
@@ -139,7 +190,46 @@ const Todos = ({
     : ownOpened
   const setOpened = (todo: TodoPublic | null) =>
     onOpenChange ? onOpenChange(todo?.number) : setOwnOpened(todo)
+  const router = useRouter()
+  const open = (todo: TodoPublic) => {
+    const href = getTodoHref(todo)
+    if (href) router.history.push(href)
+    else setOpened(todo)
+  }
+  // One opened by its number, e.g., from a notification, goes there too
+  const openedHref = opened ? getTodoHref(opened) : null
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when what's opened changes
+  useEffect(() => {
+    if (openedHref) router.history.replace(openedHref)
+  }, [openedHref])
   const laneBg = useColorModeValue("gray.50", "whiteAlpha.50")
+  const overBg = useColorModeValue("blue.50", "whiteAlpha.200")
+  const queryClient = useQueryClient()
+  const showToast = useCustomToast()
+  const [dragged, setDragged] = useState<TodoPublic | null>(null)
+  const [overLane, setOverLane] = useState<Lane | null>(null)
+  const [doneDays, setDoneDays] = useState(() => {
+    try {
+      const kept = localStorage.getItem(DONE_DAYS_KEY)
+      return kept === null ? 14 : Number(kept) || 0
+    } catch {
+      return 14
+    }
+  })
+  const moveMutation = useMutation({
+    mutationFn: ({ todo, lane }: { todo: TodoPublic; lane: Lane }) =>
+      ProjectsService.patchProjectTodo({
+        owner_name: todo.owner_name,
+        project_name: todo.project_name,
+        number: todo.number,
+        todoPatch: { lane },
+      }),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["user", "todos"] })
+      queryClient.invalidateQueries({ queryKey: ["projects"] })
+    },
+    onError: (err: AxiosError) => handleError(err, showToast),
+  })
   if (isLoading) {
     return (
       <Stack>
@@ -151,26 +241,93 @@ const Todos = ({
   }
   const renderRow = (todo: TodoPublic) =>
     checklist ? (
-      <TodoCheckRow key={todo.id} todo={todo} onOpen={() => setOpened(todo)} />
+      <TodoCheckRow key={todo.id} todo={todo} onOpen={() => open(todo)} />
     ) : (
       <TodoRow
         key={todo.id}
         todo={todo}
         showProject={showProject}
-        onOpen={() => setOpened(todo)}
+        compact={board}
+        onOpen={() => open(todo)}
+        onDragChange={board ? setDragged : undefined}
       />
     )
+  // Shown where it was dropped until the list comes back
+  const moving = moveMutation.isPending ? moveMutation.variables : null
+  const getShownLane = (todo: TodoPublic): Lane =>
+    moving?.todo.id === todo.id ? moving.lane : todo.lane ?? "ready"
+  const doneSince = doneDays ? Date.now() - doneDays * 86_400_000 : 0
+  const isShown = (todo: TodoPublic) =>
+    getShownLane(todo) !== "done" ||
+    !doneSince ||
+    new Date(`${todo.closed ?? todo.updated}Z`).getTime() >= doneSince
   return (
     <>
       {board ? (
-        <SimpleGrid columns={{ base: 1, md: 3 }} spacing={4}>
+        <SimpleGrid
+          columns={{ base: 1, md: LANES.length }}
+          spacing={3}
+          alignItems="start"
+        >
           {LANES.map((lane) => {
-            const inLane = todos.filter((t) => getLane(t) === lane.key)
+            const inLane = todos.filter(
+              (t) => getShownLane(t) === lane.key && isShown(t),
+            )
+            const droppable = Boolean(dragged && canMoveTo(dragged, lane.key))
             return (
-              <Box key={lane.key} bg={laneBg} borderRadius="md" p={2}>
-                <Heading size="xs" mb={2} px={1}>
-                  {lane.label} ({inLane.length})
-                </Heading>
+              <Box
+                key={lane.key}
+                bg={droppable && overLane === lane.key ? overBg : laneBg}
+                borderRadius="md"
+                p={2}
+                minH="120px"
+                minW={0}
+                onDragOver={(e) => {
+                  if (!droppable) return
+                  e.preventDefault()
+                  setOverLane(lane.key)
+                }}
+                onDragLeave={() =>
+                  setOverLane((over) => (over === lane.key ? null : over))
+                }
+                onDrop={(e) => {
+                  e.preventDefault()
+                  setOverLane(null)
+                  if (dragged && droppable) {
+                    moveMutation.mutate({ todo: dragged, lane: lane.key })
+                  }
+                  setDragged(null)
+                }}
+              >
+                <Flex align="center" mb={2} px={1} gap={2}>
+                  <Heading size="xs" flex="1">
+                    {lane.label} ({inLane.length})
+                  </Heading>
+                  {lane.key === "done" && (
+                    <Select
+                      size="xs"
+                      variant="unstyled"
+                      width="auto"
+                      aria-label="Done lane goes back"
+                      value={doneDays}
+                      onChange={(e) => {
+                        const days = Number(e.target.value)
+                        setDoneDays(days)
+                        try {
+                          localStorage.setItem(DONE_DAYS_KEY, String(days))
+                        } catch {
+                          // Not allowed, so it's only for now
+                        }
+                      }}
+                    >
+                      {DONE_DAYS.map((option) => (
+                        <option key={option.days} value={option.days}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+                </Flex>
                 <Stack spacing={2}>{inLane.map(renderRow)}</Stack>
               </Box>
             )
@@ -181,7 +338,7 @@ const Todos = ({
       ) : (
         <Text color="ui.dim">{emptyText}</Text>
       )}
-      {opened && (
+      {opened && !openedHref && (
         <TodoDetail
           todo={todos.find((t) => t.id === opened.id) ?? opened}
           onClose={() => setOpened(null)}
@@ -194,11 +351,22 @@ const Todos = ({
 interface TodoRowProps {
   todo: TodoPublic
   showProject: boolean
+  // In a board's lane, which is narrow
+  compact?: boolean
   onOpen: () => void
+  // Says when it's picked up to drag to another lane, and let go
+  onDragChange?: (todo: TodoPublic | null) => void
 }
 
-// One todo: what, where, who, and when, with what it needs from the user
-function TodoRow({ todo, showProject, onOpen }: TodoRowProps) {
+// One to-do: what, where, who, and when, with what it needs from the user
+function TodoRow({
+  todo,
+  showProject,
+  compact = false,
+  onOpen,
+  onDragChange,
+}: TodoRowProps) {
+  const githubUrl = todo.issue_url ?? todo.pr_url
   const borderColor = useColorModeValue("gray.200", "gray.600")
   const state = getStateText(todo)
   const who = todo.mine
@@ -209,23 +377,55 @@ function TodoRow({ todo, showProject, onOpen }: TodoRowProps) {
       borderWidth={1}
       borderColor={todo.needs_user ? "blue.300" : borderColor}
       borderRadius="md"
-      p={3}
+      p={compact ? 2 : 3}
       cursor="pointer"
       onClick={onOpen}
+      draggable={Boolean(onDragChange)}
+      onDragStart={(e) => {
+        e.dataTransfer.setData("text/plain", String(todo.number))
+        e.dataTransfer.effectAllowed = "move"
+        onDragChange?.(todo)
+      }}
+      onDragEnd={() => onDragChange?.(null)}
     >
       <Flex justify="space-between" gap={2} wrap="wrap">
         <Box minW={0}>
-          <Text fontWeight="semibold" noOfLines={1}>
+          <Text
+            fontWeight="semibold"
+            fontSize={compact ? "sm" : undefined}
+            noOfLines={compact ? 3 : 1}
+          >
             {getTodoTitle(todo)}
           </Text>
-          <Text fontSize="sm" color="ui.dim" noOfLines={1}>
+          <Text
+            fontSize={compact ? "xs" : "sm"}
+            color="ui.dim"
+            noOfLines={compact ? 2 : 1}
+          >
             {showProject && `${todo.owner_name}/${todo.project_name} · `}#
             {todo.number}
             {todo.target_path && ` · ${todo.target_path}`} · {who} ·{" "}
             {getTimeAgo(todo.updated)}
           </Text>
         </Box>
-        <HStack spacing={1} flexShrink={0}>
+        <HStack spacing={1} flexShrink={0} flexWrap="wrap">
+          {githubUrl && (
+            <Link
+              href={githubUrl}
+              isExternal
+              aria-label={todo.issue_url ? "Issue on GitHub" : "PR on GitHub"}
+              title={
+                todo.issue_url
+                  ? `Issue #${todo.issue_number} on GitHub`
+                  : `PR #${todo.pr_number} on GitHub`
+              }
+              color="ui.dim"
+              display="flex"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <FaGithub />
+            </Link>
+          )}
           {todo.due && todo.status === "open" && (
             <Badge
               colorScheme={
@@ -473,6 +673,12 @@ function TodoDetail({ todo, onClose }: TodoDetailProps) {
     },
     onError: (err: AxiosError) => handleError(err, showToast),
   })
+  const moveMutation = useMutation({
+    mutationFn: (lane: Lane) =>
+      ProjectsService.patchProjectTodo({ ...params, todoPatch: { lane } }),
+    onSuccess: refresh,
+    onError: (err: AxiosError) => handleError(err, showToast),
+  })
   const remindMutation = useMutation({
     mutationFn: () => ProjectsService.postProjectTodoReminder(params),
     onSuccess: () => {
@@ -568,6 +774,24 @@ function TodoDetail({ todo, onClose }: TodoDetailProps) {
             )
           )}
           <HStack spacing={3} fontSize="sm">
+            {(userHasWriteAccess || todo.mine || todo.needs_user) && (
+              <Select
+                size="xs"
+                width="auto"
+                aria-label="Lane"
+                value={todo.lane ?? "ready"}
+                isDisabled={moveMutation.isPending}
+                onChange={(e) => moveMutation.mutate(e.target.value as Lane)}
+              >
+                {LANES.filter(
+                  (lane) => lane.key === todo.lane || canMoveTo(todo, lane.key),
+                ).map((lane) => (
+                  <option key={lane.key} value={lane.key}>
+                    {lane.label}
+                  </option>
+                ))}
+              </Select>
+            )}
             {todo.pr_url && (
               <Link href={todo.pr_url} isExternal>
                 PR #{todo.pr_number} on GitHub

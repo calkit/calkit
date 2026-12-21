@@ -8597,6 +8597,14 @@ export type SuggestionState = {
    */
   status: "open" | "done" | "dismissed"
   /**
+   * Stage
+   */
+  stage?: "backlog" | "ready" | "in_progress"
+  /**
+   * Lane
+   */
+  lane?: "backlog" | "ready" | "in_progress" | "awaiting" | "done"
+  /**
    * Closed
    */
   closed?: string | null
@@ -9030,6 +9038,14 @@ export type TodoCreated = {
    */
   status: "open" | "done" | "dismissed"
   /**
+   * Stage
+   */
+  stage?: "backlog" | "ready" | "in_progress"
+  /**
+   * Lane
+   */
+  lane?: "backlog" | "ready" | "in_progress" | "awaiting" | "done"
+  /**
    * Closed
    */
   closed?: string | null
@@ -9174,6 +9190,10 @@ export type TodoPatch = {
    */
   waiting_on?: "assignee" | "creator" | null
   /**
+   * Lane
+   */
+  lane?: "backlog" | "ready" | "in_progress" | "awaiting" | "done" | null
+  /**
    * Assignee Account Name
    */
   assignee_account_name?: string | null
@@ -9227,6 +9247,10 @@ export type TodoPost = {
    * Assignee Name
    */
   assignee_name?: string | null
+  /**
+   * Assign Self
+   */
+  assign_self?: boolean
   /**
    * Grant
    */
@@ -9337,6 +9361,14 @@ export type TodoPublic = {
    * Status
    */
   status: "open" | "done" | "dismissed"
+  /**
+   * Stage
+   */
+  stage?: "backlog" | "ready" | "in_progress"
+  /**
+   * Lane
+   */
+  lane?: "backlog" | "ready" | "in_progress" | "awaiting" | "done"
   /**
    * Closed
    */

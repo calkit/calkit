@@ -541,6 +541,8 @@ def post_project_suggestion(
         target_path=doc_path,
         direct=req.direct,
         suggestion_state="draft",
+        # Being worked on until it's submitted
+        stage="in_progress",
         parent_id=parent.id if parent else None,
         created_by_user_id=current_user.id if current_user else None,
         link_id=link.id if link is not None else None,
@@ -892,6 +894,8 @@ def post_project_suggestion_submission(
     todo.pr_number = pr_number
     set_suggestion_state(todo, "submitted")
     todo.waiting_on = "assignee"
+    # Ready for the writers to review
+    todo.stage = "ready"
     todo.updated = utcnow()
     session.add(todo)
     # Whoever asked for it hears back, with the ask done, if it was theirs

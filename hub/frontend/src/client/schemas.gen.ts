@@ -9563,7 +9563,7 @@ export const ProjectOptionalExtendedSchema = {
       type: "string",
       enum: ["off", "comment", "suggest"],
       title: "Public Collab",
-      default: "off",
+      default: "suggest",
     },
     calkit_info_keys: {
       anyOf: [
@@ -10067,7 +10067,7 @@ export const ProjectPublicSchema = {
       type: "string",
       enum: ["off", "comment", "suggest"],
       title: "Public Collab",
-      default: "off",
+      default: "suggest",
     },
   },
   type: "object",
@@ -15129,6 +15129,18 @@ export const SuggestionStateSchema = {
       enum: ["open", "done", "dismissed"],
       title: "Status",
     },
+    stage: {
+      type: "string",
+      enum: ["backlog", "ready", "in_progress"],
+      title: "Stage",
+      default: "ready",
+    },
+    lane: {
+      type: "string",
+      enum: ["backlog", "ready", "in_progress", "awaiting", "done"],
+      title: "Lane",
+      default: "ready",
+    },
     closed: {
       anyOf: [
         {
@@ -15920,6 +15932,18 @@ export const TodoCreatedSchema = {
       enum: ["open", "done", "dismissed"],
       title: "Status",
     },
+    stage: {
+      type: "string",
+      enum: ["backlog", "ready", "in_progress"],
+      title: "Stage",
+      default: "ready",
+    },
+    lane: {
+      type: "string",
+      enum: ["backlog", "ready", "in_progress", "awaiting", "done"],
+      title: "Lane",
+      default: "ready",
+    },
     closed: {
       anyOf: [
         {
@@ -16251,6 +16275,18 @@ export const TodoPatchSchema = {
       ],
       title: "Waiting On",
     },
+    lane: {
+      anyOf: [
+        {
+          type: "string",
+          enum: ["backlog", "ready", "in_progress", "awaiting", "done"],
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Lane",
+    },
     assignee_account_name: {
       anyOf: [
         {
@@ -16387,6 +16423,11 @@ export const TodoPostSchema = {
         },
       ],
       title: "Assignee Name",
+    },
+    assign_self: {
+      type: "boolean",
+      title: "Assign Self",
+      default: false,
     },
     grant: {
       anyOf: [
@@ -16617,6 +16658,18 @@ export const TodoPublicSchema = {
       type: "string",
       enum: ["open", "done", "dismissed"],
       title: "Status",
+    },
+    stage: {
+      type: "string",
+      enum: ["backlog", "ready", "in_progress"],
+      title: "Stage",
+      default: "ready",
+    },
+    lane: {
+      type: "string",
+      enum: ["backlog", "ready", "in_progress", "awaiting", "done"],
+      title: "Lane",
+      default: "ready",
     },
     closed: {
       anyOf: [

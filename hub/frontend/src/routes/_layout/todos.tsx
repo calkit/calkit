@@ -69,7 +69,7 @@ function UserTodos() {
   return (
     <Container maxW={pageWidthNoSidebar} py={6}>
       <Heading size="md" mb={4}>
-        To-dos
+        To-do
       </Heading>
       <Flex gap={3} mb={4} wrap="wrap">
         <ButtonGroup size="sm" isAttached variant="outline">

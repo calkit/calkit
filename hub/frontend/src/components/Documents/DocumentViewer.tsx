@@ -116,6 +116,8 @@ import ArtifactReleasesPanel from "../Releases/ArtifactReleasesPanel"
 export interface ViewerSearch {
   // Whether the source is drafted rather than the build shown
   view?: "source" | "built"
+  // The comment opened on, by its thread's ID
+  comment?: string
   // Which document of a folder is open
   file?: string
   // Path of the LaTeX diff shown in place of the publication
@@ -350,10 +352,39 @@ function useSourceComments(
         kind: "comment",
         doc_path: docPath,
         mine: !canWrite,
+        // Done ones too, to reopen with their thread
+        status: "all",
         ...getSecretHeaders(),
       }).then((response) => response.data),
     enabled: Boolean(request) || canWrite,
   })
+  // A thread's to-dos are done once it's resolved, and open again if it's
+  // reopened
+  const finishTodos = async (threadId: string, resolved: boolean) => {
+    const todos = (pendingQuery.data ?? []).filter(
+      (t) =>
+        t.thread_id === threadId &&
+        t.comment_state === "in_source" &&
+        (t.status === "open") === resolved,
+    )
+    if (!todos.length) return
+    try {
+      await Promise.all(
+        todos.map((t) =>
+          ProjectsService.patchProjectTodo({
+            owner_name: ownerName,
+            project_name: projectName,
+            number: t.number,
+            todoPatch: { status: resolved ? "done" : "open" },
+          }),
+        ),
+      )
+    } catch (e) {
+      handleError(e as AxiosError, showToast)
+    }
+    queryClient.invalidateQueries({ queryKey: pendingKey })
+    queryClient.invalidateQueries({ queryKey: ["user", "todos"] })
+  }
   const pending: PendingComment[] = (pendingQuery.data ?? [])
     .filter((t) => t.comment_state === "pending")
     .map((t) => ({
@@ -540,14 +571,8 @@ function useSourceComments(
           setAuthorEmail,
         }
       : null,
+    // Through the hub, for a writer too, so it's a to-do
     post: async (selected: string, n: number, body: string) => {
-      if (!guest) {
-        return commit("add", (text) => {
-          const range = findSelection(text, selected, n)
-          if (!range) throw new Error("Selected text not found in source")
-          return engine!.comments.add(text, range[0], range[1], newEntry(body))
-        })
-      }
       const text = source ?? (await readSource())
       const range = findSelection(text, selected, n)
       if (!range) throw new Error("Selected text not found in source")
@@ -558,15 +583,7 @@ function useSourceComments(
       )
     },
     // On no text: in the first paragraph, after any front matter
-    postOnDocument: (body: string) =>
-      guest
-        ? leave({}, body)
-        : commit("add", (text) => {
-            const fm =
-              /^---\r?\n[\s\S]*?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(text)
-            const at = fm ? fm[0].length : 0
-            return engine!.comments.add(text, at, at, newEntry(body))
-          }),
+    postOnDocument: (body: string) => leave({}, body),
     // On text selected in a PDF its source builds, or the whole PDF, which
     // the hub places in the source once accepted
     postOnPdf: (highlight: CommentHighlight | null, body: string) =>
@@ -587,7 +604,8 @@ function useSourceComments(
         ? Promise.resolve()
         : commit(resolved ? "resolve" : "reopen", (text) =>
             engine!.comments.resolve(text, id, resolved),
-          ),
+          ).then(() => finishTodos(id, resolved)),
+    finishTodos,
   }
 }
 
@@ -1398,7 +1416,10 @@ export default function DocumentViewer({
       (pdfPending || id.startsWith("pending:")) && !keptHere.has(id)
         ? source.resolve(id, resolved)
         : pdfThreadsInSource && !keptHere.has(id)
-          ? latex.resolve.mutate({ key: id, resolved })
+          ? latex.resolve.mutate(
+              { key: id, resolved },
+              { onSuccess: () => source.finishTodos(id, resolved) },
+            )
           : hub.resolve.mutate({ commentId: id, resolved }),
     resolvingId: latex.resolve.isPending
       ? latex.resolve.variables?.key ?? null
@@ -1441,6 +1462,18 @@ export default function DocumentViewer({
         : source.resolve(id, resolved),
   }
   const panel = mode === "source" || htmlInSource ? sourcePanel : builtPanel
+  // A comment opened from its to-do is found in the document too, once
+  const focusedComment = search.comment
+    ? panel.comments.find((c) => c.id === search.comment)
+    : undefined
+  const focusedRef = useRef<string | null>(null)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once it's listed
+  useEffect(() => {
+    if (!focusedComment || focusedRef.current === focusedComment.id) return
+    focusedRef.current = focusedComment.id
+    if (focusedComment.resolved) setShowResolved(true)
+    panel.onHighlightClick?.(focusedComment)
+  }, [focusedComment?.id])
   const editAction = onEdit && (
     <Button size="sm" leftIcon={<MdEdit />} onClick={onEdit}>
       Edit
@@ -1948,6 +1981,7 @@ export default function DocumentViewer({
             <CommentsPanel
               key={`${mode}:${sourcePath ?? doc.path}`}
               {...panel}
+              focusedId={search.comment}
               canResolve={panel.canResolve ?? panel.canComment}
               showResolved={showResolved}
               onShowResolvedChange={setShowResolved}

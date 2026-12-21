@@ -77,7 +77,7 @@ function ProjectTodos() {
   return (
     <Box>
       <Flex align="center" gap={3} mb={4} wrap="wrap">
-        <Heading size="md">To-dos</Heading>
+        <Heading size="md">To-do</Heading>
         {userHasWriteAccess && (
           <>
             <Button

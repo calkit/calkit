@@ -2,9 +2,79 @@
 
 <!-- TODO: needs human review -->
 
-The hub's collaboration model has two parts,
+The hub's collaboration model has three parts,
 so a project lead who knows Git can get comments and edits
-from collaborators who don't.
+from collaborators who don't:
+requests, which ask for work,
+change sets, which hold changes,
+and pending comments, which wait on the hub until a writer accepts them.
+
+<!-- TODO: needs human review -->
+
+## Flows
+
+Each flow says who starts it, where the work lands,
+and how it ends.
+
+1. **Owner asks for comments on a document.**
+   A writer sends a request to comment
+   to a Calkit user, who's notified, to an email, which gets a link,
+   or makes a link anyone can answer.
+   The recipient opens the document viewer and comments,
+   which wait on the hub as pending comments.
+   A writer accepts them, which commits them into the source,
+   or rejects them, which deletes them.
+   The request is completed once its comments are accepted.
+2. **Owner asks for suggested changes.**
+   As above, but the recipient edits in the editor,
+   saving to a change set on a branch the hub's GitHub App pushes
+   to the project's repo, and submits it as a pull request.
+   The change set is done once its pull request is merged or closed.
+   A request for someone is completed on submit;
+   a link's, once its pull request is merged.
+3. **Admin asks for edits.**
+   The recipient's change set goes straight to the default branch,
+   and the request is completed when it's saved.
+4. **Admin invites someone to collaborate.**
+   A request to view or edit the whole project
+   grants read or write access when accepted,
+   replacing invite links.
+5. **Owner asks someone to sign in only to submit.**
+   On a public project, a request to comment or suggest that needs an
+   account can be answered before signing in.
+   Signing in claims what they did, which sends their comments,
+   or lets them submit their change set.
+6. **Owner opens a project to public comments or suggestions.**
+   An open request, with neither a link nor a recipient,
+   lets anyone who can read the project and signs in with GitHub
+   answer it in their own fork,
+   ending when its pull request is merged or closed.
+   The open request stays open.
+7. **Someone suggests changes unasked.**
+   Signed in with GitHub, they edit in their own fork,
+   which records an inbound request,
+   and submit a pull request, which ends when merged or closed.
+   The inbound request is only a record; no one approves it.
+8. **Writer comments.**
+   A writer's comment is committed straight into the source,
+   and its thread ends when resolved.
+9. **Writer works in a change set.**
+   A writer may suggest rather than commit,
+   in a change set on a branch pushed with their own token,
+   which ends when its pull request is merged or closed.
+10. **Pull request made elsewhere.**
+    A project's open pull requests, e.g., made on GitHub,
+    are recorded as change sets when its writers list them,
+    and end when merged or closed.
+11. **Request declined, cancelled, or expired.**
+    Whoever a request is for can decline it,
+    and whoever sent it can cancel it, which is for good.
+    An expired request stops working.
+
+Not supported yet:
+someone asking to comment unasked, since pending comments answer a request,
+and turning accepted comments into to-do items,
+since they become threads in the source, which only resolve.
 
 ## Change sets
 
@@ -12,7 +82,7 @@ A `ChangeSet` is one set of changes to a project by one person,
 like a pull request:
 commits on a branch of its own, submitted for review,
 or straight to the default branch, until its author archives it.
-Comments count, since they're in the project's files.
+A writer's comments count, since they're in the project's files.
 Someone who can edit may still work in a change set
 rather than commit directly.
 

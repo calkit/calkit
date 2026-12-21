@@ -215,18 +215,16 @@ function PptxView({ presentation }: PresentationViewProps) {
           Could not render this presentation. Try downloading the file instead.
         </Alert>
       )}
-      {/* Kept under the arrows, which its shapes' own stacking would
-          otherwise cover */}
       <Box
         ref={wrapperRef}
         width="100%"
         display="flex"
         justifyContent="center"
         overflow="hidden"
-        sx={{ isolation: "isolate" }}
       />
       {total > 1 && (
         <>
+          {/* Dark, as the count is, to show on a slide of any color */}
           <IconButton
             aria-label="Previous slide"
             icon={<FiChevronLeft />}
@@ -239,8 +237,10 @@ function PptxView({ presentation }: PresentationViewProps) {
             zIndex={1}
             borderRadius="full"
             size="lg"
+            bg="blackAlpha.600"
+            color="white"
             opacity={0.7}
-            _hover={{ opacity: 1 }}
+            _hover={{ opacity: 1, bg: "blackAlpha.700" }}
           />
           <IconButton
             aria-label="Next slide"
@@ -254,8 +254,10 @@ function PptxView({ presentation }: PresentationViewProps) {
             zIndex={1}
             borderRadius="full"
             size="lg"
+            bg="blackAlpha.600"
+            color="white"
             opacity={0.7}
-            _hover={{ opacity: 1 }}
+            _hover={{ opacity: 1, bg: "blackAlpha.700" }}
           />
           <Text
             position="absolute"

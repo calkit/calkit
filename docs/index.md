@@ -1,36 +1,20 @@
 # Home
 
-Calkit helps you connect your calculations to your documents.
-Instead of manually uploading figures and copy/pasting numbers
-from notebooks and scripts on your laptop or HPC cluster
+Calkit connects your documents to your calculations and collaborators.
+Instead of manually running notebooks or scripts on your laptop or HPC cluster,
+uploading figures and copy/pasting numbers
 to Overleaf every time they change,
 keep the whole project integrated so it stays in sync automatically.
+In other words, make your research
+[_single-button reproducible_](https://doi.org/10.1190/1.1822162).
 
-It is designed to enable collaborators of all kinds
-and levels of software engineering expertise
-(including AI coding agents)
-to participate in research projects
-without fragmenting and siloing the information in different tools.
-Projects remain complete with all context, yet modular and
-[single-button reproducible](https://doi.org/10.1190/1.1822162),
-and are therefore easier to iterate on,
-understand, verify, and validate.
-Calkit's integration and automation
-are advantageous because the figures aren't necessarily done
-when the writing starts,
-and it's a good idea to start writing right from the beginning.
-
-Calkit is not a literate programming tool like
-Jupyter Notebook, Quarto, or MyST,
-which integrate calculations and prose into the same files.
-Instead, Calkit takes a more modular approach.
-Figures, tables, and results can be generated in their
-own scripts or notebooks,
-while easily being included and synced in documents of many formats
-(including those that enable literate programming).
-This enables the analysis and writing stages of a project
-to be worked on with greater focus,
-while keeping it easy to jump back and forth as needed.
+Additionally, instead of forcing non-software-engineers on your team to
+learn Git/GitHub,
+let them write in Overleaf, Word, or Google Docs with no risk
+of information loss or silos.
+AI coding agents become more trustworthy collaborators
+as they build inside the same framework, improving understandability
+and reducing the risk of hallucination.
 
 ## Compatibility
 
@@ -77,6 +61,18 @@ and formats:
 </table>
 
 ## How it works
+
+Calkit is not a literate programming tool like
+Jupyter Notebook, Quarto, or MyST,
+which integrate calculations and prose into the same files.
+Instead, Calkit takes a more modular approach.
+Figures, tables, and results can be generated in their
+own scripts or notebooks,
+while easily being included and synced in documents of many formats
+(including those that enable literate programming).
+This enables the analysis and writing stages of a project
+to be worked on with greater focus,
+while keeping it easy to jump back and forth as needed.
 
 The processes that create documents' components, such as figures,
 tables, and results, are added as stages in a reproducible pipeline

@@ -6,8 +6,9 @@ and levels of software engineering expertise
 (including AI coding agents)
 to participate in research projects
 without fragmenting and siloing the information in different tools.
-Projects remain complete with all context, yet modular
-and single-button reproducible, and are therefore easier to iterate on,
+Projects remain complete with all context, yet modular and
+[single-button reproducible](https://doi.org/10.1190/1.1822162),
+and are therefore easier to iterate on,
 understand, verify, and validate.
 Calkit's integration and automation
 are advantageous because the figures aren't necessarily done

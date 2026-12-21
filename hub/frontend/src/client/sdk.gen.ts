@@ -69,6 +69,8 @@ import type {
   DeleteProjectMapPathsResponses,
   DeleteProjectNativeCollaboratorErrors,
   DeleteProjectNativeCollaboratorResponses,
+  DeleteProjectPendingCommentErrors,
+  DeleteProjectPendingCommentResponses,
   DeleteProjectQuestionErrors,
   DeleteProjectQuestionResponses,
   DeleteProjectReferenceItemErrors,
@@ -228,6 +230,8 @@ import type {
   GetProjectNotebooksResponses,
   GetProjectOverleafSyncStatusErrors,
   GetProjectOverleafSyncStatusResponses,
+  GetProjectPendingCommentsErrors,
+  GetProjectPendingCommentsResponses,
   GetProjectPipelineErrors,
   GetProjectPipelineResponses,
   GetProjectPipelineRunLogsErrors,
@@ -294,6 +298,7 @@ import type {
   GetSubscriptionPlansResponses,
   GetTemplatesErrors,
   GetTemplatesResponses,
+  GetUserChangeSetsToReviewErrors,
   GetUserChangeSetsToReviewResponses,
   GetUserCollabRequestsErrors,
   GetUserCollabRequestsResponses,
@@ -318,6 +323,7 @@ import type {
   GetUserOverleafSyncErrors,
   GetUserOverleafSyncResponses,
   GetUserOverleafTokenResponses,
+  GetUserPendingCommentsToReviewResponses,
   GetUserS3ConnectionsResponses,
   GetUserServiceStorageErrors,
   GetUserServiceStorageResponses,
@@ -400,6 +406,8 @@ import type {
   PatchProjectResponses,
   PatchUserTokenErrors,
   PatchUserTokenResponses,
+  PendingCommentAcceptance,
+  PendingCommentPost,
   PipelinePut,
   PipelineRunPost,
   PipelineStageEdit,
@@ -518,6 +526,12 @@ import type {
   PostProjectOverleafPublicationResponses,
   PostProjectOverleafSyncErrors,
   PostProjectOverleafSyncResponses,
+  PostProjectPendingCommentErrors,
+  PostProjectPendingCommentResponses,
+  PostProjectPendingCommentsAcceptanceErrors,
+  PostProjectPendingCommentsAcceptanceResponses,
+  PostProjectPendingCommentsClaimErrors,
+  PostProjectPendingCommentsClaimResponses,
   PostProjectPipelineExportStageErrors,
   PostProjectPipelineExportStageResponses,
   PostProjectPipelineRunErrors,
@@ -10702,17 +10716,29 @@ export class ProjectsService {
    * first.
    */
   public static getUserChangeSetsToReview<ThrowOnError extends boolean = true>(
+    parameters?: {
+      refresh?: boolean
+    },
     options?: Options<never, ThrowOnError>,
-  ): RequestResult<GetUserChangeSetsToReviewResponses, unknown, ThrowOnError> {
+  ): RequestResult<
+    GetUserChangeSetsToReviewResponses,
+    GetUserChangeSetsToReviewErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ in: "query", key: "refresh" }] }],
+    )
     return (options?.client ?? client).get<
       GetUserChangeSetsToReviewResponses,
-      unknown,
+      GetUserChangeSetsToReviewErrors,
       ThrowOnError
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
       url: "/user/change-sets/to-review",
       ...options,
+      ...params,
     })
   }
 
@@ -11005,6 +11031,270 @@ export class ProjectsService {
         ...options?.headers,
         ...params.headers,
       },
+    })
+  }
+
+  /**
+   * Get Project Pending Comments
+   *
+   * Comments waiting on a writer: all of a project's, or a document's,
+   * for its writers, and otherwise the user's own, oldest first.
+   */
+  public static getProjectPendingComments<ThrowOnError extends boolean = true>(
+    parameters: {
+      "X-Pending-Comment-Secret"?: string | null
+      owner_name: string
+      project_name: string
+      doc_path?: string | null
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectPendingCommentsResponses,
+    GetProjectPendingCommentsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "headers", key: "X-Pending-Comment-Secret" },
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "query", key: "doc_path" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectPendingCommentsResponses,
+      GetProjectPendingCommentsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/pending-comments",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Pending Comment
+   *
+   * Leave a comment answering a request to comment, for a writer to
+   * accept into the document's source or reject.
+   */
+  public static postProjectPendingComment<ThrowOnError extends boolean = true>(
+    parameters: {
+      "X-Pending-Comment-Secret"?: string | null
+      owner_name: string
+      project_name: string
+      pendingCommentPost: PendingCommentPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectPendingCommentResponses,
+    PostProjectPendingCommentErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "headers", key: "X-Pending-Comment-Secret" },
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { key: "pendingCommentPost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectPendingCommentResponses,
+      PostProjectPendingCommentErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/pending-comments",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Project Pending Comments Claim
+   *
+   * Make the comments someone left before signing in theirs, which sends
+   * those answering a request needing an account.
+   */
+  public static postProjectPendingCommentsClaim<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      "X-Pending-Comment-Secret"?: string | null
+      owner_name: string
+      project_name: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectPendingCommentsClaimResponses,
+    PostProjectPendingCommentsClaimErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "headers", key: "X-Pending-Comment-Secret" },
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectPendingCommentsClaimResponses,
+      PostProjectPendingCommentsClaimErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/pending-comments/claim",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Delete Project Pending Comment
+   *
+   * Reject a comment, for a writer, or withdraw one's own, either way
+   * deleting it, so it's never in the project's history.
+   */
+  public static deleteProjectPendingComment<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      "X-Pending-Comment-Secret"?: string | null
+      owner_name: string
+      project_name: string
+      comment_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    DeleteProjectPendingCommentResponses,
+    DeleteProjectPendingCommentErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "headers", key: "X-Pending-Comment-Secret" },
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "comment_id" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).delete<
+      DeleteProjectPendingCommentResponses,
+      DeleteProjectPendingCommentErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/pending-comments/{comment_id}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Pending Comments Acceptance
+   *
+   * Accept comments into their documents' sources, committed to the
+   * default branch, one commit to each file, and delete them from the hub.
+   */
+  public static postProjectPendingCommentsAcceptance<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      pendingCommentAcceptance: PendingCommentAcceptance
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectPendingCommentsAcceptanceResponses,
+    PostProjectPendingCommentsAcceptanceErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { key: "pendingCommentAcceptance", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectPendingCommentsAcceptanceResponses,
+      PostProjectPendingCommentsAcceptanceErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/pending-comments/acceptance",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get User Pending Comments To Review
+   *
+   * Documents with comments waiting on the user's review, on projects
+   * they own or can write to, or answering their requests, latest first.
+   */
+  public static getUserPendingCommentsToReview<
+    ThrowOnError extends boolean = true,
+  >(
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetUserPendingCommentsToReviewResponses,
+    unknown,
+    ThrowOnError
+  > {
+    return (options?.client ?? client).get<
+      GetUserPendingCommentsToReviewResponses,
+      unknown,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/pending-comments/to-review",
+      ...options,
     })
   }
 }

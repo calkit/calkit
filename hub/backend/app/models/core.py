@@ -1867,7 +1867,7 @@ class CollabRequest(SQLModel, table=True):
     )
     # Who asked: a writer for an outbound one, or whoever started suggesting
     created_by_user_id: uuid.UUID | None = Field(
-        default=None, foreign_key="user.id", ondelete="SET NULL"
+        default=None, foreign_key="user.id", ondelete="SET NULL", index=True
     )
     token_hash: str | None = Field(
         default=None, unique=True, index=True, max_length=64
@@ -1886,7 +1886,7 @@ class CollabRequest(SQLModel, table=True):
     target_key: str | None = Field(default=None, max_length=255)
     # Who it's for, if not anyone with the link
     recipient_user_id: uuid.UUID | None = Field(
-        default=None, foreign_key="user.id", ondelete="SET NULL"
+        default=None, foreign_key="user.id", ondelete="SET NULL", index=True
     )
     recipient_email: str | None = Field(default=None, max_length=320)
     recipient_name: str | None = Field(default=None, max_length=255)
@@ -1919,7 +1919,7 @@ class CollabRequest(SQLModel, table=True):
     # they have, and puts it on their list of requests
     accepted: datetime | None = None
     accepted_by_user_id: uuid.UUID | None = Field(
-        default=None, foreign_key="user.id", ondelete="SET NULL"
+        default=None, foreign_key="user.id", ondelete="SET NULL", index=True
     )
     completed: datetime | None = None
     # Who completed it, or, for someone not signed in, their email, if any
@@ -2002,6 +2002,51 @@ class ChangeSet(SQLModel, table=True):
         sa_relationship_kwargs={"foreign_keys": "[ChangeSet.user_id]"}
     )
     request: CollabRequest | None = Relationship(back_populates="change_sets")
+
+
+class PendingComment(SQLModel, table=True):
+    """A comment from someone asked to comment who can't write, held on the
+    hub until a writer accepts it, when the hub writes it into the
+    document's source on the default branch, or rejects it, when it's
+    deleted, so it's never in the project's history.
+    """
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    project_id: uuid.UUID = Field(foreign_key="project.id", index=True)
+    request_id: uuid.UUID | None = Field(
+        default=None,
+        foreign_key="collabrequest.id",
+        ondelete="SET NULL",
+        index=True,
+    )
+    # Whoever made it, signed in, or else by a secret their browser keeps,
+    # and the name and email they gave, which stay on the hub
+    user_id: uuid.UUID | None = Field(
+        default=None, foreign_key="user.id", ondelete="SET NULL"
+    )
+    author_name: str | None = Field(default=None, max_length=255)
+    author_email: str | None = Field(default=None, max_length=320)
+    secret_hash: str | None = Field(default=None, max_length=64, index=True)
+    # The document it's on, e.g., a PDF, and the source file it goes in
+    doc_path: str = Field(max_length=1024)
+    path: str = Field(max_length=1024)
+    text: str = Field(
+        sa_column=sqlalchemy.Column(sqlalchemy.Text, nullable=False)
+    )
+    # Where it goes: a line and the text there it's about, or text selected
+    # in a PDF, found again when accepted
+    anchor: dict = Field(
+        default_factory=dict,
+        sa_column=sqlalchemy.Column(
+            sqlalchemy.JSON, nullable=False, server_default="{}"
+        ),
+    )
+    # A thread in the source it replies to, by its ID
+    thread_id: str | None = Field(default=None, max_length=64)
+    created: datetime = Field(default_factory=utcnow)
+
+    user: User | None = Relationship()
+    request: CollabRequest | None = Relationship()
 
 
 class ProjectGoogleFile(SQLModel, table=True):

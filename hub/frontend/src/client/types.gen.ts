@@ -1158,6 +1158,14 @@ export type CollabRequestCreated = {
    */
   n_change_sets?: number
   /**
+   * N To Review
+   */
+  n_to_review?: number
+  /**
+   * N Pending Comments
+   */
+  n_pending_comments?: number
+  /**
    * Url
    */
   url?: string | null
@@ -1291,6 +1299,14 @@ export type CollabRequestLink = {
    * N Change Sets
    */
   n_change_sets?: number
+  /**
+   * N To Review
+   */
+  n_to_review?: number
+  /**
+   * N Pending Comments
+   */
+  n_pending_comments?: number
   /**
    * Url
    */
@@ -1511,6 +1527,14 @@ export type CollabRequestPublic = {
    * N Change Sets
    */
   n_change_sets?: number
+  /**
+   * N To Review
+   */
+  n_to_review?: number
+  /**
+   * N Pending Comments
+   */
+  n_pending_comments?: number
   /**
    * Url
    */
@@ -5243,6 +5267,207 @@ export type OverleafSyncStatusFile = {
    */
   stage?: string | null
   stage_status?: StageStatus | null
+}
+
+/**
+ * PendingCommentAcceptance
+ */
+export type PendingCommentAcceptance = {
+  /**
+   * Ids
+   */
+  ids: Array<string>
+}
+
+/**
+ * PendingCommentCreated
+ */
+export type PendingCommentCreated = {
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Doc Path
+   */
+  doc_path: string
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Author
+   */
+  author: string
+  /**
+   * Text
+   */
+  text: string
+  /**
+   * Highlight
+   */
+  highlight?: string | null
+  /**
+   * Pdf Highlight
+   */
+  pdf_highlight?: {
+    [key: string]: unknown
+  } | null
+  /**
+   * Thread Id
+   */
+  thread_id?: string | null
+  /**
+   * Created
+   */
+  created: string
+  /**
+   * Mine
+   */
+  mine?: boolean
+  /**
+   * Secret
+   */
+  secret?: string | null
+}
+
+/**
+ * PendingCommentPost
+ */
+export type PendingCommentPost = {
+  /**
+   * Doc Path
+   */
+  doc_path: string
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Text
+   */
+  text: string
+  /**
+   * Line
+   */
+  line?: number | null
+  /**
+   * Highlight
+   */
+  highlight?: string | null
+  /**
+   * Occurrence
+   */
+  occurrence?: number
+  pdf_highlight?: CommentHighlight | null
+  /**
+   * Thread Id
+   */
+  thread_id?: string | null
+  /**
+   * Request Token
+   */
+  request_token?: string | null
+  /**
+   * Request Id
+   */
+  request_id?: string | null
+  /**
+   * Author Name
+   */
+  author_name?: string | null
+  /**
+   * Author Email
+   */
+  author_email?: string | null
+}
+
+/**
+ * PendingCommentPublic
+ */
+export type PendingCommentPublic = {
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Doc Path
+   */
+  doc_path: string
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Author
+   */
+  author: string
+  /**
+   * Text
+   */
+  text: string
+  /**
+   * Highlight
+   */
+  highlight?: string | null
+  /**
+   * Pdf Highlight
+   */
+  pdf_highlight?: {
+    [key: string]: unknown
+  } | null
+  /**
+   * Thread Id
+   */
+  thread_id?: string | null
+  /**
+   * Created
+   */
+  created: string
+  /**
+   * Mine
+   */
+  mine?: boolean
+}
+
+/**
+ * PendingCommentsAccepted
+ */
+export type PendingCommentsAccepted = {
+  /**
+   * N Accepted
+   */
+  n_accepted: number
+  /**
+   * Commit Shas
+   */
+  commit_shas: Array<string>
+}
+
+/**
+ * PendingCommentsToReview
+ */
+export type PendingCommentsToReview = {
+  /**
+   * Owner Name
+   */
+  owner_name: string
+  /**
+   * Project Name
+   */
+  project_name: string
+  /**
+   * Doc Path
+   */
+  doc_path: string
+  /**
+   * N Comments
+   */
+  n_comments: number
+  /**
+   * Latest
+   */
+  latest: string
 }
 
 /**
@@ -19199,9 +19424,24 @@ export type PostProjectChangeSetResponse =
 export type GetUserChangeSetsToReviewData = {
   body?: never
   path?: never
-  query?: never
+  query?: {
+    /**
+     * Refresh
+     */
+    refresh?: boolean
+  }
   url: "/user/change-sets/to-review"
 }
+
+export type GetUserChangeSetsToReviewErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserChangeSetsToReviewError =
+  GetUserChangeSetsToReviewErrors[keyof GetUserChangeSetsToReviewErrors]
 
 export type GetUserChangeSetsToReviewResponses = {
   /**
@@ -19490,6 +19730,239 @@ export type PostProjectChangeSetSubmissionResponses = {
 
 export type PostProjectChangeSetSubmissionResponse =
   PostProjectChangeSetSubmissionResponses[keyof PostProjectChangeSetSubmissionResponses]
+
+export type GetProjectPendingCommentsData = {
+  body?: never
+  headers?: {
+    /**
+     * X-Pending-Comment-Secret
+     */
+    "X-Pending-Comment-Secret"?: string | null
+  }
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: {
+    /**
+     * Doc Path
+     */
+    doc_path?: string | null
+  }
+  url: "/projects/{owner_name}/{project_name}/pending-comments"
+}
+
+export type GetProjectPendingCommentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectPendingCommentsError =
+  GetProjectPendingCommentsErrors[keyof GetProjectPendingCommentsErrors]
+
+export type GetProjectPendingCommentsResponses = {
+  /**
+   * Response Projects-Get Project Pending Comments
+   *
+   * Successful Response
+   */
+  200: Array<PendingCommentPublic>
+}
+
+export type GetProjectPendingCommentsResponse =
+  GetProjectPendingCommentsResponses[keyof GetProjectPendingCommentsResponses]
+
+export type PostProjectPendingCommentData = {
+  body: PendingCommentPost
+  headers?: {
+    /**
+     * X-Pending-Comment-Secret
+     */
+    "X-Pending-Comment-Secret"?: string | null
+  }
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/pending-comments"
+}
+
+export type PostProjectPendingCommentErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectPendingCommentError =
+  PostProjectPendingCommentErrors[keyof PostProjectPendingCommentErrors]
+
+export type PostProjectPendingCommentResponses = {
+  /**
+   * Successful Response
+   */
+  200: PendingCommentCreated
+}
+
+export type PostProjectPendingCommentResponse =
+  PostProjectPendingCommentResponses[keyof PostProjectPendingCommentResponses]
+
+export type PostProjectPendingCommentsClaimData = {
+  body?: never
+  headers?: {
+    /**
+     * X-Pending-Comment-Secret
+     */
+    "X-Pending-Comment-Secret"?: string | null
+  }
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/pending-comments/claim"
+}
+
+export type PostProjectPendingCommentsClaimErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectPendingCommentsClaimError =
+  PostProjectPendingCommentsClaimErrors[keyof PostProjectPendingCommentsClaimErrors]
+
+export type PostProjectPendingCommentsClaimResponses = {
+  /**
+   * Response Projects-Post Project Pending Comments Claim
+   *
+   * Successful Response
+   */
+  200: Array<PendingCommentPublic>
+}
+
+export type PostProjectPendingCommentsClaimResponse =
+  PostProjectPendingCommentsClaimResponses[keyof PostProjectPendingCommentsClaimResponses]
+
+export type DeleteProjectPendingCommentData = {
+  body?: never
+  headers?: {
+    /**
+     * X-Pending-Comment-Secret
+     */
+    "X-Pending-Comment-Secret"?: string | null
+  }
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * Comment Id
+     */
+    comment_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/pending-comments/{comment_id}"
+}
+
+export type DeleteProjectPendingCommentErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type DeleteProjectPendingCommentError =
+  DeleteProjectPendingCommentErrors[keyof DeleteProjectPendingCommentErrors]
+
+export type DeleteProjectPendingCommentResponses = {
+  /**
+   * Successful Response
+   */
+  200: unknown
+}
+
+export type PostProjectPendingCommentsAcceptanceData = {
+  body: PendingCommentAcceptance
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/pending-comments/acceptance"
+}
+
+export type PostProjectPendingCommentsAcceptanceErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectPendingCommentsAcceptanceError =
+  PostProjectPendingCommentsAcceptanceErrors[keyof PostProjectPendingCommentsAcceptanceErrors]
+
+export type PostProjectPendingCommentsAcceptanceResponses = {
+  /**
+   * Successful Response
+   */
+  200: PendingCommentsAccepted
+}
+
+export type PostProjectPendingCommentsAcceptanceResponse =
+  PostProjectPendingCommentsAcceptanceResponses[keyof PostProjectPendingCommentsAcceptanceResponses]
+
+export type GetUserPendingCommentsToReviewData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/user/pending-comments/to-review"
+}
+
+export type GetUserPendingCommentsToReviewResponses = {
+  /**
+   * Response Projects-Get User Pending Comments To Review
+   *
+   * Successful Response
+   */
+  200: Array<PendingCommentsToReview>
+}
+
+export type GetUserPendingCommentsToReviewResponse =
+  GetUserPendingCommentsToReviewResponses[keyof GetUserPendingCommentsToReviewResponses]
 
 export type GetReferencesData = {
   body?: never

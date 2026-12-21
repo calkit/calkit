@@ -35,8 +35,10 @@ from app.config import settings
 from app.core import utcnow
 from app.models import (
     Account,
+    ChangeSet,
     CollabRequest,
     Notification,
+    PendingComment,
     Project,
     User,
     UserProjectAccess,
@@ -141,6 +143,10 @@ class CollabRequestPublic(BaseModel):
     owner_name: str
     project_name: str
     n_change_sets: int = 0
+    # What answering it left waiting on a writer: submitted change sets, and
+    # comments not yet accepted or rejected
+    n_to_review: int = 0
+    n_pending_comments: int = 0
     # Its link, for whoever sent it or can manage it
     url: str | None = None
 
@@ -288,6 +294,19 @@ def get_request_by_token(
     return request
 
 
+def get_n_uses(session: Session, request: CollabRequest) -> int:
+    """How many times a request has been used: by accepting one that grants
+    access, or starting a change set answering it, which someone doing both
+    counts once, though two people doing one each count once too.
+    """
+    n_change_sets = session.exec(
+        select(func.count())
+        .select_from(ChangeSet)
+        .where(ChangeSet.request_id == request.id)
+    ).one()
+    return max(request.use_count, n_change_sets)
+
+
 def get_link_url(
     request: CollabRequest, user: User | None, access: str | None
 ) -> str | None:
@@ -357,6 +376,16 @@ def _to_public(
         owner_name=project.owner_account.name,
         project_name=project.address,
         n_change_sets=len(request.change_sets),
+        n_to_review=sum(
+            1
+            for c in request.change_sets
+            if c.status == "submitted" and c.archived is None
+        ),
+        n_pending_comments=session.exec(
+            select(func.count())
+            .select_from(PendingComment)
+            .where(PendingComment.request_id == request.id)
+        ).one(),
         url=url,
     )
 
@@ -428,7 +457,17 @@ def post_project_collab_request(
         raise HTTPException(400, "Private projects need sign-in to answer")
     if req.identity == "anyone" and req.action not in ANYONE_ASKS:
         raise HTTPException(400, f"Asking to {req.action} needs sign-in")
-    if req.target_kind != "project" and not req.target_path:
+    # As the project's files are named, e.g., from "/paper/paper.qmd"
+    target_path = (
+        posixpath.normpath(req.target_path.strip()).strip("/")
+        if req.target_path
+        else None
+    )
+    if target_path in ("", "."):
+        target_path = None
+    if target_path is not None and target_path.split("/")[0] == "..":
+        raise HTTPException(400, "Path outside project")
+    if req.target_kind != "project" and not target_path:
         raise HTTPException(400, f"Path needed for {req.target_kind}")
     # Who it's for, if a Calkit user, by account name, or an email they're
     # known to have
@@ -473,7 +512,7 @@ def post_project_collab_request(
         token_encrypted=encrypt_secret(token) if token else None,
         action=req.action,
         target_kind=req.target_kind,
-        target_path=req.target_path,
+        target_path=target_path,
         target_key=req.target_key,
         recipient_user_id=recipient.id if recipient else None,
         recipient_email=recipient_email,
@@ -654,7 +693,8 @@ def patch_project_collab_request(
     one, or mark one completed, and whoever it's for accepts, declines, or
     marks it completed.
     """
-    request = session.get(CollabRequest, request_id)
+    # Locked, so concurrent acceptances can't both take its last use
+    request = session.get(CollabRequest, request_id, with_for_update=True)
     if (
         request is None
         or request.project.owner_account.name != owner_name
@@ -662,25 +702,46 @@ def patch_project_collab_request(
     ):
         raise HTTPException(404, "Request not found")
     project = _get_project_with_access(session, request.project, current_user)
-    if not can_write(project):
-        if not is_for_user(request, current_user):
-            raise HTTPException(404, "Request not found")
+    for_user = is_for_user(request, current_user)
+    # Its writers manage it, and only admins one granting access or to
+    # edit, as only they make them
+    grants = request.action == "edit" or (
+        get_granted_role(project, request.action, request.target_kind)
+        is not None
+    )
+    manages = can_write(project) and (
+        project.current_user_access in ("admin", "owner") or not grants
+    )
+    # Only whoever it's for accepts it, and acts on it as checked for them,
+    # unless they also manage it
+    if req.status == "accepted" or (for_user and not manages):
+        if not for_user:
+            raise HTTPException(
+                403 if can_write(project) else 404,
+                "Only whoever it's for accepts it"
+                if can_write(project)
+                else "Request not found",
+            )
         if req.status not in ("accepted", "declined", "completed"):
             raise HTTPException(403, "Only writers can change that")
         check_request(session, request, current_user)
-    elif (
-        request.action == "edit"
-        or get_granted_role(project, request.action, request.target_kind)
-    ) and project.current_user_access not in ("admin", "owner"):
-        # As only admins make them
-        if not is_for_user(request, current_user):
-            raise HTTPException(403, "Only admins can change that")
+    elif not manages:
+        if not can_write(project):
+            raise HTTPException(404, "Request not found")
+        raise HTTPException(403, "Only admins can change that")
     # For good, so cancelling one can't be undone by anyone
     if request.status == "cancelled" and req.status != "cancelled":
         raise HTTPException(409, "Request cancelled")
     granted = False
     if req.status == "accepted":
         granted = _accept(session, project, request, current_user)
+        if granted:
+            if request.max_uses is not None and (
+                get_n_uses(session, request) >= request.max_uses
+            ):
+                session.rollback()
+                raise HTTPException(409, "Request used up")
+            request.use_count += 1
     if req.status == "completed" and request.status != "completed":
         request.completed = utcnow()
         request.completed_by_user_id = current_user.id
@@ -787,7 +848,7 @@ def post_collab_request_acceptance(
     granted = _accept(session, project, request, current_user)
     if granted:
         if request.max_uses is not None and (
-            request.use_count >= request.max_uses
+            get_n_uses(session, request) >= request.max_uses
         ):
             session.rollback()
             raise HTTPException(409, "Request used up")

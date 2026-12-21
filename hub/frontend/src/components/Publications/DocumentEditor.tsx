@@ -110,6 +110,8 @@ interface DocumentEditorProps {
   requestAllowsAnyone?: boolean
   // Whether they can answer it now, but sign in to submit
   requestSignInToSubmit?: boolean
+  // Answering a request to edit, so saves go straight to the default branch
+  requestToEdit?: boolean
   // What the request asks, e.g., its message, shown while answering it
   requestNote?: string | null
   // Whether the project is public, for whom a request can be for
@@ -509,6 +511,7 @@ const DocumentEditor = ({
   requestId,
   requestAllowsAnyone = false,
   requestSignInToSubmit = false,
+  requestToEdit = false,
   requestNote,
   isPublic = false,
 }: DocumentEditorProps) => {
@@ -581,6 +584,9 @@ const DocumentEditor = ({
   // a pull request. Its files load at its head, since a branch just pushed
   // may not be in the hub's clone yet.
   const suggesting = !canWrite || changeSet !== undefined
+  // Someone answering a request to edit saves through a change set too, but
+  // one going straight to the default branch
+  const editingByRequest = !canWrite && requestToEdit
   const initialChangeSetId = changeSet && changeSet !== "new" ? changeSet : null
   const [changeSetId, setChangeSetId] = useState<string | null>(
     initialChangeSetId,
@@ -600,10 +606,17 @@ const DocumentEditor = ({
   const anonymous = !user && requestAllowsAnyone
   const [authorName, setAuthorName] = useState("")
   const [authorEmail, setAuthorEmail] = useState("")
+  // Kept here too, for a browser not allowing storage
+  const secretRef = useRef<string | null>(null)
   const getSecretHeaders = () => {
-    const secret = changeSetIdRef.current
-      ? localStorage.getItem(getSecretKey(changeSetIdRef.current))
-      : null
+    let secret = secretRef.current
+    try {
+      secret ??= changeSetIdRef.current
+        ? localStorage.getItem(getSecretKey(changeSetIdRef.current))
+        : null
+    } catch {
+      // Not allowed
+    }
     return secret ? { "X-Change-Set-Secret": secret } : {}
   }
   const fetchChangeSet = async () => {
@@ -642,11 +655,13 @@ const DocumentEditor = ({
           doc_path: docPath,
           request_token: requestToken || null,
           request_id: requestToken ? null : requestId || null,
+          direct: editingByRequest,
           author_name: anonymous ? authorName.trim() || null : null,
           author_email: anonymous ? authorEmail.trim() || null : null,
         },
       }).then((response) => response.data)
       if (created.secret) {
+        secretRef.current = created.secret
         try {
           localStorage.setItem(getSecretKey(created.id), created.secret)
         } catch {
@@ -1407,7 +1422,9 @@ const DocumentEditor = ({
           commitModal.onClose()
           showToast(
             "Saved",
-            suggesting ? "Saved to suggestion" : "Changes committed",
+            suggesting && !editingByRequest
+              ? "Saved to suggestion"
+              : "Changes committed",
             "success",
           )
           return
@@ -1505,7 +1522,7 @@ const DocumentEditor = ({
           <Flex align="center" gap={3} px={4} py={2} borderBottomWidth="1px">
             <Text fontWeight="bold">{activePath}</Text>
             {/* Those who can't edit only suggest, which they should know */}
-            {!canWrite && (
+            {!canWrite && !editingByRequest && (
               <Tooltip label="Saves go in suggestion for owners to review">
                 <Badge colorScheme="purple" variant="subtle" tabIndex={0}>
                   Suggesting
@@ -1560,7 +1577,7 @@ const DocumentEditor = ({
             {canWrite && (
               <Menu>
                 <MenuButton as={Button} size="sm" variant="ghost">
-                  {suggesting ? "Suggesting" : "Editing"} ▾
+                  {suggesting && !editingByRequest ? "Suggesting" : "Editing"} ▾
                 </MenuButton>
                 <MenuList zIndex="popover">
                   <MenuItem

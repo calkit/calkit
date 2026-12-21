@@ -335,8 +335,12 @@ function Requests() {
                         {r.url && (
                           <Button
                             onClick={async () => {
-                              await navigator.clipboard.writeText(r.url!)
-                              showToast("Link copied", "", "success")
+                              try {
+                                await navigator.clipboard.writeText(r.url!)
+                                showToast("Link copied", "", "success")
+                              } catch {
+                                showToast("Couldn't copy link", r.url!, "error")
+                              }
                             }}
                           >
                             Copy link

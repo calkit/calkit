@@ -2206,6 +2206,16 @@ export const CollabRequestCreatedSchema = {
       title: "N Change Sets",
       default: 0,
     },
+    n_to_review: {
+      type: "integer",
+      title: "N To Review",
+      default: 0,
+    },
+    n_pending_comments: {
+      type: "integer",
+      title: "N Pending Comments",
+      default: 0,
+    },
     url: {
       anyOf: [
         {
@@ -2480,6 +2490,16 @@ export const CollabRequestLinkSchema = {
     n_change_sets: {
       type: "integer",
       title: "N Change Sets",
+      default: 0,
+    },
+    n_to_review: {
+      type: "integer",
+      title: "N To Review",
+      default: 0,
+    },
+    n_pending_comments: {
+      type: "integer",
+      title: "N Pending Comments",
       default: 0,
     },
     url: {
@@ -2935,6 +2955,16 @@ export const CollabRequestPublicSchema = {
     n_change_sets: {
       type: "integer",
       title: "N Change Sets",
+      default: 0,
+    },
+    n_to_review: {
+      type: "integer",
+      title: "N To Review",
+      default: 0,
+    },
+    n_pending_comments: {
+      type: "integer",
+      title: "N Pending Comments",
       default: 0,
     },
     url: {
@@ -9130,6 +9160,353 @@ export const OverleafSyncStatusFileSchema = {
   type: "object",
   required: ["path", "project_path", "state", "figure"],
   title: "OverleafSyncStatusFile",
+} as const
+
+export const PendingCommentAcceptanceSchema = {
+  properties: {
+    ids: {
+      items: {
+        type: "string",
+        format: "uuid",
+      },
+      type: "array",
+      maxItems: 200,
+      minItems: 1,
+      title: "Ids",
+    },
+  },
+  type: "object",
+  required: ["ids"],
+  title: "PendingCommentAcceptance",
+} as const
+
+export const PendingCommentCreatedSchema = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    doc_path: {
+      type: "string",
+      title: "Doc Path",
+    },
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    author: {
+      type: "string",
+      title: "Author",
+    },
+    text: {
+      type: "string",
+      title: "Text",
+    },
+    highlight: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Highlight",
+    },
+    pdf_highlight: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Pdf Highlight",
+    },
+    thread_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Thread Id",
+    },
+    created: {
+      type: "string",
+      format: "date-time",
+      title: "Created",
+    },
+    mine: {
+      type: "boolean",
+      title: "Mine",
+      default: false,
+    },
+    secret: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Secret",
+    },
+  },
+  type: "object",
+  required: ["id", "doc_path", "path", "author", "text", "created"],
+  title: "PendingCommentCreated",
+} as const
+
+export const PendingCommentPostSchema = {
+  properties: {
+    doc_path: {
+      type: "string",
+      maxLength: 1024,
+      title: "Doc Path",
+    },
+    path: {
+      type: "string",
+      maxLength: 1024,
+      title: "Path",
+    },
+    text: {
+      type: "string",
+      maxLength: 10000,
+      minLength: 1,
+      title: "Text",
+    },
+    line: {
+      anyOf: [
+        {
+          type: "integer",
+          minimum: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Line",
+    },
+    highlight: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 1000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Highlight",
+    },
+    occurrence: {
+      type: "integer",
+      minimum: 0,
+      title: "Occurrence",
+      default: 0,
+    },
+    pdf_highlight: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CommentHighlight",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    thread_id: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Thread Id",
+    },
+    request_token: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Request Token",
+    },
+    request_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Request Id",
+    },
+    author_name: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Author Name",
+    },
+    author_email: {
+      anyOf: [
+        {
+          type: "string",
+          format: "email",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Author Email",
+    },
+  },
+  type: "object",
+  required: ["doc_path", "path", "text"],
+  title: "PendingCommentPost",
+} as const
+
+export const PendingCommentPublicSchema = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    doc_path: {
+      type: "string",
+      title: "Doc Path",
+    },
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    author: {
+      type: "string",
+      title: "Author",
+    },
+    text: {
+      type: "string",
+      title: "Text",
+    },
+    highlight: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Highlight",
+    },
+    pdf_highlight: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Pdf Highlight",
+    },
+    thread_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Thread Id",
+    },
+    created: {
+      type: "string",
+      format: "date-time",
+      title: "Created",
+    },
+    mine: {
+      type: "boolean",
+      title: "Mine",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["id", "doc_path", "path", "author", "text", "created"],
+  title: "PendingCommentPublic",
+} as const
+
+export const PendingCommentsAcceptedSchema = {
+  properties: {
+    n_accepted: {
+      type: "integer",
+      title: "N Accepted",
+    },
+    commit_shas: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Commit Shas",
+    },
+  },
+  type: "object",
+  required: ["n_accepted", "commit_shas"],
+  title: "PendingCommentsAccepted",
+} as const
+
+export const PendingCommentsToReviewSchema = {
+  properties: {
+    owner_name: {
+      type: "string",
+      title: "Owner Name",
+    },
+    project_name: {
+      type: "string",
+      title: "Project Name",
+    },
+    doc_path: {
+      type: "string",
+      title: "Doc Path",
+    },
+    n_comments: {
+      type: "integer",
+      title: "N Comments",
+    },
+    latest: {
+      type: "string",
+      format: "date-time",
+      title: "Latest",
+    },
+  },
+  type: "object",
+  required: ["owner_name", "project_name", "doc_path", "n_comments", "latest"],
+  title: "PendingCommentsToReview",
 } as const
 
 export const PipelineSchema = {

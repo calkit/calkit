@@ -47,6 +47,7 @@ from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
 from app.api.routes.projects.collab_requests import (
     can_write,
     check_request,
+    get_n_uses,
     get_request_by_token,
     has_recipient,
     is_open,
@@ -64,11 +65,13 @@ from app.git import (
     get_repo,
 )
 from app.models import (
+    Account,
     ChangeSet,
     CollabRequest,
     CommentHighlight,
     Project,
     User,
+    UserOrgMembership,
     UserProjectAccess,
 )
 from app.models.core import ROLE_IDS
@@ -81,6 +84,11 @@ router = APIRouter()
 GITHUB_API = "https://api.github.com"
 
 SecretHeader = Header(default=None, alias="X-Change-Set-Secret")
+
+# When each change set's pull request was last checked on GitHub, so pages
+# listing them don't ask on every load
+STATUS_TTL_SECONDS = 60
+_STATUS_CHECKED: dict[uuid.UUID, float] = {}
 
 
 class ChangeSetPublic(BaseModel):
@@ -248,7 +256,12 @@ def _get_target(
     grant = request if request and request.direction == "outbound" else None
     if can_write(project):
         assert user is not None
-        token = _github_token_for_repo(session, user, upstream)
+        token = _github_token_for_repo(
+            session,
+            user,
+            upstream,
+            permissions={"contents": "write", "pull_requests": "write"},
+        )
         if token is None:
             raise HTTPException(409, "Reconnect GitHub to save")
         return token, owner, False
@@ -319,9 +332,14 @@ def _refresh_status(
     """Catch a submitted change set up with its pull request, merged,
     closed, or reopened on GitHub.
     """
-    # Closed ones too, since a pull request can be reopened
+    # Closed ones too, since a pull request can be reopened, but not one
+    # checked lately
     if record.status not in ("submitted", "closed") or not record.pr_number:
         return
+    now = time.monotonic()
+    if now - _STATUS_CHECKED.get(record.id, -1e9) < STATUS_TTL_SECONDS:
+        return
+    _STATUS_CHECKED[record.id] = now
     upstream = str(project.github_repo)
     try:
         token = (
@@ -349,6 +367,11 @@ def _refresh_status(
     if status == record.status:
         return
     record.status = status
+    # Merged, i.e., accepted, or closed, it's done, until reopened
+    if status in ("merged", "closed") and record.archived is None:
+        record.archived = utcnow()
+    elif status == "submitted":
+        record.archived = None
     session.add(record)
     session.commit()
     session.refresh(record)
@@ -768,6 +791,32 @@ def get_project_change_sets(
     return [_to_public(project, r) for r in records]
 
 
+def get_writable_clause(user: User) -> Any:
+    """A SQL predicate for projects a user can write to: their own, those
+    of orgs they write for, and those granted them, or nested in one that
+    is, since a grant is kept on the top-level project.
+    """
+    write_roles = [ROLE_IDS["write"], ROLE_IDS["admin"], ROLE_IDS["owner"]]
+    granted = select(UserProjectAccess.project_id).where(
+        UserProjectAccess.user_id == user.id,
+        col(UserProjectAccess.role_id).in_(write_roles),
+    )
+    org_accounts = select(Account.id).where(
+        col(Account.org_id).in_(
+            select(UserOrgMembership.org_id).where(
+                UserOrgMembership.user_id == user.id,
+                col(UserOrgMembership.role_id).in_(write_roles),
+            )
+        )
+    )
+    return or_(
+        Project.owner_account_id == user.account.id,
+        col(Project.owner_account_id).in_(org_accounts),
+        col(Project.id).in_(granted),
+        col(Project.superproject_id).in_(granted),
+    )
+
+
 class ChangeSetToReview(ChangeSetPublic):
     owner_name: str
     project_name: str
@@ -775,18 +824,12 @@ class ChangeSetToReview(ChangeSetPublic):
 
 @router.get("/user/change-sets/to-review")
 def get_user_change_sets_to_review(
-    session: SessionDep, current_user: CurrentUser
+    session: SessionDep, current_user: CurrentUser, refresh: bool = True
 ) -> list[ChangeSetToReview]:
     """Others' submitted change sets, i.e., open pull requests, on projects
     the user owns or can write to, or answering their requests, latest
     first.
     """
-    writable = select(UserProjectAccess.project_id).where(
-        UserProjectAccess.user_id == current_user.id,
-        col(UserProjectAccess.role_id).in_(
-            [ROLE_IDS["write"], ROLE_IDS["admin"], ROLE_IDS["owner"]]
-        ),
-    )
     asked = select(CollabRequest.id).where(
         CollabRequest.created_by_user_id == current_user.id
     )
@@ -801,8 +844,7 @@ def get_user_change_sets_to_review(
                 ChangeSet.user_id != current_user.id,
             ),
             or_(
-                Project.owner_account_id == current_user.account.id,
-                col(ChangeSet.project_id).in_(writable),
+                get_writable_clause(current_user),
                 col(ChangeSet.request_id).in_(asked),
             ),
         )
@@ -814,8 +856,9 @@ def get_user_change_sets_to_review(
         project = session.get(Project, record.project_id)
         if project is None:
             continue
-        # Merged or closed since, on GitHub
-        _refresh_status(session, project, current_user, record)
+        # Merged or closed since, on GitHub, unless only counting
+        if refresh:
+            _refresh_status(session, project, current_user, record)
         if record.status != "submitted":
             continue
         out.append(
@@ -841,10 +884,13 @@ def post_project_change_set(
     """
     project = _get_project(owner_name, project_name, session, current_user)
     request: CollabRequest | None = None
+    # Locked, so concurrent change sets can't both take its last use
     if req.request_token:
-        request = get_request_by_token(session, req.request_token)
+        request = get_request_by_token(session, req.request_token, lock=True)
     elif req.request_id:
-        request = session.get(CollabRequest, req.request_id)
+        request = session.get(
+            CollabRequest, req.request_id, with_for_update=True
+        )
         # Only one sent to someone, or open to anyone who can read the
         # project, is known by its ID; others need the link
         if request is None or not (has_recipient(request) or is_open(request)):
@@ -855,12 +901,7 @@ def post_project_change_set(
         raise HTTPException(409, "Request is to view")
     # Its uses are its change sets, too, e.g., of a link for anyone
     if request is not None and request.max_uses is not None:
-        n_change_sets = session.exec(
-            select(func.count())
-            .select_from(ChangeSet)
-            .where(ChangeSet.request_id == request.id)
-        ).one()
-        if n_change_sets >= request.max_uses:
+        if get_n_uses(session, request) >= request.max_uses:
             raise HTTPException(409, "Request used up")
     _get_target(session, project, current_user, request, req.doc_path)
     if req.direct and not _can_save_directly(project, request):

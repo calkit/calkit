@@ -477,10 +477,10 @@ interface PdfAnnotatorProps {
   toolbarAction?: ReactNode
   // Built from LaTeX, so comments live in its source rather than here
   latex?: boolean
-  // Where its source's threads are read, if not at gitRef, e.g., a branch
-  // of comments pending review, and how they're made there
-  threadsRef?: string | null
+  // How comments are made, if not as usual, e.g., held on the hub for
+  // review, and those to show too
   onComment?: (text: string, highlight: CommentHighlight) => Promise<unknown>
+  extraHighlights?: AnnotationHighlight[]
   // Where to show the PDF's outline rather than in its toolbar
   contentsContainer?: HTMLElement | null
   // The outline's section shown, by title, and when another is picked
@@ -504,8 +504,8 @@ export default function PdfAnnotator({
   contentsContainer,
   section,
   onSectionChange,
-  threadsRef,
   onComment,
+  extraHighlights,
 }: PdfAnnotatorProps) {
   const { user } = useAuth()
   const queryClient = useQueryClient()
@@ -543,7 +543,7 @@ export default function PdfAnnotator({
     ownerName,
     projectName,
     publicationPath,
-    threadsRef ?? gitRef,
+    gitRef,
     latex,
     artifactType === "presentation" ? "presentation" : "publication",
   )
@@ -640,8 +640,9 @@ export default function PdfAnnotator({
         ...comments
           .filter((c) => showResolved || !c.resolved)
           .map(commentToHighlight),
+        ...(extraHighlights ?? []),
       ].filter((h): h is AnnotationHighlight => h !== null),
-    [latex, latexThreads, comments, showResolved],
+    [latex, latexThreads, comments, showResolved, extraHighlights],
   )
 
   const handleAddHighlight = useCallback(

@@ -471,6 +471,13 @@ def test_collab_request_invitations(client: TestClient, db: Session) -> None:
     assert resp.status_code == 200, resp.text
     assert resp.json()["token"] is None
     request_id = resp.json()["id"]
+    # Not by a writer on their behalf, which would lock them out
+    resp = client.patch(
+        f"{url}/{request_id}",
+        json={"status": "accepted"},
+        headers=headers[owner.id],
+    )
+    assert resp.status_code == 403
     resp = client.patch(
         f"{url}/{request_id}",
         json={"status": "accepted"},

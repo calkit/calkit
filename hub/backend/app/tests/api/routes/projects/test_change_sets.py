@@ -225,6 +225,7 @@ def test_project_change_sets(client: TestClient, db: Session) -> None:
         patch(f"{m}.expire_shared_read_clone"),
         patch(f"{m}._fetch_from_fork") as fetch_from_fork,
         patch(f"{m}.time.sleep"),
+        patch(f"{m}.STATUS_TTL_SECONDS", 0),
     ):
         headers = authentication_token_from_email(
             client=client, email=guest.email, db=db
@@ -435,6 +436,11 @@ def test_project_change_sets(client: TestClient, db: Session) -> None:
         ]
         resp = client.get(f"{base}/{cid}", headers=headers)
         assert resp.json()["status"] == "merged"
+        # Done once merged, so no longer listed as open
+        assert resp.json()["archived"]
+        resp = client.get(base, headers=headers)
+        assert cid not in [s["id"] for s in resp.json()]
+        resp = client.get(f"{base}/{cid}", headers=headers)
         assert resp.json()["problem"] == "Change set merged"
         # Closed on GitHub, then reopened
         fake.closed.add(8)

@@ -32,21 +32,30 @@ depends on who's making it and what they're answering:
 - A request to edit lets its change sets go straight to the default branch.
 
 Someone with a link anyone can answer needn't sign in,
-and is only asked to comment or view:
-their change set is theirs by a secret their browser keeps,
-and they send the hub only comments, never a file's text,
-which the hub writes into the source with Calkit's own comment writers,
-escaping what would run, e.g., a Quarto comment's backticks,
-which knitr and Jupyter run even escaped,
-since its pull request runs in the project's CI.
-A comment on a LaTeX PDF is placed in the source paragraph its selection
-is in, as for writers' comments.
-A link's uses count its change sets too, so one used once makes one.
-Comments from someone who can't write are always a pull request,
-never saved straight to the default branch,
-so owners can close an absurd or abusive one
-without it entering the project's history,
-though GitHub keeps every pull request's head.
+and is only asked to comment or view.
+
+Comments from someone who can't write wait on the hub,
+the one thing a project keeps there rather than in Git,
+since they aren't part of it until accepted:
+the hub brokers them, like a mail server.
+Its writers see them in the document viewer, and on their Collaboration page,
+and accept them, which writes them into the source
+with Calkit's own comment writers in one commit per file,
+made with the accepting writer's token,
+or reject them, which deletes them.
+Nothing from someone who can't write enters the project's history,
+or runs in its CI, until a writer accepts it,
+so an absurd or abusive comment is deleted without a trace.
+A comment is kept with where it was made,
+e.g., its line and highlighted text, or its place in a PDF,
+and placed when accepted, nearest that line if the text moved,
+or at the top of the file if it's gone.
+The hub escapes what would run, e.g., a Quarto comment's backticks,
+which knitr and Jupyter run even escaped.
+Someone not signed in owns theirs by a secret their browser keeps,
+and claims them by signing in,
+which, for a request that needs an account, sends them.
+A link's uses count its change sets, so one used once makes one.
 
 A link's token is after the "#" in its URL,
 and the frontend sends it to the API in a header,
@@ -124,13 +133,13 @@ so cancelling or expiring one stops its change sets saving.
 A project's open pull requests made elsewhere, e.g., on GitHub,
 its writers' own included, are recorded as change sets
 when its writers list them, so all its suggestions are in one place.
-Others' submitted ones are listed for review on the Collaboration page
-of whoever can write to the project or sent the request they answer.
-
-Comments a request asks for are made in the document viewer.
-They're kept in the document's source,
-so someone who can't write makes them in a change set,
-reviewed like any other.
+One merged or closed is done, and archived.
+The Collaboration page is one list across projects,
+what's waiting on the user first:
+requests for them, others' suggestions and comments to review,
+on projects they can write to or answering requests they sent,
+and requests they sent, with what answering each left to review.
+Each opens where it's acted on.
 
 ## Later
 
@@ -141,5 +150,3 @@ reviewed like any other.
   writing a section, or adding rows to a dataset,
   and perhaps running a stage on someone's data,
   which would likely be a job of its own that a request asks for.
-- Comments on a LaTeX PDF in a change set that belong in a file it
-  includes, which are refused for now.

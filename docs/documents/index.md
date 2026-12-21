@@ -61,9 +61,8 @@ to an email, or make a link,
 and say who can answer it:
 
 - Anyone with the link, without signing in, only to comment or view.
-  They can give a name, which their commits and pull request show
-  as not signed in, and an email, which only you see.
-  Their comments can't change anything else in the document.
+  They can give a name, which shows as not signed in,
+  and an email, which only you see.
 - Anyone signed in to Calkit.
 - Someone signed in with the email you sent it to.
 
@@ -77,9 +76,11 @@ which Calkit's GitHub App pushes,
 so once submitted, your GitHub Actions run them with your repo's secrets.
 A request to edit lets them save straight to the default branch.
 
-Asking someone to comment opens the document for them to read,
-with their comments kept in its source,
-so you review them like suggested changes.
+Asking someone to comment opens the document for them to read.
+Their comments wait on the hub, out of your project,
+until you accept them in the document viewer,
+which writes them into its source in one commit,
+or reject them.
 Accepting a request on a private project lets them read it.
 To invite someone to collaborate,
 ask them to view or edit the whole project,
@@ -94,10 +95,13 @@ open the project to them on its Collaboration page.
 They still sign in with GitHub, and their changes go in their own forks,
 since anyone could make them.
 
-Requests sent to you are listed on your Collaboration page,
-soonest due first.
-The Collaboration page lists the project's requests and suggestions,
-numbered, where each is archived once its work is done.
+Your Collaboration page lists, across projects,
+what's waiting on you first, e.g., requests sent to you, soonest due first,
+and others' suggestions and comments to review,
+then requests you sent.
+A project's Collaboration page lists its requests and suggestions,
+numbered, where each is archived once its work is done,
+e.g., its pull request merged or closed.
 
 ## Citing project components
 

@@ -179,7 +179,7 @@ const CollabRequestModal = ({
               {created.url ? (
                 <Box>
                   <Text fontSize="sm" mb={2}>
-                    Copy link now; it won't be shown again.
+                    Copy link to share; it's also on Collaboration.
                   </Text>
                   <HStack>
                     <Code flex="1" isTruncated p={2}>

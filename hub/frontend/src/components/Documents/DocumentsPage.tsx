@@ -47,7 +47,7 @@ import ClearableInput from "../Common/ClearableInput"
 import Tooltip from "../Common/Tooltip"
 
 import { type CollabRequestPublic, ProjectsService } from "../../client"
-import useAuth from "../../hooks/useAuth"
+import useAuth, { isLoggedIn } from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import useProject, {
   useProjectPresentations,
@@ -528,6 +528,23 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
     enabled: Boolean(requestToken),
   })
   const requestLink = requestLinkQuery.data
+  // Or one for the user, from their list, shared with the header's count
+  const userRequestsQuery = useQuery({
+    queryKey: ["user", "collab-requests", { sent: false, done: false }],
+    queryFn: () =>
+      ProjectsService.getUserCollabRequests({
+        sent: false,
+        status: "active",
+      }).then((response) => response.data),
+    enabled: Boolean(search.request_id) && isLoggedIn(),
+  })
+  const userRequest = (userRequestsQuery.data ?? []).find(
+    (r) => r.id === search.request_id,
+  )
+  // One to edit, whose saves go straight to the default branch
+  const requestToEdit = requestToken
+    ? requestLink?.action === "edit" && !requestLink.problem
+    : userRequest?.action === "edit"
   const getRequestNote = (
     r: Pick<CollabRequestPublic, "message" | "title" | "created_by">,
   ) =>
@@ -1243,6 +1260,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
             requestSignInToSubmit={Boolean(
               requestToken && requestLink?.sign_in_at_submit,
             )}
+            requestToEdit={Boolean(requestToEdit)}
             requestNote={requestNote}
             isPublic={Boolean(projectRequest.data?.is_public)}
             engine={getDraftEngine(editTarget.path, selected?.stageKind)!}

@@ -1,5 +1,6 @@
-"""Add collaboration requests, and change sets answering them, make invite
-links requests, and record which request granted access
+"""Add collaboration requests, and change sets and pending comments
+answering them, make invite links requests, and record which request
+granted access
 
 Revision ID: 8d4f2b6a9c31
 Revises: 5c2e8a7d1f93
@@ -75,6 +76,15 @@ def upgrade():
         ["token_hash"],
         unique=True,
     )
+    # For each user's list, which the header counts on every page
+    for column in (
+        "created_by_user_id",
+        "recipient_user_id",
+        "accepted_by_user_id",
+    ):
+        op.create_index(
+            op.f(f"ix_collabrequest_{column}"), "collabrequest", [column]
+        )
     op.create_table(
         "changeset",
         sa.Column("id", sa.Uuid(), nullable=False),
@@ -110,6 +120,32 @@ def upgrade():
     )
     for column in ("project_id", "user_id", "request_id"):
         op.create_index(op.f(f"ix_changeset_{column}"), "changeset", [column])
+    op.create_table(
+        "pendingcomment",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("project_id", sa.Uuid(), nullable=False),
+        sa.Column("request_id", sa.Uuid(), nullable=True),
+        sa.Column("user_id", sa.Uuid(), nullable=True),
+        sa.Column("author_name", string(255), nullable=True),
+        sa.Column("author_email", string(320), nullable=True),
+        sa.Column("secret_hash", string(64), nullable=True),
+        sa.Column("doc_path", string(1024), nullable=False),
+        sa.Column("path", string(1024), nullable=False),
+        sa.Column("text", sa.Text(), nullable=False),
+        sa.Column("anchor", sa.JSON(), nullable=False, server_default="{}"),
+        sa.Column("thread_id", string(64), nullable=True),
+        sa.Column("created", sa.DateTime(), nullable=False),
+        sa.ForeignKeyConstraint(["project_id"], ["project.id"]),
+        sa.ForeignKeyConstraint(["user_id"], ["user.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(
+            ["request_id"], ["collabrequest.id"], ondelete="SET NULL"
+        ),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    for column in ("project_id", "request_id", "secret_hash"):
+        op.create_index(
+            op.f(f"ix_pendingcomment_{column}"), "pendingcomment", [column]
+        )
     op.add_column(
         "userprojectaccess", sa.Column("request_id", sa.Uuid(), nullable=True)
     )
@@ -199,9 +235,22 @@ def downgrade():
             AND token_hash IS NOT NULL AND direction = 'outbound'
         """
     )
+    for column in ("project_id", "request_id", "secret_hash"):
+        op.drop_index(
+            op.f(f"ix_pendingcomment_{column}"), table_name="pendingcomment"
+        )
+    op.drop_table("pendingcomment")
     for column in ("project_id", "user_id", "request_id"):
         op.drop_index(op.f(f"ix_changeset_{column}"), table_name="changeset")
     op.drop_table("changeset")
+    for column in (
+        "created_by_user_id",
+        "recipient_user_id",
+        "accepted_by_user_id",
+    ):
+        op.drop_index(
+            op.f(f"ix_collabrequest_{column}"), table_name="collabrequest"
+        )
     op.drop_index(
         op.f("ix_collabrequest_token_hash"), table_name="collabrequest"
     )

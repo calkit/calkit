@@ -30,6 +30,7 @@ import {
   ModalOverlay,
   Portal,
   Spinner,
+  Stack,
   Text,
   VStack,
   useColorModeValue,
@@ -59,8 +60,9 @@ import { SiOverleaf } from "react-icons/si"
 import Tooltip from "../Common/Tooltip"
 
 import {
-  type ChangeSetComment,
   type CommentHighlight,
+  type PendingCommentPost,
+  type PendingCommentPublic,
   type ProjectComment,
   ProjectsService,
   type PublicationLatexDiff,
@@ -257,100 +259,54 @@ export interface CommentRequest {
   note?: string | null
 }
 
-// Where the secret making a change set someone's is kept, for someone not
-// signed in, as in the editor
-const getSecretKey = (changeSetId: string) =>
-  `calkit:change-set-secret:${changeSetId}`
+// Where the secret making pending comments someone's is kept, for someone
+// not signed in
+const getPendingSecretKey = (ownerName: string, projectName: string) =>
+  `calkit:pending-comment-secret:${ownerName}/${projectName}`
 
 // Comment threads kept in a source file, each change committed to it after
 // reading it fresh, so a comment never replaces what others pushed, or,
-// answering a request, to a change set
+// from someone answering a request who can't write, held on the hub until
+// a writer accepts it into the source, which writers see and accept or
+// reject here
 function useSourceComments(
   engine: DocumentEngine | null,
   ownerName: string,
   projectName: string,
   path: string | null,
+  docPath: string,
   enabled: boolean,
   request: CommentRequest | null,
+  canWrite: boolean,
 ) {
   const showToast = useCustomToast()
+  const queryClient = useQueryClient()
   const { user } = useAuth()
   const [source, setSource] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
-  // The change set comments go in, kept for the document and request, so
-  // a revisit adds to it
-  const changeSetKey = request
-    ? `calkit:comment-change-set:${ownerName}/${projectName}/${path}:${
-        request.token ?? request.id
-      }`
-    : null
-  const [changeSetId, setChangeSetId] = useState<string | null>(() => {
-    try {
-      return changeSetKey ? localStorage.getItem(changeSetKey) : null
-    } catch {
-      return null
-    }
-  })
-  // Found again when the request arrives after opening, e.g., one open to
-  // anyone, which loads with the project's requests
-  useEffect(() => {
-    try {
-      setChangeSetId(changeSetKey ? localStorage.getItem(changeSetKey) : null)
-    } catch {
-      setChangeSetId(null)
-    }
-  }, [changeSetKey])
-  const changeSetIdRef = useRef(changeSetId)
-  changeSetIdRef.current = changeSetId
-  const [prNumber, setPrNumber] = useState<number | null>(null)
-  const [branch, setBranch] = useState<string | null>(null)
+  const [readKey, setReadKey] = useState(0)
   const anonymous = !user && Boolean(request?.allowsAnyone)
   const [authorName, setAuthorName] = useState("")
   const [authorEmail, setAuthorEmail] = useState("")
-  const getSecretHeaders = () => {
-    let secret: string | null = null
+  const secretKey = getPendingSecretKey(ownerName, projectName)
+  // Kept here too, for a browser not allowing storage
+  const secretRef = useRef<string | null>(null)
+  const getSecretHeaders = (): Record<string, string> => {
+    let secret = secretRef.current
     try {
-      secret = changeSetIdRef.current
-        ? localStorage.getItem(getSecretKey(changeSetIdRef.current))
-        : null
+      secret ??= localStorage.getItem(secretKey)
     } catch {
-      // Not allowed, so none kept
+      // Not allowed
     }
-    return secret ? { "X-Change-Set-Secret": secret } : {}
+    return secret ? { "X-Pending-Comment-Secret": secret } : {}
   }
-  // What comments build on: the change set's head, or, before its first
-  // save, the default branch's, and whether it's the change set's
-  const getHead = async (): Promise<{ sha: string | null; own: boolean }> => {
-    if (changeSetIdRef.current) {
-      const state = await ProjectsService.getProjectChangeSet({
-        owner_name: ownerName,
-        project_name: projectName,
-        change_set_id: changeSetIdRef.current,
-        ...getSecretHeaders(),
-      }).then((response) => response.data)
-      if (state.pr_number) setPrNumber(state.pr_number)
-      if (state.exists) setBranch(state.branch)
-      if (state.exists) return { sha: state.head_sha ?? null, own: true }
-    }
-    const head = await ProjectsService.getProjectGitRemoteHead({
-      owner_name: ownerName,
-      project_name: projectName,
-    }).then((response) => response.data)
-    return { sha: head.sha ?? null, own: false }
-  }
-  // At a ref, the default branch for null, or else what comments build on
-  const readSource = async (at?: string | null): Promise<string> => {
-    let ref = at ?? undefined
-    if (request && at === undefined) {
-      const head = await getHead()
-      if (head.own && head.sha) ref = head.sha
-    }
+  // As it is on the default branch
+  const readSource = async (): Promise<string> => {
     const item = await ProjectsService.getProjectContents({
       owner_name: ownerName,
       project_name: projectName,
       path: path!,
       ttl: 0,
-      ref,
     }).then((response) => response.data)
     if (item.content) return decodeBase64Utf8(item.content)
     // A large file comes as a link rather than inline
@@ -373,7 +329,7 @@ function useSourceComments(
     return () => {
       cancelled = true
     }
-  }, [enabled, ownerName, projectName, path, changeSetId])
+  }, [enabled, ownerName, projectName, path, readKey])
   const threads = useMemo(
     () =>
       source === null || !engine
@@ -381,6 +337,44 @@ function useSourceComments(
         : engine.comments.list(source),
     [engine, source],
   )
+  // Those waiting on a writer: all of the document's, for its writers, or
+  // else the user's own
+  const pendingKey = ["projects", ownerName, projectName, "pending-comments"]
+  const pendingQuery = useQuery({
+    queryKey: [...pendingKey, docPath, Boolean(user)],
+    queryFn: () =>
+      ProjectsService.getProjectPendingComments({
+        owner_name: ownerName,
+        project_name: projectName,
+        doc_path: docPath,
+        ...getSecretHeaders(),
+      }).then((response) => response.data),
+    enabled: Boolean(request) || canWrite,
+  })
+  const pending: PendingCommentPublic[] = pendingQuery.data ?? []
+  // Made before signing in, theirs once they do, which sends them
+  // biome-ignore lint/correctness/useExhaustiveDependencies: claims once signed in
+  useEffect(() => {
+    if (!user) return
+    const headers = getSecretHeaders()
+    if (!headers["X-Pending-Comment-Secret"]) return
+    ProjectsService.postProjectPendingCommentsClaim({
+      owner_name: ownerName,
+      project_name: projectName,
+      ...headers,
+    }).then(
+      () => {
+        secretRef.current = null
+        try {
+          localStorage.removeItem(secretKey)
+        } catch {
+          // Not allowed
+        }
+        queryClient.invalidateQueries({ queryKey: pendingKey })
+      },
+      () => {},
+    )
+  }, [user?.id, ownerName, projectName])
   // Without an email, which would be in the project's history for good
   const newEntry = (text: string) => ({
     author: user?.full_name || user?.github_username || "",
@@ -388,84 +382,71 @@ function useSourceComments(
     date: commentDate(),
     text,
   })
-  // To a change set of theirs, made on the first comment, which the hub
-  // writes, so a guest's can't change anything else
-  const commitToChangeSet = async (comment: ChangeSetComment) => {
-    const head = await getHead()
-    if (!changeSetIdRef.current) {
-      const created = await ProjectsService.postProjectChangeSet({
+  const track = (action: string, keptIn: string) =>
+    mixpanel.track("Commented on document", {
+      project: `${ownerName}/${projectName}`,
+      doc_path: docPath,
+      action,
+      kept_in: keptIn,
+    })
+  // For a writer to accept, throwing, keeping the draft, when it can't be
+  const leave = async (
+    fields: Omit<PendingCommentPost, "doc_path" | "path" | "text">,
+    text: string,
+  ) => {
+    try {
+      const created = await ProjectsService.postProjectPendingComment({
         owner_name: ownerName,
         project_name: projectName,
-        changeSetPost: {
-          doc_path: path,
-          title: `Comments on ${path}`,
+        pendingCommentPost: {
+          doc_path: docPath,
+          path: path!,
+          text,
           request_token: request?.token || null,
           request_id: request?.token ? null : request?.id || null,
           author_name: anonymous ? authorName.trim() || null : null,
           author_email: anonymous ? authorEmail.trim() || null : null,
+          ...fields,
         },
+        ...getSecretHeaders(),
       }).then((response) => response.data)
-      try {
-        if (created.secret) {
-          localStorage.setItem(getSecretKey(created.id), created.secret)
+      if (created.secret) {
+        secretRef.current = created.secret
+        try {
+          localStorage.setItem(secretKey, created.secret)
+        } catch {
+          // Not allowed, so they're only theirs till they leave
         }
-        if (changeSetKey) localStorage.setItem(changeSetKey, created.id)
-      } catch {
-        // Not allowed, so it's only theirs till they leave
       }
-      changeSetIdRef.current = created.id
-      setChangeSetId(created.id)
+      await queryClient.invalidateQueries({ queryKey: pendingKey })
+      track("add", "hub")
+    } catch (e) {
+      handleError(e as AxiosError, showToast)
+      throw e
     }
-    await ProjectsService.postProjectChangeSetFile({
-      owner_name: ownerName,
-      project_name: projectName,
-      change_set_id: changeSetIdRef.current!,
-      changeSetFile: {
-        path: path!,
-        comment,
-        message: `Comment on ${path}`,
-        base: head.sha ?? "",
-      },
-      ...getSecretHeaders(),
-    })
-    return readSource()
   }
   // Throws, keeping the draft, when it can't be saved
-  const commit = async (
-    action: string,
-    change: (text: string) => string,
-    comment: ChangeSetComment,
-  ) => {
+  const commit = async (action: string, change: (text: string) => string) => {
     try {
-      let next: string
-      if (request) {
-        next = await commitToChangeSet(comment)
-      } else {
-        const text = await readSource()
-        next = change(text)
-        if (next === text) throw new Error("Thread not found in source")
-        const file = new File([next], path!.split("/").pop() || path!, {
-          type: "text/plain",
-        })
-        await ProjectsService.putProjectContents({
-          owner_name: ownerName,
-          project_name: projectName,
-          path: path!,
-          "content-length": file.size,
-          bodyProjectsPutProjectContents: {
-            file,
-            message: `Comment on ${path}`,
-          },
-        })
-      }
+      const text = await readSource()
+      const next = change(text)
+      if (next === text) throw new Error("Thread not found in source")
+      const file = new File([next], path!.split("/").pop() || path!, {
+        type: "text/plain",
+      })
+      await ProjectsService.putProjectContents({
+        owner_name: ownerName,
+        project_name: projectName,
+        path: path!,
+        "content-length": file.size,
+        bodyProjectsPutProjectContents: {
+          file,
+          message: `Comment on ${path}`,
+        },
+      })
       setSource(next)
       setReloadKey((k) => k + 1)
-      mixpanel.track("Commented on document", {
-        project: `${ownerName}/${projectName}`,
-        doc_path: path,
-        action,
-        kept_in: "source",
-      })
+      track(action, "source")
     } catch (e) {
       showToast(
         "Comment not saved",
@@ -475,107 +456,123 @@ function useSourceComments(
       throw e
     }
   }
-  // Opens a pull request of them for review, or updates it
-  const [submitting, setSubmitting] = useState(false)
-  const submit = async () => {
-    if (!changeSetIdRef.current) return
-    setSubmitting(true)
-    try {
-      const state = await ProjectsService.postProjectChangeSetSubmission({
+  const accept = useMutation({
+    mutationFn: (ids: string[]) =>
+      ProjectsService.postProjectPendingCommentsAcceptance({
         owner_name: ownerName,
         project_name: projectName,
-        change_set_id: changeSetIdRef.current,
+        pendingCommentAcceptance: { ids },
+      }).then((response) => response.data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: pendingKey })
+      queryClient.invalidateQueries({
+        queryKey: ["projects", ownerName, projectName, "latex-comments"],
+      })
+      queryClient.invalidateQueries({
+        queryKey: ["user", "pending-comments"],
+      })
+      setReadKey((k) => k + 1)
+      setReloadKey((k) => k + 1)
+    },
+    onError: (e) => handleError(e as AxiosError, showToast),
+  })
+  const reject = useMutation({
+    mutationFn: (id: string) =>
+      ProjectsService.deleteProjectPendingComment({
+        owner_name: ownerName,
+        project_name: projectName,
+        comment_id: id,
         ...getSecretHeaders(),
-        changeSetSubmission: { title: `Comments on ${path}` },
-      }).then((response) => response.data)
-      setPrNumber(state.pr_number ?? null)
-      showToast("Submitted", `PR #${state.pr_number} opened`, "success")
-    } catch (e) {
-      handleError(e as AxiosError, showToast)
-    } finally {
-      setSubmitting(false)
-    }
-  }
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: pendingKey })
+      queryClient.invalidateQueries({
+        queryKey: ["user", "pending-comments"],
+      })
+    },
+    onError: (e) => handleError(e as AxiosError, showToast),
+  })
+  // As cards, a reply under the thread it's on
+  const pendingPanel: PanelComment[] = pending.map((c) => ({
+    id: `pending:${c.id}`,
+    parentId: c.thread_id ?? null,
+    authorName: c.author,
+    comment: c.text,
+    created: c.created,
+    resolved: null,
+    externalUrl: null,
+    hasHighlight: Boolean(c.highlight),
+    highlightText: c.highlight ?? null,
+    note: "Pending review",
+  }))
+  const guest = Boolean(request) && !canWrite
+  const isPending = (id: string) => id.startsWith("pending:")
   return {
-    comments: threads.comments,
+    comments: [...threads.comments, ...pendingPanel],
+    pendingPanel,
     isLoading: enabled && source === null,
     reloadKey,
-    changeSet: request
+    pending,
+    accept,
+    reject,
+    guest: guest
       ? {
-          id: changeSetId,
-          prNumber,
-          branch,
           anonymous,
-          signInToSubmit: !user && Boolean(request?.signInToSubmit),
+          signInToSend: !user && Boolean(request?.signInToSubmit),
           authorName,
           setAuthorName,
           authorEmail,
           setAuthorEmail,
-          submit,
-          submitting,
         }
       : null,
     post: async (selected: string, n: number, body: string) => {
-      const text = await readSource()
-      const range = findSelection(text, selected, n)
-      if (!range) throw new Error("Selected text not found in source")
-      const place = engine!.comments.place(text, range[0], range[1])
-      return commit(
-        "add",
-        (text) => {
+      if (!guest) {
+        return commit("add", (text) => {
           const range = findSelection(text, selected, n)
           if (!range) throw new Error("Selected text not found in source")
           return engine!.comments.add(text, range[0], range[1], newEntry(body))
-        },
-        {
-          text: body,
-          line: place.line,
-          highlight: place.highlight,
-          occurrence: place.occ,
-        },
+        })
+      }
+      const text = source ?? (await readSource())
+      const range = findSelection(text, selected, n)
+      if (!range) throw new Error("Selected text not found in source")
+      const place = engine!.comments.place(text, range[0], range[1])
+      return leave(
+        { line: place.line, highlight: place.highlight, occurrence: place.occ },
+        body,
       )
     },
     // On no text: in the first paragraph, after any front matter
     postOnDocument: (body: string) =>
-      commit(
-        "add",
-        (text) => {
-          const fm = /^---\r?\n[\s\S]*?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(
-            text,
-          )
-          const at = fm ? fm[0].length : 0
-          return engine!.comments.add(text, at, at, newEntry(body))
-        },
-        { text: body },
-      ),
+      guest
+        ? leave({}, body)
+        : commit("add", (text) => {
+            const fm =
+              /^---\r?\n[\s\S]*?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(text)
+            const at = fm ? fm[0].length : 0
+            return engine!.comments.add(text, at, at, newEntry(body))
+          }),
     // On text selected in a PDF its source builds, or the whole PDF, which
-    // the hub places in the source
-    postOnPdf: (
-      pdfPath: string,
-      highlight: CommentHighlight | null,
-      body: string,
-    ) =>
-      commit(
-        "add",
-        () => {
-          throw new Error("Commenting needs edit access")
-        },
-        highlight
-          ? { text: body, pdf_path: pdfPath, pdf_highlight: highlight }
-          : { text: body },
-      ),
-    reply: (parentId: string, body: string) =>
-      commit(
-        "reply",
-        (text) => engine!.comments.reply(text, parentId, newEntry(body)),
-        { thread_id: parentId, text: body },
-      ),
+    // the hub places in the source once accepted
+    postOnPdf: (highlight: CommentHighlight | null, body: string) =>
+      leave(highlight ? { pdf_highlight: highlight } : {}, body),
+    reply: (parentId: string, body: string) => {
+      if (isPending(parentId)) {
+        showToast("Not yet", "Replies wait till it's accepted", "error")
+        return Promise.reject(new Error("Pending"))
+      }
+      return guest
+        ? leave({ thread_id: parentId }, body)
+        : commit("reply", (text) =>
+            engine!.comments.reply(text, parentId, newEntry(body)),
+          )
+    },
     resolve: (id: string, resolved: boolean) =>
-      commit(
-        resolved ? "resolve" : "reopen",
-        (text) => engine!.comments.resolve(text, id, resolved),
-        { thread_id: id, resolved },
-      ),
+      isPending(id)
+        ? Promise.resolve()
+        : commit(resolved ? "resolve" : "reopen", (text) =>
+            engine!.comments.resolve(text, id, resolved),
+          ),
   }
 }
 
@@ -1132,24 +1129,10 @@ export default function DocumentViewer({
       : getFirstFile(files)
     : undefined
   const sourcePath = file ?? doc.sourcePath
-  // Someone who can't write, answering a request, comments pending review,
-  // as do comments they started before signing in as someone who can
-  const startedPending = (() => {
-    try {
-      return Boolean(
-        commentRequest &&
-          localStorage.getItem(
-            `calkit:comment-change-set:${ownerName}/${projectName}/${sourcePath}:${
-              commentRequest.token ?? commentRequest.id
-            }`,
-          ),
-      )
-    } catch {
-      return false
-    }
-  })()
+  // Someone who can't write, answering a request, whose comments wait on
+  // the hub for a writer to accept
   const commentsPending =
-    (!canWrite || startedPending) &&
+    !canWrite &&
     !at &&
     !pageRef &&
     Boolean(commentRequest) &&
@@ -1243,12 +1226,11 @@ export default function DocumentViewer({
     gitRef,
     mode === "built" && Boolean(doc.category),
   )
-  const [pendingRef, setPendingRef] = useState<string | null>(null)
   const latex = useLatexComments(
     ownerName,
     projectName,
     doc.path,
-    pdfPending ? pendingRef ?? gitRef : gitRef,
+    gitRef,
     mode === "built" && pdfThreadsInSource,
     doc.category === "presentation" ? "presentation" : "publication",
   )
@@ -1257,22 +1239,28 @@ export default function DocumentViewer({
     ownerName,
     projectName,
     sourcePath,
+    doc.path,
     mode === "source" || htmlInSource,
     commentsPending ? commentRequest ?? null : null,
+    canWrite,
   )
-  // Its threads as they are with what's pending, once something is
-  const pendingBranch = source.changeSet?.branch ?? null
-  useEffect(() => setPendingRef(pendingBranch), [pendingBranch])
-  const queryClient = useQueryClient()
-  const postOnPdf = async (
-    highlight: CommentHighlight | null,
-    body: string,
-  ) => {
-    await source.postOnPdf(doc.path, highlight, body)
-    await queryClient.invalidateQueries({
-      queryKey: ["projects", ownerName, projectName, "latex-comments"],
-    })
-  }
+  const postOnPdf = source.postOnPdf
+  // Those with a place in the PDF, shown there
+  const pendingPdfHighlights: AnnotationHighlight[] = source.pending
+    .filter((c) => c.pdf_highlight?.position)
+    .map((c) => ({
+      id: `pending:${c.id}`,
+      dbId: `pending:${c.id}`,
+      position: c.pdf_highlight!.position as AnnotationHighlight["position"],
+      content: (c.pdf_highlight!.content ??
+        {}) as AnnotationHighlight["content"],
+      comment: { text: c.text, emoji: "" },
+      commentBody: c.text,
+      authorName: c.author,
+      createdAt: c.created,
+      resolved: false,
+      externalUrl: null,
+    }))
   // Whether comments in its source can be made, if only pending review
   const canSourceComment = canWrite || commentsPending
   // A selection belongs to the page it was made on
@@ -1302,6 +1290,7 @@ export default function DocumentViewer({
   const pdfHighlights: AnnotationHighlight[] = [
     ...(pdfThreadsInSource ? latexThreads.map(latexThreadToHighlight) : []),
     ...hubComments.map(commentToHighlight),
+    ...pendingPdfHighlights,
   ].filter((h): h is AnnotationHighlight => h !== null)
   const keptHereThreads = pdfThreadsInSource
     ? hubComments.filter((c) => !c.parent_id).length
@@ -1322,6 +1311,7 @@ export default function DocumentViewer({
         ...projectCommentToPanelComment(c),
         note: pdfThreadsInSource ? "Kept on the hub" : null,
       })),
+      ...(pdfThreadsInSource ? source.pendingPanel : []),
     ],
     isLoading: pdfThreadsInSource ? latex.query.isPending : hub.query.isPending,
     // On the document, or on text selected in a PDF or HTML page
@@ -1358,7 +1348,7 @@ export default function DocumentViewer({
       ? latex.post.isPending
       : hub.post.isPending,
     onPostReply: (parentId: string, body: string) =>
-      pdfPending && !keptHere.has(parentId)
+      (pdfPending || parentId.startsWith("pending:")) && !keptHere.has(parentId)
         ? source.reply(parentId, body)
         : pdfThreadsInSource && !keptHere.has(parentId)
           ? latex.reply.mutateAsync({ key: parentId, body })
@@ -1369,7 +1359,7 @@ export default function DocumentViewer({
         ? hub.reply.variables?.commentId ?? null
         : null,
     onResolve: (id: string, resolved: boolean) =>
-      pdfPending && !keptHere.has(id)
+      (pdfPending || id.startsWith("pending:")) && !keptHere.has(id)
         ? source.resolve(id, resolved)
         : pdfThreadsInSource && !keptHere.has(id)
           ? latex.resolve.mutate({ key: id, resolved })
@@ -1480,7 +1470,7 @@ export default function DocumentViewer({
         pagedNav={paged}
         externalScrollRef={pdfScrollRef}
         latex={pdfThreadsInSource}
-        threadsRef={pdfPending ? pendingRef : undefined}
+        extraHighlights={pdfThreadsInSource ? pendingPdfHighlights : undefined}
         onComment={
           pdfPending
             ? (text, highlight) => postOnPdf(highlight, text)
@@ -1784,7 +1774,7 @@ export default function DocumentViewer({
               </Button>
             </Box>
           )}
-          {source.changeSet && (
+          {source.guest && (
             <Box
               borderWidth={1}
               borderColor="purple.300"
@@ -1800,56 +1790,117 @@ export default function DocumentViewer({
                   {commentRequest.note}
                 </Text>
               )}
-              {source.changeSet.prNumber && (
-                <Text color="ui.dim">PR #{source.changeSet.prNumber}</Text>
-              )}
-              {source.changeSet.anonymous && !source.changeSet.id && (
+              <Text color="ui.dim">
+                {source.pending.length
+                  ? `${source.pending.length} sent for owners to accept`
+                  : "Owners accept them into the document"}
+              </Text>
+              {source.guest.anonymous && !source.pending.length && (
                 <HStack mt={1}>
                   <Input
                     size="xs"
                     placeholder="Name (optional)"
-                    value={source.changeSet.authorName}
+                    value={source.guest.authorName}
                     onChange={(e) =>
-                      source.changeSet?.setAuthorName(e.target.value)
+                      source.guest?.setAuthorName(e.target.value)
                     }
                   />
                   <Input
                     size="xs"
                     type="email"
                     placeholder="Email (optional)"
-                    value={source.changeSet.authorEmail}
+                    value={source.guest.authorEmail}
                     onChange={(e) =>
-                      source.changeSet?.setAuthorEmail(e.target.value)
+                      source.guest?.setAuthorEmail(e.target.value)
                     }
                   />
                 </HStack>
               )}
-              {source.changeSet.id && (
+              {source.guest.signInToSend && source.pending.length > 0 && (
                 <Button
                   size="sm"
                   w="full"
                   mt={2}
                   variant="primary"
-                  isLoading={source.changeSet.submitting}
-                  onClick={
-                    source.changeSet.signInToSubmit
-                      ? () => {
-                          setGuestEditing(`/${ownerName}/${projectName}`)
-                          setPostLoginRedirect(
-                            `${window.location.pathname}${window.location.search}`,
-                          )
-                          navigate({ to: "/login" })
-                        }
-                      : source.changeSet.submit
-                  }
+                  onClick={() => {
+                    setGuestEditing(`/${ownerName}/${projectName}`)
+                    setPostLoginRedirect(
+                      `${window.location.pathname}${window.location.search}`,
+                    )
+                    navigate({ to: "/login" })
+                  }}
                 >
-                  {source.changeSet.signInToSubmit
-                    ? "Sign in to submit"
-                    : source.changeSet.prNumber
-                      ? "Update"
-                      : "Submit"}
+                  Sign in to send
                 </Button>
               )}
+            </Box>
+          )}
+          {canWrite && source.pending.length > 0 && (
+            <Box
+              borderWidth={1}
+              borderColor="purple.300"
+              borderRadius="md"
+              p={2}
+              fontSize="sm"
+            >
+              <HStack justify="space-between" mb={2}>
+                <Badge colorScheme="purple">
+                  {source.pending.length} pending review
+                </Badge>
+                <Button
+                  size="xs"
+                  variant="primary"
+                  isLoading={source.accept.isPending}
+                  onClick={() =>
+                    source.accept.mutate(source.pending.map((c) => c.id))
+                  }
+                >
+                  Accept all
+                </Button>
+              </HStack>
+              <Stack spacing={2} maxH="240px" overflowY="auto">
+                {source.pending.map((c) => (
+                  <Box key={c.id} borderTopWidth={1} pt={2}>
+                    <Text fontSize="xs" fontWeight="semibold">
+                      {c.author}
+                    </Text>
+                    {c.highlight && (
+                      <Text
+                        fontSize="xs"
+                        color="ui.dim"
+                        fontStyle="italic"
+                        noOfLines={1}
+                      >
+                        “{c.highlight}”
+                      </Text>
+                    )}
+                    <Text fontSize="sm" noOfLines={4}>
+                      {c.text}
+                    </Text>
+                    <HStack mt={1} spacing={2}>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        isDisabled={source.accept.isPending}
+                        onClick={() => source.accept.mutate([c.id])}
+                      >
+                        Accept
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        isLoading={
+                          source.reject.isPending &&
+                          source.reject.variables === c.id
+                        }
+                        onClick={() => source.reject.mutate(c.id)}
+                      >
+                        Reject
+                      </Button>
+                    </HStack>
+                  </Box>
+                ))}
+              </Stack>
             </Box>
           )}
           {mode === "source" && canSourceComment && (

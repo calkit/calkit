@@ -20,6 +20,7 @@ from .fs import *  # noqa: F401,F403
 from .fs import router as fs_router
 from .latex_comments import *  # noqa: F401,F403
 from .latex_comments import router as latex_comments_router
+from .pending_comments import router as pending_comments_router
 from .pipeline import *  # noqa: F401,F403
 from .pipeline import router as pipeline_router
 from .provenance import *  # noqa: F401,F403
@@ -37,3 +38,4 @@ router.include_router(activity_router)
 router.include_router(latex_comments_router)
 router.include_router(collab_requests_router)
 router.include_router(change_sets_router)
+router.include_router(pending_comments_router)

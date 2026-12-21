@@ -46,8 +46,8 @@ import { z } from "zod"
 import ClearableInput from "../Common/ClearableInput"
 import Tooltip from "../Common/Tooltip"
 
-import { type CollabRequestPublic, ProjectsService } from "../../client"
-import useAuth, { isLoggedIn } from "../../hooks/useAuth"
+import { ProjectsService } from "../../client"
+import { isLoggedIn } from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import useProject, {
   useProjectPresentations,
@@ -65,6 +65,7 @@ import {
   matchesQuery,
 } from "../../lib/documents"
 import { handleError } from "../../lib/errors"
+import { getTodoSecretHeaders } from "../../lib/guestAccess"
 import { hasRelativeAssets, inlineRelativeAssets } from "../../lib/htmlAssets"
 import { decodeBase64Utf8 } from "../../lib/strings"
 import LoadingSpinner from "../Common/LoadingSpinner"
@@ -95,13 +96,9 @@ export const documentsSearchSchema = z.object({
   editor_open: z.boolean().optional(),
   // Whether the editor is showing the comment threads in the source
   editor_comments: z.boolean().optional(),
-  // The change set the editor saves suggested changes to, "new" for one
+  // The suggestion the editor saves changes to, by number, "new" for one
   // started on the first save
-  change_set: z.string().optional(),
-  // The request a new change set answers: its link's token, or, for one
-  // sent to the user, its ID
-  request: z.string().optional(),
-  request_id: z.string().optional(),
+  suggestion: z.string().optional(),
   new_open: z.boolean().optional(),
   compare_open: z.boolean().optional(),
   base_ref: z.string().optional(),
@@ -479,23 +476,6 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
     ref?: string
   }
   const ref = search.ref
-  // A request link's token, kept out of addresses servers see: from the
-  // fragment it arrives in, then this tab's storage, so it outlasts
-  // navigating, or, from older links, the query
-  const [requestToken] = useState<string | undefined>(() => {
-    const fromHash =
-      new URLSearchParams(window.location.hash.slice(1)).get("request") ??
-      undefined
-    const key = `calkit:request-token:${accountName}/${projectName}`
-    try {
-      if (fromHash) sessionStorage.setItem(key, fromHash)
-      return (
-        search.request ?? fromHash ?? sessionStorage.getItem(key) ?? undefined
-      )
-    } catch {
-      return search.request ?? fromHash
-    }
-  })
   const routerNavigate = useNavigate()
   const navigate = (change: Partial<DocumentsSearch>, replace = false) =>
     routerNavigate({
@@ -511,123 +491,51 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
   const showToast = useCustomToast()
   // Changes are committed to the default branch, so not offered on another
   const canWrite = userHasWriteAccess && !ref
-  // Others can edit a public project's drafts in a change set of their own,
-  // as can readers of a private one, e.g., answering a request
-  const isGuest =
-    !userHasWriteAccess &&
-    !ref &&
-    (Boolean(projectRequest.data?.is_public) ||
-      projectRequest.data?.current_user_access === "read")
-  // The request answered, by its link, which may let anyone answer it
-  const requestLinkQuery = useQuery({
-    queryKey: ["collab-requests", requestToken],
-    queryFn: () =>
-      ProjectsService.getCollabRequestLink({
-        "X-Collab-Request-Token": requestToken!,
-      }).then((response) => response.data),
-    enabled: Boolean(requestToken),
-  })
-  const requestLink = requestLinkQuery.data
-  // Or one for the user, from their list, shared with the header's count
-  const userRequestsQuery = useQuery({
-    queryKey: ["user", "collab-requests", { sent: false, done: false }],
-    queryFn: () =>
-      ProjectsService.getUserCollabRequests({
-        sent: false,
-        status: "active",
-      }).then((response) => response.data),
-    enabled: Boolean(search.request_id) && isLoggedIn(),
-  })
-  const userRequest = (userRequestsQuery.data ?? []).find(
-    (r) => r.id === search.request_id,
-  )
-  // One to edit, whose saves go straight to the default branch
-  const requestToEdit = requestToken
-    ? requestLink?.action === "edit" && !requestLink.problem
-    : userRequest?.action === "edit"
-  const getRequestNote = (
-    r: Pick<CollabRequestPublic, "message" | "title" | "created_by">,
-  ) =>
-    r.message || r.title
-      ? `${r.created_by ?? "Owner"}: ${r.message || r.title}`
-      : null
-  // Requests open to anyone who can read, e.g., letting the public comment,
-  // used when no other's given
-  const openRequestsQuery = useQuery({
+  // What the viewer can do on the open document, if they can't write:
+  // what a todo granted them, a link they were sent allows, or the public
+  // can, e.g., commenting, and the todo it's for
+  const accessQuery = useQuery({
     queryKey: [
       "projects",
       accountName,
       projectName,
-      "collab-requests",
-      { done: false },
+      "part-access",
+      "current",
+      search.path ?? null,
+      isLoggedIn(),
     ],
     queryFn: () =>
-      ProjectsService.getProjectCollabRequests({
+      ProjectsService.getProjectCurrentPartAccess({
         owner_name: accountName,
         project_name: projectName,
-        status: "active",
+        path: search.path ?? null,
       }).then((response) => response.data),
-    enabled:
-      !userHasWriteAccess &&
-      !ref &&
-      !requestToken &&
-      !search.request_id &&
-      projectRequest.isSuccess,
+    enabled: !userHasWriteAccess && !ref && projectRequest.isSuccess,
   })
-  // Whether an open request covers a path, as the hub checks: a document's
-  // covers its folder, and a folder's, what's in it
-  const getOpenRequest = (
-    action: "comment" | "suggest",
-    path: string | undefined,
-  ) =>
-    (openRequestsQuery.data ?? []).find((r) => {
-      if (!r.is_open || r.action !== action) return false
-      if (r.target_kind === "project" || !path)
-        return r.target_kind === "project"
-      const target = r.target_path ?? ""
-      const root =
-        r.target_kind === "path"
-          ? target
-          : target.split("/").slice(0, -1).join("/")
-      return !root || path === target || path.startsWith(`${root}/`)
-    })
-  const openSuggest = getOpenRequest("suggest", search.path)
-  const requestNote = requestLink
-    ? getRequestNote(requestLink)
-    : openSuggest && !search.request_id
-      ? getRequestNote(openSuggest)
+  const access = userHasWriteAccess || ref ? null : accessQuery.data ?? null
+  const accessNote =
+    access?.todo_title || access?.todo_body
+      ? `${access.todo_created_by ?? "Owner"}: ${
+          access.todo_body || access.todo_title
+        }`
       : null
-  // A request the viewer's comments answer, pending review, for someone who
-  // can't write: its link, its ID, or one open to comment or suggest
-  const getCommentRequest = (path: string): CommentRequest | null => {
-    // Its link, for someone who can write, in case they started answering
-    // before signing in
-    if (ref || (userHasWriteAccess && !requestToken)) return null
-    if (requestToken) {
-      if (!requestLink || requestLink.problem || requestLink.action === "view")
-        return null
-      return {
-        token: requestToken,
-        allowsAnyone:
-          requestLink.identity === "anyone" ||
-          Boolean(requestLink.sign_in_at_submit),
-        signInToSubmit: Boolean(requestLink.sign_in_at_submit),
-        note: getRequestNote(requestLink),
-      }
-    }
-    if (search.request_id) {
-      return { id: search.request_id, allowsAnyone: false }
-    }
-    const open =
-      getOpenRequest("comment", path) ?? getOpenRequest("suggest", path)
-    return open
+  const canComment = ["comment", "suggest", "edit"].includes(
+    access?.action ?? "",
+  )
+  // Others edit drafts in a suggestion of their own, if they can suggest
+  const isGuest = ["suggest", "edit"].includes(access?.action ?? "")
+  // Comments from someone who can't write, going straight into the source
+  // if trusted, or else waiting for a writer to accept them
+  const commentRequest: CommentRequest | null =
+    access && canComment
       ? {
-          id: open.id,
-          allowsAnyone: open.identity === "anyone",
-          note: getRequestNote(open),
+          allowsAnyone: access.via === "link",
+          personal: access.personal ?? false,
+          trusted: access.trusted ?? false,
+          note: accessNote,
+          parentNumber: access.todo_number ?? null,
         }
       : null
-  }
   const getEditableTarget = (doc: Parameters<typeof getEditTarget>[0]) => {
     const target = getEditTarget(doc)
     if (canWrite || (isGuest && target && target.kind !== "latex")) {
@@ -741,9 +649,9 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
   })
-  // Not in a change set left open from before
+  // Not in a suggestion left open from before
   const edit = (doc: ListedDoc) =>
-    navigate({ path: doc.path, editor_open: true, change_set: undefined })
+    navigate({ path: doc.path, editor_open: true, suggestion: undefined })
   const closeViewer = () =>
     navigate({
       path: undefined,
@@ -761,22 +669,32 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
     navigate({
       editor_open: undefined,
       editor_comments: undefined,
-      change_set: undefined,
+      suggestion: undefined,
     })
-  // The user's change sets still going, to resume
-  const { user } = useAuth()
-  const changeSetsQuery = useQuery({
-    queryKey: ["projects", accountName, projectName, "change-sets"],
+  // The user's suggestions still going, to resume
+  const suggestionsQuery = useQuery({
+    queryKey: [
+      "projects",
+      accountName,
+      projectName,
+      "todos",
+      { kind: "suggestion", mine: true },
+    ],
     queryFn: () =>
-      ProjectsService.getProjectChangeSets({
+      ProjectsService.getProjectTodos({
         owner_name: accountName,
         project_name: projectName,
+        kind: "suggestion",
+        mine: true,
+        ...getTodoSecretHeaders(accountName, projectName),
       }).then((response) => response.data),
-    enabled: Boolean(user) && !ref,
+    enabled: !ref,
   })
   // Those still going on a document, which resuming opens
-  const changeSets = (changeSetsQuery.data ?? []).filter(
-    (s) => (s.status === "open" || s.status === "submitted") && s.doc_path,
+  const suggestions = (suggestionsQuery.data ?? []).filter(
+    (s) =>
+      (s.suggestion_state === "draft" || s.suggestion_state === "submitted") &&
+      s.doc_path,
   )
   const labelMutation = useMutation({
     mutationFn: (vars: { path: string; category: DocCategory; kind: string }) =>
@@ -859,21 +777,21 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
             </Portal>
           </Menu>
         )}
-        {changeSets.length > 0 && (
+        {suggestions.length > 0 && (
           <Menu>
             <MenuButton as={Button} size="xs" variant="outline">
-              Suggestions ({changeSets.length})
+              Suggestions ({suggestions.length})
             </MenuButton>
             <Portal>
               <MenuList zIndex="popover">
-                {changeSets.map((s) => (
+                {suggestions.map((s) => (
                   <MenuItem
                     key={s.id}
                     onClick={() =>
                       navigate({
                         path: s.doc_path ?? undefined,
                         editor_open: true,
-                        change_set: s.id,
+                        suggestion: String(s.number),
                       })
                     }
                   >
@@ -1085,9 +1003,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
               canWrite={canWrite}
               userHasWriteAccess={userHasWriteAccess}
               isPublic={Boolean(projectRequest.data?.is_public)}
-              commentRequest={getCommentRequest(
-                selected.sourcePath ?? selected.path,
-              )}
+              commentRequest={commentRequest}
               onClose={closeViewer}
               onEdit={
                 getEditableTarget(selected) ? () => edit(selected) : undefined
@@ -1198,9 +1114,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
           gitRef={ref}
           canWrite={canWrite}
           userHasWriteAccess={userHasWriteAccess}
-          commentRequest={getCommentRequest(
-            selected.sourcePath ?? selected.path,
-          )}
+          commentRequest={commentRequest}
           onClose={closeViewer}
           onEdit={
             getEditableTarget(selected) ? () => edit(selected) : undefined
@@ -1230,38 +1144,20 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
           }
         />
       )}
-      {(userHasWriteAccess || isGuest || Boolean(requestLink)) &&
+      {(userHasWriteAccess || isGuest) &&
         editTarget &&
         editTarget.kind !== "latex" && (
           <DocumentEditor
             // Remade when the documents arrive and name its engine, e.g.,
             // MyST for Markdown a MyST stage builds
-            key={`${search.change_set || !userHasWriteAccess ? "suggest" : "edit"}:${
+            key={`${search.suggestion || !userHasWriteAccess ? "suggest" : "edit"}:${
               getDraftEngine(editTarget.path, selected?.stageKind)?.name
             }`}
             canWrite={userHasWriteAccess}
-            changeSet={search.change_set}
-            onChangeSetChange={(changeSet) =>
-              navigate({ change_set: changeSet }, true)
-            }
-            requestToken={requestToken}
-            requestId={
-              requestToken
-                ? undefined
-                : search.request_id ?? (canWrite ? undefined : openSuggest?.id)
-            }
-            requestAllowsAnyone={
-              requestToken
-                ? (requestLink?.identity === "anyone" ||
-                    Boolean(requestLink?.sign_in_at_submit)) &&
-                  !requestLink?.problem
-                : !search.request_id && openSuggest?.identity === "anyone"
-            }
-            requestSignInToSubmit={Boolean(
-              requestToken && requestLink?.sign_in_at_submit,
-            )}
-            requestToEdit={Boolean(requestToEdit)}
-            requestNote={requestNote}
+            suggestion={search.suggestion}
+            onSuggestionChange={(suggestion) => navigate({ suggestion }, true)}
+            access={access}
+            accessNote={accessNote}
             isPublic={Boolean(projectRequest.data?.is_public)}
             engine={getDraftEngine(editTarget.path, selected?.stageKind)!}
             isOpen

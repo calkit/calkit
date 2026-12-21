@@ -149,40 +149,17 @@ export default function Topbar() {
       toReopen.onOpen()
     }
   }, [])
-  // Requests waiting on the user, counted beside Collaboration
-  const requestsQuery = useQuery({
-    queryKey: ["user", "collab-requests", { sent: false, done: false }],
+  // Todos waiting on the user, counted beside Collaboration
+  const todosQuery = useQuery({
+    queryKey: ["user", "todos", { view: "for-you", status: "open" }],
     queryFn: () =>
-      ProjectsService.getUserCollabRequests({
-        sent: false,
-        status: "active",
-      }).then((response) => response.data),
-    enabled: Boolean(user),
-  })
-  // And others' suggestions and comments waiting on their review, counted
-  // without asking GitHub about each
-  const reviewsQuery = useQuery({
-    queryKey: ["user", "change-sets", "to-review", "count"],
-    queryFn: () =>
-      ProjectsService.getUserChangeSetsToReview({ refresh: false }).then(
+      ProjectsService.getUserTodos({ view: "for-you", status: "open" }).then(
         (response) => response.data,
       ),
     enabled: Boolean(user),
-    staleTime: 5 * 60 * 1000,
+    staleTime: 60 * 1000,
   })
-  const commentsQuery = useQuery({
-    queryKey: ["user", "pending-comments", "to-review"],
-    queryFn: () =>
-      ProjectsService.getUserPendingCommentsToReview().then(
-        (response) => response.data,
-      ),
-    enabled: Boolean(user),
-    staleTime: 5 * 60 * 1000,
-  })
-  const nPending =
-    (requestsQuery.data ?? []).filter((r) => r.status === "pending").length +
-    (reviewsQuery.data ?? []).length +
-    (commentsQuery.data ?? []).length
+  const nPending = (todosQuery.data ?? []).length
   const getCount = (link: NavItem) =>
     link.to === "/collaboration" ? nPending : undefined
   const renderLinks = (items: NavItem[]) =>

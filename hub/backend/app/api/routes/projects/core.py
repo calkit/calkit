@@ -1805,6 +1805,9 @@ class ProjectPatch(BaseModel):
     # Whether making it public lets anyone with their links view its Google
     # files too, whose speaker notes and skipped slides an export leaves out
     share_google_files: bool = False
+    # Whether anyone who can read it and signs in with GitHub can comment or
+    # suggest changes without being asked
+    public_collab: Literal["off", "comment", "suggest"] | None = None
 
 
 @router.patch("/projects/{owner_name}/{project_name}")
@@ -2005,6 +2008,14 @@ def patch_project(
             is_public=req.is_public,
             n_buckets=n_buckets,
         )
+    # Opening a private project to its readers is an admin's call
+    if req.public_collab is not None:
+        if not project.is_public and project.current_user_access not in (
+            "admin",
+            "owner",
+        ):
+            raise HTTPException(403, "Admin access required")
+        project.public_collab = req.public_collab
     session.commit()
     session.refresh(project)
     _raise_for_google_files_left_shared(

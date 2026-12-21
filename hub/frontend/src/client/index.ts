@@ -17,6 +17,7 @@ export {
   UsersService,
 } from "./sdk.gen"
 export type {
+  AccessCurrent,
   AccessLinkCreated,
   AccessLinkCurrent,
   AccessLinkPatch,
@@ -416,6 +417,11 @@ export type {
   GetProjectContentsErrors,
   GetProjectContentsResponse,
   GetProjectContentsResponses,
+  GetProjectCurrentPartAccessData,
+  GetProjectCurrentPartAccessError,
+  GetProjectCurrentPartAccessErrors,
+  GetProjectCurrentPartAccessResponse,
+  GetProjectCurrentPartAccessResponses,
   GetProjectData,
   GetProjectDatasetCsvData,
   GetProjectDatasetCsvError,

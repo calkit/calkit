@@ -175,6 +175,8 @@ import type {
   GetProjectContents2Responses,
   GetProjectContentsErrors,
   GetProjectContentsResponses,
+  GetProjectCurrentPartAccessErrors,
+  GetProjectCurrentPartAccessResponses,
   GetProjectDatasetCsvErrors,
   GetProjectDatasetCsvResponses,
   GetProjectDatasetErrors,
@@ -10641,6 +10643,51 @@ export class ProjectsService {
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
       url: "/projects/{owner_name}/{project_name}/part-access",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Get Project Current Part Access
+   *
+   * What the user, or whoever has the request's link, can do on a path
+   * in a project, e.g., to show a reviewer where to comment.
+   */
+  public static getProjectCurrentPartAccess<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      path?: string | null
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectCurrentPartAccessResponses,
+    GetProjectCurrentPartAccessErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "query", key: "path" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectCurrentPartAccessResponses,
+      GetProjectCurrentPartAccessErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/part-access/current",
       ...options,
       ...params,
     })

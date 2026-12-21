@@ -4,9 +4,10 @@
 !!! note
     This document was drafted by Anthropic's Claude Code from discussions
     with Pete.
-    It's the design the collaboration work is being rebuilt on,
-    replacing the branch's `CollabRequest` and `ChangeSet` models,
-    so parts of it aren't built yet.
+    It's the design the collaboration work was rebuilt on,
+    replacing the branch's `CollabRequest` and `ChangeSet` models.
+    Not built yet: GitHub issues and webhooks,
+    and comments made outside the hub becoming todos.
 
 <!-- TODO: needs human review -->
 

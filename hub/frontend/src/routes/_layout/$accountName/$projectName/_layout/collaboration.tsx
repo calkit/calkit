@@ -1,18 +1,18 @@
 /**
- * A project's collaboration page: who's in it, with invitations, requests
- * to work on parts of it, whether the public can comment or suggest
- * changes, and change sets people have made, kept as history.
+ * A project's collaboration page: its todos, e.g., reviews asked for and
+ * comments to address, who's in it, with invitations, the links and access
+ * to parts of it given out, and whether the public can comment or suggest
+ * changes.
  */
 import {
   Badge,
   Box,
   Button,
   ButtonGroup,
-  Checkbox,
   Flex,
   HStack,
   Heading,
-  Link,
+  IconButton,
   Menu,
   MenuButton,
   MenuItem,
@@ -33,18 +33,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
 import type { AxiosError } from "axios"
 import { BsThreeDotsVertical } from "react-icons/bs"
-import { FiTrash } from "react-icons/fi"
+import { FiCopy, FiTrash } from "react-icons/fi"
 import { z } from "zod"
 
-import {
-  type ChangeSetPublic,
-  type CollabRequestPublic,
-  ProjectsService,
-} from "../../../../../client"
+import { type PartAccessPublic, ProjectsService } from "../../../../../client"
 import Delete from "../../../../../components/Common/DeleteAlert"
 import AddCollaborator from "../../../../../components/Projects/AddCollaborator"
-import CollabRequestModal from "../../../../../components/Projects/CollabRequestModal"
-import { timeAgo } from "../../../../../components/Projects/RecentChanges"
+import TodoModal from "../../../../../components/Projects/TodoModal"
+import Todos from "../../../../../components/Projects/Todos"
 import useAuth from "../../../../../hooks/useAuth"
 import useCustomToast from "../../../../../hooks/useCustomToast"
 import useProject from "../../../../../hooks/useProject"
@@ -54,10 +50,11 @@ export const collaborationSearchSchema = z.object({
   add_collaborator: z.boolean().optional(),
   // Opens the invitation form
   create_invite: z.boolean().optional(),
-  archived: z.boolean().optional(),
-  mine: z.boolean().optional(),
-  // Requests done, rather than still to do
-  requests_done: z.boolean().optional(),
+  // Opens the form to send a todo
+  new_todo: z.boolean().optional(),
+  // Todos done, rather than still to do
+  done: z.boolean().optional(),
+  board: z.boolean().optional(),
 })
 
 export const Route = createFileRoute(
@@ -67,34 +64,21 @@ export const Route = createFileRoute(
   validateSearch: (search) => collaborationSearchSchema.parse(search),
 })
 
-const STATUS_COLORS: Record<ChangeSetPublic["status"], string> = {
-  open: "blue",
-  submitted: "purple",
-  merged: "green",
-  closed: "gray",
-}
-
-const REQUEST_STATUS_COLORS: Record<CollabRequestPublic["status"], string> = {
-  pending: "yellow",
-  accepted: "blue",
-  completed: "green",
-  cancelled: "gray",
-  declined: "gray",
-}
-
-const ASKS: Record<CollabRequestPublic["action"], string> = {
+const ACTIONS: Record<NonNullable<PartAccessPublic["action"]>, string> = {
   view: "View",
   comment: "Comment",
   suggest: "Suggest",
   edit: "Edit",
 }
 
-// Times from the API are UTC, which some leave unmarked
-const getTimeAgo = (time: string) =>
-  timeAgo(/[zZ]|[+-]\d\d:?\d\d$/.test(time) ? time : `${time}Z`)
+// What part of the project access is to, e.g., a document
+const getPartText = (part: PartAccessPublic) =>
+  part.target_kind === "project" || !part.target_path
+    ? "Whole project"
+    : part.target_path
 
-// Whether anyone who can read the project may comment or suggest changes
-// without being asked, by an open request, off without one
+// Whether anyone who can read the project and signs in with GitHub may
+// comment or suggest changes without being asked
 function OpenToPublic() {
   const { accountName, projectName } = Route.useParams()
   const queryClient = useQueryClient()
@@ -105,303 +89,312 @@ function OpenToPublic() {
   )
   const isPublic = Boolean(projectRequest.data?.is_public)
   const canChange = userHasAdminAccess || (userHasWriteAccess && isPublic)
-  const requestsQuery = useQuery({
-    queryKey: [
-      "projects",
-      accountName,
-      projectName,
-      "collab-requests",
-      { done: false },
-    ],
-    queryFn: () =>
-      ProjectsService.getProjectCollabRequests({
-        owner_name: accountName,
-        project_name: projectName,
-        status: "active",
-      }).then((response) => response.data),
-    enabled: canChange,
-  })
-  const current = (requestsQuery.data ?? []).find(
-    (r) =>
-      r.is_open &&
-      r.target_kind === "project" &&
-      (r.action === "comment" || r.action === "suggest"),
-  )
   const mutation = useMutation({
-    mutationFn: async (next: { action: "off" | "comment" | "suggest" }) => {
-      if (current) {
-        await ProjectsService.patchProjectCollabRequest({
-          owner_name: accountName,
-          project_name: projectName,
-          request_id: current.id,
-          collabRequestPatch: { status: "cancelled" },
-        })
-      }
-      if (next.action === "off") return
-      await ProjectsService.postProjectCollabRequest({
+    mutationFn: (publicCollab: "off" | "comment" | "suggest") =>
+      ProjectsService.patchProject({
         owner_name: accountName,
         project_name: projectName,
-        collabRequestPost: {
-          action: next.action,
-          target_kind: "project",
-          // In their forks, so CI runs them as any outsider's
-          identity: "github",
-          link: false,
-        },
-      })
-    },
+        projectPatch: { public_collab: publicCollab },
+      }),
     onSettled: () =>
       queryClient.invalidateQueries({
-        queryKey: ["projects", accountName, projectName, "collab-requests"],
+        queryKey: ["projects", accountName, projectName],
+        exact: true,
       }),
     onError: (err: AxiosError) => handleError(err, showToast),
   })
   if (!canChange) return null
-  const action = current?.action ?? "off"
+  const value =
+    mutation.isPending && mutation.variables
+      ? mutation.variables
+      : projectRequest.data?.public_collab ?? "off"
   return (
     <Box mt={8}>
       <Heading size="md" mb={2}>
         {isPublic ? "Open to public" : "Open to readers"}
       </Heading>
-      <HStack spacing={3}>
-        <Select
-          size="sm"
-          maxW="200px"
-          value={action}
-          isDisabled={requestsQuery.isPending || mutation.isPending}
-          onChange={(e) =>
-            mutation.mutate({
-              action: e.target.value as "off" | "comment" | "suggest",
-            })
-          }
-        >
-          <option value="off">Off</option>
-          <option value="comment">Comments</option>
-          <option value="suggest">Suggestions</option>
-        </Select>
-      </HStack>
+      <Select
+        size="sm"
+        maxW="200px"
+        value={value}
+        isDisabled={mutation.isPending}
+        onChange={(e) =>
+          mutation.mutate(e.target.value as "off" | "comment" | "suggest")
+        }
+      >
+        <option value="off">Off</option>
+        <option value="comment">Comments</option>
+        <option value="suggest">Suggestions</option>
+      </Select>
       <Text color="ui.dim" fontSize="sm" mt={1}>
-        {action === "off"
-          ? "Only people asked can comment or suggest"
-          : "GitHub sign-in needed; changes go in their forks, as pull requests"}
+        {value === "off"
+          ? "Only people sent todos or links can comment or suggest"
+          : value === "comment"
+            ? "GitHub sign-in needed; writers accept comments"
+            : "GitHub sign-in needed; changes go in their forks, as pull requests"}
       </Text>
     </Box>
   )
 }
 
-function Requests() {
+// The project's todos, open or done, with the form to send one
+function ProjectTodos() {
   const { accountName, projectName } = Route.useParams()
-  const { requests_done } = Route.useSearch()
+  const { done, board, new_todo } = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
-  const queryClient = useQueryClient()
-  const showToast = useCustomToast()
-  const newModal = useDisclosure()
   const { userHasWriteAccess, projectRequest } = useProject(
     accountName,
     projectName,
   )
-  const requestsQuery = useQuery({
-    queryKey: [
-      "projects",
-      accountName,
-      projectName,
-      "collab-requests",
-      { done: Boolean(requests_done) },
-    ],
+  const status = board ? "all" : done ? "closed" : "open"
+  const todosQuery = useQuery({
+    queryKey: ["projects", accountName, projectName, "todos", { status }],
     queryFn: () =>
-      ProjectsService.getProjectCollabRequests({
+      ProjectsService.getProjectTodos({
         owner_name: accountName,
         project_name: projectName,
-        status: requests_done ? "done" : "active",
+        status,
       }).then((response) => response.data),
   })
-  const statusMutation = useMutation({
-    mutationFn: (vars: {
-      id: string
-      status: CollabRequestPublic["status"]
-    }) =>
-      ProjectsService.patchProjectCollabRequest({
-        owner_name: accountName,
-        project_name: projectName,
-        request_id: vars.id,
-        collabRequestPatch: { status: vars.status },
-      }).then((response) => response.data),
-    onSuccess: () =>
-      queryClient.invalidateQueries({
-        queryKey: ["projects", accountName, projectName, "collab-requests"],
-      }),
-    onError: (err: AxiosError) => handleError(err, showToast),
-  })
-  const requests = requestsQuery.data ?? []
-  const getRecipient = (r: CollabRequestPublic) =>
-    r.direction === "inbound"
-      ? `Inbound from ${r.created_by ?? "someone"}`
-      : r.is_open
-        ? projectRequest.data?.is_public
-          ? "Public"
-          : "Readers"
-        : r.recipient_name ||
-          r.recipient_account_name ||
-          r.recipient_email ||
-          "Anyone with link"
+  const setSearch = (next: {
+    done?: boolean
+    board?: boolean
+    new_todo?: boolean
+  }) =>
+    navigate({
+      search: (prev) => {
+        const merged = { ...prev, ...next }
+        return {
+          ...merged,
+          done: merged.done || undefined,
+          board: merged.board || undefined,
+          new_todo: merged.new_todo || undefined,
+        }
+      },
+    })
   return (
-    <Box mt={8}>
-      <Flex align="center" gap={3} mb={2} wrap="wrap">
-        <Heading size="md">Requests</Heading>
-        <ButtonGroup size="xs" isAttached variant="outline">
-          <Button
-            isActive={!requests_done}
-            onClick={() =>
-              navigate({
-                search: (prev) => ({ ...prev, requests_done: undefined }),
-              })
-            }
-          >
-            Active
-          </Button>
-          <Button
-            isActive={Boolean(requests_done)}
-            onClick={() =>
-              navigate({ search: (prev) => ({ ...prev, requests_done: true }) })
-            }
-          >
-            Done
-          </Button>
-        </ButtonGroup>
-        <Box flex="1" />
+    <Box mb={8}>
+      <Flex align="center" gap={3} mb={3} wrap="wrap">
+        <Heading size="md">Todos</Heading>
         {userHasWriteAccess && (
-          <Button size="sm" variant="primary" onClick={newModal.onOpen}>
-            New request
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={() => setSearch({ new_todo: true })}
+          >
+            New todo
           </Button>
         )}
+        <Box flex="1" />
+        {!board && (
+          <ButtonGroup size="sm" isAttached variant="outline">
+            <Button isActive={!done} onClick={() => setSearch({ done: false })}>
+              Open
+            </Button>
+            <Button
+              isActive={Boolean(done)}
+              onClick={() => setSearch({ done: true })}
+            >
+              Done
+            </Button>
+          </ButtonGroup>
+        )}
+        <ButtonGroup size="sm" isAttached variant="outline">
+          <Button isActive={!board} onClick={() => setSearch({ board: false })}>
+            List
+          </Button>
+          <Button
+            isActive={Boolean(board)}
+            onClick={() => setSearch({ board: true })}
+          >
+            Board
+          </Button>
+        </ButtonGroup>
       </Flex>
+      <Todos
+        todos={todosQuery.data ?? []}
+        isLoading={todosQuery.isPending}
+        board={Boolean(board)}
+        emptyText={done ? "Nothing done" : "Nothing to do"}
+      />
       {userHasWriteAccess && (
-        <CollabRequestModal
-          isOpen={newModal.isOpen}
-          onClose={newModal.onClose}
+        <TodoModal
+          isOpen={Boolean(new_todo)}
+          onClose={() => setSearch({ new_todo: false })}
           ownerName={accountName}
           projectName={projectName}
           isPublic={Boolean(projectRequest.data?.is_public)}
         />
       )}
-      {requestsQuery.isPending ? (
-        <SkeletonText noOfLines={2} />
-      ) : !requests.length ? (
-        <Text color="ui.dim" fontSize="sm">
-          {requests_done ? "No requests done" : "No active requests"}
-        </Text>
+    </Box>
+  )
+}
+
+// Links given out and access to parts of the project, for writers to copy
+// or take back
+function Links() {
+  const { accountName, projectName } = Route.useParams()
+  const queryClient = useQueryClient()
+  const showToast = useCustomToast()
+  const { userHasWriteAccess } = useProject(accountName, projectName)
+  const linksKey = ["projects", accountName, projectName, "access-links"]
+  const partsKey = ["projects", accountName, projectName, "part-access"]
+  const linksQuery = useQuery({
+    queryKey: linksKey,
+    queryFn: () =>
+      ProjectsService.getProjectAccessLinks({
+        owner_name: accountName,
+        project_name: projectName,
+      }).then((response) => response.data),
+    enabled: userHasWriteAccess,
+  })
+  const partsQuery = useQuery({
+    queryKey: partsKey,
+    queryFn: () =>
+      ProjectsService.getProjectPartAccess({
+        owner_name: accountName,
+        project_name: projectName,
+      }).then((response) => response.data),
+    enabled: userHasWriteAccess,
+  })
+  const revokeMutation = useMutation({
+    mutationFn: (linkId: string) =>
+      ProjectsService.patchProjectAccessLink({
+        owner_name: accountName,
+        project_name: projectName,
+        link_id: linkId,
+        accessLinkPatch: { revoked: true },
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: linksKey })
+      queryClient.invalidateQueries({ queryKey: partsKey })
+    },
+    onError: (err: AxiosError) => handleError(err, showToast),
+  })
+  const removeMutation = useMutation({
+    mutationFn: (partAccessId: string) =>
+      ProjectsService.deleteProjectPartAccess({
+        owner_name: accountName,
+        project_name: projectName,
+        part_access_id: partAccessId,
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: partsKey }),
+    onError: (err: AxiosError) => handleError(err, showToast),
+  })
+  if (!userHasWriteAccess) return null
+  const links = (linksQuery.data ?? []).filter((l) => !l.revoked)
+  // Granted to people, since a link's are listed with it
+  const parts = (partsQuery.data ?? []).filter((p) => p.account_name)
+  const copy = async (url: string) => {
+    await navigator.clipboard.writeText(url)
+    showToast("Copied", "Link copied", "success")
+  }
+  return (
+    <Box mb={8}>
+      <Heading size="md" mb={3}>
+        Links and access
+      </Heading>
+      {!links.length && !parts.length ? (
+        <Text color="ui.dim">No links or access given out</Text>
       ) : (
         <TableContainer>
           <Table size="sm">
             <Thead>
               <Tr>
-                <Th>What</Th>
-                <Th>To</Th>
-                <Th>Request for</Th>
-                <Th>Status</Th>
-                <Th>Due</Th>
-                <Th isNumeric>Suggestions</Th>
+                <Th>For</Th>
+                <Th>Access</Th>
+                <Th>Todo</Th>
+                <Th>Uses</Th>
+                <Th>Expires</Th>
                 <Th />
               </Tr>
             </Thead>
             <Tbody>
-              {requests.map((r) => (
-                <Tr key={r.id}>
-                  <Td maxW="280px" isTruncated title={r.message ?? undefined}>
-                    {r.title || r.target_path || "Whole project"}
-                  </Td>
-                  <Td maxW="220px" isTruncated>
-                    {getRecipient(r)}
-                  </Td>
-                  <Td>{ASKS[r.action]}</Td>
+              {links.map((link) => (
+                <Tr key={link.id}>
                   <Td>
-                    <Badge colorScheme={REQUEST_STATUS_COLORS[r.status]}>
-                      {r.status === "accepted" ? "in progress" : r.status}
-                    </Badge>
+                    {link.recipient_name ??
+                      link.recipient_email ??
+                      (link.identity === "anyone"
+                        ? "Anyone with link"
+                        : "Any Calkit account")}
                   </Td>
-                  <Td
-                    color={
-                      r.due && new Date(r.due) < new Date() && !requests_done
-                        ? "red.500"
-                        : undefined
-                    }
-                  >
-                    {r.due ? new Date(r.due).toLocaleDateString() : ""}
-                  </Td>
-                  <Td isNumeric>{r.n_change_sets}</Td>
                   <Td>
-                    {userHasWriteAccess && (
-                      <ButtonGroup size="xs" variant="outline">
-                        {r.url && (
-                          <Button
-                            onClick={async () => {
-                              try {
-                                await navigator.clipboard.writeText(r.url!)
-                                showToast("Link copied", "", "success")
-                              } catch {
-                                showToast("Couldn't copy link", r.url!, "error")
-                              }
-                            }}
-                          >
-                            Copy link
-                          </Button>
-                        )}
-                        {r.direction === "outbound" &&
-                          (r.status === "pending" ||
-                            r.status === "accepted") && (
-                            <>
-                              <Button
-                                onClick={() =>
-                                  statusMutation.mutate({
-                                    id: r.id,
-                                    status: "completed",
-                                  })
-                                }
-                              >
-                                Mark completed
-                              </Button>
-                              <Button
-                                onClick={() =>
-                                  statusMutation.mutate({
-                                    id: r.id,
-                                    status: "cancelled",
-                                  })
-                                }
-                              >
-                                Cancel
-                              </Button>
-                            </>
-                          )}
-                        {r.direction === "inbound" &&
-                          r.status === "pending" && (
-                            <Button
-                              onClick={() =>
-                                statusMutation.mutate({
-                                  id: r.id,
-                                  status: "declined",
-                                })
-                              }
-                            >
-                              Decline
-                            </Button>
-                          )}
-                        {r.direction === "outbound" &&
-                          r.status !== "pending" &&
-                          r.status !== "accepted" &&
-                          r.status !== "cancelled" && (
-                            <Button
-                              onClick={() =>
-                                statusMutation.mutate({
-                                  id: r.id,
-                                  status: "pending",
-                                })
-                              }
-                            >
-                              Reopen
-                            </Button>
-                          )}
-                      </ButtonGroup>
+                    {link.role ? (
+                      <Badge>{link.role}</Badge>
+                    ) : (
+                      (link.part_access ?? []).map((part) => (
+                        <Text key={part.id} fontSize="sm">
+                          {ACTIONS[part.action ?? "view"]} {getPartText(part)}
+                          {part.trusted ? " (trusted)" : ""}
+                        </Text>
+                      ))
                     )}
+                  </Td>
+                  <Td>{link.todo_number ? `#${link.todo_number}` : ""}</Td>
+                  <Td>
+                    {link.use_count ?? 0}
+                    {link.max_uses ? `/${link.max_uses}` : ""}
+                  </Td>
+                  <Td>
+                    {link.expires
+                      ? new Date(link.expires).toLocaleDateString()
+                      : "Never"}
+                  </Td>
+                  <Td>
+                    <HStack spacing={1} justify="flex-end">
+                      {link.url && (
+                        <IconButton
+                          size="xs"
+                          aria-label="Copy link"
+                          title="Copy link"
+                          icon={<FiCopy />}
+                          onClick={() => copy(link.url!)}
+                        />
+                      )}
+                      <Button
+                        size="xs"
+                        isLoading={
+                          revokeMutation.isPending &&
+                          revokeMutation.variables === link.id
+                        }
+                        onClick={() => revokeMutation.mutate(link.id)}
+                      >
+                        Revoke
+                      </Button>
+                    </HStack>
+                  </Td>
+                </Tr>
+              ))}
+              {parts.map((part) => (
+                <Tr key={part.id}>
+                  <Td>{part.account_name}</Td>
+                  <Td>
+                    <Text fontSize="sm">
+                      {ACTIONS[part.action ?? "view"]} {getPartText(part)}
+                      {part.trusted ? " (trusted)" : ""}
+                    </Text>
+                  </Td>
+                  <Td>{part.todo_number ? `#${part.todo_number}` : ""}</Td>
+                  <Td />
+                  <Td>
+                    {part.expires
+                      ? new Date(part.expires).toLocaleDateString()
+                      : "Never"}
+                  </Td>
+                  <Td>
+                    <HStack justify="flex-end">
+                      <Button
+                        size="xs"
+                        isLoading={
+                          removeMutation.isPending &&
+                          removeMutation.variables === part.id
+                        }
+                        onClick={() => removeMutation.mutate(part.id)}
+                      >
+                        Remove
+                      </Button>
+                    </HStack>
                   </Td>
                 </Tr>
               ))}
@@ -461,201 +454,6 @@ const ActionsMenu = ({
   )
 }
 
-function ChangeSets() {
-  const { accountName, projectName } = Route.useParams()
-  const { archived, mine } = Route.useSearch()
-  const navigate = useNavigate({ from: Route.fullPath })
-  const queryClient = useQueryClient()
-  const showToast = useCustomToast()
-  const { userHasWriteAccess } = useProject(accountName, projectName)
-  // Writers see everyone's, unless they ask for only theirs, which isn't
-  // known till the project loads
-  const showEveryone = Boolean(userHasWriteAccess && !mine)
-  const changeSetsQuery = useQuery({
-    queryKey: [
-      "projects",
-      accountName,
-      projectName,
-      "change-sets",
-      { archived: Boolean(archived), everyone: showEveryone },
-    ],
-    queryFn: () =>
-      ProjectsService.getProjectChangeSets({
-        owner_name: accountName,
-        project_name: projectName,
-        archived: Boolean(archived),
-        everyone: showEveryone,
-      }).then((response) => response.data),
-  })
-  const archiveMutation = useMutation({
-    mutationFn: (vars: { id: string; archived: boolean }) =>
-      ProjectsService.patchProjectChangeSet({
-        owner_name: accountName,
-        project_name: projectName,
-        change_set_id: vars.id,
-        changeSetPatch: { archived: vars.archived },
-      }).then((response) => response.data),
-    onSuccess: () =>
-      queryClient.invalidateQueries({
-        queryKey: ["projects", accountName, projectName, "change-sets"],
-      }),
-    onError: (err: AxiosError) => handleError(err, showToast),
-  })
-  const { user } = useAuth()
-  const changeSets = changeSetsQuery.data ?? []
-  return (
-    <Box mt={8}>
-      <Flex align="center" gap={3} mb={2} wrap="wrap">
-        <Heading size="md">Suggestions</Heading>
-        <ButtonGroup size="xs" isAttached variant="outline">
-          <Button
-            isActive={!archived}
-            onClick={() =>
-              navigate({ search: (prev) => ({ ...prev, archived: undefined }) })
-            }
-          >
-            Open
-          </Button>
-          <Button
-            isActive={Boolean(archived)}
-            onClick={() =>
-              navigate({ search: (prev) => ({ ...prev, archived: true }) })
-            }
-          >
-            Archived
-          </Button>
-        </ButtonGroup>
-        {userHasWriteAccess && (
-          <Checkbox
-            size="sm"
-            isChecked={Boolean(mine)}
-            onChange={(e) =>
-              navigate({
-                search: (prev) => ({
-                  ...prev,
-                  mine: e.target.checked || undefined,
-                }),
-              })
-            }
-          >
-            Mine only
-          </Checkbox>
-        )}
-      </Flex>
-      {changeSetsQuery.isPending ? (
-        <SkeletonText noOfLines={2} />
-      ) : !changeSets.length ? (
-        <Text color="ui.dim" fontSize="sm">
-          {archived ? "No archived suggestions" : "No open suggestions"}
-        </Text>
-      ) : (
-        <TableContainer>
-          <Table size="sm">
-            <Thead>
-              <Tr>
-                <Th>#</Th>
-                <Th>Title</Th>
-                {showEveryone && <Th>By</Th>}
-                <Th>Saves to</Th>
-                <Th>Status</Th>
-                <Th isNumeric>Commits</Th>
-                <Th>Updated</Th>
-                <Th />
-              </Tr>
-            </Thead>
-            <Tbody>
-              {changeSets.map((s) => {
-                const mine = s.user_id === user?.id
-                const resumable =
-                  mine &&
-                  !s.archived &&
-                  Boolean(s.doc_path) &&
-                  (s.status === "open" || s.status === "submitted")
-                return (
-                  <Tr key={s.id}>
-                    <Td>{s.number}</Td>
-                    <Td maxW="320px" isTruncated>
-                      {s.title || s.doc_path || "Untitled"}
-                      {s.request_id && (
-                        <Badge ml={2} variant="outline" title="Answers request">
-                          Request
-                        </Badge>
-                      )}
-                    </Td>
-                    {showEveryone && <Td>{s.author}</Td>}
-                    <Td>
-                      <Text as="span" color="ui.dim">
-                        {s.direct
-                          ? "default branch"
-                          : s.fork
-                            ? `${s.fork} fork`
-                            : "branch"}
-                      </Text>
-                    </Td>
-                    <Td>
-                      <Badge colorScheme={STATUS_COLORS[s.status]}>
-                        {s.status}
-                      </Badge>
-                      {s.pr_url && (
-                        <Link href={s.pr_url} isExternal ml={2} fontSize="sm">
-                          PR #{s.pr_number}
-                        </Link>
-                      )}
-                    </Td>
-                    <Td isNumeric>{s.n_commits}</Td>
-                    <Td color="ui.dim">{getTimeAgo(s.updated)}</Td>
-                    <Td>
-                      <Flex gap={2} justify="flex-end">
-                        {resumable && (
-                          <Button
-                            size="xs"
-                            variant="primary"
-                            onClick={() =>
-                              navigate({
-                                to: "/$accountName/$projectName/documents",
-                                params: { accountName, projectName },
-                                search: {
-                                  path: s.doc_path ?? undefined,
-                                  editor_open: Boolean(s.doc_path) || undefined,
-                                  change_set: s.id,
-                                },
-                              })
-                            }
-                          >
-                            Resume
-                          </Button>
-                        )}
-                        {mine && (
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            isLoading={
-                              archiveMutation.isPending &&
-                              archiveMutation.variables?.id === s.id
-                            }
-                            onClick={() =>
-                              archiveMutation.mutate({
-                                id: s.id,
-                                archived: !s.archived,
-                              })
-                            }
-                          >
-                            {s.archived ? "Unarchive" : "Archive"}
-                          </Button>
-                        )}
-                      </Flex>
-                    </Td>
-                  </Tr>
-                )
-              })}
-            </Tbody>
-          </Table>
-        </TableContainer>
-      )}
-    </Box>
-  )
-}
-
 function Collaboration() {
   const { accountName, projectName } = Route.useParams()
   const { add_collaborator, create_invite } = Route.useSearch()
@@ -694,7 +492,7 @@ function Collaboration() {
           >
             Add GitHub collaborator
           </Button>
-          <CollabRequestModal
+          <TodoModal
             isOpen={!!create_invite}
             onClose={() => setSearch("create_invite", false)}
             ownerName={accountName}
@@ -769,9 +567,9 @@ function Collaboration() {
           )}
         </Table>
       </TableContainer>
+      <ProjectTodos />
+      <Links />
       <OpenToPublic />
-      <Requests />
-      <ChangeSets />
     </Box>
   )
 }

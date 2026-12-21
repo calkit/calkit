@@ -5,6 +5,55 @@ export type ClientOptions = {
 }
 
 /**
+ * AccessCurrent
+ *
+ * What the user, or whoever has the request's link, can do on a path
+ * in a project, and the todo they were sent, if any.
+ */
+export type AccessCurrent = {
+  /**
+   * Action
+   */
+  action?: "view" | "comment" | "suggest" | "edit" | null
+  /**
+   * Trusted
+   */
+  trusted?: boolean
+  /**
+   * Via
+   */
+  via?: "writer" | "grant" | "link" | "public" | null
+  /**
+   * Problem
+   */
+  problem?: string | null
+  /**
+   * Personal
+   */
+  personal?: boolean
+  /**
+   * Recipient Name
+   */
+  recipient_name?: string | null
+  /**
+   * Todo Number
+   */
+  todo_number?: number | null
+  /**
+   * Todo Title
+   */
+  todo_title?: string | null
+  /**
+   * Todo Body
+   */
+  todo_body?: string | null
+  /**
+   * Todo Created By
+   */
+  todo_created_by?: string | null
+}
+
+/**
  * AccessLinkCreated
  */
 export type AccessLinkCreated = {
@@ -5518,6 +5567,10 @@ export type ProjectOptionalExtended = {
    */
   subproject_name?: string | null
   /**
+   * Public Collab
+   */
+  public_collab?: "off" | "comment" | "suggest"
+  /**
    * Calkit Info Keys
    */
   calkit_info_keys?: Array<string> | null
@@ -5559,6 +5612,10 @@ export type ProjectPatch = {
    * Share Google Files
    */
   share_google_files?: boolean
+  /**
+   * Public Collab
+   */
+  public_collab?: "off" | "comment" | "suggest" | null
 }
 
 /**
@@ -5719,6 +5776,10 @@ export type ProjectPublic = {
    * Subproject Name
    */
   subproject_name?: string | null
+  /**
+   * Public Collab
+   */
+  public_collab?: "off" | "comment" | "suggest"
 }
 
 /**
@@ -19580,6 +19641,47 @@ export type GetProjectPartAccessResponses = {
 
 export type GetProjectPartAccessResponse =
   GetProjectPartAccessResponses[keyof GetProjectPartAccessResponses]
+
+export type GetProjectCurrentPartAccessData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: {
+    /**
+     * Path
+     */
+    path?: string | null
+  }
+  url: "/projects/{owner_name}/{project_name}/part-access/current"
+}
+
+export type GetProjectCurrentPartAccessErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectCurrentPartAccessError =
+  GetProjectCurrentPartAccessErrors[keyof GetProjectCurrentPartAccessErrors]
+
+export type GetProjectCurrentPartAccessResponses = {
+  /**
+   * Successful Response
+   */
+  200: AccessCurrent
+}
+
+export type GetProjectCurrentPartAccessResponse =
+  GetProjectCurrentPartAccessResponses[keyof GetProjectCurrentPartAccessResponses]
 
 export type DeleteProjectPartAccessData = {
   body?: never

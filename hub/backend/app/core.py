@@ -187,6 +187,8 @@ INVALID_ACCOUNT_NAMES = [
     "hubs",
     "join",
     "latex",
+    # Access links, at /links#{token}
+    "links",
     "login",
     # Kept for pages about the machines users link to the hub
     "machines",
@@ -210,8 +212,6 @@ INVALID_ACCOUNT_NAMES = [
     "repros",
     "reproduce",
     "reproductions",
-    # Request links, at /requests#{token}
-    "requests",
     "research",
     "reset-password",
     "results",

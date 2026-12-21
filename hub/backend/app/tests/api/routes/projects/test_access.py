@@ -221,6 +221,25 @@ def test_access_links(client: TestClient, db: Session) -> None:
         assert resp.json()["problem"] is None
         assert not resp.json()["needs_sign_in"]
         assert resp.json()["part_access"][0]["trusted"]
+        # Which says what they can do where, as whoever it's for
+        here = f"{base}/part-access/current"
+        resp = client.get(
+            f"{here}?path=paper/fig.png", headers=with_token(part_token)
+        )
+        assert resp.status_code == 200, resp.text
+        current = resp.json()
+        assert (current["action"], current["trusted"], current["via"]) == (
+            "comment",
+            True,
+            "link",
+        )
+        assert current["personal"] and current["recipient_name"] == "Dr. P"
+        resp = client.get(
+            f"{here}?path=data/x.csv", headers=with_token(part_token)
+        )
+        assert resp.json()["action"] is None
+        resp = client.get(f"{here}?path=x", headers=headers[writer.id])
+        assert resp.json()["via"] == "writer"
         # Not another project's
         other = Project(
             name=f"other{suffix}",

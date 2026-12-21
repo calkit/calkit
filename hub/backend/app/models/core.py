@@ -1069,6 +1069,7 @@ class ProjectPublic(ProjectBase):
     )
     superproject_id: uuid.UUID | None = None
     subproject_name: str | None = None
+    public_collab: Literal["off", "comment", "suggest"] = "off"
 
     @model_validator(mode="before")
     @classmethod

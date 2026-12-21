@@ -687,6 +687,88 @@ def get_project_part_access(
     return [to_part_public(session, g) for g in grants]
 
 
+class AccessCurrent(BaseModel):
+    """What the user, or whoever has the request's link, can do on a path
+    in a project, and the todo they were sent, if any."""
+
+    action: Action | None = None
+    trusted: bool = False
+    via: Literal["writer", "grant", "link", "public"] | None = None
+    # Why they can't, if they can't
+    problem: str | None = None
+    # Whether what they make is credited to a link's recipient, rather than
+    # a name they give
+    personal: bool = False
+    recipient_name: str | None = None
+    todo_number: int | None = None
+    todo_title: str | None = None
+    todo_body: str | None = None
+    todo_created_by: str | None = None
+
+
+@router.get("/projects/{owner_name}/{project_name}/part-access/current")
+def get_project_current_part_access(
+    owner_name: str,
+    project_name: str,
+    session: SessionDep,
+    current_user: CurrentUserOptional,
+    path: str | None = None,
+) -> AccessCurrent:
+    """What the user, or whoever has the request's link, can do on a path
+    in a project, e.g., to show a reviewer where to comment."""
+    project = app.projects.get_project(
+        session=session,
+        owner_name=owner_name,
+        project_name=project_name,
+        current_user=current_user,
+        min_access_level="read",
+    )
+    access = get_access(
+        session, project, current_user, normalize_target_path(path)
+    )
+    link = access.link or get_current_link(session)
+    if link is not None and link.project_id != project.id:
+        link = None
+    todo = session.get(Todo, link.todo_id) if link and link.todo_id else None
+    # Otherwise the latest still open granting the user access there
+    if todo is None and current_user is not None and access.via == "grant":
+        grants = session.exec(
+            select(ProjectPartAccess)
+            .where(
+                ProjectPartAccess.project_id == project.id,
+                ProjectPartAccess.user_id == current_user.id,
+                col(ProjectPartAccess.todo_id).is_not(None),
+            )
+            .order_by(col(ProjectPartAccess.created).desc())
+        ).all()
+        for g in grants:
+            t = session.get(Todo, g.todo_id)
+            if (
+                t is not None
+                and t.status == "open"
+                and covers(g, normalize_target_path(path))
+            ):
+                todo = t
+                break
+    creator = todo.created_by if todo else None
+    return AccessCurrent(
+        action=access.action,
+        trusted=access.trusted,
+        via=access.via,
+        problem=access.problem,
+        personal=current_user is None
+        and link is not None
+        and bool(link.recipient_name),
+        recipient_name=link.recipient_name if link else None,
+        todo_number=todo.number if todo else None,
+        todo_title=todo.title if todo else None,
+        todo_body=todo.body if todo else None,
+        todo_created_by=(creator.full_name or creator.account.name)
+        if creator
+        else None,
+    )
+
+
 @router.delete(
     "/projects/{owner_name}/{project_name}/part-access/{part_access_id}"
 )

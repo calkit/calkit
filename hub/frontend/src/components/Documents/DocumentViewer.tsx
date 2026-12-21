@@ -61,15 +61,13 @@ import Tooltip from "../Common/Tooltip"
 
 import {
   type CommentHighlight,
-  type PendingCommentPost,
-  type PendingCommentPublic,
+  type CommentTodoPost,
   type ProjectComment,
   ProjectsService,
   type PublicationLatexDiff,
 } from "../../client"
 import useAuth from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
-import { setGuestEditing, setPostLoginRedirect } from "../../lib/auth"
 import type { DocumentEngine } from "../../lib/documentEngine"
 import { findSelection } from "../../lib/documentEngine"
 import {
@@ -85,6 +83,7 @@ import {
   listDocuments,
 } from "../../lib/documents"
 import { handleError } from "../../lib/errors"
+import { getTodoSecretHeaders, saveTodoSecret } from "../../lib/guestAccess"
 import { commentDate } from "../../lib/latexComments"
 import { classifyPublicationDeps, declaredInputs } from "../../lib/provenance"
 import { decodeBase64Utf8, safeHref } from "../../lib/strings"
@@ -99,7 +98,7 @@ import NotBuiltAlert from "../Common/NotBuiltAlert"
 import type { HtmlSelection } from "../Common/SandboxedHtml"
 import FileContent from "../Files/FileContent"
 import PresentationView from "../Presentations/PresentationView"
-import CollabRequestModal from "../Projects/CollabRequestModal"
+import TodoModal from "../Projects/TodoModal"
 import { DocumentView } from "../Publications/DocumentEditor"
 import PdfAnnotator, {
   AddCommentTip,
@@ -246,23 +245,30 @@ function useHubComments(
   return { query, post, reply, resolve }
 }
 
-// A request to comment, answered by someone who can't write, whose comments
-// go in a change set of theirs, pending review, rather than the default
-// branch: by its link's token, its ID, or open to anyone who can read
+// Access to comment for someone who can't write, e.g., sent a link, whose
+// comments go straight into the source if trusted, or else wait on the hub
+// for a writer to accept them
 export interface CommentRequest {
-  token?: string
-  id?: string
-  // Answerable without signing in
+  // Without signing in, through a link
   allowsAnyone: boolean
-  // But only submitted signed in
-  signInToSubmit?: boolean
+  // Through a link of their own, which says who they are
+  personal?: boolean
+  trusted: boolean
   note?: string | null
+  // The todo they answer, e.g., the ask to review
+  parentNumber?: number | null
 }
 
-// Where the secret making pending comments someone's is kept, for someone
-// not signed in
-const getPendingSecretKey = (ownerName: string, projectName: string) =>
-  `calkit:pending-comment-secret:${ownerName}/${projectName}`
+// A comment waiting on a writer, as the viewer shows it
+interface PendingComment {
+  number: number
+  author: string
+  text: string
+  created: string
+  highlight: string | null
+  pdf_highlight: { [key: string]: unknown } | null
+  thread_id: string | null
+}
 
 // Comment threads kept in a source file, each change committed to it after
 // reading it fresh, so a comment never replaces what others pushed, or,
@@ -285,21 +291,12 @@ function useSourceComments(
   const [source, setSource] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   const [readKey, setReadKey] = useState(0)
-  const anonymous = !user && Boolean(request?.allowsAnyone)
+  // Not signed in, and asked their name, unless the link is their own
+  const anonymous =
+    !user && Boolean(request?.allowsAnyone) && !request?.personal
   const [authorName, setAuthorName] = useState("")
   const [authorEmail, setAuthorEmail] = useState("")
-  const secretKey = getPendingSecretKey(ownerName, projectName)
-  // Kept here too, for a browser not allowing storage
-  const secretRef = useRef<string | null>(null)
-  const getSecretHeaders = (): Record<string, string> => {
-    let secret = secretRef.current
-    try {
-      secret ??= localStorage.getItem(secretKey)
-    } catch {
-      // Not allowed
-    }
-    return secret ? { "X-Pending-Comment-Secret": secret } : {}
-  }
+  const getSecretHeaders = () => getTodoSecretHeaders(ownerName, projectName)
   // As it is on the default branch
   const readSource = async (): Promise<string> => {
     const item = await ProjectsService.getProjectContents({
@@ -339,37 +336,48 @@ function useSourceComments(
   )
   // Those waiting on a writer: all of the document's, for its writers, or
   // else the user's own
-  const pendingKey = ["projects", ownerName, projectName, "pending-comments"]
+  const pendingKey = ["projects", ownerName, projectName, "todos"]
   const pendingQuery = useQuery({
-    queryKey: [...pendingKey, docPath, Boolean(user)],
+    queryKey: [
+      ...pendingKey,
+      { kind: "comment", doc_path: docPath, mine: !canWrite },
+      Boolean(user),
+    ],
     queryFn: () =>
-      ProjectsService.getProjectPendingComments({
+      ProjectsService.getProjectTodos({
         owner_name: ownerName,
         project_name: projectName,
+        kind: "comment",
         doc_path: docPath,
+        mine: !canWrite,
         ...getSecretHeaders(),
       }).then((response) => response.data),
     enabled: Boolean(request) || canWrite,
   })
-  const pending: PendingCommentPublic[] = pendingQuery.data ?? []
+  const pending: PendingComment[] = (pendingQuery.data ?? [])
+    .filter((t) => t.comment_state === "pending")
+    .map((t) => ({
+      number: t.number,
+      author: t.creator,
+      text: t.body ?? "",
+      created: t.created,
+      highlight: t.highlight ?? null,
+      pdf_highlight: t.pdf_highlight ?? null,
+      thread_id: t.thread_id ?? null,
+    }))
   // Made before signing in, theirs once they do, which sends them
   // biome-ignore lint/correctness/useExhaustiveDependencies: claims once signed in
   useEffect(() => {
     if (!user) return
     const headers = getSecretHeaders()
-    if (!headers["X-Pending-Comment-Secret"]) return
-    ProjectsService.postProjectPendingCommentsClaim({
+    if (!headers["X-Todo-Secret"]) return
+    ProjectsService.postProjectCommentTodosClaim({
       owner_name: ownerName,
       project_name: projectName,
       ...headers,
     }).then(
       () => {
-        secretRef.current = null
-        try {
-          localStorage.removeItem(secretKey)
-        } catch {
-          // Not allowed
-        }
+        saveTodoSecret(ownerName, projectName, null)
         queryClient.invalidateQueries({ queryKey: pendingKey })
       },
       () => {},
@@ -389,21 +397,21 @@ function useSourceComments(
       action,
       kept_in: keptIn,
     })
-  // For a writer to accept, throwing, keeping the draft, when it can't be
+  // Straight into the source, if trusted, or else for a writer to accept,
+  // throwing, keeping the draft, when it can't be
   const leave = async (
-    fields: Omit<PendingCommentPost, "doc_path" | "path" | "text">,
+    fields: Omit<CommentTodoPost, "doc_path" | "path" | "text">,
     text: string,
   ) => {
     try {
-      const created = await ProjectsService.postProjectPendingComment({
+      const created = await ProjectsService.postProjectCommentTodo({
         owner_name: ownerName,
         project_name: projectName,
-        pendingCommentPost: {
+        commentTodoPost: {
           doc_path: docPath,
           path: path!,
           text,
-          request_token: request?.token || null,
-          request_id: request?.token ? null : request?.id || null,
+          parent_number: request?.parentNumber ?? null,
           author_name: anonymous ? authorName.trim() || null : null,
           author_email: anonymous ? authorEmail.trim() || null : null,
           ...fields,
@@ -411,15 +419,16 @@ function useSourceComments(
         ...getSecretHeaders(),
       }).then((response) => response.data)
       if (created.secret) {
-        secretRef.current = created.secret
-        try {
-          localStorage.setItem(secretKey, created.secret)
-        } catch {
-          // Not allowed, so they're only theirs till they leave
-        }
+        saveTodoSecret(ownerName, projectName, created.secret)
       }
       await queryClient.invalidateQueries({ queryKey: pendingKey })
-      track("add", "hub")
+      queryClient.invalidateQueries({ queryKey: ["user", "todos"] })
+      const inSource = created.comment_state === "in_source"
+      if (inSource) {
+        setReadKey((k) => k + 1)
+        setReloadKey((k) => k + 1)
+      }
+      track("add", inSource ? "source" : "hub")
     } catch (e) {
       handleError(e as AxiosError, showToast)
       throw e
@@ -457,44 +466,49 @@ function useSourceComments(
     }
   }
   const accept = useMutation({
-    mutationFn: (ids: string[]) =>
-      ProjectsService.postProjectPendingCommentsAcceptance({
+    mutationFn: (numbers: number[]) =>
+      ProjectsService.postProjectCommentTodosAcceptance({
         owner_name: ownerName,
         project_name: projectName,
-        pendingCommentAcceptance: { ids },
+        commentTodoAcceptance: { numbers },
       }).then((response) => response.data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: pendingKey })
       queryClient.invalidateQueries({
         queryKey: ["projects", ownerName, projectName, "latex-comments"],
       })
-      queryClient.invalidateQueries({
-        queryKey: ["user", "pending-comments"],
-      })
+      queryClient.invalidateQueries({ queryKey: ["user", "todos"] })
       setReadKey((k) => k + 1)
       setReloadKey((k) => k + 1)
     },
     onError: (e) => handleError(e as AxiosError, showToast),
   })
+  // Rejected by a writer, or withdrawn by whoever made it, so it's never
+  // in the project's history
   const reject = useMutation({
-    mutationFn: (id: string) =>
-      ProjectsService.deleteProjectPendingComment({
-        owner_name: ownerName,
-        project_name: projectName,
-        comment_id: id,
-        ...getSecretHeaders(),
-      }),
+    mutationFn: (number: number) =>
+      canWrite
+        ? ProjectsService.patchProjectTodo({
+            owner_name: ownerName,
+            project_name: projectName,
+            number,
+            todoPatch: { status: "dismissed" },
+          })
+        : ProjectsService.deleteProjectTodo({
+            owner_name: ownerName,
+            project_name: projectName,
+            number,
+            ...getSecretHeaders(),
+          }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: pendingKey })
-      queryClient.invalidateQueries({
-        queryKey: ["user", "pending-comments"],
-      })
+      queryClient.invalidateQueries({ queryKey: ["user", "todos"] })
     },
     onError: (e) => handleError(e as AxiosError, showToast),
   })
   // As cards, a reply under the thread it's on
   const pendingPanel: PanelComment[] = pending.map((c) => ({
-    id: `pending:${c.id}`,
+    id: `pending:${c.number}`,
     parentId: c.thread_id ?? null,
     authorName: c.author,
     comment: c.text,
@@ -505,6 +519,7 @@ function useSourceComments(
     highlightText: c.highlight ?? null,
     note: "Pending review",
   }))
+  // Trusted comments go straight in, through the hub, too
   const guest = Boolean(request) && !canWrite
   const isPending = (id: string) => id.startsWith("pending:")
   return {
@@ -518,7 +533,7 @@ function useSourceComments(
     guest: guest
       ? {
           anonymous,
-          signInToSend: !user && Boolean(request?.signInToSubmit),
+          trusted: Boolean(request?.trusted),
           authorName,
           setAuthorName,
           authorEmail,
@@ -1249,8 +1264,8 @@ export default function DocumentViewer({
   const pendingPdfHighlights: AnnotationHighlight[] = source.pending
     .filter((c) => c.pdf_highlight?.position)
     .map((c) => ({
-      id: `pending:${c.id}`,
-      dbId: `pending:${c.id}`,
+      id: `pending:${c.number}`,
+      dbId: `pending:${c.number}`,
       position: c.pdf_highlight!.position as AnnotationHighlight["position"],
       content: (c.pdf_highlight!.content ??
         {}) as AnnotationHighlight["content"],
@@ -1783,18 +1798,22 @@ export default function DocumentViewer({
               fontSize="xs"
             >
               <Badge colorScheme="purple" mb={1}>
-                Comments pending review
+                {source.guest.trusted
+                  ? "Comments go into document"
+                  : "Comments pending review"}
               </Badge>
               {commentRequest?.note && (
                 <Text noOfLines={3} title={commentRequest.note}>
                   {commentRequest.note}
                 </Text>
               )}
-              <Text color="ui.dim">
-                {source.pending.length
-                  ? `${source.pending.length} sent for owners to accept`
-                  : "Owners accept them into the document"}
-              </Text>
+              {!source.guest.trusted && (
+                <Text color="ui.dim">
+                  {source.pending.length
+                    ? `${source.pending.length} sent for owners to accept`
+                    : "Owners accept them into the document"}
+                </Text>
+              )}
               {source.guest.anonymous && !source.pending.length && (
                 <HStack mt={1}>
                   <Input
@@ -1816,23 +1835,6 @@ export default function DocumentViewer({
                   />
                 </HStack>
               )}
-              {source.guest.signInToSend && source.pending.length > 0 && (
-                <Button
-                  size="sm"
-                  w="full"
-                  mt={2}
-                  variant="primary"
-                  onClick={() => {
-                    setGuestEditing(`/${ownerName}/${projectName}`)
-                    setPostLoginRedirect(
-                      `${window.location.pathname}${window.location.search}`,
-                    )
-                    navigate({ to: "/login" })
-                  }}
-                >
-                  Sign in to send
-                </Button>
-              )}
             </Box>
           )}
           {canWrite && source.pending.length > 0 && (
@@ -1852,7 +1854,7 @@ export default function DocumentViewer({
                   variant="primary"
                   isLoading={source.accept.isPending}
                   onClick={() =>
-                    source.accept.mutate(source.pending.map((c) => c.id))
+                    source.accept.mutate(source.pending.map((c) => c.number))
                   }
                 >
                   Accept all
@@ -1860,7 +1862,7 @@ export default function DocumentViewer({
               </HStack>
               <Stack spacing={2} maxH="240px" overflowY="auto">
                 {source.pending.map((c) => (
-                  <Box key={c.id} borderTopWidth={1} pt={2}>
+                  <Box key={c.number} borderTopWidth={1} pt={2}>
                     <Text fontSize="xs" fontWeight="semibold">
                       {c.author}
                     </Text>
@@ -1882,7 +1884,7 @@ export default function DocumentViewer({
                         size="xs"
                         variant="outline"
                         isDisabled={source.accept.isPending}
-                        onClick={() => source.accept.mutate([c.id])}
+                        onClick={() => source.accept.mutate([c.number])}
                       >
                         Accept
                       </Button>
@@ -1891,9 +1893,9 @@ export default function DocumentViewer({
                         variant="ghost"
                         isLoading={
                           source.reject.isPending &&
-                          source.reject.variables === c.id
+                          source.reject.variables === c.number
                         }
-                        onClick={() => source.reject.mutate(c.id)}
+                        onClick={() => source.reject.mutate(c.number)}
                       >
                         Reject
                       </Button>
@@ -1922,7 +1924,7 @@ export default function DocumentViewer({
     </>
   )
   const share = canWriteLatest && (
-    <CollabRequestModal
+    <TodoModal
       isOpen={shareModal.isOpen}
       onClose={shareModal.onClose}
       ownerName={ownerName}
@@ -1932,7 +1934,7 @@ export default function DocumentViewer({
         kind: "document",
         path: latestDoc.sourcePath ?? latestDoc.path,
       }}
-      defaultAction="comment"
+      defaultGrant="comment"
     />
   )
   const compare = (

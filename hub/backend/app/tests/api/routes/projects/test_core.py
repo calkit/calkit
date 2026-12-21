@@ -7740,6 +7740,13 @@ def test_patch_project_commits_title_and_description(
         )
         assert resp.status_code == 200, resp.text
         assert repo.head.commit.hexsha == head
+        # Opening it to the public is kept on the hub, not committed
+        resp = client.patch(
+            base, headers=headers, json={"public_collab": "suggest"}
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["public_collab"] == "suggest"
+        assert repo.head.commit.hexsha == head
         # An empty description removes it
         resp = client.patch(base, headers=headers, json={"description": ""})
         assert resp.status_code == 200, resp.text

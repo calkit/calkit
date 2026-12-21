@@ -1,0 +1,190 @@
+# Collaboration
+
+<!-- TODO: needs human review -->
+
+Everyone works on the same project wherever they prefer:
+on their own machine, in the Calkit hub, on Overleaf, or in Word.
+What they contribute ends up in the project.
+This page walks through common ways of working with people,
+by what you want from them.
+
+Anything someone has to do, e.g., review a draft or try another fit,
+is a **todo** on the hub.
+Sending one gives them the access it needs,
+and it waits on your **Collaboration** page until it's done.
+
+## Get a PI's comments on a draft
+
+1. Open the document in the hub and select **Share**.
+2. Enter their email in **To** and their name in **Name**.
+   Set **Access** to **Comment**, and, optionally, a due date and a
+   message saying what you'd like.
+3. Select **Send**.
+
+They're emailed a link of their own,
+which opens the document with commenting on.
+They don't make an account or type their name.
+Their comments go straight into the document,
+credited to them,
+and show up on your Collaboration page to address.
+When they're done, they select **Mark done**,
+which closes the todo.
+
+Anyone holding that link can comment as them,
+so it expires after 30 days by default,
+and you can revoke it from the project's Collaboration page.
+
+## Get comments from someone you don't know well
+
+Share the document as above, but leave **To** empty,
+which makes a link anyone can use, and send it however you like,
+e.g., to a seminar audience or a mailing list.
+They can give a name, which shows as not signed in,
+and an email, which only you see.
+
+Their comments wait on the hub, out of your project,
+until you accept them.
+Open the document to see them, marked "Pending review",
+and select **Accept**, **Reject**, or **Accept all**.
+Accepting writes them into the document;
+rejecting removes them, so they never enter the project's history.
+
+To skip the review for someone you trust,
+turn on **Comments go straight in**.
+
+## Have someone suggest changes to a document
+
+Share the document with **Access** set to **Suggest changes**.
+They edit it in the hub,
+and their saves go in a suggestion of their own,
+which they submit when they're done,
+as a pull request for you to review and merge on GitHub.
+
+Admins can set **Access** to **Edit directly** instead,
+so their saves go straight into the project,
+e.g., for a co-author writing a section.
+
+A todo can be about something that doesn't exist yet,
+e.g., "Write the conclusion" for a section of `paper/paper.tex`,
+in which case it gives access to the document it'll be in.
+
+## Ask someone to change the analysis
+
+On the project's Collaboration page, select **New todo**,
+give it a title saying what to try, e.g., "Try a quadratic fit",
+and set **Path** to the script, notebook, or folder involved.
+Send it to whoever does the analysis by their Calkit username.
+
+They see it on their Collaboration page,
+where either of you can reply,
+e.g., to ask which data to use.
+It shows as **Waiting** while it's your turn to answer,
+and they mark it **Done** once they've pushed the change.
+
+Someone reading the paper can also comment where the result shows up,
+e.g., on a figure's caption or a sentence with a number,
+which the project's writers see on their Collaboration pages,
+and with `calkit list comments` on their machine.
+
+## Work with a co-author on their own machine
+
+On the project's Collaboration page, select **Invite**,
+enter their email or Calkit username,
+and set **Role** to **Write (collaborator)**.
+Select **Add GitHub collaborator** instead to add them to the
+project's GitHub repo directly.
+Members of an organization get access to its projects through their
+role in it.
+
+They clone the project to their machine with:
+
+```sh
+calkit clone {owner}/{project}
+```
+
+They save and push their work with `calkit save`,
+and get others' changes with `calkit sync`,
+as described in [version control](../version-control.md).
+To get your review first, they can push a branch and open a pull
+request, which shows up as a suggestion on the project's Collaboration
+page.
+
+Comments live in the documents' source files,
+so they come along with the project.
+List the open ones with:
+
+```sh
+calkit list comments --unresolved
+```
+
+Add one with `calkit new comment`,
+or comment in VS Code with the Calkit extension.
+
+## Keep writing in Overleaf or Word
+
+Co-authors who prefer Overleaf can keep writing there:
+the project's LaTeX documents [sync with Overleaf](../overleaf.md).
+For reviewers who prefer Word,
+[export a LaTeX document to Word](../tutorials/latex-word.md)
+and bring their tracked changes back.
+
+## Keep track of what's waiting on you
+
+Your **Collaboration** page, in the hub's header,
+lists todos across all your projects:
+
+- **For you**: what's waiting on you,
+  e.g., a review you were asked for, comments to address,
+  or suggestions to review, soonest due first.
+- **Sent**: what you asked others for,
+  with what's come back, e.g., "4 back, 2 open".
+
+Show them as a list or as a board,
+with lanes for **Ready**, **Waiting**, and **Done**.
+Open one to reply, mark it **Done**,
+**Remind** whoever it's waiting on,
+copy its link again, or go where it's done.
+
+A project's Collaboration page lists the project's todos,
+who has access, and the links you've sent,
+which you can revoke.
+
+## Let the public comment or suggest
+
+On a public project, anyone can suggest changes by signing in with
+GitHub.
+Their changes go in their own fork,
+so your GitHub Actions treat them like any outsider's pull request,
+without your repo's secrets.
+
+To let anyone who can read the project comment or suggest changes
+without being asked,
+set **Open to public** on its Collaboration page to **Comments** or
+**Suggestions**.
+Their comments wait for your review.
+
+## Access levels
+
+- **Read**: view a private project.
+- **Write**: edit the project, and send todos.
+- **Admin**: also invite people and give edit access.
+- **Owner**: full control of the project.
+
+A todo gives access to only what it's about,
+e.g., one document and the files in its folder,
+so you don't need to give someone access to the whole project
+to get their help on part of it.
+On a private project, it also lets them read the rest.
+
+## What runs where
+
+Comments waiting for your review never enter the project's history,
+or run in its GitHub Actions, until you accept them.
+The hub writes comments into the source so nothing in one runs,
+e.g., a Quarto comment's inline code.
+
+Suggestions from someone you sent a todo go on a branch in your repo,
+which Calkit's GitHub App pushes,
+so they need no GitHub account.
+Once submitted, your GitHub Actions run them with your repo's secrets,
+so only ask people you trust with that to suggest changes.

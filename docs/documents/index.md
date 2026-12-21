@@ -38,72 +38,24 @@ one built into a site, e.g., with Quarto or MyST, is listed by its source.
 
 <!-- TODO: needs human review -->
 
-Anyone with the link to a public project can open its Quarto, Typst, MyST,
-and Markdown documents in the hub's editor, without signing in.
+Quarto, Typst, MyST, and Markdown documents can be edited in the hub.
 Unsaved edits are kept in the browser between visits.
 
 Collaborators who can write to the project are editing:
 they save to its default branch.
 They can switch to suggesting from the editor's toolbar.
-Everyone else is suggesting:
+Anyone else asked to suggest changes is suggesting:
 they save to a suggestion, a branch of their own,
 which they can pull the default branch into when it has changes
 they don't have.
 Comments made in the editor go in the suggestion too,
 since they're kept in the document's source.
-When they're done, Submit opens a pull request for you to review and merge.
+When they're done, **Submit** opens a pull request for you to review and
+merge.
 
-See [collaboration](../collaboration.md) for how people in each role
-work together.
 To ask someone for comments, suggestions, or edits,
-select **Share** in the editor, or **New request** on the project's
-Collaboration page.
-Send the request to a Calkit user, who's notified,
-to an email, or make a link,
-and say who can answer it:
-
-- Anyone with the link, without signing in, only to comment or view.
-  They can give a name, which shows as not signed in,
-  and an email, which only you see.
-- Anyone signed in to Calkit.
-- Someone signed in with the email you sent it to.
-
-On a public project, someone asked to comment or suggest
-by either of the last two can start before signing in,
-and signs in, or makes an account, when they submit,
-coming back to what they wrote.
-
-Changes go on a branch in your repo,
-which Calkit's GitHub App pushes,
-so once submitted, your GitHub Actions run them with your repo's secrets.
-A request to edit lets them save straight to the default branch.
-
-Asking someone to comment opens the document for them to read.
-Their comments wait on the hub, out of your project,
-until you accept them in the document viewer,
-which writes them into its source in one commit,
-or reject them.
-Accepting a request on a private project lets them read it.
-To invite someone to collaborate,
-ask them to view or edit the whole project,
-which lets them read or write to it once they accept.
-
-Without being asked, only people signed in with GitHub
-can suggest changes, in their own forks,
-so your GitHub Actions treat them like any outsider's pull request,
-without your repo's secrets.
-To let them comment or suggest changes in the hub without asking each one,
-open the project to them on its Collaboration page.
-They still sign in with GitHub, and their changes go in their own forks,
-since anyone could make them.
-
-Your Collaboration page lists, across projects,
-what's waiting on you first, e.g., requests sent to you, soonest due first,
-and others' suggestions and comments to review,
-then requests you sent.
-A project's Collaboration page lists its requests and suggestions,
-numbered, where each is archived once its work is done,
-e.g., its pull request merged or closed.
+select **Share** in the viewer or editor.
+See [collaboration](../collaboration/index.md) for examples.
 
 ## Citing project components
 

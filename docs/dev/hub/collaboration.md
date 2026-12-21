@@ -15,7 +15,7 @@ How people work together on a project through the hub,
 so a project lead who knows Git can get comments, edits, and analysis work
 from collaborators who don't,
 and everyone has one list of what's waiting on them.
-Not user-facing; see [collaboration](../../collaboration.md) for that.
+Not user-facing; see [collaboration](../../collaboration/index.md) for that.
 
 ## Personas
 

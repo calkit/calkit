@@ -1260,6 +1260,27 @@ export default function DocumentViewer({
     canWrite,
   )
   const postOnPdf = source.postOnPdf
+  // Closing the ask they answer, e.g., a review, once they're done
+  const queryClient = useQueryClient()
+  const showToast = useCustomToast()
+  const finish = useMutation({
+    mutationFn: () =>
+      ProjectsService.postProjectTodoReply({
+        owner_name: ownerName,
+        project_name: projectName,
+        number: commentRequest!.parentNumber!,
+        todoReplyPost: { body: "Done", status: "done" },
+        ...getTodoSecretHeaders(ownerName, projectName),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["user", "todos"] })
+      queryClient.invalidateQueries({
+        queryKey: ["projects", ownerName, projectName, "part-access"],
+      })
+      showToast("Marked done", "", "success")
+    },
+    onError: (err: AxiosError) => handleError(err, showToast),
+  })
   // Those with a place in the PDF, shown there
   const pendingPdfHighlights: AnnotationHighlight[] = source.pending
     .filter((c) => c.pdf_highlight?.position)
@@ -1834,6 +1855,19 @@ export default function DocumentViewer({
                     }
                   />
                 </HStack>
+              )}
+              {commentRequest?.parentNumber && (
+                <Button
+                  size="xs"
+                  w="full"
+                  mt={2}
+                  variant="primary"
+                  isLoading={finish.isPending}
+                  isDisabled={finish.isSuccess}
+                  onClick={() => finish.mutate()}
+                >
+                  {finish.isSuccess ? "Done" : "Mark done"}
+                </Button>
               )}
             </Box>
           )}

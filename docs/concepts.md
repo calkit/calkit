@@ -50,3 +50,33 @@ product, it should have a pointer back to its project of origin.
 This allows it to have proper attribution, to be checked for staleness,
 brought back up to date, and so it can be put back into context
 to be fully understood.
+
+## How it works
+
+Calkit is not a literate programming tool like
+Jupyter Notebook, Quarto, or MyST,
+which integrate calculations and prose into the same files.
+Instead, Calkit takes a more modular approach.
+Figures, tables, and results can be generated in their
+own scripts or notebooks,
+while easily being included and synced in documents of many formats
+(including those that enable literate programming).
+This enables the analysis and writing stages of a project
+to be worked on with greater focus,
+while keeping it easy to jump back and forth as needed.
+
+The processes that create documents' components, such as figures,
+tables, and results, are added as stages in a reproducible pipeline
+to form a directed acyclic graph (DAG) based on their inputs and outputs.
+Adapters for each document format enable including these
+components such that Calkit knows when they have changed
+and which stages need to be rerun to bring everything up to date.
+Stages are cached so expensive computations are not rerun unnecessarily,
+and all outputs can be backed up and shared with collaborators.
+
+Stages can be created in forward mode,
+where the scripts and notebooks are built first,
+and their outputs are imported into documents,
+or in reverse mode,
+where components already included can be linked back to the
+processes that created them.

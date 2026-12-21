@@ -51,6 +51,8 @@ can be connected to the following writing tools and document formats
           <li>SLURM</li>
           <li>PBS</li>
           <li>Jupyter Notebook</li>
+          <li>Docker</li>
+          <li>Nix</li>
         </ul>
       </td>
       <td>
@@ -70,10 +72,7 @@ can be connected to the following writing tools and document formats
   </tbody>
 </table>
 
-## Other features
-
-- Plugins and extensions for VS Code, Chrome, Firefox, JupyterLab
-- A (self-hostable) web-based collaboration platform or hub.
+## Features
 
 - [Research questions and answers](questions.md) as a high-level view
   of a project.
@@ -129,4 +128,4 @@ can be connected to the following writing tools and document formats
   directly to BibTeX (optionally synced with Zotero),
   viewing DVC-stored files on GitHub,
   and syncing figures and results with Overleaf directly in Chrome,
-  Microsoft Edge, and more.
+  Microsoft Edge, Firefox, and more.

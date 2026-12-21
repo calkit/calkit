@@ -1871,8 +1871,8 @@ export default function DocumentViewer({
             >
               <Badge colorScheme="purple" mb={1}>
                 {source.guest.trusted
-                  ? "Comments go into document"
-                  : "Comments pending review"}
+                  ? "Your comments go into document"
+                  : "Your comments need approval"}
               </Badge>
               {commentRequest?.note && (
                 <Text noOfLines={3} title={commentRequest.note}>
@@ -1883,7 +1883,7 @@ export default function DocumentViewer({
                 <Text color="ui.dim">
                   {source.pending.length
                     ? `${source.pending.length} sent for owners to accept`
-                    : "Owners accept them into the document"}
+                    : "Only you and owners see them until accepted"}
                 </Text>
               )}
               {source.guest.anonymous && !source.pending.length && (

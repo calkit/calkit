@@ -67,7 +67,9 @@ def test_comment_todos(client: TestClient, db: Session) -> None:
 
     m = "app.api.routes.projects.comment_todos"
     base = f"/projects/{owner.account.name}/{project.name}/todos"
-    settings = MagicMock(frontend_host="https://hub.test", emails_enabled=False)
+    settings = MagicMock(
+        frontend_host="https://hub.test", emails_enabled=False
+    )
     with (
         patch("app.projects._resolve_github_collaborator_access"),
         patch("app.api.routes.projects.access.settings", settings),
@@ -91,9 +93,7 @@ def test_comment_todos(client: TestClient, db: Session) -> None:
             "target_path": "paper/a.qmd",
             "grant": "comment",
         }
-        resp = client.post(
-            base, json=ask | {"link": True}, headers=headers
-        )
+        resp = client.post(base, json=ask | {"link": True}, headers=headers)
         assert resp.status_code == 200, resp.text
         anyone = resp.json()
         anyone_link = {"X-Access-Link-Token": anyone["link_url"].split("#")[1]}
@@ -118,7 +118,9 @@ def test_comment_todos(client: TestClient, db: Session) -> None:
         # Without access, nothing, even on a public project
         resp = client.post(f"{base}/comments", json=body)
         assert resp.status_code == 403
-        resp = client.post(f"{base}/comments", json=body, headers=guest_headers)
+        resp = client.post(
+            f"{base}/comments", json=body, headers=guest_headers
+        )
         assert resp.status_code == 403
         # Anyone with the link comments, theirs by a secret, pending, which
         # no one else sees but writers, answering the ask, and for its
@@ -160,9 +162,9 @@ def test_comment_todos(client: TestClient, db: Session) -> None:
         )
         assert resp.status_code == 403
         # Withdrawn by whoever made it, so it's never in the history
-        assert client.delete(f"{base}/{also['number']}", headers=mine).status_code == (
-            200
-        )
+        assert client.delete(
+            f"{base}/{also['number']}", headers=mine
+        ).status_code == (200)
         # The PI's goes straight into the source, committed by the hub's App,
         # crediting them as a co-author, and stays open, to address
         resp = client.post(
@@ -172,20 +174,24 @@ def test_comment_todos(client: TestClient, db: Session) -> None:
         )
         assert resp.status_code == 200, resp.text
         assert resp.json()["comment_state"] == "in_source"
-        assert resp.json()["creator"] == "Dr. P" and resp.json()["secret"] is None
+        assert (
+            resp.json()["creator"] == "Dr. P" and resp.json()["secret"] is None
+        )
         assert resp.json()["status"] == "open" and resp.json()["thread_id"]
         assert commits[-1]["token"] == "app-token"
         assert commits[-1]["message"] == (
             "Comment on paper/a.qmd\n\nCo-authored-by: Dr. P <pi@example.com>"
         )
-        assert f'id="{resp.json()["thread_id"]}"' in files["sub/paper/a.qmd"] or (
-            resp.json()["thread_id"] in files["sub/paper/a.qmd"]
-        )
+        assert f'id="{resp.json()["thread_id"]}"' in files[
+            "sub/paper/a.qmd"
+        ] or (resp.json()["thread_id"] in files["sub/paper/a.qmd"])
         # It's everyone's to see, as is the guest's own
         resp = client.get(f"{base}?kind=comment&mine=true", headers=pi_link)
         assert [t["creator"] for t in resp.json()] == ["Dr. P"]
         # Claimed by the guest once they sign in
-        resp = client.post(f"{base}/comments/claim", headers=mine | guest_headers)
+        resp = client.post(
+            f"{base}/comments/claim", headers=mine | guest_headers
+        )
         assert resp.status_code == 200 and len(resp.json()) == 1
         assert resp.json()[0]["creator_account_name"] == guest.account.name
         # Writers see what's pending, and only they accept

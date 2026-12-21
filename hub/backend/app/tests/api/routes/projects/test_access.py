@@ -116,8 +116,9 @@ def test_access_links(client: TestClient, db: Session) -> None:
         token = created["url"].split("#", 1)[1]
         assert created["url"] == f"https://hub.test/links#{token}"
         assert send_email.call_args.kwargs["email_to"] == "new@example.com"
-        assert "invited you to collaborate" in (
-            send_email.call_args.kwargs["subject"]
+        assert (
+            "invited you to collaborate"
+            in (send_email.call_args.kwargs["subject"])
         )
         resp = client.get(f"{base}/access-links", headers=headers[writer.id])
         assert [lk["url"] for lk in resp.json()] == [None]
@@ -217,7 +218,9 @@ def test_access_links(client: TestClient, db: Session) -> None:
         resp = client.get(base, headers=with_token(part_token))
         assert resp.status_code == 200, resp.text
         assert resp.json()["current_user_access"] == "read"
-        resp = client.get("/access-links/current", headers=with_token(part_token))
+        resp = client.get(
+            "/access-links/current", headers=with_token(part_token)
+        )
         assert resp.json()["problem"] is None
         assert not resp.json()["needs_sign_in"]
         assert resp.json()["part_access"][0]["trusted"]
@@ -261,9 +264,9 @@ def test_access_links(client: TestClient, db: Session) -> None:
         link.expires = utcnow() - timedelta(days=1)
         db.add(link)
         db.commit()
-        assert client.get(base, headers=with_token(part_token)).status_code == (
-            403
-        )
+        assert client.get(
+            base, headers=with_token(part_token)
+        ).status_code == (403)
         # Someone signed in keeps its access without it once they use it,
         # and reads the private project
         link.expires = None
@@ -287,7 +290,10 @@ def test_access_links(client: TestClient, db: Session) -> None:
             f"{base}/part-access/{grants[0].id}", headers=headers[owner.id]
         )
         assert resp.status_code == 200, resp.text
-        assert client.get(f"{base}/part-access", headers=headers[owner.id]).json() == []
+        assert (
+            client.get(f"{base}/part-access", headers=headers[owner.id]).json()
+            == []
+        )
 
 
 def test_get_access(db: Session) -> None:

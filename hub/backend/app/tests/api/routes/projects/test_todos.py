@@ -109,8 +109,9 @@ def test_todos(client: TestClient, db: Session) -> None:
         assert review["assignee_account_name"] == pi.account.name
         assert review["emailed"] and review["notified"]
         assert send_email.call_args.kwargs["email_to"] == pi.email
-        assert "asked you to: Review intro" in (
-            send_email.call_args.kwargs["subject"]
+        assert (
+            "asked you to: Review intro"
+            in (send_email.call_args.kwargs["subject"])
         )
         grant = db.exec(
             select(ProjectPartAccess).where(ProjectPartAccess.user_id == pi.id)
@@ -126,7 +127,9 @@ def test_todos(client: TestClient, db: Session) -> None:
         notification = db.exec(
             select(Notification).where(Notification.user_id == pi.id)
         ).one()
-        assert notification.link.endswith(f"collaboration?todo={review['number']}")
+        assert notification.link.endswith(
+            f"collaboration?todo={review['number']}"
+        )
         # Someone without an account gets a personal link to it, emailed,
         # trusted by default, expiring, with no sign-up
         resp = client.post(
@@ -146,7 +149,9 @@ def test_todos(client: TestClient, db: Session) -> None:
         token = personal["link_url"].split("#", 1)[1]
         assert send_email.call_args.kwargs["html_content"].count(token)
         link = db.exec(
-            select(AccessLink).where(AccessLink.todo_id == uuid.UUID(personal["id"]))
+            select(AccessLink).where(
+                AccessLink.todo_id == uuid.UUID(personal["id"])
+            )
         ).one()
         assert link.recipient_name == "Prof Co-authored-by: X <x@y.z>"
         assert link.identity == "anyone" and link.expires is not None
@@ -174,20 +179,30 @@ def test_todos(client: TestClient, db: Session) -> None:
         # Someone who can't write asks the writers, granting nothing
         resp = client.post(
             base,
-            json={"title": "Other fit", "assignee_account_name": writer.account.name},
+            json={
+                "title": "Other fit",
+                "assignee_account_name": writer.account.name,
+            },
             headers=headers[pi.id],
         )
         assert resp.status_code == 403
         resp = client.post(
             base,
-            json={"title": "Other fit", "target_kind": "stage", "target_key": "fit"},
+            json={
+                "title": "Other fit",
+                "target_kind": "stage",
+                "target_key": "fit",
+            },
             headers=headers[pi.id],
         )
         assert resp.status_code == 200, resp.text
         fit = resp.json()
-        assert client.post(
-            base, json={"title": "x"}, headers=headers[third.id]
-        ).status_code == 403
+        assert (
+            client.post(
+                base, json={"title": "x"}, headers=headers[third.id]
+            ).status_code
+            == 403
+        )
         # Anyone who can read the project sees its todos
         resp = client.get(base, headers=headers[pi.id])
         assert [t["number"] for t in resp.json()] == [
@@ -203,7 +218,10 @@ def test_todos(client: TestClient, db: Session) -> None:
         assert [t["number"] for t in resp.json()] == [review["number"]]
         assert resp.json()[0]["needs_user"]
         resp = client.get("/user/todos", headers=headers[writer.id])
-        assert [t["number"] for t in resp.json()] == [fit["number"], own["number"]]
+        assert [t["number"] for t in resp.json()] == [
+            fit["number"],
+            own["number"],
+        ]
         resp = client.get("/user/todos?view=sent", headers=headers[owner.id])
         assert {t["number"] for t in resp.json()} == {
             review["number"],
@@ -234,7 +252,10 @@ def test_todos(client: TestClient, db: Session) -> None:
         resp = client.get(f"{url}/replies", headers=headers[third.id])
         assert resp.status_code == 403
         resp = client.get(f"{url}/replies", headers=headers[writer.id])
-        assert [r["body"] for r in resp.json()] == ["Which intro?", "Section 1"]
+        assert [r["body"] for r in resp.json()] == [
+            "Which intro?",
+            "Section 1",
+        ]
         assert resp.json()[0]["account_name"] == pi.account.name
         # Done, replying so, which only whoever can closes
         resp = client.post(
@@ -294,15 +315,20 @@ def test_todos(client: TestClient, db: Session) -> None:
             fit_url, json={"status": "done"}, headers=headers[third.id]
         )
         assert resp.status_code == 403
-        assert client.delete(fit_url, headers=headers[writer.id]).status_code == (
-            403
+        assert client.delete(
+            fit_url, headers=headers[writer.id]
+        ).status_code == (403)
+        assert (
+            client.delete(fit_url, headers=headers[pi.id]).status_code == 200
         )
-        assert client.delete(fit_url, headers=headers[pi.id]).status_code == 200
         assert client.get(fit_url, headers=headers[pi.id]).status_code == 404
         # Sent by email to someone who signs up with it later, it's theirs
         resp = client.post(
             base,
-            json={"title": "Later", "assignee_email": f"later-{suffix}@example.com"},
+            json={
+                "title": "Later",
+                "assignee_email": f"later-{suffix}@example.com",
+            },
             headers=headers[owner.id],
         )
         assert resp.status_code == 200, resp.text
@@ -312,7 +338,9 @@ def test_todos(client: TestClient, db: Session) -> None:
         db.add(later)
         db.add(
             UserProjectAccess(
-                user_id=later.id, project_id=project.id, role_id=ROLE_IDS["read"]
+                user_id=later.id,
+                project_id=project.id,
+                role_id=ROLE_IDS["read"],
             )
         )
         db.commit()

@@ -185,7 +185,9 @@ def test_suggestions(client: TestClient, db: Session) -> None:
     todos = f"/projects/{owner.account.name}/{project.name}/todos"
     base = f"{todos}/suggestions"
     m = "app.api.routes.projects.suggestions"
-    settings = MagicMock(frontend_host="https://hub.test", emails_enabled=False)
+    settings = MagicMock(
+        frontend_host="https://hub.test", emails_enabled=False
+    )
     with (
         patch("app.projects._resolve_github_collaborator_access"),
         patch("app.api.routes.projects.access.settings", settings),
@@ -208,7 +210,9 @@ def test_suggestions(client: TestClient, db: Session) -> None:
             client=client, email=owner.email, db=db
         )
         # Without access, nothing
-        resp = client.post(base, json={"doc_path": "paper/a.qmd"}, headers=headers)
+        resp = client.post(
+            base, json={"doc_path": "paper/a.qmd"}, headers=headers
+        )
         assert resp.status_code == 409
         # Asked to suggest changes to a document, which grants that
         resp = client.post(
@@ -501,14 +505,21 @@ def test_suggestions(client: TestClient, db: Session) -> None:
         )
         assert resp.status_code == 200, resp.text
         anon = resp.json()
-        assert anon["creator"] == "Ann Co-authored-by: V <v@x.com> (not signed in)"
+        assert (
+            anon["creator"]
+            == "Ann Co-authored-by: V <v@x.com> (not signed in)"
+        )
         assert anon["parent_number"] == link_ask
         secret = anon["secret"]
         assert secret
         url4 = f"{todos}/{anon['number']}"
-        assert client.get(f"{url4}/suggestion", headers=link).status_code == 404
+        assert (
+            client.get(f"{url4}/suggestion", headers=link).status_code == 404
+        )
         wrong = link | {"X-Todo-Secret": "nope"}
-        assert client.get(f"{url4}/suggestion", headers=wrong).status_code == 404
+        assert (
+            client.get(f"{url4}/suggestion", headers=wrong).status_code == 404
+        )
         mine = link | {"X-Todo-Secret": secret}
         # Comments the hub writes, escaping what would run
         fake.files[(upstream, anon["branch"], "sub/paper/a.qmd")] = (
@@ -561,16 +572,23 @@ def test_suggestions(client: TestClient, db: Session) -> None:
         )
         # A link's uses include whoever started something with it
         db.expire_all()
-        lk = db.exec(
-            select(Todo).where(
-                Todo.project_id == project.id, Todo.number == anon["number"]
+        lk = (
+            db.exec(
+                select(Todo).where(
+                    Todo.project_id == project.id,
+                    Todo.number == anon["number"],
+                )
             )
-        ).one().link
+            .one()
+            .link
+        )
         assert lk is not None
         lk.max_uses = 1
         db.add(lk)
         db.commit()
-        resp = client.post(base, json={"doc_path": "paper/a.qmd"}, headers=link)
+        resp = client.post(
+            base, json={"doc_path": "paper/a.qmd"}, headers=link
+        )
         assert resp.status_code == 409
         assert resp.json()["detail"] == "Link used up"
         # Asked to edit, it can save straight to the default branch, though

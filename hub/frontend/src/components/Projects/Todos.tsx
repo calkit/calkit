@@ -50,6 +50,7 @@ import {
 import Markdown from "../Common/Markdown"
 import DocumentViewer from "../Documents/DocumentViewer"
 import { timeAgo } from "./RecentChanges"
+import SuggestionReview from "./SuggestionReview"
 import { CollaboratorOptions } from "./TodoModal"
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -781,100 +782,14 @@ function TodoDocument({
   )
 }
 
-// A suggestion's changes, file by file, as its pull request has them
-function SuggestionChanges({ todo }: { todo: TodoPublic }) {
-  const addedBg = useColorModeValue("green.50", "rgba(46,160,67,0.15)")
-  const removedBg = useColorModeValue("red.50", "rgba(248,81,73,0.15)")
-  const changesQuery = useQuery({
-    queryKey: [
-      "projects",
-      todo.owner_name,
-      todo.project_name,
-      "todos",
-      todo.number,
-      "changes",
-      todo.n_commits ?? 0,
-    ],
-    queryFn: () =>
-      ProjectsService.getProjectSuggestionChanges({
-        owner_name: todo.owner_name,
-        project_name: todo.project_name,
-        number: todo.number,
-      }).then((response) => response.data),
-    retry: false,
-  })
-  if (changesQuery.isPending) return <Skeleton height="80px" />
-  if (changesQuery.isError) {
-    return (
-      <Text fontSize="sm" color="ui.dim">
-        Changes unavailable
-      </Text>
-    )
-  }
-  const changes = changesQuery.data ?? []
-  if (!changes.length) {
-    return (
-      <Text fontSize="sm" color="ui.dim">
-        No changes saved
-      </Text>
-    )
-  }
-  return (
-    <Stack spacing={3}>
-      {changes.map((change) => (
-        <Box key={change.path} borderWidth={1} borderRadius="md">
-          <Flex px={2} py={1} gap={2} fontSize="sm" borderBottomWidth={1}>
-            <Text fontFamily="mono" noOfLines={1} flex="1">
-              {change.path}
-            </Text>
-            {change.status !== "modified" && <Badge>{change.status}</Badge>}
-            <Text color="green.400">+{change.additions}</Text>
-            <Text color="red.400">−{change.deletions}</Text>
-          </Flex>
-          {change.patch ? (
-            <Box
-              as="pre"
-              fontSize="xs"
-              fontFamily="mono"
-              overflowX="auto"
-              maxH="320px"
-              overflowY="auto"
-            >
-              {change.patch.split("\n").map((line, i) => (
-                <Box
-                  key={i}
-                  px={2}
-                  whiteSpace="pre-wrap"
-                  bg={
-                    line.startsWith("+")
-                      ? addedBg
-                      : line.startsWith("-")
-                        ? removedBg
-                        : undefined
-                  }
-                  color={line.startsWith("@@") ? "ui.dim" : undefined}
-                >
-                  {line || " "}
-                </Box>
-              ))}
-            </Box>
-          ) : (
-            <Text px={2} py={1} fontSize="xs" color="ui.dim">
-              No text diff
-            </Text>
-          )}
-        </Box>
-      ))}
-    </Stack>
-  )
-}
-
 // A to-do opened: what it asks, its conversation, and what can be done
 function TodoDetail({ todo, onClose, onShow }: TodoDetailProps) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
   const [reply, setReply] = useState("")
+  // A suggestion's changes not yet accepted or dismissed in its review
+  const [nUnreviewed, setNUnreviewed] = useState(0)
   const { userHasWriteAccess } = useProject(todo.owner_name, todo.project_name)
   const params = {
     owner_name: todo.owner_name,
@@ -1034,7 +949,7 @@ function TodoDetail({ todo, onClose, onShow }: TodoDetailProps) {
       <Modal
         isOpen
         onClose={onClose}
-        size={todo.kind === "suggestion" ? "4xl" : "xl"}
+        size={todo.kind === "suggestion" ? "6xl" : "xl"}
         scrollBehavior="inside"
       >
         <ModalOverlay />
@@ -1147,7 +1062,11 @@ function TodoDetail({ todo, onClose, onShow }: TodoDetailProps) {
                 <Heading size="xs" mb={2}>
                   Changes
                 </Heading>
-                <SuggestionChanges todo={todo} />
+                <SuggestionReview
+                  todo={todo}
+                  canReview={isSubmitted && userHasWriteAccess}
+                  onUnreviewedChange={setNUnreviewed}
+                />
               </Box>
             )}
             <Stack spacing={3} mt={4}>
@@ -1264,10 +1183,12 @@ function TodoDetail({ todo, onClose, onShow }: TodoDetailProps) {
                 isLoading={mergeMutation.isPending}
                 isDisabled={statusMutation.isPending || todo.pr_conflicts}
                 title={
-                  todo.pr_conflicts ? "Resolve conflicts first" : undefined
+                  todo.pr_conflicts
+                    ? "Resolve conflicts first"
+                    : `Merges PR #${todo.pr_number}`
                 }
               >
-                Merge
+                {nUnreviewed > 0 ? "Accept rest and mark done" : "Mark done"}
               </Button>
             )}
             {isOpen && !todo.kind && (

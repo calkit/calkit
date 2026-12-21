@@ -2328,6 +2328,9 @@ interface DocumentViewProps {
   reloadKey?: number
   // A branch, tag, or commit to show it at, rather than the project's head
   gitRef?: string
+  // Text to render in place of a file's own, by path, e.g., the document
+  // as someone suggests it be. Rendered again when it's another object.
+  texts?: Record<string, string> | null
   // Where to show its headings as a table of contents
   contentsContainer?: HTMLElement | null
   section?: SectionProps["section"]
@@ -2346,6 +2349,7 @@ export const DocumentView = ({
   find,
   reloadKey = 0,
   gitRef,
+  texts,
   contentsContainer,
   section,
   onSectionChange,
@@ -2399,6 +2403,9 @@ export const DocumentView = ({
         found.files.forEach(add)
         projectFiles.forEach(add)
         found.written.forEach(add)
+        for (const [path, text] of Object.entries(texts ?? {})) {
+          files.set(path, text)
+        }
         filesRef.current = [...found.files, ...projectFiles]
         preview.setFiles(files)
         const page = await drawDiagrams(await preview.render(previewPath))
@@ -2440,7 +2447,16 @@ export const DocumentView = ({
       window.removeEventListener("message", onMessage)
       preview.terminate()
     }
-  }, [engine, ownerName, projectName, docPath, version, reloadKey, gitRef])
+  }, [
+    engine,
+    ownerName,
+    projectName,
+    docPath,
+    version,
+    reloadKey,
+    gitRef,
+    texts,
+  ])
   useEffect(() => {
     if (find) {
       frameRef.current?.contentWindow?.postMessage(

@@ -333,12 +333,19 @@ export function renderComment(t: QmdThread, sep = ""): string {
       .filter(Boolean)
       .join(" ")
       .replace(/`/g, "\u02cb")
-      .replace(/\{\{/g, "{\u200b{")
+      .replace(/\{(?=\{)/g, "{\u200b")
       .replace(ESCAPED, "\\$&")
   const renderAttrs = (ident: string | null, attrs: [string, string][]) => {
     const parts = ident ? [`#${ident}`] : []
     for (const [k, v] of attrs) {
-      parts.push(`${k}="${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`)
+      // On one line, without a backtick or a shortcode's braces, as in text
+      const value = v
+        .split(/\s+/)
+        .filter(Boolean)
+        .join(" ")
+        .replace(/`/g, "\u02cb")
+        .replace(/\{(?=\{)/g, "{\u200b")
+      parts.push(`${k}="${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`)
     }
     return parts.length ? `{${parts.join(" ")}}` : ""
   }
@@ -656,8 +663,15 @@ export function editComment(
     const changed = change(thread)
     // Indented to stay in a list item or quote
     const lead = /^(\s*>\s?)*\s*(([-*+]|\d+[.)])\s+)?/.exec(src)?.[0] ?? ""
+    // A line under it of only = or - makes it a heading, and a | may make
+    // it a table's row
+    const below = lines[endLine] ?? ""
     const sep =
-      !rest.trim() && !/^\s*#/.test(src) && !NOT_PROSE.test(src)
+      !rest.trim() &&
+      !/^\s*#/.test(src) &&
+      !NOT_PROSE.test(src) &&
+      !src.includes("|") &&
+      !/^\s*(=+|-+)\s*$/.test(below)
         ? `\n${lead.replace(/[^>\s]/g, " ")}`
         : ""
     replacement = renderComment(

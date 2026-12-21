@@ -11,6 +11,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router"
 import type { AxiosError } from "axios"
 import { useEffect, useRef, useState } from "react"
 import { type AccessLinkCurrent, ProjectsService } from "../../client"
+import { getDueDate } from "../../components/Projects/Todos"
 import { isLoggedIn } from "../../hooks/useAuth"
 import { setPostLoginRedirect } from "../../lib/auth"
 import { saveAccessLinkToken } from "../../lib/guestAccess"
@@ -118,7 +119,7 @@ function AccessLinkPage() {
             )}
             {link?.todo_due && (
               <Text fontSize="sm">
-                Due {new Date(link.todo_due).toLocaleDateString()}
+                Due {getDueDate(link.todo_due).toLocaleDateString()}
               </Text>
             )}
             <Text>{error ?? link?.problem}</Text>

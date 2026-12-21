@@ -252,7 +252,7 @@ export type AccessLinkPost = {
   /**
    * Role
    */
-  role?: "read" | "write" | "admin" | null
+  role?: "read" | "write" | null
   /**
    * Part Access
    */
@@ -8469,6 +8469,10 @@ export type SuggestionChange = {
    * Text
    */
   text?: string | null
+  /**
+   * Sha
+   */
+  sha?: string | null
 }
 
 /**
@@ -8491,6 +8495,10 @@ export type SuggestionDismissal = {
    * Old Lines
    */
   old_lines: Array<string>
+  /**
+   * Sha
+   */
+  sha?: string | null
 }
 
 /**
@@ -8514,6 +8522,18 @@ export type SuggestionFile = {
    * Base
    */
   base: string
+}
+
+/**
+ * SuggestionMerge
+ */
+export type SuggestionMerge = {
+  /**
+   * Reviewed
+   */
+  reviewed?: {
+    [key: string]: string | null
+  } | null
 }
 
 /**
@@ -20398,7 +20418,10 @@ export type PostProjectSuggestionDismissalResponse =
   PostProjectSuggestionDismissalResponses[keyof PostProjectSuggestionDismissalResponses]
 
 export type PostProjectSuggestionMergeData = {
-  body?: never
+  /**
+   * Req
+   */
+  body?: SuggestionMerge | null
   path: {
     /**
      * Owner Name

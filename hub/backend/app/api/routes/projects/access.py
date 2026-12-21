@@ -38,7 +38,7 @@ from app.models import (
     User,
     UserProjectAccess,
 )
-from app.models.core import ROLE_IDS
+from app.models.core import ROLE_IDS, ROLE_NAMES
 from app.security import (
     decrypt_secret,
     encrypt_secret,
@@ -87,7 +87,7 @@ class PartAccessPublic(PartAccessPost):
 class AccessLinkPost(BaseModel):
     # The role it grants on the whole project once used, or the parts it
     # gives access to
-    role: Literal["read", "write", "admin"] | None = None
+    role: Literal["read", "write"] | None = None
     part_access: list[PartAccessPost] = Field(default=[], max_length=20)
     identity: Identity = "account"
     recipient_name: str | None = Field(default=None, max_length=255)
@@ -397,7 +397,7 @@ def to_link_public(
 ) -> AccessLinkPublic:
     role = None
     if link.role_id is not None:
-        role = {v: k for k, v in ROLE_IDS.items()}[link.role_id]
+        role = ROLE_NAMES[min(link.role_id, ROLE_IDS["write"])]
     show_email = user is not None and (
         can_write(project) or link.created_by_user_id == user.id
     )
@@ -679,6 +679,8 @@ def patch_project_access_link(
         raise HTTPException(404, "Link not found")
     if link.created_by_user_id != current_user.id and not is_admin(project):
         raise HTTPException(403, "Only its maker or admins can change it")
+    if req.revoked is False and link.revoked and not is_admin(project):
+        raise HTTPException(403, "Only admins can restore a link")
     if req.revoked is not None:
         link.revoked = req.revoked
     link.updated = utcnow()
@@ -862,8 +864,29 @@ def to_link_current(
     needs_sign_in = user is None and (
         link.identity != "anyone" or link.role_id is not None
     )
+    public = to_link_public(session, link, user, project)
+    # One that's revoked, expired, or someone else's says only that
+    if (
+        problem is not None
+        and user is not None
+        or link.revoked
+        or (has_expired(link.expires))
+    ):
+        return AccessLinkCurrent(
+            **public.model_dump(
+                exclude={
+                    "part_access",
+                    "recipient_name",
+                    "recipient_email",
+                    "todo_number",
+                }
+            ),
+            is_public=link.project.is_public,
+            problem=problem,
+            needs_sign_in=needs_sign_in,
+        )
     return AccessLinkCurrent(
-        **to_link_public(session, link, user, project).model_dump(),
+        **public.model_dump(),
         is_public=link.project.is_public,
         todo_title=todo.title if todo else None,
         todo_body=todo.body if todo else None,
@@ -910,7 +933,11 @@ def post_current_access_link_use(
     project = get_project_with_access(session, link.project, current_user)
     root = project.root
     granted = False
+    # Never more than write, whatever an old invite link was made with:
+    # admins are added by name
     role_id = link.role_id
+    if role_id is not None:
+        role_id = min(role_id, ROLE_IDS["write"])
     if role_id is None and not link.project.is_public:
         role_id = ROLE_IDS["read"]
     if role_id is not None and root.owner_account.user_id != current_user.id:
@@ -945,6 +972,7 @@ def post_current_access_link_use(
                 h.target_kind == g.target_kind
                 and h.target_path == g.target_path
                 and h.action == g.action
+                and h.in_fork == g.in_fork
                 and h.todo_id == g.todo_id
                 for h in have
             ):
@@ -956,6 +984,7 @@ def post_current_access_link_use(
                     target_path=g.target_path,
                     action=g.action,
                     trusted=g.trusted,
+                    in_fork=g.in_fork,
                     user_id=current_user.id,
                     todo_id=g.todo_id,
                     granted_by_user_id=g.granted_by_user_id,
@@ -1002,3 +1031,22 @@ def count_uses(session: Session, link: AccessLink) -> int:
         )
     ).one()
     return link.use_count + n_guests
+
+
+def used_up(
+    session: Session, link: AccessLink | None, secret: str | None
+) -> bool:
+    """Whether a link has no uses left for someone not signed in, who's
+    known by the secret their browser keeps, if they've used it already."""
+    if link is None or link.max_uses is None:
+        return False
+    known = secret is not None and (
+        session.exec(
+            select(Todo.id).where(
+                Todo.link_id == link.id,
+                Todo.secret_hash == hash_refresh_token(secret),
+            )
+        ).first()
+        is not None
+    )
+    return not known and count_uses(session, link) >= link.max_uses

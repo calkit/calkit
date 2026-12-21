@@ -1698,12 +1698,43 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             '---\ntitle: T\n---\n\n[>> x]{author="Me"}\n\nText.\n',
         ),
         ("Text.\n", '[>> x]{author="Me"}\n\nText.\n'),
+        # Front matter that ends in dots, or has Windows line endings
+        (
+            "---\ntitle: T\n...\nText.\n",
+            '---\ntitle: T\n...\n\n[>> x]{author="Me"}\n\nText.\n',
+        ),
+        (
+            "---\r\ntitle: T\r\n---\r\nText.\r\n",
+            '---\r\ntitle: T\r\n---\r\n\n[>> x]{author="Me"}\n\nText.\r\n',
+        ),
     ]:
         out, added = add_comment(
             doc_, 0, QuartoComment([CommentEntry("Me", "x")])
         )
         assert out == expected
         assert out.split("\n")[added.line - 1] == '[>> x]{author="Me"}'
+    # A name can't run code either, by a backtick or a shortcode, however
+    # many braces it's given
+    named = QuartoComment(
+        [CommentEntry("`r 1` {{{< env HOME >}} {{{{x", "x")]
+    ).render()
+    assert "`" not in named and "{{" not in named
+    # A reply stays on its thread's line where a new one would break a
+    # block: a table's row, or a heading that's underlined
+    for doc_ in (
+        'a | b [>> Why?]{#c-1 author="A"}\n--|--\n1 | 2\n',
+        'Head [>> Why?]{#c-1 author="A"}\n====\n\nText.\n',
+    ):
+        found = find_comment(doc_, id="c-1")
+        assert found is not None
+        found.entries.append(CommentEntry("B", "Yes."))
+        assert (
+            write_comment(doc_, found)
+            .split("\n")[0]
+            .endswith(
+                '[>> Why?]{#c-1 author="A"}[>> Yes.]{reply-to="c-1" author="B"}'
+            )
+        )
     # Replies each go on a line of their own where the thread ends its
     # line, indented to stay in a list item, and are read back with it
     doc = (

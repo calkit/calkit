@@ -3599,6 +3599,10 @@ _INCLUDE_RE = re.compile(r"\{\{<\s*include\s+(\S+)\s*>\}\}")
 _NOT_PROSE_RE = re.compile(
     r"^\s*(:::|\$\$|\{\{<|<|\||\+[-=]|(-{3,}|\*{3,}|_{3,})\s*$)"
 )
+# A document's front matter, which ends with dashes or dots
+FRONT_MATTER_RE = re.compile(
+    r"---[ \t]*\r?\n(?:.*?\n)?(?:---|\.\.\.)[ \t]*\r?(?:\n|$)", re.DOTALL
+)
 # Lines that start a block of their own: headings and list items
 _BLOCK_START_RE = re.compile(r"^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s)")
 # A paragraph that's only an image, which Quarto makes a figure, and a
@@ -3655,7 +3659,9 @@ class QuartoComment:
             # Without a backtick, between which knitr and Jupyter run inline
             # code even escaped, or a shortcode's braces, which Quarto runs
             text = " ".join(text.split()).replace("`", "\u02cb")
-            return _ESCAPED_RE.sub(r"\\\1", text.replace("{{", "{\u200b{"))
+            return _ESCAPED_RE.sub(
+                r"\\\1", re.sub(r"\{(?=\{)", "{\u200b", text)
+            )
 
         def render_attrs(
             ident: str | None, attrs: list[tuple[str, str]]
@@ -3663,8 +3669,10 @@ class QuartoComment:
             parts = [f"#{ident}"] if ident else []
             for key, value in attrs:
                 # On one line, and without a shortcode, which Quarto runs
-                # even in an attribute, e.g., {{< env HOME >}} in a name
-                value = " ".join(value.split()).replace("{{", "{\u200b{")
+                # even in an attribute, e.g., {{< env HOME >}} in a name,
+                # or a backtick, as in text
+                value = " ".join(value.split()).replace("`", "\u02cb")
+                value = re.sub(r"\{(?=\{)", "{\u200b", value)
                 value = value.replace("\\", "\\\\").replace('"', '\\"')
                 parts.append(f'{key}="{value}"')
             return "{" + " ".join(parts) + "}" if parts else ""
@@ -3985,10 +3993,15 @@ def write_comment(text: str, comment: QuartoComment) -> str:
     line = lines[comment.line - 1]
     rest = lines[end_line - 1][comment.end :]
     sep = ""
+    # A line under it of only = or - makes it a heading, and a | may make
+    # it a table's row
+    below = lines[end_line] if end_line < len(lines) else ""
     if (
         not rest.strip()
         and not line.lstrip().startswith("#")
         and _NOT_PROSE_RE.match(line) is None
+        and "|" not in line
+        and re.fullmatch(r"\s*(=+|-+)\s*", below) is None
     ):
         # Indented to stay in a list item or quote
         lead = re.match(r"(\s*>\s?)*\s*(([-*+]|\d+[.)])\s+)?", line)
@@ -4069,7 +4082,7 @@ def add_comment(
     lines = text.split("\n")
     code_lines = _get_code_lines(text)
     # Front matter is YAML, which a mark would break
-    fm = re.match(r"---[ \t]*\n(?:.*?\n)?---[ \t]*(?:\n|$)", text, re.DOTALL)
+    fm = re.match(FRONT_MATTER_RE, text)
     n_fm_lines = fm.group().rstrip("\n").count("\n") + 1 if fm else 0
     comment.end_line = 0
     if not line and not comment.highlight:

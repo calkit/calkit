@@ -43,9 +43,9 @@ from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
 from app.api.routes.projects.access import (
     Access,
     can_write,
-    count_uses,
     get_access,
     get_current_link,
+    used_up,
 )
 from app.api.routes.projects.comment_todos import (
     SourceComment,
@@ -145,6 +145,8 @@ class SuggestionChange(BaseModel):
     patch: str | None = None
     # Its text as suggested, for the first few that are text
     text: str | None = None
+    # Its content's hash on GitHub, which says whether it's changed since
+    sha: str | None = None
 
 
 class SuggestionDismissal(BaseModel):
@@ -156,6 +158,15 @@ class SuggestionDismissal(BaseModel):
     new_lines: list[str]
     # What the default branch has there instead
     old_lines: list[str]
+    # The file as reviewed, from its change, so one changed since isn't
+    # reverted at lines that have moved
+    sha: str | None = None
+
+
+class SuggestionMerge(BaseModel):
+    # Each changed file as reviewed, by path, from its change's ``sha``,
+    # so what's merged is what was seen
+    reviewed: dict[str, str | None] | None = None
 
 
 # How a save says Calkit's GitHub App isn't on the suggester's account, or
@@ -503,6 +514,9 @@ def import_pull_requests(
             else None
         )
         head_repo = ((pr.get("head") or {}).get("repo") or {}).get("full_name")
+        # One whose fork is gone has nowhere to save to
+        if not head_repo:
+            continue
         number = (
             session.exec(
                 select(func.max(Todo.number)).where(
@@ -520,7 +534,7 @@ def import_pull_requests(
                 guest_name=None if author else login or None,
                 title=str(pr.get("title") or "")[:255] or None,
                 branch=str((pr.get("head") or {}).get("ref") or "")[:255],
-                repo=head_repo or upstream,
+                repo=head_repo,
                 pr_number=pr["number"],
                 suggestion_state="submitted",
             )
@@ -558,11 +572,7 @@ def post_project_suggestion(
     guest = current_user is None and not personal
     new_secret = None
     if guest:
-        if (
-            link is not None
-            and link.max_uses is not None
-            and (count_uses(session, link) >= link.max_uses)
-        ):
+        if used_up(session, link, secret):
             raise HTTPException(409, "Link used up")
         new_secret = secret or secrets.token_urlsafe(32)
     parent = get_parent(session, project, req.parent_number)
@@ -678,7 +688,13 @@ def post_project_suggestion_file(
     if token is None:
         raise HTTPException(409, state.problem or "Can't save")
     # As far as the access it's made by covers
-    token, _, in_fork, _ = get_target(session, project, current_user, path)
+    token, _, in_fork, access = get_target(
+        session, project, current_user, path
+    )
+    if todo.direct and not access.allows("edit"):
+        raise HTTPException(403, f"Only editors can save {path} directly")
+    if re.search(r"[\r\n]", path):
+        raise HTTPException(400, "Path can't have line breaks")
     if state.head_sha != req.base and not state.exists:
         # Nothing to pull into yet
         raise HTTPException(409, "Project changed since loading; reload")
@@ -690,6 +706,14 @@ def post_project_suggestion_file(
         todo.branch = str(state.default_branch)
         todo.repo = upstream
     branch = str(todo.branch)
+    # Only a direct one saves to the project's default branch, not, e.g.,
+    # a pull request made from it
+    if (
+        not todo.direct
+        and todo.repo == upstream
+        and branch == state.default_branch
+    ):
+        raise HTTPException(409, "Can't save to default branch")
     if not state.exists:
         where = todo.repo
         if where is None:
@@ -783,6 +807,10 @@ def post_project_suggestion_file(
     if text is None:
         raise HTTPException(400, "Text needed")
     message = req.message or f"Edit {path}"
+    # On one line when the App commits it for someone, so it can't add
+    # trailers, e.g., crediting anyone
+    if not in_fork and not can_write(project):
+        message = " ".join(message.split())[:200] or f"Edit {path}"
     body: dict[str, Any] = {
         "content": base64.b64encode(text.encode()).decode(),
         "branch": branch,
@@ -1006,6 +1034,27 @@ def post_project_suggestion_submission(
     return get_state(session, project, current_user, todo, repo)[0]
 
 
+def get_pull_files(
+    upstream: str, pr_number: int, token: str
+) -> list[dict[str, Any]] | None:
+    """The files a pull request changes, as GitHub lists them, all of its
+    pages, or None if it can't be asked."""
+    files: list[dict[str, Any]] = []
+    for page in range(1, 31):
+        resp = github.call_api(
+            "GET",
+            f"/repos/{upstream}/pulls/{pr_number}/files",
+            token,
+            params={"per_page": 100, "page": page},
+        )
+        if not resp.ok or not isinstance(resp.json(), list):
+            return None
+        files += resp.json()
+        if len(resp.json()) < 100:
+            break
+    return files
+
+
 def get_changes(
     session: Session, project: Project, user: User | None, todo: Todo
 ) -> list[SuggestionChange]:
@@ -1023,13 +1072,7 @@ def get_changes(
     if token is None:
         raise HTTPException(409, "Connect GitHub to see its changes")
     if todo.pr_number:
-        resp = github.call_api(
-            "GET",
-            f"/repos/{upstream}/pulls/{todo.pr_number}/files",
-            token,
-            params={"per_page": 100},
-        )
-        files = resp.json() if resp.ok else None
+        files = get_pull_files(upstream, todo.pr_number, token)
     elif todo.repo and todo.branch:
         info = github.call_api("GET", f"/repos/{upstream}", token)
         default = info.json().get("default_branch") if info.ok else None
@@ -1052,6 +1095,7 @@ def get_changes(
             additions=int(f.get("additions") or 0),
             deletions=int(f.get("deletions") or 0),
             patch=f.get("patch"),
+            sha=f.get("sha"),
         )
         for f in files
     ]
@@ -1113,7 +1157,9 @@ def revert_lines(
     """
     lines = text.split("\n")
     start = new_start - 1
-    if lines[start : start + len(new_lines)] != new_lines:
+    if start > len(lines) or lines[start : start + len(new_lines)] != (
+        new_lines
+    ):
         raise ValueError("Lines changed")
     return "\n".join(
         lines[:start] + old_lines + lines[start + len(new_lines) :]
@@ -1153,6 +1199,8 @@ def post_project_suggestion_dismissal(
     existing = github.call_api("GET", url, token, params={"ref": todo.branch})
     if not (existing.ok and existing.json().get("encoding") == "base64"):
         raise HTTPException(409, f"Can't change {path}")
+    if req.sha is not None and req.sha != existing.json()["sha"]:
+        raise HTTPException(409, f"{path} changed since loading; reload")
     try:
         text = revert_lines(
             base64.b64decode(existing.json()["content"]).decode(),
@@ -1197,9 +1245,11 @@ def post_project_suggestion_merge(
     number: int,
     session: SessionDep,
     current_user: CurrentUser,
+    req: SuggestionMerge | None = None,
 ) -> TodoPublic:
     """Merge a submitted suggestion's pull request, for the project's
-    writers, which makes it done."""
+    writers, which makes it done, unless it's changed since it was
+    reviewed."""
     project = get_project(owner_name, project_name, session, current_user)
     if not can_write(project):
         raise HTTPException(403, "Only writers merge")
@@ -1220,11 +1270,24 @@ def post_project_suggestion_merge(
     if token is None:
         raise HTTPException(409, "Connect GitHub to merge")
     path = f"/repos/{upstream}/pulls/{todo.pr_number}/merge"
-    resp = github.call_api("PUT", path, token, json={})
+    # Only the commit whose files are those reviewed, e.g., not one its
+    # suggester pushed after
+    pin: dict[str, str] = {}
+    if req is not None and req.reviewed is not None:
+        pull = github.call_api(
+            "GET", f"/repos/{upstream}/pulls/{todo.pr_number}", token
+        )
+        files = get_pull_files(upstream, todo.pr_number, token)
+        if not pull.ok or files is None:
+            raise HTTPException(502, "Couldn't check it on GitHub")
+        if {f["filename"]: f.get("sha") for f in files} != req.reviewed:
+            raise HTTPException(409, "Changed since reviewing; reload")
+        pin = {"sha": str(pull.json()["head"]["sha"])}
+    resp = github.call_api("PUT", path, token, json=pin)
     # A repo may not allow merge commits
     if resp.status_code == 405:
         resp = github.call_api(
-            "PUT", path, token, json={"merge_method": "squash"}
+            "PUT", path, token, json=pin | {"merge_method": "squash"}
         )
     if not resp.ok:
         try:

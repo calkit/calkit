@@ -39,6 +39,7 @@ from app.api.routes.projects.access import (
     PartAccessPost,
     can_write,
     check_grantable,
+    get_access,
     get_current_link,
     get_link_problem,
     get_link_url,
@@ -269,7 +270,8 @@ def get_trailer(todo: Todo) -> str:
     whoever sent them a link, and otherwise named, unlinked."""
     user = todo.created_by
     if user is not None:
-        name = user.full_name or user.account.name
+        # On one line, so a name can't add trailers of its own
+        name = " ".join((user.full_name or user.account.name).split())
         if user.email_verified:
             return f"Co-authored-by: {name} <{user.email}>"
         if user.github_username:
@@ -415,7 +417,10 @@ def to_public_list(
         if t.assignee is not None:
             assignee = get_user_name(t.assignee)
         elif t.assignee_email:
-            assignee = t.assignee_email
+            knows = writer or (
+                user is not None and t.created_by_user_id == user.id
+            )
+            assignee = t.assignee_email if knows else "Someone by email"
         elif todo_links:
             assignee = todo_links[0].recipient_name or "Anyone with link"
         mine = is_mine(t, user, secret)
@@ -843,30 +848,35 @@ def sync_issue(
             session.add(c)
     if user is None:
         return
+    body = {
+        "state": "open" if todo.status == "open" else "closed",
+        # A comment's issue is written by its thread
+        **(
+            {}
+            if todo.kind
+            else {
+                "title": todo.title or f"To-do #{todo.number}",
+                "body": get_issue_body(todo),
+            }
+        ),
+    }
+    url = f"/repos/{upstream}/issues/{todo.issue_number}"
     try:
         token = _github_token_for_repo(session, user, upstream)
         resp = (
-            github.call_api(
-                "PATCH",
-                f"/repos/{upstream}/issues/{todo.issue_number}",
-                token,
-                json={
-                    "state": "open" if todo.status == "open" else "closed",
-                    # A comment's issue is written by its thread
-                    **(
-                        {}
-                        if todo.kind
-                        else {
-                            "title": todo.title or f"To-do #{todo.number}",
-                            "body": get_issue_body(todo),
-                        }
-                    ),
-                },
-            )
-            if token
-            else None
+            github.call_api("PATCH", url, token, json=body) if token else None
         )
-    except HTTPException:
+        # Whoever the hub lets close a to-do may not be able to change its
+        # issue on GitHub themselves, e.g., an assignee, so the App does
+        if resp is not None and resp.status_code in (403, 404):
+            owner_name, repo_name = upstream.split("/", 1)
+            resp = github.call_api(
+                "PATCH",
+                url,
+                github.get_app_installation_token(owner_name, repo_name),
+                json=body,
+            )
+    except (HTTPException, github.GitHubAppNotConfigured):
         resp = None
     if (resp is None or not resp.ok) and strict:
         raise HTTPException(502, "Couldn't update its issue on GitHub")
@@ -894,6 +904,13 @@ def post_project_todo(
     )
     if not writer and (assigning or req.grant or req.link):
         raise HTTPException(403, "Only writers assign or grant")
+    # Nor where the project takes nothing from its readers
+    if (
+        not writer
+        and project.public_collab == "off"
+        and get_access(session, project, current_user).action is None
+    ):
+        raise HTTPException(403, "Project not open to requests")
     parent = get_parent(session, project, req.parent_number)
     target_path = normalize_target_path(req.target_path)
     # Who it's for, if a Calkit user, by account name, or an email they're
@@ -1050,9 +1067,9 @@ def post_project_todo(
             reads.role_id = ROLE_IDS["read"]
             reads.invited_by_user_id = current_user.id
         session.add(reads)
-    # A plain one is in the repo's issues too; a request's access and link
-    # are only here
-    if grant is None and not req.link:
+    # A writer's plain one is in the repo's issues too; a request's access
+    # and link are only here
+    if writer and grant is None and not req.link:
         add_issue(session, project, current_user, todo)
     requester = current_user.full_name or current_user.account.name
     notified = False
@@ -1416,6 +1433,10 @@ def delete_project_todo(
         "merged",
     ):
         raise HTTPException(409, "In project already; dismiss instead")
+    # Its issue is closed, or it'd be read back as a new to-do
+    if todo.issue_number and todo.status == "open":
+        todo.status = "dismissed"
+        sync_issue(session, project, current_user, todo, strict=True)
     session.delete(todo)
     session.commit()
 

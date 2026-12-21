@@ -66,6 +66,12 @@ def test_copy_template_dir(tmp_path) -> None:
     (src / "examples" / "one" / "scripts" / "run.py").write_text("print(1)")
     (src / "examples" / "two" / "calkit.yaml").write_text("name: two\n")
     (src / "README.md").write_text("# All of them\n")
+    # Links, which could point anywhere on the server copying them
+    secret = tmp_path / "secret.txt"
+    secret.write_text("secret")
+    (src / "examples" / "one" / "leak.txt").symlink_to(secret)
+    (src / "examples" / "one" / "leaks").symlink_to(tmp_path)
+    (src / "examples" / "out").symlink_to(tmp_path)
     template_repo = git.Repo.init(src)
     template_repo.git.add("-A")
     template_repo.git.commit(
@@ -84,6 +90,12 @@ def test_copy_template_dir(tmp_path) -> None:
         str(p.relative_to(dest)) for p in dest.rglob("*") if p.is_file()
     ) == ["calkit.yaml", "scripts/run.py"]
     assert (dest / "calkit.yaml").read_text() == "name: one\n"
+    # Links are left out, and a folder that is one isn't a template
+    assert not (dest / "leak.txt").exists()
+    assert not (dest / "leaks").exists()
+    with pytest.raises(HTTPException) as exc:
+        _copy_template_dir(f"file://{src}", "examples/out", str(dest))
+    assert exc.value.status_code == 404
     # A folder the repo doesn't have is the template's problem
     with pytest.raises(HTTPException) as exc:
         _copy_template_dir(f"file://{src}", "examples/none", str(dest))

@@ -144,6 +144,7 @@ from app.git import (
     seed_shared_read_clone,
 )
 from app.models import (
+    AccessLink,
     Account,
     ContentsItem,
     Dataset,
@@ -897,15 +898,29 @@ def _copy_template_dir(git_repo_url: str, subdir: str, dest: str) -> str:
     Only that folder is fetched, and none of the repo's history comes with
     it, which is of everything else in the repo too.
     """
+
+    def get_links(folder: str, names: list[str]) -> list[str]:
+        return [n for n in names if os.path.islink(os.path.join(folder, n))]
+
     with tempfile.TemporaryDirectory() as tmp_dir:
         template_repo = git.Repo.clone_from(
             git_repo_url, tmp_dir, depth=1, filter="blob:none", sparse=True
         )
-        template_repo.git.sparse_checkout("set", subdir)
-        src = os.path.join(tmp_dir, subdir)
-        if not os.path.isdir(src):
+        try:
+            template_repo.git.sparse_checkout("set", subdir)
+        except git.GitCommandError:
+            # Not a folder, e.g., a link
             raise HTTPException(404, f"Template has no folder {subdir}")
-        shutil.copytree(src, dest, dirs_exist_ok=True)
+        src = os.path.join(tmp_dir, subdir)
+        # A real folder inside the clone, not a link out of it
+        inside = os.path.realpath(src).startswith(
+            os.path.realpath(tmp_dir) + os.sep
+        )
+        if not os.path.isdir(src) or os.path.islink(src) or not inside:
+            raise HTTPException(404, f"Template has no folder {subdir}")
+        # Links are left out, since copying one would bring in whatever it
+        # points to on this server
+        shutil.copytree(src, dest, dirs_exist_ok=True, ignore=get_links)
         return str(template_repo.head.commit.hexsha)
 
 
@@ -2026,6 +2041,21 @@ def patch_project(
         repo_projects = app.projects.get_repo_projects(
             session, project.git_repo_url
         )
+        # Links to parts of it were made while anyone could read it, some
+        # by writers, who can't let others into a private project, so they
+        # stop until an admin restores them
+        if not req.is_public:
+            for link in session.exec(
+                select(AccessLink).where(
+                    col(AccessLink.project_id).in_(
+                        [p.id for p in repo_projects]
+                    ),
+                    col(AccessLink.role_id).is_(None),
+                    col(AccessLink.revoked).is_(False),
+                )
+            ).all():
+                link.revoked = True
+                session.add(link)
         for other in repo_projects:
             if other.is_public != req.is_public:
                 other.is_public = req.is_public

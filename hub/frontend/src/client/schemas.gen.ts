@@ -509,7 +509,7 @@ export const AccessLinkPostSchema = {
       anyOf: [
         {
           type: "string",
-          enum: ["read", "write", "admin"],
+          enum: ["read", "write"],
         },
         {
           type: "null",
@@ -14853,6 +14853,17 @@ export const SuggestionChangeSchema = {
       ],
       title: "Text",
     },
+    sha: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Sha",
+    },
   },
   type: "object",
   required: ["path", "status"],
@@ -14883,6 +14894,17 @@ export const SuggestionDismissalSchema = {
       },
       type: "array",
       title: "Old Lines",
+    },
+    sha: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Sha",
     },
   },
   type: "object",
@@ -14936,6 +14958,34 @@ export const SuggestionFileSchema = {
   type: "object",
   required: ["path", "base"],
   title: "SuggestionFile",
+} as const
+
+export const SuggestionMergeSchema = {
+  properties: {
+    reviewed: {
+      anyOf: [
+        {
+          additionalProperties: {
+            anyOf: [
+              {
+                type: "string",
+              },
+              {
+                type: "null",
+              },
+            ],
+          },
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reviewed",
+    },
+  },
+  type: "object",
+  title: "SuggestionMerge",
 } as const
 
 export const SuggestionPostSchema = {

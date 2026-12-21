@@ -219,7 +219,8 @@ def upgrade():
         ondelete="SET NULL",
     )
     # Invite links become access links granting the same role by the same
-    # token, so links already sent keep working as they did
+    # token, so links already sent keep working as they did, never more
+    # than write (1), which redeeming one was held to
     op.execute(
         """
         INSERT INTO accesslink (
@@ -229,8 +230,8 @@ def upgrade():
         )
         SELECT
             id, project_id, created_by_user_id, token_hash, 'account', name,
-            email, role_id, expires, max_uses, use_count, revoked, created,
-            created
+            email, LEAST(role_id, 1), expires, max_uses, use_count, revoked,
+            created, created
         FROM projectinvitation
         """
     )

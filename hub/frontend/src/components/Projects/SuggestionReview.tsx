@@ -35,8 +35,24 @@ interface SuggestionReviewProps {
 
 interface ReviewedChange extends PatchChange {
   path: string
+  // Its file as it was read, so a dismissal isn't of one changed since
+  sha: string | null
   // The same for the same change wherever its lines move to
   key: string
+}
+
+// The query a suggestion's changes are kept under, read again once it has
+// more commits
+export function getChangesKey(todo: TodoPublic) {
+  return [
+    "projects",
+    todo.owner_name,
+    todo.project_name,
+    "todos",
+    todo.number,
+    "changes",
+    todo.n_commits ?? 0,
+  ]
 }
 
 export default function SuggestionReview({
@@ -53,17 +69,9 @@ export default function SuggestionReview({
     project_name: todo.project_name,
     number: todo.number,
   }
-  const changesKey = [
-    "projects",
-    todo.owner_name,
-    todo.project_name,
-    "todos",
-    todo.number,
-    "changes",
-  ]
+  const changesKey = getChangesKey(todo).slice(0, -1)
   const changesQuery = useQuery({
-    // Read again once it has more commits
-    queryKey: [...changesKey, todo.n_commits ?? 0],
+    queryKey: getChangesKey(todo),
     queryFn: () =>
       ProjectsService.getProjectSuggestionChanges(params).then(
         (response) => response.data,
@@ -73,13 +81,22 @@ export default function SuggestionReview({
   const files = changesQuery.data ?? []
   const changes: ReviewedChange[] = useMemo(
     () =>
-      (changesQuery.data ?? []).flatMap((file) =>
-        getPatchChanges(file.patch ?? "").map((change) => ({
-          ...change,
-          path: file.path,
-          key: JSON.stringify([file.path, change.oldLines, change.newLines]),
-        })),
-      ),
+      (changesQuery.data ?? []).flatMap((file) => {
+        // Alike ones in a file, e.g., two added blank lines, are told
+        // apart by their order
+        const seen = new Map<string, number>()
+        return getPatchChanges(file.patch ?? "").map((change) => {
+          const what = JSON.stringify([change.oldLines, change.newLines])
+          const nth = seen.get(what) ?? 0
+          seen.set(what, nth + 1)
+          return {
+            ...change,
+            path: file.path,
+            sha: file.sha ?? null,
+            key: JSON.stringify([file.path, what, nth]),
+          }
+        })
+      }),
     [changesQuery.data],
   )
   // Which are accepted is the reviewer's own note, kept in the browser,
@@ -116,6 +133,7 @@ export default function SuggestionReview({
           new_start: change.newStart,
           new_lines: change.newLines,
           old_lines: change.oldLines,
+          sha: change.sha,
         },
       }).then((response) => response.data),
     onSuccess: (data) => {

@@ -521,6 +521,61 @@ def test_todos(client: TestClient, db: Session) -> None:
             assert resp.status_code == 200, resp.text
             assert resp.json()["issue_number"] is None
             assert not [c for c in github_calls[n_calls:] if c[0] == "POST"]
+            # Nor one a reader asks for, which only writers put there, and
+            # which a project taking nothing from its readers refuses
+            reader = create_random_user(db)
+            db.add(
+                UserProjectAccess(
+                    user_id=reader.id,
+                    project_id=project.id,
+                    role_id=ROLE_IDS["read"],
+                )
+            )
+            db.commit()
+            reads = authentication_token_from_email(
+                client=client, email=reader.email, db=db
+            )
+            resp = client.post(
+                base, json={"title": "Another fit?"}, headers=reads
+            )
+            assert resp.status_code == 200, resp.text
+            assert resp.json()["issue_number"] is None
+            assert not [c for c in github_calls[n_calls:] if c[0] == "POST"]
+            project.public_collab = "off"
+            db.add(project)
+            db.commit()
+            resp = client.post(base, json={"title": "And more"}, headers=reads)
+            assert resp.status_code == 403, resp.text
+            project.public_collab = "suggest"
+            db.add(project)
+            db.commit()
+            # An email it was sent to is told only to writers
+            for who, shown in (
+                (reads, "Someone by email"),
+                (headers[owner.id], "postdoc@example.com"),
+            ):
+                resp = client.get(f"{base}?status=all", headers=who)
+                assert [
+                    t["assignee"]
+                    for t in resp.json()
+                    if t["number"] == forked["number"]
+                ] == [shown]
+            # Deleting one closes its issue, so it isn't read back as new
+            resp = client.post(
+                base, json={"title": "Drop me"}, headers=headers[owner.id]
+            )
+            dropped = resp.json()
+            assert dropped["issue_number"] == 9
+            resp = client.delete(
+                f"{base}/{dropped['number']}", headers=headers[owner.id]
+            )
+            assert resp.status_code == 200, resp.text
+            method, path, sent = github_calls[-1]
+            assert (method, path) == (
+                "PATCH",
+                f"/repos/o/priv{suffix}/issues/9",
+            )
+            assert sent["state"] == "closed"
             # A writer's reply goes to its issue too, and to the thread
             # the issue was made from, e.g., a figure's comment
             newer = f"{base}/{from_issues[1]['number']}"

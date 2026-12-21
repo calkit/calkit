@@ -963,6 +963,7 @@ class Project(ProjectBase, table=True):
     access_links: list["AccessLink"] = Relationship(
         back_populates="project", cascade_delete=True
     )
+    part_access: list["ProjectPartAccess"] = Relationship(cascade_delete=True)
     todos: list["Todo"] = Relationship(
         back_populates="project", cascade_delete=True
     )

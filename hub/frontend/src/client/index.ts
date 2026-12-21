@@ -1881,6 +1881,7 @@ export type {
   SuggestionChange,
   SuggestionDismissal,
   SuggestionFile,
+  SuggestionMerge,
   SuggestionPost,
   SuggestionState,
   SuggestionSubmission,

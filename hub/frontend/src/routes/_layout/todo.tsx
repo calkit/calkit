@@ -47,12 +47,13 @@ export const Route = createFileRoute("/_layout/todo")({
 })
 
 function UserTodos() {
-  const { sent, done, list, q } = Route.useSearch()
+  const { sent, done, list, q, todo } = Route.useSearch()
   const board = !list
   const navigate = useNavigate({ from: Route.fullPath })
   const view = sent ? "sent" : "for-you"
   // A board shows every lane, done included
-  const status = board ? "all" : done ? "closed" : "open"
+  // As is one that's open, whatever it's since become
+  const status = board || todo ? "all" : done ? "closed" : "open"
   const todosQuery = useQuery({
     queryKey: ["user", "todos", { view, status }],
     queryFn: () =>

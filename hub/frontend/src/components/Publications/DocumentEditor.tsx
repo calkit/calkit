@@ -722,10 +722,10 @@ const DocumentEditor = ({
     const key = getUnsavedKey(id)
     const edits: Record<string, { base: string; text: string }> = {}
     for (const path of git.dirtyRef.current) {
-      edits[path] = {
-        base: git.baseBuffersRef.current.get(path) ?? "",
-        text: git.buffersRef.current.get(path) ?? "",
-      }
+      const base = git.baseBuffersRef.current.get(path) ?? ""
+      const text = git.buffersRef.current.get(path) ?? ""
+      // Not one just saved, which is still listed until the next render
+      if (base !== text) edits[path] = { base, text }
     }
     try {
       if (Object.keys(edits).length) {
@@ -828,7 +828,7 @@ const DocumentEditor = ({
     } catch {
       return
     }
-    if (git.dirtyRef.current.size > 0) submitModal.onOpen()
+    if (git.dirtyRef.current.size > 0) requestSubmit()
   }, [ready, user])
   const submit = async () => {
     setSubmitting(true)
@@ -1395,9 +1395,16 @@ const DocumentEditor = ({
     const text = view.state.doc.toString()
     let next: string
     try {
-      next = sel.empty
-        ? engine.comments.add(text, 0, 0, newEntry(body))
-        : engine.comments.add(text, sel.from, sel.to, newEntry(body))
+      if (sel.empty) {
+        try {
+          next = engine.comments.add(text, 0, 0, newEntry(body))
+        } catch {
+          // Not at the top, e.g., in front matter, so where the cursor is
+          next = engine.comments.add(text, sel.from, sel.to, newEntry(body))
+        }
+      } else {
+        next = engine.comments.add(text, sel.from, sel.to, newEntry(body))
+      }
       mixpanel.track("Commented on document", {
         project: `${ownerName}/${projectName}`,
         doc_path: docPath,
@@ -1524,6 +1531,8 @@ const DocumentEditor = ({
   // can save, i.e., are signed in or named by a link
   const saveComment = (wasDirty: boolean) => {
     if (!suggesting || (!user && !anonymous)) return
+    // With conflicts to resolve, it waits to be saved with them
+    if (git.unresolved().length > 0) return
     const message = wasDirty
       ? `Edit and comment on ${docPath}`
       : `Comment on ${docPath}`

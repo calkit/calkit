@@ -35,6 +35,8 @@ class FakeGitHub:
         self.upstream = upstream
         self.refs: dict[str, dict[str, str]] = {upstream: {"main": "m1"}}
         self.merged: set[int] = set()
+        # The head each merge was held to, if any
+        self.merge_shas: list[str | None] = []
         self.closed: set[int] = set()
         # Pull requests that can't merge, and whether GitHub says yet
         self.unmergeable: set[int] = set()
@@ -143,6 +145,7 @@ class FakeGitHub:
                         "additions": 1,
                         "deletions": 1,
                         "patch": "@@ -1 +1 @@\n-teh\n+the",
+                        "sha": "f1",
                     }
                 ]
             )
@@ -150,6 +153,7 @@ class FakeGitHub:
             # Merge commits aren't allowed, as on a repo set to squash
             if "merge_method" not in body:
                 return self.status(405, {"message": "Not allowed"})
+            self.merge_shas.append(body.get("sha"))
             self.merged.add(int(parts[5]))
             return self.ok({"merged": True})
         if method == "PATCH" and rest.startswith("/pulls/"):
@@ -166,6 +170,7 @@ class FakeGitHub:
                     "mergeable": number not in self.unmergeable
                     if self.mergeable_known
                     else None,
+                    "head": {"sha": "h1"},
                 }
             )
         if rest == "/pulls" and method == "POST":
@@ -327,11 +332,19 @@ def test_suggestions(client: TestClient, db: Session) -> None:
         assert resp.status_code == 409, resp.text
         resp = client.post(
             f"{url}/files",
-            json=body | {"text": "Hey\n", "base": "c1", "message": "Tweak"},
+            json=body
+            | {
+                "text": "Hey\n",
+                "base": "c1",
+                # On one line, so it can't credit anyone in a trailer
+                "message": "Tweak\n\nCo-authored-by: X <x@example.com>",
+            },
             headers=headers,
         )
         assert resp.status_code == 200, resp.text
-        assert fake.commits[1]["message"] == "Tweak"
+        assert fake.commits[1]["message"] == (
+            "Tweak Co-authored-by: X <x@example.com>"
+        )
         assert fake.commits[1]["sha"] == "blob"
         assert resp.json()["n_commits"] == 2
         # Not into Git's folder or workflows, which CI would run
@@ -519,6 +532,13 @@ def test_suggestions(client: TestClient, db: Session) -> None:
                 "user": {"login": "someone"},
                 "head": {"ref": "typo", "repo": {"full_name": "f/r"}},
             },
+            # One whose fork is gone has nowhere to save to, so isn't one
+            {
+                "number": 100,
+                "title": "Gone",
+                "user": {"login": "someone"},
+                "head": {"ref": "main", "repo": None},
+            },
         ]
         for _ in range(2):
             resp = client.get(f"{todos}?kind=suggestion", headers=other)
@@ -526,6 +546,7 @@ def test_suggestions(client: TestClient, db: Session) -> None:
             imported = [s for s in resp.json() if s["pr_number"] == 99]
             assert len(imported) == 1
             assert len([s for s in resp.json() if s["pr_number"] == 8]) == 1
+            assert not [s for s in resp.json() if s["pr_number"] == 100]
         assert imported[0]["title"] == "Fix typo"
         assert imported[0]["creator"] == "someone (not signed in)"
         assert imported[0]["fork"] == "f/r"
@@ -555,6 +576,7 @@ def test_suggestions(client: TestClient, db: Session) -> None:
                 "additions": 1,
                 "deletions": 1,
                 "patch": "@@ -1 +1 @@\n-teh\n+the",
+                "sha": "f1",
             }
         ]
         # Only writers merge, which makes it done, squashing where the repo
@@ -571,7 +593,14 @@ def test_suggestions(client: TestClient, db: Session) -> None:
         }
         resp = client.post(f"{url99}/dismissals", json=gone, headers=headers)
         assert resp.status_code == 403, resp.text
-        resp = client.post(f"{url99}/dismissals", json=gone, headers=other)
+        # Not from a file that's changed since it was read
+        resp = client.post(
+            f"{url99}/dismissals", json=gone | {"sha": "old"}, headers=other
+        )
+        assert resp.status_code == 409, resp.text
+        resp = client.post(
+            f"{url99}/dismissals", json=gone | {"sha": "blob"}, headers=other
+        )
         assert resp.status_code == 200, resp.text
         assert fake.files[("f/r", "typo", "paper.qmd")] == "teh\nend\n"
         assert fake.commits[-1]["message"] == (
@@ -603,8 +632,23 @@ def test_suggestions(client: TestClient, db: Session) -> None:
         assert client.get(url99, headers=other).json()["pr_conflicts"] is True
         fake.mergeable_known = True
         assert client.get(url99, headers=other).json()["pr_conflicts"] is False
-        resp = client.post(f"{url99}/merge", headers=other)
+        # Nor one that's changed since it was reviewed, e.g., by a commit
+        # its suggester pushed after, and what's merged is held to its head
+        resp = client.post(
+            f"{url99}/merge",
+            json={"reviewed": {"paper.qmd": "old"}},
+            headers=other,
+        )
+        assert resp.status_code == 409, resp.text
+        assert "Changed since" in resp.json()["detail"]
+        assert 99 not in fake.merged
+        resp = client.post(
+            f"{url99}/merge",
+            json={"reviewed": {"paper.qmd": "f1"}},
+            headers=other,
+        )
         assert resp.status_code == 200, resp.text
+        assert fake.merge_shas == ["h1"]
         assert resp.json()["suggestion_state"] == "merged"
         assert resp.json()["status"] == "done"
         assert 99 in fake.merged
@@ -771,6 +815,26 @@ def test_suggestions(client: TestClient, db: Session) -> None:
         assert fake.commits[-1]["branch"] == "main"
         assert resp.json()["branch"] == "main"
         assert resp.json()["head_sha"] == fake.refs[upstream]["main"]
+        # Only what they were asked to edit, not the rest of the project,
+        # even if they can suggest changes to it
+        head_sha = resp.json()["head_sha"]
+        resp = client.post(
+            todos,
+            json={
+                "title": "Suggest anywhere",
+                "target_kind": "project",
+                "assignee_account_name": guest.account.name,
+                "grant": "suggest",
+            },
+            headers=other,
+        )
+        assert resp.status_code == 200, resp.text
+        resp = client.post(
+            f"{url5}/files",
+            json=body | {"path": "other.qmd", "base": head_sha},
+            headers=headers,
+        )
+        assert resp.status_code == 403, resp.text
         assert (
             client.post(
                 f"{url5}/submission", json={"title": "x"}, headers=headers

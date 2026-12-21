@@ -183,6 +183,9 @@ def test_access_links(client: TestClient, db: Session) -> None:
             "/access-links/current", headers=with_token(read_token)
         )
         assert resp.json()["problem"] == "Link revoked"
+        # And says nothing of what it was for
+        assert resp.json()["part_access"] == []
+        assert resp.json()["recipient_name"] is None
         resp = client.post(
             "/access-links/current/use",
             headers=with_token(read_token, headers[pi.id]),
@@ -339,6 +342,62 @@ def test_access_links(client: TestClient, db: Session) -> None:
         )
         assert resp.status_code == 200, resp.text
         assert resp.json()["part_access"][0]["in_fork"]
+        # Used signed in, it's still for a fork
+        fourth = create_random_user(db)
+        headers[fourth.id] = authentication_token_from_email(
+            client=client, email=fourth.email, db=db
+        )
+        fork_token = resp.json()["url"].split("#", 1)[1]
+        resp = client.post(
+            "/access-links/current/use",
+            headers=with_token(fork_token, headers[fourth.id]),
+        )
+        assert resp.status_code == 200, resp.text
+        db.expire_all()
+        grant = db.exec(
+            select(ProjectPartAccess).where(
+                ProjectPartAccess.user_id == fourth.id,
+                ProjectPartAccess.project_id == private.id,
+            )
+        ).one()
+        assert grant.in_fork and grant.action == "suggest"
+        # No link makes an admin, and one made before that could is held
+        # to write
+        resp = client.post(
+            f"{base}/access-links",
+            json={"role": "admin"},
+            headers=headers[owner.id],
+        )
+        assert resp.status_code == 422
+        resp = client.post(
+            f"{base}/access-links",
+            json={"role": "read"},
+            headers=headers[owner.id],
+        )
+        old = db.get(AccessLink, uuid.UUID(resp.json()["id"]))
+        assert old is not None
+        old.role_id = ROLE_IDS["admin"]
+        db.add(old)
+        db.commit()
+        resp = client.post(
+            "/access-links/current/use",
+            headers=with_token(
+                resp.json()["url"].split("#", 1)[1], headers[fourth.id]
+            ),
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["role"] == "write"
+        db.expire_all()
+        access = db.get(UserProjectAccess, (fourth.id, private.id))
+        assert access is not None and access.role_id == ROLE_IDS["write"]
+    # A project with access granted to parts of it can be deleted
+    db.delete(db.get(Project, private.id))
+    db.commit()
+    assert not db.exec(
+        select(ProjectPartAccess).where(
+            ProjectPartAccess.project_id == private.id
+        )
+    ).all()
 
 
 def test_get_access(db: Session) -> None:

@@ -15,6 +15,7 @@ import base64
 import posixpath
 import re
 import secrets
+import uuid
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote
@@ -27,8 +28,8 @@ from app import github
 from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
 from app.api.routes.projects.access import (
     can_write,
-    count_uses,
     get_access,
+    used_up,
 )
 from app.api.routes.projects.core import (
     _github_token_for_repo,
@@ -138,9 +139,7 @@ def add_comment_to_text(
             if not comment.text:
                 raise HTTPException(400, "Comment needed")
             # Below any front matter, which can't hold one
-            fm = re.match(
-                r"---[ \t]*\n(?:.*?\n)?---[ \t]*(?:\n|$)", text, re.S
-            )
+            fm = calkit.quarto.FRONT_MATTER_RE.match(text)
             first = fm.group().rstrip("\n").count("\n") + 2 if fm else 1
             thread = calkit.quarto.QuartoComment(
                 entries=[entry],
@@ -358,6 +357,19 @@ def write_comments(
                 texts[path] = None
         return texts[path]
 
+    # Where each goes, kept on it only once it's written there
+    places: dict[uuid.UUID, tuple[str, str | None]] = {}
+
+    def mark_in_source(done_path: str | None = None) -> None:
+        for t in todos:
+            path, thread_id = places[t.id]
+            if t.comment_state != "in_source" and done_path in (None, path):
+                t.path = path
+                t.thread_id = thread_id
+                t.comment_state = "in_source"
+                t.updated = utcnow()
+                session.add(t)
+
     original: dict[str, str] = {}
     trailers: dict[str, list[str]] = {}
     for t in todos:
@@ -381,12 +393,14 @@ def write_comments(
             texts[path] = add_comment_to_text(
                 path, text, SourceComment(text=t.body), author, comment_id
             )
-        t.path = path
-        t.thread_id = t.thread_id if comment_id is None else comment_id
+        places[t.id] = (
+            path,
+            t.thread_id if comment_id is None else comment_id,
+        )
         trailers.setdefault(path, [])
         if (trailer := get_trailer(t)) not in trailers[path]:
             trailers[path].append(trailer)
-    commit_shas = []
+    commit_shas: list[str] = []
     for path, before in original.items():
         after = texts[path]
         if after is None or after == before:
@@ -401,18 +415,19 @@ def write_comments(
                 "sha": shas[path],
             },
         )
-        if resp.status_code == 409:
-            raise HTTPException(409, f"{path} changed; try again")
         if not resp.ok:
+            # What's committed already is in the source, whatever follows
+            if commit_shas:
+                expire_shared_read_clone(project)
+                session.commit()
+            if resp.status_code == 409:
+                raise HTTPException(409, f"{path} changed; try again")
             raise HTTPException(502, f"Couldn't save {path}: {resp.text}")
         commit_shas.append(str(resp.json()["commit"]["sha"]))
+        mark_in_source(path)
     if commit_shas:
         expire_shared_read_clone(project)
-    now = utcnow()
-    for t in todos:
-        t.comment_state = "in_source"
-        t.updated = now
-        session.add(t)
+    mark_in_source()
     return commit_shas
 
 
@@ -434,6 +449,9 @@ def post_project_comment_todo(
     )
     path = _normalize_artifact_file_path(req.path)
     doc_path = _normalize_artifact_file_path(req.doc_path)
+    # On one line, since both go in commit messages
+    if re.search(r"[\r\n]", path + doc_path):
+        raise HTTPException(400, "Path can't have line breaks")
     if not path.lower().endswith(COMMENT_SUFFIXES):
         raise HTTPException(409, f"Comments can't go in {path}")
     access = get_access(session, project, current_user, path)
@@ -443,14 +461,11 @@ def post_project_comment_todo(
     # is whoever has the secret their browser keeps
     personal = link is not None and bool(link.recipient_name)
     new_secret = None
-    if current_user is None and not personal and not secret:
-        if (
-            link is not None
-            and link.max_uses is not None
-            and (count_uses(session, link) >= link.max_uses)
-        ):
+    if current_user is None and not personal:
+        if used_up(session, link, secret):
             raise HTTPException(409, "Link used up")
-        new_secret = secrets.token_urlsafe(32)
+        if not secret:
+            new_secret = secrets.token_urlsafe(32)
     owner_secret = secret or new_secret
     parent = get_parent(session, project, req.parent_number)
     if parent is None and access.link is not None and access.link.todo_id:

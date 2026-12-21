@@ -35,7 +35,11 @@ import { useNavigate, useSearch } from "@tanstack/react-router"
 import type { AxiosError } from "axios"
 import { useEffect, useMemo, useState } from "react"
 import { FaGithub } from "react-icons/fa"
-import { ProjectsService, type TodoPublic } from "../../client"
+import {
+  ProjectsService,
+  type SuggestionChange,
+  type TodoPublic,
+} from "../../client"
 import useCustomToast from "../../hooks/useCustomToast"
 import useProject, {
   useProjectPresentations,
@@ -50,7 +54,7 @@ import {
 import Markdown from "../Common/Markdown"
 import DocumentViewer from "../Documents/DocumentViewer"
 import { timeAgo } from "./RecentChanges"
-import SuggestionReview from "./SuggestionReview"
+import SuggestionReview, { getChangesKey } from "./SuggestionReview"
 import { CollaboratorOptions } from "./TodoModal"
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -66,9 +70,14 @@ function getDaysUntil(date: Date): number {
   return Math.round((startOfDay(date) - startOfDay(new Date())) / DAY_MS)
 }
 
+// When a to-do is due, which the hub gives in UTC without saying so
+export function getDueDate(due: string): Date {
+  return new Date(/(Z|[+-]\d\d:?\d\d)$/i.test(due) ? due : `${due}Z`)
+}
+
 // When it's due, e.g., "Due tomorrow" or "Overdue by 2 days"
 function getDueText(due: string): string {
-  const date = new Date(due)
+  const date = getDueDate(due)
   const days = getDaysUntil(date)
   if (days < -1) return `Overdue by ${-days} days`
   if (days === -1) return "Due yesterday"
@@ -614,7 +623,7 @@ function TodoRow({
           {todo.due && todo.status === "open" && (
             <Badge
               colorScheme={
-                getDaysUntil(new Date(todo.due)) < 0 ? "red" : "yellow"
+                getDaysUntil(getDueDate(todo.due)) < 0 ? "red" : "yellow"
               }
             >
               {getDueText(todo.due)}
@@ -836,7 +845,22 @@ function TodoDetail({ todo, onClose, onShow }: TodoDetailProps) {
     onError: (err: AxiosError) => handleError(err, showToast),
   })
   const mergeMutation = useMutation({
-    mutationFn: () => ProjectsService.postProjectSuggestionMerge(params),
+    mutationFn: () => {
+      // What was reviewed, so a commit made since isn't merged unseen
+      const changes = queryClient.getQueryData<SuggestionChange[]>(
+        getChangesKey(todo),
+      )
+      return ProjectsService.postProjectSuggestionMerge({
+        ...params,
+        body: changes
+          ? {
+              reviewed: Object.fromEntries(
+                changes.map((c) => [c.path, c.sha ?? null]),
+              ),
+            }
+          : undefined,
+      })
+    },
     onSuccess: () => {
       showToast("Merged", `#${todo.number} merged`, "success")
       refresh()
@@ -984,7 +1008,9 @@ function TodoDetail({ todo, onClose, onShow }: TodoDetailProps) {
             )}
             {todo.body ? (
               <Box mb={3}>
-                <Markdown onLinkClick={openArtifact}>{todo.body}</Markdown>
+                <Markdown onLinkClick={openArtifact} untrusted>
+                  {todo.body}
+                </Markdown>
               </Box>
             ) : (
               !todo.kind && (

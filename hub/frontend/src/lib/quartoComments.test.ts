@@ -237,6 +237,53 @@ describe("quarto comments", () => {
       "2026-09-06 08:44",
     )
   })
+  it("keeps names from running code and replies from breaking blocks", () => {
+    // By a backtick or a shortcode, however many braces it's given
+    const named = renderComment({
+      id: "c-1",
+      highlight: null,
+      resolved: false,
+      attrs: [],
+      entries: [
+        {
+          author: "`r 1` {{{< env HOME >}} {{{{x",
+          email: null,
+          date: null,
+          text: "x",
+          attrs: [],
+        },
+      ],
+      line: 1,
+      start: 0,
+      end: 0,
+    })
+    expect(named).not.toContain("`")
+    expect(named).not.toContain("{{")
+    // A table's row, or a heading that's underlined, keeps a reply on
+    // its thread's line
+    for (const doc of [
+      'a | b [>> Why?]{#c-1 author="A"}\n--|--\n1 | 2\n',
+      'Head [>> Why?]{#c-1 author="A"}\n====\n\nText.\n',
+    ]) {
+      const thread = findComment(doc, { id: "c-1" })
+      expect(thread).not.toBeNull()
+      const out = editComment(
+        doc,
+        thread as NonNullable<typeof thread>,
+        (t) => ({
+          ...t,
+          entries: [
+            ...t.entries,
+            { author: "B", email: null, date: null, text: "Yes.", attrs: [] },
+          ],
+        }),
+      )
+      expect(out.split("\n")[0]).toMatch(
+        /\[>> Why\?\]\{#c-1 author="A"\}\[>> Yes\.\]\{reply-to="c-1" author="B"\}$/,
+      )
+    }
+  })
+
   it("orders attributes as Quarto 2 requires", () => {
     const cases: [string, string][] = [
       [

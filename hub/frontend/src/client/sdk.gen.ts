@@ -742,6 +742,7 @@ import type {
   SubscriptionUpdate,
   SuggestionDismissal,
   SuggestionFile,
+  SuggestionMerge,
   SuggestionPost,
   SuggestionSubmission,
   TestEmailErrors,
@@ -11349,13 +11350,15 @@ export class ProjectsService {
    * Post Project Suggestion Merge
    *
    * Merge a submitted suggestion's pull request, for the project's
-   * writers, which makes it done.
+   * writers, which makes it done, unless it's changed since it was
+   * reviewed.
    */
   public static postProjectSuggestionMerge<ThrowOnError extends boolean = true>(
     parameters: {
       owner_name: string
       project_name: string
       number: number
+      body?: SuggestionMerge | null
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
@@ -11371,6 +11374,7 @@ export class ProjectsService {
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
             { in: "path", key: "number" },
+            { key: "body", map: "body" },
           ],
         },
       ],
@@ -11385,6 +11389,11 @@ export class ProjectsService {
       url: "/projects/{owner_name}/{project_name}/todos/{number}/merge",
       ...options,
       ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
     })
   }
 

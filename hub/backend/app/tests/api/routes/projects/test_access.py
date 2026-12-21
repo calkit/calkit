@@ -1,7 +1,7 @@
 """Tests for ``app.api.routes.projects.access``."""
 
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from app import users
-from app.api.routes.projects.access import covers, get_access
+from app.api.routes.projects.access import Access, covers, get_access
 from app.core import utcnow
 from app.models import (
     AccessLink,
@@ -297,6 +297,48 @@ def test_access_links(client: TestClient, db: Session) -> None:
             client.get(f"{base}/part-access", headers=headers[owner.id]).json()
             == []
         )
+        # A link that lets its holder change something never lasts
+        # forever, in case it leaks, while one that only shows something may
+        resp = client.post(
+            f"{base}/access-links",
+            json={"part_access": [{"target_path": "paper/a.qmd"}]},
+            headers=headers[owner.id],
+        )
+        assert resp.status_code == 200, resp.text
+        lasts = datetime.fromisoformat(resp.json()["expires"]) - utcnow()
+        assert timedelta(days=29) < lasts <= timedelta(days=30)
+        resp = client.post(
+            f"{base}/access-links",
+            json={
+                "part_access": [
+                    {"target_path": "paper/a.qmd", "action": "view"}
+                ]
+            },
+            headers=headers[owner.id],
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["expires"] is None
+        # One whose suggestions go in a fork is for someone signed in
+        fork_access = {
+            "part_access": [
+                {
+                    "target_path": "paper/a.qmd",
+                    "action": "suggest",
+                    "in_fork": True,
+                }
+            ]
+        }
+        resp = client.post(
+            f"{base}/access-links",
+            json=fork_access | {"identity": "anyone"},
+            headers=headers[owner.id],
+        )
+        assert resp.status_code == 400
+        resp = client.post(
+            f"{base}/access-links", json=fork_access, headers=headers[owner.id]
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["part_access"][0]["in_fork"]
 
 
 def test_get_access(db: Session) -> None:
@@ -331,6 +373,8 @@ def test_get_access(db: Session) -> None:
     access = get_access(db, project, user)
     assert access.allows("suggest") and not access.allows("edit")
     assert access.in_fork and not access.trusted
+    assert Access(action="suggest", via="link", fork=True).in_fork
+    assert not Access(action="suggest", via="link").in_fork
     # A grant on a document covers the files in its folder, and a folder's
     # what's in it, or, at the top, everything
     grant: Any = SimpleNamespace(target_kind="document", target_path="p/a.qmd")

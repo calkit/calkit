@@ -1929,6 +1929,14 @@ class ProjectPartAccess(SQLModel, table=True):
     # Whether comments go straight into the source, rather than waiting on
     # the hub for a writer to accept them
     trusted: bool = False
+    # Whether what they suggest is saved in a fork of their own, which
+    # needs them signed in with GitHub, rather than on a branch in the
+    # project's repo, so its CI treats it as any outsider's, e.g., without
+    # the repo's secrets
+    in_fork: bool = Field(
+        default=False,
+        sa_column_kwargs={"server_default": sqlalchemy.false()},
+    )
     user_id: uuid.UUID | None = Field(
         default=None, foreign_key="user.id", ondelete="CASCADE", index=True
     )

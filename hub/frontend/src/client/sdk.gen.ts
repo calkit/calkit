@@ -117,6 +117,8 @@ import type {
   FsOpRequest,
   GetAccountErrors,
   GetAccountResponses,
+  GetAccountsErrors,
+  GetAccountsResponses,
   GetAccountStorageErrors,
   GetAccountStorageResponses,
   GetArxivPdfErrors,
@@ -814,6 +816,44 @@ export class DefaultService {
 }
 
 export class AccountsService {
+  /**
+   * Get Accounts
+   *
+   * People's accounts whose usernames start with some text, for
+   * suggesting who to share with as a name is typed, to whoever's signed
+   * in. Names are public, as on each account's page.
+   */
+  public static getAccounts<ThrowOnError extends boolean = true>(
+    parameters: {
+      search: string
+      limit?: number
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<GetAccountsResponses, GetAccountsErrors, ThrowOnError> {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "search" },
+            { in: "query", key: "limit" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetAccountsResponses,
+      GetAccountsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/accounts",
+      ...options,
+      ...params,
+    })
+  }
+
   /**
    * Get Account
    */

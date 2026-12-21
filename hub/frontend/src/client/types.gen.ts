@@ -4741,6 +4741,10 @@ export type PartAccessPost = {
    * Trusted
    */
   trusted?: boolean
+  /**
+   * In Fork
+   */
+  in_fork?: boolean
 }
 
 /**
@@ -4763,6 +4767,10 @@ export type PartAccessPublic = {
    * Trusted
    */
   trusted?: boolean
+  /**
+   * In Fork
+   */
+  in_fork?: boolean
   /**
    * Id
    */
@@ -9298,6 +9306,10 @@ export type TodoPost = {
    */
   trusted?: boolean | null
   /**
+   * In Fork
+   */
+  in_fork?: boolean
+  /**
    * Link
    */
   link?: boolean
@@ -11110,6 +11122,43 @@ export type MetricsResponses = {
    */
   200: unknown
 }
+
+export type GetAccountsData = {
+  body?: never
+  path?: never
+  query: {
+    /**
+     * Search
+     */
+    search: string
+    /**
+     * Limit
+     */
+    limit?: number
+  }
+  url: "/accounts"
+}
+
+export type GetAccountsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetAccountsError = GetAccountsErrors[keyof GetAccountsErrors]
+
+export type GetAccountsResponses = {
+  /**
+   * Response Accounts-Get Accounts
+   *
+   * Successful Response
+   */
+  200: Array<AccountPublic>
+}
+
+export type GetAccountsResponse =
+  GetAccountsResponses[keyof GetAccountsResponses]
 
 export type GetAccountData = {
   body?: never

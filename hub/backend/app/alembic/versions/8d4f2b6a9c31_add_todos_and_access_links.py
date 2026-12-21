@@ -178,6 +178,12 @@ def upgrade():
         sa.Column("target_path", string(1024), nullable=True),
         sa.Column("action", sa.String(length=16), nullable=False),
         sa.Column("trusted", sa.Boolean(), nullable=False),
+        sa.Column(
+            "in_fork",
+            sa.Boolean(),
+            server_default=sa.false(),
+            nullable=False,
+        ),
         sa.Column("user_id", sa.Uuid(), nullable=True),
         sa.Column("link_id", sa.Uuid(), nullable=True),
         sa.Column("todo_id", sa.Uuid(), nullable=True),

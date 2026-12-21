@@ -8064,6 +8064,11 @@ export const PartAccessPostSchema = {
       title: "Trusted",
       default: false,
     },
+    in_fork: {
+      type: "boolean",
+      title: "In Fork",
+      default: false,
+    },
   },
   type: "object",
   title: "PartAccessPost",
@@ -8098,6 +8103,11 @@ export const PartAccessPublicSchema = {
     trusted: {
       type: "boolean",
       title: "Trusted",
+      default: false,
+    },
+    in_fork: {
+      type: "boolean",
+      title: "In Fork",
       default: false,
     },
     id: {
@@ -16514,6 +16524,11 @@ export const TodoPostSchema = {
         },
       ],
       title: "Trusted",
+    },
+    in_fork: {
+      type: "boolean",
+      title: "In Fork",
+      default: false,
     },
     link: {
       type: "boolean",

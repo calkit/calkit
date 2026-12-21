@@ -33,6 +33,7 @@ import app.projects
 from app import github, users
 from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
 from app.api.routes.projects.access import (
+    LINK_DAYS,
     Action,
     Identity,
     PartAccessPost,
@@ -78,9 +79,6 @@ router = APIRouter()
 # browser keeps
 SecretHeader = Header(default=None, alias="X-Todo-Secret")
 
-# How long a personal link lasts unless said otherwise
-LINK_DAYS = 30
-
 
 class TodoPost(BaseModel):
     title: str = Field(min_length=1, max_length=255)
@@ -104,6 +102,10 @@ class TodoPost(BaseModel):
     # Whether comments go straight into the source; by default, a personal
     # link's do
     trusted: bool | None = None
+    # Whether what they suggest goes in a fork of their own, which needs
+    # them signed in with GitHub, even with a link, rather than on a branch
+    # in the project's repo
+    in_fork: bool = False
     # A link anyone can use for it, rather than a person
     link: bool = False
     link_identity: Identity = "anyone"
@@ -934,7 +936,10 @@ def post_project_todo(
             else ("document" if target_path else "project"),
             target_path=target_path,
             action=action,
-            trusted=req.trusted if req.trusted is not None else personal,
+            trusted=req.trusted
+            if req.trusted is not None
+            else personal and not req.in_fork,
+            in_fork=req.in_fork,
         )
     # Someone who can't read a private project reads it once they have
     # access to part of it
@@ -953,12 +958,21 @@ def post_project_todo(
     if assignee_project is not None:
         # The request's project's access was replaced by the assignee's
         project = get_project(owner_name, project_name, session, current_user)
+    # A personal link is for whoever was emailed it, signed in or not,
+    # unless their suggestions go in a fork, which is their account's
+    link_identity: Identity = (
+        "account"
+        if req.in_fork and (personal or req.link_identity == "anyone")
+        else "anyone"
+        if personal
+        else req.link_identity
+    )
     if grant is not None and not assignee_writes:
         check_grantable(
             project,
             [grant],
             None,
-            req.link_identity if req.link or personal else None,
+            link_identity if req.link or personal else None,
         )
     if assignee is not None and not assignee_reads and not is_admin(project):
         raise HTTPException(403, "Only admins can grant access")
@@ -1000,7 +1014,7 @@ def post_project_todo(
             project,
             current_user,
             part_access=[grant],
-            identity="anyone" if personal else req.link_identity,
+            identity=link_identity,
             recipient_name=req.assignee_name if personal else None,
             recipient_email=assignee_email,
             expires=expires,
@@ -1014,6 +1028,7 @@ def post_project_todo(
                 target_path=grant.target_path,
                 action=grant.action,
                 trusted=grant.trusted,
+                in_fork=grant.in_fork,
                 user_id=assignee.id,
                 todo_id=todo.id,
                 granted_by_user_id=current_user.id,
@@ -1021,14 +1036,20 @@ def post_project_todo(
             )
         )
     if assignee is not None and not assignee_reads:
-        session.add(
-            UserProjectAccess(
-                user_id=assignee.id,
-                project_id=project.root.id,
-                role_id=ROLE_IDS["read"],
-                invited_by_user_id=current_user.id,
+        # They may have a row with no role, e.g., only what GitHub gives
+        # them there, or one since taken away
+        reads = session.exec(
+            select(UserProjectAccess).where(
+                UserProjectAccess.user_id == assignee.id,
+                UserProjectAccess.project_id == project.root.id,
             )
+        ).first() or UserProjectAccess(
+            user_id=assignee.id, project_id=project.root.id
         )
+        if reads.role_id is None:
+            reads.role_id = ROLE_IDS["read"]
+            reads.invited_by_user_id = current_user.id
+        session.add(reads)
     # A plain one is in the repo's issues too; a request's access and link
     # are only here
     if grant is None and not req.link:

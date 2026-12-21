@@ -88,6 +88,8 @@ def test_todos(client: TestClient, db: Session) -> None:
             user_id=writer.id, project_id=project.id, role_id=ROLE_IDS["write"]
         )
     )
+    # The PI's is a row with no role, e.g., one since taken away
+    db.add(UserProjectAccess(user_id=pi.id, project_id=project.id))
     db.commit()
     headers = {
         user.id: authentication_token_from_email(
@@ -189,6 +191,34 @@ def test_todos(client: TestClient, db: Session) -> None:
         assert link.recipient_name == "Prof Co-authored-by: X <x@y.z>"
         assert link.identity == "anyone" and link.expires is not None
         assert link.part_access[0].trusted
+        assert not link.part_access[0].in_fork
+        # Unless their suggestions are to go in a fork of their own, which
+        # needs them signed in, and trusts them less; the link can be made
+        # without emailing it
+        send_email.reset_mock()
+        resp = client.post(
+            base,
+            json=ask
+            | {
+                "assignee_account_name": None,
+                "assignee_email": "postdoc@example.com",
+                "grant": "suggest",
+                "in_fork": True,
+                "send_email": False,
+            },
+            headers=headers[owner.id],
+        )
+        assert resp.status_code == 200, resp.text
+        forked = resp.json()
+        assert forked["link_url"] and not forked["emailed"]
+        assert not send_email.called
+        link = db.exec(
+            select(AccessLink).where(
+                AccessLink.todo_id == uuid.UUID(forked["id"])
+            )
+        ).one()
+        assert link.identity == "account"
+        assert link.part_access[0].in_fork and not link.part_access[0].trusted
         # A link anyone can use for it, which needs access to give
         resp = client.post(
             base,
@@ -241,6 +271,7 @@ def test_todos(client: TestClient, db: Session) -> None:
         assert [t["number"] for t in resp.json()] == [
             fit["number"],
             anyone["number"],
+            forked["number"],
             personal["number"],
             review["number"],
             own["number"],
@@ -259,6 +290,7 @@ def test_todos(client: TestClient, db: Session) -> None:
         assert {t["number"] for t in resp.json()} == {
             review["number"],
             personal["number"],
+            forked["number"],
             anyone["number"],
         }
         # Soonest due first

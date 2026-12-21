@@ -29,11 +29,17 @@ import {
   Textarea,
   VStack,
 } from "@chakra-ui/react"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query"
 import type { AxiosError } from "axios"
 import { useState } from "react"
 import { FiCopy } from "react-icons/fi"
-import { ProjectsService, type TodoPost } from "../../client"
+import { useDebounce } from "use-debounce"
+import { AccountsService, ProjectsService, type TodoPost } from "../../client"
 import useCustomToast from "../../hooks/useCustomToast"
 import { handleError } from "../../lib/errors"
 
@@ -41,13 +47,29 @@ type Grant = NonNullable<TodoPost["grant"]>
 
 /**
  * A project's collaborators, to suggest as an input is typed in, by
- * username, each with their name.
+ * username, each with their name, and with what's typed so far, anyone
+ * else whose username starts with it.
  */
 export function CollaboratorOptions({
   id,
   ownerName,
   projectName,
-}: { id: string; ownerName: string; projectName: string }) {
+  search = "",
+}: { id: string; ownerName: string; projectName: string; search?: string }) {
+  const [typed] = useDebounce(search.trim().toLowerCase(), 200)
+  const isUsername = typed.length >= 2 && !typed.includes("@")
+  const accountsQuery = useQuery({
+    queryKey: ["accounts", "search", typed],
+    queryFn: () =>
+      AccountsService.getAccounts({ search: typed }).then(
+        (response) => response.data,
+      ),
+    enabled: isUsername,
+    retry: false,
+    staleTime: 60_000,
+    // The last ones stay as more is typed
+    placeholderData: keepPreviousData,
+  })
   const collaboratorsQuery = useQuery({
     queryKey: ["projects", ownerName, projectName, "collaborators"],
     queryFn: () =>
@@ -58,13 +80,22 @@ export function CollaboratorOptions({
     retry: false,
     staleTime: 60_000,
   })
+  const collaborators = (collaboratorsQuery.data ?? []).filter(
+    (c) => c.account_name,
+  )
+  const names = new Set(collaborators.map((c) => c.account_name))
   return (
     <datalist id={id}>
-      {(collaboratorsQuery.data ?? [])
-        .filter((c) => c.account_name)
-        .map((c) => (
-          <option key={c.account_name} value={c.account_name ?? ""}>
-            {c.full_name ?? c.account_name}
+      {collaborators.map((c) => (
+        <option key={c.account_name} value={c.account_name ?? ""}>
+          {c.full_name ?? c.account_name}
+        </option>
+      ))}
+      {(isUsername ? accountsQuery.data ?? [] : [])
+        .filter((a) => !names.has(a.name))
+        .map((a) => (
+          <option key={a.name} value={a.name}>
+            {a.display_name}
           </option>
         ))}
     </datalist>
@@ -125,11 +156,20 @@ const TodoModal = ({
   const [name, setName] = useState("")
   const [grant, setGrant] = useState<Grant | "">(request ? defaultGrant : "")
   const [trusted, setTrusted] = useState<boolean | null>(null)
+  // Whether their suggestions go in a fork of their own, for someone
+  // trusted less, which needs them signed in with GitHub
+  const [inFork, setInFork] = useState(false)
+  const forks = grant === "suggest" && inFork
   const [role, setRole] = useState<"write" | "read">("write")
   const [due, setDue] = useState("")
   const [expiresDays, setExpiresDays] = useState("")
   const [body, setBody] = useState("")
   const [sent, setSent] = useState<Sent | null>(null)
+  // Sharing a document asks who, what they can do, and a message; what
+  // has a default is under more options
+  const share = Boolean(target) && !invite
+  const [more, setMore] = useState(false)
+  const showOptions = !share || more
   const chosenPath = target?.path ?? (path.trim() || null)
   const value = recipient.trim()
   const isEmail = value.includes("@")
@@ -152,7 +192,8 @@ const TodoModal = ({
     })
   }
   const mutation = useMutation({
-    mutationFn: async (): Promise<Sent> => {
+    // Emailed to whoever it's for, unless only its link is wanted
+    mutationFn: async (sendEmail: boolean): Promise<Sent> => {
       if (invite) {
         const link = await ProjectsService.postProjectAccessLink({
           owner_name: ownerName,
@@ -163,6 +204,7 @@ const TodoModal = ({
             recipient_name: name.trim() || null,
             recipient_email: isEmail ? value : null,
             expires_days: expiresDays ? Number(expiresDays) : null,
+            send_email: sendEmail,
           },
         }).then((response) => response.data)
         return {
@@ -188,12 +230,20 @@ const TodoModal = ({
           assign_self: plain && !value,
           grant: grant || null,
           trusted: grant === "comment" ? trusted : null,
+          in_fork: forks,
           link: linkForAnyone,
+          link_identity: forks ? "account" : "anyone",
           expires_days: expiresDays ? Number(expiresDays) : null,
+          send_email: sendEmail,
         },
       }).then((response) => response.data)
       return {
-        url: todo.link_url ?? null,
+        // Someone with an account opens its to-do
+        url:
+          todo.link_url ??
+          (isAccount && !sendEmail
+            ? `${window.location.origin}/${ownerName}/${projectName}/todo?todo=${todo.number}`
+            : null),
         emailed: todo.emailed ?? false,
         notified: todo.notified ?? false,
         to: todo.assignee ?? null,
@@ -226,7 +276,7 @@ const TodoModal = ({
         as="form"
         onSubmit={(e) => {
           e.preventDefault()
-          if (!sent) mutation.mutate()
+          if (!sent) mutation.mutate(true)
         }}
       >
         <ModalHeader>
@@ -275,7 +325,7 @@ const TodoModal = ({
             </VStack>
           ) : (
             <VStack align="stretch" spacing={3}>
-              {!invite && (
+              {!invite && !share && (
                 <FormControl>
                   <FormLabel fontSize="sm">Title</FormLabel>
                   <Input
@@ -304,7 +354,7 @@ const TodoModal = ({
                   <FormHelperText>May not exist yet</FormHelperText>
                 </FormControl>
               )}
-              <SimpleGrid columns={plain ? 1 : 2} spacing={3}>
+              <SimpleGrid columns={plain || share ? 1 : 2} spacing={3}>
                 <FormControl>
                   <FormLabel fontSize="sm">To</FormLabel>
                   <Input
@@ -324,12 +374,13 @@ const TodoModal = ({
                     id="todo-recipients"
                     ownerName={ownerName}
                     projectName={projectName}
+                    search={recipient}
                   />
                   <FormHelperText>
                     {plain ? "Calkit username" : "Email or Calkit username"}
                   </FormHelperText>
                 </FormControl>
-                {!plain && (
+                {!plain && !share && (
                   <FormControl>
                     <FormLabel fontSize="sm">Name</FormLabel>
                     <Input
@@ -373,16 +424,85 @@ const TodoModal = ({
                   </Select>
                   <FormHelperText>
                     {isEmail
-                      ? "Emailed own link; no sign-up needed"
+                      ? forks
+                        ? "Own link; GitHub sign-in needed"
+                        : "Own link; no sign-up needed"
                       : linkForAnyone
-                        ? "Link for anyone; comments wait for your review"
+                        ? forks
+                          ? "Link for anyone signed in with GitHub"
+                          : "Link for anyone; comments wait for your review"
                         : !isPublic && grant
                           ? "Lets them read whole project"
                           : "On what it's about"}
                   </FormHelperText>
                 </FormControl>
               )}
-              {grant === "comment" && !invite && (
+              {grant === "suggest" && !invite && (
+                <FormControl>
+                  <HStack spacing={2}>
+                    <Switch
+                      id="in-fork"
+                      isChecked={inFork}
+                      onChange={(e) => setInFork(e.target.checked)}
+                    />
+                    <FormLabel htmlFor="in-fork" fontSize="sm" mb={0}>
+                      Require GitHub sign-in
+                    </FormLabel>
+                  </HStack>
+                  <FormHelperText>
+                    {inFork
+                      ? "Suggestions come from their fork, as any outsider's"
+                      : "Suggestions go on branch in project repo"}
+                  </FormHelperText>
+                </FormControl>
+              )}
+              {share && (
+                <FormControl>
+                  <FormLabel fontSize="sm">Message</FormLabel>
+                  <Textarea
+                    value={body}
+                    onChange={(e) => setBody(e.target.value)}
+                    placeholder="Optional"
+                    rows={3}
+                  />
+                </FormControl>
+              )}
+              {share && (
+                <Button
+                  size="xs"
+                  variant="link"
+                  alignSelf="flex-start"
+                  onClick={() => setMore(!more)}
+                  aria-expanded={more}
+                >
+                  {more ? "Fewer options" : "More options"}
+                </Button>
+              )}
+              {share && more && (
+                <SimpleGrid columns={isEmail ? 2 : 1} spacing={3}>
+                  <FormControl>
+                    <FormLabel fontSize="sm">To-do title</FormLabel>
+                    <Input
+                      value={title}
+                      {...noAutofill}
+                      onChange={(e) => setTitle(e.target.value)}
+                      placeholder={defaultTitle}
+                    />
+                  </FormControl>
+                  {isEmail && (
+                    <FormControl>
+                      <FormLabel fontSize="sm">Name</FormLabel>
+                      <Input
+                        value={name}
+                        {...noAutofill}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder="For their commits"
+                      />
+                    </FormControl>
+                  )}
+                </SimpleGrid>
+              )}
+              {grant === "comment" && !invite && showOptions && (
                 <FormControl display="flex" alignItems="center" gap={2}>
                   <Switch
                     id="trusted"
@@ -394,7 +514,11 @@ const TodoModal = ({
                   </FormLabel>
                 </FormControl>
               )}
-              <SimpleGrid columns={invite || plain ? 1 : 2} spacing={3}>
+              <SimpleGrid
+                columns={invite || plain ? 1 : 2}
+                spacing={3}
+                display={showOptions ? undefined : "none"}
+              >
                 {!invite && (
                   <FormControl>
                     <FormLabel fontSize="sm">Due</FormLabel>
@@ -414,12 +538,14 @@ const TodoModal = ({
                       max={365}
                       value={expiresDays}
                       onChange={(e) => setExpiresDays(e.target.value)}
-                      placeholder={isEmail || linkForAnyone ? "30" : "Never"}
+                      placeholder={
+                        invite || isEmail || linkForAnyone ? "30" : "Never"
+                      }
                     />
                   </FormControl>
                 )}
               </SimpleGrid>
-              {!invite && (
+              {!invite && !share && (
                 <FormControl>
                   <FormLabel fontSize="sm">
                     {plain ? "Description" : "Message"}
@@ -437,11 +563,22 @@ const TodoModal = ({
         </ModalBody>
         <ModalFooter gap={3}>
           <Button onClick={close}>{sent ? "Done" : "Cancel"}</Button>
+          {!sent && value && !plain && (
+            <Button
+              onClick={() => mutation.mutate(false)}
+              isLoading={mutation.isPending && !mutation.variables}
+              isDisabled={mutation.isPending}
+              title="Without emailing it"
+            >
+              Create link
+            </Button>
+          )}
           {!sent && (
             <Button
               variant="primary"
               type="submit"
-              isLoading={mutation.isPending}
+              isLoading={mutation.isPending && mutation.variables !== false}
+              isDisabled={mutation.isPending}
             >
               {invite
                 ? value

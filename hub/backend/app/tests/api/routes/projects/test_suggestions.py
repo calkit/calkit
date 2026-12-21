@@ -852,3 +852,15 @@ def test_get_target() -> None:
             pytest.raises(HTTPException, match="Reconnect GitHub"),
         ):
             suggestions.get_target(session, project, user)
+    # As does someone given access that says their suggestions go in a
+    # fork, e.g., by a link, which then needs them signed in
+    forked = Access(action="suggest", via="link", fork=True)
+    with patch(f"{m}.get_access", return_value=forked):
+        with pytest.raises(HTTPException, match="Sign in to save"):
+            suggestions.get_target(session, project, None)
+        with patch(f"{m}.users.get_github_token", return_value="guest-token"):
+            assert suggestions.get_target(session, project, user)[:3] == (
+                "guest-token",
+                "guest",
+                True,
+            )

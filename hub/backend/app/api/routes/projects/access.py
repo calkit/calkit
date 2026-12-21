@@ -55,6 +55,12 @@ Identity = Literal["anyone", "account", "verified"]
 # Each action allows those before it
 ACTIONS: list[Action] = ["view", "comment", "suggest", "edit"]
 
+# How long a link that lets its holder change something lasts unless said
+# otherwise. One never lasts forever, since what's saved through it is
+# committed in the project's repo, where it can start the project's CI, so
+# one that leaks stops working without anyone noticing it had.
+LINK_DAYS = 30
+
 # A link's token, sent in a header, as opposed to its URL
 TokenHeader = Header(alias="X-Access-Link-Token")
 
@@ -64,6 +70,9 @@ class PartAccessPost(BaseModel):
     target_path: str | None = Field(default=None, max_length=1024)
     action: Action = "comment"
     trusted: bool = False
+    # Whether what they suggest goes in a fork of their own, which needs
+    # them signed in with GitHub
+    in_fork: bool = False
 
 
 class PartAccessPublic(PartAccessPost):
@@ -142,6 +151,8 @@ class Access:
     # Whether comments go straight into the source
     trusted: bool = False
     via: Literal["writer", "grant", "link", "public"] | None = None
+    # Whether what's granted says suggestions go in the suggester's fork
+    fork: bool = False
     link: AccessLink | None = None
     # Why they can't, if they can't
     problem: str | None = None
@@ -159,8 +170,9 @@ class Access:
     @property
     def in_fork(self) -> bool:
         """Whether suggestions go in the suggester's fork, as the public's
-        do, so the project's CI treats them as any outsider's."""
-        return self.via == "public"
+        do, and those of someone given access that says so, so the
+        project's CI treats them as any outsider's."""
+        return self.via == "public" or self.fork
 
 
 def can_write(project: Project) -> bool:
@@ -262,8 +274,11 @@ def get_access(
         nonlocal best
         rank = ACTIONS.index(access.action) if access.action else -1
         best_rank = ACTIONS.index(best.action) if best.action else -1
+        # Of two alike, the one trusted more
         if rank > best_rank or (
-            rank == best_rank and access.trusted and not best.trusted
+            rank == best_rank
+            and (access.trusted, not access.in_fork)
+            > (best.trusted, not best.in_fork)
         ):
             best = access
 
@@ -282,7 +297,12 @@ def get_access(
         for g in grants:
             if covers(g, path):
                 consider(
-                    Access(action=g.action, trusted=g.trusted, via="grant")
+                    Access(
+                        action=g.action,
+                        trusted=g.trusted,
+                        via="grant",
+                        fork=g.in_fork,
+                    )
                 )
     link = get_current_link(session)
     if link is not None and link.project_id == project.id:
@@ -297,6 +317,7 @@ def get_access(
                             action=g.action,
                             trusted=g.trusted,
                             via="link",
+                            fork=g.in_fork,
                             link=link,
                         )
                     )
@@ -359,6 +380,7 @@ def to_part_public(
         target_path=grant.target_path,
         action=grant.action,
         trusted=grant.trusted,
+        in_fork=grant.in_fork,
         account_name=user.account.name if user else None,
         link_id=grant.link_id,
         todo_number=get_todo_number(session, grant.todo_id),
@@ -440,6 +462,7 @@ def make_link(
                 target_path=normalize_target_path(g.target_path),
                 action=g.action,
                 trusted=g.trusted,
+                in_fork=g.in_fork,
                 link_id=link.id,
                 todo_id=todo_id,
                 granted_by_user_id=user.id,
@@ -498,9 +521,11 @@ def post_project_access_link(
     check_grantable(project, req.part_access, req.role, req.identity)
     if req.identity == "verified" and not req.recipient_email:
         raise HTTPException(400, "Email needed to verify")
-    # A role is only granted to someone signed in
+    # A role is only granted to someone signed in, as a fork is theirs
     if req.role is not None and req.identity == "anyone":
         raise HTTPException(400, "Roles need sign-in")
+    if req.identity == "anyone" and any(g.in_fork for g in req.part_access):
+        raise HTTPException(400, "Forks need sign-in")
     link, token = make_link(
         session,
         project,
@@ -512,8 +537,11 @@ def post_project_access_link(
         recipient_email=str(req.recipient_email)
         if req.recipient_email
         else None,
-        expires=utcnow() + timedelta(days=req.expires_days)
+        # Only one that just shows something may last until revoked
+        expires=utcnow() + timedelta(days=req.expires_days or LINK_DAYS)
         if req.expires_days
+        or req.role is not None
+        or any(g.action != "view" for g in req.part_access)
         else None,
         max_uses=req.max_uses,
     )

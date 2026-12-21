@@ -272,9 +272,17 @@ def refresh_status(
         state = "closed"
     else:
         state = "submitted"
-    if state == todo.suggestion_state:
+    # GitHub works out whether it merges after it's asked, so it may not
+    # say yet, and what was last known stands
+    mergeable = pull.get("mergeable")
+    conflicts = (
+        todo.pr_conflicts if mergeable is None else mergeable is False
+    ) and state == "submitted"
+    if state == todo.suggestion_state and conflicts == todo.pr_conflicts:
         return
-    set_suggestion_state(todo, state)
+    todo.pr_conflicts = conflicts
+    if state != todo.suggestion_state:
+        set_suggestion_state(todo, state)
     session.add(todo)
     session.commit()
     session.refresh(todo)
@@ -1018,9 +1026,15 @@ def post_project_suggestion_merge(
     todo = get_todo(session, project, number)
     if todo.kind != "suggestion":
         raise HTTPException(404, "Suggestion not found")
+    # What GitHub says now, not what it said a while ago
+    _STATUS_CHECKED.pop(todo.id, None)
     refresh_status(session, project, current_user, todo)
     if todo.suggestion_state != "submitted" or not todo.pr_number:
         raise HTTPException(409, "Nothing submitted to merge")
+    if todo.pr_conflicts:
+        raise HTTPException(
+            409, "Conflicts with default branch: resolve on GitHub"
+        )
     upstream = str(project.github_repo)
     token = _github_token_for_repo(session, current_user, upstream)
     if token is None:

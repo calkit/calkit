@@ -36,6 +36,9 @@ class FakeGitHub:
         self.refs: dict[str, dict[str, str]] = {upstream: {"main": "m1"}}
         self.merged: set[int] = set()
         self.closed: set[int] = set()
+        # Pull requests that can't merge, and whether GitHub says yet
+        self.unmergeable: set[int] = set()
+        self.mergeable_known = True
         self.fail_put = False
         self.files: dict[tuple[str, str, str], str] = {}
         self.pulls: list[dict[str, Any]] = []
@@ -148,7 +151,13 @@ class FakeGitHub:
             merged = number in self.merged
             closed = merged or number in self.closed
             return self.ok(
-                {"merged": merged, "state": "closed" if closed else "open"}
+                {
+                    "merged": merged,
+                    "state": "closed" if closed else "open",
+                    "mergeable": number not in self.unmergeable
+                    if self.mergeable_known
+                    else None,
+                }
             )
         if rest == "/pulls" and method == "POST":
             pull = dict(body, number=7 + len(self.pulls))
@@ -529,6 +538,21 @@ def test_suggestions(client: TestClient, db: Session) -> None:
         # allows nothing else
         resp = client.post(f"{url99}/merge", headers=headers)
         assert resp.status_code == 403, resp.text
+        # One that conflicts with the default branch says so, and isn't
+        # merged, until that's resolved, with what was last known standing
+        # while GitHub works it out
+        fake.unmergeable.add(99)
+        resp = client.get(url99, headers=other)
+        assert resp.json()["pr_conflicts"] is True
+        resp = client.post(f"{url99}/merge", headers=other)
+        assert resp.status_code == 409, resp.text
+        assert "Conflicts" in resp.json()["detail"]
+        assert 99 not in fake.merged
+        fake.unmergeable.clear()
+        fake.mergeable_known = False
+        assert client.get(url99, headers=other).json()["pr_conflicts"] is True
+        fake.mergeable_known = True
+        assert client.get(url99, headers=other).json()["pr_conflicts"] is False
         resp = client.post(f"{url99}/merge", headers=other)
         assert resp.status_code == 200, resp.text
         assert resp.json()["suggestion_state"] == "merged"

@@ -165,6 +165,8 @@ class TodoPublic(BaseModel):
     branch: str | None = None
     fork: str | None = None
     pr_number: int | None = None
+    # Whether its pull request can't merge until conflicts are resolved
+    pr_conflicts: bool = False
     pr_url: str | None = None
     direct: bool = False
     suggestion_state: (
@@ -486,6 +488,8 @@ def to_public_list(
                 branch=t.branch,
                 fork=t.repo if t.repo and t.repo != upstream else None,
                 pr_number=t.pr_number,
+                pr_conflicts=bool(t.pr_conflicts)
+                and t.suggestion_state == "submitted",
                 pr_url=f"https://github.com/{upstream}/pull/{t.pr_number}"
                 if t.pr_number
                 else None,

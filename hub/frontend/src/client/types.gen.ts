@@ -8679,6 +8679,10 @@ export type SuggestionState = {
    */
   pr_number?: number | null
   /**
+   * Pr Conflicts
+   */
+  pr_conflicts?: boolean
+  /**
    * Pr Url
    */
   pr_url?: string | null
@@ -9124,6 +9128,10 @@ export type TodoCreated = {
    */
   pr_number?: number | null
   /**
+   * Pr Conflicts
+   */
+  pr_conflicts?: boolean
+  /**
    * Pr Url
    */
   pr_url?: string | null
@@ -9447,6 +9455,10 @@ export type TodoPublic = {
    * Pr Number
    */
   pr_number?: number | null
+  /**
+   * Pr Conflicts
+   */
+  pr_conflicts?: boolean
   /**
    * Pr Url
    */

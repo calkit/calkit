@@ -15301,6 +15301,11 @@ export const SuggestionStateSchema = {
       ],
       title: "Pr Number",
     },
+    pr_conflicts: {
+      type: "boolean",
+      title: "Pr Conflicts",
+      default: false,
+    },
     pr_url: {
       anyOf: [
         {
@@ -16115,6 +16120,11 @@ export const TodoCreatedSchema = {
       ],
       title: "Pr Number",
     },
+    pr_conflicts: {
+      type: "boolean",
+      title: "Pr Conflicts",
+      default: false,
+    },
     pr_url: {
       anyOf: [
         {
@@ -16841,6 +16851,11 @@ export const TodoPublicSchema = {
         },
       ],
       title: "Pr Number",
+    },
+    pr_conflicts: {
+      type: "boolean",
+      title: "Pr Conflicts",
+      default: false,
     },
     pr_url: {
       anyOf: [

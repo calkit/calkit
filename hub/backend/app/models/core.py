@@ -2045,6 +2045,12 @@ class Todo(SQLModel, table=True):
     branch: str | None = Field(default=None, max_length=255)
     repo: str | None = Field(default=None, max_length=255)
     pr_number: int | None = None
+    # Whether its pull request can't merge, e.g., the default branch
+    # changed the same lines since
+    pr_conflicts: bool = Field(
+        default=False,
+        sa_column_kwargs={"server_default": sqlalchemy.false()},
+    )
     # The GitHub issue it was made from, kept in step with it
     issue_number: int | None = None
     direct: bool = False

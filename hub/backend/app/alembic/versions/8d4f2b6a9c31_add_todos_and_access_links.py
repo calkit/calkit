@@ -99,6 +99,12 @@ def upgrade():
         sa.Column("branch", string(255), nullable=True),
         sa.Column("repo", string(255), nullable=True),
         sa.Column("pr_number", sa.Integer(), nullable=True),
+        sa.Column(
+            "pr_conflicts",
+            sa.Boolean(),
+            server_default=sa.false(),
+            nullable=False,
+        ),
         sa.Column("issue_number", sa.Integer(), nullable=True),
         sa.Column(
             "stage",

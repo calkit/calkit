@@ -400,9 +400,14 @@ const Todos = ({
           alignItems="start"
         >
           {LANES.map((lane) => {
-            const inLane = todos.filter(
-              (t) => getShownLane(t) === lane.key && isShown(t),
-            )
+            // Soonest due first, then latest updated
+            const inLane = todos
+              .filter((t) => getShownLane(t) === lane.key && isShown(t))
+              .sort(
+                (a, b) =>
+                  (a.due ?? "9").localeCompare(b.due ?? "9") ||
+                  b.updated.localeCompare(a.updated),
+              )
             const droppable = Boolean(dragged && canMoveTo(dragged, lane.key))
             return (
               <Box
@@ -615,6 +620,7 @@ function TodoRow({
             </Badge>
           )}
           {state && <Badge colorScheme="purple">{state}</Badge>}
+          {todo.pr_conflicts && <Badge colorScheme="red">Conflicts</Badge>}
           {(todo.n_children ?? 0) > 0 && (
             <Badge>
               {todo.n_children} back
@@ -1122,6 +1128,14 @@ function TodoDetail({ todo, onClose, onShow }: TodoDetailProps) {
                   PR #{todo.pr_number} on GitHub
                 </Link>
               )}
+              {todo.pr_conflicts && todo.pr_url && (
+                <Text color="red.400">
+                  Conflicts with default branch:{" "}
+                  <Link href={`${todo.pr_url}/conflicts`} isExternal>
+                    resolve on GitHub
+                  </Link>
+                </Text>
+              )}
               {todo.issue_url && (
                 <Link href={todo.issue_url} isExternal>
                   Issue #{todo.issue_number} on GitHub
@@ -1248,7 +1262,10 @@ function TodoDetail({ todo, onClose, onShow }: TodoDetailProps) {
                 variant="primary"
                 onClick={() => mergeMutation.mutate()}
                 isLoading={mergeMutation.isPending}
-                isDisabled={statusMutation.isPending}
+                isDisabled={statusMutation.isPending || todo.pr_conflicts}
+                title={
+                  todo.pr_conflicts ? "Resolve conflicts first" : undefined
+                }
               >
                 Merge
               </Button>

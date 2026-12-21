@@ -554,6 +554,12 @@ const DocumentEditor = ({
   const [loadingEngine, setLoadingEngine] = useState(true)
   const [problems, setProblems] = useState<string[]>([])
   const [flagged, setFlagged] = useState<FlaggedComponent[]>([])
+  // The file each component is, by how the document names it, e.g., a
+  // figure by the name calkit.yaml gives it
+  const [componentPaths, setComponentPaths] = useState<Record<string, string>>(
+    {},
+  )
+  const getComponentPath = (source: string) => componentPaths[source] ?? source
   const [docVersion, setDocVersion] = useState(0)
   const [showResolvedComments, setShowResolvedComments] = useState(false)
   const [view, setView] = useState<"draft" | "pipeline">("draft")
@@ -1023,9 +1029,19 @@ const DocumentEditor = ({
       componentsRef.current = found
       setProblems(found.problems)
       setFlagged(found.flagged)
+      const dir = previewPath.slice(0, previewPath.lastIndexOf("/") + 1)
+      setComponentPaths(
+        Object.fromEntries(
+          Object.entries(found.urls).map(([source, url]) => [
+            source,
+            resolvePath(dir, url),
+          ]),
+        ),
+      )
     } catch (e) {
       if (seq !== componentsSeqRef.current) return false
       componentsRef.current = { files: [], written: [] }
+      setComponentPaths({})
       setFlagged([])
       setProblems([`Components not loaded: ${String(e)}`])
     }
@@ -1176,7 +1192,7 @@ const DocumentEditor = ({
     }
     const list = c.kind === "table" ? objects?.tables : objects?.figures
     return (
-      list?.find((o) => o.path === c.path)?.title ??
+      list?.find((o) => o.path === getComponentPath(c.path))?.title ??
       c.path.split("/").pop() ??
       c.path
     )
@@ -1544,7 +1560,7 @@ const DocumentEditor = ({
             {/* Those who can't edit only suggest, which they should know */}
             {!canWrite && !editingByRequest && (
               <Tooltip label="Saves go in suggestion for owners to review">
-                <Badge colorScheme="purple" variant="subtle" tabIndex={0}>
+                <Badge colorScheme="purple" variant="subtle">
                   Suggesting
                 </Badge>
               </Tooltip>
@@ -1839,11 +1855,13 @@ const DocumentEditor = ({
                     <VStack align="stretch" spacing={0}>
                       {referenced.map((c) => {
                         const path =
-                          c.kind === "value" ? getResultsPath(c.path) : c.path
+                          c.kind === "value"
+                            ? getResultsPath(c.path)
+                            : getComponentPath(c.path)
                         const issue = flagged.find(
                           (f) =>
                             f.key ===
-                            (c.kind === "value" ? `${path}:${c.key}` : path),
+                            (c.kind === "value" ? `${path}:${c.key}` : c.path),
                         )
                         return (
                           <Tooltip
@@ -2259,7 +2277,11 @@ const DocumentEditor = ({
             )
           })()}
           summary={
-            flagged.find((f) => f.key === target.path)?.summary ?? undefined
+            flagged.find(
+              (f) =>
+                f.key === target.path ||
+                getComponentPath(f.key) === target.path,
+            )?.summary ?? undefined
           }
           onChanged={() => {
             // What it shows may have been made again

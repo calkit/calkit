@@ -54,6 +54,9 @@ export interface DocumentComponents {
   written: ProjectFile[]
   problems: string[]
   flagged: FlaggedComponent[]
+  // Where each component is, relative to the document, by how the document
+  // names it, e.g., a figure by the name calkit.yaml gives it
+  urls: Record<string, string>
 }
 
 // A figure, table, file, or value a document shows, as written in it
@@ -231,6 +234,17 @@ export function getFlagged(provenance: unknown): FlaggedComponent[] {
   return out
 }
 
+// Where the hub found each component, by how the document names it
+export function getComponentUrls(provenance: unknown): Record<string, string> {
+  const records = ((provenance ?? {}) as Record<string, unknown>).components
+  const out: Record<string, string> = {}
+  for (const [key, record] of Object.entries(records ?? {})) {
+    const url = (record as { url?: unknown } | null)?.url
+    if (typeof url === "string") out[key] = url
+  }
+  return out
+}
+
 /**
  * The files rendering needs, from what the hub said: what Calkit writes for
  * it, by project path, its record of where things came from, and the
@@ -290,6 +304,7 @@ export async function collectComponents(
     written,
     problems: body.problems ?? [],
     flagged: getFlagged(body.provenance),
+    urls: getComponentUrls(body.provenance),
   }
 }
 

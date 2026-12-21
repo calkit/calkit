@@ -2406,6 +2406,9 @@ interface DocumentViewProps {
   contentsContainer?: HTMLElement | null
   section?: SectionProps["section"]
   onSectionChange?: SectionProps["onSectionChange"]
+  // Told once it's rendered, or couldn't be, e.g., by a thumbnail that
+  // shows its own spinner until then
+  onRender?: (ok: boolean) => void
 }
 
 // A document as the editor's draft shows it, without the editor, e.g., on
@@ -2424,9 +2427,12 @@ export const DocumentView = ({
   contentsContainer,
   section,
   onSectionChange,
+  onRender,
 }: DocumentViewProps) => {
   const onSelectionRef = useRef(onSelection)
   onSelectionRef.current = onSelection
+  const onRenderRef = useRef(onRender)
+  onRenderRef.current = onRender
   const scrollRef = useRef(0)
   const shownPathRef = useRef<string | null>(null)
   const frameRef = useRef<HTMLIFrameElement | null>(null)
@@ -2480,10 +2486,14 @@ export const DocumentView = ({
         filesRef.current = [...found.files, ...projectFiles]
         preview.setFiles(files)
         const page = await drawDiagrams(await preview.render(previewPath))
-        if (!cancelled) setHtml(decoratePreview(page, scrollRef.current))
+        if (cancelled) return
+        setHtml(decoratePreview(page, scrollRef.current))
+        onRenderRef.current?.(true)
       })
       .catch((e) => {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e))
+        if (cancelled) return
+        setError(e instanceof Error ? e.message : String(e))
+        onRenderRef.current?.(false)
       })
     const onMessage = (event: MessageEvent) => {
       if (event.source !== frameRef.current?.contentWindow) return

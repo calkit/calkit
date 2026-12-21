@@ -206,9 +206,13 @@ function DocCard({
       ? doc.sourcePath
       : null
   // Quarto's is rendered as its draft is, since as Markdown its shortcodes
-  // and divs would show as they're written
+  // and divs would show as they're written, which is what's shown if it
+  // can't be
+  const [draft, setDraft] = useState<"rendering" | "rendered" | "failed">(
+    "rendering",
+  )
   const draftEngine =
-    sourceThumb && /\.qmd$/i.test(sourceThumb)
+    sourceThumb && /\.qmd$/i.test(sourceThumb) && draft !== "failed"
       ? getDraftEngine(sourceThumb, doc.stageKind)
       : null
   const textQuery = useQuery({
@@ -320,20 +324,26 @@ function DocCard({
             />
           </>
         ) : draftEngine && sourceThumb ? (
-          previewWidth === undefined ? (
-            <LoadingSpinner size="md" />
-          ) : (
-            <ScaledPage>
-              <DocumentView
-                engine={draftEngine}
-                ownerName={ownerName}
-                projectName={projectName}
-                docPath={sourceThumb}
-                gitRef={gitRef}
-                height="100%"
-              />
-            </ScaledPage>
-          )
+          <>
+            {draft === "rendering" && <LoadingSpinner size="md" />}
+            {previewWidth !== undefined && (
+              // Hidden until rendered, since its own spinner is scaled
+              // down with its page
+              <Box visibility={draft === "rendering" ? "hidden" : undefined}>
+                <ScaledPage>
+                  <DocumentView
+                    engine={draftEngine}
+                    ownerName={ownerName}
+                    projectName={projectName}
+                    docPath={sourceThumb}
+                    gitRef={gitRef}
+                    height="100%"
+                    onRender={(ok) => setDraft(ok ? "rendered" : "failed")}
+                  />
+                </ScaledPage>
+              </Box>
+            )}
+          </>
         ) : (built?.format === "html" || sourceThumb) && !textQuery.isError ? (
           textQuery.data === undefined ? (
             <LoadingSpinner size="md" />

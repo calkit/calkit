@@ -36,8 +36,8 @@ import {
   useColorModeValue,
   useDisclosure,
 } from "@chakra-ui/react"
-import { Transaction } from "@codemirror/state"
-import { hoverTooltip, keymap } from "@codemirror/view"
+import { StateEffect, StateField, Transaction } from "@codemirror/state"
+import { Decoration, hoverTooltip, keymap } from "@codemirror/view"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useBlocker, useNavigate } from "@tanstack/react-router"
 import type { AxiosError } from "axios"
@@ -67,9 +67,11 @@ import {
   type ComponentRef,
   type DocumentEngine,
   type FlaggedComponent,
+  type RenderProblem,
   findSelection,
   flattenValues,
   getLabel,
+  getRenderProblems,
 } from "../../lib/documentEngine"
 import type { DocumentPreview } from "../../lib/documentPreview"
 import { handleError } from "../../lib/errors"
@@ -122,6 +124,73 @@ interface DocumentEditorProps {
 // and before asking the hub again what it reads, which takes longer
 const RENDER_DELAY_MS = 400
 const COMPONENTS_DELAY_MS = 1500
+// How long the draft has failed to render before the source says where,
+// and before the preview says so, since most failures are of something
+// half typed, e.g., an inline code's first backtick
+const PROBLEM_MARK_DELAY_MS = 1500
+const PROBLEM_SHOW_DELAY_MS = 6000
+
+// Where the draft couldn't be rendered, underlined in the source, saying
+// why when pointed at
+interface ProblemMark {
+  from: number
+  to: number
+  message: string
+}
+const setProblemMarks = StateEffect.define<ProblemMark[]>()
+const problemMarks = StateField.define<ProblemMark[]>({
+  create: () => [],
+  update: (marks, tr) => {
+    for (const effect of tr.effects) {
+      if (effect.is(setProblemMarks)) return effect.value
+    }
+    // Kept on what they mark while it's edited, until the next render
+    return tr.docChanged
+      ? marks
+          .map((m) => ({
+            ...m,
+            from: tr.changes.mapPos(m.from, 1),
+            to: tr.changes.mapPos(m.to, 1),
+          }))
+          .filter((m) => m.to > m.from)
+      : marks
+  },
+  provide: (field) =>
+    EditorView.decorations.from(field, (marks) =>
+      Decoration.set(
+        marks.map((m) =>
+          Decoration.mark({ class: "ck-render-problem" }).range(m.from, m.to),
+        ),
+        true,
+      ),
+    ),
+})
+const PROBLEM_MARKS = [
+  problemMarks,
+  EditorView.baseTheme({
+    ".ck-render-problem": {
+      textDecoration: "underline wavy #fc8181",
+      textUnderlineOffset: "3px",
+    },
+  }),
+  hoverTooltip((view, pos) => {
+    const mark = view.state
+      .field(problemMarks)
+      .find((m) => pos >= m.from && pos <= m.to)
+    if (!mark) return null
+    return {
+      pos: mark.from,
+      end: mark.to,
+      above: true,
+      create: () => {
+        const dom = document.createElement("div")
+        dom.textContent = mark.message
+        dom.style.cssText = "padding:2px 8px;font-size:12px;max-width:420px"
+        return { dom }
+      },
+    }
+  }),
+]
 
 // Comments go in the panel rather than the text, and suggested changes look
 // like tracked changes
@@ -552,6 +621,26 @@ const DocumentEditor = ({
   const htmlRef = useRef(html)
   htmlRef.current = html
   const [renderError, setRenderError] = useState<string | null>(null)
+  // How far along a failure to render is in being told: not yet, where
+  // in the source, then in the preview too
+  const [problemStage, setProblemStage] = useState<
+    "hidden" | "marked" | "shown"
+  >("hidden")
+  const renderProblems = useMemo(
+    () => (renderError ? getRenderProblems(renderError) : []),
+    [renderError],
+  )
+  const failing = renderError !== null
+  // From when it first fails, not each time it fails again while typing
+  useEffect(() => {
+    setProblemStage("hidden")
+    if (!failing) return
+    const timers = [
+      window.setTimeout(() => setProblemStage("marked"), PROBLEM_MARK_DELAY_MS),
+      window.setTimeout(() => setProblemStage("shown"), PROBLEM_SHOW_DELAY_MS),
+    ]
+    return () => timers.forEach(window.clearTimeout)
+  }, [failing])
   const [rendering, setRendering] = useState(false)
   const [loadingEngine, setLoadingEngine] = useState(true)
   const [problems, setProblems] = useState<string[]>([])
@@ -1162,8 +1251,52 @@ const DocumentEditor = ({
           },
         })),
       ),
+      PROBLEM_MARKS,
     ]
   }, [engine])
+  // Where the draft's render fails in the file that's open, from there to
+  // its line's end, once it's failed for a moment
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the view is made again for each file
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    const marks: ProblemMark[] = []
+    for (const p of problemStage === "hidden" ? [] : renderProblems) {
+      if (p.path !== activePath || p.line > view.state.doc.lines) continue
+      const line = view.state.doc.line(p.line)
+      const from = Math.min(line.from + Math.max(p.column - 1, 0), line.to)
+      // An empty one can't be marked, so its whole line is, if it has any
+      const start = from < line.to ? from : line.from
+      if (start < line.to) {
+        marks.push({ from: start, to: line.to, message: p.message })
+      }
+    }
+    view.dispatch({ effects: setProblemMarks.of(marks) })
+  }, [renderProblems, problemStage, activePath, ready])
+  // To where a render failed, in whichever file that is
+  const jumpRef = useRef<RenderProblem | null>(null)
+  const jump = () => {
+    const view = viewRef.current
+    const to = jumpRef.current
+    if (!view || !to || to.path !== activePathRef.current) return
+    jumpRef.current = null
+    if (to.line > view.state.doc.lines) return
+    const line = view.state.doc.line(to.line)
+    view.dispatch({
+      selection: {
+        anchor: Math.min(line.from + Math.max(to.column - 1, 0), line.to),
+      },
+      scrollIntoView: true,
+    })
+    view.focus()
+  }
+  const goToProblem = (problem: RenderProblem) => {
+    jumpRef.current = problem
+    if (problem.path === activePath) jump()
+    else if (git.textPaths.includes(problem.path)) setActivePath(problem.path)
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once its file is the one open
+  useEffect(jump, [activePath])
   // The project's figures, tables, and results, by title, to insert and
   // to name what the document shows
   const { data: objects } = useQuery({
@@ -2056,26 +2189,64 @@ const DocumentEditor = ({
                         </Text>
                       </Flex>
                     )}
-                    {renderError && (
-                      <Box
-                        position="absolute"
-                        left={0}
-                        right={0}
-                        bottom={0}
-                        // With nothing rendered yet, the error is the pane
-                        top={html ? undefined : 0}
-                        maxH={html ? "40vh" : undefined}
-                        overflowY="auto"
-                        bg="gray.900"
-                        color="gray.100"
-                        fontFamily="mono"
-                        fontSize="xs"
-                        whiteSpace="pre-wrap"
-                        p={2}
-                      >
-                        {renderError}
-                      </Box>
-                    )}
+                    {/* Over a page that's rendered, only once it's
+                        failed a while, as what its source marks, or the
+                        error itself if it names no place */}
+                    {renderError &&
+                      html &&
+                      problemStage === "shown" &&
+                      renderProblems.length > 0 && (
+                        <Box
+                          position="absolute"
+                          left={0}
+                          right={0}
+                          bottom={0}
+                          maxH="40vh"
+                          overflowY="auto"
+                          bg="red.50"
+                          color="red.800"
+                          borderTopWidth="1px"
+                          borderColor="red.200"
+                          fontSize="xs"
+                          px={3}
+                          py={1}
+                        >
+                          {renderProblems.map((p) => (
+                            <Text
+                              key={`${p.path}:${p.line}:${p.column}`}
+                              cursor="pointer"
+                              _hover={{ textDecoration: "underline" }}
+                              onClick={() => goToProblem(p)}
+                            >
+                              {p.path === activePath ? "Line" : `${p.path}:`}{" "}
+                              {p.line}: {p.message}
+                            </Text>
+                          ))}
+                        </Box>
+                      )}
+                    {renderError &&
+                      (!html ||
+                        (problemStage === "shown" &&
+                          renderProblems.length === 0)) && (
+                        <Box
+                          position="absolute"
+                          left={0}
+                          right={0}
+                          bottom={0}
+                          // With nothing rendered yet, the error is the pane
+                          top={html ? undefined : 0}
+                          maxH={html ? "40vh" : undefined}
+                          overflowY="auto"
+                          bg="gray.900"
+                          color="gray.100"
+                          fontFamily="mono"
+                          fontSize="xs"
+                          whiteSpace="pre-wrap"
+                          p={2}
+                        >
+                          {renderError}
+                        </Box>
+                      )}
                     {rendering && html && (
                       <Spinner
                         size="sm"

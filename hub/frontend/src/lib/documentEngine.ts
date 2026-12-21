@@ -334,6 +334,50 @@ const PUNCTUATION: Record<string, string> = {
 const HIDDEN =
   "(?:[\\s*_`~^\\\\\\[]|\\]\\([^)\\n]*\\)|\\]\\[[^\\]\\n]*\\]|\\]|\\{[^{}\\n]*\\})"
 
+// Where a render failed, as its error says
+export interface RenderProblem {
+  path: string
+  // From 1, as errors count them
+  line: number
+  column: number
+  message: string
+}
+
+/**
+ * The places a render's error points to, e.g., to underline them in the
+ * source, from reports like Quarto's, which say what went wrong, then the
+ * file, line, and column in a box drawn around the line, then why. An error
+ * that names no place gives none.
+ */
+export function getRenderProblems(error: string): RenderProblem[] {
+  const out: RenderProblem[] = []
+  let title = ""
+  // Whether the last place found still lacks its reason
+  let open = false
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal colors
+  for (const line of error.replace(/\x1b\[[0-9;]*m/g, "").split("\n")) {
+    const headed = /^\s*(?:error|warning)(?:\[[^\]]*\])?:\s*(.+)$/i.exec(line)
+    const placed = /[╭┌]─+\[\s*(.+?):(\d+):(\d+)\s*\]/.exec(line)
+    const reason = /[╰└]─+\s*(.+)$/.exec(line)
+    if (headed) {
+      title = headed[1].trim()
+      open = false
+    } else if (placed) {
+      out.push({
+        path: placed[1],
+        line: Number(placed[2]),
+        column: Number(placed[3]),
+        message: title || "Error",
+      })
+      open = true
+    } else if (reason && open) {
+      out[out.length - 1].message += `: ${reason[1].trim()}`
+      open = false
+    }
+  }
+  return out
+}
+
 /**
  * Where text selected in a rendered document is in its source, as the start
  * and end of the `n`th match, e.g., to comment on it, or null if there's no

@@ -5,10 +5,45 @@ import {
   flattenValues,
   getComponentUrls,
   getLabel,
+  getRenderProblems,
   getThreadKeys,
   getValueArgs,
   quoteValueArg,
 } from "./documentEngine"
+
+describe("getRenderProblems", () => {
+  it("finds where a render's error points", () => {
+    const error = [
+      "Error: Parse error",
+      "   ╭─[ paper/paper.qmd:8:20 ]",
+      "   │",
+      " 8 │ Sure, this is from `someone",
+      "   │                    ┬  ",
+      "   │                    ╰── unexpected character or token here",
+      "───╯",
+      "\x1b[31mError[E1]:\x1b[0m Unknown shortcode",
+      "   ╭─[ paper/intro.qmd:2:1 ]",
+      "───╯",
+    ].join("\n")
+    expect(getRenderProblems(error)).toEqual([
+      {
+        path: "paper/paper.qmd",
+        line: 8,
+        column: 20,
+        message: "Parse error: unexpected character or token here",
+      },
+      {
+        path: "paper/intro.qmd",
+        line: 2,
+        column: 1,
+        message: "Unknown shortcode",
+      },
+    ])
+    // One that names no place has none
+    expect(getRenderProblems("TypeError: x is undefined")).toEqual([])
+    expect(getRenderProblems("")).toEqual([])
+  })
+})
 
 describe("findSelection", () => {
   it("finds rendered text in the source", () => {

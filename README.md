@@ -25,11 +25,12 @@ and levels of software engineering expertise
 (including AI coding agents)
 to participate in research projects,
 while keeping everything
-[single-button reproducible](https://doi.org/10.1190/1.1822162)
-and faster to understand and iterate on.
+[single-button reproducible](https://doi.org/10.1190/1.1822162),
+as well as faster to understand and iterate on.
 It does this by including and defining the relationships between
 all of a project's code, data, computational environments,
-and of course writing.
+and of course writing, allowing them all to be brought
+into alignment with a single command.
 This is advantageous because the figures aren't necessarily done
 when the writing starts,
 and there's no reason you can't start writing before the
@@ -48,125 +49,56 @@ to be worked on with greater focus,
 without the fragmentation and loss of context that comes with
 manual transfers between tools.
 
-Calkit makes it easy to create
-[single-button reproducible](https://doi.org/10.1190/1.1822162)
-research projects.
-Instead of a loosely related collection of files
-split across multiple systems or apps,
-"integrated" via manual steps,
-your project becomes a version-controlled, self-contained "calculation kit"
-tying together literature review, planning, data collection,
-analysis, and writing,
-so you, your collaborators, and your readers can verify the full
-chain from raw data to
-research article with a single command.
-This enables faster, more confident, and more frequent iteration,
-which in turn produces
-[higher quality results](https://doi.org/10.1145/1640233.1640260).
-It also makes it easy to check the work of an AI agent,
-i.e., that the outputs it produced as evidence to answer research questions
-came from a transparent,
-deterministic pipeline, not hallucinations.
+## Compatibility
 
-Calkit also makes it natural to keep all stages of a research project
-together in the
-same repository, providing full context to both humans and AI agents.
-This is important because the stages are tightly coupled.
-A change in a dataset requires reanalyzing,
-which creates a change in a figure,
-which creates a change in a research article.
-Coupled components belong close together and connected,
-and cross-stage iteration is enabled by _integration_.
+The following programming languages, environments
+can be connected to the following writing tools and document formats
+(multiple in each project if desired):
 
-Software teams learned the importance of integration long ago,
-unifying design, development, testing, deployment, and infrastructure
-in the same repo, often within the same team,
-with automation across the entire lifecycle.
-Research can benefit in similar ways.
+<table>
+  <thead>
+    <tr>
+      <th>Programming languages and environments</th>
+      <th>Document formats and tools</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>
+        <ul>
+          <li>Python (uv, venv, Pixi, Conda)</li>
+          <li>R (renv, Pixi, Conda)</li>
+          <li>Julia</li>
+          <li>MATLAB</li>
+          <li>SLURM</li>
+          <li>PBS</li>
+          <li>Jupyter Notebook</li>
+        </ul>
+      </td>
+      <td>
+        <ul>
+          <li>LaTeX (local and Overleaf)</li>
+          <li>Word (docx)</li>
+          <li>Quarto</li>
+          <li>MyST</li>
+          <li>Typst</li>
+          <li>PowerPoint (pptx)</li>
+          <li>Google Slides</li>
+          <li>Markdown</li>
+          <li>And more being added...</li>
+        </ul>
+      </td>
+    </tr>
+  </tbody>
+</table>
 
-<!-- https://docs.google.com/drawings/d/1h-OvPG0-PMIaayMNnQvERMjXTebFBhKQeDnIC9z_jp8/edit -->
+## Other features
 
-![pipeline](https://docs.calkit.org/img/pipeline.png)
+- Plugins and extensions for VS Code, Chrome, Firefox, JupyterLab
+- A (self-hostable) web-based collaboration platform or hub.
 
-## Why Calkit?
-
-If your research has any long running calculations...
-
-The tools to create single-button reproducible
-research projects already exist, e.g.,
-version control with Git,
-environment management with uv,
-Make for a build system or pipeline,
-and LaTeX for document compilation.
-If you and your team can work effectively with a system like that,
-there's no need for any additional complexity.
-
-However, these practices are still not common,
-resulting in most compendiums
-[failing to reproduce](https://doi.org/10.1038/s41597-022-01143-6).
-Many still silo the code away from the data,
-and the analysis from the writing.
-Many are instead "multi-button"
-and irreproducible because their stages are not connected
-and important setup or execution information is omitted.
-
-There are additional challenges:
-
-1. Computationally expensive steps may need to be run on a high-performance
-   computing (HPC) cluster.
-   Automating the transfer of data to and from there requires additional
-   work,
-   and it becomes important to use a
-   content-aware pipeline system, otherwise steps are inefficiently repeated
-   or mistakenly skipped.
-2. Large data files need to be kept in version control along with the rest.
-   A typical solution may involve siloing data files away on a shared cloud
-   or physical hard drive,
-   requiring custom syncing scripts to avoid manual uploads and downloads.
-
-Again,
-the tools to solve these problems do exist:
-Snakemake, Nextflow, or DVC for pipelines;
-Git LFS, git-annex, or DVC for data version control,
-but they all require significant setup and training.
-At this point, you're looking at half a dozen subsystems to integrate
-and upskill the team to use,
-essentially requiring many to become de facto software engineers
-to contribute.
-What happens in reality is that the costs are deemed too high
-and the benefit too low, so
-workflows remain manual and fragmented,
-and many team members are not able to contribute to
-their full potential.
-
-Calkit solves these by providing a fully integrated experience
-built from the open source components that would typically
-comprise such a workflow.
-Everything is connected right out of the box,
-with a command line interface (CLI), web app, and more
-to reduce friction for every task and team member involved.
-The integration is transparent without lock-in,
-so the underlying software engineering-oriented
-tools can be used directly by
-team members more comfortable with them,
-and others can contribute at a higher level
-while maintaining single-button reproducibility and frictionless,
-seamless iteration.
-
-Additionally, the Calkit project information format,
-saved in `calkit.yaml`,
-gives a full picture of the project:
-its research questions, artifacts
-generated as evidence to answer them,
-and a way to fully verify everything back to its origin.
-There's no mystery about where a certain figure or table came from,
-and whether or not it's stale with respect to its input data,
-which is a critical feature to have when using generative AI.
-
-## Features
-
-- [Research questions and answers](https://docs.calkit.org/questions) as the front door to a
-  project.
+- [Research questions and answers](https://docs.calkit.org/questions) as a high-level view
+  of a project.
   Each answer cites its evidence, with numbers read from results files
   rather than typed in, and leads back through the pipeline to the code and
   data behind it.

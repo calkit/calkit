@@ -1,226 +1,260 @@
-# Collaboration requests and change sets
+# Design notes: collaboration
+
+<!-- prettier-ignore -->
+!!! note
+    This document was drafted by Anthropic's Claude Code from discussions
+    with Pete.
+    It's the design the collaboration work is being rebuilt on,
+    replacing the branch's `CollabRequest` and `ChangeSet` models,
+    so parts of it aren't built yet.
 
 <!-- TODO: needs human review -->
 
-The hub's collaboration model has three parts,
-so a project lead who knows Git can get comments and edits
-from collaborators who don't:
-requests, which ask for work,
-change sets, which hold changes,
-and pending comments, which wait on the hub until a writer accepts them.
+How people work together on a project through the hub,
+so a project lead who knows Git can get comments, edits, and analysis work
+from collaborators who don't,
+and everyone has one queue of what's waiting on them.
+Not user-facing; see [collaboration](../../collaboration.md) for that.
 
-<!-- TODO: needs human review -->
+## Personas
+
+- **Lead**: does most of the analysis and writing,
+  on their own machine with the project cloned,
+  pushing straight to the main branch,
+  and asks others for contributions.
+- **Co-lead**: shares the analysis and writing,
+  and may work through pull requests to get the lead's review first,
+  but not in a fork.
+- **Writer**: writes and edits documents, mostly in the browser,
+  and may only have access to a document.
+  Asks for changes to the analysis, e.g., another fit or figure.
+- **Reviewer**: comments on documents, with minor edits,
+  e.g., a PI asked to review a draft, who may not want an account.
+
+## Principles
+
+- **The project is the record.**
+  Decisions and the conversation behind them help explain why a project
+  is the way it is, so what's trusted or accepted goes in the project,
+  distributed with every clone.
+- **The hub brokers what isn't the project's yet.**
+  What someone untrusted sends waits on the hub until a writer accepts it,
+  so garbage never enters the project's history or runs in its CI,
+  like a mail server holding mail until it's delivered.
+- **Trust decides where things go.**
+  A writer's work, or a trusted collaborator's, goes straight into the
+  project; anyone else's is staged.
+- **Private by choice.**
+  Conversation can be left out of what's made public,
+  without rewriting files.
+- **One owner per piece of work.**
+  Each request is assigned to one person, or the project's writers,
+  since several assignees leave it unclear whose it is.
+
+## Model
+
+Three tables and a project setting.
+A request is the unit of work: someone asks for something,
+and a conversation follows.
+A share link only grants access, and work done through it is requests.
+
+### `ProjectRequest`
+
+One piece of work on a project, e.g., an owner asking a PI to comment on a
+draft, a writer asking the lead to try another fit, the lead's own to-do,
+or a visitor's unasked comments, waiting on the writers.
+
+- `id`, `project_id`, `number`, numbered per project, e.g., `#12`.
+- Target: `target_kind`, `target_path`, `target_key`,
+  addressed as [named entities](../named-entities.md) are,
+  e.g., a document, a figure, a stage, or a comment by its ID.
+- `title`, `due`.
+- Requester: `created_by_user_id`,
+  or, for someone not signed in, `guest_name`, `guest_email`,
+  and `secret_hash`, until they claim it by signing in.
+- `assignee_user_id`: one person, or none for the project's writers.
+- `waiting_on`: `assignee` or `requester`, i.e., whose turn it is.
+- `status`: `open`, `done`, or `dismissed`,
+  e.g., declined, cancelled, or rejected.
+- `link_id`: the share link it came through, if any,
+  checked on every save, so revoking a link stops its requests.
+
+A request's lane on a board follows from these:
+
+- **Ready**: open and waiting on the assignee.
+- **Waiting**: open and waiting on the requester, e.g., for an answer.
+- **Done**: done or dismissed.
+
+A reply from whoever it's waiting on passes the turn back,
+so a request asking for input moves to Waiting,
+and back to Ready once answered.
+A request someone assigns themselves is a to-do.
+
+### `RequestItem`
+
+A request's timeline, appended to:
+
+- `message`: the ask, a reply, or a note.
+- `comment`: a comment on a document or PDF,
+  with its `path`, `anchor`, e.g., its line and highlighted text,
+  or its place in a PDF, and `decision`:
+  `pending`, `accepted`, or `rejected`.
+  Once in the source, it records the comment's ID there.
+- `changes`: edits on a branch, or in a fork,
+  with its `repo`, `branch`, `pr_number`, `commit_shas`,
+  whether it saves `direct`ly to the default branch,
+  and `decision`: `draft`, `submitted`, `merged`, or `closed`.
+- `event`: e.g., accepted, reassigned, or resolved.
+
+Each has an author, like a request's requester.
+
+### `ShareLink`
+
+A link's access, and nothing about work done through it:
+
+- `token_hash`, to look it up, and `token_encrypted`,
+  so whoever made it can copy it again.
+- `action`: `view`, `comment`, `suggest`, or `edit`,
+  and its target, as a request's.
+- `identity`: anyone with it, any Calkit account,
+  or the recipient's verified email.
+- `trusted`: whether comments made through it go straight in.
+- `recipient_email`, `recipient_name`, and `request_id`,
+  for a request emailed to someone without an account.
+- `expires`, `max_uses`, `use_count`, `revoked`.
+
+Using a link, by joining a project or starting a request,
+counts once against `max_uses`, under a row lock.
+Access a link grants records which link it was.
+
+### `Project.public_collab`
+
+`off`, `comment`, or `suggest`:
+whether anyone who can read the project and signs in with GitHub
+can start a request, commenting or suggesting changes in their fork,
+without being asked.
+
+## Trust
+
+- **Writers'** comments and edits go straight into the project,
+  or in a suggestion, if they choose.
+- **Trusted collaborators**, e.g., a PI,
+  given a trusted link or request by an admin,
+  and signed in or with a verified email,
+  have their comments committed straight to the default branch,
+  credited to them.
+- **Everyone else's** comments are staged on the hub until a writer
+  accepts them, which writes them into the source in one commit per file,
+  or rejects them, which deletes them.
+  Their edits are suggestions: a branch the hub's GitHub App pushes,
+  for someone sent a link,
+  or a fork of their own, for the public or someone suggesting unasked.
 
 ## Flows
 
-Each flow says who starts it, where the work lands,
-and how it ends.
-
 1. **Owner asks for comments on a document.**
-   A writer sends a request to comment
-   to a Calkit user, who's notified, to an email, which gets a link,
-   or makes a link anyone can answer.
-   The recipient opens the document viewer and comments,
-   which wait on the hub as pending comments.
-   A writer accepts them, which commits them into the source,
-   or rejects them, which deletes them.
-   The request is completed once its comments are accepted.
+   A request assigned to the recipient, waiting on them,
+   sent to a Calkit user, who's notified, to an email, which gets a link,
+   or as a link anyone can answer, which starts a request per person,
+   so no one sees another's unaccepted comments.
+   They comment in the document viewer and send,
+   which passes the turn to the owner,
+   who accepts, rejects, or replies, passing it back.
 2. **Owner asks for suggested changes.**
-   As above, but the recipient edits in the editor,
-   saving to a change set on a branch the hub's GitHub App pushes
-   to the project's repo, and submits it as a pull request.
-   The change set is done once its pull request is merged or closed.
-   A request for someone is completed on submit;
-   a link's, once its pull request is merged.
+   As above, with a `changes` item,
+   submitted as a pull request, which a writer merges or closes.
 3. **Admin asks for edits.**
-   The recipient's change set goes straight to the default branch,
-   and the request is completed when it's saved.
+   As above, with a `changes` item saving straight to the default branch.
 4. **Admin invites someone to collaborate.**
-   A request to view or edit the whole project
-   grants read or write access when accepted,
-   replacing invite links.
-5. **Owner asks someone to sign in only to submit.**
-   On a public project, a request to comment or suggest that needs an
-   account can be answered before signing in.
-   Signing in claims what they did, which sends their comments,
-   or lets them submit their change set.
-6. **Owner opens a project to public comments or suggestions.**
-   An open request, with neither a link nor a recipient,
-   lets anyone who can read the project and signs in with GitHub
-   answer it in their own fork,
-   ending when its pull request is merged or closed.
-   The open request stays open.
+   A share link to view or edit the whole project,
+   granting access when used, with no request.
+5. **Someone signs in only to send.**
+   On a public project, a link that needs an account
+   can be answered before signing in;
+   signing in claims the request and sends it.
+6. **Owner opens a project to the public.**
+   With `public_collab` on, a visitor starts a request
+   assigned to the writers,
+   commenting, staged, or suggesting changes in their fork.
 7. **Someone suggests changes unasked.**
-   Signed in with GitHub, they edit in their own fork,
-   which records an inbound request,
-   and submit a pull request, which ends when merged or closed.
-   The inbound request is only a record; no one approves it.
-8. **Writer comments.**
-   A writer's comment is committed straight into the source,
-   and its thread ends when resolved.
-9. **Writer works in a change set.**
-   A writer may suggest rather than commit,
-   in a change set on a branch pushed with their own token,
-   which ends when its pull request is merged or closed.
-10. **Pull request made elsewhere.**
-    A project's open pull requests, e.g., made on GitHub,
-    are recorded as change sets when its writers list them,
-    and end when merged or closed.
-11. **Request declined, cancelled, or expired.**
-    Whoever a request is for can decline it,
-    and whoever sent it can cancel it, which is for good.
-    An expired request stops working.
+   A request assigned to the writers, with a `changes` item in their fork.
+8. **Writer asks for analysis work.**
+   A request assigned to whoever does the analysis,
+   targeting a figure, stage, or script, saying what to try.
+   It's their to-do, Waiting while they ask questions,
+   and done once they've pushed the change.
+9. **Lead makes a to-do.**
+   A request assigned to themselves or someone else,
+   on the project or any part of it.
+10. **Comment becomes a to-do.**
+    A request targeting a comment by its ID,
+    done once the comment is resolved in the source.
+11. **Writer comments.**
+    Committed straight into the source, with no request,
+    unless it asks someone to act, when it can become one.
+12. **Pull request made elsewhere.**
+    A request assigned to the writers, with a `changes` item,
+    found when the project's requests are listed,
+    or, better, from the GitHub App's webhooks.
 
-Not supported yet:
-someone asking to comment unasked, since pending comments answer a request,
-and turning accepted comments into to-do items,
-since they become threads in the source, which only resolve.
+## Queue
 
-## Change sets
+A user's Collaboration page is one list across projects:
+open requests waiting on them first,
+i.e., assigned to them, or to the writers of a project they write to,
+and waiting on the assignee,
+or requested by them and waiting on the requester,
+soonest due first, then the latest,
+then those waiting on others.
+A board groups the same requests by lane.
 
-A `ChangeSet` is one set of changes to a project by one person,
-like a pull request:
-commits on a branch of its own, submitted for review,
-or straight to the default branch, until its author archives it.
-A writer's comments count, since they're in the project's files.
-Someone who can edit may still work in a change set
-rather than commit directly.
+## Where records live
 
-Where a change set's commits go, and whose token makes them,
-depends on who's making it and what they're answering:
+For now, requests are kept in the hub's database.
+Later, trusted and accepted requests, with their conversation,
+could be written into the project as Git refs, as git-bug does,
+rather than tracked files, so they're distributed with every clone,
+change nothing in the working tree, and can be left out of a public mirror.
+Anything untrusted and unaccepted stays on the hub.
 
-- A writer pushes to the project's repo with their own GitHub token.
-- Someone answering a request has the hub's GitHub App push a branch
-  to the project's repo, so they need no GitHub account,
-  but the project's CI runs their changes once submitted.
-  A request can instead ask for GitHub users,
-  whose suggestions go in their fork.
-- Someone suggesting unasked does so in their fork,
-  made with their own token,
-  so CI treats it as any outsider's pull request, without secrets,
-  and it records an inbound request.
-- A request to edit lets its change sets go straight to the default branch.
+## Security
 
-Someone with a link anyone can answer needn't sign in,
-and is only asked to comment or view.
+These carry over from the branch's first models:
 
-Comments from someone who can't write wait on the hub,
-the one thing a project keeps there rather than in Git,
-since they aren't part of it until accepted:
-the hub brokers them, like a mail server.
-Its writers see them in the document viewer, and on their Collaboration page,
-and accept them, which writes them into the source
-with Calkit's own comment writers in one commit per file,
-made with the accepting writer's token,
-or reject them, which deletes them.
-Nothing from someone who can't write enters the project's history,
-or runs in its CI, until a writer accepts it,
-so an absurd or abusive comment is deleted without a trace.
-A comment is kept with where it was made,
-e.g., its line and highlighted text, or its place in a PDF,
-and placed when accepted, nearest that line if the text moved,
-or at the top of the file if it's gone.
-The hub escapes what would run, e.g., a Quarto comment's backticks,
-which knitr and Jupyter run even escaped.
-Someone not signed in owns theirs by a secret their browser keeps,
-and claims them by signing in,
-which, for a request that needs an account, sends them.
-A link's uses count its change sets, so one used once makes one.
+- A link's token is after the "#" in its URL,
+  and the frontend sends it to the API in a header,
+  so it's in neither server's logs.
+- Only admins make links or requests that grant access, ask for edits,
+  or are trusted.
+- A commit is credited to someone only with a verified email,
+  since GitHub credits a commit to whichever account has its author email.
+  Otherwise a `Suggested-by` trailer names them,
+  marked "not signed in" for a name anyone could give,
+  and an unverified email never goes in a commit,
+  since history, and every pull request's head on GitHub, is for good.
+- The hub writes staged comments into the source with Calkit's own comment
+  writers, escaping what would run, e.g., a Quarto comment's backticks,
+  which knitr and Jupyter run even escaped.
+- A branch in the project's repo runs in its CI
+  with a token that can write to it once its pull request is open,
+  so only a link someone was sent, or a writer, makes one.
+  The public answer in forks.
+- Sign-in is put off until sending,
+  so a busy reviewer sees what's asked before making an account,
+  and nothing they save runs in CI until its pull request is open.
 
-A link's token is after the "#" in its URL,
-and the frontend sends it to the API in a header,
-so it's in neither server's logs.
-It's kept hashed, to look it up, and encrypted,
-so whoever sent it can copy it again,
-as can its project's admins, or writers for one granting nothing.
-Only admins ask to edit, since edits can go straight to the default branch,
-and cancelling a request is for good.
-A commit's author is someone's only with a verified email,
-since GitHub credits a commit to whichever account has its author email.
-Otherwise a `Suggested-by` trailer names them,
-marked "not signed in" for a name anyone could give,
-and an unverified email never goes in a commit,
-since history, and every pull request's head on GitHub, is for good.
-The email is kept on the hub instead.
+## Open questions
 
-Someone with a link to comment or suggest that needs sign-in
-can start before signing in, on a public project,
-and signs in to submit, which makes the change set their account's.
-Nothing they save runs in CI until its pull request is open,
-and the sign-in is put off so a busy reviewer sees what's asked
-before making an account, rather than meeting a sign-in page first.
-
-A change set on a branch in the project's repo runs in its CI
-with a token that can write to it once its pull request is open,
-so only a link someone was sent, or a writer, makes one.
-A request open to anyone who can read the project
-is answered in a fork, by someone signed in with GitHub.
-
-## Collaboration requests
-
-A `CollabRequest` asks someone to work on part of a project,
-and one asking to view or edit a whole project is an invitation
-to collaborate on it, replacing invite links:
-
-- Action: view, comment, suggest, or edit.
-- Target: a kind, e.g., project, document, path, section, figure,
-  release, stage, reference, or dataset,
-  with a path and, inside it, a key, e.g., a section's label.
-  A document's request covers the files in its folder, e.g., what it
-  includes.
-- Recipient: a Calkit user, who's notified on the hub and by email,
-  an email, which gets a link, or anyone with a link.
-  One for a Calkit user needn't have a link.
-- Identity: anyone with the link, only to comment or view, any Calkit account,
-  or one with the recipient's verified email.
-  A GitHub account, whose changes go in their fork, is only for open
-  requests, which require it, so it isn't offered when asking someone.
-- Open: with neither a link nor a recipient, it's open to anyone
-  who can read the project and signs in with GitHub,
-  e.g., to let the public comment or suggest changes,
-  which is off without one.
-- Due date, which orders a recipient's list,
-  and expiry, which stops the request working.
-
-A request is pending until accepted, then in progress until completed,
-or else cancelled by whoever asked, or declined.
-Accepting one grants what it asks, e.g., reading a private project to
-comment on it, or writing to one asked to edit the whole of it,
-and only ever adds to someone's access.
-Access a request granted records which request it was,
-e.g., to see who joined by a link.
-Only admins ask for what grants access.
-Requests sent to someone are their to-do list across projects,
-soonest due first, since reviews, e.g., a PI's,
-are often what holds research up.
-A request is answered in any number of change sets,
-each linked to it, so it's known which link or ask a change came from.
-One sent to someone is completed when their change set is submitted,
-or, for an edit, saved;
-a link for anyone is completed once an answer is accepted,
-e.g., its pull request merged or its comments accepted,
-though its link still works,
-and one open to anyone who can read the project stays open.
-Its status is checked on every save,
-so cancelling or expiring one stops its change sets saving.
-
-A project's open pull requests made elsewhere, e.g., on GitHub,
-its writers' own included, are recorded as change sets
-when its writers list them, so all its suggestions are in one place.
-One merged or closed is done, and archived.
-The Collaboration page is one list across projects,
-what's waiting on the user first:
-requests for them, others' suggestions and comments to review,
-on projects they can write to or answering requests they sent,
-and requests they sent, with what answering each left to review.
-Each opens where it's acted on.
+- **Names**: `ProjectRequest` and `RequestItem`,
+  since a bare `Request` collides with FastAPI's,
+  shown in the UI as requests, or a to-do when assigned to oneself?
+- **Trust**: an admin-only option on a link or a request,
+  only for people signed in or with a verified email?
+- **Records**: the hub's database for now, and Git refs later?
 
 ## Later
 
 - A `Session`: a stretch of work on a machine or in the hub,
   possibly by several people, with its coding agents and terminals,
-  holding any number of change sets.
-- Requests for more kinds of work, e.g., reviewing a release,
-  writing a section, or adding rows to a dataset,
-  and perhaps running a stage on someone's data,
-  which would likely be a job of its own that a request asks for.
+  holding any number of requests' changes.
+- Running a stage on someone's data, as a job a request asks for.

@@ -313,7 +313,14 @@ def test_get_access(db: Session) -> None:
     access = get_access(db, project, None, "a.qmd")
     assert access.action is None and access.problem == "Sign in to continue"
     assert not access.allows("view")
-    # The public, signed in with GitHub, comment or suggest in their forks
+    # The public, signed in with GitHub, comment or suggest in their forks,
+    # which a project lets them unless it's set not to
+    assert (
+        Project(
+            name="p", title="P", owner_account_id=uuid.uuid4()
+        ).public_collab
+        == "suggest"
+    )
     user: Any = SimpleNamespace(id=uuid.uuid4(), github_username=None)
     project.public_collab = "suggest"
     assert get_access(db, project, user).action is None

@@ -761,9 +761,50 @@ const DocumentEditor = ({
   const [submitTitle, setSubmitTitle] = useState("")
   const [submitNote, setSubmitNote] = useState("")
   const [submitting, setSubmitting] = useState(false)
+  // Kept while signing in, to pick submitting up again after
+  const submitAfterSignInKey = `calkit:submit:${ownerName}/${projectName}/${docPath}`
+  const requestSubmit = () => {
+    if (git.saving || !ready) return
+    if (!user && !anonymous) {
+      try {
+        sessionStorage.setItem(submitAfterSignInKey, "1")
+      } catch {
+        // Not allowed, so they select it again once back
+      }
+      signIn()
+      return
+    }
+    const unresolved = git.unresolved()
+    if (unresolved.length > 0) {
+      showToast(
+        "Resolve conflicts first",
+        `Remove the conflict markers (<<<<<<<) in: ${unresolved.join(", ")}`,
+        "error",
+      )
+      return
+    }
+    setSubmitTitle(contribution?.title ?? "")
+    submitModal.onOpen()
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when back from signing in
+  useEffect(() => {
+    if (!ready || !user || !suggesting) return
+    try {
+      if (!sessionStorage.getItem(submitAfterSignInKey)) return
+      sessionStorage.removeItem(submitAfterSignInKey)
+    } catch {
+      return
+    }
+    if (git.dirtyRef.current.size > 0) submitModal.onOpen()
+  }, [ready, user])
   const submit = async () => {
     setSubmitting(true)
     try {
+      // Unsaved edits are saved first, described by its title
+      if (git.dirtyRef.current.size > 0) {
+        const message = submitTitle.trim() || `Suggestions for ${docPath}`
+        if (!(await save(message, true))) return
+      }
       const state = await ProjectsService.postProjectSuggestionSubmission({
         owner_name: ownerName,
         project_name: projectName,
@@ -1370,21 +1411,23 @@ const DocumentEditor = ({
   // again if more land while saving
   // Set at once, since checking for others' pushes comes before the commit
   const [committing, setCommitting] = useState(false)
-  const save = async () => {
-    if (committing) return
+  // Whether it saved, without saying so when quiet, e.g., on the way to
+  // submitting
+  const save = async (message = commitMessage, quiet = false) => {
+    if (committing) return false
     if (git.pulling) {
       showToast("Not saved yet", "Pulling updates; save after", "error")
-      return
+      return false
     }
     setCommitting(true)
     try {
       for (let attempt = 0; attempt < 3; attempt++) {
         if ((await git.behind()) && !(await pull())) {
           commitModal.onClose()
-          return
+          return false
         }
-        const result = await git.save(commitMessage)
-        if (result === "busy") return
+        const result = await git.save(message)
+        if (result === "busy") return false
         if (result === "saved") {
           writeUnsaved()
           mixpanel.track(`Saved ${engine.name} changes`, {
@@ -1394,14 +1437,16 @@ const DocumentEditor = ({
           setSavedHere(true)
           setCommitMessage(defaultMessage)
           commitModal.onClose()
-          showToast(
-            "Saved",
-            suggesting && !editingByRequest
-              ? "Saved to suggestion"
-              : "Changes committed",
-            "success",
-          )
-          return
+          if (!quiet) {
+            showToast(
+              "Saved",
+              suggesting && !editingByRequest
+                ? "Saved to suggestion"
+                : "Changes committed",
+              "success",
+            )
+          }
+          return true
         }
       }
       showToast("Not saved", "Others keep pushing; save again", "error")
@@ -1412,6 +1457,7 @@ const DocumentEditor = ({
     } finally {
       setCommitting(false)
     }
+    return false
   }
   requestSaveRef.current = requestSave
   // Cmd/Ctrl+S anywhere here, e.g., in the comments, not in an editor
@@ -1591,38 +1637,45 @@ const DocumentEditor = ({
                 Pull {contribution?.default_branch}
               </Button>
             )}
-            <Button
-              size="sm"
-              onClick={requestSave}
-              isLoading={git.saving}
-              isDisabled={
-                git.dirty.size === 0 ||
-                git.pulling ||
-                Boolean(contribution?.problem)
-              }
-              title={contribution?.problem || undefined}
-            >
-              {suggesting && !user && !anonymous ? "Sign in to save" : "Save"}
-            </Button>
-            {contribution?.exists &&
-              contribution.suggestion_state === "draft" && (
+            {/* Signed out, there's nowhere to save a draft, only to submit,
+                which asks them to sign in */}
+            {(!suggesting || user || anonymous) && (
+              <Button
+                size="sm"
+                onClick={requestSave}
+                isLoading={git.saving && !submitting}
+                isDisabled={
+                  git.dirty.size === 0 ||
+                  git.pulling ||
+                  Boolean(contribution?.problem)
+                }
+                title={contribution?.problem || undefined}
+              >
+                {suggesting && !editingByRequest ? "Save draft" : "Save"}
+              </Button>
+            )}
+            {suggesting &&
+              !editingByRequest &&
+              (!contribution?.exists ||
+                contribution.suggestion_state === "draft") && (
                 <Button
                   size="sm"
                   variant="primary"
-                  onClick={() => {
-                    setSubmitTitle(contribution.title ?? "")
-                    submitModal.onOpen()
-                  }}
+                  onClick={requestSubmit}
                   isDisabled={
-                    git.dirty.size > 0 || Boolean(contribution.problem)
+                    (git.dirty.size === 0 && !contribution?.exists) ||
+                    git.pulling ||
+                    git.saving ||
+                    Boolean(contribution?.problem)
                   }
                   title={
-                    git.dirty.size > 0
-                      ? "Save first"
-                      : "Open PR for project's owners to review"
+                    contribution?.problem ||
+                    (!user && !anonymous
+                      ? "Sign in, then open PR for project's owners to review"
+                      : "Open PR for project's owners to review")
                   }
                 >
-                  Submit
+                  Submit suggestion
                 </Button>
               )}
             <Text fontSize="xs" color="ui.dim" whiteSpace="nowrap">
@@ -2089,7 +2142,7 @@ const DocumentEditor = ({
             void submit()
           }}
         >
-          <ModalHeader>Submit for review</ModalHeader>
+          <ModalHeader>Submit suggestion</ModalHeader>
           <ModalCloseButton />
           <ModalBody>
             <VStack align="stretch" spacing={3}>
@@ -2111,6 +2164,33 @@ const DocumentEditor = ({
                   rows={4}
                 />
               </FormControl>
+              {/* Named in its commits, if they like, before it's made */}
+              {askName && !suggestionNumber && (
+                <>
+                  <FormControl>
+                    <FormLabel fontSize="sm">Your name</FormLabel>
+                    <Input
+                      autoComplete="name"
+                      value={authorName}
+                      onChange={(e) => setAuthorName(e.target.value)}
+                      placeholder="Optional"
+                    />
+                  </FormControl>
+                  <FormControl>
+                    <FormLabel fontSize="sm">Your email</FormLabel>
+                    <Input
+                      type="email"
+                      autoComplete="email"
+                      value={authorEmail}
+                      onChange={(e) => setAuthorEmail(e.target.value)}
+                      placeholder="Optional"
+                    />
+                  </FormControl>
+                </>
+              )}
+              <Text fontSize="sm" color="ui.dim">
+                Opens pull request for project's owners to review
+              </Text>
             </VStack>
           </ModalBody>
           <ModalFooter gap={3}>

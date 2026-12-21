@@ -25,7 +25,8 @@ const searchSchema = z.object({
   sent: z.boolean().optional(),
   // Done, rather than still to do
   done: z.boolean().optional(),
-  board: z.boolean().optional(),
+  // As a list, rather than the board
+  list: z.boolean().optional(),
 })
 
 export const Route = createFileRoute("/_layout/todos")({
@@ -37,7 +38,8 @@ export const Route = createFileRoute("/_layout/todos")({
 })
 
 function UserTodos() {
-  const { sent, done, board } = Route.useSearch()
+  const { sent, done, list } = Route.useSearch()
+  const board = !list
   const navigate = useNavigate({ from: Route.fullPath })
   const view = sent ? "sent" : "for-you"
   // A board shows every lane, done included
@@ -52,7 +54,7 @@ function UserTodos() {
   const setSearch = (next: {
     sent?: boolean
     done?: boolean
-    board?: boolean
+    list?: boolean
   }) =>
     navigate({
       search: (prev) => {
@@ -60,7 +62,7 @@ function UserTodos() {
         return {
           sent: merged.sent || undefined,
           done: merged.done || undefined,
-          board: merged.board || undefined,
+          list: merged.list || undefined,
         }
       },
     })
@@ -100,14 +102,11 @@ function UserTodos() {
           </ButtonGroup>
         )}
         <ButtonGroup size="sm" isAttached variant="outline">
-          <Button isActive={!board} onClick={() => setSearch({ board: false })}>
-            List
-          </Button>
-          <Button
-            isActive={Boolean(board)}
-            onClick={() => setSearch({ board: true })}
-          >
+          <Button isActive={board} onClick={() => setSearch({ list: false })}>
             Board
+          </Button>
+          <Button isActive={!board} onClick={() => setSearch({ list: true })}>
+            List
           </Button>
         </ButtonGroup>
       </Flex>
@@ -115,7 +114,7 @@ function UserTodos() {
         todos={todosQuery.data ?? []}
         isLoading={todosQuery.isPending}
         showProject
-        board={Boolean(board)}
+        board={board}
         emptyText={
           sent
             ? done

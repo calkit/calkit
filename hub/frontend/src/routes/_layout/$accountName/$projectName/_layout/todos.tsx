@@ -20,7 +20,8 @@ const searchSchema = z.object({
   new: z.enum(["review", "todo"]).optional(),
   // Done, rather than still to do
   done: z.boolean().optional(),
-  board: z.boolean().optional(),
+  // As a list, rather than the board
+  list: z.boolean().optional(),
 })
 
 export const Route = createFileRoute(
@@ -32,7 +33,8 @@ export const Route = createFileRoute(
 
 function ProjectTodos() {
   const { accountName, projectName } = Route.useParams()
-  const { todo, done, board, new: newKind } = Route.useSearch()
+  const { todo, done, list, new: newKind } = Route.useSearch()
+  const board = !list
   const navigate = useNavigate({ from: Route.fullPath })
   const { userHasWriteAccess, projectRequest } = useProject(
     accountName,
@@ -53,7 +55,7 @@ function ProjectTodos() {
     todo?: number
     new?: "review" | "todo"
     done?: boolean
-    board?: boolean
+    list?: boolean
   }) =>
     navigate({
       search: (prev) => {
@@ -62,7 +64,7 @@ function ProjectTodos() {
           todo: merged.todo,
           new: merged.new,
           done: merged.done || undefined,
-          board: merged.board || undefined,
+          list: merged.list || undefined,
         }
       },
     })
@@ -105,21 +107,18 @@ function ProjectTodos() {
           </ButtonGroup>
         )}
         <ButtonGroup size="sm" isAttached variant="outline">
-          <Button isActive={!board} onClick={() => setSearch({ board: false })}>
-            List
-          </Button>
-          <Button
-            isActive={Boolean(board)}
-            onClick={() => setSearch({ board: true })}
-          >
+          <Button isActive={board} onClick={() => setSearch({ list: false })}>
             Board
+          </Button>
+          <Button isActive={!board} onClick={() => setSearch({ list: true })}>
+            List
           </Button>
         </ButtonGroup>
       </Flex>
       <Todos
         todos={todos}
         isLoading={todosQuery.isPending}
-        board={Boolean(board)}
+        board={board}
         emptyText={done ? "Nothing done" : "Nothing to do"}
         openNumber={todo}
         onOpenChange={(number) => setSearch({ todo: number })}

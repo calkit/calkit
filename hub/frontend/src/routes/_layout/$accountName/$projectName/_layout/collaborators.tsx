@@ -103,7 +103,7 @@ function OpenToPublic() {
   const value =
     mutation.isPending && mutation.variables
       ? mutation.variables
-      : projectRequest.data?.public_collab ?? "off"
+      : projectRequest.data?.public_collab ?? "suggest"
   return (
     <Box mt={8}>
       <Heading size="md" mb={2}>

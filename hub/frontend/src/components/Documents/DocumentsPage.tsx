@@ -522,8 +522,14 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
   const canComment = ["comment", "suggest", "edit"].includes(
     access?.action ?? "",
   )
-  // Others edit drafts in a suggestion of their own, if they can suggest
-  const isGuest = ["suggest", "edit"].includes(access?.action ?? "")
+  // Others edit drafts in a suggestion of their own, if they can suggest,
+  // as anyone reading can a project open to suggestions, signed in or not:
+  // their edits stay in the browser until they sign in to submit them
+  const isGuest =
+    ["suggest", "edit"].includes(access?.action ?? "") ||
+    (!userHasWriteAccess &&
+      !ref &&
+      projectRequest.data?.public_collab === "suggest")
   // Comments from someone who can't write, going straight into the source
   // if trusted, or else waiting for a writer to accept them
   const commentRequest: CommentRequest | null =

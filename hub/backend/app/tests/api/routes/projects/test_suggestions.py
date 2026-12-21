@@ -190,6 +190,8 @@ def test_suggestions(client: TestClient, db: Session) -> None:
         owner_account_id=owner.account.id,
         is_public=True,
         path="sub",
+        # Closed to the public at first, to show what a request grants
+        public_collab="off",
     )
     db.add(project)
     # Someone who can read it, with a verified email, so commits are theirs
@@ -395,7 +397,7 @@ def test_suggestions(client: TestClient, db: Session) -> None:
         )
         assert resp.status_code == 409, resp.text
         # Unasked, the public suggest in their fork, if the project's open
-        # to it, made on its first save with their own token, and committed
+        # to it, as one is unless its owner closed it, made on its first save with their own token, and committed
         # as them, for the writers to review
         resp = client.post(base, json={"doc_path": "a.qmd"}, headers=headers)
         assert resp.status_code == 409

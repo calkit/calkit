@@ -899,11 +899,12 @@ class Project(ProjectBase, table=True):
     )
     owner_account_id: uuid.UUID = Field(foreign_key="account.id")
     # Whether anyone who can read it and signs in with GitHub can comment on
-    # it or suggest changes in their fork without being asked
+    # it or suggest changes in their fork without being asked, which GitHub
+    # lets them do with a pull request anyway
     public_collab: Literal["off", "comment", "suggest"] = Field(
-        default="off",
+        default="suggest",
         sa_type=sqlalchemy.String(16),
-        sa_column_kwargs={"server_default": "off"},
+        sa_column_kwargs={"server_default": "suggest"},
     )
     # When this project's Overleaf links were last read out of its
     # calkit.yaml. Set even when nothing was found, so a project without
@@ -1069,7 +1070,7 @@ class ProjectPublic(ProjectBase):
     )
     superproject_id: uuid.UUID | None = None
     subproject_name: str | None = None
-    public_collab: Literal["off", "comment", "suggest"] = "off"
+    public_collab: Literal["off", "comment", "suggest"] = "suggest"
 
     @model_validator(mode="before")
     @classmethod

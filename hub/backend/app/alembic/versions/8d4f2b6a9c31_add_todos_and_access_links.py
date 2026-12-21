@@ -30,7 +30,7 @@ def upgrade():
             "public_collab",
             sa.String(length=16),
             nullable=False,
-            server_default="off",
+            server_default="suggest",
         ),
     )
     # Its todo is added once the todo table exists, which refers back to it

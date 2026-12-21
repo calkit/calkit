@@ -43,14 +43,20 @@ function PptxView({ presentation }: PresentationViewProps) {
 
   // Measure the available width from the container and re-measure on resize.
   // pptx-preview renders slides at a fixed pixel width, so we must pass the
-  // real container width or slides overflow horizontally.
+  // real container width or slides overflow horizontally, and no more than
+  // fits its height, or they overflow vertically, e.g., in full screen.
   useEffect(() => {
     const el = containerRef.current
     if (!el) return
     let raf: number | null = null
     const measure = () => {
       raf = null
-      const w = Math.floor(el.clientWidth)
+      const w = Math.floor(
+        Math.min(
+          el.clientWidth,
+          el.clientHeight > 0 ? (el.clientHeight * 16) / 9 : el.clientWidth,
+        ),
+      )
       // Ignore sub-threshold jitter to avoid thrashing the pptx re-render.
       setWidth((prev) => (Math.abs(prev - w) >= 8 ? w : prev))
     }
@@ -209,12 +215,15 @@ function PptxView({ presentation }: PresentationViewProps) {
           Could not render this presentation. Try downloading the file instead.
         </Alert>
       )}
+      {/* Kept under the arrows, which its shapes' own stacking would
+          otherwise cover */}
       <Box
         ref={wrapperRef}
         width="100%"
         display="flex"
         justifyContent="center"
         overflow="hidden"
+        sx={{ isolation: "isolate" }}
       />
       {total > 1 && (
         <>

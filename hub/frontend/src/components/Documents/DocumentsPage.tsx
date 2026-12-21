@@ -75,7 +75,7 @@ import PageMenu from "../Common/PageMenu"
 import PdfCanvas from "../Common/PdfCanvas"
 import { readProjectFile } from "../Common/SandboxedHtml"
 import NewGoogleSlides from "../Presentations/NewGoogleSlides"
-import DocumentEditor from "../Publications/DocumentEditor"
+import DocumentEditor, { DocumentView } from "../Publications/DocumentEditor"
 import ImportOverleaf from "../Publications/ImportOverleaf"
 import LatexEditor from "../Publications/LatexEditor"
 import NewPublication from "../Publications/NewPublication"
@@ -205,6 +205,12 @@ function DocCard({
     /\.(md|qmd|typ)$/i.test(doc.sourcePath)
       ? doc.sourcePath
       : null
+  // Quarto's is rendered as its draft is, since as Markdown its shortcodes
+  // and divs would show as they're written
+  const draftEngine =
+    sourceThumb && /\.qmd$/i.test(sourceThumb)
+      ? getDraftEngine(sourceThumb, doc.stageKind)
+      : null
   const textQuery = useQuery({
     queryKey: [
       "projects",
@@ -216,6 +222,7 @@ function DocCard({
     ],
     enabled:
       previewWidth !== undefined &&
+      !draftEngine &&
       (built?.format === "html" || Boolean(sourceThumb)),
     staleTime: 5 * 60 * 1000,
     queryFn: async () => {
@@ -312,6 +319,21 @@ function DocCard({
               onLoad={() => setImageLoaded(true)}
             />
           </>
+        ) : draftEngine && sourceThumb ? (
+          previewWidth === undefined ? (
+            <LoadingSpinner size="md" />
+          ) : (
+            <ScaledPage>
+              <DocumentView
+                engine={draftEngine}
+                ownerName={ownerName}
+                projectName={projectName}
+                docPath={sourceThumb}
+                gitRef={gitRef}
+                height="100%"
+              />
+            </ScaledPage>
+          )
         ) : (built?.format === "html" || sourceThumb) && !textQuery.isError ? (
           textQuery.data === undefined ? (
             <LoadingSpinner size="md" />

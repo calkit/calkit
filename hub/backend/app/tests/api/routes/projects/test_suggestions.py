@@ -50,6 +50,8 @@ class FakeGitHub:
         self.calls: list[tuple[str, str, str]] = []
         self.main_ahead = 0
         self.conflict = False
+        # Accounts the App is on, and whether only on some of their repos
+        self.installed: dict[str, str] = {}
 
     def __call__(
         self, method: str, path: str, token: str, **kwargs: Any
@@ -59,8 +61,15 @@ class FakeGitHub:
         repo = "/".join(parts[2:4])
         rest = "/" + "/".join(parts[4:]) if len(parts) > 4 else ""
         body = kwargs.get("json") or {}
+        if method == "GET" and path.endswith("/installation"):
+            selection = self.installed.get(parts[2])
+            if selection is None:
+                return self.status(404)
+            return self.ok({"repository_selection": selection})
         if method == "POST" and rest == "/forks":
             fork = f"{token.removesuffix('-token')}/r"
+            if fork.split("/")[0] not in self.installed:
+                return self.status(403, "Resource not accessible")
             self.refs.setdefault(fork, dict(self.refs[self.upstream]))
             return self.status(202, {"full_name": fork})
         if method == "GET" and rest.startswith("/git/ref/heads/"):
@@ -220,6 +229,7 @@ def test_suggestions(client: TestClient, db: Session) -> None:
     db.refresh(project)
     upstream = f"o/r{suffix}"
     fake = FakeGitHub(upstream)
+    fake.installed[gh] = "all"
     repo = MagicMock()
     repo.git.ls_remote.return_value = "m1\trefs/heads/main"
     todos = f"/projects/{owner.account.name}/{project.name}/todos"
@@ -235,6 +245,7 @@ def test_suggestions(client: TestClient, db: Session) -> None:
         patch(f"{m}.get_repo", return_value=repo),
         patch(f"{m}.get_default_branch", return_value="main"),
         patch("app.github.get_app_write_token", return_value="app-token"),
+        patch("app.github.create_app_token", return_value="app-jwt"),
         patch(f"{m}.users.get_github_token", return_value=f"{gh}-token"),
         patch(f"{m}._github_token_for_repo", return_value="owner-token"),
         patch("app.github.call_api", fake),
@@ -436,6 +447,15 @@ def test_suggestions(client: TestClient, db: Session) -> None:
         branch2 = resp.json()["branch"]
         assert resp.json()["assignee"] is None
         url2 = f"{todos}/{number2}"
+        # Their token reaches only what Calkit's App does, so it has to be
+        # on their account, which a failed save says
+        del fake.installed[gh]
+        resp = client.post(f"{url2}/files", json=body, headers=headers)
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"] == (
+            f"Calkit app needed on GitHub account {gh}"
+        )
+        fake.installed[gh] = "all"
         resp = client.post(f"{url2}/files", json=body, headers=headers)
         assert resp.status_code == 200, resp.text
         state = resp.json()

@@ -158,6 +158,10 @@ class SuggestionDismissal(BaseModel):
     old_lines: list[str]
 
 
+# How a save says Calkit's GitHub App isn't on the suggester's account, or
+# their fork, which the editor reads to offer adding it
+APP_NEEDED = "Calkit app needed on"
+
 # How many changed files' text is read for showing them as suggested
 MAX_CHANGED_TEXTS = 10
 
@@ -638,6 +642,27 @@ def post_project_suggestion_file(
     """Save a file to a suggestion, making its branch, in a fork if it goes
     in one, on its first save.
     """
+
+    def get_fork_problem(fork: str | None) -> HTTPException | None:
+        """Why the suggester's fork can't be made or written to, if it's
+        that Calkit's GitHub App isn't on their account, or only on some
+        of its repos, since their token reaches only what the App does."""
+        login = current_user.github_username if current_user else None
+        if not login:
+            return None
+        resp = github.call_api(
+            "GET", f"/users/{login}/installation", github.create_app_token()
+        )
+        if resp.status_code == 404:
+            return HTTPException(409, f"{APP_NEEDED} GitHub account {login}")
+        if (
+            fork is not None
+            and resp.ok
+            and resp.json().get("repository_selection") == "selected"
+        ):
+            return HTTPException(409, f"{APP_NEEDED} {fork}")
+        return None
+
     project = get_project(
         owner_name, project_name, session, current_user, github=True
     )
@@ -677,7 +702,7 @@ def post_project_suggestion_file(
                     json={"default_branch_only": True},
                 )
                 if not resp.ok:
-                    raise HTTPException(
+                    raise get_fork_problem(None) or HTTPException(
                         502, f"Couldn't fork {upstream}: {resp.text}"
                     )
                 where = str(resp.json()["full_name"])
@@ -695,7 +720,18 @@ def post_project_suggestion_file(
                 resp.status_code == 422 and "already exists" in resp.text
             ):
                 break
-            if resp.status_code in (401, 403):
+            # A fork the App can't reach looks like one that's not ready
+            # yet, unless the App isn't on the account at all
+            denied = resp.status_code in (401, 403)
+            if where != upstream and (
+                denied or (resp.status_code == 404 and attempt in (0, 9))
+            ):
+                problem = get_fork_problem(
+                    where if denied or attempt else None
+                )
+                if problem is not None:
+                    raise problem
+            if denied:
                 raise HTTPException(
                     502, f"Couldn't start suggestion: {resp.text}"
                 )

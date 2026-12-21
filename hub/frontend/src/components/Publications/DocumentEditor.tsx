@@ -62,6 +62,7 @@ import useAuth from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import useGitBuffers from "../../hooks/useGitBuffers"
 import { setGuestEditing, setPostLoginRedirect } from "../../lib/auth"
+import { appName } from "../../lib/core"
 import {
   type ComponentRef,
   type DocumentEngine,
@@ -72,6 +73,7 @@ import {
 } from "../../lib/documentEngine"
 import type { DocumentPreview } from "../../lib/documentPreview"
 import { handleError } from "../../lib/errors"
+import { setGitHubReturnTo } from "../../lib/github"
 import { getTodoSecretHeaders, saveTodoSecret } from "../../lib/guestAccess"
 import { commentDate } from "../../lib/latexComments"
 import { type ProjectFile, ext, loadLatexProject } from "../../lib/latexProject"
@@ -714,7 +716,9 @@ const DocumentEditor = ({
     `calkit:unsaved:${ownerName}/${projectName}/${docPath}:${
       id ?? (suggesting ? "new" : "edit")
     }`
-  const writeUnsaved = (id: number | null = suggestionNumberRef.current) => {
+  const writeUnsaved = (
+    id: number | string | null = suggestionNumberRef.current,
+  ) => {
     const key = getUnsavedKey(id)
     const edits: Record<string, { base: string; text: string }> = {}
     for (const path of git.dirtyRef.current) {
@@ -732,6 +736,29 @@ const DocumentEditor = ({
     } catch {
       // Full, or not allowed; they're still in the editor
     }
+  }
+  // To the other way of saving, with what's unsaved kept for the editor
+  // that's made again for it
+  const switchMode = (to: "new" | undefined) => {
+    if (git.dirtyRef.current.size) {
+      writeUnsaved(to ?? "edit")
+      leavingRef.current = true
+      try {
+        localStorage.removeItem(getUnsavedKey(suggestionNumberRef.current))
+      } catch {
+        // Not allowed, so nothing was kept
+      }
+    }
+    onSuggestionChange?.(to)
+  }
+  // What a save said of Calkit's GitHub App not reaching their fork
+  const [appNeeded, setAppNeeded] = useState<string | null>(null)
+  // To GitHub to add it, and back to their edits, kept in the browser
+  const addApp = () => {
+    writeUnsaved()
+    setGitHubReturnTo(`${window.location.pathname}${window.location.search}`)
+    leavingRef.current = true
+    window.location.href = `https://github.com/apps/${appName}/installations/new`
   }
   const signIn = () => {
     writeUnsaved()
@@ -1473,7 +1500,17 @@ const DocumentEditor = ({
       }
       showToast("Not saved", "Others keep pushing; save again", "error")
     } catch (e) {
-      if ((e as AxiosError).isAxiosError)
+      const detail = (e as AxiosError<{ detail?: unknown }>).response?.data
+        ?.detail
+      // Their fork is out of reach of Calkit's GitHub App, as the hub
+      // says it in `APP_NEEDED`, which adding it there fixes
+      if (
+        typeof detail === "string" &&
+        detail.startsWith("Calkit app needed")
+      ) {
+        commitModal.onClose()
+        setAppNeeded(detail)
+      } else if ((e as AxiosError).isAxiosError)
         handleError(e as AxiosError, showToast)
       else showToast("Not saved", String((e as Error).message ?? e), "error")
     } finally {
@@ -1633,15 +1670,15 @@ const DocumentEditor = ({
                 </MenuButton>
                 <MenuList zIndex="popover">
                   <MenuItem
-                    onClick={() => onSuggestionChange?.(undefined)}
-                    isDisabled={!suggesting || git.dirty.size > 0}
+                    onClick={() => switchMode(undefined)}
+                    isDisabled={!suggesting}
                   >
                     Editing: save to{" "}
                     {contribution?.default_branch ?? "default branch"}
                   </MenuItem>
                   <MenuItem
-                    onClick={() => onSuggestionChange?.("new")}
-                    isDisabled={suggesting || git.dirty.size > 0}
+                    onClick={() => switchMode("new")}
+                    isDisabled={suggesting}
                   >
                     Suggesting: save to suggestion for review
                   </MenuItem>
@@ -2096,6 +2133,31 @@ const DocumentEditor = ({
           defaultGrant="suggest"
         />
       )}
+      <Modal
+        isOpen={appNeeded !== null}
+        onClose={() => setAppNeeded(null)}
+        size="md"
+        isCentered
+      >
+        <ModalOverlay />
+        <ModalContent>
+          <ModalHeader>Add Calkit to GitHub</ModalHeader>
+          <ModalCloseButton />
+          <ModalBody>
+            <Text mb={2}>{appNeeded}.</Text>
+            <Text fontSize="sm" color="ui.dim">
+              Suggestions are saved in your fork, which Calkit's GitHub app
+              needs access to. Unsaved changes are kept; submit again after.
+            </Text>
+          </ModalBody>
+          <ModalFooter gap={3}>
+            <Button onClick={() => setAppNeeded(null)}>Cancel</Button>
+            <Button variant="primary" onClick={addApp}>
+              Add to GitHub
+            </Button>
+          </ModalFooter>
+        </ModalContent>
+      </Modal>
       <Modal
         isOpen={commitModal.isOpen}
         onClose={commitModal.onClose}

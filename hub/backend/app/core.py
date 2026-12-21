@@ -157,7 +157,7 @@ INVALID_ACCOUNT_NAMES = [
     "checks",
     "cloud",
     "clouds",
-    # Collaboration requests across projects, and their vocabulary
+    # Collaboration across projects, and its vocabulary
     "collab",
     "collaborate",
     "collaboration",

@@ -68,6 +68,16 @@ describe("Quarto engine", () => {
     )
   })
 
+  it("puts a thread on nothing at the top, after front matter", () => {
+    const text = "---\ntitle: Paper\n---\n\nFirst one.\n\nSecond one.\n"
+    const added = quartoEngine.comments.add(text, 0, 0, entry("Overall?"))
+    const lines = added.split("\n")
+    expect(lines.slice(0, 3)).toEqual(["---", "title: Paper", "---"])
+    expect(lines[4]).toBe("First one.")
+    expect(lines[5]).toMatch(/^\[>> Overall\?\]/)
+    expect(added).toContain("\n\nSecond one.\n")
+  })
+
   it("finds and writes Calkit's components", () => {
     const { syntax } = quartoEngine
     const text = [

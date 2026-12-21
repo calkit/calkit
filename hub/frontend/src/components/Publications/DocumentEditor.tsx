@@ -1358,7 +1358,9 @@ const DocumentEditor = ({
       throw e
     }
   }
-  // Throws, keeping the draft, when it can't go where the cursor is
+  // On what's selected, or without a selection, at the document's top,
+  // being about all of it, rather than wherever the cursor was left.
+  // Throws, keeping the draft, when it can't go there.
   const postComment = (body: string) => {
     const view = viewRef.current
     if (!view) return
@@ -1366,7 +1368,9 @@ const DocumentEditor = ({
     const text = view.state.doc.toString()
     let next: string
     try {
-      next = engine.comments.add(text, sel.from, sel.to, newEntry(body))
+      next = sel.empty
+        ? engine.comments.add(text, 0, 0, newEntry(body))
+        : engine.comments.add(text, sel.from, sel.to, newEntry(body))
       mixpanel.track("Commented on document", {
         project: `${ownerName}/${projectName}`,
         doc_path: docPath,
@@ -1382,7 +1386,9 @@ const DocumentEditor = ({
       )
       throw e
     }
+    const wasDirty = git.dirtyRef.current.size > 0
     applyText(next)
+    saveComment(wasDirty)
   }
   // Show where a thread is in the source
   const goToThread = (id: string) => {
@@ -1476,6 +1482,16 @@ const DocumentEditor = ({
     return false
   }
   requestSaveRef.current = requestSave
+  // A comment made while suggesting goes in the suggestion at once, with
+  // whatever else was unsaved, rather than waiting to be saved, if they
+  // can save, i.e., are signed in or named by a link
+  const saveComment = (wasDirty: boolean) => {
+    if (!suggesting || (!user && !anonymous)) return
+    const message = wasDirty
+      ? `Edit and comment on ${docPath}`
+      : `Comment on ${docPath}`
+    window.setTimeout(() => void save(message, true), 0)
+  }
   // Cmd/Ctrl+S anywhere here, e.g., in the comments, not in an editor
   // opened over this one, which saves its own file; through the ref, since
   // this is set up before the files load
@@ -2044,14 +2060,16 @@ const DocumentEditor = ({
                       canResolve
                       showResolved={showResolvedComments}
                       onShowResolvedChange={setShowResolvedComments}
-                      emptyText="Select text in source to comment"
+                      emptyText="Select text in source to comment on it"
                       onHighlightClick={(c) => goToThread(c.id)}
                       onPostComment={(body) => postComment(body)}
-                      onPostReply={(parentId, body) =>
+                      onPostReply={(parentId, body) => {
+                        const wasDirty = git.dirtyRef.current.size > 0
                         editText((text) =>
                           engine.comments.reply(text, parentId, newEntry(body)),
                         )
-                      }
+                        saveComment(wasDirty)
+                      }}
                       onResolve={(id, resolved) => {
                         try {
                           editText((text) =>

@@ -568,11 +568,61 @@ function useSourceComments(
     highlightText: c.highlight ?? null,
     note: "Pending review",
   }))
+  // Those the user made while suggesting changes are in their suggestions,
+  // not the document, until merged, so they're read from there, and shown
+  // as part of them
+  const suggestedQuery = useQuery({
+    queryKey: [...pendingKey, { kind: "suggestion", doc_path: path }, user?.id],
+    queryFn: async () => {
+      const todos = await ProjectsService.getProjectTodos({
+        owner_name: ownerName,
+        project_name: projectName,
+        kind: "suggestion",
+        doc_path: path!,
+        mine: true,
+        status: "open",
+      }).then((response) => response.data)
+      const found: PanelComment[] = []
+      for (const todo of todos) {
+        const state = await ProjectsService.getProjectSuggestion({
+          owner_name: ownerName,
+          project_name: projectName,
+          number: todo.number,
+        }).then((response) => response.data)
+        if (!state.exists || !state.head_sha) continue
+        const item = await ProjectsService.getProjectContents({
+          owner_name: ownerName,
+          project_name: projectName,
+          path: path!,
+          ref: state.head_sha,
+        }).then((response) => response.data)
+        const tag = (id: string) => `suggestion:${todo.number}:${id}`
+        for (const c of engine!.comments.list(
+          decodeBase64Utf8(item.content ?? ""),
+        ).comments) {
+          found.push({
+            ...c,
+            id: tag(c.id),
+            parentId: c.parentId ? tag(c.parentId) : null,
+            note: `Pending in suggestion #${todo.number}`,
+          })
+        }
+      }
+      return found
+    },
+    enabled: enabled && Boolean(user) && Boolean(engine) && Boolean(path),
+    retry: false,
+  })
+  // Without those the document has by now, e.g., from one merged
+  const inDocument = new Set(threads.comments.map((c) => c.id))
+  const suggested = (suggestedQuery.data ?? []).filter(
+    (c) => !inDocument.has(c.id.split(":").slice(2).join(":")),
+  )
   // Trusted comments go straight in, through the hub, too
   const guest = Boolean(request) && !canWrite
   const isPending = (id: string) => id.startsWith("pending:")
   return {
-    comments: [...threads.comments, ...pendingPanel],
+    comments: [...threads.comments, ...pendingPanel, ...suggested],
     pendingPanel,
     isLoading: enabled && source === null,
     reloadKey,
@@ -1470,14 +1520,25 @@ export default function DocumentViewer({
         setSelection(null)
       } else await source.postOnDocument(body)
     },
-    onPostReply: (parentId: string, body: string) =>
-      keptHere.has(parentId)
+    // One in a suggestion of theirs is changed where the suggestion is
+    onPostReply: (parentId: string, body: string) => {
+      if (parentId.startsWith("suggestion:")) {
+        showToast("Not replied", "Reply in editor, in suggestion", "error")
+        throw new Error("In suggestion")
+      }
+      return keptHere.has(parentId)
         ? hub.reply.mutateAsync({ commentId: parentId, body })
-        : source.reply(parentId, body),
-    onResolve: (id: string, resolved: boolean) =>
-      keptHere.has(id)
+        : source.reply(parentId, body)
+    },
+    onResolve: (id: string, resolved: boolean) => {
+      if (id.startsWith("suggestion:")) {
+        showToast("Not resolved", "Resolve in editor, in suggestion", "error")
+        return
+      }
+      return keptHere.has(id)
         ? hub.resolve.mutateAsync({ commentId: id, resolved })
-        : source.resolve(id, resolved),
+        : source.resolve(id, resolved)
+    },
   }
   const panel = mode === "source" || htmlInSource ? sourcePanel : builtPanel
   // A comment opened from its to-do is found in the document too, once

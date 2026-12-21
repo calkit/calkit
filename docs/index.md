@@ -65,7 +65,7 @@ can be connected to the following writing tools and document formats
           <li>PowerPoint (pptx)</li>
           <li>Google Slides</li>
           <li>Markdown</li>
-          <li>And more being added...</li>
+          <li>More coming soon...</li>
         </ul>
       </td>
     </tr>

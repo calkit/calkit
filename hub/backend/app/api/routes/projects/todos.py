@@ -1543,7 +1543,8 @@ def add_issue_comment(
     if resp is None or not resp.ok:
         logger.warning("Reply not posted to GitHub issue in %s", upstream)
         return None
-    return resp.json().get("id")
+    comment_id = resp.json().get("id")
+    return int(comment_id) if comment_id else None
 
 
 @router.post("/projects/{owner_name}/{project_name}/todos/{number}/replies")

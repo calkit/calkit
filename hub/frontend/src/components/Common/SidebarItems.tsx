@@ -86,7 +86,7 @@ export const projectNavItems: ProjectNavItem[] = [
   { icon: SiJupyter, title: "Notebooks", path: "/notebooks", more: true },
   { icon: IoLibraryOutline, title: "References", path: "/references" },
   { icon: FiGitBranch, title: "History", path: "/history" },
-  { icon: FiCheckSquare, title: "To-do", path: "/todos" },
+  { icon: FiCheckSquare, title: "To-do", path: "/todo" },
   {
     icon: FiUsers,
     title: "Collaborators",

@@ -812,7 +812,7 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
                   color="ui.dim"
                   onClick={() =>
                     routerNavigate({
-                      to: "/$accountName/$projectName/todos",
+                      to: "/$accountName/$projectName/todo",
                       params: { accountName, projectName },
                     })
                   }

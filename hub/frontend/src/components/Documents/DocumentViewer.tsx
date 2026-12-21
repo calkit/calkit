@@ -1481,8 +1481,16 @@ export default function DocumentViewer({
   }
   const panel = mode === "source" || htmlInSource ? sourcePanel : builtPanel
   // A comment opened from its to-do is found in the document too, once
+  // By its thread's ID, or as issue:number, the one with that GitHub issue
+  const focusedIssue = search.comment?.startsWith("issue:")
+    ? `/issues/${search.comment.slice(6)}`
+    : null
   const focusedComment = search.comment
-    ? panel.comments.find((c) => c.id === search.comment)
+    ? panel.comments.find((c) =>
+        focusedIssue
+          ? c.externalUrl?.replace(/\/$/, "").endsWith(focusedIssue)
+          : c.id === search.comment,
+      )
     : undefined
   const focusedRef = useRef<string | null>(null)
   // biome-ignore lint/correctness/useExhaustiveDependencies: once it's listed
@@ -1999,7 +2007,7 @@ export default function DocumentViewer({
             <CommentsPanel
               key={`${mode}:${sourcePath ?? doc.path}`}
               {...panel}
-              focusedId={search.comment}
+              focusedId={focusedComment?.id ?? search.comment}
               canResolve={panel.canResolve ?? panel.canComment}
               showResolved={showResolved}
               onShowResolvedChange={setShowResolved}

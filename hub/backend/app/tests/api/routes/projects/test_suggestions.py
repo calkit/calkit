@@ -378,7 +378,7 @@ def test_suggestions(client: TestClient, db: Session) -> None:
         assert fake.pulls[0]["body"].endswith("Please check")
         # Which links back to where it's reviewed on the hub, as does what
         # tells the owner there's one to review
-        link = f"/{owner.account.name}/{project.name}/todos?todo={number}"
+        link = f"/{owner.account.name}/{project.name}/todo?todo={number}"
         assert "[on Calkit](" in fake.pulls[0]["body"]
         assert f"{link})." in fake.pulls[0]["body"]
         told = db.exec(

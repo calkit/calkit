@@ -870,7 +870,7 @@ def post_project_suggestion_submission(
     # Where it's reviewed on the hub
     link = (
         f"/{project.owner_account.name}/{project.address}"
-        f"/todos?todo={todo.number}"
+        f"/todo?todo={todo.number}"
     )
     resp = github.call_api(
         "GET",

@@ -52,7 +52,7 @@ interface NavItem {
 // and the rest is under More, as are main links that don't fit
 const NAV_LINKS: NavItem[] = [
   { label: "Projects", to: "/projects" },
-  { label: "To-do", to: "/todos", signedIn: true },
+  { label: "To-do", to: "/todo", signedIn: true },
   { label: "Workspaces", to: "/workspaces", signedIn: true },
 ]
 const MORE_LINKS: NavItem[] = [
@@ -163,7 +163,7 @@ export default function Topbar() {
   })
   const nPending = (todosQuery.data ?? []).length
   const getCount = (link: NavItem) =>
-    link.to === "/todos" ? nPending : undefined
+    link.to === "/todo" ? nPending : undefined
   const renderLinks = (items: NavItem[]) =>
     items.map(({ signedIn, ...link }) => (
       <NavLink key={link.label} {...link} count={getCount(link)} />

@@ -30,6 +30,7 @@ import { Route as AuthGoogleRouteImport } from './routes/auth/google'
 import { Route as AuthBoxRouteImport } from './routes/auth/box'
 import { Route as LayoutWorkspacesRouteImport } from './routes/_layout/workspaces'
 import { Route as LayoutTodosRouteImport } from './routes/_layout/todos'
+import { Route as LayoutTodoRouteImport } from './routes/_layout/todo'
 import { Route as LayoutSettingsRouteImport } from './routes/_layout/settings'
 import { Route as LayoutProjectsRouteImport } from './routes/_layout/projects'
 import { Route as LayoutOrgsRouteImport } from './routes/_layout/orgs'
@@ -42,6 +43,7 @@ import { Route as LayoutAccountNameProjectNameLayoutIndexRouteImport } from './r
 import { Route as LayoutAccountNameProjectNameReleasesReleaseNameRouteImport } from './routes/_layout/$accountName/$projectName/releases/$releaseName'
 import { Route as LayoutAccountNameProjectNameLayoutWorkspacesRouteImport } from './routes/_layout/$accountName/$projectName/_layout/workspaces'
 import { Route as LayoutAccountNameProjectNameLayoutTodosRouteImport } from './routes/_layout/$accountName/$projectName/_layout/todos'
+import { Route as LayoutAccountNameProjectNameLayoutTodoRouteImport } from './routes/_layout/$accountName/$projectName/_layout/todo'
 import { Route as LayoutAccountNameProjectNameLayoutTablesRouteImport } from './routes/_layout/$accountName/$projectName/_layout/tables'
 import { Route as LayoutAccountNameProjectNameLayoutSoftwareRouteImport } from './routes/_layout/$accountName/$projectName/_layout/software'
 import { Route as LayoutAccountNameProjectNameLayoutSettingsRouteImport } from './routes/_layout/$accountName/$projectName/_layout/settings'
@@ -164,6 +166,11 @@ const LayoutTodosRoute = LayoutTodosRouteImport.update({
   path: '/todos',
   getParentRoute: () => LayoutRoute,
 } as any)
+const LayoutTodoRoute = LayoutTodoRouteImport.update({
+  id: '/todo',
+  path: '/todo',
+  getParentRoute: () => LayoutRoute,
+} as any)
 const LayoutSettingsRoute = LayoutSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -232,6 +239,12 @@ const LayoutAccountNameProjectNameLayoutTodosRoute =
   LayoutAccountNameProjectNameLayoutTodosRouteImport.update({
     id: '/todos',
     path: '/todos',
+    getParentRoute: () => LayoutAccountNameProjectNameLayoutRoute,
+  } as any)
+const LayoutAccountNameProjectNameLayoutTodoRoute =
+  LayoutAccountNameProjectNameLayoutTodoRouteImport.update({
+    id: '/todo',
+    path: '/todo',
     getParentRoute: () => LayoutAccountNameProjectNameLayoutRoute,
   } as any)
 const LayoutAccountNameProjectNameLayoutTablesRoute =
@@ -386,6 +399,7 @@ export interface FileRoutesByFullPath {
   '/orgs': typeof LayoutOrgsRoute
   '/projects': typeof LayoutProjectsRoute
   '/settings': typeof LayoutSettingsRoute
+  '/todo': typeof LayoutTodoRoute
   '/todos': typeof LayoutTodosRoute
   '/workspaces': typeof LayoutWorkspacesRoute
   '/auth/box': typeof AuthBoxRoute
@@ -419,6 +433,7 @@ export interface FileRoutesByFullPath {
   '/$accountName/$projectName/settings': typeof LayoutAccountNameProjectNameLayoutSettingsRoute
   '/$accountName/$projectName/software': typeof LayoutAccountNameProjectNameLayoutSoftwareRoute
   '/$accountName/$projectName/tables': typeof LayoutAccountNameProjectNameLayoutTablesRoute
+  '/$accountName/$projectName/todo': typeof LayoutAccountNameProjectNameLayoutTodoRoute
   '/$accountName/$projectName/todos': typeof LayoutAccountNameProjectNameLayoutTodosRoute
   '/$accountName/$projectName/workspaces': typeof LayoutAccountNameProjectNameLayoutWorkspacesRoute
   '/$accountName/$projectName/releases/$releaseName': typeof LayoutAccountNameProjectNameReleasesReleaseNameRoute
@@ -441,6 +456,7 @@ export interface FileRoutesByTo {
   '/orgs': typeof LayoutOrgsRoute
   '/projects': typeof LayoutProjectsRoute
   '/settings': typeof LayoutSettingsRoute
+  '/todo': typeof LayoutTodoRoute
   '/todos': typeof LayoutTodosRoute
   '/workspaces': typeof LayoutWorkspacesRoute
   '/auth/box': typeof AuthBoxRoute
@@ -473,6 +489,7 @@ export interface FileRoutesByTo {
   '/$accountName/$projectName/settings': typeof LayoutAccountNameProjectNameLayoutSettingsRoute
   '/$accountName/$projectName/software': typeof LayoutAccountNameProjectNameLayoutSoftwareRoute
   '/$accountName/$projectName/tables': typeof LayoutAccountNameProjectNameLayoutTablesRoute
+  '/$accountName/$projectName/todo': typeof LayoutAccountNameProjectNameLayoutTodoRoute
   '/$accountName/$projectName/todos': typeof LayoutAccountNameProjectNameLayoutTodosRoute
   '/$accountName/$projectName/workspaces': typeof LayoutAccountNameProjectNameLayoutWorkspacesRoute
   '/$accountName/$projectName/releases/$releaseName': typeof LayoutAccountNameProjectNameReleasesReleaseNameRoute
@@ -496,6 +513,7 @@ export interface FileRoutesById {
   '/_layout/orgs': typeof LayoutOrgsRoute
   '/_layout/projects': typeof LayoutProjectsRoute
   '/_layout/settings': typeof LayoutSettingsRoute
+  '/_layout/todo': typeof LayoutTodoRoute
   '/_layout/todos': typeof LayoutTodosRoute
   '/_layout/workspaces': typeof LayoutWorkspacesRoute
   '/auth/box': typeof AuthBoxRoute
@@ -530,6 +548,7 @@ export interface FileRoutesById {
   '/_layout/$accountName/$projectName/_layout/settings': typeof LayoutAccountNameProjectNameLayoutSettingsRoute
   '/_layout/$accountName/$projectName/_layout/software': typeof LayoutAccountNameProjectNameLayoutSoftwareRoute
   '/_layout/$accountName/$projectName/_layout/tables': typeof LayoutAccountNameProjectNameLayoutTablesRoute
+  '/_layout/$accountName/$projectName/_layout/todo': typeof LayoutAccountNameProjectNameLayoutTodoRoute
   '/_layout/$accountName/$projectName/_layout/todos': typeof LayoutAccountNameProjectNameLayoutTodosRoute
   '/_layout/$accountName/$projectName/_layout/workspaces': typeof LayoutAccountNameProjectNameLayoutWorkspacesRoute
   '/_layout/$accountName/$projectName/releases/$releaseName': typeof LayoutAccountNameProjectNameReleasesReleaseNameRoute
@@ -554,6 +573,7 @@ export interface FileRouteTypes {
     | '/orgs'
     | '/projects'
     | '/settings'
+    | '/todo'
     | '/todos'
     | '/workspaces'
     | '/auth/box'
@@ -587,6 +607,7 @@ export interface FileRouteTypes {
     | '/$accountName/$projectName/settings'
     | '/$accountName/$projectName/software'
     | '/$accountName/$projectName/tables'
+    | '/$accountName/$projectName/todo'
     | '/$accountName/$projectName/todos'
     | '/$accountName/$projectName/workspaces'
     | '/$accountName/$projectName/releases/$releaseName'
@@ -609,6 +630,7 @@ export interface FileRouteTypes {
     | '/orgs'
     | '/projects'
     | '/settings'
+    | '/todo'
     | '/todos'
     | '/workspaces'
     | '/auth/box'
@@ -641,6 +663,7 @@ export interface FileRouteTypes {
     | '/$accountName/$projectName/settings'
     | '/$accountName/$projectName/software'
     | '/$accountName/$projectName/tables'
+    | '/$accountName/$projectName/todo'
     | '/$accountName/$projectName/todos'
     | '/$accountName/$projectName/workspaces'
     | '/$accountName/$projectName/releases/$releaseName'
@@ -663,6 +686,7 @@ export interface FileRouteTypes {
     | '/_layout/orgs'
     | '/_layout/projects'
     | '/_layout/settings'
+    | '/_layout/todo'
     | '/_layout/todos'
     | '/_layout/workspaces'
     | '/auth/box'
@@ -697,6 +721,7 @@ export interface FileRouteTypes {
     | '/_layout/$accountName/$projectName/_layout/settings'
     | '/_layout/$accountName/$projectName/_layout/software'
     | '/_layout/$accountName/$projectName/_layout/tables'
+    | '/_layout/$accountName/$projectName/_layout/todo'
     | '/_layout/$accountName/$projectName/_layout/todos'
     | '/_layout/$accountName/$projectName/_layout/workspaces'
     | '/_layout/$accountName/$projectName/releases/$releaseName'
@@ -861,6 +886,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LayoutTodosRouteImport
       parentRoute: typeof LayoutRoute
     }
+    '/_layout/todo': {
+      id: '/_layout/todo'
+      path: '/todo'
+      fullPath: '/todo'
+      preLoaderRoute: typeof LayoutTodoRouteImport
+      parentRoute: typeof LayoutRoute
+    }
     '/_layout/settings': {
       id: '/_layout/settings'
       path: '/settings'
@@ -950,6 +982,13 @@ declare module '@tanstack/react-router' {
       path: '/todos'
       fullPath: '/$accountName/$projectName/todos'
       preLoaderRoute: typeof LayoutAccountNameProjectNameLayoutTodosRouteImport
+      parentRoute: typeof LayoutAccountNameProjectNameLayoutRoute
+    }
+    '/_layout/$accountName/$projectName/_layout/todo': {
+      id: '/_layout/$accountName/$projectName/_layout/todo'
+      path: '/todo'
+      fullPath: '/$accountName/$projectName/todo'
+      preLoaderRoute: typeof LayoutAccountNameProjectNameLayoutTodoRouteImport
       parentRoute: typeof LayoutAccountNameProjectNameLayoutRoute
     }
     '/_layout/$accountName/$projectName/_layout/tables': {
@@ -1154,6 +1193,7 @@ interface LayoutAccountNameProjectNameLayoutRouteChildren {
   LayoutAccountNameProjectNameLayoutSettingsRoute: typeof LayoutAccountNameProjectNameLayoutSettingsRoute
   LayoutAccountNameProjectNameLayoutSoftwareRoute: typeof LayoutAccountNameProjectNameLayoutSoftwareRoute
   LayoutAccountNameProjectNameLayoutTablesRoute: typeof LayoutAccountNameProjectNameLayoutTablesRoute
+  LayoutAccountNameProjectNameLayoutTodoRoute: typeof LayoutAccountNameProjectNameLayoutTodoRoute
   LayoutAccountNameProjectNameLayoutTodosRoute: typeof LayoutAccountNameProjectNameLayoutTodosRoute
   LayoutAccountNameProjectNameLayoutWorkspacesRoute: typeof LayoutAccountNameProjectNameLayoutWorkspacesRoute
   LayoutAccountNameProjectNameLayoutIndexRoute: typeof LayoutAccountNameProjectNameLayoutIndexRoute
@@ -1201,6 +1241,8 @@ const LayoutAccountNameProjectNameLayoutRouteChildren: LayoutAccountNameProjectN
       LayoutAccountNameProjectNameLayoutSoftwareRoute,
     LayoutAccountNameProjectNameLayoutTablesRoute:
       LayoutAccountNameProjectNameLayoutTablesRoute,
+    LayoutAccountNameProjectNameLayoutTodoRoute:
+      LayoutAccountNameProjectNameLayoutTodoRoute,
     LayoutAccountNameProjectNameLayoutTodosRoute:
       LayoutAccountNameProjectNameLayoutTodosRoute,
     LayoutAccountNameProjectNameLayoutWorkspacesRoute:
@@ -1243,6 +1285,7 @@ interface LayoutRouteChildren {
   LayoutOrgsRoute: typeof LayoutOrgsRoute
   LayoutProjectsRoute: typeof LayoutProjectsRoute
   LayoutSettingsRoute: typeof LayoutSettingsRoute
+  LayoutTodoRoute: typeof LayoutTodoRoute
   LayoutTodosRoute: typeof LayoutTodosRoute
   LayoutWorkspacesRoute: typeof LayoutWorkspacesRoute
   LayoutIndexRoute: typeof LayoutIndexRoute
@@ -1257,6 +1300,7 @@ const LayoutRouteChildren: LayoutRouteChildren = {
   LayoutOrgsRoute: LayoutOrgsRoute,
   LayoutProjectsRoute: LayoutProjectsRoute,
   LayoutSettingsRoute: LayoutSettingsRoute,
+  LayoutTodoRoute: LayoutTodoRoute,
   LayoutTodosRoute: LayoutTodosRoute,
   LayoutWorkspacesRoute: LayoutWorkspacesRoute,
   LayoutIndexRoute: LayoutIndexRoute,

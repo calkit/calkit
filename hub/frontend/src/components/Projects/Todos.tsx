@@ -155,12 +155,16 @@ interface OpenSearch {
   // What's shown over the to-dos, e.g., a figure or document, by path
   show?: string
   show_as?: string
-  // The comment a document opens on
+  // The comment it opens on, by its thread's ID, or issue:number for the
+  // one with that issue
   comment?: string
+  // Whether the to-do itself is shown, rather than what it's about
+  details?: boolean
 }
 
 const CLOSED: OpenSearch = {
   todo: undefined,
+  details: undefined,
   show: undefined,
   show_as: undefined,
   comment: undefined,
@@ -178,6 +182,34 @@ const SHOWN_CLOSED = {
   section: undefined,
 }
 
+// What a link to something of a project is to, e.g., to a figure's page
+function getLinkedArtifact(
+  href: string,
+  todo: TodoPublic,
+): { path: string; kind: string } | null {
+  let url: URL
+  try {
+    url = new URL(href, window.location.href)
+  } catch {
+    return null
+  }
+  const [, ownerName, projectName, page] = url.pathname.split("/")
+  const path = url.searchParams.get("path")
+  const kind =
+    page === "documents"
+      ? "document"
+      : Object.keys(ARTIFACT_ROUTES).find((k) => ARTIFACT_ROUTES[k] === page)
+  if (
+    ownerName !== todo.owner_name ||
+    projectName !== todo.project_name ||
+    !path ||
+    !kind
+  ) {
+    return null
+  }
+  return { path, kind }
+}
+
 // Where a to-do about a document's comment is dealt with, rather than in a
 // modal of its own: its document's viewer, on the comment
 function getTodoDocument(todo: TodoPublic): OpenSearch | null {
@@ -192,6 +224,29 @@ function getTodoDocument(todo: TodoPublic): OpenSearch | null {
         ? `pending:${todo.number}`
         : todo.thread_id ?? undefined,
   }
+}
+
+// What a to-do is about, if something of its project with a viewer, e.g.,
+// a figure commented on, which its card opens on the comment. A suggestion
+// is reviewed as its to-do, and one about the project is only that.
+function getTodoTarget(todo: TodoPublic): OpenSearch | null {
+  if (todo.kind === "comment") return getTodoDocument(todo)
+  if (todo.kind) return null
+  // Its thread there is the one with its issue
+  const comment = todo.issue_number ? `issue:${todo.issue_number}` : undefined
+  if (
+    todo.target_path &&
+    todo.target_kind &&
+    !["project", "path"].includes(todo.target_kind)
+  ) {
+    return { show: todo.target_path, show_as: todo.target_kind, comment }
+  }
+  // One from an issue made by a comment says what on where it starts
+  const link = todo.body?.match(
+    /^Comment (?:from .+? )?on \[[^\]]*\]\(([^)\s]+)\)/,
+  )
+  const linked = link ? getLinkedArtifact(link[1], todo) : null
+  return linked ? { show: linked.path, show_as: linked.kind, comment } : null
 }
 
 interface TodosProps {
@@ -252,15 +307,19 @@ const Todos = ({
         return words.every((word) => text.includes(word))
       })
     : allTodos
-  const open = (todo: TodoPublic) =>
+  // A card opens what its to-do is about, if that has a viewer, and its
+  // number the to-do itself
+  const open = (todo: TodoPublic, details = false) => {
+    const target = details ? null : getTodoTarget(todo)
     setOpen({
       ...CLOSED,
       todo: showProject ? getKey(todo) : todo.number,
-      ...getTodoDocument(todo),
+      ...(target ?? { details: true }),
     })
-  // One opened by its number alone, e.g., from a notification, shows its
-  // document too
-  const direct = opened ? getTodoDocument(opened) : null
+  }
+  // A comment's to-do opened by its number alone, e.g., from a
+  // notification, shows its document too
+  const direct = opened && !search.details ? getTodoDocument(opened) : null
   const directPath = search.show ? null : direct?.show
   // biome-ignore lint/correctness/useExhaustiveDependencies: only when what's opened changes
   useEffect(() => {
@@ -269,11 +328,9 @@ const Todos = ({
   // A document is shown in its viewer, which has its comments
   const showsDocument =
     search.show_as === "document" || search.show_as === "publication"
+  // Back to the to-do it was opened from, or else the to-dos
   const closeShown = () =>
-    setOpen(
-      // A comment's to-do is only ever its document
-      direct ? { ...CLOSED, ...SHOWN_CLOSED } : SHOWN_CLOSED,
-    )
+    setOpen(search.details ? SHOWN_CLOSED : { ...CLOSED, ...SHOWN_CLOSED })
   const laneBg = useColorModeValue("gray.50", "whiteAlpha.50")
   const overBg = useColorModeValue("blue.50", "whiteAlpha.200")
   const queryClient = useQueryClient()
@@ -313,7 +370,7 @@ const Todos = ({
   }
   const renderRow = (todo: TodoPublic) =>
     checklist ? (
-      <TodoCheckRow key={todo.id} todo={todo} onOpen={() => open(todo)} />
+      <TodoCheckRow key={todo.id} todo={todo} onOpen={() => open(todo, true)} />
     ) : (
       <TodoRow
         key={todo.id}
@@ -321,6 +378,7 @@ const Todos = ({
         showProject={showProject}
         compact={board}
         onOpen={() => open(todo)}
+        onOpenDetails={() => open(todo, true)}
         onDragChange={board ? setDragged : undefined}
       />
     )
@@ -410,11 +468,18 @@ const Todos = ({
       ) : (
         <Text color="ui.dim">{emptyText}</Text>
       )}
-      {opened && !direct && !(search.show && showsDocument) && (
+      {opened && !direct && !search.show && (
         <TodoDetail
           todo={opened}
           onClose={() => setOpen(CLOSED)}
-          onShow={(path, kind) => setOpen({ show: path, show_as: kind })}
+          onShow={(path, kind) =>
+            setOpen({
+              details: true,
+              show: path,
+              show_as: kind,
+              comment: getTodoTarget(opened)?.comment,
+            })
+          }
         />
       )}
       {opened && search.show && showsDocument && (
@@ -437,6 +502,11 @@ const Todos = ({
               ? search.show_as
               : "file") as ArtifactKind
           }
+          focusedIssue={
+            search.comment?.startsWith("issue:")
+              ? Number(search.comment.slice(6))
+              : undefined
+          }
         />
       )}
     </>
@@ -449,6 +519,8 @@ interface TodoRowProps {
   // In a board's lane, which is narrow
   compact?: boolean
   onOpen: () => void
+  // Opens the to-do itself, when the card opens what it's about
+  onOpenDetails: () => void
   // Says when it's picked up to drag to another lane, and let go
   onDragChange?: (todo: TodoPublic | null) => void
 }
@@ -459,6 +531,7 @@ function TodoRow({
   showProject,
   compact = false,
   onOpen,
+  onOpenDetails,
   onDragChange,
 }: TodoRowProps) {
   const githubUrl = todo.issue_url ?? todo.pr_url
@@ -500,8 +573,16 @@ function TodoRow({
             color="ui.dim"
             noOfLines={compact ? 2 : 1}
           >
-            {showProject && `${todo.owner_name}/${todo.project_name} · `}#
-            {todo.number}
+            {showProject && `${todo.owner_name}/${todo.project_name} · `}
+            <Link
+              title="Open to-do"
+              onClick={(e) => {
+                e.stopPropagation()
+                onOpenDetails()
+              }}
+            >
+              #{todo.number}
+            </Link>
             {todo.target_path && ` · ${todo.target_path}`} · {who} ·{" "}
             {getTimeAgo(todo.updated)}
           </Text>
@@ -923,28 +1004,9 @@ function TodoDetail({ todo, onClose, onShow }: TodoDetailProps) {
   // What it links to in its project, e.g., a figure, opens over it, so
   // closing it leaves the to-dos as they were
   const openArtifact = (href: string) => {
-    let url: URL
-    try {
-      url = new URL(href, window.location.href)
-    } catch {
-      return false
-    }
-    const [, ownerName, projectName, page] = url.pathname.split("/")
-    const linkedPath = url.searchParams.get("path")
-    const kind =
-      page === "documents"
-        ? "document"
-        : Object.keys(ARTIFACT_ROUTES).find((k) => ARTIFACT_ROUTES[k] === page)
-    if (
-      ownerName !== todo.owner_name ||
-      projectName !== todo.project_name ||
-      !linkedPath ||
-      !kind
-    ) {
-      return false
-    }
-    onShow(linkedPath, kind)
-    return true
+    const linked = getLinkedArtifact(href, todo)
+    if (linked) onShow(linked.path, linked.kind)
+    return Boolean(linked)
   }
   const targetKind =
     !todo.kind && todo.target_kind && todo.target_kind in ARTIFACT_ROUTES

@@ -595,7 +595,7 @@ def get_writable_clause(user: User) -> Any:
 def get_frontend_url(project: Project, number: int) -> str:
     return (
         f"{settings.frontend_host.rstrip('/')}/{project.owner_account.name}/"
-        f"{project.address}/todos?todo={number}"
+        f"{project.address}/todo?todo={number}"
     )
 
 
@@ -1038,7 +1038,7 @@ def post_project_todo(
             project,
             f"{requester} asked you to: {req.title}",
             f"/{project.owner_account.name}/{project.address}"
-            f"/todos?todo={todo.number}",
+            f"/todo?todo={todo.number}",
         )
         notified = True
     session.commit()
@@ -1630,7 +1630,7 @@ def post_project_todo_reply(
             f"{get_reply_author(reply) if reply.user or reply.link else 'Someone'}"
             f" replied: {todo.title or f'#{todo.number}'}",
             f"/{project.owner_account.name}/{project.address}"
-            f"/todos?todo={todo.number}",
+            f"/todo?todo={todo.number}",
         )
     session.commit()
     session.refresh(reply)
@@ -1673,7 +1673,7 @@ def post_project_todo_reminder(
             project,
             f"{requester} reminded you: {title}",
             f"/{project.owner_account.name}/{project.address}"
-            f"/todos?todo={todo.number}",
+            f"/todo?todo={todo.number}",
         )
     else:
         email_to = todo.assignee_email

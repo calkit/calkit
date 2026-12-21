@@ -461,7 +461,7 @@ function ProjectView() {
                 {(todosRequest.data?.length ?? 0) > 0 ? (
                   <Link
                     as={RouterLink}
-                    to={`/${accountName}/${projectName}/todos` as any}
+                    to={`/${accountName}/${projectName}/todo` as any}
                     fontSize="sm"
                     display="inline-block"
                     mt={2}

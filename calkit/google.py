@@ -1184,6 +1184,12 @@ def add_docx_comments(markdown: str, docx: bytes) -> str:
                     )
                 ),
             )
+        # Google says who it's assigned to in the text too
+        texts = [
+            c.text.removesuffix(f"Assigned to {root.assignee}").rstrip()
+            or c.text
+            for c in thread
+        ]
         key = tuple((c.author, c.date, c.text) for c in thread)
         threads.setdefault(key, []).append(
             (
@@ -1192,14 +1198,15 @@ def add_docx_comments(markdown: str, docx: bytes) -> str:
                     [
                         calkit.latex.Entry(
                             c.author,
-                            c.text,
+                            text,
                             date=calkit.latex.word_date(c.date),
                         )
-                        for c in thread
+                        for c, text in zip(thread, texts)
                     ],
                     highlight=highlight,
                     highlight_occ=occ,
                     resolved=root.done,
+                    assignee=root.assignee,
                     # The same each export, as Google's aren't
                     id=hashlib.sha256(json.dumps(key[0]).encode()).hexdigest()[
                         :8
@@ -1211,6 +1218,9 @@ def add_docx_comments(markdown: str, docx: bytes) -> str:
     placed = []
     for repeats in threads.values():
         i, tc = repeats[0]
+        tc.assignee = next(
+            (t.assignee for _, t in repeats if t.assignee), None
+        )
         also = [t.highlight for _, t in repeats[1:] if t.highlight]
         if also:
             tc.attrs["also"] = "; ".join(also)

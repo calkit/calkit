@@ -2034,8 +2034,15 @@ def make_docx(paragraphs: list[str], comments: list[dict]) -> bytes:
         + "".join(
             f'<w:comment w:id="{i}" w:author="{c["author"]}" '
             f'w:date="2026-12-22T17:0{c["minute"]}:00Z">'
-            f'<w:p w14:paraId="{i}"><w:r><w:t>{c["text"]}</w:t></w:r></w:p>'
-            "</w:comment>"
+            # Known by its last paragraph
+            + "".join(
+                f'<w:p w14:paraId="{pid}"><w:r><w:t>{t}</w:t></w:r></w:p>'
+                for pid, t in zip(
+                    [f"x{i}", str(i)][-len(c["text"].split("|")) :],
+                    c["text"].split("|"),
+                )
+            )
+            + "</w:comment>"
             for i, c in enumerate(comments)
         )
         + "</w:comments>",
@@ -2048,6 +2055,29 @@ def make_docx(paragraphs: list[str], comments: list[dict]) -> bytes:
             for i, c in enumerate(comments)
         )
         + "</w15:commentsEx>",
+        "word/commentsIds.xml": "<w16cid:commentsIds xmlns:w16cid="
+        '"http://schemas.microsoft.com/office/word/2016/wordml/cid">'
+        + "".join(
+            f'<w16cid:commentId w16cid:paraId="{i}" '
+            f'w16cid:durableId="{i + 10:08X}"/>'
+            for i in range(len(comments))
+        )
+        + "</w16cid:commentsIds>",
+        "word/tasks.xml": '<Tasks xmlns="http://schemas.microsoft.com/office/'
+        'tasks/2019/documenttasks">'
+        + "".join(
+            f'<Task><Anchor><Comment id="{i + 10}"/></Anchor><History>'
+            + "".join(
+                f'<Event><Assign userId="{email}"/></Event>'
+                if email
+                else "<Event><UnassignAll/></Event>"
+                for email in c["assigned"]
+            )
+            + "</History></Task>"
+            for i, c in enumerate(comments)
+            if "assigned" in c
+        )
+        + "</Tasks>",
     }
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as z:
@@ -2139,6 +2169,53 @@ def test_add_docx_comments():
     # Nothing to add leaves it alone
     assert gs.add_docx_comments(markdown, make_docx([], [])) == markdown
     assert gs.add_docx_comments("", docx) == ""
+
+
+def test_add_docx_comments_assigned():
+    docx = make_docx(
+        [get_run("One", 0), get_run("Two", 2), get_run("Three", 3)],
+        [
+            {
+                "author": "Ann",
+                "minute": 1,
+                "text": "Check this|Assigned to a@b.edu",
+                "assigned": ["old@b.edu", "a@b.edu"],
+                "done": True,
+            },
+            # Several paragraphs don't make a reply a thread of its own
+            {"author": "Bo", "minute": 2, "text": "Yes|Done", "parent": 0},
+            # A reply can assign it
+            {"author": "Ann", "minute": 3, "text": "Who?"},
+            {
+                "author": "Ann",
+                "minute": 4,
+                "text": "Not now",
+                "assigned": ["a@b.edu", None],
+            },
+            {
+                "author": "Bo",
+                "minute": 5,
+                "text": "You",
+                "parent": 2,
+                "assigned": ["c@d.edu"],
+            },
+        ],
+    )
+    out = gs.add_docx_comments("One\n\nTwo\n\nThree\n", docx)
+    lines = out.split("\n")
+    threads = calkit.latex.parse_comments(lines, "x.md")
+    assert [(t.messages(), t.assignee, t.resolved) for t in threads] == [
+        ([("Ann", "Check this"), ("Bo", "Yes Done")], "a@b.edu", True),
+        ([("Ann", "Who?"), ("Bo", "You")], "c@d.edu", False),
+        ([("Ann", "Not now")], None, False),
+    ]
+    assert " resolved=true assignee=a@b.edu\n" in out
+    # Listed with its thread, and kept when it's written again
+    listed = calkit.latex.comment_to_dict("x.md", threads[0], [])
+    assert listed["assignee"] == "a@b.edu" and not listed["attrs"]
+    before = list(lines)
+    calkit.latex.write_comment(lines, threads[0])
+    assert lines == before
 
 
 def test_import_docs(tmp_dir, monkeypatch):

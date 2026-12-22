@@ -2945,6 +2945,8 @@ def get_shown_values(
     """
     import json
 
+    from calkit.core import ensure_local_dir
+
     cache_fpath = os.path.join(project_dir or ".", SHOWN_VALUES_FPATH)
     results = results_by_name(ck_info)
     try:
@@ -2973,7 +2975,7 @@ def get_shown_values(
         cache = {}
     cache[markdown_path] = {"signature": signature, "values": values}
     try:
-        os.makedirs(os.path.dirname(cache_fpath), exist_ok=True)
+        ensure_local_dir(project_dir)
         with open(cache_fpath, "w", encoding="utf-8") as f:
             json.dump(cache, f, sort_keys=True)
     except OSError:

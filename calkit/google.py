@@ -24,6 +24,8 @@ import typer
 import calkit
 
 DRIVE_API_URL = "https://www.googleapis.com/drive/v3/files"
+# Without this, Drive says a file in a shared drive doesn't exist
+SHARED_DRIVE_PARAMS = {"supportsAllDrives": "true"}
 SLIDES_API_URL = "https://slides.googleapis.com/v1/presentations"
 
 
@@ -135,6 +137,10 @@ CONNECT_ADVICE = (
 NOT_FOUND_ADVICE = (
     "Calkit can only open files it created, or ones selected for it in "
     "Calkit's Google file picker."
+)
+BLOCKED_ADVICE = (
+    "If it's already selected, its owner's organization may not allow "
+    "Calkit, which their Google Workspace admin can change."
 )
 
 
@@ -1152,7 +1158,10 @@ class Client:
         """
         resp = self.http.get(
             f"{DRIVE_API_URL}/{file_id}",
-            params={"fields": "id,name,mimeType,modifiedTime"},
+            params={
+                "fields": "id,name,mimeType,modifiedTime",
+                **SHARED_DRIVE_PARAMS,
+            },
             timeout=30,
         )
         self._check(resp, "open the file")
@@ -1186,7 +1195,7 @@ class Client:
         if resp.status_code == 403 and "exportSizeLimitExceeded" in resp.text:
             links = self.http.get(
                 f"{DRIVE_API_URL}/{file_id}",
-                params={"fields": "exportLinks"},
+                params={"fields": "exportLinks", **SHARED_DRIVE_PARAMS},
                 timeout=30,
             )
             self._check(links, "export the file")
@@ -1645,6 +1654,7 @@ class Client:
         params: dict[str, Any] = {
             "fields": "nextPageToken,permissions(id,type,emailAddress,role)",
             "pageSize": 100,
+            **SHARED_DRIVE_PARAMS,
         }
         while True:
             resp = self.http.get(
@@ -1689,7 +1699,7 @@ class Client:
             params = {}
         resp = self.http.post(
             f"{DRIVE_API_URL}/{file_id}/permissions",
-            params=params,
+            params={**params, **SHARED_DRIVE_PARAMS},
             json=permission,
             timeout=30,
         )
@@ -1704,6 +1714,7 @@ class Client:
         """
         resp = self.http.patch(
             f"{DRIVE_API_URL}/{file_id}/permissions/{permission_id}",
+            params=SHARED_DRIVE_PARAMS,
             json={"role": role},
             timeout=30,
         )
@@ -1720,6 +1731,7 @@ class Client:
         """
         resp = self.http.delete(
             f"{DRIVE_API_URL}/{file_id}/permissions/{permission_id}",
+            params=SHARED_DRIVE_PARAMS,
             timeout=30,
         )
         if resp.status_code == 404:
@@ -1848,7 +1860,8 @@ def get_file_response(
         webbrowser.open(url)
     except Exception:
         pass
-    deadline = time.monotonic() + 600
+    start = time.monotonic()
+    advised = False
     while True:
         try:
             calkit.hub.get(f"/user/google/files/{file_id}")
@@ -1856,8 +1869,15 @@ def get_file_response(
         except requests.HTTPError as e:
             if e.response is None or e.response.status_code != 404:
                 raise
-        if time.monotonic() > deadline:
-            raise RuntimeError("The file wasn't selected within 10 minutes")
+        elapsed = time.monotonic() - start
+        if elapsed > 600:
+            raise RuntimeError(
+                "Calkit couldn't open the file within 10 minutes. "
+                + BLOCKED_ADVICE
+            )
+        if elapsed > 30 and not advised:
+            typer.echo(f"Calkit still can't open the file. {BLOCKED_ADVICE}")
+            advised = True
         time.sleep(2)
     typer.echo("The file is selected")
     return link_to_project(request(path, **kwargs))

@@ -312,11 +312,11 @@ def test_client():
                 "role": "writer",
                 "emailAddress": "a@example.com",
             },
-            {"sendNotificationEmail": "false"},
+            {"sendNotificationEmail": "false", "supportsAllDrives": "true"},
         ),
         (
             {"type": "anyone", "role": "reader", "allowFileDiscovery": False},
-            {},
+            {"supportsAllDrives": "true"},
         ),
     ]
     anyone_url = f"{permissions_url}/anyoneWithLink"
@@ -369,6 +369,16 @@ def test_client():
     # Readers are shared it as readers
     client.share_file(pid, "r@example.com", role="reader")
     assert client.http.calls[-1][2]["json"]["role"] == "reader"  # type: ignore[attr-defined]
+    # Files in shared drives are only found when asked for, which exporting
+    # and creating don't need
+    drive_calls = [
+        c
+        for c in client.http.calls  # type: ignore[attr-defined]
+        if c[1].startswith(file_url) and c[1] != export_url
+    ]
+    assert {c[0] for c in drive_calls} == {"get", "post", "patch", "delete"}
+    for call in drive_calls:
+        assert call[2]["params"]["supportsAllDrives"] == "true"
     # Not reaching Google is a Google error
     client = gs.Client("token")
     with patch.object(
@@ -1736,6 +1746,24 @@ def test_cli_files(tmp_dir, monkeypatch):
         f"http://hub/settings?tab=connected-accounts&select_google={pid}"
     ]
     assert selected == [f"/user/google/files/{pid}"] * 2
+
+    # One Google never lets Calkit open says why that may be, once, while
+    # waiting, and again when giving up
+    def hub_get_blocked(path, **kwargs):
+        resp = requests.Response()
+        resp.status_code = 404
+        raise requests.HTTPError("404: Not Found", response=resp)
+
+    clock = [0.0]
+    echoed = []
+    with monkeypatch.context() as m:
+        m.setattr(calkit.hub, "get", hub_get_blocked)
+        m.setattr(time, "monotonic", lambda: clock[0])
+        m.setattr(time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+        m.setattr("typer.echo", lambda msg="", **kw: echoed.append(msg))
+        with pytest.raises(RuntimeError, match="may not allow Calkit"):
+            get_file_response("get", pid)
+    assert len([e for e in echoed if "may not allow Calkit" in e]) == 1
     # Without anyone here to select it, the 404 is raised
     opened.clear()
     monkeypatch.setattr("calkit.core.is_tty", lambda: False)

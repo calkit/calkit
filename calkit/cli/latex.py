@@ -154,14 +154,11 @@ def from_json(
         tokens = tokens_from_format_string(fmt_string)
         for t in tokens:
             try:
-                evaluated = arithmetic_eval.evaluate(t, data)
+                data_for_formatting[t] = arithmetic_eval.evaluate(t, data)
             except Exception:
                 raise_error(
                     f"Error evaluating expression '{t}' for formatting"
                 )
-            if evaluated is None:
-                
-            data_for_formatting[t] = evaluated
         try:
             formatted[tex_var_name] = fmt_string.format(**data_for_formatting)
         except TypeError as e:

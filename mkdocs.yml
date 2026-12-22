@@ -7,8 +7,11 @@ theme:
   features:
     - content.code.copy
     - navigation.footer
-    - navigation.indexes
+    - navigation.path
+    - navigation.sections
     - navigation.top
+    - navigation.tracking
+    - toc.follow
   palette:
     # Palette toggle for automatic mode
     - media: "(prefers-color-scheme)"
@@ -35,74 +38,83 @@ theme:
         name: Switch to system preference
 nav:
   - Home: index.md
-  - Installation: installation.md
-  - Quickstart: quickstart.md
-  - Sharing and collaboration:
-      - Calkit hub: hub/index.md
-      - Running your own hub: hub/self-hosting.md
-      - Kits: kits.md
-      - Releasing and archiving: releases.md
-  - Use with AI tools: ai-tools.md
-  - Questions, hypotheses, answers, and evidence: questions.md
-  - Version control: version-control.md
-  - The calkit.yaml file: calkit-yaml.md
-  - Project requirements and setup: requirements.md
-  - Environments: environments.md
-  - The pipeline:
-      - pipeline/index.md
-      - pipeline/markdown.md
-      - pipeline/running-and-logging.md
-      - pipeline/manual-steps.md
-  - Notebooks: notebooks.md
-  - JupyterLab: jupyterlab.md
-  - High performance computing (HPC): hpc.md
-  - Datasets: datasets.md
-  - Provenance: provenance.md
-  - References: references.md
-  - Calculations: calculations.md
-  - Apps: apps.md
-  - Adding compute resources: compute.md
-  - Documents and presentations:
-      - documents/index.md
-      - LaTeX:
-          - latex.md
-          - overleaf.md
-          - Collaborating through Word: tutorials/latex-word.md
-      - quarto.md
-      - myst.md
-      - typst.md
-      - Office (Word and Excel): tutorials/office.md
-      - Google Workspace: google-workspace.md
-  - Browser extension: browser-ext/index.md
-  - Subprojects: subprojects.md
-  - Examples: examples.md
-  - Tutorials:
-      - tutorials/index.md
-      - tutorials/first-project.md
-      - tutorials/jupyterlab.md
-      - tutorials/existing-project.md
-      - tutorials/openfoam.md
-      - tutorials/adding-latex-pub-docker.md
-      - tutorials/latex-codespaces.md
-      - tutorials/notebook-pipeline.md
-      - tutorials/procedures.md
-      - tutorials/conda-envs.md
-      - tutorials/matlab.md
-      - tutorials/github-actions.md
-      - tutorials/runnable-readme.md
-      - tutorials/vscode-slurm-notebook.md
-      - tutorials/ai-agents.md
-      - tutorials/writing-first.md
-      - tutorials/peer-review.md
-  - CLI reference: cli-reference.md
-  - Help and support: help.md
-  - Reproducibility: reproducibility.md
-  - Calkit vs. other tools: comparisons.md
-  - ROI calculator: roi/index.md
-  - Governance: governance.md
-  - Testimonials: testimonials.md
-  - Privacy policy: privacy.md
-  - Acknowledgements: acknowledgements.md
+  # Ordered: the path a new user follows, starting with the two MVP tests
+  # TODO: put the Overleaf paper tutorial (#1863) right after installation
+  - Get started:
+      - Installation: installation.md
+      - Get feedback from collaborators: collaboration/index.md
+      - Quickstart: quickstart.md
+      - Create your first project: tutorials/first-project.md
+      - Convert an existing project: tutorials/existing-project.md
+      - Let the paper drive the project: tutorials/writing-first.md
+      - Set up AI agents: ai-tools.md
+      - Example projects: examples.md
+      - More tutorials:
+          - All tutorials: tutorials/index.md
+          - Compose a pipeline from notebooks in JupyterLab: tutorials/jupyterlab.md
+          - Use a notebook as a pipeline: tutorials/notebook-pipeline.md
+          - Run OpenFOAM simulations reproducibly: tutorials/openfoam.md
+          - Prompt AI agents to work reproducibly: tutorials/ai-agents.md
+          - Peer review a paper: tutorials/peer-review.md
+  # Flat and alphabetical: one page per task, cross-linked rather than grouped
+  - Guides:
+      - Add a LaTeX publication with its own Docker image: tutorials/adding-latex-pub-docker.md
+      - Add compute resources: compute.md
+      - Build a pipeline: pipeline/index.md
+      - Build an app from results: apps.md
+      - Collaborate on LaTeX in Codespaces: tutorials/latex-codespaces.md
+      - Collaborate on LaTeX through Word: tutorials/latex-word.md
+      - Connect a notebook to a SLURM kernel in VS Code: tutorials/vscode-slurm-notebook.md
+      - Declare datasets: datasets.md
+      - Define calculations: calculations.md
+      - Define procedures: tutorials/procedures.md
+      - Define requirements and setup: requirements.md
+      - Embed a project as a kit: kits.md
+      - Keep Overleaf in sync: overleaf.md
+      - Make a README runnable: tutorials/runnable-readme.md
+      - Make figures in Google Workspace: google-workspace.md
+      - Manage environments: environments.md
+      - Manage reference collections: references.md
+      - Record provenance: provenance.md
+      - Release and archive: releases.md
+      - Run and log the pipeline: pipeline/running-and-logging.md
+      - Run in GitHub Actions: tutorials/github-actions.md
+      - Run on HPC clusters: hpc.md
+      - Run steps by hand: pipeline/manual-steps.md
+      - Self-host a hub: hub/self-hosting.md
+      - Split a project into subprojects: subprojects.md
+      - Store large files: storage.md
+      - Track conda environments: tutorials/conda-envs.md
+      - Track questions, answers, and evidence: questions.md
+      - Use JupyterLab: jupyterlab.md
+      - Use MATLAB: tutorials/matlab.md
+      - Use Microsoft Office: tutorials/office.md
+      - Use notebooks: notebooks.md
+      - Use the browser extension: browser-ext/index.md
+      - Use the hub: hub/index.md
+      - Use version control: version-control.md
+      - Write documents:
+          - Overview: documents/index.md
+          - LaTeX: latex.md
+          - MyST: myst.md
+          - Quarto: quarto.md
+          - Typst: typst.md
+      - Write runnable Markdown: pipeline/markdown.md
+  - Reference:
+      - The calkit.yaml file: calkit-yaml.md
+      - CLI reference: cli-reference.md
+  - Concepts:
+      - How Calkit works: concepts.md
+      - Provenance and reproducibility: reproducibility.md
+  - About:
+      - Features: features.md
+      - Calkit vs. other tools: comparisons.md
+      - ROI calculator: roi/index.md
+      - Testimonials: testimonials.md
+      - Governance: governance.md
+      - Help and support: help.md
+      - Acknowledgements: acknowledgements.md
+      - Privacy policy: privacy.md
 # Internal design notes live in docs/dev; they're for contributors, not
 # users, so they're built out of the site rather than shown unlinked.
 exclude_docs: |

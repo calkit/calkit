@@ -146,7 +146,7 @@ in the example below.
 
 Note that `options` sit under `scheduler`, since they only mean something
 to a scheduler, while `setup` sits on the stage itself:
-a stage on a [`system` environment](environments.md#setup-commands) has
+a stage on a [`system` environment](environments.md#system-environments) has
 setup commands and no scheduler at all.
 Setup commands written under `scheduler` are still read, so an existing
 project keeps working.

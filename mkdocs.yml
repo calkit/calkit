@@ -3,14 +3,19 @@ repo_name: calkit/calkit
 repo_url: https://github.com/calkit/calkit.git
 theme:
   name: material
+  variant: modern
   logo: img/c-to-the-k-white.svg
   features:
     - content.code.copy
     - navigation.footer
+    - navigation.instant
+    - navigation.instant.prefetch
     - navigation.path
     - navigation.sections
     - navigation.top
     - navigation.tracking
+    - search.highlight
+    - search.suggest
     - toc.follow
   palette:
     # Palette toggle for automatic mode
@@ -135,10 +140,9 @@ markdown_extensions:
       custom_fences:
         - name: mermaid
           class: mermaid
-          format: !!python/name:mermaid2.fence_mermaid_custom ""
+          format: !!python/name:pymdownx.superfences.fence_code_format
 plugins:
   - search
-  - mermaid2
   - glightbox
 
 extra:

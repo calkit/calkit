@@ -30,4 +30,7 @@ jobs:
           # The tests build many uv environments; a cold
           # cache re-downloads every wheel each run
           enable-cache: true
-      - run: uv run mkdocs gh-deploy --force
+      - run: uvx zensical@0.1.7 build --clean
+      # Zensical has no gh-deploy, so push the site to the gh-pages branch
+      # Pages already serves, keeping docs/CNAME for docs.calkit.org
+      - run: uvx ghp-import --no-jekyll --push --force site

@@ -1846,7 +1846,7 @@ These settings decide what happens where:
   for it to run there.
   Elsewhere, its stages are skipped and keep their outputs, so the rest
   of the pipeline still runs
-  (see [requirements](requirements.md#requirements-of-a-stage-or-an-environment)).
+  (see [requirements](requirements.md#stage-or-environment-specific-requirements)).
 - A `switch` environment picks one of several environments by machine,
   e.g., a SLURM cluster where `sbatch` exists and this machine otherwise,
   without rerunning stages when the project moves between them.

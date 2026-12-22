@@ -139,8 +139,8 @@ NOT_FOUND_ADVICE = (
     "Calkit's Google file picker."
 )
 BLOCKED_ADVICE = (
-    "If it's already selected, its owner's organization may not allow "
-    "Calkit, which their Google Workspace admin can change."
+    "If it's already selected, check that the Google account connected to "
+    "Calkit can open it. Its owner's organization may also block Calkit."
 )
 
 

@@ -114,7 +114,6 @@ export const openGooglePicker = async ({
   new picker.PickerBuilder()
     .addView(view)
     .enableFeature(picker.Feature.MULTISELECT_ENABLED)
-    .enableFeature(picker.Feature.SUPPORT_DRIVES)
     .setOAuthToken(accessToken)
     .setDeveloperKey(apiKey)
     .setAppId(appId)

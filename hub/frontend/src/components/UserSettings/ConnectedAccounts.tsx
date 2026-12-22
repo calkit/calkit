@@ -268,8 +268,10 @@ function ConnectedAccounts() {
         fileId,
         onPicked: async (files) => {
           mixpanel.track("Selected Google files", { n: files.length })
-          // Selecting a file doesn't mean Google lets Calkit open it, e.g.,
-          // if its owner's organization doesn't allow Calkit
+          navigate({
+            search: (prev) => ({ ...prev, select_google: undefined }),
+          })
+          // Selecting a file doesn't mean Google lets Calkit open it
           const errors = await Promise.all(
             files.map((f) => getGoogleFileError(f.id)),
           )
@@ -287,15 +289,12 @@ function ConnectedAccounts() {
             if (error.response?.status === 404) {
               showToast(
                 `Can't open ${f.name}`,
-                "Owner's organization may not allow Calkit. Ask its Google Workspace admin.",
+                "Check connected Google account can open it. Owner's organization may also block Calkit.",
                 "error",
               )
             } else {
               handleError(error, showToast)
             }
-          })
-          navigate({
-            search: (prev) => ({ ...prev, select_google: undefined }),
           })
         },
       })

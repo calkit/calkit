@@ -1761,9 +1761,9 @@ def test_cli_files(tmp_dir, monkeypatch):
         m.setattr(time, "monotonic", lambda: clock[0])
         m.setattr(time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
         m.setattr("typer.echo", lambda msg="", **kw: echoed.append(msg))
-        with pytest.raises(RuntimeError, match="may not allow Calkit"):
+        with pytest.raises(RuntimeError, match="may also block Calkit"):
             get_file_response("get", pid)
-    assert len([e for e in echoed if "may not allow Calkit" in e]) == 1
+    assert len([e for e in echoed if "may also block Calkit" in e]) == 1
     # Without anyone here to select it, the 404 is raised
     opened.clear()
     monkeypatch.setattr("calkit.core.is_tty", lambda: False)

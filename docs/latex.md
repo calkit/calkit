@@ -170,10 +170,11 @@ The error falls to \ckvalue[.2f]{results/metrics.json}{rmse}.
 \cktable{tables/summary.tex}
 ```
 
+<!-- TODO: needs human review -->
+
 - `\ckvalue[format]{path}{key}` prints a value from a JSON, YAML, or TOML
   file.
   Keys are separated by dots to reach into nested values, e.g., `fit.slope`.
-  <!-- TODO: needs human review -->
   For a value saved from a notebook cell, use the notebook's path,
   e.g., `\ckvalue[.3f]{fit-rates.ipynb}{k_25}`.
   See [saving values from cells](notebooks.md#saving-values-figures-and-tables-from-cells)

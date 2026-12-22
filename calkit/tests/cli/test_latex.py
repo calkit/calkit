@@ -174,6 +174,45 @@ def test_from_json(tmp_dir):
         )
         assert out.returncode != 0
         assert "not valid base64" in out.stderr
+    with open("null.json", "w") as f:
+        json.dump({"value": None}, f)
+    subprocess.run(
+        [
+            "calkit",
+            "latex",
+            "from-json",
+            "null.json",
+            "-o",
+            "null.tex",
+            "--format-json",
+            json.dumps({"plain": "{value}", "padded": "{value!s:>8}"}),
+        ],
+        check=True,
+    )
+    with open("null.tex") as f:
+        tex = f.read()
+    assert get_value(tex, "plain") == "None"
+    assert get_value(tex, "padded") == "None"
+    out = subprocess.run(
+        [
+            "calkit",
+            "latex",
+            "from-json",
+            "null.json",
+            "-o",
+            "null.tex",
+            "--format",
+            "numeric={value:.2f}",
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert out.returncode != 0
+    assert "Expression(s) '['value']' for formatting is None." in out.stderr
+    assert "Check for a null value in the input json file." in out.stderr
+    assert "Traceback" not in out.stderr
+    assert "Error evaluating expression" not in out.stderr
 
 
 def test_from_json_keys(tmp_dir):

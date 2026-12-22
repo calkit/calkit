@@ -70,7 +70,7 @@ dependencies = [
   "papermill>=2.6.0",
   "jupyterlab>=4.4.5",
   "sqlitedict>=2.1.0",
-  "json2latex>=0.0.3",
+  "json2latex @ git+https://github.com/rebeccamccabe/json2latex.git",
   "toml>=0.10.2",
   "texsoup>=0.3.3",
   "fsspec>=2026.4.0",
@@ -189,6 +189,9 @@ ignore = ["W002"]
 [tool.hatch.version]
 source = "vcs"
 tag-pattern = "^v(?P<version>.+)$"
+
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.hatch.version.raw-options]
 git_describe_command = [

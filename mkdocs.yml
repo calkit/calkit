@@ -51,7 +51,6 @@ nav:
       - Installation: installation.md
       - Get feedback from collaborators: collaboration/index.md
       - Quickstart: quickstart.md
-      - Create your first project: tutorials/first-project.md
       - Convert an existing project: tutorials/existing-project.md
       - Let the paper drive the project: tutorials/writing-first.md
       - Set up AI agents: ai-tools.md
@@ -67,7 +66,7 @@ nav:
   # cross-links cover the overlap. Alphabetical within each group.
   - Guides:
       - Writing:
-          - Add a LaTeX publication with its own Docker image: tutorials/adding-latex-pub-docker.md
+          - Add a LaTeX publication from a template: tutorials/adding-latex-pub-docker.md
           - Collaborate on LaTeX in Codespaces: tutorials/latex-codespaces.md
           - Collaborate on LaTeX through Word: tutorials/latex-word.md
           - Keep Overleaf in sync: overleaf.md
@@ -91,7 +90,7 @@ nav:
           - Run and log the pipeline: pipeline/running-and-logging.md
           - Run steps by hand: pipeline/manual-steps.md
           - Track conda environments: tutorials/conda-envs.md
-          - Use MATLAB: tutorials/matlab.md
+          - Use MATLAB: /environments/#matlab
           - Use notebooks: notebooks.md
       - Computing:
           - Add compute resources: compute.md

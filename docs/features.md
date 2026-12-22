@@ -38,7 +38,7 @@
   This way, an existing project can be made reproducible
   one step at a time.
 - A complementary self-hostable and GitHub-integrated
-  [hub](https://github.com/calkit/calkit/tree/main/hub)
+  [hub](hub/index.md)
   web app to facilitate backup, collaboration,
   and sharing throughout the entire research lifecycle.
 - [Overleaf integration](overleaf.md), so

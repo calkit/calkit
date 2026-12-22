@@ -257,6 +257,16 @@ and `uv` is very easy to install and very fast.
 If your project already has a `requirements.txt` you'd like to keep,
 a `uv-venv` environment can use it as is.
 
+<!-- TODO: needs human review -->
+
+A Python script that stands on its own may not need an entry under
+`environments` at all:
+a `python-script` stage with no `environment` runs its script with uv
+in the environment the script
+[declares itself](#scripts-that-declare-their-own)
+in an inline `# /// script` block (PEP 723),
+locked in a file beside it.
+
 If you have non-Python dependencies that depend on complex compiled binaries
 (as scientific and engineering oriented tooling often does)
 and a `uv` environment can't be built on your machine,
@@ -309,8 +319,10 @@ You can similarly jump into an interactive shell in the container with:
 calkit shell -e foam
 ```
 
+<!-- TODO: needs human review -->
+
 Some Docker images are CLI tools with an image entrypoint already defined
-(for example `minlag/mermaid-cli`).
+(for example `pandoc/core`, whose entrypoint is `pandoc`).
 In that case, use `command_mode: entrypoint` so Calkit passes your command
 arguments directly to the container entrypoint instead of running
 `shell -c ...`.
@@ -318,20 +330,24 @@ arguments directly to the container entrypoint instead of running
 ```yaml
 # In calkit.yaml
 environments:
-  mermaid:
+  pandoc:
     kind: docker
-    image: minlag/mermaid-cli
-    wdir: /data
+    image: pandoc/core:3.6
     command_mode: entrypoint
 ```
 
 Then execute with:
 
 ```sh
-calkit xenv -n mermaid -- \
-  -i figures/my-mermaid-diagram.mmd \
-  -o figures/my-mermaid-diagram.pdf
+calkit xenv -n pandoc -- notes/summary.md -o notes/summary.html
 ```
+
+<!-- TODO: needs human review -->
+
+For Mermaid diagrams,
+use a [`mermaid-export` stage](pipeline/index.md#mermaid-export)
+with an [npm environment](#javascript-npm-and-bun) instead,
+which needs no Docker.
 
 But what if there isn't an image out there that has everything you need
 already installed into it?
@@ -819,6 +835,8 @@ See the [HPC guide](hpc.md) for how to use SLURM (and PBS) environments in pipel
 
 ### System
 
+<a id="system-environments"></a>
+
 A `system` environment is the machine as it is,
 with nothing built, installed, or isolated by Calkit.
 It's an escape hatch for software Calkit doesn't manage,
@@ -843,9 +861,18 @@ Locked properties are recorded in the environment's lock file the first
 time it's checked.
 On a machine where one of them differs, `calkit run` skips the stages
 using the environment rather than mixing results from different
-machines, until the lock is updated with `calkit update env --lock`.
+machines, until the lock is updated with
+`calkit update env -n NAME --lock`.
 With `relock: auto`, the lock follows the machine instead, and the
 stages rerun.
+
+<!-- TODO: needs human review -->
+
+Locking a property the machine can't supply, e.g., a tool that isn't
+installed, is an error rather than a recorded null---a stage that claims to
+be pinned to something it isn't is worse than one that pins nothing.
+A property that's neither listed below nor an app's version
+is reported as an error too, rather than silently locking nothing.
 
 <!-- AUTO-GENERATED: SYSTEM-LOCK-PROPERTIES:START -->
 
@@ -1801,46 +1828,6 @@ e.g., for the fonts of a paper,
 which the Mermaid CLI finds through fontconfig on Linux,
 but not on macOS or Windows, where Chrome, which it draws with,
 doesn't use fontconfig.
-
-## System environments
-
-A `system` environment runs things on the machine as it is, with nothing
-built, installed, or isolated.
-It's the escape hatch for software Calkit doesn't manage, e.g., a site-wide
-module system or a hand-built toolchain.
-
-Nothing about the machine is pinned by default, since opting out of
-isolation is the point of this kind.
-`lock` is how a project says which properties its results actually depend
-on:
-
-```yaml
-environments:
-  cluster:
-    kind: system
-    host: gpu-node-1.example.edu
-    lock:
-      - os
-      - julia-version
-```
-
-Locked properties are written to the environment's lock file, which stages
-depend on, the first time the environment is checked.
-On a machine where one of them differs, the lock is left alone, so
-results already computed stay current, and stages that need to run are
-skipped there rather than mixing in results from a different machine.
-Run `calkit update env -n NAME --lock` to make the new machine the one
-results come from, or set `relock: auto` for the lock to follow whichever
-machine runs the stages.
-Locking a property the machine can't supply, e.g., a tool that isn't
-installed, is an error rather than a recorded null---a stage that claims to
-be pinned to something it isn't is worse than one that pins nothing.
-
-<!-- prettier-ignore -->
-!!! note
-    The properties available to `lock` are a fixed set, so editors can offer
-    them and a typo is reported rather than silently locking nothing. See
-    the `system` entry in the reference below for the full list.
 
 ## Running a project on more than one machine
 

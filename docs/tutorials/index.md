@@ -1,6 +1,5 @@
 # Tutorials
 
-- [Creating your first project](first-project.md)
 - [Composing a pipeline from multiple Jupyter notebooks in JupyterLab](jupyterlab.md)
 - [Converting an existing project to a Calkit project](existing-project.md)
 - [Reproducible OpenFOAM simulations](openfoam.md)
@@ -9,9 +8,9 @@
 - [Jupyter notebook as a DVC pipeline](notebook-pipeline.md)
 - [Keeping track of conda environments](conda-envs.md)
 - [Defining and executing manual procedures](procedures.md)
-- [Adding a new LaTeX-based publication with its own Docker build environment](adding-latex-pub-docker.md)
+- [Adding a LaTeX publication from a template](adding-latex-pub-docker.md)
 - [A reproducible workflow using Microsoft Office (Word and Excel)](office.md)
-- [Using Calkit with MATLAB](matlab.md)
+- [Using Calkit with MATLAB](../environments.md#matlab)
 - [Automation with GitHub Actions](github-actions.md)
 - [Making a README runnable](runnable-readme.md)
 - [Connect a Jupyter Notebook to a SLURM environment in VS Code](vscode-slurm-notebook.md)

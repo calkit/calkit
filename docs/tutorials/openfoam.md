@@ -34,17 +34,13 @@ Git repo on GitHub.
 
 ![Creating a new Calkit project.](img/openfoam/create-project.png)
 
-We're going to need a token to interact with the Calkit API,
-so head over to your
-[user settings](https://calkit.io/settings),
-generate one for use with the API, and copy it to your clipboard.
+<!-- TODO: needs human review -->
 
-![Creating a new token.](img/openfoam/new-token.png)
-
-Then we can set that token in our Calkit configuration with:
+To use the hub from the command line,
+log in once on this machine with:
 
 ```sh
-calkit hub config set token YOUR_TOKEN_HERE
+calkit hub login
 ```
 
 Next, clone the repo to your local machine with (filling in your username):
@@ -62,6 +58,22 @@ GitHub.
 necessary configuration to use the Calkit hub as a DVC remote,
 the place where we're going to push our data,
 while our code goes to GitHub.
+
+<!-- TODO: needs human review -->
+
+<!-- prettier-ignore -->
+!!! tip
+
+    You can also create the project from the command line,
+    which creates it on calkit.io and GitHub
+    and sets up the local copy in one step,
+    so there's nothing to clone:
+
+    ```sh
+    calkit new project rans-boundary-layer-validation \
+        --title "RANS boundary layer validation" \
+        --hub
+    ```
 
 ## Getting some validation data
 
@@ -191,8 +203,9 @@ calkit new python-script-stage \
 
 Another call to `calkit status` shows our pipeline needs to be run,
 which makes sense, so let's give it another `calkit run`.
-You'll note at the very start our Docker image build stage is not rerun
-thanks to DVC tracking and caching the inputs and outputs.
+You'll note at the very start our Docker image is not rebuilt,
+since Calkit checks the environment before running the pipeline
+and it hasn't changed.
 
 The output of `calkit status` now shows something we haven't seen yet:
 we have some new data produced as part of those simulation runs.
@@ -227,23 +240,58 @@ metadata to define certain special objects, e.g., datasets or figures.
 
 We want to compare the OpenFOAM results to the DNS data,
 for which we can plot the mean streamwise velocity profiles, for example.
-We can create a new figure with its own pipeline stage with:
+
+<!-- TODO: needs human review -->
+
+We can create a pipeline stage to run our plotting script with:
+
+```sh
+calkit new python-script-stage \
+    --name plot-mean-velocity-profiles \
+    --script-path scripts/plot-mean-velocity-profiles.py \
+    --environment foam \
+    --input data/jhtdb-profiles.h5 \
+    --output figures/mean-velocity-profiles.png
+```
+
+<!-- TODO: needs human review -->
+
+The figure also depends on the simulation results,
+so in `calkit.yaml` we add the outputs of our `run-sim` stage
+as inputs to this one,
+saving us the trouble of typing out all of those directories manually:
+
+```yaml
+plot-mean-velocity-profiles:
+  kind: python-script
+  script_path: scripts/plot-mean-velocity-profiles.py
+  environment: foam
+  inputs:
+    - data/jhtdb-profiles.h5
+    - from_stage_outputs: run-sim
+  outputs:
+    - figures/mean-velocity-profiles.png
+```
+
+<!-- TODO: needs human review -->
+
+Then we declare the figure and the stage that produces it with:
 
 ```sh
 calkit new figure \
     figures/mean-velocity-profiles.png \
     --title "Mean velocity profiles" \
     --description "Mean velocity profiles from DNS and RANS models." \
-    --stage plot-mean-velocity-profiles \
-    --cmd "calkit xenv python scripts/plot-mean-velocity-profiles.py" \
-    --dep scripts/plot-mean-velocity-profiles.py \
-    --dep data/jhtdb-profiles.h5 \
-    --deps-from-stage-outs run-sim
+    --stage plot-mean-velocity-profiles
 ```
 
-The last line there is going to automatically create dependencies based on
-the outputs of our `run-sim` stage,
-saving us the trouble of typing out all of those directories manually.
+<!-- TODO: needs human review -->
+
+Alternatively, `calkit xr scripts/plot-mean-velocity-profiles.py -e foam`
+runs the script and creates the stage for us,
+detecting the inputs and outputs it can,
+though paths built up in a loop, like our simulation results,
+may need to be added by hand.
 
 Another call to `calkit status` shows we need to run the pipeline again,
 and another call to `calkit run` then

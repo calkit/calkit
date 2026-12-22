@@ -23,7 +23,9 @@ and everything else in it is left alone.
 If more than one workflow runs the action, e.g., one that also deploys a
 website, the Calkit Hub runs the pipeline with `run-calkit.yml`.
 
-Inside `.github/workflows/run-calkit.yml` you'll then see something like:
+Inside `.github/workflows/run-calkit.yml` you'll then see something like
+the following,
+where `vX.Y.Z` is the version of Calkit that wrote it, e.g., `v0.55.5`:
 
 ```yaml
 name: Run pipeline
@@ -38,6 +40,10 @@ on:
 permissions:
   contents: write
   id-token: write
+  # Lets Docker environments configured with a registry push the images they
+  # build to the GitHub Container Registry, so later runs pull instead of
+  # rebuilding
+  packages: write
 
 # Make sure we only ever run one per branch so we don't have issues pushing
 # after running the pipeline
@@ -59,28 +65,38 @@ jobs:
         run: |
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-      - name: Setup uv
-        uses: astral-sh/setup-uv@v5
-      - name: Install Calkit
-        run: uv tool install calkit-python
+      # This action automatically runs necessary setup steps based on environments
       - name: Run Calkit
-        uses: calkit/calkit/actions/run@main
+        uses: calkit/calkit/actions/run@vX.Y.Z
 ```
 
-This particular example installs Calkit with uv,
-meaning `uv` and `uv-venv` environment types will work without any additional
-configuration.
-Docker is also installed by default on the `ubuntu-latest` machine.
-If other environment types are used in the project,
-setup steps may be necessary for those, e.g.,
-[`setup-miniconda`](https://github.com/marketplace/actions/setup-miniconda)
-or [`install-juliaup`](https://github.com/marketplace/actions/install-juliaup).
+<!-- TODO: needs human review -->
+
+The workflow has no setup steps of its own.
+The action installs Calkit,
+reads the project's environments,
+and sets up what they need that the machine doesn't already have,
+e.g., uv, Python, Miniconda, Pixi, juliaup (for Julia),
+R (and rig, to get the R version an environment was locked with),
+MATLAB, and Docker Buildx.
+Docker is installed by default on the `ubuntu-latest` machine.
+The action has no setup for some environment kinds,
+e.g., `ssh`, `slurm`, `pbs`, and `nix`,
+and the run notes any it finds.
 
 By default, the Calkit GitHub Action will run the pipeline and save results.
 This is why the workflow needs write permissions and configures Git
 credentials to act as the GitHub Actions bot.
 The workflow also limits concurrency so multiple jobs don't attempt to push
 to the same branch at the same time.
+
+<!-- TODO: needs human review -->
+
+The `id-token` permission lets the action sign in to the Calkit Hub
+to pull and push data without a token saved as a secret,
+and `packages` lets Docker environments push the images they build to the
+GitHub Container Registry
+(set the action's `login_ghcr` input to `"false"` to skip that sign-in).
 
 It's possible to configure the action to not save results, e.g., if you
 just want to check that the pipeline can run without errors.

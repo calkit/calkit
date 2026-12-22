@@ -113,10 +113,7 @@ def from_json(
         if not sep or not name:
             raise_error(f"Format '{fmt}' is not NAME=FORMAT")
         try:
-            decoded = base64.b64decode(encoded, validate=True).decode()
-            if not decoded:
-                raise_error(f"Format for '{name}' is empty after decoding")
-            fmt_dict[name] = decoded
+            fmt_dict[name] = base64.b64decode(encoded, validate=True).decode()
         except ValueError:
             raise_error(f"Format for '{name}' is not valid base64")
     data = {}
@@ -157,7 +154,12 @@ def from_json(
         tokens = tokens_from_format_string(fmt_string)
         for t in tokens:
             try:
-                data_for_formatting[t] = arithmetic_eval.evaluate(t, data)
+                evaluated = arithmetic_eval.evaluate(t, data)
+                if evaluated is None:
+                    raise_error(
+                        f"Expression '{t}' for formatting data {data} is None"
+                    )
+                data_for_formatting[t] = evaluated
             except Exception:
                 raise_error(
                     f"Error evaluating expression '{t}' for formatting"

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pytest
 
 from calkit.markdown import (
     MarkdownParseError,
+    get_shown_values,
     parse_attrs,
     parse_markdown,
 )
@@ -2170,3 +2172,23 @@ def test_image_sources(tmp_path, monkeypatch):
     )
     with pytest.raises(MarkdownParseError, match="two different sources"):
         expand_ck_info(ck_info)
+
+
+def test_get_shown_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # The cache's directory keeps itself out of Git, in the working
+    # directory or another project's, even if it was there already
+    monkeypatch.chdir(tmp_path)
+    fpath = tmp_path / "README.md"
+    fpath.write_text("# Hi\n")
+    for project_dir in [None, str(tmp_path / "sub")]:
+        local_dir = Path(project_dir or ".") / ".calkit" / "local"
+        for exists in [False, True]:
+            if exists:
+                (local_dir / ".gitignore").unlink()
+                (local_dir / "markdown-values.json").unlink()
+            assert (
+                get_shown_values(str(fpath), "README.md", {}, project_dir)
+                == []
+            )
+            assert (local_dir / "markdown-values.json").is_file()
+            assert (local_dir / ".gitignore").read_text() == "*\n"

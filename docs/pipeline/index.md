@@ -10,8 +10,8 @@ when `calkit run` is called.
 
 A pipeline is composed of stages,
 each of which has a specific type or "kind."
-Each stage must specify the environment in which it runs to ensure it's
-reproducible.
+Each stage specifies the environment in which it runs,
+or uses its kind's default, to ensure it's reproducible.
 Calkit will automatically generate an "environment lock file"
 at the start of a run
 and can therefore automatically detect if an environment has changed,
@@ -158,8 +158,9 @@ The full set of properties for each of these objects is listed under
 
 ## Stage types and unique attributes
 
-All stage declarations require a `kind` and an `environment`,
-and can specify `inputs` and `outputs`.
+All stage declarations require a `kind`,
+many require an `environment` (others have a default, usually `_system`),
+and all can specify `inputs` and `outputs`.
 The different kinds of stages and their unique attributes are listed below.
 For more details, see `calkit.models.pipeline`.
 

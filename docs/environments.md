@@ -41,12 +41,17 @@ Calkit supports the following environment types:
 - [Pixi](https://github.com/prefix-dev/pixi)
 - [`renv`](https://rstudio.github.io/renv/index.html)
 - [Julia](https://julialang.org/)
-- [MATLAB](https://www.mathworks.com/products/matlab.html)
+- [MATLAB](https://www.mathworks.com/products/matlab.html),
+  installed or in Docker (`matlab-docker`)
+- [GNU Octave](https://octave.org/)
+- [TeX Live](https://tug.org/texlive/)
 - [Nix](https://nixos.org/) (flake-based)
 - [npm](https://docs.npmjs.com/) and [Bun](https://bun.com/),
   for JavaScript packages
 - [SLURM](https://slurm.schedmd.com/documentation.html)
+  and [PBS](https://www.openpbs.org/)
 - `system` (the machine itself, local or reached over SSH)
+- `switch` (one of several environments, picked by the machine)
 
 Environment definitions live in the project's `calkit.yaml` file
 in the `environments` section.
@@ -298,10 +303,10 @@ Then you can run a command in that environment with:
 calkit xenv -n foam -- icoFoam -help
 ```
 
-You can similarly jump into an interactive `bash` terminal with:
+You can similarly jump into an interactive shell in the container with:
 
 ```sh
-calkit xenv -n foam bash
+calkit shell -e foam
 ```
 
 Some Docker images are CLI tools with an image entrypoint already defined
@@ -349,7 +354,7 @@ calkit new docker-env \
 will create a Dockerfile in the project and add the environment
 named `foam2` to the `calkit.yaml` file.
 Calling `calkit xenv -n foam2 bash` will cause the image to be built
-and a lock file `Dockerfile-lock.json` to be created.
+and a lock file to be created in `.calkit/env-locks/foam2`.
 Note that the Dockerfile path can be controlled with the `--path` option.
 
 You can go in and modify the Dockerfile, e.g.,
@@ -616,13 +621,13 @@ simply replace `uv-env` with `uv-venv` in the above command and a
 file will be created instead.
 
 ```sh
-calkit xenv -n my-env python -c "import matplotlib, print(matplotlib.__version__)"
+calkit xenv -n my-env python -c "import matplotlib; print(matplotlib.__version__)"
 ```
 
 If you were to run something like:
 
 ```sh
-calkit xenv -n my-env python -c "import pandas, print(pandas.__version__)"
+calkit xenv -n my-env python -c "import pandas; print(pandas.__version__)"
 ```
 
 it would fail,
@@ -743,7 +748,7 @@ A prefix for the environment can be specified to keep all packages under the
 project directory, e.g., by adding `--prefix .conda-envs/my-conda-env`.
 If this option is omitted, the environment will become part of Conda's
 system-wide collection of environments with a name like
-`{project_name}-{env_name}`,
+`{project-name}.{env_name}`,
 where the project name is added to avoid conflicts.
 
 Similar to other environment types,
@@ -760,7 +765,8 @@ will create it.
 If you add any dependencies to `environment.yml`,
 calling that same command will cause the environment to be rebuilt
 before execution,
-and an updated `environment-lock.yml` file will be created.
+and an updated lock file will be created in
+`.calkit/env-locks/my-conda-env`.
 Again this highlights Calkit's declarative design philosophy.
 Declare the environment and what command should be executed inside,
 and Calkit will handle the rest.

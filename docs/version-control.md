@@ -191,6 +191,7 @@ The available targets are:
 - `calkit sync git`: sync files stored in Git by pulling and then pushing.
 - `calkit sync dvc`: sync files stored in DVC by pulling and then pushing.
 - `calkit sync overleaf`: sync folders linked to Overleaf projects.
+- `calkit sync import`: pull an imported file from where it came from.
 - `calkit sync all`: sync all registered systems,
   reporting any that are not set up.
 
@@ -237,7 +238,7 @@ Options:
   mechanism.
 - `--commit-message`, `-m`: Create a commit after adding
   and use the provided message.
-- `--auto-commit-message`, `-M`: Commit with an automatically-generated message.
+- `--auto-message`, `-M`: Commit with an automatically-generated message.
   Only compatible when adding one path.
 - `--push`: Push to the Git or DVC remote after committing.
 
@@ -419,7 +420,7 @@ repo expensive to clone or download,
 its storage location can be changed with:
 
 ```sh
-calkit update path-storage
+calkit update path-storage data/big-file.csv --to dvc
 ```
 
 Note that this will not clean out all the previous versions stored in

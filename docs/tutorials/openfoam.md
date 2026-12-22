@@ -186,7 +186,7 @@ calkit new python-script-stage \
     --input system \
     --input constant/transportProperties \
     --output "cases/{turb_model}/postProcessing" \
-    --iter turb_model laminar,k-epsilon,k-omega \
+    --iter turb_model laminar,k-epsilon,k-omega
 ```
 
 Another call to `calkit status` shows our pipeline needs to be run,

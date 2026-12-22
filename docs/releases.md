@@ -82,7 +82,7 @@ When this is called, Calkit will:
   then upload it to an archival service like Zenodo,
   which will produce a DOI,
   ensuring the release can be accessed even if the repo is relocated.
-- Create a Git tag. This can be used to create a release on GitHub if desired.
+- Create a Git tag, which the GitHub release below is made from.
 - Save the MD5 checksums of files kept in DVC in
   `.calkit/releases/{release_name}/dvc-md5s.yaml`.
   These can be used to populate the DVC cache from Zenodo later on.

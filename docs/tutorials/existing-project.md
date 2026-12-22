@@ -1,10 +1,11 @@
 # Converting an existing project to a Calkit project
 
+<!-- prettier-ignore -->
 !!! note
 
     This tutorial requires Calkit version 0.19.0 or above.
     If the output of `calkit --version` shows a lower version,
-    run `pip install --upgrade calkit` or `calkit upgrade` to upgrade.
+    run `pip install --upgrade calkit-python` or `calkit upgrade` to upgrade.
 
 In this tutorial we're going to convert an existing project
 into a Calkit project,
@@ -117,6 +118,7 @@ You can work on materials in other tools,
 but if so,
 the files should always be downloaded back to the main project folder.
 
+<!-- prettier-ignore -->
 !!! tip
 
     Don't be afraid to repeat yourself a few times in code.
@@ -438,7 +440,7 @@ Next, create a stage for plotting:
 calkit new python-script-stage \
     --name plot \
     --environment py \
-    --script scripts/plot.py \
+    --script-path scripts/plot.py \
     --input data/processed \
     --input data/raw \
     --output figures
@@ -498,7 +500,7 @@ to learn more about why this is important.
 Note that when they are ready for public consumption,
 we can create a "release" that will archive these materials
 to a service like
-Figshare, Zenodo, or OSF, and give them a
+Zenodo or CaltechDATA, and give them a
 digital object identifier (DOI) for citation and traceability.
 It's a good idea to create a release of the project before submitting
 a journal article and to cite it therein,

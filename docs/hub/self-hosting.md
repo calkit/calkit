@@ -63,9 +63,10 @@ Grant these permissions:
 | Organization: Members      | Read-only    | Checking which orgs a user belongs to                          |
 | Account: Email addresses   | Read-only    | Matching a GitHub account to a hub user                        |
 
-Set `GH_CLIENT_ID` and `GH_APP_PRIVATE_KEY` on the backend from the App's
-client ID and a generated private key.
-The two have to belong to the same App:
+Set `GH_CLIENT_ID`, `GH_CLIENT_SECRET`, and `GH_APP_PRIVATE_KEY` on the
+backend from the App's client ID, a generated client secret,
+and a generated private key.
+The client ID and key have to belong to the same App:
 a mismatch shows up as a 401 from GitHub when the hub tries to mint an
 installation token.
 

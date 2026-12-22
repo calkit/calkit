@@ -28,6 +28,8 @@ calkit xenv -n my-conda -- python -c "print('hello world')"
 
 the environment on your local machine will be rebuilt if it doesn't
 match the spec,
+from its lock file in `.calkit/env-locks/my-conda`
+unless the spec has changed since it was locked,
 or it will be created if it doesn't exist.
 Note that this will delete the existing environment and rebuild from scratch,
 so make sure you don't have any unsaved changes in there.
@@ -54,4 +56,5 @@ calkit new conda-env \
 Calkit will create an environment definition in `calkit.yaml`
 and a corresponding `environment.yml` file.
 If you need multiple conda environments,
-you can run this command multiple times, changing the `--path` option.
+you can run this command multiple times,
+changing the `--name` and `--path` options.

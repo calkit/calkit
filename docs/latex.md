@@ -20,8 +20,8 @@ calkit latex build paper/main.tex --env tex
 Without `--env`, a document a pipeline stage builds is built as that
 stage does, i.e., in its environment and with its options.
 Otherwise, `latexmk` is called directly
-if it's installed on the system, and in Calkit's TinyTeX/TeXlive
-container if it isn't.
+if it's installed on the system, and in Calkit's default TeX Live
+environment if it isn't.
 
 ## Adding a document to the pipeline
 
@@ -671,32 +671,35 @@ thread, so newer attributes survive older tools.
 
 ### From the command line
 
-`calkit latex comments` reads and edits threads in place.
+`calkit list comments`, `calkit new comment`, `calkit update comment`,
+and `calkit delete comment` read and edit threads in place.
 To list a document's threads, including those in files it inputs,
 in the order they appear:
 
 ```sh
-calkit latex comments list paper/main.tex --unresolved
+calkit list comments paper/main.tex --unresolved
 ```
 
 To start a thread above the paragraph at a line, about some of its text:
 
 ```sh
-calkit latex comments add paper/intro.tex --line 12 \
+calkit new comment paper/intro.tex --line 12 \
   --highlight "the wake recovers" -m "How quickly?"
 ```
 
-This prints the new thread's ID, which `reply`, `resolve`, `reopen`,
-and `delete` take with `--id`.
+This prints the new thread's ID, which `calkit update comment`
+(with `--reply`, `--resolve`, or `--reopen`) and `calkit delete comment`
+take with `--id`.
 They also take `--line` with the number of any line in the thread:
 
 ```sh
-calkit latex comments reply paper/intro.tex --id 3f9a2c1b -m "Within 3D."
-calkit latex comments resolve paper/intro.tex --id 3f9a2c1b
+calkit update comment paper/intro.tex --id 3f9a2c1b --reply "Within 3D."
+calkit update comment paper/intro.tex --id 3f9a2c1b --resolve
 ```
 
 Authors default to Git's `user.name` and `user.email`.
-Pass `--json` to `list` or `add` for output other programs can read.
+Pass `--json` to `list comments` or `new comment`
+for output other programs can read.
 
 ### In VS Code
 

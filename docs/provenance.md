@@ -334,9 +334,8 @@ beats an attestation whenever one exists. Prefer, in order:
 1. **A DOI**, which resolves and is citable
 2. **A Git repo at a specific commit**, which names exact bytes. A repo and
    path with no revision names whatever is there today, which is a mutable
-   claim dressed as a citation, so `git_rev` must be a commit hash rather
-   than a
-   branch or tag
+   claim dressed as a citation, so pin it by writing a commit hash, rather
+   than a branch or tag, as its `git_ref`
 3. **A URL**, optionally with the date it was retrieved
 4. **An attestation** that someone collected or created it, when there's
    genuinely nothing to point at

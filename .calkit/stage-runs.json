@@ -72,41 +72,41 @@
     }
   },
   "latex-image-readme/sizes": {
-    "start_time": "2026-12-19T15:04:11.864000",
-    "end_time": "2026-12-19T15:04:21.568000",
+    "start_time": "2026-12-22T19:29:50.444000",
+    "end_time": "2026-12-22T19:31:19.504000",
     "environment": "pipeline",
-    "git_rev": "e69329fe417ffe55a6462d4c3babd84d6c33fffe",
+    "git_rev": "ec91dca007f6165c680b9dae2cd152b0545e113b",
     "git_dirty": false,
-    "dvc_lock_hash": "sha256:8f11f73f8493b8155f282cb63e3d826e317f0579bf7d7803eaefd4f61cbb1243",
-    "calkit_version": "0.55.5.dev162+ge69329fe4",
-    "calkit_git_rev": "e69329fe417ffe55a6462d4c3babd84d6c33fffe",
+    "dvc_lock_hash": "sha256:e0b8f5cb30934b636ab9635a790ee27741977d034ce7f5bf83dac78f84f89eff",
+    "calkit_version": "0.55.6.dev10+gec91dca00",
+    "calkit_git_rev": "ec91dca007f6165c680b9dae2cd152b0545e113b",
     "system": {
-      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
-      "os": "Darwin",
-      "os_version": "27.2.0",
-      "machine": "arm64",
-      "processor": "arm",
-      "cpu_count": 10,
-      "memory_gb": 64.0
-    }
-  },
-  "latex-word-round-trip": {
-    "start_time": "2026-12-22T19:17:32.707000",
-    "end_time": "2026-12-22T19:18:07.371000",
-    "environment": "pipeline",
-    "git_rev": "dc5203d75fcb619bbfbdf2379e94d6b2b2167b29",
-    "git_dirty": false,
-    "dvc_lock_hash": "sha256:97db727795bbdfa52d599c296010e1448270205d2f2812616d6a555710317954",
-    "calkit_version": "0.55.6.dev7+gdc5203d75",
-    "calkit_git_rev": "dc5203d75fcb619bbfbdf2379e94d6b2b2167b29",
-    "system": {
-      "machine_id": "5ccdd1910c0641b2af53aac32049f007",
+      "machine_id": "ec28a92fa12827722ba43796aecf148f",
       "os": "Linux",
-      "os_version": "7.0.0-1024-azure",
+      "os_version": "7.0.0-1021-aws",
       "machine": "x86_64",
       "processor": "",
       "cpu_count": 4,
-      "memory_gb": 15.6
+      "memory_gb": 15.3
+    }
+  },
+  "latex-word-round-trip": {
+    "start_time": "2026-12-22T19:29:25.325000",
+    "end_time": "2026-12-22T19:29:50.404000",
+    "environment": "pipeline",
+    "git_rev": "ec91dca007f6165c680b9dae2cd152b0545e113b",
+    "git_dirty": false,
+    "dvc_lock_hash": "sha256:bb438ca2f33c80aa3dd55c11beba97ee2ae10600596944057374684812d10f29",
+    "calkit_version": "0.55.6.dev10+gec91dca00",
+    "calkit_git_rev": "ec91dca007f6165c680b9dae2cd152b0545e113b",
+    "system": {
+      "machine_id": "ec28a92fa12827722ba43796aecf148f",
+      "os": "Linux",
+      "os_version": "7.0.0-1021-aws",
+      "machine": "x86_64",
+      "processor": "",
+      "cpu_count": 4,
+      "memory_gb": 15.3
     },
     "requirements": {
       "apps": {

@@ -162,10 +162,13 @@ def from_json(
         try:
             formatted[tex_var_name] = fmt_string.format(**data_for_formatting)
         except TypeError as e:
-            none_msg = "unsupported format string passed to NoneType.__format__"
+            none_msg = (
+                "unsupported format string passed to NoneType.__format__"
+            )
             if none_msg in str(e):
                 tokens_with_none_values = [
-                    key for key, value in data_for_formatting.items()
+                    key
+                    for key, value in data_for_formatting.items()
                     if value is None
                 ]
                 if tokens_with_none_values:

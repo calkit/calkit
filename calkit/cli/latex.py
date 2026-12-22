@@ -113,7 +113,10 @@ def from_json(
         if not sep or not name:
             raise_error(f"Format '{fmt}' is not NAME=FORMAT")
         try:
-            fmt_dict[name] = base64.b64decode(encoded, validate=True).decode()
+            decoded = base64.b64decode(encoded, validate=True).decode()
+            if not decoded:
+                raise_error(f"Format for '{name}' is empty after decoding")
+            fmt_dict[name] = decoded
         except ValueError:
             raise_error(f"Format for '{name}' is not valid base64")
     data = {}

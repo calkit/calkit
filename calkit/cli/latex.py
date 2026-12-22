@@ -157,7 +157,8 @@ def from_json(
                 evaluated = arithmetic_eval.evaluate(t, data)
                 if evaluated is None:
                     raise_error(
-                        f"Expression '{t}' for formatting data {data} is None"
+                        f"Expression '{t}' for formatting is None."
+                        " Check for a null value in its input json file."
                     )
                 data_for_formatting[t] = evaluated
             except Exception:

@@ -762,11 +762,12 @@ Model class: `GoogleDocsExportStage`
 A Google Docs document exported to the project, e.g., as a PDF,
 Word, or Markdown file.
 
-| Kind-specific parameter | Type                    | Required | Default    | Description                                         |
-| ----------------------- | ----------------------- | -------- | ---------- | --------------------------------------------------- |
-| `environment`           | str                     | no       | '\_system' | Name of the environment in which to run this stage. |
-| `outputs`               | list[str \| PathOutput] | yes      |            | Files to export it to, by extension, e.g., a PDF.   |
-| `url`                   | str                     | yes      |            | URL of the document.                                |
+| Kind-specific parameter | Type                    | Required | Default    | Description                                              |
+| ----------------------- | ----------------------- | -------- | ---------- | -------------------------------------------------------- |
+| `environment`           | str                     | no       | '\_system' | Name of the environment in which to run this stage.      |
+| `outputs`               | list[str \| PathOutput] | yes      |            | Files to export it to, by extension, e.g., a PDF.        |
+| `url`                   | str                     | yes      |            | URL of the document.                                     |
+| `comments`              | bool                    | no       | False      | Whether to keep the document's comments in its Markdown. |
 
 ### `google-drawings-export`
 

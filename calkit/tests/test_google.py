@@ -1485,8 +1485,13 @@ def test_cli_files(tmp_dir, monkeypatch):
     }
     res = runner.invoke(
         import_app,
-        ["google-drawings", drawing_url, "-o", "docs/img/overview.png"]
-        + ["--no-run"],
+        [
+            "google-drawings",
+            drawing_url,
+            "-o",
+            "docs/img/overview.png",
+            "--no-run",
+        ],
     )
     assert res.exit_code == 0, res.output
     ck_info = calkit.load_calkit_info()
@@ -2280,8 +2285,15 @@ def test_import_docs(tmp_dir, monkeypatch):
         f.write("# Mine\n")
     res = runner.invoke(
         import_app,
-        ["google-docs", url, "-o", "plain.md", "--no-comments"]
-        + ["--stage", "export-plain"],
+        [
+            "google-docs",
+            url,
+            "-o",
+            "plain.md",
+            "--no-comments",
+            "--stage",
+            "export-plain",
+        ],
     )
     assert res.exit_code == 0, res.output
     assert "not committed" in res.output

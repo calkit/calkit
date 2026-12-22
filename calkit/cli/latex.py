@@ -155,16 +155,16 @@ def from_json(
         for t in tokens:
             try:
                 evaluated = arithmetic_eval.evaluate(t, data)
-                if evaluated is None:
-                    raise_error(
-                        f"Expression '{t}' for formatting is None."
-                        " Check for a null value in its input json file."
-                    )
-                data_for_formatting[t] = evaluated
             except Exception:
                 raise_error(
                     f"Error evaluating expression '{t}' for formatting"
                 )
+            if evaluated is None:
+                raise_error(
+                    f"Expression '{t}' for formatting is None."
+                    " Check for a null value in its input json file."
+                )
+            data_for_formatting[t] = evaluated
         formatted[tex_var_name] = fmt_string.format(**data_for_formatting)
     for out_path in output_fpaths:
         # If no command is provided, use the output file name without extension

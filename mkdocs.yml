@@ -21,7 +21,7 @@ theme:
     # Palette toggle for automatic mode
     - media: "(prefers-color-scheme)"
       primary: teal
-      accent: cyan
+      accent: teal
       toggle:
         icon: material/brightness-auto
         name: Switch to light mode
@@ -29,14 +29,14 @@ theme:
     - media: "(prefers-color-scheme: light)"
       scheme: default
       primary: teal
-      accent: cyan
+      accent: teal
       toggle:
         icon: material/brightness-7
         name: Switch to dark mode
     # Palette toggle for dark mode
     - media: "(prefers-color-scheme: dark)"
       primary: teal
-      accent: cyan
+      accent: teal
       scheme: slate
       toggle:
         icon: material/brightness-4
@@ -61,50 +61,57 @@ nav:
           - Run OpenFOAM simulations reproducibly: tutorials/openfoam.md
           - Prompt AI agents to work reproducibly: tutorials/ai-agents.md
           - Peer review a paper: tutorials/peer-review.md
-  # Flat and alphabetical: one page per task, cross-linked rather than grouped
+  # Grouped by what the reader is doing; each page has one home and
+  # cross-links cover the overlap. Alphabetical within each group.
   - Guides:
-      - Add a LaTeX publication with its own Docker image: tutorials/adding-latex-pub-docker.md
-      - Add compute resources: compute.md
-      - Build a pipeline: pipeline/index.md
-      - Build an app from results: apps.md
-      - Collaborate on LaTeX in Codespaces: tutorials/latex-codespaces.md
-      - Collaborate on LaTeX through Word: tutorials/latex-word.md
-      - Connect a notebook to a SLURM kernel in VS Code: tutorials/vscode-slurm-notebook.md
-      - Declare datasets: datasets.md
-      - Define calculations: calculations.md
-      - Define procedures: tutorials/procedures.md
-      - Define requirements and setup: requirements.md
-      - Embed a project as a kit: kits.md
-      - Keep Overleaf in sync: overleaf.md
-      - Make a README runnable: tutorials/runnable-readme.md
-      - Make figures in Google Workspace: google-workspace.md
-      - Manage environments: environments.md
-      - Manage reference collections: references.md
-      - Record provenance: provenance.md
-      - Release and archive: releases.md
-      - Run and log the pipeline: pipeline/running-and-logging.md
-      - Run in GitHub Actions: tutorials/github-actions.md
-      - Run on HPC clusters: hpc.md
-      - Run steps by hand: pipeline/manual-steps.md
-      - Self-host a hub: hub/self-hosting.md
-      - Split a project into subprojects: subprojects.md
-      - Store large files: storage.md
-      - Track conda environments: tutorials/conda-envs.md
-      - Track questions, answers, and evidence: questions.md
-      - Use JupyterLab: jupyterlab.md
-      - Use MATLAB: tutorials/matlab.md
-      - Use Microsoft Office: tutorials/office.md
-      - Use notebooks: notebooks.md
-      - Use the browser extension: browser-ext/index.md
-      - Use the hub: hub/index.md
-      - Use version control: version-control.md
-      - Write documents:
-          - Overview: documents/index.md
-          - LaTeX: latex.md
-          - MyST: myst.md
-          - Quarto: quarto.md
-          - Typst: typst.md
-      - Write runnable Markdown: pipeline/markdown.md
+      - Writing:
+          - Add a LaTeX publication with its own Docker image: tutorials/adding-latex-pub-docker.md
+          - Collaborate on LaTeX in Codespaces: tutorials/latex-codespaces.md
+          - Collaborate on LaTeX through Word: tutorials/latex-word.md
+          - Keep Overleaf in sync: overleaf.md
+          - Make a README runnable: tutorials/runnable-readme.md
+          - Make figures in Google Workspace: google-workspace.md
+          - Manage reference collections: references.md
+          - Use Microsoft Office: tutorials/office.md
+          - Write documents:
+              - Overview: documents/index.md
+              - LaTeX: latex.md
+              - MyST: myst.md
+              - Quarto: quarto.md
+              - Typst: typst.md
+          - Write runnable Markdown: pipeline/markdown.md
+      - Analysis and pipelines:
+          - Build a pipeline: pipeline/index.md
+          - Define calculations: calculations.md
+          - Define procedures: tutorials/procedures.md
+          - Define requirements and setup: requirements.md
+          - Manage environments: environments.md
+          - Run and log the pipeline: pipeline/running-and-logging.md
+          - Run steps by hand: pipeline/manual-steps.md
+          - Track conda environments: tutorials/conda-envs.md
+          - Use MATLAB: tutorials/matlab.md
+          - Use notebooks: notebooks.md
+      - Computing:
+          - Add compute resources: compute.md
+          - Connect a notebook to a SLURM kernel in VS Code: tutorials/vscode-slurm-notebook.md
+          - Run in GitHub Actions: tutorials/github-actions.md
+          - Run on HPC clusters: hpc.md
+      - Data and files:
+          - Declare datasets: datasets.md
+          - Embed a project as a kit: kits.md
+          - Split a project into subprojects: subprojects.md
+          - Store large files: storage.md
+          - Use version control: version-control.md
+      - Tracking and sharing:
+          - Build an app from results: apps.md
+          - Record provenance: provenance.md
+          - Release and archive: releases.md
+          - Track questions, answers, and evidence: questions.md
+      - Calkit apps:
+          - Self-host a hub: hub/self-hosting.md
+          - Use JupyterLab: jupyterlab.md
+          - Use the browser extension: browser-ext/index.md
+          - Use the hub: hub/index.md
   - Reference:
       - The calkit.yaml file: calkit-yaml.md
       - CLI reference: cli-reference.md
@@ -149,3 +156,16 @@ extra:
   analytics:
     provider: google
     property: G-B87E6N95DH
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/calkit/calkit
+      name: GitHub
+    - icon: fontawesome/brands/discord
+      link: https://discord.gg/m2MBC79HzD
+      name: Discord
+    - icon: fontawesome/brands/linkedin
+      link: https://www.linkedin.com/company/calkit
+      name: LinkedIn
+    - icon: fontawesome/brands/youtube
+      link: https://www.youtube.com/@calkit
+      name: YouTube

@@ -4,6 +4,8 @@ repo_url: https://github.com/calkit/calkit.git
 theme:
   name: material
   variant: modern
+  # System fonts, like the hub
+  font: false
   logo: img/c-to-the-k-white.svg
   features:
     - content.code.copy
@@ -151,6 +153,9 @@ markdown_extensions:
 plugins:
   - search
   - glightbox
+
+extra_css:
+  - stylesheets/extra.css
 
 extra:
   analytics:

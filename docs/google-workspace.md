@@ -73,10 +73,18 @@ calkit import google-drawings https://docs.google.com/drawings/d/... \
 - A drawing can be exported to PNG, JPEG, SVG, or PDF,
   and is added to the project's figures.
 - A document can be exported to PDF, Word (`.docx`), Markdown, or text.
+  Its comments are kept in Markdown, as
+  `<!-- COMMENT ... -->` blocks above what they're about,
+  unless `--no-comments` is used.
+  Anyone who can see the project can see them.
 - A spreadsheet can be exported to Excel (`.xlsx`), PDF, CSV, or TSV.
   A CSV or TSV holds the first sheet.
 - A presentation can be exported to PDF or PowerPoint (`.pptx`),
   and its PDFs are added to the project's presentations.
+
+<!-- TODO: needs human review -->
+
+The file is exported right away, unless `--no-run` is used.
 
 If Calkit can't open the file yet, e.g., because you made it in Google
 Drive, Calkit opens Google's file picker with it selected,

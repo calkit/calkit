@@ -22,6 +22,8 @@ from xml.etree import ElementTree as ET
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 W14 = "http://schemas.microsoft.com/office/word/2010/wordml"
 W15 = "http://schemas.microsoft.com/office/word/2012/wordml"
+W16CID = "http://schemas.microsoft.com/office/word/2016/wordml/cid"
+TASKS = "http://schemas.microsoft.com/office/tasks/2019/documenttasks"
 REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 PKG_REL = "http://schemas.openxmlformats.org/package/2006/relationships"
 DC = "http://purl.org/dc/elements/1.1/"
@@ -142,6 +144,11 @@ class Comment:
     bookmark: str | None = None
     highlight: str | None = None
     highlight_occ: int = 0
+    # Which of the document's paragraphs it starts in, and how far into it
+    paragraph_n: int | None = None
+    # Who the thread is assigned to, by email, on its first comment
+    assignee: str | None = None
+    paragraph_offset: int = 0
 
 
 @dataclass
@@ -439,6 +446,20 @@ class Document:
         return el.get(_tag(W, "edit"))
 
     @property
+    def paragraph_texts(self) -> list[str]:
+        """Each paragraph's text, including those in tables, without what's
+        been deleted, in the order a comment's ``paragraph_n`` counts them.
+        """
+        return [
+            "".join(
+                t.text or ""
+                for t in p.iter(_tag(W, "t"))
+                if not _in(self._parents, t, p, _tag(W, "del"))
+            )
+            for p in self.doc.iter(_tag(W, "p"))
+        ]
+
+    @property
     def comments(self) -> list[Comment]:
         data = self.parts.get("word/comments.xml")
         if data is None:
@@ -457,8 +478,9 @@ class Document:
         ranges: dict[str, list[str]] = {}
         whole: dict[str, str] = {}
         offsets: dict[str, int] = {}
+        paragraph_ns: dict[str, int] = {}
         current = None
-        for p in self.doc.iter(_tag(W, "p")):
+        for n, p in enumerate(self.doc.iter(_tag(W, "p"))):
             own = next(
                 (
                     b.get(_tag(W, "name"))
@@ -476,11 +498,13 @@ class Document:
                     anchors[cid] = current
                     open_ids.add(cid)
                     ranges.setdefault(cid, [])
+                    paragraph_ns[cid] = n
                     offsets[cid] = len("".join(para_text))
                 elif el.tag == _tag(W, "commentRangeEnd"):
                     open_ids.discard(cid)
                 elif el.tag == _tag(W, "commentReference"):
                     anchors.setdefault(cid, current)
+                    paragraph_ns.setdefault(cid, n)
                 elif el.tag == _tag(W, "t") and not _in(
                     self._parents, el, p, _tag(W, "del")
                 ):
@@ -490,11 +514,13 @@ class Document:
             for oid in list(ranges):
                 whole.setdefault(oid, "".join(para_text))
         out = []
+        assignees = self._comment_assignees()
         for c in ET.fromstring(data).iter(_tag(W, "comment")):
-            first = c.find(_tag(W, "p"))
-            para_id = (
-                first.get(_tag(W14, "paraId"), "") if first is not None else ""
-            )
+            # Word knows a comment by its last paragraph
+            para_ids = [
+                p.get(_tag(W14, "paraId"), "") for p in c.iter(_tag(W, "p"))
+            ]
+            para_id = para_ids[-1] if para_ids else ""
             parent, done = threads.get(para_id, (None, False))
             text = normalize(
                 " ".join(
@@ -524,15 +550,59 @@ class Document:
                     bookmark=anchors.get(cid),
                     highlight=highlight,
                     highlight_occ=occ,
+                    paragraph_n=paragraph_ns.get(cid),
+                    paragraph_offset=offsets.get(cid, 0),
+                    assignee=assignees.get(para_id),
                 )
             )
-        # Resolved is recorded on the root; replies inherit it
+        # Resolved is recorded on the root; replies inherit it, while one
+        # can assign the thread
         by_id = {cm.para_id: cm for cm in out}
         for cm in out:
             top = cm
             while top.parent_id and top.parent_id in by_id:
                 top = by_id[top.parent_id]
             cm.done = top.done
+            if cm is not top and cm.assignee:
+                top.assignee, cm.assignee = cm.assignee, None
+        return out
+
+    def _comment_assignees(self) -> dict[str, str]:
+        """Who each comment assigns its thread to, by email, by the ID of
+        its last paragraph.
+        """
+        ids = self.parts.get("word/commentsIds.xml")
+        tasks = self.parts.get("word/tasks.xml")
+        if ids is None or tasks is None:
+            return {}
+        # Tasks count in decimal what comments have in hexadecimal
+        para_ids = {}
+        for el in ET.fromstring(ids).iter(_tag(W16CID, "commentId")):
+            try:
+                n = int(el.get(_tag(W16CID, "durableId"), ""), 16)
+            except ValueError:
+                continue
+            para_ids[n] = el.get(_tag(W16CID, "paraId"), "")
+        out: dict[str, str] = {}
+        for task in ET.fromstring(tasks).iter(_tag(TASKS, "Task")):
+            anchor = task.find(
+                f"{_tag(TASKS, 'Anchor')}/{_tag(TASKS, 'Comment')}"
+            )
+            assignee = None
+            # Its history, oldest first
+            for event in task.iter(_tag(TASKS, "Event")):
+                assign = event.find(_tag(TASKS, "Assign"))
+                if assign is not None:
+                    assignee = assign.get("userId") or None
+                elif event.find(_tag(TASKS, "UnassignAll")) is not None:
+                    assignee = None
+            try:
+                n = int(anchor.get("id", "")) if anchor is not None else -1
+            except ValueError:
+                continue
+            # Word's own user IDs aren't always emails
+            if n in para_ids and assignee and "@" in assignee:
+                out[para_ids[n]] = assignee.split("::")[-1]
         return out
 
     def even_margins(self) -> None:

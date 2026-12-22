@@ -3905,6 +3905,8 @@ class TexComment:
     id: str | None = None
     # Where the thread is tracked as an issue, e.g., on GitHub
     issue: str | None = None
+    # The one person who should address it, by email or Calkit account name
+    assignee: str | None = None
     # Attributes this version doesn't know, kept so they survive a rewrite
     attrs: dict[str, Any] = field(default_factory=dict)
     markdown: bool = False
@@ -3953,6 +3955,8 @@ class TexComment:
             attrs.append("resolved=true")
         if self.issue:
             attrs.append(f"issue={fmt(self.issue)}")
+        if self.assignee:
+            attrs.append(f"assignee={fmt(self.assignee)}")
         if self.highlight:
             value = f"text: {json.dumps(self.highlight)}"
             if self.highlight_occ:
@@ -4090,6 +4094,7 @@ def parse_comments(
             else:
                 text, occ = highlight, 0
             id_, issue = attrs.pop("id", None), attrs.pop("issue", None)
+            assignee = attrs.pop("assignee", None)
             out.append(
                 TexComment(
                     entries,
@@ -4100,6 +4105,7 @@ def parse_comments(
                     i - start,
                     id=str(id_) if id_ else None,
                     issue=str(issue) if issue else None,
+                    assignee=str(assignee) if assignee else None,
                     attrs=attrs,
                     markdown=markdown,
                     typst=typst,
@@ -4233,6 +4239,7 @@ def comment_to_dict(
         "nlines": tc.nlines,
         "resolved": tc.resolved,
         "issue": tc.issue,
+        "assignee": tc.assignee,
         "highlight": (
             {"text": tc.highlight, "occ": tc.highlight_occ}
             if tc.highlight

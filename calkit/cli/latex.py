@@ -4741,6 +4741,7 @@ def merge_docx(
                 highlight=root.highlight,
                 highlight_occ=root.highlight_occ,
                 resolved=root.done,
+                assignee=root.assignee,
             )
             if root.bookmark is None:
                 warn(
@@ -4776,8 +4777,10 @@ def merge_docx(
                 if (
                     existing.messages() == tc.messages()
                     and existing.resolved == tc.resolved
+                    and tc.assignee in (None, existing.assignee)
                 ):
                     continue
+                tc.assignee = tc.assignee or existing.assignee
                 # Word can't carry these, so they come from the source
                 tc.id, tc.issue, tc.attrs = (
                     existing.id,

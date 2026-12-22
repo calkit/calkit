@@ -2496,6 +2496,12 @@
           "title": "Always Run",
           "type": "boolean"
         },
+        "comments": {
+          "default": false,
+          "description": "Whether to keep the document's comments in its Markdown.",
+          "title": "Comments",
+          "type": "boolean"
+        },
         "description": {
           "anyOf": [
             {

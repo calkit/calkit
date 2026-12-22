@@ -4648,6 +4648,14 @@ class GoogleDocsExportStage(GoogleExportStage):
     kind: Literal["google-docs-export"] = "google-docs-export"
     file_kind: ClassVar[str] = "document"
     url: str = Field(description="URL of the document.")
+    comments: bool = Field(
+        default=False,
+        description="Whether to keep the document's comments in its Markdown.",
+    )
+
+    @property
+    def dvc_cmd(self) -> str:
+        return super().dvc_cmd + (" --comments" if self.comments else "")
 
 
 class GoogleSheetsExportStage(GoogleExportStage):

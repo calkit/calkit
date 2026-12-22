@@ -658,6 +658,10 @@ The metadata a thread can have:
   Without a highlight, a thread is about the whole paragraph.
 - `issue`: the URL of an issue that mirrors the thread, e.g., on GitHub.
 <!-- TODO: needs human review -->
+- `assignee`: the one person who should address it,
+by email or Calkit account name, e.g., from a comment assigned in Word or
+Google Docs.
+<!-- TODO: needs human review -->
 - `overleaf`: the ID of the Overleaf comment thread it's kept in step with,
   set by the [browser extension](browser-ext/index.md#comments-on-the-pdf).
 

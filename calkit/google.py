@@ -267,6 +267,7 @@ def add_file(
     stage_name: str | None = None,
     figures: list[str] = [],
     presentation_kind: str | None = None,
+    comments: bool = False,
 ) -> str:
     """Add the stage exporting a Google Workspace file to ``outputs`` to a
     project's ``ck_info``, given what the hub says about it, e.g., its URL,
@@ -274,7 +275,8 @@ def add_file(
 
     A presentation's PDFs are added as presentations, and a drawing's
     exports as figures. ``figures`` are put in a presentation, so must be
-    images Slides can show.
+    images Slides can show. A document's Markdown is kept in Git, with its
+    comments if ``comments``.
 
     Raises ``ValueError`` if it can't be added, e.g., if something is
     already at one of ``outputs``.
@@ -299,9 +301,21 @@ def add_file(
     for figure in figures:
         get_figure_mime_type(figure)
     try:
-        stage = GOOGLE_EXPORT_STAGES[kind].model_validate(
-            {"url": info["url"], "inputs": figures, "outputs": outputs}
-        )
+        spec: dict[str, Any] = {
+            "url": info["url"],
+            "inputs": figures,
+            "outputs": outputs,
+        }
+        if kind == "document":
+            spec["outputs"] = [
+                {"path": out, "storage": "git"}
+                if out.lower().endswith(".md")
+                else out
+                for out in outputs
+            ]
+            if comments and any(o.lower().endswith(".md") for o in outputs):
+                spec["comments"] = True
+        stage = GOOGLE_EXPORT_STAGES[kind].model_validate(spec)
     except Exception as e:
         raise ValueError(f"Invalid stage specification: {e}")
     stages = ck_info.setdefault("pipeline", {}).setdefault("stages", {})
@@ -1071,6 +1085,154 @@ def is_same_export(old: bytes, new: bytes, path: str) -> bool:
         old_content = get_zip_content(old)
         return old_content is not None and old_content == get_zip_content(new)
     return False
+
+
+def add_docx_comments(markdown: str, docx: bytes) -> str:
+    """Add the comments in a document's Word export to its Markdown export,
+    which has none, each as a thread above the paragraph, list, or table
+    it's about, as ``calkit comments`` reads them.
+    """
+    import bisect
+    import hashlib
+    import tempfile
+
+    import calkit.latex
+    from calkit.docx import Document, normalize
+
+    # Only what both exports have, i.e., not markup, escapes, or spacing
+    def get_chars(text: str) -> str:
+        return re.sub(r"[\W_]", "", text)
+
+    def get_block_chars(block: calkit.latex.Block) -> str:
+        text = "\n".join(ln.text for ln in block.lines)
+        # Images are links to data at the end
+        text = re.sub(r"^\[[^\]]+\]: .*$", "", text, flags=re.M)
+        text = re.sub(r"!\[[^\]]*\](\([^)]*\)|\[[^\]]*\])", "", text)
+        text = re.sub(r"\]\([^)]*\)", "", text)
+        # List numbers, which aren't text in Word
+        text = re.sub(r"^[\s>]*\d+[.)]\s", "", text, flags=re.M)
+        return get_chars(text)
+
+    def find_nearest(needle: str, start: int, end: int, near: float) -> int:
+        """Where ``needle`` is closest to ``near``, or -1 if it isn't."""
+        found = [
+            m.start() + start
+            for m in re.finditer(f"(?={re.escape(needle)})", chars[start:end])
+        ]
+        return min(found, key=lambda i: abs(i - near), default=-1)
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        docx_path = os.path.join(tmp_dir, "document.docx")
+        with open(docx_path, "wb") as f:
+            f.write(docx)
+        doc = Document(docx_path)
+    comments = doc.comments
+    lines = markdown.split("\n")
+    blocks = calkit.latex.file_blocks(".md", lines)
+    if not comments or not blocks:
+        return markdown
+    # All of the Markdown's text, and where each block of it starts
+    block_chars = [get_block_chars(b) for b in blocks]
+    chars = "".join(block_chars)
+    starts = [0]
+    for c in block_chars[:-1]:
+        starts.append(starts[-1] + len(c))
+    paragraphs = doc.paragraph_texts
+    paragraph_chars = [get_chars(p) for p in paragraphs]
+    n_chars = sum(map(len, paragraph_chars))
+    # Google repeats a thread for each table row it covers
+    threads: dict[tuple, list[tuple[int, calkit.latex.TexComment]]] = {}
+    for root in comments:
+        if root.parent_id:
+            continue
+        thread = [root] + [c for c in comments if c.parent_id == root.para_id]
+        n = root.paragraph_n or 0
+        text = paragraphs[n] if n < len(paragraphs) else ""
+        # The same text can be in several places, but in the same order in
+        # both, so the closest to the same way through is the one
+        before = sum(map(len, paragraph_chars[:n]))
+        near = before * len(chars) / n_chars if n_chars else 0
+        at = (
+            find_nearest(get_chars(text), 0, len(chars), near)
+            if get_chars(text)
+            else -1
+        )
+        # An empty block has the same start as the next, which has the text
+        i = bisect.bisect_right(starts, near if at < 0 else at) - 1
+        end = starts[i] + len(block_chars[i])
+        # Without one, it's about the whole paragraph, which may be only
+        # part of the block, e.g., a table's cell
+        highlight = root.highlight
+        if highlight is None and get_chars(text) != block_chars[i]:
+            highlight = normalize(text) or None
+        occ = 0
+        if highlight and get_chars(highlight) and at >= 0:
+            needle = get_chars(highlight)
+            hl_at = find_nearest(
+                needle,
+                starts[i],
+                end,
+                at + len(get_chars(text[: root.paragraph_offset])),
+            )
+            occ = max(
+                0,
+                sum(
+                    1
+                    for _ in re.finditer(
+                        f"(?={re.escape(needle)})",
+                        chars[starts[i] : max(hl_at, starts[i])],
+                    )
+                ),
+            )
+        # Google says who it's assigned to in the text too
+        texts = [
+            c.text.removesuffix(f"Assigned to {root.assignee}").rstrip()
+            or c.text
+            for c in thread
+        ]
+        key = tuple((c.author, c.date, c.text) for c in thread)
+        threads.setdefault(key, []).append(
+            (
+                i,
+                calkit.latex.TexComment(
+                    [
+                        calkit.latex.Entry(
+                            c.author,
+                            text,
+                            date=calkit.latex.word_date(c.date),
+                        )
+                        for c, text in zip(thread, texts)
+                    ],
+                    highlight=highlight,
+                    highlight_occ=occ,
+                    resolved=root.done,
+                    assignee=root.assignee,
+                    # The same each export, as Google's aren't
+                    id=hashlib.sha256(json.dumps(key[0]).encode()).hexdigest()[
+                        :8
+                    ],
+                    markdown=True,
+                ),
+            )
+        )
+    placed = []
+    for repeats in threads.values():
+        i, tc = repeats[0]
+        tc.assignee = next(
+            (t.assignee for _, t in repeats if t.assignee), None
+        )
+        also = [t.highlight for _, t in repeats[1:] if t.highlight]
+        if also:
+            tc.attrs["also"] = "; ".join(also)
+        placed.append((i, tc))
+    # From the bottom, so the lines above stay where they are, and in the
+    # document's order above the same block
+    for i, tc in sorted(
+        reversed(placed), key=lambda item: item[0], reverse=True
+    ):
+        at_line = blocks[i].lineno - 1
+        lines[at_line:at_line] = tc.render()
+    return "\n".join(lines)
 
 
 def get_info(file: dict) -> dict:
@@ -2039,9 +2201,11 @@ def export_file(
     inputs: list[str] = [],
     edit_time_path: str | None = None,
     components_path: str | None = None,
+    comments: bool = False,
 ) -> None:
     """Export a Google Workspace file of a kind, e.g., 'drawing', to
-    ``outputs``, by extension.
+    ``outputs``, by extension. With ``comments``, a document's are kept in
+    its Markdown.
 
     A presentation has the project's ``figures`` put in it first, and the
     values and tables from its ``inputs`` that it shows, and has figures
@@ -2115,7 +2279,13 @@ def export_file(
         info = ask_hub("get", "", "check when it was last edited")
         for path in outputs:
             typer.echo(f"Exporting {path}")
-            write(path, get_export(posixpath.splitext(path)[1][1:].lower()))
+            content = get_export(posixpath.splitext(path)[1][1:].lower())
+            if comments and path.lower().endswith(".md"):
+                # Google leaves them out of Markdown, but not Word
+                content = add_docx_comments(
+                    content.decode("utf-8"), get_export("docx")
+                ).encode("utf-8")
+            write(path, content)
         write_edit_time(
             edit_time_path or get_edit_time_path(file_id),
             info["modified_time"],
@@ -2289,9 +2459,11 @@ def add_project_file(
     figures: list[str],
     presentation_kind: str | None,
     no_commit: bool,
-) -> None:
+    comments: bool = False,
+) -> str:
     """Add a Google Workspace file to the project, with the stage that
-    exports it to ``outputs``, given what the hub said about it.
+    exports it to ``outputs``, given what the hub said about it, and return
+    the stage's name.
     """
     from calkit.cli import raise_error
     from calkit.core import ryaml
@@ -2305,6 +2477,7 @@ def add_project_file(
             stage_name=stage_name,
             figures=figures,
             presentation_kind=presentation_kind,
+            comments=comments,
         )
     except ValueError as e:
         raise_error(str(e))
@@ -2329,6 +2502,7 @@ def add_project_file(
                 f"Add {outputs[0]} from {app}",
             ]
         )
+    return stage_name
 
 
 def import_file(
@@ -2339,11 +2513,15 @@ def import_file(
     figures: list[str] = [],
     presentation_kind: str | None = None,
     no_commit: bool = False,
+    no_run: bool = False,
+    comments: bool = False,
 ) -> None:
     """Add the Google Workspace file of a kind, e.g., 'drawing', at a URL
-    to the project, with the stage that exports it to ``outputs``.
+    to the project, with the stage that exports it to ``outputs``, and run
+    it unless ``no_run``.
     """
-    from calkit.cli import raise_error
+    from calkit.cli import raise_error, warn
+    from calkit.cli.main.core import run
 
     try:
         if get_file_kind(url) != file_kind:
@@ -2356,14 +2534,48 @@ def import_file(
         info = get_file_response("get", file_id)
     except Exception as e:
         raise_error(f"Failed to open the file: {e}")
-    add_project_file(
+    stage_name = add_project_file(
         info,
         outputs=outputs,
         stage_name=stage_name,
         figures=figures,
         presentation_kind=presentation_kind,
         no_commit=no_commit,
+        comments=comments,
     )
+    if no_run:
+        return
+    # What running it changes, to commit unless there were changes there
+    # already, which aren't this import's
+    run_paths = [
+        "calkit.yaml",
+        "dvc.yaml",
+        "dvc.lock",
+        ".calkit/stage-runs.json",
+        get_edit_time_path(file_id),
+        *outputs,
+        *{posixpath.join(posixpath.dirname(o), ".gitignore") for o in outputs},
+    ]
+    commit = not no_commit
+    if commit:
+        repo = calkit.git.get_repo()
+        commit = not repo.git.status("--porcelain", "--", *run_paths)
+    # Alone, since figures put in it may come from stages that take long
+    run(targets=[stage_name], single_item=True)
+    if no_commit:
+        return
+    if not commit:
+        warn("Pipeline files had uncommitted changes, so export not committed")
+        return
+    # DVC keeps the others, e.g., a PDF
+    changed = [
+        p
+        for p in run_paths
+        if os.path.exists(p) and not repo.ignored(os.path.abspath(p))
+    ]
+    repo.git.add(["--", *changed])
+    if repo.git.diff("--staged", "--name-only", "--", *changed):
+        repo.git.commit(["-m", f"Export {outputs[0]}", "--", *changed])
 
 
 def add_slide_figure_from_url(

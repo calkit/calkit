@@ -3612,6 +3612,7 @@ Options:
 | `--figure`       | list[str] | no       |         | Project figure to put in it, a PNG, JPEG, or GIF.                                     |
 | `--kind`         | str       | no       |         | Kind of presentation, either 'slides' or 'poster'.                                    |
 | `--no-commit`    | boolean   | no       | False   |                                                                                       |
+| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
 
 <a id="subcommand-import-google-drawings"></a>
 
@@ -3638,6 +3639,7 @@ Options:
 | `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
 | `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
 | `--no-commit`    | boolean   | no       | False   |                                                                                       |
+| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
 
 <a id="subcommand-import-google-docs"></a>
 
@@ -3664,6 +3666,8 @@ Options:
 | `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
 | `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
 | `--no-commit`    | boolean   | no       | False   |                                                                                       |
+| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
+| `--no-comments`  | boolean   | no       | False   | Leave its comments out of Markdown.                                                   |
 
 <a id="subcommand-import-google-sheets"></a>
 
@@ -3690,6 +3694,7 @@ Options:
 | `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
 | `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
 | `--no-commit`    | boolean   | no       | False   |                                                                                       |
+| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
 
 <a id="command-group-office"></a>
 
@@ -4110,6 +4115,7 @@ Options:
 | ------------------ | --------- | -------- | ------- | ------------------------------------------------------------- |
 | `--output`, `-o`   | list[str] | no       |         | File to export to, by extension, e.g., a .pdf, .png, or .csv. |
 | `--edit-time-path` | str       | no       |         | Where to record when it was last edited.                      |
+| `--comments`       | boolean   | no       | False   | Keep its comments in Markdown.                                |
 
 <a id="subcommand-export-google-sheets"></a>
 

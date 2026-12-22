@@ -142,6 +142,9 @@ class Comment:
     bookmark: str | None = None
     highlight: str | None = None
     highlight_occ: int = 0
+    # Which of the document's paragraphs it starts in, and how far into it
+    paragraph_n: int | None = None
+    paragraph_offset: int = 0
 
 
 @dataclass
@@ -439,6 +442,20 @@ class Document:
         return el.get(_tag(W, "edit"))
 
     @property
+    def paragraph_texts(self) -> list[str]:
+        """Each paragraph's text, including those in tables, without what's
+        been deleted, in the order a comment's ``paragraph_n`` counts them.
+        """
+        return [
+            "".join(
+                t.text or ""
+                for t in p.iter(_tag(W, "t"))
+                if not _in(self._parents, t, p, _tag(W, "del"))
+            )
+            for p in self.doc.iter(_tag(W, "p"))
+        ]
+
+    @property
     def comments(self) -> list[Comment]:
         data = self.parts.get("word/comments.xml")
         if data is None:
@@ -457,8 +474,9 @@ class Document:
         ranges: dict[str, list[str]] = {}
         whole: dict[str, str] = {}
         offsets: dict[str, int] = {}
+        paragraph_ns: dict[str, int] = {}
         current = None
-        for p in self.doc.iter(_tag(W, "p")):
+        for n, p in enumerate(self.doc.iter(_tag(W, "p"))):
             own = next(
                 (
                     b.get(_tag(W, "name"))
@@ -476,11 +494,13 @@ class Document:
                     anchors[cid] = current
                     open_ids.add(cid)
                     ranges.setdefault(cid, [])
+                    paragraph_ns[cid] = n
                     offsets[cid] = len("".join(para_text))
                 elif el.tag == _tag(W, "commentRangeEnd"):
                     open_ids.discard(cid)
                 elif el.tag == _tag(W, "commentReference"):
                     anchors.setdefault(cid, current)
+                    paragraph_ns.setdefault(cid, n)
                 elif el.tag == _tag(W, "t") and not _in(
                     self._parents, el, p, _tag(W, "del")
                 ):
@@ -524,6 +544,8 @@ class Document:
                     bookmark=anchors.get(cid),
                     highlight=highlight,
                     highlight_occ=occ,
+                    paragraph_n=paragraph_ns.get(cid),
+                    paragraph_offset=offsets.get(cid, 0),
                 )
             )
         # Resolved is recorded on the root; replies inherit it

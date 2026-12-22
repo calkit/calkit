@@ -32,9 +32,9 @@ environments:
     kind: uv-venv
     path: requirements.txt
     python: "3.13"
-  texlive:
-    kind: docker
-    image: ghcr.io/calkit/latex:0.1.8
+  latex:
+    kind: texlive
+    release: 2025
 
 # Define the pipeline
 pipeline:
@@ -60,7 +60,7 @@ pipeline:
     build-paper:
       kind: latex
       target_path: paper/paper.tex
-      environment: texlive
+      environment: latex
       inputs:
         - figures/fig1.png
         - references.bib
@@ -161,65 +161,27 @@ The full set of properties for each of these objects is listed under
 All stage declarations require a `kind`,
 many require an `environment` (others have a default, usually `_system`),
 and all can specify `inputs` and `outputs`.
-The different kinds of stages and their unique attributes are listed below.
-For more details, see `calkit.models.pipeline`.
+Each kind's own attributes are listed in the
+[stage kind reference](#pipeline-stage-kind-reference) below.
 
 <!-- TODO: needs human review -->
 
-### `python-script`
-
-- `script_path`
-- `args` (list, optional)
-- `environment` (optional; without it, the script runs in the environment
-  it [declares itself](../environments.md#scripts-that-declare-their-own))
-
-### `shell-command`
-
-- `command`
-- `shell` (optional, e.g., `bash`, `sh`, `zsh`; default: `bash`)
-
-### `shell-script`
-
-- `script_path`
-- `shell` (optional, e.g., `bash`, `sh`, `zsh`; default: `bash`)
-- `args` (list, optional)
-
-### `matlab-script`
-
-- `script_path`
-
-### `latex`
-
-- `target_path`
-
-### `docker-command`
-
-- `command`
-
-### `r-script`
-
-- `script_path`
-- `args` (list, optional)
-
-### `julia-script`
-
-- `script_path`
-- `args`
-
-### `julia-command`
-
-- `command`
+A `python-script` stage without an `environment`
+runs in the environment the script
+[declares itself](../environments.md#scripts-that-declare-their-own).
+A `markdown` stage is sourced from a Markdown file's annotated code blocks;
+see [Runnable Markdown](markdown.md).
+A `manual-step` stage asks someone to do a step by hand,
+e.g., exporting a figure from an app;
+see [Manual steps](manual-steps.md).
 
 <!-- TODO: needs human review -->
 
 ### `mermaid-export`
 
-- `source_path`, e.g., `figures/setup.mmd`
-- `outputs`, one PDF, SVG, or PNG
-- `config_path` (optional, a Mermaid configuration JSON, e.g., for its theme)
-
-Draws a [Mermaid](https://mermaid.js.org) diagram, e.g., a PDF to include
-in a paper.
+Draws a [Mermaid](https://mermaid.js.org) diagram from `source_path`,
+e.g., `figures/setup.mmd`, into its one output, a PDF, SVG, or PNG,
+e.g., to include in a paper.
 The Mermaid CLI comes from the stage's `environment`,
 an [npm or Bun environment](../environments.md#javascript-npm-and-bun)
 with `@mermaid-js/mermaid-cli`,
@@ -265,13 +227,6 @@ requirements:
 
 Use the font's family name, as a font viewer shows it,
 e.g., `Charis SIL` rather than `CharisSIL`.
-
-### `markdown`
-
-- `target_path`
-
-A stage sourced from a Markdown file's annotated code blocks;
-see [Runnable Markdown](markdown.md).
 
 ## Iteration
 
@@ -623,7 +578,8 @@ as they usually are; otherwise, it's rerun when any of them do.
 The `calkit xr` command, which stands for "execute and record,"
 can be used to automatically generate pipeline stages and environments from
 scripts (Python, MATLAB, Julia, R, and shell),
-notebooks, LaTeX source files, or shell commands.
+notebooks, documents (LaTeX, Typst, Quarto, and MyST Markdown),
+or shell commands.
 
 For example, if you have a Python script in `scripts/run.py`, you can
 call:
@@ -643,15 +599,24 @@ or any input files have changed, and rerun if so.
 
 ### What commands work best with `xr`
 
+<!-- TODO: needs human review -->
+
 `xr` works best when your command has a clear executable and arguments,
 or when the first argument is a recognized file type (for example `.py`,
-`.ipynb`, `.tex`, `.jl`, `.R`, `.m`, `.sh`).
+`.ipynb`, `.tex`, `.typ`, `.qmd`, `.md`, `.jl`, `.R`, `.m`, `.sh`).
+A `.typ` file becomes a `typst` stage, a `.qmd` file a `quarto` stage,
+and a `.md` file a `myst` stage,
+each built with this machine's tools unless another environment is named.
+
+<!-- TODO: needs human review -->
 
 For Docker commands:
 
 - `docker run` commands are supported.
 - For some CLI-style images (for example Mermaid CLI), Calkit converts the
   command into a `command` stage and configures Docker `entrypoint` mode.
+  For Mermaid diagrams, a [`mermaid-export`](#mermaid-export) stage is
+  the recommended route instead, since it needs no Docker.
 - For other images, Calkit keeps a `shell-command` stage, infers a Docker
   environment from the image, and stores the inner command (the command run
   inside the container) as the stage command.
@@ -1203,6 +1168,9 @@ each and each goes out of date on its own.
 ### `sbatch`
 
 Model class: `SBatchStage`
+
+Deprecated: use a `shell-script` stage with `scheduler`,
+which `sbatch` stages are rewritten into when the pipeline compiles.
 
 | Kind-specific parameter | Type                          | Required | Default | Description                                             |
 | ----------------------- | ----------------------------- | -------- | ------- | ------------------------------------------------------- |

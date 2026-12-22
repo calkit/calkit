@@ -3506,6 +3506,10 @@ class JuliaCommandStage(Stage):
 # the union entry, the ``plain_ok_kinds`` carve-out, and
 # ``convert_sbatch_stages`` to remove the legacy complexity.
 class SBatchStage(Stage):
+    """Deprecated: use a ``shell-script`` stage with ``scheduler``,
+    which ``sbatch`` stages are rewritten into when the pipeline compiles.
+    """
+
     kind: Literal["sbatch"] = "sbatch"
     script_path: RelativeChildPathString = Field(
         description="Path to the script to submit."

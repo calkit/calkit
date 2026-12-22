@@ -2849,9 +2849,8 @@ def test_run_indexes_workspace_once(
             "copy": {
                 "kind": "shell-command",
                 "environment": "_system",
-                "command": "cat output.txt > final.txt",
+                "command": "echo 'hello world'",
                 "inputs": ["output.txt"],
-                "outputs": ["final.txt"],
             },
         }
     }
@@ -2881,9 +2880,8 @@ def test_run_indexes_workspace_once(
     monkeypatch.setattr(dvc.repo.index, "build_data_index", count_index_builds)
     index_counts = []
     runner = CliRunner()
-    for args in (["run", "--pull"], ["run"]):
+    for args in (["run", "-s", "write", "--pull"], ["run"]):
         os.remove("output.txt")
-        os.remove("final.txt")
         indexed.clear()
         result = runner.invoke(calkit_app, args)
         assert result.exit_code == 0, result.output

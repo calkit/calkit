@@ -33,7 +33,8 @@ Want to reproduce a figure from an old slide deck but lost
 track of how it was made?
 
 Calkit allows you to connect calculations or computations done
-in any programming language to many different document formats,
+all kinds of environments and programming languages
+to many different document formats,
 assembling them into a
 [_single-button reproducible_](https://doi.org/10.1190/1.1822162) pipeline.
 Every figure, table, and value is traceable back to its origin,

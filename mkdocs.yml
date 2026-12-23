@@ -137,6 +137,8 @@ markdown_extensions:
   - admonition
   - attr_list
   - pymdownx.blocks.caption
+  - pymdownx.arithmatex:
+      generic: true
   - pymdownx.highlight:
       anchor_linenums: true
       line_spans: __span
@@ -155,6 +157,10 @@ plugins:
 
 extra_css:
   - stylesheets/extra.css
+
+extra_javascript:
+  - javascripts/mathjax.js
+  - https://unpkg.com/mathjax@3.2.2/es5/tex-mml-chtml.js
 
 extra:
   analytics:

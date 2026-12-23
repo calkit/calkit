@@ -6,7 +6,7 @@ It's also a great choice to use in a Calkit pipeline to produce
 papers and theses since it can easily include figures, tables, and
 even numerical result values produced in other stages,
 so there's no need to copy/paste them in, like you might in
-like Microsoft Word.
+Microsoft Word.
 
 For one-off compilation,
 Calkit offers a `calkit latex build` command,
@@ -111,18 +111,9 @@ the environment lists them under `packages` from the start.
 
 ## Packages
 
-Calkit's LaTeX image includes the packages used by common journal classes
-and most papers,
-which makes it a fraction of the size of a full TeX Live distribution.
-If a document uses a package the image doesn't include,
-`calkit latex build` will install it the first time it's needed.
-Installed packages are kept in the project in `.calkit/local/texmf`,
-which is ignored by Git,
-so they don't need to be installed again on the next build.
-
 <!-- TODO: needs human review -->
 
-Packages are only installed automatically in a
+Packages are installed automatically in a
 [TeX Live environment](environments.md#tex-live),
 whose lock gains them,
 or a Docker environment built from Calkit's image.
@@ -132,6 +123,15 @@ one, and otherwise a TeX Live environment Calkit keeps for the machine
 in `~/.calkit/texlive`.
 For other images or a LaTeX distribution installed on your machine,
 you'll need to install packages the usual way.
+
+Calkit's LaTeX Docker image includes the packages
+used by common journal classes and most papers,
+which makes it a fraction of the size of a full TeX Live distribution.
+If a document built with it uses a package the image doesn't include,
+`calkit latex build` will install it the first time it's needed.
+Installed packages are kept in the project in `.calkit/local/texmf`,
+which is ignored by Git,
+so they don't need to be installed again on the next build.
 
 ## Inputs
 

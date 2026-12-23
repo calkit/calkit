@@ -1771,12 +1771,10 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
             (collab_headers, 200),
             (reader_headers, 403),
         ]:
-            r = client.get(
-                f"{base}/google/files/{pid}/document", headers=headers
-            )
+            r = client.get(f"{base}/google/docs/{pid}", headers=headers)
             assert r.status_code == status_code, r.text
             r = client.post(
-                f"{base}/google/files/{pid}/document/edits",
+                f"{base}/google/docs/{pid}/edits",
                 headers=headers,
                 json={"requests": [], "revision_id": "r1"},
             )

@@ -2795,7 +2795,7 @@ export class UsersService {
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/user/google/files/{file_id}/document",
+      url: "/user/google/docs/{file_id}",
       ...options,
       ...params,
     })
@@ -2838,7 +2838,7 @@ export class UsersService {
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/user/google/files/{file_id}/document/edits",
+      url: "/user/google/docs/{file_id}/edits",
       ...options,
       ...params,
       headers: {
@@ -6946,7 +6946,7 @@ export class ProjectsService {
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/document",
+      url: "/projects/{owner_name}/{project_name}/google/docs/{file_id}",
       ...options,
       ...params,
     })
@@ -6993,7 +6993,7 @@ export class ProjectsService {
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/document/edits",
+      url: "/projects/{owner_name}/{project_name}/google/docs/{file_id}/edits",
       ...options,
       ...params,
       headers: {

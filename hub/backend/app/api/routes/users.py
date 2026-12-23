@@ -1562,7 +1562,7 @@ def put_user_google_presentation_components(
     return GoogleComponentsPutResponse.model_validate(resp)
 
 
-@router.get("/user/google/files/{file_id}/document")
+@router.get("/user/google/docs/{file_id}")
 def get_user_google_document(
     file_id: str, session: SessionDep, current_user: CurrentUser
 ) -> GoogleDocument:
@@ -1575,7 +1575,7 @@ def get_user_google_document(
     return GoogleDocument.model_validate(document)
 
 
-@router.post("/user/google/files/{file_id}/document/edits")
+@router.post("/user/google/docs/{file_id}/edits")
 def post_user_google_document_edits(
     file_id: str,
     req: GoogleDocumentEditsPost,

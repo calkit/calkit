@@ -11480,7 +11480,7 @@ export type GetUserGoogleDocumentData = {
     file_id: string
   }
   query?: never
-  url: "/user/google/files/{file_id}/document"
+  url: "/user/google/docs/{file_id}"
 }
 
 export type GetUserGoogleDocumentErrors = {
@@ -11512,7 +11512,7 @@ export type PostUserGoogleDocumentEditsData = {
     file_id: string
   }
   query?: never
-  url: "/user/google/files/{file_id}/document/edits"
+  url: "/user/google/docs/{file_id}/edits"
 }
 
 export type PostUserGoogleDocumentEditsErrors = {
@@ -15148,7 +15148,7 @@ export type GetProjectGoogleDocumentData = {
     file_id: string
   }
   query?: never
-  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/document"
+  url: "/projects/{owner_name}/{project_name}/google/docs/{file_id}"
 }
 
 export type GetProjectGoogleDocumentErrors = {
@@ -15188,7 +15188,7 @@ export type PostProjectGoogleDocumentEditsData = {
     file_id: string
   }
   query?: never
-  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/document/edits"
+  url: "/projects/{owner_name}/{project_name}/google/docs/{file_id}/edits"
 }
 
 export type PostProjectGoogleDocumentEditsErrors = {

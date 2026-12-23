@@ -34,11 +34,11 @@ the one it'd be exported as, e.g., `paper/paper.pdf`,
 with the stage that builds it;
 one built into a site, e.g., with Quarto or MyST, is listed by its source.
 
-## Citing project components
+## Including project components
 
 <!-- TODO: needs human review -->
 
-LaTeX, Quarto, MyST, Typst, and Markdown documents cite values from results
+LaTeX, Quarto, MyST, Typst, and Markdown documents include values from results
 files by their path in the project with the same `ckvalue` vocabulary:
 `\ckvalue` in [LaTeX](../latex.md#including-project-components),
 the `ckvalue` shortcode in [Quarto](../quarto.md#values-from-the-pipeline),
@@ -54,7 +54,7 @@ and other files by path with `ckfigure`, `cktable`, and `ckinclude`.
 
 <!-- TODO: needs human review -->
 
-A LaTeX, Quarto, MyST, or Typst document's stage depends on what it cites,
+A LaTeX, Quarto, MyST, or Typst document's stage depends on what it includes,
 found by reading it,
 so `calkit run` builds it after the stages that produce those,
 and again whenever one changes.

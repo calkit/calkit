@@ -4,7 +4,7 @@
 
 ![Calkit connected to Overleaf](img/calkit-overleaf.png)
 
-Calkit keeps your calculations connected to your documents and collaborators.
+Calkit connects calculations to documents, and to collaborators.
 
 Are you tired of copying and pasting figures and results from Jupyter
 Notebooks into Overleaf, worrying if you missed anything?
@@ -23,7 +23,8 @@ This is particularly helpful when working with AI coding agents,
 who will happily produce outputs
 [without showing how they did it](https://petebachant.me/ai-agent-repro/).
 
-Analysis and writing can stay separate, but connected;
+Unlike literate programming tools that keep code and prose together in
+the same file, Calkit allows them to be separate but connected;
 modular, not siloed.
 
 Head over to [calkit.io](https://calkit.io) and/or install the CLI to get

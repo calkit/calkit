@@ -61,11 +61,11 @@ To tell which of these something is, ask where it can be edited.
 
 A file comes from one of three places:
 
-|             | Where to edit it                | Examples                                                             | Bring up to date with       |
-| ----------- | ------------------------------- | -------------------------------------------------------------------- | --------------------------- |
-| **Written** | The file itself                 | A script, a paper's text                                             | Nothing                     |
-| **Stage**   | What it's made from             | A script's figure, a paper's PDF, a Google Drawing exported to a PNG | `calkit run`                |
-| **Import**  | The original, which isn't yours | A script or a figure from another repo                               | `calkit sync import <path>` |
+|             | Where to edit it                | Examples                                                             | Bring up to date with         |
+| ----------- | ------------------------------- | -------------------------------------------------------------------- | ----------------------------- |
+| **Written** | The file itself                 | A script, a paper's text                                             | Nothing                       |
+| **Stage**   | What it's made from             | A script's figure, a paper's PDF, a Google Drawing exported to a PNG | `calkit run`                  |
+| **Import**  | The original, which isn't yours | A script or a figure from another repo                               | `calkit update import <path>` |
 
 Wherever it comes from, it can be connected to others in two ways:
 
@@ -157,8 +157,7 @@ and `calkit status -c syncs` checks each system for new edits first.
 - For a Google Docs document,
   `calkit new google-docs-sync <url> <path>` sets one up with a Markdown
   file.
-- For Overleaf, `calkit overleaf import` does,
-  which despite its name makes a sync, not an import,
+- For Overleaf, `calkit new overleaf-sync <url> <folder>` does,
   or `calkit overleaf link` for a paper already in the project.
 
 ### Imports
@@ -171,8 +170,8 @@ since a new one can change results.
 - **To see if there's a newer version**,
   run `calkit status -c imports`.
   `calkit pull` says so too.
-- **To bring one in**, run `calkit sync import <path>`,
-  or `calkit sync import --all`.
+- **To bring one in**, run `calkit update import <path>`,
+  or `calkit update import --all`.
   Stages that use it are then out of date.
   A dataset stored with DVC is imported again instead,
   with `calkit import dataset`.

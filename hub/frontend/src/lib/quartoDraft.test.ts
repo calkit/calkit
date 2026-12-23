@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   UNREAD_NOTE,
+  dropFrontMatterFiles,
   replaceInDraft,
   shieldBlocks,
   shieldLatex,
@@ -176,5 +177,56 @@ describe("shieldLatex", () => {
     // Nothing to show that way changes nothing
     const plain = toDraft("# Title\n\nText with $x^{2}$.\n")
     expect(shieldLatex(plain)).toEqual(plain)
+  })
+})
+
+describe("dropFrontMatterFiles", () => {
+  it("leaves out front matter lines naming the files given", () => {
+    const draft = toDraft(
+      [
+        "---",
+        "title: A",
+        "bibliography: ../refs.bib",
+        'csl: "style.csl"',
+        "format:",
+        "  html:",
+        "    css: a.css",
+        "---",
+        "",
+        "bibliography: ../refs.bib",
+      ].join("\n"),
+    )
+    const out = dropFrontMatterFiles(
+      draft,
+      new Set(["../refs.bib", "style.csl"]),
+    )
+    expect(out.dropped).toEqual([
+      { line: 3, name: "../refs.bib" },
+      { line: 4, name: "style.csl" },
+    ])
+    expect(out.draft.text.split("\n")).toEqual([
+      "---",
+      "title: A",
+      "",
+      "",
+      "format:",
+      "  html:",
+      "    css: a.css",
+      "---",
+      "",
+      "bibliography: ../refs.bib",
+    ])
+    expect(out.draft.lines).toEqual(draft.lines)
+    // One of a list, then the last of it, which takes its key along
+    const listed = toDraft("---\nbibliography:\n  - a.bib\n  - b.bib\n---\n")
+    const one = dropFrontMatterFiles(listed, new Set(["a.bib"]))
+    expect(one.draft.text).toBe("---\nbibliography:\n\n  - b.bib\n---\n")
+    const both = dropFrontMatterFiles(listed, new Set(["a.bib", "b.bib"]))
+    expect(both.draft.text).toBe("---\n\n\n\n---\n")
+    expect(both.dropped.map((d) => d.line)).toEqual([3, 4])
+    // None named, or no front matter, changes nothing
+    expect(dropFrontMatterFiles(draft, new Set(["x.bib"])).draft).toBe(draft)
+    const bare = toDraft("bibliography: a.bib\n")
+    expect(dropFrontMatterFiles(bare, new Set(["a.bib"])).draft).toBe(bare)
   })
 })

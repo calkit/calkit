@@ -92,6 +92,46 @@ export function wrapMathEnvironments(text: string): string {
   return lines.join("\n")
 }
 
+const LIST_ITEM = /^\s*-(\s|$)/
+
+/**
+ * A draft without the lines of its front matter that name the files given,
+ * e.g., a bibliography that isn't there, and where in the source those
+ * were. No line is added or removed.
+ */
+export function dropFrontMatterFiles(
+  draft: Draft,
+  names: Set<string>,
+): { draft: Draft; dropped: { line: number; name: string }[] } {
+  const lines = draft.text.split("\n")
+  const dropped: { line: number; name: string }[] = []
+  if (lines[0]?.trim() !== "---") return { draft, dropped }
+  const end = lines.findIndex((l, i) => i > 0 && /^(---|\.\.\.)\s*$/.test(l))
+  for (let i = 1; i < end; i++) {
+    const value = /^\s*(?:-|[\w-]+:)\s*(.*?)\s*$/
+      .exec(lines[i])?.[1]
+      .replace(/^(["'])(.*)\1$/, "$2")
+    if (!value || !names.has(value)) continue
+    dropped.push({ line: draft.lines[i], name: value })
+    const item = LIST_ITEM.test(lines[i])
+    lines[i] = ""
+    // A list left with nothing in it goes too
+    let above = i - 1
+    while (above > 0 && !lines[above].trim()) above--
+    let below = i + 1
+    while (below < end && !lines[below].trim()) below++
+    if (
+      item &&
+      /^\s*[\w-]+:\s*$/.test(lines[above]) &&
+      (below >= end || !LIST_ITEM.test(lines[below]))
+    ) {
+      lines[above] = ""
+    }
+  }
+  if (!dropped.length) return { draft, dropped }
+  return { draft: { text: lines.join("\n"), lines: draft.lines }, dropped }
+}
+
 // A LaTeX command with arguments in braces, nested once at most
 const LATEX_COMMAND =
   /\\[a-zA-Z]+\*?(?:\[[^\]\n]*\])*(?:\{(?:[^{}\n]|\{[^{}\n]*\})*\})+/g

@@ -23,6 +23,7 @@ import {
 import { orderAttributes } from "./quartoComments"
 import {
   type Draft,
+  dropFrontMatterFiles,
   replaceInDraft,
   shieldBlocks,
   shieldLatex,
@@ -52,6 +53,12 @@ const unread = new Map<string, Map<string, string>>()
 // Those that only rendered with their raw LaTeX shown as written, which
 // every render after does
 const latexShown = new Set<string>()
+// Files each one's front matter names that aren't there, as it names them,
+// with what Quarto said, which every render after leaves out
+const missing = new Map<string, Map<string, string>>()
+// Files copied to where Quarto looks for them, by where they are: it joins
+// a document's folder twice onto a citation style beside the document
+const copies = new Map<string, string>()
 
 function start(): Promise<void> {
   ready ??= init().then(() => {
@@ -343,14 +350,33 @@ async function renderDraft(
     }
     return shielded
   }
-  // The documents as this render starts with them: raw LaTeX shown as
-  // written in those given, and each without its parts known to be
-  // unreadable
+  // A document without the files given that its front matter names, which
+  // aren't there
+  const dropFiles = (docPath: string, names: Map<string, string>) => {
+    const current = working.get(docPath) ?? drafts.get(docPath)
+    if (!current) return false
+    const { draft, dropped } = dropFrontMatterFiles(
+      current,
+      new Set(names.keys()),
+    )
+    if (!dropped.length) return false
+    working.set(docPath, draft)
+    vfs_add_file(docPath, draft.text)
+    for (const { line, name } of dropped) {
+      const message = `Not in draft: ${names.get(name)}`
+      problems.push({ path: docPath, line, column: 1, message })
+    }
+    return true
+  }
+  // The documents as this render starts with them: without files known to
+  // be missing, raw LaTeX shown as written in those given, and each without
+  // its parts known to be unreadable
   const begin = (withLatex: Iterable<string>) => {
     working.clear()
     problems.length = 0
+    for (const [docPath, names] of missing) dropFiles(docPath, names)
     for (const docPath of withLatex) {
-      const draft = drafts.get(docPath)
+      const draft = working.get(docPath) ?? drafts.get(docPath)
       if (!draft) continue
       const shown = shieldLatex(draft)
       working.set(docPath, shown)
@@ -364,12 +390,55 @@ async function renderDraft(
       )
     }
   }
+  // Whether a file Quarto says it can't find was dealt with: copied to
+  // where it looks, or, if it's not there at all, left out
+  const recoverFile = (error: string) => {
+    const found = /(Bibliography|CSL style) file '([^']+)' not found/.exec(
+      error,
+    )
+    if (!found) return false
+    const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""
+    const named = getFilePath(found[2])
+    const parts: string[] = []
+    for (const part of named.split("/")) {
+      if (part === "..") parts.pop()
+      else if (part !== ".") parts.push(part)
+    }
+    const sought = parts.join("/")
+    // Where it is, if its folder was joined on twice
+    const there =
+      dir && sought.startsWith(`${dir}/${dir}/`)
+        ? sought.slice(dir.length + 1)
+        : null
+    const text = there && !copies.has(there) ? readText(there) : null
+    if (there && text !== null) {
+      copies.set(there, sought)
+      vfs_add_file(sought, text)
+      return true
+    }
+    const name =
+      dir && named.startsWith(`${dir}/`) ? named.slice(dir.length + 1) : named
+    const what = `${found[1].toLowerCase()} file ${name} not found`
+    if (!dropFiles(path, new Map([[name, what]]))) return false
+    if (!missing.has(path)) missing.set(path, new Map())
+    missing.get(path)!.set(name, what)
+    return true
+  }
+  // Rendered, again each time a file it couldn't find is dealt with
+  const run = async () => {
+    let result = JSON.parse(await render_qmd(path))
+    for (let n = 0; !result.success && n < MAX_ROUNDS; n++) {
+      if (!recoverFile(String(result.error ?? ""))) break
+      result = JSON.parse(await render_qmd(path))
+    }
+    return result
+  }
   // Documents the render touched, to put back as they were
   const touched = new Set<string>()
   try {
     begin(latexShown)
     for (const docPath of working.keys()) touched.add(docPath)
-    let result = JSON.parse(await render_qmd(path))
+    let result = await run()
     // Raw LaTeX is most of what Quarto 2 can't read, and it says so a few
     // places at a time, so all of it goes first
     const withLatex =
@@ -382,7 +451,7 @@ async function renderDraft(
         : []
     if (withLatex.length) {
       begin([...latexShown, ...withLatex])
-      result = JSON.parse(await render_qmd(path))
+      result = await run()
     }
     // What's newly left out, kept only if leaving it out works
     const found: [string, string, string][] = []
@@ -412,7 +481,7 @@ async function renderDraft(
         changed ||= Boolean(current && shielded.length)
       }
       if (!changed || round === MAX_ROUNDS) break
-      result = JSON.parse(await render_qmd(path))
+      result = await run()
     }
     if (!result.success) {
       const error = String(result.error ?? "Render failed").replace(ANSI, "")
@@ -470,8 +539,12 @@ self.onmessage = async (event: MessageEvent<PreviewRequest>) => {
     const entries = Object.entries(msg.files)
     tryEach(entries, ([path, content]) => {
       if (isDoc(path)) return
+      // One that wasn't there may be now
+      missing.clear()
       if (typeof content === "string") {
         vfs_add_file(path, content)
+        const copy = copies.get(path)
+        if (copy) vfs_add_file(copy, content)
       } else {
         vfs_add_binary_file(path, content)
       }

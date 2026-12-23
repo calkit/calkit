@@ -56,7 +56,7 @@ calkit new google-slides --title "My poster" --kind poster \
 To add a presentation you already have, use its URL:
 
 ```sh
-calkit import google-slides https://docs.google.com/presentation/d/... \
+calkit new google-slides-export-stage https://docs.google.com/presentation/d/... \
     -o talk/talk.pdf -o talk/talk.pptx
 ```
 
@@ -66,7 +66,7 @@ Any Google Slides, Drawings, Docs, or Sheets file can be exported to the
 project by its URL, to one or more files whose extensions say the format:
 
 ```sh
-calkit import google-drawings https://docs.google.com/drawings/d/... \
+calkit new google-drawings-export-stage https://docs.google.com/drawings/d/... \
     -o figures/overview.png -o figures/overview.pdf
 ```
 
@@ -313,7 +313,7 @@ nor can edits to text with suggestions waiting,
 or to a document with several tabs.
 If the file has any of those, the sync says where and changes nothing.
 
-`calkit import google-docs` is different:
+`calkit new google-docs-export-stage` is different:
 it adds a stage that exports the document,
 which overwrites any edits made to the file in the project.
 If one already exports the document to the file,

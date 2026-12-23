@@ -16,6 +16,7 @@ import typer
 
 import calkit
 from calkit.cli import raise_error, warn
+from calkit.cli.new import new_app
 
 import_app = typer.Typer(no_args_is_help=True)
 
@@ -339,7 +340,7 @@ def import_path(
     setup script shared between projects. The copy is committed here, so
     the project stays self-contained and the pipeline can depend on it;
     the entry records the source so it can be refreshed with 'calkit
-    sync import' and so the file isn't one whose origin nobody knows.
+    update import' and so the file isn't one whose origin nobody knows.
     """
     from pydantic import TypeAdapter
 
@@ -385,7 +386,7 @@ def import_path(
     if found is not None and not overwrite:
         raise_error(
             f"A {found[0]} entry already exists at '{dest_path}'; pass "
-            "--overwrite to replace it, or use 'calkit sync import' to "
+            "--overwrite to replace it, or use 'calkit update import' to "
             "refresh it from where it came from"
         )
     if os.path.exists(dest_path) and not overwrite:
@@ -817,8 +818,11 @@ GoogleNoRun = Annotated[
 ]
 
 
-# One command per Google app, as for 'calkit export'
-@import_app.command(name="google-slides")
+# One command per Google app, as for 'calkit export'. These were under
+# 'calkit import', which still works, but what they make is a stage, not an
+# import, which stays as it is until asked.
+@new_app.command(name="google-slides-export-stage")
+@import_app.command(name="google-slides", hidden=True)
 def import_google_slides(
     url: GoogleUrl,
     outputs: GoogleOutputs,
@@ -857,7 +861,8 @@ def import_google_slides(
     )
 
 
-@import_app.command(name="google-drawings")
+@new_app.command(name="google-drawings-export-stage")
+@import_app.command(name="google-drawings", hidden=True)
 def import_google_drawings(
     url: GoogleUrl,
     outputs: GoogleOutputs,
@@ -880,7 +885,8 @@ def import_google_drawings(
     )
 
 
-@import_app.command(name="google-docs")
+@new_app.command(name="google-docs-export-stage")
+@import_app.command(name="google-docs", hidden=True)
 def import_google_docs(
     url: GoogleUrl,
     outputs: GoogleOutputs,
@@ -910,7 +916,8 @@ def import_google_docs(
     )
 
 
-@import_app.command(name="google-sheets")
+@new_app.command(name="google-sheets-export-stage")
+@import_app.command(name="google-sheets", hidden=True)
 def import_google_sheets(
     url: GoogleUrl,
     outputs: GoogleOutputs,

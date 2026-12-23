@@ -118,3 +118,32 @@ def test_load_dotenv(tmp_path, monkeypatch):
     load_dotenv()
     assert os.environ["CK_TEST_FROM_DOTENV"] == "1"
     monkeypatch.delenv("CK_TEST_FROM_DOTENV")
+
+
+def test_renamed_commands():
+    """Old names still work, but only the new ones are shown."""
+    from typer.main import get_command
+
+    from calkit.cli.main import app
+
+    def find(*names):
+        cmd = get_command(app)
+        for name in names:
+            cmd = cmd.get_command(None, name)
+            assert cmd is not None, names
+        return cmd
+
+    renames = {
+        ("overleaf", "import"): ("new", "overleaf-sync"),
+        ("sync", "import"): ("update", "import"),
+    }
+    for kind in ["slides", "drawings", "docs", "sheets"]:
+        new = ("new", f"google-{kind}-export-stage")
+        renames["import", f"google-{kind}"] = new
+    for old_name, new_name in renames.items():
+        old, new = find(*old_name), find(*new_name)
+        assert old.hidden and not new.hidden
+        assert [p.opts for p in old.params] == [p.opts for p in new.params]
+        assert old.help == new.help
+    # This isn't renamed, since it makes a new presentation
+    assert not find("new", "google-slides").hidden

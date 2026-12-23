@@ -85,8 +85,7 @@ from calkit.cli.overleaf import overleaf_app
 from calkit.cli.quarto import quarto_app
 from calkit.cli.scheduler import scheduler_app
 from calkit.cli.show import show_app
-from calkit.cli.sync import sync_app
-from calkit.cli.update import update_app
+from calkit.cli.sync import sync_app, update_app
 
 app = typer.Typer(
     cls=AliasGroup,
@@ -1277,7 +1276,7 @@ def get_status(
             )
             for s in import_statuses
         ):
-            typer.echo("Run 'calkit sync import <path>' to bring one in.")
+            typer.echo("Run 'calkit update import <path>' to bring one in.")
         typer.echo()
     if sync_statuses or sync_problem or categories == ["syncs"]:
         from calkit.syncs import APPS, describe_status
@@ -2957,7 +2956,7 @@ def pull(
     if updated:
         typer.echo(
             f"{len(updated)} import(s) have a newer version at their "
-            f"source: {', '.join(updated)}; run 'calkit sync import "
+            f"source: {', '.join(updated)}; run 'calkit update import "
             "<path>' to bring one in"
         )
     # Google files edited since they were exported

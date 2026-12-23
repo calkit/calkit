@@ -1642,7 +1642,7 @@ def new_google_docs_sync(
 
     The file is written from the document, and 'calkit sync' then brings
     edits in from Google Docs and sends the project's. To only bring them in,
-    use 'calkit import google-docs'.
+    use 'calkit new google-docs-export-stage'.
     """
     from calkit.syncs import new_google_docs_sync
 

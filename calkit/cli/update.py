@@ -575,7 +575,7 @@ def update_markdown(
     including one written from the project root like /images/fig.png, is
     checked against what the import fetched: it should exist and not have
     been edited since. Images are only checked, never changed; 'calkit
-    sync import' is what brings in a newer version.
+    update import' is what brings in a newer version.
     """
     import calkit.markdown
     import calkit.provenance
@@ -615,7 +615,7 @@ def update_markdown(
             if not os.path.isfile(image):
                 problems.append(
                     f"{path} shows {image}, imported from {source}, which "
-                    "does not exist; run 'calkit sync import' to fetch it"
+                    "does not exist; run 'calkit update import' to fetch it"
                 )
             elif calkit.provenance.local_edit(image, locks.get(image)):
                 problems.append(
@@ -2177,7 +2177,7 @@ def update_dataset(
             help=(
                 "Branch, tag, or commit to follow, e.g. 'main'. The commit "
                 "it resolves to is recorded in .calkit/imports.json by "
-                "'calkit sync import', not here."
+                "'calkit update import', not here."
             ),
         ),
     ] = None,
@@ -2288,7 +2288,7 @@ def update_dataset(
     if imported_from_git_rev is not None:
         warn(
             "--imported-from-git-rev is deprecated; the resolved commit is "
-            "recorded in .calkit/imports.json by 'calkit sync import'. Use "
+            "recorded in .calkit/imports.json by 'calkit update import'. Use "
             "--imported-from-git-ref to say what to follow."
         )
     created_by = _person_from_options(

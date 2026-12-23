@@ -847,7 +847,7 @@ def test_start_job(tmp_path, monkeypatch):
         + ["new", "project", ".", *hub, "--name", "dye"]
         + ["--title", "Dye fading", "--public"],
         calkit_cmd
-        + ["overleaf", "import", "https://www.overleaf.com/project/abc123"]
+        + ["new", "overleaf-sync", "https://www.overleaf.com/project/abc123"]
         + ["paper", "--kind", "journal-article"],
         calkit_cmd + ["save", "-a", "-m", "Add files from this machine"],
     ]

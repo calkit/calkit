@@ -891,53 +891,58 @@ calkit config github-codespace
 
 Create a new Calkit object.
 
-| Command                                                                   | Description                                                                                                                                                  |
-| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [`project`](#subcommand-new-create-project)                               | Create a new project.                                                                                                                                        |
-| [`figure\|fig`](#subcommand-new-create-figure-fig)                        | Create a new figure.                                                                                                                                         |
-| [`result`](#subcommand-new-create-result)                                 | Declare a new result.                                                                                                                                        |
-| [`presentation\|pres`](#subcommand-new-create-presentation-pres)          | Declare a new presentation, or, with a template, create one.                                                                                                 |
-| [`document\|doc`](#subcommand-new-create-document-doc)                    | Create a new document and a stage that builds it.                                                                                                            |
-| [`google-slides`](#subcommand-new-create-google-slides)                   | Create a Google Slides presentation and add it to the project, with a stage that exports it.                                                                 |
-| [`google-docs-sync`](#subcommand-new-create-google-docs-sync)             | Keep a Markdown file the same as a Google Docs document, so it can be edited in either place.                                                                |
-| [`question`](#subcommand-new-create-question)                             | Add a new question.                                                                                                                                          |
-| [`subproject`](#subcommand-new-create-subproject)                         | Create a subproject in a folder of this project.                                                                                                             |
-| [`ref-value`](#subcommand-new-create-ref-value)                           | Record a value a document quotes from a reference, to cite with \ckrefval.                                                                                   |
-| [`comment`](#subcommand-new-create-comment)                               | Start a review comment thread above a paragraph of a LaTeX, Typst, or Markdown document, or after the text it's about in a Quarto document, printing its ID. |
-| [`notebook\|nb`](#subcommand-new-create-notebook-nb)                      | Add a new notebook.                                                                                                                                          |
-| [`docker-env`](#subcommand-new-create-docker-env)                         | Create a new Docker environment.                                                                                                                             |
-| [`foreach-stage`](#subcommand-new-create-foreach-stage)                   | Create a new DVC 'foreach' stage.                                                                                                                            |
-| [`dataset`](#subcommand-new-create-dataset)                               | Create a new dataset.                                                                                                                                        |
-| [`publication\|pub`](#subcommand-new-create-publication-pub)              | Create a new publication.                                                                                                                                    |
-| [`conda-env`](#subcommand-new-create-conda-env)                           | Create a new Conda environment.                                                                                                                              |
-| [`uv-env`](#subcommand-new-create-uv-env)                                 | Create a new uv project environment.                                                                                                                         |
-| [`npm-env`](#subcommand-new-create-npm-env)                               | Create a new npm environment for JavaScript packages.                                                                                                        |
-| [`bun-env`](#subcommand-new-create-bun-env)                               | Create a new Bun environment for JavaScript packages, run with Bun rather than Node.                                                                         |
-| [`slurm-env`](#subcommand-new-create-slurm-env)                           | Create a new SLURM environment.                                                                                                                              |
-| [`pbs-env`](#subcommand-new-create-pbs-env)                               | Create a new PBS environment.                                                                                                                                |
-| [`uv-venv`](#subcommand-new-create-uv-venv)                               | Create a new uv virtual environment.                                                                                                                         |
-| [`venv`](#subcommand-new-create-venv)                                     | Create a new Python virtual environment with venv.                                                                                                           |
-| [`pixi-env`](#subcommand-new-create-pixi-env)                             | Create a new pixi virtual environment.                                                                                                                       |
-| [`julia-env`](#subcommand-new-create-julia-env)                           | Create a new Julia environment or add an existing one to calkit.yaml.                                                                                        |
-| [`renv`](#subcommand-new-create-renv)                                     | Create a new R environment with renv.                                                                                                                        |
-| [`texlive-env`](#subcommand-new-create-texlive-env)                       | Create a new TeX Live environment, which builds LaTeX documents without Docker or a system TeX.                                                              |
-| [`matlab-env`](#subcommand-new-create-matlab-env)                         | Create a new MATLAB environment, with a locked MATLAB release, products, project paths, and packages.                                                        |
-| [`octave-env`](#subcommand-new-create-octave-env)                         | Create a new Octave environment, with a locked Octave version, project paths, and packages from Octave's package index.                                      |
-| [`nix-env`](#subcommand-new-create-nix-env)                               | Create a new Nix flake-based environment.                                                                                                                    |
-| [`status`](#subcommand-new-create-status)                                 | Add a new project status to the log.                                                                                                                         |
-| [`python-script-stage`](#subcommand-new-create-python-script-stage)       | Add a stage to the pipeline that runs a Python script.                                                                                                       |
-| [`julia-script-stage`](#subcommand-new-create-julia-script-stage)         | Add a stage to the pipeline that runs a Julia script.                                                                                                        |
-| [`matlab-script-stage`](#subcommand-new-create-matlab-script-stage)       | Add a stage to the pipeline that runs a MATLAB script.                                                                                                       |
-| [`latex-stage`](#subcommand-new-create-latex-stage)                       | Add a stage to the pipeline that compiles a LaTeX document.                                                                                                  |
-| [`markdown-stage`](#subcommand-new-create-markdown-stage)                 | Add a stage to the pipeline from a Markdown file: its annotated code blocks, and optionally a PDF of it.                                                     |
-| [`typst-stage`](#subcommand-new-create-typst-stage)                       | Add a stage to the pipeline that compiles a Typst document.                                                                                                  |
-| [`quarto-stage`](#subcommand-new-create-quarto-stage)                     | Add a stage to the pipeline that renders a Quarto document.                                                                                                  |
-| [`myst-stage`](#subcommand-new-create-myst-stage)                         | Add a stage to the pipeline that builds a MyST project, or one document in it.                                                                               |
-| [`mermaid-stage`](#subcommand-new-create-mermaid-stage)                   | Add a stage to the pipeline that draws a Mermaid diagram.                                                                                                    |
-| [`jupyter-notebook-stage`](#subcommand-new-create-jupyter-notebook-stage) | Add a stage to the pipeline that runs a Jupyter notebook.                                                                                                    |
-| [`release`](#subcommand-new-create-release)                               | Create a new release.                                                                                                                                        |
-| [`workspace`](#subcommand-new-create-workspace)                           | Create another workspace for this project, e.g., to work on a change without disturbing this one.                                                            |
-| [`kit`](#subcommand-new-create-kit)                                       | Write a copy of a figure or document with a kit embedded.                                                                                                    |
+| Command                                                                               | Description                                                                                                                                                  |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [`project`](#subcommand-new-create-project)                                           | Create a new project.                                                                                                                                        |
+| [`figure\|fig`](#subcommand-new-create-figure-fig)                                    | Create a new figure.                                                                                                                                         |
+| [`result`](#subcommand-new-create-result)                                             | Declare a new result.                                                                                                                                        |
+| [`presentation\|pres`](#subcommand-new-create-presentation-pres)                      | Declare a new presentation, or, with a template, create one.                                                                                                 |
+| [`document\|doc`](#subcommand-new-create-document-doc)                                | Create a new document and a stage that builds it.                                                                                                            |
+| [`google-slides`](#subcommand-new-create-google-slides)                               | Create a Google Slides presentation and add it to the project, with a stage that exports it.                                                                 |
+| [`google-docs-sync`](#subcommand-new-create-google-docs-sync)                         | Keep a Markdown file the same as a Google Docs document, so it can be edited in either place.                                                                |
+| [`question`](#subcommand-new-create-question)                                         | Add a new question.                                                                                                                                          |
+| [`subproject`](#subcommand-new-create-subproject)                                     | Create a subproject in a folder of this project.                                                                                                             |
+| [`ref-value`](#subcommand-new-create-ref-value)                                       | Record a value a document quotes from a reference, to cite with \ckrefval.                                                                                   |
+| [`comment`](#subcommand-new-create-comment)                                           | Start a review comment thread above a paragraph of a LaTeX, Typst, or Markdown document, or after the text it's about in a Quarto document, printing its ID. |
+| [`notebook\|nb`](#subcommand-new-create-notebook-nb)                                  | Add a new notebook.                                                                                                                                          |
+| [`docker-env`](#subcommand-new-create-docker-env)                                     | Create a new Docker environment.                                                                                                                             |
+| [`foreach-stage`](#subcommand-new-create-foreach-stage)                               | Create a new DVC 'foreach' stage.                                                                                                                            |
+| [`dataset`](#subcommand-new-create-dataset)                                           | Create a new dataset.                                                                                                                                        |
+| [`publication\|pub`](#subcommand-new-create-publication-pub)                          | Create a new publication.                                                                                                                                    |
+| [`conda-env`](#subcommand-new-create-conda-env)                                       | Create a new Conda environment.                                                                                                                              |
+| [`uv-env`](#subcommand-new-create-uv-env)                                             | Create a new uv project environment.                                                                                                                         |
+| [`npm-env`](#subcommand-new-create-npm-env)                                           | Create a new npm environment for JavaScript packages.                                                                                                        |
+| [`bun-env`](#subcommand-new-create-bun-env)                                           | Create a new Bun environment for JavaScript packages, run with Bun rather than Node.                                                                         |
+| [`slurm-env`](#subcommand-new-create-slurm-env)                                       | Create a new SLURM environment.                                                                                                                              |
+| [`pbs-env`](#subcommand-new-create-pbs-env)                                           | Create a new PBS environment.                                                                                                                                |
+| [`uv-venv`](#subcommand-new-create-uv-venv)                                           | Create a new uv virtual environment.                                                                                                                         |
+| [`venv`](#subcommand-new-create-venv)                                                 | Create a new Python virtual environment with venv.                                                                                                           |
+| [`pixi-env`](#subcommand-new-create-pixi-env)                                         | Create a new pixi virtual environment.                                                                                                                       |
+| [`julia-env`](#subcommand-new-create-julia-env)                                       | Create a new Julia environment or add an existing one to calkit.yaml.                                                                                        |
+| [`renv`](#subcommand-new-create-renv)                                                 | Create a new R environment with renv.                                                                                                                        |
+| [`texlive-env`](#subcommand-new-create-texlive-env)                                   | Create a new TeX Live environment, which builds LaTeX documents without Docker or a system TeX.                                                              |
+| [`matlab-env`](#subcommand-new-create-matlab-env)                                     | Create a new MATLAB environment, with a locked MATLAB release, products, project paths, and packages.                                                        |
+| [`octave-env`](#subcommand-new-create-octave-env)                                     | Create a new Octave environment, with a locked Octave version, project paths, and packages from Octave's package index.                                      |
+| [`nix-env`](#subcommand-new-create-nix-env)                                           | Create a new Nix flake-based environment.                                                                                                                    |
+| [`status`](#subcommand-new-create-status)                                             | Add a new project status to the log.                                                                                                                         |
+| [`python-script-stage`](#subcommand-new-create-python-script-stage)                   | Add a stage to the pipeline that runs a Python script.                                                                                                       |
+| [`julia-script-stage`](#subcommand-new-create-julia-script-stage)                     | Add a stage to the pipeline that runs a Julia script.                                                                                                        |
+| [`matlab-script-stage`](#subcommand-new-create-matlab-script-stage)                   | Add a stage to the pipeline that runs a MATLAB script.                                                                                                       |
+| [`latex-stage`](#subcommand-new-create-latex-stage)                                   | Add a stage to the pipeline that compiles a LaTeX document.                                                                                                  |
+| [`markdown-stage`](#subcommand-new-create-markdown-stage)                             | Add a stage to the pipeline from a Markdown file: its annotated code blocks, and optionally a PDF of it.                                                     |
+| [`typst-stage`](#subcommand-new-create-typst-stage)                                   | Add a stage to the pipeline that compiles a Typst document.                                                                                                  |
+| [`quarto-stage`](#subcommand-new-create-quarto-stage)                                 | Add a stage to the pipeline that renders a Quarto document.                                                                                                  |
+| [`myst-stage`](#subcommand-new-create-myst-stage)                                     | Add a stage to the pipeline that builds a MyST project, or one document in it.                                                                               |
+| [`mermaid-stage`](#subcommand-new-create-mermaid-stage)                               | Add a stage to the pipeline that draws a Mermaid diagram.                                                                                                    |
+| [`jupyter-notebook-stage`](#subcommand-new-create-jupyter-notebook-stage)             | Add a stage to the pipeline that runs a Jupyter notebook.                                                                                                    |
+| [`release`](#subcommand-new-create-release)                                           | Create a new release.                                                                                                                                        |
+| [`workspace`](#subcommand-new-create-workspace)                                       | Create another workspace for this project, e.g., to work on a change without disturbing this one.                                                            |
+| [`kit`](#subcommand-new-create-kit)                                                   | Write a copy of a figure or document with a kit embedded.                                                                                                    |
+| [`google-slides-export-stage`](#subcommand-new-create-google-slides-export-stage)     | Add a Google Slides presentation to the project, with a stage that exports it, its PDFs as presentations.                                                    |
+| [`google-drawings-export-stage`](#subcommand-new-create-google-drawings-export-stage) | Add a Google Drawings drawing to the project, with a stage that exports it, its exports as figures.                                                          |
+| [`google-docs-export-stage`](#subcommand-new-create-google-docs-export-stage)         | Add a Google Docs document to the project, with a stage that exports it.                                                                                     |
+| [`google-sheets-export-stage`](#subcommand-new-create-google-sheets-export-stage)     | Add a Google Sheets spreadsheet to the project, with a stage that exports it.                                                                                |
+| [`overleaf-sync`](#subcommand-new-create-overleaf-sync)                               | Keep a folder the same as an Overleaf project, so its paper can be edited in either place.                                                                   |
 
 <a id="subcommand-new-create-project"></a>
 
@@ -1135,7 +1140,7 @@ Options:
 
 Keep a Markdown file the same as a Google Docs document, so it can be edited in either place.
 
-The file is written from the document, and 'calkit sync' then brings edits in from Google Docs and sends the project's. To only bring them in, use 'calkit import google-docs'.
+The file is written from the document, and 'calkit sync' then brings edits in from Google Docs and sends the project's. To only bring them in, use 'calkit new google-docs-export-stage'.
 
 Usage:
 
@@ -2318,6 +2323,151 @@ Options:
 | `--no-record`          | boolean | no       | False   | Don't record it as a Git tag, or push that tag.                                                                                            |
 | `--to-clipboard`, `-c` | boolean | no       | False   | Copy it to the clipboard, to paste into a chat or email.                                                                                   |
 
+<a id="subcommand-new-create-google-slides-export-stage"></a>
+
+#### `calkit new|create google-slides-export-stage`
+
+Add a Google Slides presentation to the project, with a stage that exports it, its PDFs as presentations.
+
+Usage:
+
+```text
+calkit new|create google-slides-export-stage [OPTIONS] URL
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description |
+| -------- | ---- | -------- | ------- | ----------- |
+| `url`    | str  | yes      |         | Its URL.    |
+
+Options:
+
+| Option           | Type      | Required | Default | Description                                                                           |
+| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
+| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
+| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
+| `--figure`       | list[str] | no       |         | Project figure to put in it, a PNG, JPEG, or GIF.                                     |
+| `--kind`         | str       | no       |         | Kind of presentation, either 'slides' or 'poster'.                                    |
+| `--no-commit`    | boolean   | no       | False   |                                                                                       |
+| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
+
+<a id="subcommand-new-create-google-drawings-export-stage"></a>
+
+#### `calkit new|create google-drawings-export-stage`
+
+Add a Google Drawings drawing to the project, with a stage that exports it, its exports as figures.
+
+Usage:
+
+```text
+calkit new|create google-drawings-export-stage [OPTIONS] URL
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description |
+| -------- | ---- | -------- | ------- | ----------- |
+| `url`    | str  | yes      |         | Its URL.    |
+
+Options:
+
+| Option           | Type      | Required | Default | Description                                                                           |
+| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
+| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
+| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
+| `--no-commit`    | boolean   | no       | False   |                                                                                       |
+| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
+
+<a id="subcommand-new-create-google-docs-export-stage"></a>
+
+#### `calkit new|create google-docs-export-stage`
+
+Add a Google Docs document to the project, with a stage that exports it.
+
+Usage:
+
+```text
+calkit new|create google-docs-export-stage [OPTIONS] URL
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description |
+| -------- | ---- | -------- | ------- | ----------- |
+| `url`    | str  | yes      |         | Its URL.    |
+
+Options:
+
+| Option           | Type      | Required | Default | Description                                                                           |
+| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
+| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
+| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
+| `--no-commit`    | boolean   | no       | False   |                                                                                       |
+| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
+| `--no-comments`  | boolean   | no       | False   | Leave its comments out of Markdown.                                                   |
+
+<a id="subcommand-new-create-google-sheets-export-stage"></a>
+
+#### `calkit new|create google-sheets-export-stage`
+
+Add a Google Sheets spreadsheet to the project, with a stage that exports it.
+
+Usage:
+
+```text
+calkit new|create google-sheets-export-stage [OPTIONS] URL
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description |
+| -------- | ---- | -------- | ------- | ----------- |
+| `url`    | str  | yes      |         | Its URL.    |
+
+Options:
+
+| Option           | Type      | Required | Default | Description                                                                           |
+| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
+| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
+| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
+| `--no-commit`    | boolean   | no       | False   |                                                                                       |
+| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
+
+<a id="subcommand-new-create-overleaf-sync"></a>
+
+#### `calkit new|create overleaf-sync`
+
+Keep a folder the same as an Overleaf project, so its paper can be edited in either place.
+
+The folder is written from the project, with a stage that builds the paper, and 'calkit sync' then brings edits in from Overleaf and sends the project's. To put a paper that's already here on Overleaf, use 'calkit overleaf link'.
+
+Usage:
+
+```text
+calkit new|create overleaf-sync [OPTIONS] SRC-URL DEST-DIR
+```
+
+Arguments:
+
+| Argument   | Type | Required | Default | Description                                                                    |
+| ---------- | ---- | -------- | ------- | ------------------------------------------------------------------------------ |
+| `src_url`  | str  | yes      |         | Overleaf project URL, e.g., https://www.overleaf.com/project/6800005973cb2e35. |
+| `dest_dir` | str  | yes      |         | Directory at which to save in the project, e.g., 'paper'.                      |
+
+Options:
+
+| Option                | Type      | Required | Default | Description                                                                                                                |
+| --------------------- | --------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `--title`, `-t`       | str       | no       |         | Title of the publication.                                                                                                  |
+| `--target`, `-T`      | str       | no       |         | Target TeX file path inside Overleaf project.                                                                              |
+| `--description`, `-d` | str       | no       |         | Description of the publication.                                                                                            |
+| `--kind`              | str       | no       |         | What of the publication this is, e.g., 'journal-article'.                                                                  |
+| `--push-path`, `-p`   | list[str] | no       |         | Paths to push to the Overleaf project, e.g., 'figures'. Note that these are relative to the publication working directory. |
+| `--no-commit`         | boolean   | no       | False   | Do not commit changes to repo.                                                                                             |
+| `--overwrite`, `-f`   | boolean   | no       | False   | Force adding the publication even if it already exists.                                                                    |
+| `--push-only`, `-P`   | boolean   | no       | False   | Push local files to Overleaf without pulling. Useful when initializing a new Overleaf project from local files.            |
+
 <a id="command-group-delete-rm"></a>
 
 ### `calkit delete|rm`
@@ -3451,17 +3601,13 @@ Options:
 
 Import objects.
 
-| Command                                                 | Description                                                                                               |
-| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| [`dataset`](#subcommand-import-dataset)                 | Import a dataset.                                                                                         |
-| [`path`](#subcommand-import-path)                       | Import a file from elsewhere, recording where it came from.                                               |
-| [`figure`](#subcommand-import-figure)                   | Import a figure from elsewhere, e.g., another Calkit project.                                             |
-| [`environment`](#subcommand-import-environment)         | Import an environment from another project.                                                               |
-| [`zenodo`](#subcommand-import-zenodo)                   | Import files from a Zenodo record.                                                                        |
-| [`google-slides`](#subcommand-import-google-slides)     | Add a Google Slides presentation to the project, with a stage that exports it, its PDFs as presentations. |
-| [`google-drawings`](#subcommand-import-google-drawings) | Add a Google Drawings drawing to the project, with a stage that exports it, its exports as figures.       |
-| [`google-docs`](#subcommand-import-google-docs)         | Add a Google Docs document to the project, with a stage that exports it.                                  |
-| [`google-sheets`](#subcommand-import-google-sheets)     | Add a Google Sheets spreadsheet to the project, with a stage that exports it.                             |
+| Command                                         | Description                                                   |
+| ----------------------------------------------- | ------------------------------------------------------------- |
+| [`dataset`](#subcommand-import-dataset)         | Import a dataset.                                             |
+| [`path`](#subcommand-import-path)               | Import a file from elsewhere, recording where it came from.   |
+| [`figure`](#subcommand-import-figure)           | Import a figure from elsewhere, e.g., another Calkit project. |
+| [`environment`](#subcommand-import-environment) | Import an environment from another project.                   |
+| [`zenodo`](#subcommand-import-zenodo)           | Import files from a Zenodo record.                            |
 
 <a id="subcommand-import-dataset"></a>
 
@@ -3500,7 +3646,7 @@ Options:
 
 Import a file from elsewhere, recording where it came from.
 
-For a script or config maintained outside this project, e.g., a site setup script shared between projects. The copy is committed here, so the project stays self-contained and the pipeline can depend on it; the entry records the source so it can be refreshed with 'calkit sync import' and so the file isn't one whose origin nobody knows.
+For a script or config maintained outside this project, e.g., a site setup script shared between projects. The copy is committed here, so the project stays self-contained and the pipeline can depend on it; the entry records the source so it can be refreshed with 'calkit update import' and so the file isn't one whose origin nobody knows.
 
 Usage:
 
@@ -3614,117 +3760,6 @@ Options:
 | `--name-not-like` | list[str] | no       |         | Exclude names matching pattern.                                                      |
 | `--storage`       | str       | no       |         | Storage backend to use (Git or DVC). If not specified, will be chosen based on size. |
 | `--no-commit`     | boolean   | no       | False   | Do not commit changes to project.                                                    |
-
-<a id="subcommand-import-google-slides"></a>
-
-#### `calkit import google-slides`
-
-Add a Google Slides presentation to the project, with a stage that exports it, its PDFs as presentations.
-
-Usage:
-
-```text
-calkit import google-slides [OPTIONS] URL
-```
-
-Arguments:
-
-| Argument | Type | Required | Default | Description |
-| -------- | ---- | -------- | ------- | ----------- |
-| `url`    | str  | yes      |         | Its URL.    |
-
-Options:
-
-| Option           | Type      | Required | Default | Description                                                                           |
-| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
-| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
-| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
-| `--figure`       | list[str] | no       |         | Project figure to put in it, a PNG, JPEG, or GIF.                                     |
-| `--kind`         | str       | no       |         | Kind of presentation, either 'slides' or 'poster'.                                    |
-| `--no-commit`    | boolean   | no       | False   |                                                                                       |
-| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
-
-<a id="subcommand-import-google-drawings"></a>
-
-#### `calkit import google-drawings`
-
-Add a Google Drawings drawing to the project, with a stage that exports it, its exports as figures.
-
-Usage:
-
-```text
-calkit import google-drawings [OPTIONS] URL
-```
-
-Arguments:
-
-| Argument | Type | Required | Default | Description |
-| -------- | ---- | -------- | ------- | ----------- |
-| `url`    | str  | yes      |         | Its URL.    |
-
-Options:
-
-| Option           | Type      | Required | Default | Description                                                                           |
-| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
-| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
-| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
-| `--no-commit`    | boolean   | no       | False   |                                                                                       |
-| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
-
-<a id="subcommand-import-google-docs"></a>
-
-#### `calkit import google-docs`
-
-Add a Google Docs document to the project, with a stage that exports it.
-
-Usage:
-
-```text
-calkit import google-docs [OPTIONS] URL
-```
-
-Arguments:
-
-| Argument | Type | Required | Default | Description |
-| -------- | ---- | -------- | ------- | ----------- |
-| `url`    | str  | yes      |         | Its URL.    |
-
-Options:
-
-| Option           | Type      | Required | Default | Description                                                                           |
-| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
-| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
-| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
-| `--no-commit`    | boolean   | no       | False   |                                                                                       |
-| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
-| `--no-comments`  | boolean   | no       | False   | Leave its comments out of Markdown.                                                   |
-
-<a id="subcommand-import-google-sheets"></a>
-
-#### `calkit import google-sheets`
-
-Add a Google Sheets spreadsheet to the project, with a stage that exports it.
-
-Usage:
-
-```text
-calkit import google-sheets [OPTIONS] URL
-```
-
-Arguments:
-
-| Argument | Type | Required | Default | Description |
-| -------- | ---- | -------- | ------- | ----------- |
-| `url`    | str  | yes      |         | Its URL.    |
-
-Options:
-
-| Option           | Type      | Required | Default | Description                                                                           |
-| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
-| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
-| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
-| `--no-commit`    | boolean   | no       | False   |                                                                                       |
-| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
 
 <a id="command-group-office"></a>
 
@@ -4204,6 +4239,7 @@ Update objects.
 | [`dataset`](#subcommand-update-dataset)               | Update a dataset entry in calkit.yaml.                                               |
 | [`hub`](#subcommand-update-hub)                       | Connect this project to a Calkit hub.                                                |
 | [`comment`](#subcommand-update-comment)               | Reply to, resolve, or reopen a review comment thread, printing its ID.               |
+| [`import`](#subcommand-update-import)                 | Pull an imported file from where it came from.                                       |
 
 <a id="subcommand-update-devcontainer"></a>
 
@@ -4343,7 +4379,7 @@ Update the values Markdown files show, and check their imported images.
 
 Each value marker's text, e.g., the 0.29 in '<!-- ckvalue results.json rms .2f -->0.29<!-- /ckvalue -->', is rewritten from the JSON, YAML, or TOML results file and key it names. A format written in brackets, 'ckvalue[.2f] ...', as LaTeX's \ckvalue takes one, is moved after the key. Nothing else in the file changes. This is the update 'calkit run' makes after running the pipeline, for a project without one, e.g., one whose results are imported.
 
-Each local image a file shows that calkit.yaml records as imported, including one written from the project root like /images/fig.png, is checked against what the import fetched: it should exist and not have been edited since. Images are only checked, never changed; 'calkit sync import' is what brings in a newer version.
+Each local image a file shows that calkit.yaml records as imported, including one written from the project root like /images/fig.png, is checked against what the import fetched: it should exist and not have been edited since. Images are only checked, never changed; 'calkit update import' is what brings in a newer version.
 
 Usage:
 
@@ -4722,7 +4758,7 @@ Options:
 | `--imported-from-url`      | str       | no       |         | URL the dataset was imported from.                                                                                                                                                    |
 | `--imported-from-doi`      | str       | no       |         | DOI the dataset was imported from, e.g. 10.5281/zenodo.1.                                                                                                                             |
 | `--imported-from-git-url`  | str       | no       |         | Clone URL of the Git repo the dataset was imported from.                                                                                                                              |
-| `--imported-from-git-ref`  | str       | no       |         | Branch, tag, or commit to follow, e.g. 'main'. The commit it resolves to is recorded in .calkit/imports.json by 'calkit sync import', not here.                                       |
+| `--imported-from-git-ref`  | str       | no       |         | Branch, tag, or commit to follow, e.g. 'main'. The commit it resolves to is recorded in .calkit/imports.json by 'calkit update import', not here.                                     |
 | `--imported-from-git-path` | str       | no       |         | Path within that repo, if it isn't the whole thing.                                                                                                                                   |
 | `--imported-from-date`     | %Y-%m-%d  | no       |         | Date it was downloaded, as YYYY-MM-DD.                                                                                                                                                |
 | `--stage`                  | str       | no       |         | Name of the pipeline stage that produces this dataset.                                                                                                                                |
@@ -4790,6 +4826,43 @@ Options:
 | `--reopen`      | boolean | no       | False   | Mark the thread open again.                                         |
 | `--author`      | str     | no       |         | Defaults to Git's user.name.                                        |
 | `--email`       | str     | no       |         | Defaults to Git's user.email.                                       |
+
+<a id="subcommand-update-import"></a>
+
+#### `calkit update import`
+
+Pull an imported file from where it came from.
+
+For a Git source this takes the latest on whatever the entry follows, which is its 'ref' if it names one and the repo's default branch otherwise, and records the commit it lands on. '--git-ref' changes what it follows, from then on and not just this once, so switching to a tag pins the import to that tag rather than quietly reverting to the default branch next time.
+
+This is a one-way copy from the source, not a merge. An import records that a file came from somewhere else, so a local edit that survived a refresh would make the entry a lie about what is on disk -- but losing that edit silently would be worse, so a file that differs from what was last fetched is reported and left alone until '--force' says otherwise. The checksum recorded in '.calkit/imports.json' is what makes the edit visible.
+
+What the fetch resolves to -- the commit, the checksum, the time -- is written to '.calkit/imports.json' rather than to 'calkit.yaml', which keeps only what a person declared. To pin an import, write the commit hash as its 'ref'. An entry written before that split carries its 'git_rev' in 'calkit.yaml'; refreshing it moves that across, so nothing has to be migrated by hand.
+
+With '--all', every imported object is refreshed instead, whichever list it was recorded in, and they are committed together. One that can't be refreshed in place -- a dataset tracked by DVC, or a record named only by a DOI -- is reported and skipped rather than stopping the rest, and so is one whose source can't be reached, since a repo being down shouldn't leave every other import stale. Naming a single object that can't be refreshed is still an error, since that is what was asked for. With '--all' the command exits non-zero if anything was skipped.
+
+Only imported paths for now, since that is the only kind of object an import records. An imported environment has no path of its own, so when 'calkit import environment' is finished this is where refreshing it belongs.
+
+Usage:
+
+```text
+calkit update import [OPTIONS] [PATH]
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                                              |
+| -------- | ---- | -------- | ------- | -------------------------------------------------------- |
+| `path`   | str  | no       |         | Path of the imported object to refresh. Omit with --all. |
+
+Options:
+
+| Option          | Type    | Required | Default | Description                                                                                                                                      |
+| --------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--all`         | boolean | no       | False   | Refresh every imported object in the project, across all artifact kinds. Ones that can't be refreshed in place are reported and skipped.         |
+| `--git-ref`     | str     | no       |         | Branch, tag, or commit to follow from now on, for a file imported from a Git repo or Calkit project. Recorded, so later refreshes keep using it. |
+| `--force`, `-f` | boolean | no       | False   | Overwrite even if the file has been edited since it was imported.                                                                                |
+| `--no-commit`   | boolean | no       | False   | Do not commit changes to repo.                                                                                                                   |
 
 <a id="command-group-check"></a>
 
@@ -5644,7 +5717,6 @@ Interact with Overleaf.
 | Command                                           | Description                                                                   |
 | ------------------------------------------------- | ----------------------------------------------------------------------------- |
 | [`login`](#subcommand-overleaf-ol-login)          | Sign in with a browser session to sync without Overleaf Premium.              |
-| [`import`](#subcommand-overleaf-ol-import)        | Import a publication from an Overleaf project.                                |
 | [`link`](#subcommand-overleaf-ol-link)            | Link a folder in the project to an Overleaf project, pushing its files there. |
 | [`sync`](#subcommand-overleaf-ol-sync)            | Sync folders with Overleaf.                                                   |
 | [`status\|st`](#subcommand-overleaf-ol-status-st) | Check the status of folders synced with Overleaf in a project.                |
@@ -5671,38 +5743,6 @@ Options:
 | ----------- | ------- | -------- | ------- | ---------------------------------------------------------- |
 | `--session` | str     | no       |         | Value of the 'overleaf_session2' cookie from your browser. |
 | `--hub`     | boolean | no       | False   | Also save session to Calkit hub, so it can sync there.     |
-
-<a id="subcommand-overleaf-ol-import"></a>
-
-#### `calkit overleaf|ol import`
-
-Import a publication from an Overleaf project.
-
-Usage:
-
-```text
-calkit overleaf|ol import [OPTIONS] SRC-URL DEST-DIR
-```
-
-Arguments:
-
-| Argument   | Type | Required | Default | Description                                                                    |
-| ---------- | ---- | -------- | ------- | ------------------------------------------------------------------------------ |
-| `src_url`  | str  | yes      |         | Overleaf project URL, e.g., https://www.overleaf.com/project/6800005973cb2e35. |
-| `dest_dir` | str  | yes      |         | Directory at which to save in the project, e.g., 'paper'.                      |
-
-Options:
-
-| Option                | Type      | Required | Default | Description                                                                                                                |
-| --------------------- | --------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `--title`, `-t`       | str       | no       |         | Title of the publication.                                                                                                  |
-| `--target`, `-T`      | str       | no       |         | Target TeX file path inside Overleaf project.                                                                              |
-| `--description`, `-d` | str       | no       |         | Description of the publication.                                                                                            |
-| `--kind`              | str       | no       |         | What of the publication this is, e.g., 'journal-article'.                                                                  |
-| `--push-path`, `-p`   | list[str] | no       |         | Paths to push to the Overleaf project, e.g., 'figures'. Note that these are relative to the publication working directory. |
-| `--no-commit`         | boolean   | no       | False   | Do not commit changes to repo.                                                                                             |
-| `--overwrite`, `-f`   | boolean   | no       | False   | Force adding the publication even if it already exists.                                                                    |
-| `--push-only`, `-P`   | boolean   | no       | False   | Push local files to Overleaf without pulling. Useful when initializing a new Overleaf project from local files.            |
 
 <a id="subcommand-overleaf-ol-link"></a>
 
@@ -6323,7 +6363,6 @@ Sync with external systems.
 | [`git`](#subcommand-sync-git)           | Sync the Git repository by pulling and then pushing.                                                                  |
 | [`dvc`](#subcommand-sync-dvc)           | Sync the DVC repository by pulling and then pushing.                                                                  |
 | [`all`](#subcommand-sync-all)           | Sync everything that can be edited in more than one place, as 'calkit sync' does on its own, or only the paths given. |
-| [`import`](#subcommand-sync-import)     | Pull an imported file from where it came from.                                                                        |
 | [`overleaf`](#subcommand-sync-overleaf) | Sync folders with Overleaf.                                                                                           |
 
 <a id="subcommand-sync-git"></a>
@@ -6389,43 +6428,6 @@ Options:
 | `--no-commit`   | boolean | no       | False   | Don't commit edits, or pull or push the project.                                      |
 | `--allow-stale` | boolean | no       | False   | Send documents even if they show out-of-date results.                                 |
 | `--any-branch`  | boolean | no       | False   | Sync documents even if the current branch is missing commits from the default branch. |
-
-<a id="subcommand-sync-import"></a>
-
-#### `calkit sync import`
-
-Pull an imported file from where it came from.
-
-For a Git source this takes the latest on whatever the entry follows, which is its 'ref' if it names one and the repo's default branch otherwise, and records the commit it lands on. '--git-ref' changes what it follows, from then on and not just this once, so switching to a tag pins the import to that tag rather than quietly reverting to the default branch next time.
-
-This is a one-way copy from the source, not a merge. An import records that a file came from somewhere else, so a local edit that survived a refresh would make the entry a lie about what is on disk -- but losing that edit silently would be worse, so a file that differs from what was last fetched is reported and left alone until '--force' says otherwise. The checksum recorded in '.calkit/imports.json' is what makes the edit visible.
-
-What the fetch resolves to -- the commit, the checksum, the time -- is written to '.calkit/imports.json' rather than to 'calkit.yaml', which keeps only what a person declared. To pin an import, write the commit hash as its 'ref'. An entry written before that split carries its 'git_rev' in 'calkit.yaml'; refreshing it moves that across, so nothing has to be migrated by hand.
-
-With '--all', every imported object is refreshed instead, whichever list it was recorded in, and they are committed together. One that can't be refreshed in place -- a dataset tracked by DVC, or a record named only by a DOI -- is reported and skipped rather than stopping the rest, and so is one whose source can't be reached, since a repo being down shouldn't leave every other import stale. Naming a single object that can't be refreshed is still an error, since that is what was asked for. With '--all' the command exits non-zero if anything was skipped.
-
-Only imported paths for now, since that is the only kind of object an import records. An imported environment has no path of its own, so when 'calkit import environment' is finished this is where refreshing it belongs.
-
-Usage:
-
-```text
-calkit sync import [OPTIONS] [PATH]
-```
-
-Arguments:
-
-| Argument | Type | Required | Default | Description                                              |
-| -------- | ---- | -------- | ------- | -------------------------------------------------------- |
-| `path`   | str  | no       |         | Path of the imported object to refresh. Omit with --all. |
-
-Options:
-
-| Option          | Type    | Required | Default | Description                                                                                                                                      |
-| --------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--all`         | boolean | no       | False   | Refresh every imported object in the project, across all artifact kinds. Ones that can't be refreshed in place are reported and skipped.         |
-| `--git-ref`     | str     | no       |         | Branch, tag, or commit to follow from now on, for a file imported from a Git repo or Calkit project. Recorded, so later refreshes keep using it. |
-| `--force`, `-f` | boolean | no       | False   | Overwrite even if the file has been edited since it was imported.                                                                                |
-| `--no-commit`   | boolean | no       | False   | Do not commit changes to repo.                                                                                                                   |
 
 <a id="subcommand-sync-overleaf"></a>
 

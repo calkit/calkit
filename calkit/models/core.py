@@ -221,7 +221,7 @@ class _ImportedFromGit(Model):
             "Deprecated; the commit an import resolved to is recorded in "
             ".calkit/imports.json, which is committed alongside it. Still "
             "read for entries written before the split, and moved across "
-            "the next time 'calkit sync import' runs."
+            "the next time 'calkit update import' runs."
         ),
     )
     date: date_type | None = Field(
@@ -840,7 +840,7 @@ class Notebook(Model):
             "Notebooks are usually written by a project's own authors, so "
             "there is no 'calkit import notebook'; this is here so an "
             "entry that does say where it came from is kept rather than "
-            "dropped, and so 'calkit sync import' can refresh it."
+            "dropped, and so 'calkit update import' can refresh it."
         ),
     )
 

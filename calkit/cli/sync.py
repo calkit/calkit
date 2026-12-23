@@ -10,6 +10,7 @@ from typing_extensions import Annotated
 
 import calkit
 from calkit.cli import AliasGroup, raise_error, warn
+from calkit.cli.update import update_app
 
 
 class SyncGroup(AliasGroup):
@@ -402,7 +403,9 @@ def _commit_refreshed(
     return True
 
 
-@sync_app.command(name="import")
+# The first is its old name, which still works; it only goes one way
+@sync_app.command(name="import", hidden=True)
+@update_app.command(name="import")
 def sync_import(
     path: Annotated[
         str | None,

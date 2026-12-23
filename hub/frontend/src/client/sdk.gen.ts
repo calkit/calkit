@@ -218,6 +218,8 @@ import type {
   GetProjectGitRemoteHeadResponses,
   GetProjectGitRepoErrors,
   GetProjectGitRepoResponses,
+  GetProjectGoogleDocumentErrors,
+  GetProjectGoogleDocumentResponses,
   GetProjectGoogleFileComponentsErrors,
   GetProjectGoogleFileComponentsResponses,
   GetProjectGoogleFileErrors,
@@ -323,6 +325,8 @@ import type {
   GetUserGithubReposResponses,
   GetUserGithubTokenErrors,
   GetUserGithubTokenResponses,
+  GetUserGoogleDocumentErrors,
+  GetUserGoogleDocumentResponses,
   GetUserGoogleFileErrors,
   GetUserGoogleFileExportErrors,
   GetUserGoogleFileExportResponses,
@@ -370,6 +374,7 @@ import type {
   GlobalSearchErrors,
   GlobalSearchResponses,
   GoogleComponentsPut,
+  GoogleDocumentEditsPost,
   GooglePresentationPost,
   GoogleSlidesPresentationPost,
   GoogleSlideTagsPost,
@@ -520,6 +525,8 @@ import type {
   PostProjectFsOpResponses,
   PostProjectGithubReleaseErrors,
   PostProjectGithubReleaseResponses,
+  PostProjectGoogleDocumentEditsErrors,
+  PostProjectGoogleDocumentEditsResponses,
   PostProjectGoogleFileErrors,
   PostProjectGoogleFileFigureErrors,
   PostProjectGoogleFileFigureResponses,
@@ -623,6 +630,8 @@ import type {
   PostUserGithubAuthResponses,
   PostUserGoogleAuthErrors,
   PostUserGoogleAuthResponses,
+  PostUserGoogleDocumentEditsErrors,
+  PostUserGoogleDocumentEditsResponses,
   PostUserGooglePresentationErrors,
   PostUserGooglePresentationFigureErrors,
   PostUserGooglePresentationFigureResponses,
@@ -2923,6 +2932,86 @@ export class UsersService {
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
       url: "/user/google/files/{file_id}/components",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get User Google Document
+   *
+   * Get what's in a Google Docs document and where, for editing it.
+   */
+  public static getUserGoogleDocument<ThrowOnError extends boolean = true>(
+    parameters: {
+      file_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetUserGoogleDocumentResponses,
+    GetUserGoogleDocumentErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ in: "path", key: "file_id" }] }],
+    )
+    return (options?.client ?? client).get<
+      GetUserGoogleDocumentResponses,
+      GetUserGoogleDocumentErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/google/docs/{file_id}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post User Google Document Edits
+   *
+   * Edit a Google Docs document, unless someone else has since the
+   * revision the edits are for.
+   */
+  public static postUserGoogleDocumentEdits<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      file_id: string
+      googleDocumentEditsPost: GoogleDocumentEditsPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostUserGoogleDocumentEditsResponses,
+    PostUserGoogleDocumentEditsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "file_id" },
+            { key: "googleDocumentEditsPost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostUserGoogleDocumentEditsResponses,
+      PostUserGoogleDocumentEditsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/google/docs/{file_id}/edits",
       ...options,
       ...params,
       headers: {
@@ -7011,6 +7100,101 @@ export class ProjectsService {
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
       url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/components",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get Project Google Document
+   *
+   * Get what's in a project's Google Docs document and where, for
+   * editing it.
+   */
+  public static getProjectGoogleDocument<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      file_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectGoogleDocumentResponses,
+    GetProjectGoogleDocumentErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "file_id" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectGoogleDocumentResponses,
+      GetProjectGoogleDocumentErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/google/docs/{file_id}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Google Document Edits
+   *
+   * Edit a project's Google Docs document, unless someone else has since
+   * the revision the edits are for.
+   */
+  public static postProjectGoogleDocumentEdits<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      file_id: string
+      googleDocumentEditsPost: GoogleDocumentEditsPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectGoogleDocumentEditsResponses,
+    PostProjectGoogleDocumentEditsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "file_id" },
+            { key: "googleDocumentEditsPost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectGoogleDocumentEditsResponses,
+      PostProjectGoogleDocumentEditsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/google/docs/{file_id}/edits",
       ...options,
       ...params,
       headers: {

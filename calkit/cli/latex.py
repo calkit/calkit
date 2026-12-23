@@ -88,13 +88,6 @@ def from_json(
     import arithmetic_eval
     import json2latex
 
-    def tokens_from_format_string(fmt: str):
-        return [
-            field.strip()
-            for _, field, _, _ in string.Formatter().parse(fmt)
-            if field
-        ]
-
     # Validate some stuff
     if fmt_json is not None:
         try:
@@ -150,16 +143,33 @@ def from_json(
     for tex_var_name, fmt_string in fmt_dict.items():
         fmt_string = str(fmt_string)
         data_for_formatting = deepcopy(data)
-        # Do any relevant evals and add them to the data for formatting
-        tokens = tokens_from_format_string(fmt_string)
-        for t in tokens:
+        # Evaluate fields separately so dots in expressions aren't parsed as
+        # attribute access by str.format.
+        format_parts = []
+        for i, (literal, field, format_spec, conversion) in enumerate(
+            string.Formatter().parse(fmt_string)
+        ):
+            format_parts.append(literal.replace("{", "{{").replace("}", "}}"))
+            if field is None:
+                continue
+            token = field.strip()
             try:
-                data_for_formatting[t] = arithmetic_eval.evaluate(t, data)
+                data_for_formatting[f"_calkit_format_{i}"] = (
+                    arithmetic_eval.evaluate(token, data)
+                )
             except Exception:
                 raise_error(
-                    f"Error evaluating expression '{t}' for formatting"
+                    f"Error evaluating expression '{token}' for formatting"
                 )
-        formatted[tex_var_name] = fmt_string.format(**data_for_formatting)
+            field_string = f"_calkit_format_{i}"
+            if conversion is not None:
+                field_string += f"!{conversion}"
+            if format_spec:
+                field_string += f":{format_spec}"
+            format_parts.append(f"{{{field_string}}}")
+        formatted[tex_var_name] = "".join(format_parts).format(
+            **data_for_formatting
+        )
     for out_path in output_fpaths:
         # If no command is provided, use the output file name without extension
         if command_name is None:

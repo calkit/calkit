@@ -2724,6 +2724,21 @@ class GoogleComponent(BaseModel):
     rows: list[list[str]] | None = None
 
 
+class GoogleDocument(BaseModel):
+    """A Google Docs document's content, as the Docs API gives it."""
+
+    revision_id: str | None = None
+    n_tabs: int
+    body: dict[str, Any]
+
+
+class GoogleDocumentEditsPost(BaseModel):
+    # Docs API requests, which are refused if the document has been edited
+    # since the revision
+    requests: list[dict[str, Any]]
+    revision_id: str
+
+
 class GoogleComponentsPut(BaseModel):
     # Text by tag, for values, and rows by tag, for tables
     values: dict[str, str] = {}

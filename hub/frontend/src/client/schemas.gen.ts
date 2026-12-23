@@ -5204,6 +5204,55 @@ export const GoogleComponentsPutResponseSchema = {
   title: "GoogleComponentsPutResponse",
 } as const
 
+export const GoogleDocumentSchema = {
+  properties: {
+    revision_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Revision Id",
+    },
+    n_tabs: {
+      type: "integer",
+      title: "N Tabs",
+    },
+    body: {
+      additionalProperties: true,
+      type: "object",
+      title: "Body",
+    },
+  },
+  type: "object",
+  required: ["n_tabs", "body"],
+  title: "GoogleDocument",
+  description: "A Google Docs document's content, as the Docs API gives it.",
+} as const
+
+export const GoogleDocumentEditsPostSchema = {
+  properties: {
+    requests: {
+      items: {
+        additionalProperties: true,
+        type: "object",
+      },
+      type: "array",
+      title: "Requests",
+    },
+    revision_id: {
+      type: "string",
+      title: "Revision Id",
+    },
+  },
+  type: "object",
+  required: ["requests", "revision_id"],
+  title: "GoogleDocumentEditsPost",
+} as const
+
 export const GoogleFigurePutSchema = {
   properties: {
     replaced: {

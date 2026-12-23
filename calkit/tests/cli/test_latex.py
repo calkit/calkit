@@ -44,7 +44,7 @@ def get_value(tex: str, key: str) -> str:
 
 def test_from_json(tmp_dir):
     # Test setup
-    data = {"sup": 5.555, "lol": 3}
+    data = {"sup": 5.555, "lol": 3, "cutoffFrequency": 1}
     with open("test.json", "w") as f:
         json.dump(data, f)
     with open("test2.json", "w") as f:
@@ -72,6 +72,8 @@ def test_from_json(tmp_dir):
             "theresults",
             "--format-json",
             json.dumps(fmt_dict),
+            "--format",
+            "mult={3*2*3.14159/cutoffFrequency:.1f} s",
         ],
         check=True,
     )
@@ -85,6 +87,7 @@ def test_from_json(tmp_dir):
     assert get_value(tex, "result2") == "sup is 5.555 and lol is 3"
     assert get_value(tex, "result3") == "1.7e+14"
     assert get_value(tex, "lol") == "3"
+    assert get_value(tex, "mult") == "18.8 s"
     # Both output files should have been written with the same content
     with open("paper/results2.tex") as f:
         assert f.read() == tex

@@ -156,6 +156,8 @@ from app.models import (
     GoogleComponent,
     GoogleComponentsPut,
     GoogleComponentsPutResponse,
+    GoogleDocument,
+    GoogleDocumentEditsPost,
     GoogleFigurePut,
     GoogleFile,
     GoogleSlides,
@@ -9347,6 +9349,54 @@ def put_project_google_file_components(
     except calkit.google.GoogleError as e:
         users.raise_google_error(e)
     return GoogleComponentsPutResponse.model_validate(resp)
+
+
+@router.get(
+    "/projects/{owner_name}/{project_name}/google/files/{file_id}/document"
+)
+def get_project_google_document(
+    owner_name: str,
+    project_name: str,
+    file_id: str,
+    current_user: CurrentUser,
+    session: SessionDep,
+) -> GoogleDocument:
+    """Get what's in a project's Google Docs document and where, for
+    editing it.
+    """
+    client = _get_project_google_client(
+        session, owner_name, project_name, file_id, current_user, "write"
+    )
+    try:
+        document = client.get_document(file_id)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return GoogleDocument.model_validate(document)
+
+
+@router.post(
+    "/projects/{owner_name}/{project_name}/google/files/{file_id}"
+    "/document/edits"
+)
+def post_project_google_document_edits(
+    owner_name: str,
+    project_name: str,
+    file_id: str,
+    req: GoogleDocumentEditsPost,
+    current_user: CurrentUser,
+    session: SessionDep,
+) -> GoogleFile:
+    """Edit a project's Google Docs document, unless someone else has since
+    the revision the edits are for.
+    """
+    client = _get_project_google_client(
+        session, owner_name, project_name, file_id, current_user, "write"
+    )
+    try:
+        info = client.edit_document(file_id, req.requests, req.revision_id)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return GoogleFile.model_validate(info)
 
 
 @router.post("/projects/{owner_name}/{project_name}/publications")

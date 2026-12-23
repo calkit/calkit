@@ -35,6 +35,24 @@
       "memory_gb": 64.0
     }
   },
+  "docs-index/calkit-overleaf": {
+    "start_time": "2026-12-23T17:37:37.651000",
+    "end_time": "2026-12-23T17:37:42.114000",
+    "git_rev": "6620b8b2a7547e5a844fc994431f4b9914cd42a7",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:cf6dd12e4fe2be2e087a025159af03cb06c4e5b7fca3b60e1d76eb46cec6f56f",
+    "calkit_version": "0.55.4.dev59+g5b8eef931",
+    "calkit_git_rev": "394f57d9c1bf22afc27b4eed70e901f6177d0c39",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.2.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    }
+  },
   "find-calkit-papers": {
     "start_time": "2026-12-22T07:14:19.331000",
     "end_time": "2026-12-22T07:15:23.317000",

@@ -19,11 +19,15 @@
 
 <!-- INCLUDE: docs/index.md -->
 
+<!-- calkit google-drawings-export https://docs.google.com/drawings/d/1LmBxKUJ0cx287aHFu-HwoDaEQai9O4zjuX9clDx-uI4/edit -->
+
+![Calkit connected to Overleaf](https://docs.calkit.org/img/calkit-overleaf.png)
+
 Calkit keeps your calculations connected to your documents and collaborators.
 
 Are you tired of copying and pasting figures and results from Jupyter
 Notebooks into Overleaf, worrying if you missed anything?
-Do you want to do the analysis and writing in a GitHub repo but your
+Do you want to do analysis and writing in a GitHub repo but your
 collaborators prefer writing in Microsoft Word or Google Docs?
 Want to reproduce a figure from an old slide deck but lost
 track of how it was made?
@@ -41,7 +45,7 @@ who will happily produce outputs
 Analysis and writing can stay separate, but connected;
 modular, not siloed.
 
-Head over to [calkit.io](https://calkit.io) or install the CLI to get
+Head over to [calkit.io](https://calkit.io) and/or install the CLI to get
 started.
 
 macOS/Linux:

@@ -170,8 +170,8 @@ stages:
       size: 5757
   latex-word-round-trip-docx-pdf:
     cmd: calkit xenv -n libreoffice --no-check -- sh -c "soffice 
-      -env:UserInstallation=file:///tmp/calkit-libreoffice --headless 
-      --convert-to pdf --outdir results/latex-word-round-trip 
+      -env:UserInstallation=file:///tmp/calkit-libreoffice --headless --convert-to
+      pdf --outdir results/latex-word-round-trip 
       results/latex-word-round-trip/review.docx"
     deps:
     - path: .calkit/env-locks/libreoffice
@@ -221,7 +221,7 @@ stages:
       md5: 8325926b863a63b1bb225ba8d2fe84d0
       size: 358796
   budget-2027:
-    cmd: uv run --locked --script scripts/budget.py --workshops=8 --attendees=25
+    cmd: uv run --locked --script scripts/budget.py --workshops=8 --attendees=25 
       --supported=60 --indirect-rate=0
     deps:
     - path: docs/one-pager/2027-budget.csv
@@ -475,3 +475,17 @@ stages:
       hash: md5
       md5: cbeb7666f7056dd397341f729af3f3a2
       size: 335
+  docs-index/calkit-overleaf:
+    cmd: calkit export google-drawings 
+      https://docs.google.com/drawings/d/1LmBxKUJ0cx287aHFu-HwoDaEQai9O4zjuX9clDx-uI4/edit
+      -o docs/img/calkit-overleaf.png
+    deps:
+    - path: .calkit/google/1LmBxKUJ0cx287aHFu-HwoDaEQai9O4zjuX9clDx-uI4.json
+      hash: md5
+      md5: c8459d31de748be7652d86f4e7e6c0e6
+      size: 50
+    outs:
+    - path: docs/img/calkit-overleaf.png
+      hash: md5
+      md5: 90f5efec303e871af002b7ab4c3dd87f
+      size: 145434

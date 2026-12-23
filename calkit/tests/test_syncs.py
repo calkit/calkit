@@ -38,6 +38,8 @@ class FakeHub:
 
     def __call__(self, kind, file_id, suffix="", **kwargs):
         assert file_id == DOC_ID
+        if kwargs.pop("service", "files") == "docs":
+            suffix = f"/docs{suffix}"
         self.calls.append((kind, suffix))
         if suffix in self.before:
             self.before.pop(suffix)()
@@ -59,14 +61,14 @@ class FakeHub:
             is_md = kwargs["params"]["format"] == "md"
             text = self.doc.to_markdown() if is_md else ""
             return SimpleNamespace(content=text.encode())
-        if suffix == "/document":
+        if suffix == "/docs":
             document = self.doc.to_json()
             return {
                 "revision_id": document["revisionId"],
                 "n_tabs": 1,
                 "body": document["body"],
             }
-        assert (kind, suffix) == ("post", "/document/edits")
+        assert (kind, suffix) == ("post", "/docs/edits")
         body = json.loads(json.dumps(kwargs["json"]))
         for request in body["requests"]:
             assert set(request) <= calkit.google.DOCUMENT_EDITS
@@ -178,7 +180,7 @@ def test_sync_google_docs(hub):
         return edit
 
     write(read().replace("very end", "end"))
-    hub.before["/document/edits"] = edit_doc(" During.")
+    hub.before["/docs/edits"] = edit_doc(" During.")
     run("sync")
     assert "One 2 three. During." in read()
     assert "The end." in hub.doc.to_markdown()
@@ -187,7 +189,7 @@ def test_sync_google_docs(hub):
     def edit_later():
         hub.before["/export"] = edit_doc(" After.")
 
-    hub.before["/document/edits"] = edit_later
+    hub.before["/docs/edits"] = edit_later
     assert "sync again" in run("sync")
     run("sync")
     assert "One 2 three. During. After." in read()
@@ -289,7 +291,7 @@ def test_sync_google_docs_refused(hub):
     assert hub.doc.to_markdown() == before
     write(text.replace("One", "Won"))
     for suffix, code, message in [
-        ("/document", 404, "hub can't edit Google Docs"),
+        ("/docs", 404, "hub can't edit Google Docs"),
         ("/export", 503, "Failed"),
     ]:
         hub.fail = {suffix: code}

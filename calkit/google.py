@@ -2029,10 +2029,12 @@ def get_file_response(
     wdir: str | None = None,
     connect: bool = True,
     link: bool = False,
+    service: str = "files",
     **kwargs: Any,
 ) -> Any:
     """Return the hub's response to a request about a Google Workspace
-    file, e.g., ``suffix="/export"``, made of the project's route, which
+    file, e.g., ``suffix="/export"``, or ``service="docs"`` for what only a
+    Google Docs document has, made of the project's route, which
     reaches it through the Google account of whoever linked it to the
     project, or otherwise of the user's own.
 
@@ -2068,13 +2070,13 @@ def get_file_response(
     if project is not None:
         try:
             return request(
-                f"/projects/{project}/google/files/{file_id}{suffix}",
+                f"/projects/{project}/google/{service}/{file_id}{suffix}",
                 **kwargs,
             )
         except requests.HTTPError as e:
             if e.response is None or e.response.status_code not in (403, 404):
                 raise
-    path = f"/user/google/files/{file_id}{suffix}"
+    path = f"/user/google/{service}/{file_id}{suffix}"
     if not connect:
         return link_to_project(request(path, **kwargs))
     try:

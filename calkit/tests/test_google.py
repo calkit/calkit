@@ -1739,6 +1739,12 @@ def test_cli_files(tmp_dir, monkeypatch):
         f"/projects/me/unknown/google/files/{pid}",
         f"/user/google/files/{pid}",
     ]
+    asked.clear()
+    get_file_response("get", pid, "/edits", connect=False, service="docs")
+    assert asked == [
+        f"/projects/me/unknown/google/docs/{pid}/edits",
+        f"/user/google/docs/{pid}/edits",
+    ]
     # A file Calkit can't open yet, e.g., one made in Google Drive, is
     # selected for it in the hub's Google file picker
     selected = []

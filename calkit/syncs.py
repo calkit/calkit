@@ -319,7 +319,7 @@ def sync_google_doc(
         # Asked for without offering to connect, since it was just exported
         try:
             document = get_file_response(
-                "get", file_id, "/document", connect=False
+                "get", file_id, service="docs", connect=False
             )
         except requests.HTTPError as e:
             if e.response is not None and e.response.status_code == 404:
@@ -351,7 +351,8 @@ def sync_google_doc(
             info = get_file_response(
                 "post",
                 file_id,
-                "/document/edits",
+                "/edits",
+                service="docs",
                 connect=False,
                 json={
                     "requests": edits,

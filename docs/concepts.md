@@ -117,7 +117,7 @@ Git and DVC are synced the same way, by pulling and then pushing.
 
 Everything that's synced should normally match,
 so `calkit status` says when something doesn't,
-and `calkit sync status` checks each system for new edits.
+and `calkit status -c syncs` checks each system for new edits first.
 
 - For a Google Docs document,
   `calkit new google-docs-sync <url> <path>` sets one up with a Markdown

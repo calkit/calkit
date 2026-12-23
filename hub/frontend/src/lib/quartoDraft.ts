@@ -96,6 +96,68 @@ export function wrapMathEnvironments(text: string): string {
   return lines.join("\n")
 }
 
+// A LaTeX command with arguments in braces, nested once at most
+const LATEX_COMMAND =
+  /\\[a-zA-Z]+\*?(?:\[[^\]\n]*\])*(?:\{(?:[^{}\n]|\{[^{}\n]*\})*\})+/g
+// Inline code or math, which is left as it is
+const INLINE_VERBATIM = /(`+[^`\n]*`+|\$[^$\n]+\$)/
+
+// Lines shown as written, in a code block under the note, fenced with
+// more backticks than any run in them, so they can't end the block
+function getShield(lines: string[]): string[] {
+  const longest = Math.max(
+    0,
+    ...(lines.join("\n").match(/`+/g) ?? []).map((t) => t.length),
+  )
+  const fence = "`".repeat(Math.max(4, longest + 1))
+  return [UNREAD_NOTE, "", fence, ...lines, fence]
+}
+
+/**
+ * A draft with its raw LaTeX, which Quarto 1 passes on and Quarto 2 can't
+ * read, shown as written: environments, e.g., `table`, in a code block
+ * under a note, and commands with arguments, e.g., `\ref{a}`, as inline
+ * code. Math and code are left alone.
+ */
+export function shieldLatex(draft: Draft): Draft {
+  const source = draft.text.split("\n")
+  const code = codeLines(source)
+  const text: string[] = []
+  const lines: number[] = []
+  for (let i = 0; i < source.length; i++) {
+    const name =
+      !code.has(i + 1) &&
+      /^[ \t]*\\begin\{([a-zA-Z]+\*?)\}/.exec(source[i])?.[1]
+    const end = name
+      ? source.findIndex((l, j) => j >= i && l.includes(`\\end{${name}}`))
+      : -1
+    if (end >= 0) {
+      text.push(...getShield(source.slice(i, end + 1)))
+      lines.push(
+        draft.lines[i],
+        draft.lines[i],
+        draft.lines[i],
+        ...draft.lines.slice(i, end + 1),
+        draft.lines[end],
+      )
+      i = end
+      continue
+    }
+    text.push(
+      code.has(i + 1)
+        ? source[i]
+        : source[i]
+            .split(INLINE_VERBATIM)
+            .map((part, k) =>
+              k % 2 ? part : part.replace(LATEX_COMMAND, (c) => `\`${c}\``),
+            )
+            .join(""),
+    )
+    lines.push(draft.lines[i])
+  }
+  return { text: text.join("\n"), lines }
+}
+
 /**
  * A draft with the paragraphs picked shown as they're written, in a code
  * block under a note, so the rest renders, and where each was in the
@@ -125,13 +187,7 @@ export function shieldBlocks(
       block.text === UNREAD_NOTE ||
       (/^`{4,}$/.test(run[0]) && source[i - 2] === UNREAD_NOTE)
     if (!done && pick(block)) {
-      // Longer than any run of backticks in it, so it can't end the block
-      const longest = Math.max(
-        0,
-        ...(block.text.match(/`+/g) ?? []).map((t) => t.length),
-      )
-      const fence = "`".repeat(Math.max(4, longest + 1))
-      text.push(UNREAD_NOTE, "", fence, ...run, fence)
+      text.push(...getShield(run))
       lines.push(
         draft.lines[i],
         draft.lines[i],

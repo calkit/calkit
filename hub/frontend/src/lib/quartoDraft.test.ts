@@ -4,6 +4,7 @@ import {
   UNREAD_NOTE,
   replaceInDraft,
   shieldBlocks,
+  shieldLatex,
   toDraft,
   wrapMathEnvironments,
 } from "./quartoDraft"
@@ -104,5 +105,57 @@ describe("shieldBlocks", () => {
     expect(again.shielded.map((s) => s.text)).toEqual(["One.", "Three."])
     expect(again.draft.text).toContain("````\n\\foo{a}\n``` b\n````")
     expect(shieldBlocks(draft, () => false)).toEqual({ draft, shielded: [] })
+  })
+})
+
+describe("shieldLatex", () => {
+  it("shows raw LaTeX as written", () => {
+    const draft = toDraft(
+      [
+        "See \\ref{fig:a} and \\textbf{bold \\emph{it}}, not $\\frac{a}{b}$",
+        "or `\\ref{x}`, {{< pagebreak >}}, [x]{.mark}, or \\newpage.",
+        "",
+        "\\begin{table}[h]",
+        "",
+        "\\caption{A}",
+        "\\end{table}",
+        "",
+        "$$\\begin{align}",
+        "\\frac{a}{b}",
+        "\\end{align}$$",
+        "",
+        "```",
+        "\\begin{frame}",
+        "\\end{frame}",
+        "```",
+        "\\begin{frame}",
+      ].join("\n"),
+    )
+    const out = shieldLatex(draft)
+    const text = out.text.split("\n")
+    expect(text.slice(0, 2)).toEqual([
+      "See `\\ref{fig:a}` and `\\textbf{bold \\emph{it}}`, not $\\frac{a}{b}$",
+      "or `\\ref{x}`, {{< pagebreak >}}, [x]{.mark}, or \\newpage.",
+    ])
+    // An environment, blank lines and all, in one block
+    expect(text.slice(3, 11)).toEqual([
+      UNREAD_NOTE,
+      "",
+      "````",
+      "\\begin{table}[h]",
+      "",
+      "\\caption{A}",
+      "\\end{table}",
+      "````",
+    ])
+    expect(out.lines.slice(3, 11)).toEqual([4, 4, 4, 4, 5, 6, 7, 7])
+    // Math and code as they were, and one never closed as inline code
+    expect(text.slice(12, 19)).toEqual(draft.text.split("\n").slice(8, 15))
+    expect(text[20]).toBe("`\\begin{frame}`")
+    expect(text).toHaveLength(out.lines.length)
+    expect(out.lines.at(-1)).toBe(17)
+    // Nothing to show that way changes nothing
+    const plain = toDraft("# Title\n\nText with $x^{2}$.\n")
+    expect(shieldLatex(plain)).toEqual(plain)
   })
 })

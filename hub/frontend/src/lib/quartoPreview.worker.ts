@@ -25,6 +25,7 @@ import {
   type Draft,
   replaceInDraft,
   shieldBlocks,
+  shieldLatex,
   toDraft,
   wrapMathEnvironments,
 } from "./quartoDraft"
@@ -48,6 +49,9 @@ const drafts = new Map<string, Draft>()
 // Parts of each that Quarto couldn't read, by their text, with why, which
 // every render after leaves out
 const unread = new Map<string, Map<string, string>>()
+// Those that only rendered with their raw LaTeX shown as written, which
+// every render after does
+const latexShown = new Set<string>()
 
 function start(): Promise<void> {
   ready ??= init().then(() => {
@@ -339,7 +343,19 @@ async function renderDraft(
     }
     return shielded
   }
-  try {
+  // The documents as this render starts with them: raw LaTeX shown as
+  // written in those given, and each without its parts known to be
+  // unreadable
+  const begin = (withLatex: Iterable<string>) => {
+    working.clear()
+    problems.length = 0
+    for (const docPath of withLatex) {
+      const draft = drafts.get(docPath)
+      if (!draft) continue
+      const shown = shieldLatex(draft)
+      working.set(docPath, shown)
+      vfs_add_file(docPath, shown.text)
+    }
     for (const [docPath, known] of unread) {
       shield(
         docPath,
@@ -347,7 +363,27 @@ async function renderDraft(
         (text) => known.get(text) ?? "",
       )
     }
+  }
+  // Documents the render touched, to put back as they were
+  const touched = new Set<string>()
+  try {
+    begin(latexShown)
+    for (const docPath of working.keys()) touched.add(docPath)
     let result = JSON.parse(await render_qmd(path))
+    // Raw LaTeX is most of what Quarto 2 can't read, and it says so a few
+    // places at a time, so all of it goes first
+    const withLatex =
+      !result.success && lenient
+        ? [...drafts].flatMap(([docPath, draft]) =>
+            !latexShown.has(docPath) && shieldLatex(draft).text !== draft.text
+              ? [docPath]
+              : [],
+          )
+        : []
+    if (withLatex.length) {
+      begin([...latexShown, ...withLatex])
+      result = JSON.parse(await render_qmd(path))
+    }
     // What's newly left out, kept only if leaving it out works
     const found: [string, string, string][] = []
     for (let round = 0; !result.success && lenient; round++) {
@@ -388,6 +424,7 @@ async function renderDraft(
       })
       return { error, problems: failed }
     }
+    for (const docPath of withLatex) latexShown.add(docPath)
     for (const [docPath, text, message] of found) {
       if (!unread.has(docPath)) unread.set(docPath, new Map())
       unread.get(docPath)!.set(text, message)
@@ -395,7 +432,7 @@ async function renderDraft(
     return { html: inline(result.html as string, path), problems }
   } finally {
     // As they were, for the next render to start from
-    for (const docPath of working.keys()) {
+    for (const docPath of [...touched, ...working.keys()]) {
       const draft = drafts.get(docPath)
       if (draft) vfs_add_file(docPath, draft.text)
     }

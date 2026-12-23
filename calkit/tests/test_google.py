@@ -16,6 +16,7 @@ from typer.testing import CliRunner
 import calkit
 import calkit.google
 import calkit.google as gs
+import calkit.google_docs
 import calkit.latex
 import calkit.models.pipeline
 from calkit.cli.export import export_app
@@ -2180,6 +2181,22 @@ def test_add_docx_comments():
     # Nothing to add leaves it alone
     assert gs.add_docx_comments(markdown, make_docx([], [])) == markdown
     assert gs.add_docx_comments("", docx) == ""
+
+
+def test_add_docx_comments_image():
+    """One on an image goes above it, not above its data at the end."""
+    images = "[image1]: <data:x>\n\n[image2]: <data:y>"
+    markdown = f"One\n\n![][image1]\n\nTwo\n\n![][image2]\n\n{images}"
+    for n, image in [(1, "![][image1]"), (3, "![][image2]")]:
+        paragraphs = [get_run(t) for t in ["One", "", "Two", ""]]
+        paragraphs[n] = get_run("", 0)
+        docx = make_docx(
+            paragraphs, [{"author": "Ann", "minute": 1, "text": "Source?"}]
+        )
+        out = gs.add_docx_comments(markdown, docx)
+        assert f"    Source?\n-->\n{image}\n" in out
+        # Nothing moves in a sync with nothing to do
+        assert calkit.google_docs.merge(out, out, out).text == out
 
 
 def test_add_docx_comments_assigned():

@@ -26,7 +26,10 @@ T = TypeVar("T")
 
 # What stands in for an image in a unit's text
 IMAGE_CHAR = "\ufffc"
-CODE_FONT = "Courier New"
+# The one Google exports as code; it leaves others out, e.g., Courier New
+CODE_FONT = "Roboto Mono"
+# What the "Add space after paragraph" button in Google Docs adds
+PARAGRAPH_SPACE = {"magnitude": 10, "unit": "PT"}
 # Text styles by Markdown token, as the Docs API names them
 TEXT_STYLES = {"strong": "bold", "em": "italic", "s": "strikethrough"}
 BULLET_PRESETS = {
@@ -555,7 +558,10 @@ def merge(base: str, local: str, remote: str, comments: bool = True) -> Merged:
     if images:
         while lines and not lines[-1].strip():
             lines.pop()
-        lines += [""] + "\n\n".join(images).split("\n") + [""]
+        lines += [""] + "\n\n".join(images).split("\n")
+        # Google leaves out the newline at the end
+        if not ours.lines[-1].strip():
+            lines.append("")
     # Values are the pipeline's, so one edited in the document is put back
     shown: dict[str, list[str]] = {}
     for m in _VALUE_RE.finditer("\n".join(ours.lines)):
@@ -665,7 +671,14 @@ def _place_threads(
                             if "-->" in merged.lines[start]:
                                 return start + 1
                     return start
-            return len(merged.lines)
+            # Above the document's images, which come last
+            end = len(merged.lines)
+            for i in range(end - 1, -1, -1):
+                if _IMAGE_DEF_RE.match(merged.lines[i]):
+                    end = i
+                elif merged.lines[i].strip():
+                    break
+            return end
 
         return get_line
 
@@ -752,6 +765,15 @@ class _Paragraph:
     named_style: str
     has_bullet: bool
     has_suggestions: bool
+    # How nested it is in its list, if it's in one
+    level: int = 0
+    # In points, if it has its own rather than its named style's
+    space_above: float | None = None
+    space_below: float | None = None
+
+    @property
+    def is_blank(self) -> bool:
+        return all(c.isspace() for c, _ in self.chars)
 
 
 @dataclass
@@ -813,15 +835,21 @@ def _read_items(document: dict) -> list[_Item]:
                     at += _utf16_len(c)
             else:
                 chars.append((IMAGE_CHAR, at))
+        style = paragraph.get("paragraphStyle", {})
+        above, below = [
+            style[name].get("magnitude", 0) if name in style else None
+            for name in ("spaceAbove", "spaceBelow")
+        ]
         return _Paragraph(
             start=element.get("startIndex", 0),
             end=element["endIndex"],
             chars=chars,
-            named_style=paragraph.get("paragraphStyle", {}).get(
-                "namedStyleType", "NORMAL_TEXT"
-            ),
+            named_style=style.get("namedStyleType", "NORMAL_TEXT"),
             has_bullet="bullet" in paragraph,
             has_suggestions=has_suggestion(paragraph),
+            level=paragraph.get("bullet", {}).get("nestingLevel", 0),
+            space_above=above,
+            space_below=below,
         )
 
     items: list[_Item] = []
@@ -870,7 +898,11 @@ def _read_items(document: dict) -> list[_Item]:
 
 
 def _match_items(units: list[Unit], items: list[_Item]) -> dict[int, _Item]:
-    """Each unit's place in the document."""
+    """Each unit's place in the document.
+
+    Paragraphs with no space between them are exported as one with line
+    breaks, so those are put together in ``items``.
+    """
 
     def get_item_key(item: _Item) -> tuple:
         text = "".join(c for p in item.paragraphs for c, _ in p.chars)
@@ -889,11 +921,51 @@ def _match_items(units: list[Unit], items: list[_Item]) -> dict[int, _Item]:
         [get_item_key(item) for item in kept],
         autojunk=False,
     )
-    return {
-        block.a + n: kept[block.b + n]
-        for block in matcher.get_matching_blocks()
-        for n in range(block.size)
-    }
+    places: dict[int, _Item] = {}
+    at, kept_at = 0, 0
+    # The last block is empty, and at the end
+    for block in matcher.get_matching_blocks():
+        for i in range(at, block.a):
+            for first in range(kept_at, block.b):
+                item = _join_items(units[i], kept[first : block.b])
+                if item is None:
+                    continue
+                start = next(
+                    n for n, it in enumerate(items) if it is kept[first]
+                )
+                n_joined = len(item.cells[0])
+                items[start : start + n_joined] = [item]
+                places[i] = item
+                kept_at = first + n_joined
+                break
+        for n in range(block.size):
+            places[block.a + n] = kept[block.b + n]
+        at, kept_at = block.a + block.size, block.b + block.size
+    return places
+
+
+def _join_items(unit: Unit, items: list[_Item]) -> _Item | None:
+    """Paragraphs in a row, starting with the first, that are one unit."""
+    key = _to_key(unit.text)
+    if unit.kind != "p" or not key:
+        return None
+    text = ""
+    for n, item in enumerate(items):
+        if item.table is not None or (n and items[n - 1].end != item.start):
+            return None
+        text += _to_key("".join(c for c, _ in item.cells[0][0].chars))
+        if n and text == key:
+            joined = items[: n + 1]
+            return _Item(
+                [[it.cells[0][0] for it in joined]],
+                joined[0].start,
+                item.end,
+                is_last=item.is_last,
+                previous=joined[0].previous,
+            )
+        if not key.startswith(text):
+            return None
+    return None
 
 
 def _get_style_request(start: int, end: int, char: Char, fields: str) -> dict:
@@ -917,9 +989,14 @@ def _get_style_request(start: int, end: int, char: Char, fields: str) -> dict:
 
 
 def _get_style_requests(
-    chars: Sequence[tuple[Char, int]], reset: bool = False
+    chars: Sequence[tuple[Char, int]],
+    reset: bool = False,
+    beside: Sequence[Char] = (),
 ) -> list[dict]:
-    """Style characters at the given places, together where they're alike."""
+    """Style characters at the given places, together where they're alike.
+
+    New text starts out styled as what it's ``beside``.
+    """
     runs: list[tuple[int, int, Char]] = []
     for n, (c, at) in enumerate(chars):
         # A space is styled as what's around it if that's one style
@@ -935,19 +1012,30 @@ def _get_style_requests(
                 runs[-1] = (start, end, last)
                 continue
         runs.append((start := at, end, c))
-    fields = "bold,italic,strikethrough,link"
-    if any("code" in c.styles for c, _ in chars):
-        fields += ",weightedFontFamily"
-    if reset:
-        fields = "*"
-    return [_get_style_request(s, e, c, fields) for s, e, c in runs]
+    is_beside_code = any("code" in c.styles for c in beside)
+    requests = []
+    for start, end, c in runs:
+        fields = "bold,italic,strikethrough,link"
+        # Otherwise the document's font is left as it is
+        if is_beside_code or "code" in c.styles:
+            fields += ",weightedFontFamily"
+        requests.append(
+            _get_style_request(start, end, c, "*" if reset else fields)
+        )
+    return requests
 
 
 def _edit_text(
-    old: list[Char], new: list[Char], paragraphs: list[_Paragraph]
+    old: list[Char],
+    new: list[Char],
+    paragraphs: list[_Paragraph],
+    in_table: bool = False,
 ) -> list[dict]:
     """Edit a cell or paragraph's text, changing only the words that did,
     so what's attached to the others, e.g., comments, stays.
+
+    Outside a table, an edit across several paragraphs joins them, since the
+    file has them as one.
     """
     where = [
         (c, at)
@@ -1002,7 +1090,7 @@ def _edit_text(
             continue
         start = get_start(a)
         end = get_end(b) if b > a else start
-        if any(start <= at < end for at in breaks):
+        if in_table and any(start <= at < end for at in breaks):
             raise ValueError(
                 "it's in a table cell with several paragraphs there, and the "
                 "edit goes across them"
@@ -1040,7 +1128,7 @@ def _edit_text(
         shift += size - (end - start)
     # From the end, so places before stay where they are
     return [r for e in reversed(edits) for r in e] + _get_style_requests(
-        to_style
+        to_style, beside=old
     )
 
 
@@ -1073,9 +1161,11 @@ def _insert_paragraphs(
     beside_unit: Unit | None,
     after: bool,
     is_removed: bool = False,
-) -> list[dict]:
+) -> tuple[list[dict], list[tuple[int, bool]]]:
     """Insert paragraphs before or after another, which they start out
     formatted as, or, if it was removed, as what's now in its place.
+
+    Also returns where each ends up, and if it's formatted as that one.
     """
     if is_removed:
         beside_unit = None
@@ -1095,13 +1185,7 @@ def _insert_paragraphs(
             and beside.named_style == _get_named_style(u)
         )
 
-    texts = [
-        # Tabs say how nested a new list's item is
-        ("\t" * u.level if u.kind == "li" and not is_alike(u) else "")
-        + get_text(u.cells[0])
-        for u in units
-    ]
-    text = "\n".join(texts)
+    text = "\n".join(get_text(u.cells[0]) for u in units)
     requests: list[dict] = [
         {
             "insertText": {
@@ -1110,71 +1194,141 @@ def _insert_paragraphs(
             }
         }
     ]
-    index = at + (1 if after else 0)
-    ranges = []
-    for u, t in zip(units, texts):
-        ranges.append((index, index + _utf16_len(t) + 1))
+    places = []
+    at += 1 if after else 0
+    for u in units:
+        start = at
+        places.append((start, is_alike(u)))
         chars = []
-        n_tabs = len(t) - len(t.lstrip("\t"))
-        char_at = index + n_tabs
         for c in u.cells[0]:
-            chars.append((c, char_at))
-            char_at += _utf16_len(c.text)
-        requests += _get_style_requests(chars, reset=not is_alike(u))
-        index = ranges[-1][1]
-    # A list is made of all its new items at once, and takes their tabs
-    # away, so the last goes first
-    n = len(units)
-    while n:
-        u = units[n - 1]
-        first = n - 1
-        while (
-            first
-            and u.kind == "li"
-            and units[first - 1].kind == "li"
-            and units[first - 1].ordered == u.ordered
-            and not is_alike(units[first - 1])
-        ):
-            first -= 1
-        start, end = ranges[first][0], ranges[n - 1][1]
-        n = first
-        if is_alike(u):
-            continue
-        if has_bullet:
-            requests.append(
-                {
-                    "deleteParagraphBullets": {
-                        "range": {"startIndex": start, "endIndex": end}
-                    }
-                }
-            )
-        requests.append(
-            _get_paragraph_style(
-                start,
-                end,
-                u,
-                "namedStyleType"
-                + (",indentStart,indentFirstLine" if has_bullet else ""),
-            )
+            chars.append((c, at))
+            at += _utf16_len(c.text)
+        at += 1
+        if not is_alike(u):
+            fields = "namedStyleType"
+            if has_bullet:
+                requests.append(_get_bullet_removal(start, at))
+                fields += ",indentStart,indentFirstLine"
+            requests.append(_get_paragraph_style(start, at, u, fields))
+        # After, since giving a paragraph the style it already has clears its
+        # text's
+        requests += _get_style_requests(
+            chars,
+            reset=not is_alike(u),
+            beside=beside_unit.cells[0] if beside_unit else (),
         )
-        if u.kind == "li":
+    return requests, places
+
+
+def _get_bullet_removal(start: int, end: int) -> dict:
+    return {
+        "deleteParagraphBullets": {
+            "range": {"startIndex": start, "endIndex": end}
+        }
+    }
+
+
+def _get_space(at: int, name: str) -> dict:
+    """Add space above or below the paragraph at the given place."""
+    return {
+        "updateParagraphStyle": {
+            "range": {"startIndex": at, "endIndex": at + 1},
+            "paragraphStyle": {name: PARAGRAPH_SPACE},
+            "fields": name,
+        }
+    }
+
+
+def _get_list_requests(items: list[_Laid]) -> list[dict]:
+    """Make paragraphs in a row items of one kind of list, nested as they
+    should be, leaving their text where it is.
+
+    Google nests them by the tabs they start with, relative to the least
+    nested of them and to the item above them if it's the same kind, whose
+    list they join. That one can't be nested, so theirs is only their tabs,
+    as long as one of them isn't nested.
+    """
+    requests = []
+    start, end = items[0].start, items[-1].start + 1
+    for item in reversed(items):
+        if item.level:
             requests.append(
                 {
-                    "createParagraphBullets": {
-                        "range": {"startIndex": start, "endIndex": end},
-                        "bulletPreset": BULLET_PRESETS[u.ordered],
+                    "insertText": {
+                        "location": {"index": item.start},
+                        "text": "\t" * item.level,
                     }
                 }
             )
+            end += item.level
+    # One that isn't, which is taken out after
+    needs_top = all(item.level for item in items)
+    if needs_top:
+        requests.append(
+            {"insertText": {"location": {"index": start}, "text": "-\n"}}
+        )
+        end += 2
+    where = {"startIndex": start, "endIndex": end}
+    requests += [
+        _get_bullet_removal(start, end),
+        {
+            "updateParagraphStyle": {
+                "range": where,
+                "paragraphStyle": {},
+                "fields": "indentStart,indentFirstLine",
+            }
+        },
+        {
+            "createParagraphBullets": {
+                "range": where,
+                "bulletPreset": BULLET_PRESETS[bool(items[-1].ordered)],
+            }
+        },
+    ]
+    if needs_top:
+        requests.append(_get_delete(start, start + 2))
     return requests
+
+
+def _get_shift(requests: list[dict]) -> int:
+    """How much longer edits to text make a document."""
+    shift = 0
+    for r in requests:
+        if "insertText" in r:
+            shift += _utf16_len(r["insertText"]["text"])
+        elif "deleteContentRange" in r:
+            where = r["deleteContentRange"]["range"]
+            shift -= where["endIndex"] - where["startIndex"]
+    return shift
+
+
+@dataclass
+class _Laid:
+    """A paragraph, or a table's row, as it'll be in the edited document."""
+
+    # Where it starts
+    start: int
+    # Whether it's exported as part of the one before it without any space
+    is_plain: bool = False
+    above: float | None = None
+    below: float | None = None
+    is_item: bool = False
+    level: int = 0
+    # None if it isn't known
+    ordered: bool | None = None
+    # Whether it has to be put in a list, or nested differently in one
+    is_relisted: bool = False
+    # Where it was, if it isn't new
+    item: _Item | None = None
 
 
 def get_requests(document: dict, remote: str, merged: str) -> list[dict]:
     """The Google Docs API requests that change a document from what its
     export says to what a merged file does.
 
-    They run in order, from the end of the document to the start, so each
-    finds the places it names where the document given has them.
+    They run in order. Edits to text go from the end of the document to the
+    start, so each finds the places it names where the document given has
+    them, and then lists and the space between paragraphs are set.
     """
     theirs, ours = parse(remote), parse(merged)
     pairs = align(theirs.units, ours.units)
@@ -1190,8 +1344,9 @@ def get_requests(document: dict, remote: str, merged: str) -> list[dict]:
     problems: list[str] = []
     # Each with where it starts, and which goes first of those that start in
     # the same place: what changes something there, then adds paragraphs
-    # above it, then adds rows to the table above that
-    edits: list[tuple[int, int, list[dict]]] = []
+    # above it, then adds rows to the table above that. Rows make the
+    # document longer or shorter by the last number.
+    edits: list[tuple[int, int, list[dict], int]] = []
     # Where threads were taken out, for lines to be the file's
     n_above = [(at, tc.nlines) for at, tc in ours.threads]
 
@@ -1234,33 +1389,43 @@ def get_requests(document: dict, remote: str, merged: str) -> list[dict]:
             list(zip(old.cells, new.cells, item.cells))
         ):
             if was != now:
-                requests += _edit_text(was, now, paragraphs)
+                requests += _edit_text(
+                    was, now, paragraphs, in_table=item.table is not None
+                )
         if (old.kind, old.level, old.ordered) == (
             new.kind,
             new.level,
             new.ordered,
         ):
             return requests
-        if new.kind == "li":
+        if len(item.paragraphs) > 1:
             raise ValueError(
-                "a list item's kind or nesting can't be changed in Google "
-                "Docs yet; remove it and add it again as a new one"
+                "it's several paragraphs in the document, which can't be "
+                "made a heading or list item together"
             )
         p = item.cells[0][0]
         styles = []
-        fields = "namedStyleType"
-        if old.kind == "li":
+        # After its text's edited, and any part of a paragraph is enough
+        start, end = p.start, p.start + 1
+        if new.kind == "li":
+            # Tabs would nest it once it's made an item
+            text = "".join(c for c, _ in p.chars)
+            n_tabs = len(text) - len(text.lstrip("\t"))
+            if n_tabs:
+                styles.append(_get_delete(start, start + n_tabs))
+        # Only if it's different, since setting it to what it is clears the
+        # text's style
+        fields = []
+        if p.named_style != _get_named_style(new):
+            fields.append("namedStyleType")
+        if old.kind == "li" and new.kind != "li":
+            styles.append(_get_bullet_removal(start, end))
+            fields += ["indentStart", "indentFirstLine"]
+        if fields:
             styles.append(
-                {
-                    "deleteParagraphBullets": {
-                        "range": {"startIndex": p.start, "endIndex": p.end}
-                    }
-                }
+                _get_paragraph_style(start, end, new, ",".join(fields))
             )
-            fields += ",indentStart,indentFirstLine"
-        styles.append(_get_paragraph_style(p.start, p.end, new, fields))
-        # First, while the paragraph ends where it did
-        return styles + requests
+        return requests + styles
 
     def remove(item: _Item) -> list[dict]:
         if item.table is not None:
@@ -1279,22 +1444,7 @@ def get_requests(document: dict, remote: str, merged: str) -> list[dict]:
             return [_get_delete(item.start, item.end)]
         # A document, or what's before a table, always ends with a newline
         if item.previous is not None:
-            before = item.previous
-            style = {"namedStyleType": before.named_style}
-            return [
-                _get_delete(item.start - 1, item.end - 1),
-                # It may take on the removed one's
-                {
-                    "updateParagraphStyle": {
-                        "range": {
-                            "startIndex": before.start,
-                            "endIndex": before.end,
-                        },
-                        "paragraphStyle": style,
-                        "fields": "namedStyleType",
-                    }
-                },
-            ]
+            return [_get_delete(item.start - 1, item.end - 1)]
         return [_get_delete(item.start, item.end - 1)]
 
     def insert_rows(
@@ -1380,27 +1530,35 @@ def get_requests(document: dict, remote: str, merged: str) -> list[dict]:
         item = get_place(i) if i is not None else None
         if rows:
             assert item is not None
-            edits.append((item.end, 0, insert_rows(rows, item)))
+            edits.append(
+                (
+                    item.end,
+                    0,
+                    insert_rows(rows, item),
+                    len(rows) * (1 + 2 * len(item.cells)),
+                )
+            )
         if above:
             assert next_i is not None
             below = get_place(next_i)
             edits.append(
-                (below.start, 0, insert_rows(above, below, below=False))
+                (
+                    below.start,
+                    0,
+                    insert_rows(above, below, below=False),
+                    len(above) * (1 + 2 * len(below.cells)),
+                )
             )
         if not new:
             return
         if item is not None and item.table is None:
-            p = item.cells[0][0]
+            p = item.cells[0][-1]
             assert i is not None
-            edits.append(
-                (
-                    p.end - 1,
-                    1,
-                    _insert_paragraphs(
-                        new, p.end - 1, p, theirs.units[i], after=True
-                    ),
-                )
+            requests, starts = _insert_paragraphs(
+                new, p.end - 1, p, theirs.units[i], after=True
             )
+            edits.append((p.end - 1, 1, requests, 0))
+            lay_out(new, item, p, starts, after=True)
             return
         # A paragraph always follows a table
         start = item.table[1] if item is not None and item.table else None
@@ -1421,20 +1579,169 @@ def get_requests(document: dict, remote: str, merged: str) -> list[dict]:
             None,
         )
         p = following.cells[0][0]
-        edits.append(
-            (
-                p.start,
-                1,
-                _insert_paragraphs(
-                    new,
-                    p.start,
-                    p,
-                    unit,
-                    after=False,
-                    is_removed=any(following is it for it in removed),
-                ),
-            )
+        requests, starts = _insert_paragraphs(
+            new,
+            p.start,
+            p,
+            unit,
+            after=False,
+            is_removed=any(following is it for it in removed),
         )
+        edits.append((p.start, 1, requests, 0))
+        lay_out(new, following, p, starts, after=False)
+
+    # New paragraphs, by the item they're beside and if they're after it
+    laid: dict[tuple[int, bool], list[_Laid]] = {}
+    added_at: dict[tuple[int, bool], int] = {}
+
+    def lay_out(
+        new: list[Unit],
+        item: _Item,
+        p: _Paragraph,
+        starts: list[tuple[int, bool]],
+        after: bool,
+    ) -> None:
+        added_at[id(item), after] = p.end - 1 if after else p.start
+        laid[id(item), after] = [
+            _Laid(
+                start,
+                u.kind == "p",
+                p.space_above if is_alike else None,
+                p.space_below if is_alike else None,
+                u.kind == "li",
+                u.level,
+                u.ordered,
+                is_relisted=u.kind == "li" and not is_alike,
+            )
+            for u, (start, is_alike) in zip(new, starts)
+        ]
+
+    def is_plain(p: _Paragraph) -> bool:
+        return (
+            not p.is_blank
+            and not p.has_bullet
+            and not p.named_style.startswith(("HEADING", "TITLE"))
+        )
+
+    def get_shift(at: int, includes_added: bool = False) -> int:
+        """How far edits move what was at a place in the document."""
+        return sum(
+            _get_shift(requests) + n
+            for start, order, requests, n in edits
+            if start < at
+            # Rows added to the end of the table above
+            or (start, order) == (at, 0)
+            or (includes_added and (start, order) == (at, 1))
+        )
+
+    def get_layout() -> list[_Laid]:
+        """The edited document's paragraphs."""
+        units = {
+            id(places[i]): (theirs.units[i], ours.units[j])
+            for i, j in pairs
+            if i is not None and j is not None and i in places
+        }
+        layout: list[_Laid] = []
+
+        def add_new(item: _Item, after: bool) -> None:
+            key = (id(item), after)
+            if key in laid:
+                shift = get_shift(added_at[key])
+                layout.extend(
+                    replace(p, start=p.start + shift) for p in laid[key]
+                )
+
+        for item in items:
+            add_new(item, after=False)
+            if not any(item is it for it in removed):
+                out = _Laid(
+                    item.start + get_shift(item.start, includes_added=True),
+                    item=item,
+                )
+                layout.append(out)
+                if item.table is None:
+                    first, last = item.cells[0][0], item.cells[0][-1]
+                    out.is_plain = is_plain(first)
+                    out.above, out.below = first.space_above, last.space_below
+                    out.is_item, out.level = first.has_bullet, first.level
+                if item.table is None and id(item) in units:
+                    old, new = units[id(item)]
+                    out.is_plain = new.kind == "p"
+                    out.is_item = new.kind == "li"
+                    if out.is_item:
+                        out.ordered = new.ordered
+                        if (old.kind, old.level, old.ordered) != (
+                            new.kind,
+                            new.level,
+                            new.ordered,
+                        ):
+                            out.level = new.level
+                            out.is_relisted = True
+            add_new(item, after=True)
+        return layout
+
+    def get_lists(layout: list[_Laid]) -> list[dict]:
+        """Put new and changed list items in their lists."""
+        requests: list[dict] = []
+        done = 0
+        for n, last in enumerate(layout):
+            if not last.is_relisted or n < done:
+                continue
+            first = done = n
+            while (
+                done < len(layout)
+                and layout[done].is_relisted
+                and layout[done].ordered == last.ordered
+            ):
+                done += 1
+            # Those above are put in again with them, up to one that isn't
+            # nested
+            while (
+                first
+                and layout[first - 1].is_item
+                and layout[first - 1].level
+                and layout[first - 1].ordered in (last.ordered, None)
+            ):
+                first -= 1
+            requests += _get_list_requests(layout[first:done])
+        return requests
+
+    def get_spaces(layout: list[_Laid]) -> list[dict]:
+        """Keep paragraphs that'd be exported as one apart."""
+        matched = {id(it) for it in places.values()}
+        beside = [
+            (a, b)
+            for a, b in zip(items, items[1:])
+            if a.table is None
+            and b.table is None
+            and is_plain(a.cells[0][-1])
+            and is_plain(b.cells[0][0])
+        ]
+        # The document's own style isn't known, but these show it has space
+        if any(
+            id(a) in matched
+            and id(b) in matched
+            and a.cells[0][-1].space_below is None
+            and b.cells[0][0].space_above is None
+            for a, b in beside
+        ):
+            return []
+        were_beside = {(id(a), id(b)) for a, b in beside}
+        requests = []
+        for a, b in zip(layout, layout[1:]):
+            if (
+                not (a.is_plain and b.is_plain)
+                or a.below
+                or b.above
+                or (id(a.item), id(b.item)) in were_beside
+            ):
+                continue
+            # What was there already is left as it is if it can be
+            if b.item is not None and a.item is None:
+                requests.append(_get_space(a.start, "spaceBelow"))
+            else:
+                requests.append(_get_space(b.start, "spaceAbove"))
+        return requests
 
     # Tables to delete whole, since one can't be left with no rows
     removed = [places[i] for i, j in pairs if j is None and i in places]
@@ -1483,10 +1790,18 @@ def get_requests(document: dict, remote: str, merged: str) -> list[dict]:
                     assert item.table is not None
                     if item.row == 0:
                         edits.append(
-                            (item.table[0], 2, [_get_delete(*item.table)])
+                            (item.table[0], 2, [_get_delete(*item.table)], 0)
                         )
                 else:
-                    edits.append((item.start, 2, remove(item)))
+                    is_row = item.table is not None
+                    edits.append(
+                        (
+                            item.start,
+                            2,
+                            remove(item),
+                            item.start - item.end if is_row else 0,
+                        )
+                    )
             except ValueError as e:
                 report(old, e, REMOTE_LABEL)
             continue
@@ -1496,11 +1811,17 @@ def get_requests(document: dict, remote: str, merged: str) -> list[dict]:
         if old.key != new.key:
             try:
                 item = get_place(i)
-                edits.append((item.start, 2, change(old, new, item)))
+                edits.append((item.start, 2, change(old, new, item), 0))
             except ValueError as e:
                 report(new, e)
     flush()
     if problems:
         raise UnsupportedEdit(problems)
     edits.sort(key=lambda e: (e[0], e[1]), reverse=True)
-    return [r for _, _, requests in edits for r in requests]
+    # Last, in the edited document, none of which move its text
+    layout = get_layout()
+    return [
+        *(r for _, _, requests, _ in edits for r in requests),
+        *get_lists(layout),
+        *get_spaces(layout),
+    ]

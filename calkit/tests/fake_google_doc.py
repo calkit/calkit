@@ -21,6 +21,7 @@ class Para:
         # (level, ordered)
         self.bullet = bullet
         self.suggested = False
+        self.space = {}
 
     @property
     def size(self):
@@ -35,10 +36,12 @@ class Table:
 
 class FakeDoc:
     """Built from a list of paragraphs, each a string of Markdown or a
-    table, a list of rows of strings.
+    table, a list of rows of strings. ``spaced`` is if its style has space
+    between paragraphs, which a new document's doesn't.
     """
 
-    def __init__(self, blocks):
+    def __init__(self, blocks, spaced=True):
+        self.spaced = spaced
         self.blocks = []
         self.revision = 1
         self.comments = []
@@ -118,7 +121,7 @@ class FakeDoc:
                 i += _size(c)
             out = {
                 "elements": elements,
-                "paragraphStyle": {"namedStyleType": p.named},
+                "paragraphStyle": {"namedStyleType": p.named, **p.space},
             }
             if p.bullet:
                 out["bullet"] = {"listId": "l", "nestingLevel": p.bullet[0]}
@@ -157,7 +160,14 @@ class FakeDoc:
         def inline(p):
             out, was = "", {}
             for c, style in [*p.chars, ("", {})]:
-                marks = {"bold": "**", "italic": "*", "strikethrough": "~~"}
+                font = style.get("weightedFontFamily", {}).get("fontFamily")
+                style = {**style, "code": font == "Roboto Mono"}
+                marks = {
+                    "bold": "**",
+                    "italic": "*",
+                    "strikethrough": "~~",
+                    "code": "`",
+                }
                 for name in reversed(marks):
                     if was.get(name) and not style.get(name):
                         out += marks[name]
@@ -168,7 +178,11 @@ class FakeDoc:
                 for name in marks:
                     if style.get(name) and not was.get(name):
                         out += marks[name]
-                out += re.sub(r"([\\*_=<>#\[\]|~`-])", r"\\\1", c)
+                out += (
+                    c
+                    if style["code"]
+                    else re.sub(r"([\\*_=<>#\[\]|~`-])", r"\\\1", c)
+                )
                 was = style
             return out
 
@@ -203,8 +217,25 @@ class FakeDoc:
                 continue
             if b.named.startswith("HEADING"):
                 text = "#" * int(b.named[-1]) + " " + text
+            elif self._is_joined(b):
+                lines.append(text + "  ")
+                continue
             lines += [text, ""]
         return "\n".join(lines)
+
+    def _is_joined(self, p):
+        """Whether the next paragraph is exported as part of this one."""
+        n = self.blocks.index(p) + 1
+        after = self.blocks[n] if n < len(self.blocks) else None
+        return (
+            isinstance(after, Para)
+            and any(not c.isspace() for c, _ in after.chars)
+            and not after.bullet
+            and after.named == "NORMAL_TEXT"
+            and not self.spaced
+            and "spaceBelow" not in p.space
+            and "spaceAbove" not in after.space
+        )
 
     # ---- Editing ----
 
@@ -264,6 +295,7 @@ class FakeDoc:
         last, at = p, siblings.index(p)
         for part in parts[1:]:
             last = Para([(c, dict(near[1])) for c in part], p.named, p.bullet)
+            last.space = dict(p.space)
             at += 1
             siblings.insert(at, last)
         last.chars += tail
@@ -297,6 +329,7 @@ class FakeDoc:
                 p.named = siblings[final].named
                 p.bullet = siblings[final].bullet
                 p.suggested = siblings[final].suggested
+                p.space = siblings[final].space
         p.chars[n:] = tail
         del siblings[first + 1 : final + 1]
 
@@ -316,19 +349,41 @@ class FakeDoc:
 
     def _updateParagraphStyle(self, args):
         for p, _ in self._in_range(args["range"]):
-            p.named = args["paragraphStyle"]["namedStyleType"]
+            for name in ("spaceAbove", "spaceBelow"):
+                if name in args["fields"].split(","):
+                    p.space[name] = args["paragraphStyle"][name]
+            if "namedStyleType" not in args["fields"].split(","):
+                continue
+            named = args["paragraphStyle"]["namedStyleType"]
+            # As Google does, though its reference doesn't say so
+            if named == p.named:
+                p.chars = [(c, {}) for c, _ in p.chars]
+            p.named = named
 
     def _deleteParagraphBullets(self, args):
         for p, _ in self._in_range(args["range"]):
             p.bullet = None
 
     def _createParagraphBullets(self, args):
-        for p, _ in self._in_range(args["range"]):
+        levels = []
+        paragraphs = [p for p, _ in self._in_range(args["range"])]
+        ordered = args["bulletPreset"].startswith("NUMBERED")
+        # They join the list of the item above, starting from its level
+        n = self.blocks.index(paragraphs[0])
+        above = getattr(self.blocks[n - 1], "bullet", None) if n else None
+        joined = above[0] if above and above[1] == ordered else 0
+        for p in paragraphs:
+            # One that's already in a list keeps its nesting, and its tabs
+            if p.bullet:
+                continue
             level = 0
             while p.chars and p.chars[0][0] == "\t":
                 p.chars.pop(0)
                 level += 1
-            p.bullet = (level, args["bulletPreset"].startswith("NUMBERED"))
+            levels.append((p, level))
+        least = min((level for _, level in levels), default=0)
+        for p, level in levels:
+            p.bullet = (joined + level - least, ordered)
 
     def _insertTableRow(self, args):
         table, n = self._table(args)

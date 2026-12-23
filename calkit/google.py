@@ -1172,6 +1172,18 @@ def add_docx_comments(markdown: str, docx: bytes) -> str:
         )
         # An empty block has the same start as the next, which has the text
         i = bisect.bisect_right(starts, near if at < 0 else at) - 1
+        # Except one on an image, which has none
+        if at < 0:
+            i = min(
+                (
+                    k
+                    for k, b in enumerate(blocks)
+                    if not block_chars[k]
+                    and any("![" in ln.text for ln in b.lines)
+                ),
+                key=lambda k: abs(starts[k] - near),
+                default=i,
+            )
         end = starts[i] + len(block_chars[i])
         # Without one, it's about the whole paragraph, which may be only
         # part of the block, e.g., a table's cell

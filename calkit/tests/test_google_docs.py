@@ -224,6 +224,71 @@ def test_get_requests():
     sync(doc, base, "\n".join(ln for ln in lines if not ln.startswith("|")))
 
 
+def test_get_requests_like_google():
+    """What Google does that its reference doesn't say, as found by trying
+    each in a real document.
+    """
+    # New items that are all nested, beside one like those already there
+    doc = FakeDoc(["Intro.", "* One", "* Two", "End."])
+    base = doc.to_markdown()
+    nested = "* One\n  * A **b**\n  * C `d`\n* E *f*\n* Two"
+    sync(doc, base, base.replace("* One  \n* Two", nested))
+    assert "* One  \n  * A **b**  \n  * C `d`  \n* E *f*" in doc.to_markdown()
+    # Ones already there change in place, so their comments stay
+    base = doc.to_markdown()
+    local = (
+        base.replace("  * C `d`", "* C `d`")
+        .replace("* E *f*", "  * E *f*")
+        .replace("* Two", "1. Two")
+        .replace("End.", "* End.")
+    )
+    requests = get_requests(doc.to_json(), base, local)
+    sync(doc, base, local)
+    texts = [r["insertText"]["text"] for r in requests if "insertText" in r]
+    assert set(texts) <= {"\t", "-\n"}
+    # Items start from the level of the one above, so one that isn't nested
+    # after one that is, and one that's less so, need those above put in again
+    doc = FakeDoc(["1. A", "  1. B", "    1. C", "1. D"])
+    base = doc.to_markdown()
+    sync(doc, base, base.replace("      1. C", "1. New\n1. C"))
+    sync(doc, doc.to_markdown(), base.replace("      1. C", "   1. C"))
+    assert [b.bullet for b in doc.blocks] == [
+        (0, True),
+        (1, True),
+        (1, True),
+        (0, True),
+    ]
+    # One indented with a tab
+    doc = FakeDoc(["* One", "\tTwo **three**", "End."])
+    base = doc.to_markdown().replace("\t", "")
+    local = base.replace("\n\nTwo **three**", "\n  * Two *new* **three**")
+    doc.update(get_requests(doc.to_json(), base, local))
+    assert is_same_text(doc.to_markdown(), local)
+    # Paragraphs with no space between them are exported as one, so new ones
+    # get some, as do those that end up together
+    blocks = ["One.", "Two.", "", "Three.", "## Four", "Five."]
+    doc = FakeDoc(blocks, spaced=False)
+    base = doc.to_markdown()
+    assert base.startswith("One.  \nTwo.\n\nThree.\n")
+    local = base.replace("Three.", "New.\n\nThree.\n\nNewer.\n\nLast.")
+    sync(doc, base, local.replace("## Four", "Four."))
+    assert "New.\n\nThree.\n\nNewer.\n\nLast.\n\nFour.\n\nFive." in (
+        doc.to_markdown()
+    )
+    doc = FakeDoc(blocks, spaced=False)
+    sync(doc, base, base.replace("## Four\n\n", ""))
+    # One can be edited, added to, or taken apart
+    for new in ["One.  \nToo.", "One.  \nTwo.\n\nNew.", "One.\n\nTwo."]:
+        doc = FakeDoc(blocks, spaced=False)
+        sync(doc, base, base.replace("One.  \nTwo.", new))
+    # Those in a document that has space already don't
+    doc = FakeDoc(["One.", "Two."])
+    requests = get_requests(
+        doc.to_json(), doc.to_markdown(), "One.\n\nNew.\n\nTwo.\n"
+    )
+    assert "spaceAbove" not in str(requests)
+
+
 def test_get_requests_unsupported():
     doc = FakeDoc(BLOCKS)
     base = doc.to_markdown()
@@ -231,7 +296,6 @@ def test_get_requests_unsupported():
         ("Closing words.", "```\ncode\n```", "code, HTML"),
         ("Closing words.", "| a | b |\n| - | - |\n| 1 | 2 |", "new tables"),
         ("Closing words.", "Closing words.\n\n![x](y.png)", "images"),
-        ("  * With ice", "* With ice", "nesting"),
         ("Closing words.", "Closing words.\n\n> Quote", "quotes"),
     ]:
         with pytest.raises(UnsupportedEdit, match=problem) as e:
@@ -241,11 +305,11 @@ def test_get_requests_unsupported():
     local = (
         "<!-- COMMENT id=a\n  Ian:\n    Hm\n-->\n"
         + base.replace("Closing words.", "![x](y.png)")
-    ).replace("  * With ice", "* With ice")
+    ).replace("Results are below.", "```\ncode\n```")
     with pytest.raises(UnsupportedEdit) as e:
         get_requests(doc.to_json(), base, local)
     assert len(e.value.problems) >= 2
-    n = local.split("\n").index("* With ice  ") + 1
+    n = local.split("\n").index("```") + 1
     assert any(p.startswith(f"line {n} (") for p in e.value.problems)
     # Someone's suggestion isn't edited over, but the rest can be
     doc.blocks[1].suggested = True
@@ -254,11 +318,11 @@ def test_get_requests_unsupported():
     assert get_requests(doc.to_json(), base, base.replace("Loads", "Forces"))
 
 
-@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize("seed", range(6))
 def test_random_edits(seed):
     """Whatever is edited on either side, both end up the same."""
     rng = random.Random(seed)
-    words = "alpha beta **gamma** delta 3.5 m/s \U0001f600 end".split()
+    words = "alpha *beta* **gamma** `delta` 3.5 m/s \U0001f600 end".split()
 
     def edit(markdown: str) -> str:
         lines = markdown.split("\n")
@@ -287,14 +351,23 @@ def test_random_edits(seed):
                 indent = line[: len(line) - len(line.lstrip())]
                 if action < 0.5:
                     lines[n] = f"{line.rstrip()} {new}"
+                elif action < 0.6 and n and lines[n - 1].strip():
+                    # Nested under the one above, or no longer
+                    lines[n] = line.lstrip() if indent else f"  {line}"
+                elif action < 0.65 and not indent:
+                    lines[n] = f"1. {line[2:]}"
                 elif action < 0.8:
                     lines.insert(n, f"{indent}* {new}")
+                elif action < 0.9:
+                    lines.insert(n + 1, f"{indent}  * {new}")
                 elif line.startswith("* ") and not lines[n + 1].startswith(
                     " "
                 ):
                     del lines[n]
             elif action < 0.4:
                 lines[n] = f"{line} {new}"
+            elif action < 0.45 and not line.startswith(("#", "1")):
+                lines[n : n + 1] = ["", f"* {line}", ""]
             elif action < 0.8:
                 lines[n + 1 : n + 1] = ["", f"New {new}", ""]
             elif not line.startswith("#"):
@@ -303,10 +376,13 @@ def test_random_edits(seed):
 
     n_merged = 0
     for _ in range(40):
-        doc = FakeDoc(BLOCKS)
+        doc = FakeDoc(BLOCKS, spaced=seed % 2 == 0)
         base = doc.to_markdown()
         # One side's edits, applied to the document
-        doc.update(get_requests(doc.to_json(), base, edit(base)))
+        try:
+            doc.update(get_requests(doc.to_json(), base, edit(base)))
+        except UnsupportedEdit:
+            continue
         remote, local = doc.to_markdown(), edit(base)
         merged = merge(base, local, remote)
         if merged.n_conflicts:

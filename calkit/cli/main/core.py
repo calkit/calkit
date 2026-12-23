@@ -743,8 +743,8 @@ def get_status(
                 "pipeline, syncs, or imports. By default, all but imports are "
                 "shown, since checking imports asks each one's source. "
                 "Naming syncs asks each system for new edits, which is "
-                "otherwise done at most every few minutes, or for Overleaf, "
-                "not at all. Can be specified multiple times."
+                "otherwise done at most every few minutes. Can be specified "
+                "multiple times."
             ),
         ),
     ] = None,
@@ -988,12 +988,15 @@ def get_status(
         # Asked for while everything else is worked out, so it adds no time
         # unless it's slower than all of that
         sync_futures = []
+        overleaf_futures = {}
         sync_problem = None
         if "syncs" in categories:
             from calkit.syncs import (
                 SyncError,
                 get_google_doc_status,
+                get_overleaf_project_ids,
                 get_syncs,
+                pull_from_overleaf_quickly,
             )
 
             try:
@@ -1003,6 +1006,13 @@ def get_status(
                 ]
             except SyncError as e:
                 sync_problem = str(e)
+            if quick_syncs:
+                overleaf_futures = {
+                    project_id: pool.submit(
+                        pull_from_overleaf_quickly, project_id
+                    )
+                    for project_id in get_overleaf_project_ids()
+                }
         pipeline_status = None
         running_status = None
         import_statuses = None
@@ -1121,7 +1131,11 @@ def get_status(
 
             step("Checking syncs")
             sync_statuses = [f.result() for f in sync_futures]
-            sync_statuses += get_overleaf_statuses(quick=quick_syncs)
+            sync_statuses += get_overleaf_statuses(
+                {k: f.result() for k, f in overleaf_futures.items()}
+                if quick_syncs
+                else None
+            )
     if as_json:
         status_dict: dict[str, Any] = {}
         if "project" in categories:

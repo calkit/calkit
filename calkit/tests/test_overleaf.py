@@ -524,6 +524,8 @@ def test_web_client():
             url=url,
             text=text,
             content=kw.get("content", text.encode()),
+            iter_content=lambda _: [kw.get("content", text.encode())],
+            close=lambda: None,
             json=lambda: kw.get("json"),
         )
 
@@ -585,6 +587,8 @@ def test_web_client():
         {("GET", "/download/zip"): response(content=buf.getvalue())}
     )
     assert client.download("p1") == buf.getvalue()
+    with pytest.raises(TimeoutError):
+        client.download("p1", timeout=0)
     client.http = Http({("GET", "/download/zip"): response("<html>")})
     with pytest.raises(calkit.overleaf.AuthError):
         client.download("p1")
@@ -678,7 +682,7 @@ def test_pull_mirror(tmp_dir: str, monkeypatch: pytest.MonkeyPatch) -> None:
     files = {"main.tex": "Hi\n", "figs/a.png": "png"}
 
     class Overleaf:
-        def download(self, project_id: str) -> bytes:
+        def download(self, project_id: str, timeout: float = 300) -> bytes:
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w") as z:
                 z.writestr("figs/", "")
@@ -786,7 +790,7 @@ def test_ensure_sync_base(tmp_dir: str) -> None:
     import zipfile
 
     class Overleaf:
-        def download(self, project_id: str) -> bytes:
+        def download(self, project_id: str, timeout: float = 300) -> bytes:
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w") as z:
                 z.writestr("main.tex", "On Overleaf now\n")

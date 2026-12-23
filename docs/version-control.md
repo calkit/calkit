@@ -216,6 +216,9 @@ To see which synced documents and folders have edits first:
 calkit status -c syncs
 ```
 
+`calkit status` shows this too, but only checks for new edits on Google Docs
+and Overleaf every five minutes.
+
 One system can also be synced on its own:
 
 - `calkit sync git`: sync files stored in Git by pulling and then pushing.

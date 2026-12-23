@@ -1,16 +1,21 @@
 """Tests for syncing files with copies edited elsewhere."""
 
+import io
 import json
 import os
 import subprocess
+import zipfile
 from types import SimpleNamespace
 
 import pytest
 import requests
+from git import Repo as git_repo
 from typer.testing import CliRunner
 
 import calkit
 import calkit.google
+import calkit.overleaf
+import calkit.syncs
 from calkit.cli.main import app
 from calkit.google_docs import get_base_path
 from calkit.tests.fake_google_doc import FakeDoc
@@ -347,3 +352,125 @@ def test_sync_nothing(tmp_path, monkeypatch):
     assert "No files are synced" in run("status", "-c", "syncs")
     out = run("sync", "--help")
     assert "status" not in out and "overleaf" in out
+
+
+def test_status_overleaf(tmp_path, monkeypatch):
+    """Overleaf is checked for edits in passing, but not every time."""
+    paper = "https://www.overleaf.com/project/abc123"
+    remote = tmp_path / "abc123"
+    git("init", "-q", "-b", "master", str(remote))
+    project = tmp_path / "project"
+    git("init", "-q", "-b", "main", str(project))
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(
+        "calkit.overleaf.get_git_remote_url",
+        lambda project_id, token: remote.as_posix(),
+    )
+    monkeypatch.setattr(
+        "calkit.cli.main.core._warn_on_hub_mismatch", lambda: None
+    )
+    config = SimpleNamespace(overleaf_token="token", overleaf_session=None)
+    monkeypatch.setattr("calkit.config.read", lambda: config)
+
+    def edit_overleaf(text):
+        (remote / "main.tex").write_text(text)
+        git("-C", str(remote), "add", ".")
+        git("-C", str(remote), "commit", "-qm", "Edit")
+        return git("-C", str(remote), "rev-parse", "HEAD")
+
+    def set_checked_long_ago():
+        os.remove(".calkit/local/syncs.sqlite")
+
+    def get_status():
+        res = runner.invoke(app, ["status", "--json"])
+        assert res.exit_code == 0, res.output
+        [status] = json.loads(res.stdout)["syncs"]
+        return (
+            status["edited_here"],
+            status["edited_there"],
+            status["error"],
+        )
+
+    commit = edit_overleaf("One\n")
+    os.makedirs("paper")
+    with open("paper/main.tex", "w") as f:
+        f.write("One\n")
+    with open("calkit.yaml", "w") as f:
+        f.write(f"overleaf_sync:\n  paper:\n    url: {paper}\n")
+    with open(".gitignore", "w") as f:
+        f.write(".calkit/overleaf\n")
+    git("add", ".")
+    git("commit", "-qm", "Start")
+    # Looking at the status doesn't clone it
+    assert get_status() == (None, None, "not synced on this machine yet")
+    assert not os.path.isdir(".calkit/overleaf/abc123")
+    git("clone", "-q", str(remote), ".calkit/overleaf/abc123")
+
+    def set_synced(commit):
+        calkit.overleaf.write_sync_info(
+            "paper", {"project_id": "abc123", "last_sync_commit": commit}
+        )
+        git("add", ".")
+        git("commit", "-qm", "Sync paper with Overleaf project")
+
+    set_synced(commit)
+    assert get_status() == (False, False, None)
+    # An edit there shows once it's time to check again
+    edit_overleaf("Two\n")
+    assert get_status() == (False, False, None)
+    set_checked_long_ago()
+    assert get_status() == (False, True, None)
+    with open("paper/main.tex", "w") as f:
+        f.write("Mine\n")
+    assert get_status() == (True, True, None)
+    git("checkout", "paper")
+    # Not reaching it doesn't hide what's known, or claim there's nothing new
+    os.rename(remote, tmp_path / "gone")
+    set_checked_long_ago()
+    here, there, error = get_status()
+    assert (here, there) == (False, True)
+    assert "couldn't check Overleaf" in error and len(error) < 200
+    os.rename(tmp_path / "gone", remote)
+    # Nor does one that's too slow
+    monkeypatch.setattr("calkit.syncs.OVERLEAF_QUICK_TIMEOUT_SECONDS", 0)
+    set_checked_long_ago()
+    assert "took too long" in get_status()[2]
+    monkeypatch.setattr("calkit.syncs.OVERLEAF_QUICK_TIMEOUT_SECONDS", 30)
+    # A sync going on has it, and isn't waited for
+    set_checked_long_ago()
+    with calkit.overleaf.lock("abc123"):
+        assert calkit.syncs.pull_from_overleaf_quickly("abc123") == ""
+    # Without Git access, the project's files are compared with the last ones
+    config.overleaf_token, config.overleaf_session = None, "session"
+    files = {"main.tex": b"Two\n"}
+    n_downloads = 0
+
+    def download(self, project_id, timeout=300):
+        nonlocal n_downloads
+        n_downloads += 1
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for name, content in files.items():
+                z.writestr(name, content)
+        return buf.getvalue()
+
+    monkeypatch.setattr("calkit.overleaf.WebClient.download", download)
+    with git_repo(".calkit/overleaf/abc123") as mirror:
+        mirror.delete_remote("origin")
+        mirror.git.update_ref("refs/calkit/overleaf", "HEAD")
+        head = mirror.head.commit.hexsha
+    with open("paper/main.tex", "w") as f:
+        f.write("Two\n")
+    set_synced(head)
+    set_checked_long_ago()
+    assert get_status() == (False, False, None)
+    files["main.tex"] = b"Three\n"
+    assert get_status() == (False, False, None)
+    assert n_downloads == 1
+    set_checked_long_ago()
+    assert get_status() == (False, True, None)
+    assert n_downloads == 2
+    # Not signed in, it says how to
+    config.overleaf_session = None
+    set_checked_long_ago()
+    assert "calkit overleaf login" in get_status()[2]

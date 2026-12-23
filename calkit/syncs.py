@@ -18,6 +18,9 @@ from calkit.models.core import GoogleDocsSync
 
 # How many times to start over when a document is edited while syncing it
 MAX_ATTEMPTS = 3
+# How long a check in passing waits for Overleaf, which sends a whole project
+# when syncing with a browser session
+OVERLEAF_QUICK_TIMEOUT_SECONDS = 8
 APPS = {
     "google-docs": "Google Docs",
     "overleaf": "Overleaf",
@@ -344,7 +347,7 @@ def get_google_doc_status(
         status["edited_here"] = local != base and not is_same_text(local, base)
     ensure_local_dir()
     with SqliteDict(
-        os.path.join(LOCAL_DIR, "google-syncs.sqlite"), autocommit=True
+        os.path.join(LOCAL_DIR, "syncs.sqlite"), autocommit=True
     ) as checked:
         checked_at, modified_time, error = checked.get(file_id, (0, None, ""))
         if not quick or time.time() - checked_at > QUICK_CHECK_TTL_SECONDS:
@@ -375,45 +378,159 @@ def get_google_doc_status(
     return status
 
 
-def get_overleaf_statuses(quick: bool = False) -> list[dict[str, Any]]:
+def _has_overleaf_copy(project_id: str) -> bool:
+    return os.path.isdir(
+        os.path.join(calkit.overleaf.get_project_dir(project_id), ".git")
+    )
+
+
+def get_overleaf_project_ids() -> set[str]:
+    """The Overleaf projects that folders here have been synced with."""
+    return {
+        info["project_id"]
+        for info in calkit.overleaf.get_sync_info(fix_legacy=False).values()
+        if info.get("project_id") and _has_overleaf_copy(info["project_id"])
+    }
+
+
+def pull_from_overleaf_quickly(project_id: str) -> str:
+    """Update the copy here of an Overleaf project, returning why it couldn't
+    be, if so.
+
+    This makes one short attempt, and not again for
+    ``QUICK_CHECK_TTL_SECONDS``, for checks that must not hold things up,
+    e.g., in ``calkit status``. It prints and asks for nothing, so it can run
+    alongside other things.
+    """
+    import subprocess
+
+    import git
+    from filelock import Timeout
+    from sqlitedict import SqliteDict
+
+    from calkit.core import LOCAL_DIR, ensure_local_dir
+    from calkit.google import QUICK_CHECK_TTL_SECONDS
+
+    ensure_local_dir()
+    with SqliteDict(
+        os.path.join(LOCAL_DIR, "syncs.sqlite"), autocommit=True
+    ) as checked:
+        checked_at, error = checked.get(project_id, (0, ""))
+        if time.time() - checked_at <= QUICK_CHECK_TTL_SECONDS:
+            return str(error)
+        error = ""
+        try:
+            config = calkit.config.read()
+            token, session = config.overleaf_token, config.overleaf_session
+            with calkit.overleaf.lock(project_id, wait=False):
+                with git.Repo(
+                    calkit.overleaf.get_project_dir(project_id)
+                ) as repo:
+                    # One kept with a session has no remote, and would be
+                    # cloned again to use a token
+                    has_remote = bool(repo.remotes)
+                    if not (token and has_remote) and session:
+                        calkit.overleaf.pull_mirror(
+                            repo,
+                            calkit.overleaf.WebClient(session),
+                            project_id,
+                            timeout=OVERLEAF_QUICK_TIMEOUT_SECONDS,
+                        )
+                if token and has_remote:
+                    with calkit.overleaf.get_repo(project_id, token) as repo:
+                        calkit.overleaf.pull(
+                            repo, timeout=OVERLEAF_QUICK_TIMEOUT_SECONDS
+                        )
+                elif not session:
+                    error = "not signed in; run 'calkit overleaf login'"
+        except Timeout:
+            # Being synced right now
+            return ""
+        except calkit.overleaf.AuthError:
+            error = "sign-in was rejected; run 'calkit overleaf login'"
+        except (subprocess.TimeoutExpired, TimeoutError):
+            error = "it took too long"
+        except Exception as e:
+            error = (str(e).strip().splitlines() or [type(e).__name__])[-1]
+        if error:
+            error = f"couldn't check Overleaf: {error}"
+        checked[project_id] = (time.time(), error)
+    return str(error)
+
+
+def _is_edited_since_overleaf_sync(
+    project_id: str, last_sync_commit: str | None, file: dict[str, Any]
+) -> bool:
+    """Whether a file that's different on Overleaf was edited here, not only
+    there.
+    """
+    import git
+
+    if not last_sync_commit:
+        return True
+    with git.Repo(calkit.overleaf.get_project_dir(project_id)) as repo:
+        try:
+            blob = repo.commit(last_sync_commit).tree / file["path"]
+            synced = blob.data_stream.read()
+        except (KeyError, ValueError, git.BadName):
+            return True
+    with open(file["project_path"], "rb") as f:
+        # Git may write other line endings here than it keeps
+        return bool(
+            f.read().replace(b"\r\n", b"\n") != synced.replace(b"\r\n", b"\n")
+        )
+
+
+def get_overleaf_statuses(
+    quick_errors: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
     """Whether each folder synced with Overleaf was edited on either side
     since the last sync.
 
-    With ``quick``, Overleaf isn't asked, so what's edited there is as of the
-    last time it was.
+    Overleaf isn't asked if that was done with
+    ``pull_from_overleaf_quickly``, whose errors are given by project ID.
     """
     from calkit.browser_link import get_overleaf_sync_statuses
 
-    folders = calkit.overleaf.get_sync_info(fix_legacy=False)
-    if not folders:
-        return []
-    error = None
-    found: dict[str, dict] = {}
-    try:
-        found = {
-            s["path"]: s
-            for s in get_overleaf_sync_statuses(".", pull=not quick)
-        }
-    except Exception as e:
-        error = f"couldn't check Overleaf: {e}"
     statuses = []
+    folders = calkit.overleaf.get_sync_info(fix_legacy=False)
     for folder, info in folders.items():
-        s = found.get(folder)
-        statuses.append(
-            {
-                "kind": "overleaf",
-                "path": folder,
-                "url": info.get("url"),
-                "edited_here": bool(s["files_to_push"] or s["files_to_delete"])
-                if s
-                else None,
-                "edited_there": bool(s["commits_from_overleaf"])
-                if s
-                else None,
-                "has_conflicts": False,
-                "error": error
-                or (None if s else "not synced on this machine yet"),
-            }
+        project_id = info.get("project_id")
+        status: dict[str, Any] = {
+            "kind": "overleaf",
+            "path": folder,
+            "url": info.get("url"),
+            "edited_here": None,
+            "edited_there": None,
+            "has_conflicts": False,
+            "error": None,
+        }
+        statuses.append(status)
+        # Comparing them would clone it, which can take a while
+        if quick_errors is not None and not (
+            project_id and _has_overleaf_copy(project_id)
+        ):
+            status["error"] = "not synced on this machine yet"
+            continue
+        error = (quick_errors or {}).get(project_id or "")
+        try:
+            [s] = get_overleaf_sync_statuses(
+                ".", path=folder, pull=quick_errors is None
+            )
+        except Exception as e:
+            status["error"] = error or f"couldn't check Overleaf: {e}"
+            continue
+        status["error"] = error or None
+        status["edited_here"] = bool(s["files_to_delete"]) or any(
+            _is_edited_since_overleaf_sync(
+                project_id, s["last_sync_commit"], f
+            )
+            for f in s["files_to_push"]
+        )
+        # Edits there as of the last pull are still there, but if there were
+        # none, there may be now
+        status["edited_there"] = bool(s["commits_from_overleaf"]) or (
+            None if error else False
         )
     return statuses
 

@@ -129,6 +129,10 @@ describe("shieldLatex", () => {
         "\\end{frame}",
         "```",
         "\\begin{frame}",
+        "Text.",
+        "\\begin{center}",
+        "\\end{center}",
+        "More.",
       ].join("\n"),
     )
     const out = shieldLatex(draft)
@@ -152,8 +156,23 @@ describe("shieldLatex", () => {
     // Math and code as they were, and one never closed as inline code
     expect(text.slice(12, 19)).toEqual(draft.text.split("\n").slice(8, 15))
     expect(text[20]).toBe("`\\begin{frame}`")
+    // Set apart from text right above or below it
+    expect(text.slice(21)).toEqual([
+      "Text.",
+      "",
+      UNREAD_NOTE,
+      "",
+      "````",
+      "\\begin{center}",
+      "\\end{center}",
+      "````",
+      "",
+      "More.",
+    ])
+    expect(out.lines.slice(21)).toEqual([
+      18, 19, 19, 19, 19, 19, 20, 20, 20, 21,
+    ])
     expect(text).toHaveLength(out.lines.length)
-    expect(out.lines.at(-1)).toBe(17)
     // Nothing to show that way changes nothing
     const plain = toDraft("# Title\n\nText with $x^{2}$.\n")
     expect(shieldLatex(plain)).toEqual(plain)

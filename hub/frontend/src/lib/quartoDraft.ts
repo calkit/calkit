@@ -132,13 +132,18 @@ export function shieldLatex(draft: Draft): Draft {
       ? source.findIndex((l, j) => j >= i && l.includes(`\\end{${name}}`))
       : -1
     if (end >= 0) {
-      text.push(...getShield(source.slice(i, end + 1)))
+      // Set apart from the text around it, which it would else join
+      const before = text.length && text[text.length - 1].trim() ? [""] : []
+      const after = source[end + 1]?.trim() ? [""] : []
+      text.push(...before, ...getShield(source.slice(i, end + 1)), ...after)
       lines.push(
+        ...before.map(() => draft.lines[i]),
         draft.lines[i],
         draft.lines[i],
         draft.lines[i],
         ...draft.lines.slice(i, end + 1),
         draft.lines[end],
+        ...after.map(() => draft.lines[end]),
       )
       i = end
       continue

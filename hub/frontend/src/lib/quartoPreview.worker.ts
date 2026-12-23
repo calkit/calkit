@@ -41,7 +41,7 @@ const MIME: Record<string, string> = {
 }
 
 // How many times a lenient render tries again without what it couldn't read
-const MAX_ROUNDS = 8
+const MAX_ROUNDS = 4
 
 let ready: Promise<void> | null = null
 // Each document as it was given to Quarto

@@ -1013,7 +1013,7 @@ def test_get_overleaf_repo_resets_and_locks(tmp_path, monkeypatch) -> None:
     assert e.value.detail == app.git.OVERLEAF_SESSION_REJECTED
     # Not reaching Overleaf is reported as such rather than a server error
 
-    def unreachable(project_id: str) -> bytes:
+    def unreachable(project_id: str, timeout: float = 300) -> bytes:
         raise requests.ConnectionError("Network down")
 
     client.rejected = False

@@ -1012,6 +1012,7 @@ def post_project_suggestion_submission(
     todo.updated = utcnow()
     session.add(todo)
     # Whoever asked for it hears back, with the ask done, if it was theirs
+    # alone, since one sent to anyone with a link may have more to come
     parent = session.get(Todo, todo.parent_id) if todo.parent_id else None
     if (
         parent is not None
@@ -1027,8 +1028,9 @@ def post_project_suggestion_submission(
                 body=f"Submitted suggestion #{todo.number}",
             )
         )
-        set_status(parent, "done")
-        session.add(parent)
+        if parent.assignee_user_id or parent.assignee_email:
+            set_status(parent, "done")
+            session.add(parent)
     session.commit()
     session.refresh(todo)
     return get_state(session, project, current_user, todo, repo)[0]

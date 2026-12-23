@@ -759,6 +759,14 @@ def test_suggestions(client: TestClient, db: Session) -> None:
             " [on Calkit]("
         )
         assert fake.pulls[-1]["body"].endswith(").")
+        # The ask hears of it but stays open for the next person with the
+        # link
+        resp = client.get(f"{todos}/{link_ask}", headers=other)
+        assert resp.json()["status"] == "open"
+        resp = client.get(f"{todos}/{link_ask}/replies", headers=other)
+        assert [r["body"] for r in resp.json()] == [
+            f"Submitted suggestion #{anon['number']}"
+        ]
         # A link's uses include whoever started something with it
         db.expire_all()
         lk = (

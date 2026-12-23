@@ -954,7 +954,13 @@ const DocumentEditor = ({
       })
       queryClient.invalidateQueries({ queryKey: ["user", "todos"] })
       submitModal.onClose()
-      showToast("Submitted", `PR #${state.pr_number} opened`, "success")
+      showToast(
+        "Submitted",
+        anonymous
+          ? "Project's owners will review"
+          : `PR #${state.pr_number} opened`,
+        "success",
+      )
     } catch (e) {
       handleError(e as AxiosError, showToast)
     } finally {
@@ -1835,6 +1841,25 @@ const DocumentEditor = ({
                 </MenuList>
               </Menu>
             )}
+            {/* Where it stands, for someone who doesn't read pull requests */}
+            {contribution?.suggestion_state &&
+              contribution.suggestion_state !== "draft" && (
+                <Badge
+                  colorScheme={
+                    { submitted: "blue", merged: "green", closed: "gray" }[
+                      contribution.suggestion_state
+                    ]
+                  }
+                >
+                  {
+                    {
+                      submitted: "Submitted",
+                      merged: "Accepted",
+                      closed: "Closed",
+                    }[contribution.suggestion_state]
+                  }
+                </Badge>
+              )}
             {contribution?.pr_url && (
               <Link
                 href={contribution.pr_url}
@@ -1870,7 +1895,11 @@ const DocumentEditor = ({
                 }
                 title={contribution?.problem || undefined}
               >
-                {suggesting && !editingByRequest ? "Save draft" : "Save"}
+                {!suggesting || editingByRequest
+                  ? "Save"
+                  : contribution?.suggestion_state === "submitted"
+                    ? "Update suggestion"
+                    : "Save draft"}
               </Button>
             )}
             {suggesting &&
@@ -1891,7 +1920,9 @@ const DocumentEditor = ({
                     contribution?.problem ||
                     (!user && !anonymous
                       ? "Sign in, then open PR for project's owners to review"
-                      : "Open PR for project's owners to review")
+                      : anonymous
+                        ? "Send changes to project's owners to review"
+                        : "Open PR for project's owners to review")
                   }
                 >
                   Submit suggestion

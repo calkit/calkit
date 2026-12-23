@@ -199,10 +199,11 @@ It:
 4. Pushes to Git and DVC.
 
 What isn't set up is skipped.
-It doesn't run the pipeline,
-so a document that shows out-of-date results isn't sent,
-and it doesn't update [imports](provenance.md),
-which only change when asked to, with `calkit sync import`.
+It doesn't update results,
+so a document that shows out-of-date ones isn't sent.
+A paper changed on Overleaf is rebuilt, though, so its PDF matches.
+[Imports](provenance.md) aren't updated either;
+they only change when asked to, with `calkit sync import`.
 
 To only sync one file or folder, give its path:
 

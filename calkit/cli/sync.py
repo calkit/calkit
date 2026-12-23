@@ -128,8 +128,9 @@ def sync_all(
 
     Commits edits to synced files, pulls from Git and DVC, merges in edits
     made in Google Docs and Overleaf and sends the project's, then pushes to
-    Git and DVC. What isn't set up is skipped. Nothing is run, so a document
-    that shows out-of-date results isn't sent, and imports aren't updated.
+    Git and DVC. What isn't set up is skipped. Results aren't updated, so a
+    document that shows out-of-date ones isn't sent, but a paper changed on
+    Overleaf is rebuilt. Imports aren't updated.
     """
     import posixpath
 

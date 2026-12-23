@@ -16,6 +16,7 @@ from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import Literal
 
 import git
 import requests
@@ -35,9 +36,12 @@ from app.api.routes.projects.core import (
     _make_comment_title,
     _try_close_github_issue,
     _try_create_github_issue,
+    _try_edit_github_issue_body,
     _try_post_github_issue_comment,
     _try_reopen_github_issue,
+    make_comment_issue_footer,
 )
+from app.config import settings
 from app.core import ryaml
 from app.git import (
     commit_to_branch,
@@ -184,16 +188,27 @@ def _open_document(
     ) or {}
     source = None
     for stage in (ck_info.get("pipeline") or {}).get("stages", {}).values():
-        if not isinstance(stage, dict) or stage.get("kind") != "latex":
+        if not isinstance(stage, dict) or stage.get("kind") not in (
+            "latex",
+            "typst",
+        ):
             continue
         target = posixpath.normpath(
             posixpath.join(stage.get("wdir") or "", stage["target_path"])
         )
-        if re.sub(r"\.tex$", ".pdf", target) == path:
+        # A typst stage can write its PDF somewhere else
+        pdf_path = (
+            posixpath.normpath(
+                posixpath.join(stage.get("wdir") or "", stage["output_path"])
+            )
+            if stage.get("kind") == "typst" and stage.get("output_path")
+            else re.sub(r"\.(tex|typ)$", ".pdf", target)
+        )
+        if pdf_path == path:
             source = target
             break
     if source is None:
-        raise HTTPException(404, f"No LaTeX stage builds '{path}'")
+        raise HTTPException(404, f"No LaTeX or Typst stage builds '{path}'")
     return _Document(project, repo, path, source, rev, branch)
 
 
@@ -232,9 +247,19 @@ def _locate_selection(
     selection = layout.selection(highlight.get("position") or {})
     if selection is None:
         return None
-    start, context = selection
-    blk = calkit.latex.locate_block(
-        doc.source, text=context, read=doc.reader(rev)
+    start, contexts = selection
+    read = doc.reader(rev)
+    blk = next(
+        (
+            b
+            for context in contexts
+            if (
+                b := calkit.latex.locate_block(
+                    doc.source, text=context, read=read
+                )
+            )
+        ),
+        None,
     )
     if blk is None:
         return None
@@ -560,7 +585,7 @@ def post_project_latex_comment(
     current_user: CurrentUser,
 ) -> LatexComments:
     """Start a thread on some text selected in the PDF, in its source above
-    the paragraph it's in, or on the whole document without a selection."""
+    the paragraph it's in, or at its top without a selection."""
     doc = _open_document(
         owner_name,
         project_name,
@@ -582,7 +607,7 @@ def post_project_latex_comment(
         )
         if located is None:
             raise HTTPException(
-                422, "Couldn't find where that is in the LaTeX source"
+                422, "Couldn't find where that is in the source"
             )
         paragraph, highlight_text, occ = located
     tc = calkit.latex.TexComment(
@@ -591,8 +616,11 @@ def post_project_latex_comment(
         highlight_occ=occ,
         id=calkit.latex.new_comment_id(),
     )
+    body = ""
     if req.create_github_issue:
-        link = _make_comment_artifact_link(
+        link = settings.frontend_host.rstrip(
+            "/"
+        ) + _make_comment_artifact_link(
             owner_name, project_name, "publication", req.path
         )
         body = f"Comment on [{req.path}]({link}):\n\n{req.comment}"
@@ -605,27 +633,44 @@ def post_project_latex_comment(
             _make_comment_title(req.comment),
             body,
         )
+    # The file the thread goes in, set by the edit
+    where: dict[str, str] = {}
 
     def edit(read: Read) -> dict[str, str]:
         if paragraph is None:
-            # On the whole document, at the top of it
-            path, lineno = doc.source, 1
-        else:
-            blk = calkit.latex.locate_block(
-                doc.source, text=paragraph, read=read
+            # Without a place, at the top, as from an older client
+            lines = (read(doc.source) or "").split("\n")
+            calkit.latex.add_comment_at_top(doc.source, lines, tc)
+            where["path"] = doc.source
+            return {doc.source: "\n".join(lines)}
+        blk = calkit.latex.locate_block(doc.source, text=paragraph, read=read)
+        if blk is None:
+            raise HTTPException(
+                409, "That paragraph changed since the PDF was built"
             )
-            if blk is None:
-                raise HTTPException(
-                    409, "That paragraph changed since the PDF was built"
-                )
-            path, lineno = blk.path, blk.lineno
+        path, lineno = blk.path, blk.lineno
         lines = (read(path) or "").split("\n")
+        tc.typst = calkit.latex.is_typst(path)
         calkit.latex.add_comment(lines, lineno, tc)
+        where["path"] = path
         return {path: "\n".join(lines)}
 
     commit = _commit(
         doc, current_user, session, edit, f"Comment on {req.path}"
     )
+    # Where the thread landed is only known once committed
+    if tc.issue and where:
+        footer = make_comment_issue_footer(
+            doc.project,
+            req.path,
+            commit,
+            source_path=where["path"],
+            line=tc.lineno,
+            comment_id=tc.id,
+        )
+        _try_edit_github_issue_body(
+            session, current_user, tc.issue, f"{body}\n\n{footer}"
+        )
     return _read_comments(doc, commit, session, current_user)
 
 
@@ -718,6 +763,8 @@ def delete_project_latex_comment(
 class LatexCommentsMove(BaseModel):
     path: str
     ref: str | None = None
+    # What the comments were made on, as they're kept here
+    artifact_type: Literal["publication", "presentation"] = "publication"
 
 
 @router.post("/projects/{owner_name}/{project_name}/latex-comments/move")
@@ -750,7 +797,7 @@ def post_project_latex_comments_move(
         session.exec(
             select(ProjectComment)
             .where(ProjectComment.project_id == doc.project.id)
-            .where(ProjectComment.artifact_type == "publication")
+            .where(ProjectComment.artifact_type == req.artifact_type)
             .where(ProjectComment.artifact_path == req.path)
             .where(col(ProjectComment.moved_to_source).is_(None))
         ).all()
@@ -807,6 +854,7 @@ def post_project_latex_comments_move(
 
     def edit(read: Read) -> dict[str, str]:
         placed = []
+        whole: list[calkit.latex.TexComment] = []
         for i, (paragraph, quote, original) in enumerate(moving):
             tc = deepcopy(original)
             blk = (
@@ -820,9 +868,11 @@ def post_project_latex_comments_move(
                 # Keep what it was about, since where can't be found
                 tc.entries[0].text = f'On "{quote}": {tc.entries[0].text}'
                 tc.highlight, tc.highlight_occ = None, 0
-            # Without a place, it's on the whole document, at the top of it
-            path, lineno = (blk.path, blk.lineno) if blk else (doc.source, 1)
-            placed.append((path, lineno, i, tc))
+            # Without a place, it goes at the top
+            if blk is None:
+                whole.append(tc)
+            else:
+                placed.append((blk.path, blk.lineno, i, tc))
         files: dict[str, list[str]] = {}
         # From the bottom up, so the places above don't move, and in order
         # on one paragraph, since each goes below those already above it
@@ -831,7 +881,13 @@ def post_project_latex_comments_move(
         ):
             if path not in files:
                 files[path] = (read(path) or "").split("\n")
+            tc.typst = calkit.latex.is_typst(path)
             calkit.latex.add_comment(files[path], lineno, tc)
+        # Last, so the places above don't move, in creation order
+        for tc in whole:
+            if doc.source not in files:
+                files[doc.source] = (read(doc.source) or "").split("\n")
+            calkit.latex.add_comment_at_top(doc.source, files[doc.source], tc)
         return {path: "\n".join(lines) for path, lines in files.items()}
 
     commit = _commit(

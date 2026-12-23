@@ -53,6 +53,7 @@ import { Route as LayoutAccountNameProjectNameLayoutHistoryRouteImport } from '.
 import { Route as LayoutAccountNameProjectNameLayoutFilesRouteImport } from './routes/_layout/$accountName/$projectName/_layout/files'
 import { Route as LayoutAccountNameProjectNameLayoutFiguresRouteImport } from './routes/_layout/$accountName/$projectName/_layout/figures'
 import { Route as LayoutAccountNameProjectNameLayoutEnvironmentsRouteImport } from './routes/_layout/$accountName/$projectName/_layout/environments'
+import { Route as LayoutAccountNameProjectNameLayoutDocumentsRouteImport } from './routes/_layout/$accountName/$projectName/_layout/documents'
 import { Route as LayoutAccountNameProjectNameLayoutDatasetsRouteImport } from './routes/_layout/$accountName/$projectName/_layout/datasets'
 import { Route as LayoutAccountNameProjectNameLayoutCollaboratorsRouteImport } from './routes/_layout/$accountName/$projectName/_layout/collaborators'
 import { Route as LayoutAccountNameProjectNameLayoutAppsRouteImport } from './routes/_layout/$accountName/$projectName/_layout/apps'
@@ -298,6 +299,12 @@ const LayoutAccountNameProjectNameLayoutEnvironmentsRoute =
     path: '/environments',
     getParentRoute: () => LayoutAccountNameProjectNameLayoutRoute,
   } as any)
+const LayoutAccountNameProjectNameLayoutDocumentsRoute =
+  LayoutAccountNameProjectNameLayoutDocumentsRouteImport.update({
+    id: '/documents',
+    path: '/documents',
+    getParentRoute: () => LayoutAccountNameProjectNameLayoutRoute,
+  } as any)
 const LayoutAccountNameProjectNameLayoutDatasetsRoute =
   LayoutAccountNameProjectNameLayoutDatasetsRouteImport.update({
     id: '/datasets',
@@ -376,6 +383,7 @@ export interface FileRoutesByFullPath {
   '/$accountName/$projectName/apps': typeof LayoutAccountNameProjectNameLayoutAppsRouteWithChildren
   '/$accountName/$projectName/collaborators': typeof LayoutAccountNameProjectNameLayoutCollaboratorsRoute
   '/$accountName/$projectName/datasets': typeof LayoutAccountNameProjectNameLayoutDatasetsRoute
+  '/$accountName/$projectName/documents': typeof LayoutAccountNameProjectNameLayoutDocumentsRoute
   '/$accountName/$projectName/environments': typeof LayoutAccountNameProjectNameLayoutEnvironmentsRoute
   '/$accountName/$projectName/figures': typeof LayoutAccountNameProjectNameLayoutFiguresRoute
   '/$accountName/$projectName/files': typeof LayoutAccountNameProjectNameLayoutFilesRoute
@@ -426,6 +434,7 @@ export interface FileRoutesByTo {
   '/$accountName/$projectName/app': typeof LayoutAccountNameProjectNameLayoutAppRoute
   '/$accountName/$projectName/collaborators': typeof LayoutAccountNameProjectNameLayoutCollaboratorsRoute
   '/$accountName/$projectName/datasets': typeof LayoutAccountNameProjectNameLayoutDatasetsRoute
+  '/$accountName/$projectName/documents': typeof LayoutAccountNameProjectNameLayoutDocumentsRoute
   '/$accountName/$projectName/environments': typeof LayoutAccountNameProjectNameLayoutEnvironmentsRoute
   '/$accountName/$projectName/figures': typeof LayoutAccountNameProjectNameLayoutFiguresRoute
   '/$accountName/$projectName/files': typeof LayoutAccountNameProjectNameLayoutFilesRoute
@@ -479,6 +488,7 @@ export interface FileRoutesById {
   '/_layout/$accountName/$projectName/_layout/apps': typeof LayoutAccountNameProjectNameLayoutAppsRouteWithChildren
   '/_layout/$accountName/$projectName/_layout/collaborators': typeof LayoutAccountNameProjectNameLayoutCollaboratorsRoute
   '/_layout/$accountName/$projectName/_layout/datasets': typeof LayoutAccountNameProjectNameLayoutDatasetsRoute
+  '/_layout/$accountName/$projectName/_layout/documents': typeof LayoutAccountNameProjectNameLayoutDocumentsRoute
   '/_layout/$accountName/$projectName/_layout/environments': typeof LayoutAccountNameProjectNameLayoutEnvironmentsRoute
   '/_layout/$accountName/$projectName/_layout/figures': typeof LayoutAccountNameProjectNameLayoutFiguresRoute
   '/_layout/$accountName/$projectName/_layout/files': typeof LayoutAccountNameProjectNameLayoutFilesRoute
@@ -532,6 +542,7 @@ export interface FileRouteTypes {
     | '/$accountName/$projectName/apps'
     | '/$accountName/$projectName/collaborators'
     | '/$accountName/$projectName/datasets'
+    | '/$accountName/$projectName/documents'
     | '/$accountName/$projectName/environments'
     | '/$accountName/$projectName/figures'
     | '/$accountName/$projectName/files'
@@ -582,6 +593,7 @@ export interface FileRouteTypes {
     | '/$accountName/$projectName/app'
     | '/$accountName/$projectName/collaborators'
     | '/$accountName/$projectName/datasets'
+    | '/$accountName/$projectName/documents'
     | '/$accountName/$projectName/environments'
     | '/$accountName/$projectName/figures'
     | '/$accountName/$projectName/files'
@@ -634,6 +646,7 @@ export interface FileRouteTypes {
     | '/_layout/$accountName/$projectName/_layout/apps'
     | '/_layout/$accountName/$projectName/_layout/collaborators'
     | '/_layout/$accountName/$projectName/_layout/datasets'
+    | '/_layout/$accountName/$projectName/_layout/documents'
     | '/_layout/$accountName/$projectName/_layout/environments'
     | '/_layout/$accountName/$projectName/_layout/figures'
     | '/_layout/$accountName/$projectName/_layout/files'
@@ -978,6 +991,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LayoutAccountNameProjectNameLayoutEnvironmentsRouteImport
       parentRoute: typeof LayoutAccountNameProjectNameLayoutRoute
     }
+    '/_layout/$accountName/$projectName/_layout/documents': {
+      id: '/_layout/$accountName/$projectName/_layout/documents'
+      path: '/documents'
+      fullPath: '/$accountName/$projectName/documents'
+      preLoaderRoute: typeof LayoutAccountNameProjectNameLayoutDocumentsRouteImport
+      parentRoute: typeof LayoutAccountNameProjectNameLayoutRoute
+    }
     '/_layout/$accountName/$projectName/_layout/datasets': {
       id: '/_layout/$accountName/$projectName/_layout/datasets'
       path: '/datasets'
@@ -1060,6 +1080,7 @@ interface LayoutAccountNameProjectNameLayoutRouteChildren {
   LayoutAccountNameProjectNameLayoutAppsRoute: typeof LayoutAccountNameProjectNameLayoutAppsRouteWithChildren
   LayoutAccountNameProjectNameLayoutCollaboratorsRoute: typeof LayoutAccountNameProjectNameLayoutCollaboratorsRoute
   LayoutAccountNameProjectNameLayoutDatasetsRoute: typeof LayoutAccountNameProjectNameLayoutDatasetsRoute
+  LayoutAccountNameProjectNameLayoutDocumentsRoute: typeof LayoutAccountNameProjectNameLayoutDocumentsRoute
   LayoutAccountNameProjectNameLayoutEnvironmentsRoute: typeof LayoutAccountNameProjectNameLayoutEnvironmentsRoute
   LayoutAccountNameProjectNameLayoutFiguresRoute: typeof LayoutAccountNameProjectNameLayoutFiguresRoute
   LayoutAccountNameProjectNameLayoutFilesRoute: typeof LayoutAccountNameProjectNameLayoutFilesRoute
@@ -1090,6 +1111,8 @@ const LayoutAccountNameProjectNameLayoutRouteChildren: LayoutAccountNameProjectN
       LayoutAccountNameProjectNameLayoutCollaboratorsRoute,
     LayoutAccountNameProjectNameLayoutDatasetsRoute:
       LayoutAccountNameProjectNameLayoutDatasetsRoute,
+    LayoutAccountNameProjectNameLayoutDocumentsRoute:
+      LayoutAccountNameProjectNameLayoutDocumentsRoute,
     LayoutAccountNameProjectNameLayoutEnvironmentsRoute:
       LayoutAccountNameProjectNameLayoutEnvironmentsRoute,
     LayoutAccountNameProjectNameLayoutFiguresRoute:

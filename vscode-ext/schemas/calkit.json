@@ -1494,6 +1494,60 @@
       "title": "DockerEnvironment",
       "type": "object"
     },
+    "Document": {
+      "description": "A document not yet labeled a publication or presentation, declared\nwhen it needs a description, or when nothing else would find it, since\none in a usual folder of them, e.g., ``docs``, or built by a stage is\nfound without being declared.\n\nIts format is read from its extension, e.g., ``.tex`` for LaTeX or\n``.qmd`` for Quarto. Labeling it moves its entry into ``publications``\nor ``presentations``.",
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A longer description.",
+          "title": "Description"
+        },
+        "path": {
+          "description": "Path to the file, relative to the project root.",
+          "title": "Path",
+          "type": "string"
+        },
+        "stage": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Name of the pipeline stage that builds it, e.g., a source file into a PDF, or that produces it.",
+          "title": "Stage"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A human-readable title.",
+          "title": "Title"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "Document",
+      "type": "object"
+    },
     "DocumentEvidence": {
       "description": "Evidence in the form of a document cited by path, e.g., a Markdown\nwrite-up, without declaring it as a publication.\n\nThe document must be built by a pipeline stage, usually a Markdown\nstage, so its numbers are injected from the results and go stale with\nthem; one written by hand is an error, like a typed-in value.",
       "properties": {
@@ -2440,6 +2494,12 @@
           "default": false,
           "description": "Run this stage every time the pipeline is run, even if nothing has changed.",
           "title": "Always Run",
+          "type": "boolean"
+        },
+        "comments": {
+          "default": false,
+          "description": "Whether to keep the document's comments in its Markdown.",
+          "title": "Comments",
           "type": "boolean"
         },
         "description": {
@@ -9399,6 +9459,7 @@
                 "sbatch": "#/$defs/SBatchStage",
                 "shell-command": "#/$defs/ShellCommandStage",
                 "shell-script": "#/$defs/ShellScriptStage",
+                "typst": "#/$defs/TypstStage",
                 "word-to-pdf": "#/$defs/WordToPdfStage"
               },
               "propertyName": "kind"
@@ -9415,6 +9476,9 @@
               },
               {
                 "$ref": "#/$defs/MystStage"
+              },
+              {
+                "$ref": "#/$defs/TypstStage"
               },
               {
                 "$ref": "#/$defs/JsonToLatexStage"
@@ -15672,6 +15736,22 @@
           "title": "Packages",
           "type": "array"
         },
+        "pandoc": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Pandoc to include, for Markdown built into PDFs: a version, e.g., '3.12', or true for Calkit's default. Downloaded from pandoc's releases and pinned in the lock.",
+          "title": "Pandoc"
+        },
         "platforms": {
           "anyOf": [
             {
@@ -15716,6 +15796,295 @@
         }
       },
       "title": "TexLiveEnvironment",
+      "type": "object"
+    },
+    "TypstStage": {
+      "additionalProperties": false,
+      "description": "A stage that compiles a Typst document to a PDF.\n\nIt compiles with the project's folder as Typst's root, so the document\nand Calkit's library, written where each of its Typst files imports it\nfrom when the pipeline compiles, read the project's files by their\npaths relative to the project. Its inputs, without being listed, are\nthe Typst files it imports or includes, the library, and the files\nthey read with ``ckvalue``, ``ckfigure``, ``cktable``, and\n``ckinclude``, or with Typst's own functions, e.g., ``image``, given\nthe path as written. A file Calkit's functions read that isn't there\nand nothing makes shows as ``??``, or a placeholder, rather than\nstopping the compile.\n\nTypst comes from the stage's environment, e.g., ``typst`` in a Pixi or\nConda one, or the machine's with ``_system``.",
+      "properties": {
+        "always_run": {
+          "default": false,
+          "description": "Run this stage every time the pipeline is run, even if nothing has changed.",
+          "title": "Always Run",
+          "type": "boolean"
+        },
+        "args": {
+          "default": [],
+          "description": "Extra arguments passed to 'typst compile', e.g., ['--input', 'draft=true'].",
+          "items": {
+            "type": "string"
+          },
+          "title": "Args",
+          "type": "array"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A description of what this stage does.",
+          "title": "Description"
+        },
+        "env_default_setup": {
+          "default": "replace",
+          "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
+          "enum": [
+            "ignore",
+            "replace",
+            "merge"
+          ],
+          "title": "Env Default Setup",
+          "type": "string"
+        },
+        "environment": {
+          "description": "Name of the environment in which to run this stage.",
+          "title": "Environment",
+          "type": "string"
+        },
+        "frozen": {
+          "default": false,
+          "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
+          "title": "Frozen",
+          "type": "boolean"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/EnvVarInput"
+                  },
+                  {
+                    "$ref": "#/$defs/ScheduleInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PathInput"
+                  },
+                  {
+                    "$ref": "#/$defs/InputsFromStageOutputs"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": [],
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "title": "Inputs"
+        },
+        "iterate_over": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/StageIteration"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Arguments over which to run this stage multiple times.",
+          "title": "Iterate Over"
+        },
+        "kind": {
+          "const": "typst",
+          "default": "typst",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The stage's name, which must match its key if set.",
+          "title": "Name"
+        },
+        "output_path": {
+          "anyOf": [
+            {
+              "pattern": "(?i)\\.pdf$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to write the PDF to. Defaults to the target's, with a .pdf extension.",
+          "title": "Output Path"
+        },
+        "output_storage": {
+          "anyOf": [
+            {
+              "enum": [
+                "git",
+                "dvc"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "dvc",
+          "description": "Where to store the resulting PDF.",
+          "title": "Output Storage"
+        },
+        "outputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/PathOutput"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": [],
+          "description": "Paths this stage produces.",
+          "title": "Outputs"
+        },
+        "requirements": {
+          "default": [],
+          "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/SystemNumberRequirement"
+              },
+              {
+                "$ref": "#/$defs/SystemValueRequirement"
+              },
+              {
+                "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
+                "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
+              },
+              {
+                "$ref": "#/$defs/Requirement"
+              },
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/RequirementAttrs"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              }
+            ]
+          },
+          "title": "Requirements",
+          "type": "array"
+        },
+        "scheduler": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StageSchedulerOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+        },
+        "setup": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "title": "Setup"
+        },
+        "slurm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StageSchedulerOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "deprecated": true,
+          "description": "Deprecated name for 'scheduler'; set 'scheduler' instead."
+        },
+        "target_path": {
+          "description": "Path to the .typ file to compile.",
+          "title": "Target Path",
+          "type": "string"
+        },
+        "wdir": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Working directory in which to run, relative to the project root. Note that all other paths in the stage are relative to this.",
+          "title": "Wdir"
+        }
+      },
+      "required": [
+        "environment",
+        "target_path"
+      ],
+      "title": "TypstStage",
       "type": "object"
     },
     "UvEnvironment": {
@@ -16841,6 +17210,15 @@
       "default": null,
       "description": "A short description of the project.",
       "title": "Description"
+    },
+    "documents": {
+      "default": [],
+      "description": "The project's documents not yet labeled a publication or presentation.",
+      "items": {
+        "$ref": "#/$defs/Document"
+      },
+      "title": "Documents",
+      "type": "array"
     },
     "env_vars": {
       "additionalProperties": {

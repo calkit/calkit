@@ -42,6 +42,7 @@ DOCUMENT_STAGE_KINDS = {
     "markdown-pdf",
     "myst",
     "quarto",
+    "typst",
     "word-to-pdf",
 }
 DOCUMENT_EXTS = (".pdf", ".html", ".docx")

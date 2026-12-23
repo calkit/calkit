@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pytest
 
 from calkit.markdown import (
     MarkdownParseError,
+    get_shown_values,
     parse_attrs,
     parse_markdown,
 )
@@ -1267,6 +1269,29 @@ def test_installing_the_projects_own_package_is_a_dev_install(
     assert 'WaveTools = "d9262b48-0000-0000-0000-8f5f0e1d6a54"' in spec
     assert '[sources]\nWaveTools = {path = "../../.."}' in spec
     assert "CSV" in spec
+    # Without Julia, UUIDs the spec already has are kept rather than
+    # written as names in a comment, and aren't looked up again
+    import calkit.environments.core
+
+    looked_up: list[list[str]] = []
+    monkeypatch.setattr(
+        calkit.environments.core,
+        "_resolve_julia_package_uuids",
+        lambda names: looked_up.append(names) or {},
+    )
+    csv_uuid = "336ed68f-0bac-5ca0-87d4-7b16caf5d00b"
+    spec_path = tmp_path / ".calkit" / "envs" / "jl" / "Project.toml"
+    spec_path.parent.mkdir(parents=True)
+    spec_path.write_text(f'name = "jl"\n\n[deps]\nCSV = "{csv_uuid}"\n')
+    envs = resolve_environments(
+        extract_environments(blocks, "README.md"),
+        extract_stages(blocks, "README.md"),
+        "README.md",
+    )
+    spec = envs["jl"]["_spec_content"]
+    assert f'CSV = "{csv_uuid}"' in spec
+    assert "Pkg.add" not in spec
+    assert looked_up == []
 
 
 def test_parse_markdown_skips_commented_out_content():
@@ -1846,6 +1871,9 @@ def test_compact_value_markers(tmp_path, monkeypatch):
         {"results": [{"path": "a.json"}, {"name": "b", "path": "b.json"}]}
     ) == {"b": "b.json"}
     assert results_by_name({}) == {}
+    # As are results in a shape calkit.yaml doesn't allow, written by hand
+    for results in [5, "a.json", [{"name": ["x"], "path": "a.json"}]]:
+        assert results_by_name({"results": results}) == {}
     # One name for two files would make which is quoted depend on order
     with pytest.raises(ValueError, match="Two results are named"):
         results_by_name(
@@ -2144,3 +2172,23 @@ def test_image_sources(tmp_path, monkeypatch):
     )
     with pytest.raises(MarkdownParseError, match="two different sources"):
         expand_ck_info(ck_info)
+
+
+def test_get_shown_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # The cache's directory keeps itself out of Git, in the working
+    # directory or another project's, even if it was there already
+    monkeypatch.chdir(tmp_path)
+    fpath = tmp_path / "README.md"
+    fpath.write_text("# Hi\n")
+    for project_dir in [None, str(tmp_path / "sub")]:
+        local_dir = Path(project_dir or ".") / ".calkit" / "local"
+        for exists in [False, True]:
+            if exists:
+                (local_dir / ".gitignore").unlink()
+                (local_dir / "markdown-values.json").unlink()
+            assert (
+                get_shown_values(str(fpath), "README.md", {}, project_dir)
+                == []
+            )
+            assert (local_dir / "markdown-values.json").is_file()
+            assert (local_dir / ".gitignore").read_text() == "*\n"

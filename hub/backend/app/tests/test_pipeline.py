@@ -936,6 +936,12 @@ def test_declared_deps_and_outs_missing_from_lock(tmp_path):
             name: locked for name in ("added", "dropped", "frozen", "loop@a")
         }
     }
+    # A dep dropped from dvc.yaml since, which has changed, e.g., calkit.yaml
+    # once a stage stopped depending on it
+    dvc_lock["stages"]["dropped-dep"] = {
+        **locked,
+        "deps": locked["deps"] + [{"path": "new.csv", "md5": _md5("old\n")}],
+    }
     dvc_yaml = {
         "stages": {
             # A dep and an out declared since the last run, so with no hash
@@ -947,6 +953,11 @@ def test_declared_deps_and_outs_missing_from_lock(tmp_path):
             # Dropping a declaration leaves the locked hashes to compare,
             # which still match, so DVC doesn't call it changed
             "dropped": {"cmd": "python script.py", "outs": ["out.txt"]},
+            "dropped-dep": {
+                "cmd": "python script.py",
+                "deps": ["script.py"],
+                "outs": ["out.txt"],
+            },
             "frozen": {
                 "cmd": "python script.py",
                 "deps": ["script.py", "new.csv"],
@@ -972,6 +983,7 @@ def test_declared_deps_and_outs_missing_from_lock(tmp_path):
     assert statuses["added"].modified_inputs == ["new.csv"]
     assert statuses["added"].modified_outputs == ["extra.txt"]
     assert statuses["dropped"].status == "up-to-date"
+    assert statuses["dropped-dep"].status == "up-to-date"
     assert statuses["loop@a"].status == "up-to-date"
     # Frozen still reads as frozen, but its change keeps it tainted
     assert statuses["frozen"].status == "frozen"

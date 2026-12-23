@@ -86,6 +86,7 @@ class MarkdownParseError(ValueError):
     """Raised when a Calkit annotation in a Markdown file can't be read."""
 
     def __init__(self, message: str, path: str | None = None, line: int = 0):
+        self.message = message
         self.path = path
         self.line = line
         where = f"{path}:{line}" if path else f"line {line}"
@@ -1123,6 +1124,7 @@ def render_env_spec(
     python: str | None = None,
     local_package: tuple[str | None, str] | None = None,
     wdir: str | None = None,
+    spec_path: str | None = None,
 ) -> str:
     """Render a Markdown environment block into its spec file's content.
 
@@ -1137,7 +1139,12 @@ def render_env_spec(
     other things, in which case the package comes from the working tree
     rather than a registry---read inside the repo, that is what the
     install command means.
+
+    ``spec_path`` is where the spec is written, relative to ``wdir``,
+    whose current content can save looking things up again.
     """
+    import toml  # type: ignore[import-untyped]
+
     import calkit.environments
 
     if kind == "uv-venv":
@@ -1179,8 +1186,17 @@ def render_env_spec(
             spec += f"Remotes: local::{local_package[1]}\n"
         return spec
     if kind == "julia":
+        # The spec written last time already has its packages' UUIDs, which
+        # otherwise need Julia, and without it would be written as names
+        known_uuids: dict[str, str] = {}
+        if spec_path is not None:
+            full = os.path.join(wdir, spec_path) if wdir else spec_path
+            try:
+                known_uuids = dict(toml.load(full).get("deps", {}))
+            except (OSError, toml.TomlDecodeError):
+                pass
         spec = calkit.environments.create_julia_project_file_content(
-            deps, project_name=env_name
+            deps, project_name=env_name, known_uuids=known_uuids
         )
         if local_package is not None and local_package[0] is not None:
             uuid = local_package_uuid(wdir=wdir)
@@ -1404,6 +1420,7 @@ def resolve_environments(
                 python=python,
                 local_package=(local_pkg, _rel_root_from_spec(env["path"])),
                 wdir=wdir,
+                spec_path=env["path"],
             )
             env["kind"] = kind
             if python is not None and kind == "uv":
@@ -1438,7 +1455,12 @@ def resolve_environments(
             env["_spec_content"] = env["_content"]
         else:
             env["_spec_content"] = render_env_spec(
-                kind, env["_content"], name, python=python
+                kind,
+                env["_content"],
+                name,
+                python=python,
+                wdir=wdir,
+                spec_path=env["path"],
             )
         if env["_spec_content"] is not None:
             # Say where this came from in the environment itself rather
@@ -2385,7 +2407,12 @@ def detect_environments(
         env: dict[str, Any] = {
             "kind": kind,
             "path": get_env_spec_path(candidate, kind=kind),
-            "_spec_content": render_env_spec(kind, "\n".join(deps), candidate),
+            "_spec_content": render_env_spec(
+                kind,
+                "\n".join(deps),
+                candidate,
+                spec_path=get_env_spec_path(candidate, kind=kind),
+            ),
         }
         if kind == "uv":
             # Pin the interpreter rather than letting it float above the
@@ -2918,6 +2945,8 @@ def get_shown_values(
     """
     import json
 
+    from calkit.core import ensure_local_dir
+
     cache_fpath = os.path.join(project_dir or ".", SHOWN_VALUES_FPATH)
     results = results_by_name(ck_info)
     try:
@@ -2946,7 +2975,7 @@ def get_shown_values(
         cache = {}
     cache[markdown_path] = {"signature": signature, "values": values}
     try:
-        os.makedirs(os.path.dirname(cache_fpath), exist_ok=True)
+        ensure_local_dir(project_dir)
         with open(cache_fpath, "w", encoding="utf-8") as f:
             json.dump(cache, f, sort_keys=True)
     except OSError:
@@ -3010,12 +3039,13 @@ def results_by_name(ck_info: dict) -> dict[str, str]:
     the order entries happen to sit in.
     """
     out: dict[str, str] = {}
-    for entry in ck_info.get("results") or []:
+    entries = ck_info.get("results")
+    for entry in entries if isinstance(entries, list) else []:
         if not isinstance(entry, dict):
             continue
         name = entry.get("name")
         path = entry.get("path")
-        if not name or not path:
+        if not name or not isinstance(name, str) or not path:
             continue
         if name in out and out[name] != path:
             raise ValueError(

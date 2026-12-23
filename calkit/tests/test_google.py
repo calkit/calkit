@@ -1,7 +1,10 @@
+import io
 import json
 import os
+import shlex
 import subprocess
 import time
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -13,6 +16,8 @@ from typer.testing import CliRunner
 import calkit
 import calkit.google
 import calkit.google as gs
+import calkit.latex
+import calkit.models.pipeline
 from calkit.cli.export import export_app
 from calkit.cli.import_ import import_app
 from calkit.cli.main import app
@@ -312,11 +317,11 @@ def test_client():
                 "role": "writer",
                 "emailAddress": "a@example.com",
             },
-            {"sendNotificationEmail": "false"},
+            {"sendNotificationEmail": "false", "supportsAllDrives": "true"},
         ),
         (
             {"type": "anyone", "role": "reader", "allowFileDiscovery": False},
-            {},
+            {"supportsAllDrives": "true"},
         ),
     ]
     anyone_url = f"{permissions_url}/anyoneWithLink"
@@ -369,6 +374,16 @@ def test_client():
     # Readers are shared it as readers
     client.share_file(pid, "r@example.com", role="reader")
     assert client.http.calls[-1][2]["json"]["role"] == "reader"  # type: ignore[attr-defined]
+    # Files in shared drives are only found when asked for, which exporting
+    # and creating don't need
+    drive_calls = [
+        c
+        for c in client.http.calls  # type: ignore[attr-defined]
+        if c[1].startswith(file_url) and c[1] != export_url
+    ]
+    assert {c[0] for c in drive_calls} == {"get", "post", "patch", "delete"}
+    for call in drive_calls:
+        assert call[2]["params"]["supportsAllDrives"] == "true"
     # Not reaching Google is a Google error
     client = gs.Client("token")
     with patch.object(
@@ -1339,6 +1354,7 @@ def test_cli_files(tmp_dir, monkeypatch):
             "-o",
             "talk.pdf",
             "--no-commit",
+            "--no-run",
         ],
     )
     assert res.exit_code == 0, res.output
@@ -1469,7 +1485,13 @@ def test_cli_files(tmp_dir, monkeypatch):
     }
     res = runner.invoke(
         import_app,
-        ["google-drawings", drawing_url, "-o", "docs/img/overview.png"],
+        [
+            "google-drawings",
+            drawing_url,
+            "-o",
+            "docs/img/overview.png",
+            "--no-run",
+        ],
     )
     assert res.exit_code == 0, res.output
     ck_info = calkit.load_calkit_info()
@@ -1736,6 +1758,24 @@ def test_cli_files(tmp_dir, monkeypatch):
         f"http://hub/settings?tab=connected-accounts&select_google={pid}"
     ]
     assert selected == [f"/user/google/files/{pid}"] * 2
+
+    # One Google never lets Calkit open says why that may be, once, while
+    # waiting, and again when giving up
+    def hub_get_blocked(path, **kwargs):
+        resp = requests.Response()
+        resp.status_code = 404
+        raise requests.HTTPError("404: Not Found", response=resp)
+
+    clock = [0.0]
+    echoed = []
+    with monkeypatch.context() as m:
+        m.setattr(calkit.hub, "get", hub_get_blocked)
+        m.setattr(time, "monotonic", lambda: clock[0])
+        m.setattr(time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+        m.setattr("typer.echo", lambda msg="", **kw: echoed.append(msg))
+        with pytest.raises(RuntimeError, match="may also block Calkit"):
+            get_file_response("get", pid)
+    assert len([e for e in echoed if "may also block Calkit" in e]) == 1
     # Without anyone here to select it, the 404 is raised
     opened.clear()
     monkeypatch.setattr("calkit.core.is_tty", lambda: False)
@@ -1979,3 +2019,294 @@ def test_cli_slide_figures(tmp_dir, monkeypatch):
     )
     assert res.exit_code != 0
     assert "Nothing is drawn" in res.output
+
+
+def make_docx(paragraphs: list[str], comments: list[dict]) -> bytes:
+    """A Word file as Google exports one, with ``paragraphs`` as XML, and
+    comments with IDs from 0.
+    """
+    ns = (
+        'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/'
+        'main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/'
+        'wordml" xmlns:w15="http://schemas.microsoft.com/office/word/2012/'
+        'wordml"'
+    )
+    parts = {
+        "word/document.xml": f"<w:document {ns}><w:body>"
+        + "".join(f"<w:p>{p}</w:p>" for p in paragraphs)
+        + "</w:body></w:document>",
+        "word/comments.xml": f"<w:comments {ns}>"
+        + "".join(
+            f'<w:comment w:id="{i}" w:author="{c["author"]}" '
+            f'w:date="2026-12-22T17:0{c["minute"]}:00Z">'
+            # Known by its last paragraph
+            + "".join(
+                f'<w:p w14:paraId="{pid}"><w:r><w:t>{t}</w:t></w:r></w:p>'
+                for pid, t in zip(
+                    [f"x{i}", str(i)][-len(c["text"].split("|")) :],
+                    c["text"].split("|"),
+                )
+            )
+            + "</w:comment>"
+            for i, c in enumerate(comments)
+        )
+        + "</w:comments>",
+        "word/commentsExtended.xml": f"<w15:commentsEx {ns}>"
+        + "".join(
+            f'<w15:commentEx w15:paraId="{i}" '
+            f'w15:done="{int(c.get("done", False))}"'
+            + (f' w15:paraIdParent="{c["parent"]}"' if "parent" in c else "")
+            + "/>"
+            for i, c in enumerate(comments)
+        )
+        + "</w15:commentsEx>",
+        "word/commentsIds.xml": "<w16cid:commentsIds xmlns:w16cid="
+        '"http://schemas.microsoft.com/office/word/2016/wordml/cid">'
+        + "".join(
+            f'<w16cid:commentId w16cid:paraId="{i}" '
+            f'w16cid:durableId="{i + 10:08X}"/>'
+            for i in range(len(comments))
+        )
+        + "</w16cid:commentsIds>",
+        "word/tasks.xml": '<Tasks xmlns="http://schemas.microsoft.com/office/'
+        'tasks/2019/documenttasks">'
+        + "".join(
+            f'<Task><Anchor><Comment id="{i + 10}"/></Anchor><History>'
+            + "".join(
+                f'<Event><Assign userId="{email}"/></Event>'
+                if email
+                else "<Event><UnassignAll/></Event>"
+                for email in c["assigned"]
+            )
+            + "</History></Task>"
+            for i, c in enumerate(comments)
+            if "assigned" in c
+        )
+        + "</Tasks>",
+    }
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for name, content in parts.items():
+            z.writestr(name, content)
+    return out.getvalue()
+
+
+def get_run(text: str, *comment_ids: int) -> str:
+    return (
+        "".join(f'<w:commentRangeStart w:id="{i}"/>' for i in comment_ids)
+        + f'<w:r><w:t xml:space="preserve">{text}</w:t></w:r>'
+        + "".join(
+            f'<w:commentRangeEnd w:id="{i}"/><w:r><w:commentReference '
+            f'w:id="{i}"/></w:r>'
+            for i in comment_ids
+        )
+    )
+
+
+def test_add_docx_comments():
+    markdown = (
+        "# Title\n\nUse n\\_blades of 3, not 3.\n\n"
+        "1. First\n2. Same\n\n"
+        "| Case | Goal |\n| :---- | :---- |\n| Gust | Same |\n"
+        "| Ice | **Same** |\n\nSame\n"
+    )
+    docx = make_docx(
+        [
+            get_run("Title"),
+            get_run("Use n_blades of 3, not ")
+            + get_run("3", 0)
+            + get_run("."),
+            get_run("First"),
+            get_run("Same"),
+            get_run("Case"),
+            get_run("Goal"),
+            get_run("Gust", 2, 3),
+            get_run("Same"),
+            get_run("Ice", 4, 5),
+            get_run("Same", 6),
+            get_run("Same", 1),
+        ],
+        [
+            {"author": "Ann", "minute": 1, "text": "Why --> 3?"},
+            {"author": "Ann", "minute": 2, "text": "Last", "done": True},
+            # One thread covering two rows, which Google repeats
+            {"author": "Bo", "minute": 3, "text": "Combine these?"},
+            {"author": "Ann", "minute": 4, "text": "Yes", "parent": 2},
+            {"author": "Bo", "minute": 3, "text": "Combine these?"},
+            {"author": "Ann", "minute": 4, "text": "Yes", "parent": 4},
+            {"author": "Bo", "minute": 5, "text": "Second row"},
+        ],
+    )
+    out = gs.add_docx_comments(markdown, docx)
+    lines = out.split("\n")
+    threads = calkit.latex.parse_comments(lines, "x.md")
+    assert [
+        (
+            t.messages(),
+            t.highlight,
+            t.highlight_occ,
+            t.resolved,
+            t.attrs,
+            lines[t.lineno - 1 + t.nlines][:6],
+        )
+        for t in threads
+    ] == [
+        ([("Ann", "Why -- > 3?")], "3", 1, False, {}, "Use n\\"),
+        (
+            [("Bo", "Combine these?"), ("Ann", "Yes")],
+            "Gust",
+            0,
+            False,
+            {"also": "Ice"},
+            "<!-- C",
+        ),
+        ([("Bo", "Second row")], "Same", 1, False, {}, "| Case"),
+        ([("Ann", "Last")], None, 0, True, {}, "Same"),
+    ]
+    assert threads[0].entries[0].date == "2026-12-22 17:01"
+    # Threads keep their IDs from one export to the next, and nothing else
+    # changes
+    assert len({t.id for t in threads}) == 4
+    assert gs.add_docx_comments(markdown, docx) == out
+    for t in reversed(threads):
+        del lines[t.lineno - 1 : t.lineno - 1 + t.nlines]
+    assert "\n".join(lines) == markdown
+    # Nothing to add leaves it alone
+    assert gs.add_docx_comments(markdown, make_docx([], [])) == markdown
+    assert gs.add_docx_comments("", docx) == ""
+
+
+def test_add_docx_comments_assigned():
+    docx = make_docx(
+        [get_run("One", 0), get_run("Two", 2), get_run("Three", 3)],
+        [
+            {
+                "author": "Ann",
+                "minute": 1,
+                "text": "Check this|Assigned to a@b.edu",
+                "assigned": ["old@b.edu", "a@b.edu"],
+                "done": True,
+            },
+            # Several paragraphs don't make a reply a thread of its own
+            {"author": "Bo", "minute": 2, "text": "Yes|Done", "parent": 0},
+            # A reply can assign it
+            {"author": "Ann", "minute": 3, "text": "Who?"},
+            {
+                "author": "Ann",
+                "minute": 4,
+                "text": "Not now",
+                "assigned": ["a@b.edu", None],
+            },
+            {
+                "author": "Bo",
+                "minute": 5,
+                "text": "You",
+                "parent": 2,
+                "assigned": ["c@d.edu"],
+            },
+        ],
+    )
+    out = gs.add_docx_comments("One\n\nTwo\n\nThree\n", docx)
+    lines = out.split("\n")
+    threads = calkit.latex.parse_comments(lines, "x.md")
+    assert [(t.messages(), t.assignee, t.resolved) for t in threads] == [
+        ([("Ann", "Check this"), ("Bo", "Yes Done")], "a@b.edu", True),
+        ([("Ann", "Who?"), ("Bo", "You")], "c@d.edu", False),
+        ([("Ann", "Not now")], None, False),
+    ]
+    assert " resolved=true assignee=a@b.edu\n" in out
+    # Listed with its thread, and kept when it's written again
+    listed = calkit.latex.comment_to_dict("x.md", threads[0], [])
+    assert listed["assignee"] == "a@b.edu" and not listed["attrs"]
+    before = list(lines)
+    calkit.latex.write_comment(lines, threads[0])
+    assert lines == before
+
+
+def test_import_docs(tmp_dir, monkeypatch):
+    subprocess.run(["calkit", "init"], check=True)
+    did = "4DoCuMeNtDdDdDdDdDdDdD"
+    url = f"https://docs.google.com/document/d/{did}/edit"
+    docx = make_docx(
+        [get_run("Hello", 0)], [{"author": "Ann", "minute": 1, "text": "Hi"}]
+    )
+
+    def hub_get(path, **kwargs):
+        if path.endswith("/export"):
+            fmt = kwargs["params"]["format"]
+            return SimpleNamespace(
+                content={"docx": docx, "md": b"Hello\n", "pdf": b"%PDF"}[fmt]
+            )
+        return {
+            "id": did,
+            "title": "Methods",
+            "kind": "document",
+            "url": url,
+            "modified_time": "t1",
+        }
+
+    ran = []
+
+    def run_stage(targets, single_item):
+        # As DVC does, but in this process, so it reaches the fake hub
+        ran.append((targets, single_item))
+        stage = calkit.models.pipeline.GoogleDocsExportStage.model_validate(
+            calkit.load_calkit_info()["pipeline"]["stages"][targets[0]]
+        )
+        args = shlex.split(stage.dvc_cmd)
+        res = runner.invoke(export_app, args[2:])
+        assert res.exit_code == 0, res.output
+        with open("dvc.lock", "a") as f:
+            f.write("# Ran\n")
+
+    monkeypatch.setattr(calkit.hub, "get", hub_get)
+    monkeypatch.setattr(calkit.hub, "post", lambda path, **kwargs: {})
+    monkeypatch.setattr("calkit.cli.main.core.run", run_stage)
+    # Importing exports it, with its comments, and commits what it made
+    res = runner.invoke(import_app, ["google-docs", url, "-o", "docs/m.md"])
+    assert res.exit_code == 0, res.output
+    assert ran == [(["export-m"], True)]
+    stages = calkit.load_calkit_info()["pipeline"]["stages"]
+    assert stages["export-m"] == {
+        "kind": "google-docs-export",
+        "url": url,
+        "outputs": [{"path": "docs/m.md", "storage": "git"}],
+        "comments": True,
+    }
+    with open("docs/m.md") as f:
+        content = f.read()
+    assert content.startswith("<!-- COMMENT id=")
+    assert "    Hi\n-->\nHello\n" in content
+    repo = calkit.git.get_repo()
+    assert repo.head.commit.message.strip() == "Export docs/m.md"
+    assert set(repo.head.commit.stats.files) == {"docs/m.md", "dvc.lock"}
+    # Someone's uncommitted changes to the pipeline's files are left alone
+    with open("dvc.lock", "a") as f:
+        f.write("# Mine\n")
+    res = runner.invoke(
+        import_app,
+        [
+            "google-docs",
+            url,
+            "-o",
+            "plain.md",
+            "--no-comments",
+            "--stage",
+            "export-plain",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    assert "not committed" in res.output
+    with open("plain.md") as f:
+        assert f.read() == "Hello\n"
+    assert repo.head.commit.message.strip() == "Add plain.md from Google Docs"
+    # Or it can be left for later
+    n_ran = len(ran)
+    res = runner.invoke(
+        import_app, ["google-docs", url, "-o", "n.pdf", "--no-run"]
+    )
+    assert res.exit_code == 0, res.output
+    assert len(ran) == n_ran and not os.path.exists("n.pdf")
+    stages = calkit.load_calkit_info()["pipeline"]["stages"]
+    assert "comments" not in stages["export-plain"]
+    assert "comments" not in stages["export-n"]

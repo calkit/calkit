@@ -214,6 +214,14 @@ divergence from that baseline noise.
 - Docker frontend build: `docker compose build frontend`
 - Backend tests: `make test-backend`
 
+### Button order
+
+<!-- TODO: needs human review -->
+
+In dialogs and forms, Cancel goes just before the primary button,
+which comes last, as on GitHub, e.g., Cancel then Save.
+Other actions go before Cancel, e.g., Delete with `mr="auto"`.
+
 ### Keeping password managers out of forms
 
 <!-- TODO: needs human review -->

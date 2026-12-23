@@ -1,10 +1,10 @@
 import { Image } from "@chakra-ui/react"
 import type { ReactNode } from "react"
 
-import SandboxedHtml from "../Common/SandboxedHtml"
 import type { Publication } from "../../client"
 import NotBuiltAlert from "../Common/NotBuiltAlert"
 import PdfDocumentViewer from "../Common/PdfDocumentViewer"
+import SandboxedHtml, { type HtmlSelection } from "../Common/SandboxedHtml"
 
 interface PubViewProps {
   publication: Publication
@@ -12,9 +12,28 @@ interface PubViewProps {
   // button. Shown for PDF publications (the only type with a toolbar) and in
   // the no-content fallback, so an unbuilt publication can still be edited.
   toolbarAction?: ReactNode
+  // Where to show its table of contents, rather than in the viewer
+  contentsContainer?: HTMLElement | null
+  // The section shown, by title, and when another is picked
+  section?: string
+  onSectionChange?: (title: string) => void
+  // For comments on text selected in an HTML build
+  htmlComments?: {
+    onSelection?: (selection: HtmlSelection | null) => void
+    highlights?: string[]
+    find?: { text: string } | null
+    deselectKey?: number
+  }
 }
 
-function PublicationView({ publication, toolbarAction }: PubViewProps) {
+function PublicationView({
+  publication,
+  toolbarAction,
+  contentsContainer,
+  section,
+  onSectionChange,
+  htmlComments,
+}: PubViewProps) {
   let contentView = <>Not set</>
   if (
     publication.path.endsWith(".pdf") &&
@@ -30,6 +49,9 @@ function PublicationView({ publication, toolbarAction }: PubViewProps) {
         source="showcase"
         defaultScale="page-width"
         toolbarAction={toolbarAction}
+        contentsContainer={contentsContainer}
+        section={section}
+        onSectionChange={onSectionChange}
       />
     )
   } else if (
@@ -41,6 +63,11 @@ function PublicationView({ publication, toolbarAction }: PubViewProps) {
         title={publication.title || publication.path}
         content={publication.content}
         url={publication.url}
+        path={publication.path}
+        contentsContainer={contentsContainer}
+        section={section}
+        onSectionChange={onSectionChange}
+        {...htmlComments}
       />
     )
   } else if (

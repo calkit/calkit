@@ -242,6 +242,22 @@ function ConnectedAccounts() {
       handleConnectGoogle()
     }
   })
+  // Why Calkit can't open a file, if it can't, trying a few times since
+  // Google may take a moment to give access to one just selected
+  const getGoogleFileError = async (
+    fileId: string,
+  ): Promise<AxiosError | null> => {
+    for (let nTries = 1; ; nTries++) {
+      try {
+        await UsersService.getUserGoogleFile({ file_id: fileId })
+        return null
+      } catch (e) {
+        const error = e as AxiosError
+        if (error.response?.status !== 404 || nTries >= 4) return error
+        await new Promise((resolve) => setTimeout(resolve, 1500))
+      }
+    }
+  }
   const selectGoogleFilesMutation = useMutation({
     mutationFn: async (fileId?: string) => {
       const picker = (await UsersService.getUserGooglePicker()).data
@@ -250,15 +266,35 @@ function ConnectedAccounts() {
         apiKey: picker.api_key,
         appId: picker.app_id,
         fileId,
-        onPicked: (files) => {
+        onPicked: async (files) => {
           mixpanel.track("Selected Google files", { n: files.length })
-          showToast(
-            "Selected",
-            `Calkit can open ${files.map((f) => f.name).join(", ")}`,
-            "success",
-          )
           navigate({
             search: (prev) => ({ ...prev, select_google: undefined }),
+          })
+          // Selecting a file doesn't mean Google lets Calkit open it
+          const errors = await Promise.all(
+            files.map((f) => getGoogleFileError(f.id)),
+          )
+          const opened = files.filter((_, i) => !errors[i])
+          if (opened.length > 0) {
+            showToast(
+              "Selected",
+              `Calkit can open ${opened.map((f) => f.name).join(", ")}`,
+              "success",
+            )
+          }
+          files.forEach((f, i) => {
+            const error = errors[i]
+            if (!error) return
+            if (error.response?.status === 404) {
+              showToast(
+                `Can't open ${f.name}`,
+                "Check connected Google account can open it. Owner's organization may also block Calkit.",
+                "error",
+              )
+            } else {
+              handleError(error, showToast)
+            }
           })
         },
       })
@@ -800,6 +836,7 @@ function ConnectedAccounts() {
                 )}
               </ModalBody>
               <ModalFooter gap={3}>
+                <Button onClick={() => setDisconnect(undefined)}>Cancel</Button>
                 <Button
                   variant="danger"
                   onClick={() => disconnectStorageServiceMutation.mutate()}
@@ -808,7 +845,6 @@ function ConnectedAccounts() {
                 >
                   {s3Label ? "Remove" : "Disconnect"}
                 </Button>
-                <Button onClick={() => setDisconnect(undefined)}>Cancel</Button>
               </ModalFooter>
             </ModalContent>
           </Modal>

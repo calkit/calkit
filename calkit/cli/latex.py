@@ -21,7 +21,7 @@ from typing_extensions import Annotated
 
 import calkit
 import calkit.latex
-from calkit.cli import raise_error, warn
+from calkit.cli import load_dotenv, raise_error, warn
 
 latex_app = typer.Typer(no_args_is_help=True)
 
@@ -461,8 +461,6 @@ def _get_texlive_env(
     variables are set first, since a switch can pick by them, and a
     switch's machine lock is checked.
     """
-    import dotenv
-
     from calkit.environments import SWITCH_KIND, get_env
     from calkit.environments import texlive as env_texlive
 
@@ -474,7 +472,7 @@ def _get_texlive_env(
             dict(env_texlive.DEFAULT_ENVIRONMENT),
         )
     ck_info = calkit.load_calkit_info()
-    dotenv.load_dotenv(dotenv_path=".env")
+    load_dotenv()
     calkit.set_env_vars(ck_info=ck_info)
     texlive_env = env_texlive.get_selected_env(environment)
     envs = ck_info.get("environments", {})
@@ -4119,7 +4117,7 @@ def to_docx(
     threads, anchors, highlights, resolved = [], [], [], []
     for path in sorted({ln.path for ln in lines}):
         file_lines = Path(path).read_text(encoding="utf-8").split("\n")
-        for tc in calkit.latex.parse_comments(file_lines):
+        for tc in calkit.latex.parse_comments(file_lines, path):
             after = tc.lineno + tc.nlines
             blk = next(
                 (b for b in blks if b.path == path and b.lineno >= after), None
@@ -4737,6 +4735,7 @@ def merge_docx(
                 highlight=root.highlight,
                 highlight_occ=root.highlight_occ,
                 resolved=root.done,
+                assignee=root.assignee,
             )
             if root.bookmark is None:
                 warn(
@@ -4763,7 +4762,7 @@ def merge_docx(
             existing = next(
                 (
                     e
-                    for e in calkit.latex.parse_comments(content)
+                    for e in calkit.latex.parse_comments(content, blk.path)
                     if e.author == tc.author and e.text == tc.text
                 ),
                 None,
@@ -4772,8 +4771,10 @@ def merge_docx(
                 if (
                     existing.messages() == tc.messages()
                     and existing.resolved == tc.resolved
+                    and tc.assignee in (None, existing.assignee)
                 ):
                     continue
+                tc.assignee = tc.assignee or existing.assignee
                 # Word can't carry these, so they come from the source
                 tc.id, tc.issue, tc.attrs = (
                     existing.id,
@@ -4866,7 +4867,7 @@ comments_app = typer.Typer(no_args_is_help=True)
 latex_app.add_typer(
     comments_app,
     name="comments",
-    help="Work with review comments in LaTeX or Markdown source.",
+    help="Work with review comments in LaTeX, Typst, or Markdown source.",
     hidden=True,
 )
 
@@ -4916,7 +4917,7 @@ def edit_comment(
     if not os.path.isfile(path):
         raise_error(f"{path} does not exist")
     lines = Path(path).read_text(encoding="utf-8").split("\n")
-    tc = calkit.latex.find_comment(lines, id=id, lineno=line)
+    tc = calkit.latex.find_comment(lines, id=id, lineno=line, path=path)
     if tc is None:
         raise_error(f"No comment thread in {path} at {id or line}")
     if edit is None:

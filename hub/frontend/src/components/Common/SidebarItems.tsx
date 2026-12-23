@@ -23,6 +23,7 @@ import {
   FiBarChart2,
   FiBookOpen,
   FiDatabase,
+  FiFileText,
   FiFolder,
   FiGitBranch,
   FiGrid,
@@ -53,6 +54,9 @@ export interface ProjectNavItem {
   requiresLogin?: boolean
   // Under More in the sidebar, since few people look at it
   more?: boolean
+  // Indented under the item above, being a view of it, e.g., Publications
+  // under Documents
+  nested?: boolean
 }
 
 // The project's navigable sections, shared with the Cmd+K command palette.
@@ -65,8 +69,19 @@ export const projectNavItems: ProjectNavItem[] = [
   { icon: FiImage, title: "Figures", path: "/figures" },
   { icon: FiGrid, title: "Tables", path: "/tables" },
   { icon: FiBarChart2, title: "Results", path: "/results", more: true },
-  { icon: FiBookOpen, title: "Publications", path: "/publications" },
-  { icon: FiMonitor, title: "Presentations", path: "/presentations" },
+  { icon: FiFileText, title: "Documents", path: "/documents" },
+  {
+    icon: FiBookOpen,
+    title: "Publications",
+    path: "/publications",
+    nested: true,
+  },
+  {
+    icon: FiMonitor,
+    title: "Presentations",
+    path: "/presentations",
+    nested: true,
+  },
   { icon: SiJupyter, title: "Notebooks", path: "/notebooks", more: true },
   { icon: FiGitBranch, title: "History", path: "/history" },
   { icon: FiTag, title: "Releases", path: "/releases", more: true },
@@ -175,7 +190,12 @@ const SidebarItems = ({ onClose, basePath }: SidebarItemsProps) => {
   useEffect(() => {
     setMoreOpen(onMorePage)
   }, [onMorePage])
-  const renderItem = ({ icon, title, path, requiresLogin }: ProjectNavItem) => {
+  const lineColor = useColorModeValue("gray.300", "gray.600")
+  const renderItem = (
+    { icon, title, path, requiresLogin, nested }: ProjectNavItem,
+    index: number,
+    items: ProjectNavItem[],
+  ) => {
     if (requiresLogin && !user) {
       return null
     }
@@ -193,6 +213,38 @@ const SidebarItems = ({ onClose, basePath }: SidebarItemsProps) => {
         search={currentRef ? ({ ref: currentRef } as any) : undefined}
         w="100%"
         p={2}
+        pl={nested ? 7 : 2}
+        position={nested ? "relative" : undefined}
+        // A nested item hangs off a thin line down from the one above, like
+        // a leaf on a branch
+        _before={
+          nested
+            ? {
+                content: '""',
+                position: "absolute",
+                left: "15px",
+                top: 0,
+                bottom: items[index + 1]?.nested ? 0 : "50%",
+                borderLeftWidth: "1px",
+                borderLeftStyle: "solid",
+                borderColor: lineColor,
+              }
+            : undefined
+        }
+        _after={
+          nested
+            ? {
+                content: '""',
+                position: "absolute",
+                left: "15px",
+                top: "50%",
+                width: "8px",
+                borderTopWidth: "1px",
+                borderTopStyle: "solid",
+                borderColor: lineColor,
+              }
+            : undefined
+        }
         activeOptions={{ exact: !isApps, includeSearch: false }}
         activeProps={{
           style: {

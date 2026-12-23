@@ -594,6 +594,8 @@ def post_project_comment_todos_acceptance(
                 Todo.comment_state == "pending",
             )
             .order_by(col(Todo.created))
+            # Locked, so accepting twice at once can't write one twice
+            .with_for_update()
         ).all()
     )
     if not todos:

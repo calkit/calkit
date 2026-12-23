@@ -57,7 +57,8 @@ const latexShown = new Set<string>()
 // with what Quarto said, which every render after leaves out
 const missing = new Map<string, Map<string, string>>()
 // Files copied to where Quarto looks for them, by where they are: it joins
-// a document's folder twice onto a citation style beside the document
+// a document's folder onto the path in the project of a bibliography or
+// citation style it found
 const copies = new Map<string, string>()
 
 function start(): Promise<void> {
@@ -405,11 +406,10 @@ async function renderDraft(
       else if (part !== ".") parts.push(part)
     }
     const sought = parts.join("/")
-    // Where it is, if its folder was joined on twice
+    // Where it is, if the document's folder was joined onto its path in
+    // the project
     const there =
-      dir && sought.startsWith(`${dir}/${dir}/`)
-        ? sought.slice(dir.length + 1)
-        : null
+      dir && sought.startsWith(`${dir}/`) ? sought.slice(dir.length + 1) : null
     const text = there && !copies.has(there) ? readText(there) : null
     if (there && text !== null) {
       copies.set(there, sought)

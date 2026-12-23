@@ -61,6 +61,8 @@ const LATEX_KINDS: FileKinds = { text: TEXT_EXT, binary: IMG_EXT }
 const SKIP_PREFIXES = [".calkit/", ".git/", ".dvc/"]
 const MAX_FILES = 150
 const MAX_DEPTH = 5
+// How many files outside its folder a document's text can bring in
+const MAX_NAMED_OUTSIDE = 30
 
 export interface ProjectFile {
   path: string
@@ -391,21 +393,40 @@ export async function loadLatexProject(
   // "File `jfm.cls' not found".
   // A document at the project's root, e.g., its README, would make that the
   // whole repo, so there only the root's own files load, by starting the walk
-  // at its depth limit, plus the paths its text names
+  // at its depth limit, plus the paths its text names. One in a folder also
+  // gets the files its text names outside that folder, e.g., a bibliography
+  // at `../references.bib`.
+  const source = await fetchOne(
+    ownerName,
+    projectName,
+    texPath,
+    texPath,
+    kinds,
+    ref,
+  ).catch(() => null)
+  const named = new Set<string>()
   if (dir === "") {
-    const source = await fetchOne(
-      ownerName,
-      projectName,
-      texPath,
-      texPath,
-      kinds,
-      ref,
-    ).catch(() => null)
-    const named = new Set(source?.text?.match(/[\w.-]+(?:\/[\w.-]+)+/g))
-    for (const path of named) {
-      if (relevant(path, kinds) && !paths.has(path)) {
-        await expandDep(ownerName, projectName, path, paths, rules, kinds, ref)
+    for (const path of source?.text?.match(/[\w.-]+(?:\/[\w.-]+)+/g) ?? []) {
+      named.add(path)
+    }
+  } else {
+    const outside = source?.text?.match(/(?:\.\.\/)+[\w.-]+(?:\/[\w.-]+)*/g)
+    for (const path of outside ?? []) {
+      const parts = dir.split("/")
+      const rest = path.split("/")
+      while (rest[0] === ".." && parts.length) {
+        rest.shift()
+        parts.pop()
       }
+      // Not one that leaves the project
+      if (rest[0] !== ".." && named.size < MAX_NAMED_OUTSIDE) {
+        named.add([...parts, ...rest].join("/"))
+      }
+    }
+  }
+  for (const path of named) {
+    if (relevant(path, kinds) && !paths.has(path)) {
+      await expandDep(ownerName, projectName, path, paths, rules, kinds, ref)
     }
   }
   await listDir(

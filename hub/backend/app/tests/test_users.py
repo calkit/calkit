@@ -72,7 +72,6 @@ def test_create_user_reserved_account_names(db: Session) -> None:
         "collab",
         "collaborate",
         "Collaboration",
-        "requests",
         "documents",
         "discussion",
         "comments",

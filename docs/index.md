@@ -1,6 +1,39 @@
 # Home
 
-Calkit keeps your calculations connected to your documents.
+Calkit keeps your calculations connected to your documents and collaborators.
+
+Are you tired of copying and pasting figures and results from Jupyter
+Notebooks into Overleaf, worrying if you missed anything?
+Do you want to do the analysis in a GitHub repo but your collaborators
+prefer Microsoft Word?
+Want to reproduce a figure from an old slide deck but lost
+track of how it was made?
+
+Calkit allows you to connect calculations or computations done
+in any programming language to many different document formats,
+assembling them into a
+[_single-button reproducible_](https://doi.org/10.1190/1.1822162) pipeline.
+Every figure, table, and value is traceable back to its origin,
+making it possible to precisely verify correctness and freshness.
+This is particularly helpful when working with AI coding agents,
+who will happily produce outputs
+[without showing how they did it](https://petebachant.me/ai-agent-repro/).
+
+Instead of jamming your analysis and writing into the same file a la
+_literate programming_, keep them separate but connected, i.e.,
+modular, not siloed, and let each tool be the best at what
+it's made for.
+
+Writing tools aren't usually the best place to be doing
+computational work,
+and collaborators who contribute only to the writing sometime don't need
+to see source code.
+Typical workflows involve siloing the writing from the analysis,
+as if it's done in phases, and once the figures are done they
+don't need to be returned to again.
+This assumption leads to pain down the road.
+Head this off at the pass by allowing the writing to happen in a separate
+context, but without disconnecting it from the calculations.
 
 Instead of manually uploading figures and copy/pasting numbers
 from your laptop or HPC cluster

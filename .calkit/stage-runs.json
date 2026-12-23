@@ -91,22 +91,22 @@
     }
   },
   "latex-word-round-trip": {
-    "start_time": "2026-12-22T19:29:25.325000",
-    "end_time": "2026-12-22T19:29:50.404000",
+    "start_time": "2026-12-23T17:13:06.964000",
+    "end_time": "2026-12-23T17:13:43.576000",
     "environment": "pipeline",
-    "git_rev": "ec91dca007f6165c680b9dae2cd152b0545e113b",
+    "git_rev": "d6b9d7fdd5d8c1c9555a318958ca40d736a74fbd",
     "git_dirty": false,
-    "dvc_lock_hash": "sha256:bb438ca2f33c80aa3dd55c11beba97ee2ae10600596944057374684812d10f29",
-    "calkit_version": "0.55.6.dev10+gec91dca00",
-    "calkit_git_rev": "ec91dca007f6165c680b9dae2cd152b0545e113b",
+    "dvc_lock_hash": "sha256:a889e7c420933fd1189bb3eb358c0433b886876098283cae3cbce34b2a07d82d",
+    "calkit_version": "0.55.6.dev9+gd6b9d7fdd",
+    "calkit_git_rev": "d6b9d7fdd5d8c1c9555a318958ca40d736a74fbd",
     "system": {
-      "machine_id": "ec28a92fa12827722ba43796aecf148f",
+      "machine_id": "5ccdd1910c0641b2af53aac32049f007",
       "os": "Linux",
-      "os_version": "7.0.0-1021-aws",
+      "os_version": "7.0.0-1024-azure",
       "machine": "x86_64",
       "processor": "",
       "cpu_count": 4,
-      "memory_gb": 15.3
+      "memory_gb": 15.6
     },
     "requirements": {
       "apps": {

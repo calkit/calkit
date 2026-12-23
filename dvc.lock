@@ -391,8 +391,8 @@ stages:
     deps:
     - path: calkit/cli/latex.py
       hash: md5
-      md5: 862ee4c49673324bcf2a429faa917f90
-      size: 202083
+      md5: 85b3b44c6845f452681e51e96f33bfb5
+      size: 202562
     - path: calkit/docx.py
       hash: md5
       md5: 06fea26c40106c38f59f7100cf9b5108

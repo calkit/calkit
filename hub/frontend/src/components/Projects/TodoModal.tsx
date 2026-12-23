@@ -430,7 +430,11 @@ const TodoModal = ({
                       : linkForAnyone
                         ? forks
                           ? "Link for anyone signed in with GitHub"
-                          : "Link for anyone; comments wait for your review"
+                          : grant === "suggest"
+                            ? "Link for anyone; suggestions wait for your review"
+                            : grant === "comment"
+                              ? "Link for anyone; comments wait for your review"
+                              : "Link for anyone"
                         : !isPublic && grant
                           ? "Lets them read whole project"
                           : "On what it's about"}

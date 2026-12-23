@@ -7474,6 +7474,61 @@ def test_post_project_document_and_label(
     )
     assert remote.head.commit.hexsha == repo.head.commit.hexsha
     assert not repo.is_dirty(untracked_files=True)
+    # Quarto documents are found wherever they are, e.g., in a repo that was
+    # just imported, apart from partials, hidden ones, and those listed
+    # already, e.g., by what they're rendered to
+    os.makedirs(repo_dir / "site" / "_drafts")
+    for path, text in [
+        ("manuscript.qmd", '---\ntitle: "My paper"\n---\n\nText.\n'),
+        ("_partial.qmd", "Part\n"),
+        ("site/about.qmd", "# About us\n"),
+        ("site/_drafts/x.qmd", "X\n"),
+        ("paper/paper.qmd", "Text\n"),
+    ]:
+        (repo_dir / path).write_text(text)
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Add Quarto documents"])
+    with patch("app.api.routes.projects.core.get_repo", return_value=repo):
+        for ref in [None, repo.head.commit.hexsha]:
+            listed = client.get(
+                url, params={"ref": ref} if ref else None, headers=headers
+            ).json()
+            assert [
+                (d["path"], d["title"], d["detected"])
+                for d in listed
+                if d["path"].endswith(".qmd")
+            ] == [
+                ("manuscript.qmd", "My paper", True),
+                ("site/about.qmd", "About us", True),
+            ]
+        # Labeling one declares it
+        resp = client.post(
+            f"{url}/label",
+            json={
+                "path": "manuscript.qmd",
+                "category": "publication",
+                "kind": "report",
+            },
+            headers=headers,
+        )
+        assert resp.status_code == 200, resp.text
+        resp = client.post(
+            f"{url}/label",
+            json={
+                "path": "_partial.qmd",
+                "category": "publication",
+                "kind": "report",
+            },
+            headers=headers,
+        )
+        assert resp.status_code == 404, resp.text
+        listed = client.get(url, headers=headers).json()
+        assert [d["path"] for d in listed if d["path"].endswith(".qmd")] == [
+            "site/about.qmd"
+        ]
+    ck_info = ryaml.load((repo_dir / "calkit.yaml").read_text())
+    assert ck_info["publications"][-1]["path"] == "manuscript.qmd"
+    assert ck_info["publications"][-1]["title"] == "My paper"
 
 
 def test_project_documents_access_and_repo_folder(

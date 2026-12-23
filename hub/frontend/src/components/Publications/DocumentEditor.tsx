@@ -17,6 +17,7 @@ import {
   FormLabel,
   Input,
   Kbd,
+  LightMode,
   Link,
   Menu,
   MenuButton,
@@ -2130,20 +2131,23 @@ const DocumentEditor = ({
                       borderBottomWidth="1px"
                       bg="gray.50"
                     >
-                      <ButtonGroup size="xs" isAttached variant="outline">
-                        <Button
-                          isActive={view === "draft"}
-                          onClick={() => setView("draft")}
-                        >
-                          Draft
-                        </Button>
-                        <Button
-                          isActive={view === "pipeline"}
-                          onClick={() => setView("pipeline")}
-                        >
-                          Pipeline output
-                        </Button>
-                      </ButtonGroup>
+                      {/* On the page's white, whatever the app's colors */}
+                      <LightMode>
+                        <ButtonGroup size="xs" isAttached variant="outline">
+                          <Button
+                            isActive={view === "draft"}
+                            onClick={() => setView("draft")}
+                          >
+                            Draft
+                          </Button>
+                          <Button
+                            isActive={view === "pipeline"}
+                            onClick={() => setView("pipeline")}
+                          >
+                            Pipeline output
+                          </Button>
+                        </ButtonGroup>
+                      </LightMode>
                       {view === "pipeline" && outputStale && (
                         <Tooltip label="Run pipeline to update">
                           <Badge colorScheme="orange">Out of date</Badge>
@@ -2476,7 +2480,10 @@ const DocumentEditor = ({
                 </>
               )}
               <Text fontSize="sm" color="ui.dim">
-                Opens pull request for project's owners to review
+                {/* Someone sent a link may not know what a pull request is */}
+                {anonymous
+                  ? "Sends changes to project's owners to review"
+                  : "Opens pull request for project's owners to review"}
               </Text>
             </VStack>
           </ModalBody>

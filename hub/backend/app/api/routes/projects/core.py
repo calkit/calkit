@@ -8381,6 +8381,10 @@ def post_project_import_update(
 # Folders shown on the Documents page without being declared, and what in
 # them is a document
 MAX_FOLDER_DOCUMENTS = 500
+# Documents found wherever they are, as Quarto renders any it's given,
+# unless a name on the way starts with "_" or "."
+ANYWHERE_DOCUMENT_EXTENSIONS = (".qmd",)
+MAX_ANYWHERE_DOCUMENTS = 50
 # Kinds of stage whose source is a document, found without being declared
 DOCUMENT_STAGE_KINDS = ("latex", "typst", "quarto", "myst", "markdown")
 
@@ -8560,6 +8564,51 @@ def get_project_documents(
                     detected=True,
                 )
             )
+    # Quarto documents anywhere else, e.g., in a repo that was just imported
+    # with nothing declared, unless something lists them already: an entry
+    # for them, their stage, or what they're rendered to
+    tracked = (
+        repo.git.ls_tree(
+            "-r", "--name-only", ref, *(["--", prefix] if prefix else [])
+        )
+        if ref
+        else repo.git.ls_files(*(["--", prefix] if prefix else []))
+    ).splitlines()
+    listed = set(declared) | labeled_paths
+    listed_stages = labeled_stages | declared_stages
+    n_found = 0
+    # Shallowest first, so a capped list keeps a project's main documents
+    for path in sorted(
+        (f.removeprefix(prefix) for f in tracked),
+        key=lambda f: (f.count("/"), f.lower()),
+    ):
+        stem, ext = posixpath.splitext(path)
+        if (
+            ext.lower() not in ANYWHERE_DOCUMENT_EXTENSIONS
+            or any(p.startswith((".", "_")) for p in path.split("/"))
+            or path.split("/")[0] in DOCUMENT_FOLDER_NAMES
+            or path in listed
+            or {f"{stem}{e}" for e in (".html", ".pdf", ".docx")} & listed
+            or stage_names.get(path) in listed_stages
+            or any(
+                path.startswith(f"{p}/")
+                for p in declared
+                if not posixpath.splitext(p)[1]
+            )
+        ):
+            continue
+        if n_found == MAX_ANYWHERE_DOCUMENTS:
+            break
+        n_found += 1
+        resp.append(
+            Document(
+                path=path,
+                title=get_title_from_text(read_text(path), path)
+                or title_from_path(path),
+                stage=stage_names.get(path),
+                detected=True,
+            )
+        )
     # The README, which can be commented on and exported like any document
     labeled = [
         str(d.get("path"))
@@ -8869,6 +8918,10 @@ def post_project_document_label(
         not (
             is_detected_document(path, staged=stage_name is not None)
             or path.lower() == "readme.md"
+            or (
+                path.lower().endswith(ANYWHERE_DOCUMENT_EXTENSIONS)
+                and not any(p.startswith((".", "_")) for p in path.split("/"))
+            )
         )
         or not _inside(project_dir, fpath)
         or not os.path.isfile(fpath)

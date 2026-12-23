@@ -59,6 +59,8 @@ from app.models import (
     GoogleComponent,
     GoogleComponentsPut,
     GoogleComponentsPutResponse,
+    GoogleDocument,
+    GoogleDocumentEditsPost,
     GoogleFigurePut,
     GoogleFile,
     GoogleSlides,
@@ -1558,6 +1560,37 @@ def put_user_google_presentation_components(
     except calkit.google.GoogleError as e:
         users.raise_google_error(e)
     return GoogleComponentsPutResponse.model_validate(resp)
+
+
+@router.get("/user/google/files/{file_id}/document")
+def get_user_google_document(
+    file_id: str, session: SessionDep, current_user: CurrentUser
+) -> GoogleDocument:
+    """Get what's in a Google Docs document and where, for editing it."""
+    client = users.get_google_client(session=session, user=current_user)
+    try:
+        document = client.get_document(file_id)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return GoogleDocument.model_validate(document)
+
+
+@router.post("/user/google/files/{file_id}/document/edits")
+def post_user_google_document_edits(
+    file_id: str,
+    req: GoogleDocumentEditsPost,
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> GoogleFile:
+    """Edit a Google Docs document, unless someone else has since the
+    revision the edits are for.
+    """
+    client = users.get_google_client(session=session, user=current_user)
+    try:
+        info = client.edit_document(file_id, req.requests, req.revision_id)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return GoogleFile.model_validate(info)
 
 
 @router.get("/user/google/files/{file_id}/export")

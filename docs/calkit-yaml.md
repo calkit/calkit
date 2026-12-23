@@ -268,6 +268,7 @@ the properties that go inside pipeline stages are covered under
 | `subprojects`                           | list[Subproject]                                                                                                                                                                                      | no       | Smaller projects executed as part of this one.                                                                                                                                                                                                                                                                                                                             |
 | `calculations`                          | dict[str, Formula \| Linear \| LookupTable]                                                                                                                                                           | no       | Calculations that can be run with 'calkit calc run'.                                                                                                                                                                                                                                                                                                                       |
 | `env_vars`                              | dict[str, str]                                                                                                                                                                                        | no       | Environmental variables set when running project commands.                                                                                                                                                                                                                                                                                                                 |
+| `syncs`                                 | list[GoogleDocsSync]                                                                                                                                                                                  | no       | Files that can also be edited somewhere else, which 'calkit sync' keeps the same in both places.                                                                                                                                                                                                                                                                           |
 | `overleaf_sync`                         | dict[str, OverleafSync]                                                                                                                                                                               | no       | Overleaf sync configuration, keyed by the path of the synced directory.                                                                                                                                                                                                                                                                                                    |
 
 ### Nested types
@@ -560,6 +561,18 @@ A 1-D lookup table.
 | `description` | str \| None              | no       | null           |             |
 | `inputs`      | list[Input] \| list[str] | yes      |                |             |
 | `output`      | Output \| str            | yes      |                |             |
+
+#### `GoogleDocsSync`
+
+A Markdown file kept the same as a Google Docs document, so it can be
+edited in either place.
+
+| Parameter  | Type                   | Required | Default       | Description                                          |
+| ---------- | ---------------------- | -------- | ------------- | ---------------------------------------------------- |
+| `kind`     | Literal['google-docs'] | no       | 'google-docs' |                                                      |
+| `path`     | str                    | yes      |               | Path to the Markdown file.                           |
+| `url`      | str                    | yes      |               | URL of the Google Docs document.                     |
+| `comments` | bool                   | no       | True          | Whether to keep the document's comments in the file. |
 
 #### `OverleafSync`
 

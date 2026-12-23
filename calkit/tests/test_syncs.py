@@ -1,0 +1,345 @@
+"""Tests for syncing files with copies edited elsewhere."""
+
+import json
+import os
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+import requests
+from typer.testing import CliRunner
+
+import calkit
+import calkit.google
+from calkit.cli.main import app
+from calkit.google_docs import get_base_path
+from calkit.tests.fake_google_doc import FakeDoc
+
+DOC_ID = "a" * 30
+URL = f"https://docs.google.com/document/d/{DOC_ID}/edit"
+PATH = "docs/methods.md"
+THREAD = "<!-- COMMENT id=c1\n  Ian (2026-12-22 10:00):\n    Why?\n-->\n"
+runner = CliRunner()
+
+
+class FakeHub:
+    """The hub's Google routes, with one document."""
+
+    def __init__(self, doc):
+        self.doc = doc
+        self.calls = []
+        self.fail = {}
+        # Run right before the next request for each route
+        self.before = {}
+
+    def __call__(self, kind, file_id, suffix="", **kwargs):
+        assert file_id == DOC_ID
+        self.calls.append((kind, suffix))
+        if suffix in self.before:
+            self.before.pop(suffix)()
+        if suffix in self.fail:
+            raise requests.HTTPError(
+                "Failed",
+                response=SimpleNamespace(status_code=self.fail[suffix]),
+            )
+        info = {
+            "id": DOC_ID,
+            "title": "Methods",
+            "kind": "document",
+            "url": URL,
+            "modified_time": f"2026-12-23T00:00:{self.doc.revision:02d}Z",
+        }
+        if suffix == "":
+            return info
+        if suffix == "/export":
+            is_md = kwargs["params"]["format"] == "md"
+            text = self.doc.to_markdown() if is_md else ""
+            return SimpleNamespace(content=text.encode())
+        if suffix == "/document":
+            document = self.doc.to_json()
+            return {
+                "revision_id": document["revisionId"],
+                "n_tabs": 1,
+                "body": document["body"],
+            }
+        assert (kind, suffix) == ("post", "/document/edits")
+        body = json.loads(json.dumps(kwargs["json"]))
+        for request in body["requests"]:
+            assert set(request) <= calkit.google.DOCUMENT_EDITS
+        if body["revision_id"] != str(self.doc.revision):
+            raise requests.HTTPError(
+                "Conflict", response=SimpleNamespace(status_code=409)
+            )
+        self.doc.update(body["requests"], body["revision_id"])
+        info["modified_time"] = f"2026-12-23T00:00:{self.doc.revision:02d}Z"
+        return info
+
+
+def git(*args):
+    return subprocess.run(
+        ["git", *args], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+@pytest.fixture
+def hub(tmp_path, monkeypatch):
+    """A project with a Git remote, and a document it can reach."""
+    git("init", "-q", "--bare", "-b", "main", str(tmp_path / "remote.git"))
+    project = tmp_path / "project"
+    git("init", "-q", "-b", "main", str(project))
+    monkeypatch.chdir(project)
+    git("remote", "add", "origin", str(tmp_path / "remote.git"))
+    (project / "calkit.yaml").write_text("owner: me\nname: project\n")
+    git("add", ".")
+    git("commit", "-qm", "Start")
+    git("push", "-qu", "origin", "main")
+    hub = FakeHub(
+        FakeDoc(["# Methods", "One two three.", "Four five.", "The end."])
+    )
+    monkeypatch.setattr("calkit.google.get_file_response", hub)
+    monkeypatch.setattr("calkit.google.link_file", lambda file_id: None)
+    monkeypatch.setattr("calkit.google.EDIT_WAIT_SECONDS", 0)
+    monkeypatch.setattr(
+        "calkit.google.add_docx_comments",
+        lambda markdown, docx: markdown.replace("Four", THREAD + "Four", 1),
+    )
+    monkeypatch.setattr(
+        "calkit.cli.main.core._warn_on_hub_mismatch", lambda: None
+    )
+    return hub
+
+
+def run(*args, exit_code=0):
+    res = runner.invoke(app, list(args))
+    assert res.exit_code == exit_code, res.output + repr(res.exception)
+    # Without the line breaks for the terminal's width
+    return res.output
+
+
+def read():
+    with open(PATH, encoding="utf-8") as f:
+        return f.read()
+
+
+def write(text):
+    with open(PATH, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def test_sync_google_docs(hub):
+    out = run("new", "google-docs-sync", URL, PATH)
+    assert "docs/methods.md is now synced with Google Docs" in out
+    assert calkit.load_calkit_info()["syncs"] == [
+        {"kind": "google-docs", "path": PATH, "url": URL}
+    ]
+    assert THREAD + "Four five." in read()
+    assert not git("status", "--porcelain")
+    # With nothing to do, nothing is edited or committed
+    commit = git("rev-parse", "HEAD")
+    assert "already up to date" in run("sync")
+    assert git("rev-parse", "HEAD") == commit
+    assert git("rev-parse", "origin/main") == commit
+    assert hub.doc.revision == 1
+    # Edits on both sides end up in both, without committing them first
+    write(read().replace("One two", "One 2"))
+    hub.doc.blocks[2].chars += [(c, {}) for c in " Six."]
+    hub.doc.revision += 1
+    status = json.loads(run("sync", "status", "--json"))[-1]
+    assert (status["edited_here"], status["edited_there"]) == (True, True)
+    assert "edited here and in Google Docs" in run("sync", "status")
+    out = run("sync")
+    assert "brought in edits from Google Docs and sent edits" in out
+    assert "One 2 three.\n" in read()
+    assert THREAD + "Four five. Six.\n" in read()
+    assert "One 2 three." in hub.doc.to_markdown()
+    assert "Four five. Six." in hub.doc.to_markdown()
+    assert git("rev-parse", "origin/main") == git("rev-parse", "HEAD")
+    assert not git("status", "--porcelain")
+    assert "up to date" in run("sync", "status")
+    # What was synced is saved, so another clone picks up from here
+    assert os.path.isfile(get_base_path(DOC_ID))
+    # One file can be synced, by path
+    write(read().replace("The end.", "The very end."))
+    run("sync", PATH)
+    assert "The very end." in hub.doc.to_markdown()
+    assert "isn't synced with anything" in run("sync", "x.md", exit_code=1)
+
+    # An edit made while sending makes it start over, and one made right
+    # after isn't undone by the next sync
+    def edit_doc(text):
+        def edit():
+            hub.doc.blocks[1].chars += [(c, {}) for c in text]
+            hub.doc.revision += 1
+
+        return edit
+
+    write(read().replace("very end", "end"))
+    hub.before["/document/edits"] = edit_doc(" During.")
+    run("sync")
+    assert "One 2 three. During." in read()
+    assert "The end." in hub.doc.to_markdown()
+    write(read().replace("The end", "This is the end"))
+
+    def edit_later():
+        hub.before["/export"] = edit_doc(" After.")
+
+    hub.before["/document/edits"] = edit_later
+    assert "sync again" in run("sync")
+    run("sync")
+    assert "One 2 three. During. After." in read()
+    assert "One 2 three. During. After." in hub.doc.to_markdown()
+    assert "This is the end." in hub.doc.to_markdown()
+
+
+def test_sync_google_docs_conflict(hub):
+    run("new", "google-docs-sync", URL, PATH)
+    write(read().replace("One two", "One 2"))
+    hub.doc.blocks[1].chars[4:7] = [(c, {}) for c in "zwei"]
+    hub.doc.revision += 1
+    out = run("sync", exit_code=1)
+    assert "nothing was sent" in " ".join(out.split())
+    assert "<<<<<<< here\nOne 2 three.\n=======\nOne zwei three." in read()
+    assert "2 three" not in hub.doc.to_markdown()
+    assert "conflicts to resolve" in run("sync", "status")
+    # It isn't committed or sent until it's resolved
+    assert "still has" in " ".join(run("sync", exit_code=1).split())
+    assert "<<<" not in git("show", f"HEAD:{PATH}")
+    text = read()
+    start, end = text.index("<<<<<<<"), text.index(">>>>>>> Google Docs\n")
+    write(text[:start] + "One dos three.\n" + text[end + 20 :])
+    run("sync")
+    assert "One dos three." in hub.doc.to_markdown()
+    assert "One dos three." in git("show", f"HEAD:{PATH}")
+
+
+def test_sync_google_docs_refused(hub):
+    """What stops a sync changes nothing on either side."""
+    run("new", "google-docs-sync", URL, PATH)
+    before = hub.doc.to_markdown()
+    text = read()
+    write(text + "\n![Setup](setup.png)\n")
+    out = " ".join(run("sync", exit_code=1).split())
+    assert "images can't be sent" in out and f"{PATH}, line " in out
+    assert hub.doc.to_markdown() == before
+    write(text.replace("One", "Won"))
+    for suffix, code, message in [
+        ("/document", 404, "hub can't edit Google Docs"),
+        ("/export", 503, "Failed"),
+    ]:
+        hub.fail = {suffix: code}
+        assert message in " ".join(run("sync", exit_code=1).split())
+        assert hub.doc.to_markdown() == before
+        assert read() == text.replace("One", "Won")
+    hub.fail = {}
+    # A document showing results that are out of date
+    results = "The RMS is <!-- ckvalue r.json rms -->1<!-- /ckvalue -->.\n"
+    write(text + "\n" + results)
+    with open("calkit.yaml", "a") as f:
+        f.write(
+            "environments:\n  _: {kind: system}\n"
+            "pipeline:\n  stages:\n    fit:\n      kind: command\n"
+            "      environment: _system\n"
+            "      command: echo\n      outputs:\n"
+            "        - {path: r.json, storage: git}\n"
+        )
+    with open("r.json", "w") as f:
+        f.write('{"rms": 1}')
+    git("add", ".")
+    git("commit", "-qm", "Add results")
+    subprocess.run(["dvc", "init", "-q"], check=True)
+    out = " ".join(run("sync", exit_code=1).split())
+    assert "out-of-date stages: fit" in out, out
+    run("sync", "--allow-stale")
+    assert "The RMS is 1." in hub.doc.to_markdown()
+    assert results in read()
+    # A file a stage overwrites can't be synced
+    with open("calkit.yaml") as f:
+        config = f.read()
+    with open("calkit.yaml", "w") as f:
+        f.write(config.replace("path: r.json", f"path: {PATH}"))
+    assert "output of stage 'fit'" in " ".join(
+        run("sync", exit_code=1).split()
+    )
+
+
+def test_new_google_docs_sync(hub):
+    # In place of a stage exporting the same document, which goes once it
+    # has nothing left to export
+    stage = {
+        "kind": "google-docs-export",
+        "url": URL,
+        "comments": True,
+        "outputs": [{"path": PATH, "storage": "git"}, "docs/methods.pdf"],
+    }
+    ck_info = {
+        "owner": "me",
+        "name": "project",
+        "pipeline": {"stages": {"export": stage}},
+    }
+
+    def save():
+        with open("calkit.yaml", "w") as f:
+            calkit.ryaml.dump(ck_info, f)
+        git("add", ".")
+        git("commit", "-qm", "Add stage")
+
+    save()
+    # A file that says something else isn't replaced unless asked
+    os.makedirs("docs")
+    write("Mine.\n")
+    git("add", ".")
+    git("commit", "-qm", "Mine")
+    out = run("new", "google-docs-sync", URL, PATH, exit_code=1)
+    assert "already exists" in out
+    assert read() == "Mine.\n"
+    out = run("new", "google-docs-sync", URL, PATH, "--overwrite")
+    assert "Took docs/methods.md out of stage 'export'" in out
+    assert "One two" in read()
+    info = calkit.load_calkit_info()
+    assert info["pipeline"]["stages"]["export"]["outputs"] == [
+        "docs/methods.pdf"
+    ]
+    out = run("new", "google-docs-sync", URL, PATH, exit_code=1)
+    assert "already synced" in out
+    stage["outputs"] = stage["outputs"][:1]
+    save()
+    run("new", "google-docs-sync", URL, PATH, "--no-comments")
+    info = calkit.load_calkit_info()
+    assert info["pipeline"]["stages"] == {}
+    assert info["syncs"][0]["comments"] is False
+    assert "COMMENT" not in read()
+
+
+def test_status(hub, monkeypatch):
+    run("new", "google-docs-sync", URL, PATH)
+    assert f"{PATH} (Google Docs): up to date" in run("status", "-c", "syncs")
+    # An edit here shows at once, but Google isn't asked again right away
+    n = len(hub.calls)
+    write(read().replace("One", "Won"))
+    out = run("status", "-c", "syncs")
+    assert "edited here" in out and "Run 'calkit sync'" in out
+    assert len(hub.calls) == n
+    status = json.loads(run("status", "-c", "syncs", "--json"))
+    assert status["syncs"][0]["edited_here"] is True
+    # Not reaching Google doesn't fail or hide the rest
+    hub.fail = {"": 503}
+    monkeypatch.setattr("calkit.google.QUICK_CHECK_TTL_SECONDS", -1)
+    out = run("status", "-c", "syncs")
+    assert "edited here (couldn't check Google Docs" in out
+    # A mistake in calkit.yaml is said
+    with open("calkit.yaml", "a") as f:
+        f.write("  - {kind: google-docs, path: x.txt, url: y}\n")
+    assert "sync of x.txt" in run("status", "-c", "syncs")
+    # A project that syncs nothing has no section for it
+    with open("calkit.yaml", "w") as f:
+        f.write("owner: me\nname: project\n")
+    assert "Syncs" not in run("status", "-c", "syncs")
+
+
+def test_sync_nothing(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    git("init", "-q")
+    assert "nothing to sync" in run("sync")
+    assert "Nothing is synced" in run("sync", "status")
+    out = run("sync", "--help")
+    assert "status" in out and "overleaf" in out

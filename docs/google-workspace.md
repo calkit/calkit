@@ -253,6 +253,71 @@ pipeline:
 
 On the hub, a presentation lists the figures, values, and tables it shows.
 
+<!-- TODO: needs human review -->
+
+## Editing a document in the project too
+
+A Google Docs document can be kept the same as a Markdown file in the
+project, so collaborators can write in Google Docs
+while you, or an agent, edit the file:
+
+```sh
+calkit new google-docs-sync https://docs.google.com/document/d/... \
+    docs/methods.md
+```
+
+This writes the file from the document and adds it to `calkit.yaml`:
+
+```yaml
+syncs:
+  - kind: google-docs
+    path: docs/methods.md
+    url: https://docs.google.com/document/d/.../edit
+```
+
+Edit it in either place, then run:
+
+```sh
+calkit sync
+```
+
+which brings in what was edited in Google Docs, sends what was edited in the
+file, and commits and pushes the file.
+See [`calkit sync`](version-control.md#sync) for what else it syncs.
+`calkit sync status` says which side has edits, as does `calkit status`,
+which asks Google at most every five minutes.
+
+- Only the words that changed are edited in the document,
+  so its formatting stays as it is.
+  They're edited directly, not suggested.
+- How the file is written doesn't matter,
+  e.g., a formatter can wrap its lines or change its list markers.
+- If both sides changed the same words, nothing is sent,
+  and the file gets both versions between `<<<<<<<` and `>>>>>>>` marks.
+  Keep what should stay, delete the marks, and sync again.
+- The document's comments are kept in the file,
+  as `<!-- COMMENT ... -->` blocks above what they're about,
+  unless `--no-comments` is used.
+  Comments and replies written in the file aren't sent to Google Docs yet.
+- [Values](pipeline/markdown.md#values) the pipeline fills in are sent as
+  text.
+  If someone edits one in Google Docs, it's put back,
+  since the next run would do so anyway.
+  A document showing out-of-date results isn't sent;
+  run `calkit run` first.
+
+Text, headings, lists, links, and table rows can be edited from the file.
+New images, tables, table columns, and code blocks can't be sent yet,
+nor can edits to text with suggestions waiting,
+or to a document with several tabs.
+If the file has any of those, the sync says where and changes nothing.
+
+`calkit import google-docs` is different:
+it adds a stage that exports the document,
+which overwrites any edits made to the file in the project.
+If one already exports the document to the file,
+`calkit new google-docs-sync` takes its place.
+
 ## Making figures in Google Slides
 
 A slide can also be a figure,

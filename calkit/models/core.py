@@ -1510,6 +1510,39 @@ class Question(Model):
         return v
 
 
+class GoogleDocsSync(Model):
+    """A Markdown file kept the same as a Google Docs document, so it can be
+    edited in either place.
+    """
+
+    kind: Literal["google-docs"] = "google-docs"
+    path: str = Field(description="Path to the Markdown file.")
+    url: str = Field(description="URL of the Google Docs document.")
+    comments: bool = Field(
+        default=True,
+        description="Whether to keep the document's comments in the file.",
+    )
+
+    @field_validator("path")
+    @classmethod
+    def check_path(cls, v: str) -> str:
+        path = posixpath.normpath(v)
+        if posixpath.isabs(path) or path.split("/")[0] == "..":
+            raise ValueError("Must be in the project")
+        if not path.lower().endswith(".md"):
+            raise ValueError("Must be a Markdown file")
+        return path
+
+    @field_validator("url")
+    @classmethod
+    def check_url(cls, v: str) -> str:
+        from calkit.google import get_file_kind
+
+        if get_file_kind(v) != "document":
+            raise ValueError(f"Not a Google Docs URL: {v}")
+        return v
+
+
 class ProjectInfo(Model):
     """All of the project's information or metadata, written to the
     ``calkit.yaml`` file.
@@ -1727,11 +1760,27 @@ class ProjectInfo(Model):
         description="Environmental variables set when running project "
         "commands.",
     )
+    syncs: list[GoogleDocsSync] = Field(
+        default=[],
+        description="Files that can also be edited somewhere else, which "
+        "'calkit sync' keeps the same in both places.",
+    )
     overleaf_sync: dict[str, OverleafSync] = Field(
         default={},
         description="Overleaf sync configuration, keyed by the path of the "
         "synced directory.",
     )
+
+    @field_validator("syncs")
+    @classmethod
+    def check_sync_paths_unique(
+        cls, v: list[GoogleDocsSync]
+    ) -> list[GoogleDocsSync]:
+        paths = [s.path for s in v]
+        dupes = sorted({p for p in paths if paths.count(p) > 1})
+        if dupes:
+            raise ValueError(f"Paths can only be synced once: {dupes}")
+        return v
 
     @field_validator("questions")
     @classmethod

@@ -740,7 +740,7 @@ def get_status(
             "-c",
             help=(
                 "Status categories to show: project, questions, git, dvc, "
-                "pipeline, or imports. By default, all but imports are "
+                "pipeline, syncs, or imports. By default, all but imports are "
                 "shown, since checking imports asks each one's source. Can "
                 "be specified multiple times."
             ),
@@ -761,7 +761,8 @@ def get_status(
         bool, typer.Option("--json", help="Output status as JSON.")
     ] = False,
 ) -> None:
-    """View status (project, version control, and/or pipeline)."""
+    """View status (project, version control, syncs, and/or pipeline)."""
+    from concurrent.futures import ThreadPoolExecutor
     from contextlib import AbstractContextManager, nullcontext
 
     import git
@@ -902,7 +903,14 @@ def get_status(
             raise_error(
                 f"Failed to open DVC repo: {e.__class__.__name__}: {e}"
             )
-    default_categories = ["project", "questions", "git", "dvc", "pipeline"]
+    default_categories = [
+        "project",
+        "questions",
+        "git",
+        "dvc",
+        "syncs",
+        "pipeline",
+    ]
     valid_categories = default_categories + ["imports"]
     if categories is not None:
         for category in categories:
@@ -970,7 +978,25 @@ def get_status(
         # Importing DVC sets up its logging and colorama on the streams it
         # finds, which would otherwise be the spinner's stand-ins for them
         import dvc  # noqa: F401
-    with spinner:
+    with spinner, ThreadPoolExecutor(max_workers=8) as pool:
+        # Asked for while everything else is worked out, so it adds no time
+        # unless it's slower than all of that
+        sync_futures = []
+        sync_problem = None
+        if "syncs" in categories:
+            from calkit.syncs import (
+                SyncError,
+                get_google_doc_status,
+                get_syncs,
+            )
+
+            try:
+                sync_futures = [
+                    pool.submit(get_google_doc_status, s, quick=True)
+                    for s in get_syncs(ck_info)
+                ]
+            except SyncError as e:
+                sync_problem = str(e)
         pipeline_status = None
         running_status = None
         import_statuses = None
@@ -1083,6 +1109,13 @@ def get_status(
                     storage_problems = calkit.dvc.get_storage_problems()
                 except Exception:
                     pass
+        sync_statuses: list[dict] = []
+        if "syncs" in categories:
+            from calkit.syncs import get_overleaf_statuses
+
+            step("Checking syncs")
+            sync_statuses = [f.result() for f in sync_futures]
+            sync_statuses += get_overleaf_statuses(quick=True)
     if as_json:
         status_dict: dict[str, Any] = {}
         if "project" in categories:
@@ -1158,6 +1191,8 @@ def get_status(
                 status_dict["pipeline"] = pipeline_status.model_dump(
                     mode="json"
                 )
+        if "syncs" in categories:
+            status_dict["syncs"] = sync_statuses
         if import_statuses is not None:
             status_dict["imports"] = import_statuses
         print(json.dumps(status_dict, indent=2, default=str))
@@ -1223,6 +1258,21 @@ def get_status(
             for s in import_statuses
         ):
             typer.echo("Run 'calkit sync import <path>' to bring one in.")
+        typer.echo()
+    if sync_statuses or sync_problem:
+        from calkit.syncs import APPS, describe_status
+
+        print_sep("Syncs")
+        if sync_problem:
+            warn(sync_problem)
+        for s in sync_statuses:
+            text, color = describe_status(s)
+            typer.echo(
+                f"{s['path']} ({APPS[s['kind']]}): "
+                + typer.style(text, fg=color)
+            )
+        if any(s["edited_here"] or s["edited_there"] for s in sync_statuses):
+            typer.echo("Run 'calkit sync' to sync them.")
         typer.echo()
     if "git" in categories:
         print_sep("Git")

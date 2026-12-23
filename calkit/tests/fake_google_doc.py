@@ -1,0 +1,341 @@
+"""An in-memory Google Docs document, which applies the edits the Docs API
+takes, as its reference says they work, and exports itself to Markdown the
+way Google does, for testing without Google.
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+
+
+def _size(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+class Para:
+    def __init__(self, chars=(), named="NORMAL_TEXT", bullet=None):
+        # Each character with its style, a dict
+        self.chars = [(c, dict(s)) for c, s in chars]
+        self.named = named
+        # (level, ordered)
+        self.bullet = bullet
+        self.suggested = False
+
+    @property
+    def size(self):
+        return sum(_size(c) for c, _ in self.chars) + 1
+
+
+class Table:
+    def __init__(self, rows):
+        # Rows of cells of paragraphs
+        self.rows = rows
+
+
+class FakeDoc:
+    """Built from a list of paragraphs, each a string of Markdown or a
+    table, a list of rows of strings.
+    """
+
+    def __init__(self, blocks):
+        self.blocks = []
+        self.revision = 1
+        self.comments = []
+        for b in blocks:
+            if isinstance(b, list):
+                self.blocks.append(
+                    Table([[[self._para(c)] for c in row] for row in b])
+                )
+            else:
+                self.blocks.append(self._para(b))
+        if isinstance(self.blocks[-1], Table):
+            self.blocks.append(Para())
+
+    @staticmethod
+    def _para(text):
+        named, bullet = "NORMAL_TEXT", None
+        if m := re.match(r"(#+) ", text):
+            named = f"HEADING_{len(m[1])}"
+            text = text[m.end() :]
+        elif m := re.match(r"( *)([-*]|\d+\.) ", text):
+            bullet = (len(m[1]) // 2, m[2] not in "-*")
+            text = text[m.end() :]
+        chars, bold = [], False
+        for part in re.split(r"(\*\*)", text):
+            if part == "**":
+                bold = not bold
+                continue
+            chars += [(c, {"bold": True} if bold else {}) for c in part]
+        return Para(chars, named, bullet)
+
+    # ---- Reading ----
+
+    def _walk(self):
+        """Each paragraph with its start, and the list it's in."""
+        at = 1
+        for b in self.blocks:
+            if isinstance(b, Para):
+                yield b, at, self.blocks
+                at += b.size
+                continue
+            b.start = at
+            at += 1
+            b.row_spans = []
+            for row in b.rows:
+                row_start = at
+                at += 1
+                for cell in row:
+                    at += 1
+                    for p in cell:
+                        yield p, at, cell
+                        at += p.size
+                b.row_spans.append((row_start, at))
+            b.end = at
+
+    def to_json(self):
+        where = {id(p): at for p, at, _ in self._walk()}
+
+        def dump(p):
+            at = where[id(p)]
+            elements, i = [], at
+            for c, style in [*p.chars, ("\n", {})]:
+                elements.append(
+                    {
+                        "startIndex": i,
+                        "endIndex": i + _size(c),
+                        "textRun": {
+                            "content": c,
+                            "textStyle": style,
+                            **(
+                                {"suggestedInsertionIds": ["s"]}
+                                if p.suggested
+                                else {}
+                            ),
+                        },
+                    }
+                )
+                i += _size(c)
+            out = {
+                "elements": elements,
+                "paragraphStyle": {"namedStyleType": p.named},
+            }
+            if p.bullet:
+                out["bullet"] = {"listId": "l", "nestingLevel": p.bullet[0]}
+            return {"startIndex": at, "endIndex": i, "paragraph": out}
+
+        content = [{"endIndex": 1, "sectionBreak": {}}]
+        for b in self.blocks:
+            if isinstance(b, Para):
+                content.append(dump(b))
+                continue
+            content.append(
+                {
+                    "startIndex": b.start,
+                    "endIndex": b.end,
+                    "table": {
+                        "tableRows": [
+                            {
+                                "startIndex": span[0],
+                                "endIndex": span[1],
+                                "tableCells": [
+                                    {"content": [dump(p) for p in cell]}
+                                    for cell in row
+                                ],
+                            }
+                            for row, span in zip(b.rows, b.row_spans)
+                        ]
+                    },
+                }
+            )
+        return {
+            "revisionId": str(self.revision),
+            "body": {"content": content},
+        }
+
+    def to_markdown(self):
+        def inline(p):
+            out, was = "", {}
+            for c, style in [*p.chars, ("", {})]:
+                marks = {"bold": "**", "italic": "*", "strikethrough": "~~"}
+                for name in reversed(marks):
+                    if was.get(name) and not style.get(name):
+                        out += marks[name]
+                if was.get("link") != style.get("link") and was.get("link"):
+                    out += f"]({was['link']['url']})"
+                if style.get("link") and was.get("link") != style.get("link"):
+                    out += "["
+                for name in marks:
+                    if style.get(name) and not was.get(name):
+                        out += marks[name]
+                out += re.sub(r"([\\*_=<>#\[\]|~`-])", r"\\\1", c)
+                was = style
+            return out
+
+        lines = []
+        for b in self.blocks:
+            if isinstance(b, Table):
+                for n, row in enumerate(b.rows):
+                    cells = [" ".join(inline(p) for p in cell) for cell in row]
+                    lines.append("| " + " | ".join(cells) + " |")
+                    if n == 0:
+                        lines.append(
+                            "| " + " | ".join([":----"] * len(row)) + " |"
+                        )
+                lines.append("")
+                continue
+            text = inline(b)
+            if not text.strip():
+                continue
+            if b.bullet:
+                level, ordered = b.bullet
+                # Google ends all but a list's last item with two spaces
+                indent = "   " if ordered else "  "
+                lines.append(
+                    indent * level + ("1. " if ordered else "* ") + text + "  "
+                )
+                n = self.blocks.index(b) + 1
+                if n < len(self.blocks) and getattr(
+                    self.blocks[n], "bullet", None
+                ):
+                    continue
+                lines.append("")
+                continue
+            if b.named.startswith("HEADING"):
+                text = "#" * int(b.named[-1]) + " " + text
+            lines += [text, ""]
+        return "\n".join(lines)
+
+    # ---- Editing ----
+
+    def _find(self, index):
+        for p, at, siblings in self._walk():
+            if at <= index < at + p.size:
+                offset, i = 0, at
+                while i < index:
+                    i += _size(p.chars[offset][0])
+                    offset += 1
+                assert i == index, "in the middle of a character"
+                return p, offset, siblings
+        raise AssertionError(f"nowhere to edit at {index}")
+
+    def _in_range(self, r):
+        """Paragraphs a range touches, each with its characters in it."""
+        for p, at, _ in list(self._walk()):
+            if at >= r["endIndex"] or at + p.size <= r["startIndex"]:
+                continue
+            i, inside = at, []
+            for n, (c, _) in enumerate(p.chars):
+                if r["startIndex"] <= i < r["endIndex"]:
+                    inside.append(n)
+                i += _size(c)
+            yield p, inside
+
+    def _table(self, location):
+        list(self._walk())
+        cell = location["tableCellLocation"]
+        table = next(
+            b
+            for b in self.blocks
+            if isinstance(b, Table)
+            and b.start == cell["tableStartLocation"]["index"]
+        )
+        return table, cell["rowIndex"]
+
+    def update(self, requests, revision=None):
+        assert revision in (None, str(self.revision)), "stale revision"
+        # All or nothing, as the API is
+        before = copy.deepcopy(self.blocks)
+        try:
+            for request in requests:
+                ((kind, args),) = request.items()
+                getattr(self, "_" + kind)(args)
+        except Exception:
+            self.blocks = before
+            raise
+        self.revision += 1
+
+    def _insertText(self, args):
+        p, n, siblings = self._find(args["location"]["index"])
+        near = p.chars[n - 1] if n else p.chars[0] if p.chars else ("", {})
+        parts = args["text"].split("\n")
+        tail = p.chars[n:]
+        p.chars[n:] = [(c, dict(near[1])) for c in parts[0]]
+        last, at = p, siblings.index(p)
+        for part in parts[1:]:
+            last = Para([(c, dict(near[1])) for c in part], p.named, p.bullet)
+            at += 1
+            siblings.insert(at, last)
+        last.chars += tail
+
+    def _deleteContentRange(self, args):
+        r = args["range"]
+        start, end = r["startIndex"], r["endIndex"]
+        assert start < end
+        list(self._walk())
+        for b in self.blocks:
+            if isinstance(b, Table) and (b.start, b.end) == (start, end):
+                self.blocks.remove(b)
+                return
+        p, n, siblings = self._find(start)
+        q, m, others = self._find(end - 1)
+        assert siblings is others, "across a table's edge"
+        first, final = siblings.index(p), siblings.index(q)
+        assert not any(
+            isinstance(b, Table) for b in siblings[first : final + 1]
+        )
+        if m < len(q.chars):
+            tail = q.chars[m + 1 :]
+        else:
+            # The newline goes, so what's next joins
+            assert final + 1 < len(siblings), "the last newline"
+            final += 1
+            assert isinstance(siblings[final], Para), "before a table"
+            tail = siblings[final].chars
+            if n == 0:
+                # Nothing of the first is left but its style
+                p.named = siblings[final].named
+                p.bullet = siblings[final].bullet
+                p.suggested = siblings[final].suggested
+        p.chars[n:] = tail
+        del siblings[first + 1 : final + 1]
+
+    def _updateTextStyle(self, args):
+        for p, inside in self._in_range(args["range"]):
+            for n in inside:
+                c, style = p.chars[n]
+                style = dict(style)
+                fields = args["fields"].split(",")
+                if fields == ["*"]:
+                    style, fields = {}, list(args["textStyle"])
+                for name in fields:
+                    style.pop(name, None)
+                    if name in args["textStyle"]:
+                        style[name] = args["textStyle"][name]
+                p.chars[n] = (c, style)
+
+    def _updateParagraphStyle(self, args):
+        for p, _ in self._in_range(args["range"]):
+            p.named = args["paragraphStyle"]["namedStyleType"]
+
+    def _deleteParagraphBullets(self, args):
+        for p, _ in self._in_range(args["range"]):
+            p.bullet = None
+
+    def _createParagraphBullets(self, args):
+        for p, _ in self._in_range(args["range"]):
+            level = 0
+            while p.chars and p.chars[0][0] == "\t":
+                p.chars.pop(0)
+                level += 1
+            p.bullet = (level, args["bulletPreset"].startswith("NUMBERED"))
+
+    def _insertTableRow(self, args):
+        table, n = self._table(args)
+        at = n + 1 if args["insertBelow"] else n
+        table.rows.insert(at, [[Para()] for _ in table.rows[n]])
+
+    def _deleteTableRow(self, args):
+        table, n = self._table(args)
+        assert len(table.rows) > 1
+        del table.rows[n]

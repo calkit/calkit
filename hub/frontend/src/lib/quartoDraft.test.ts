@@ -66,7 +66,7 @@ describe("wrapMathEnvironments", () => {
     expect(out).toHaveLength(text.split("\n").length)
     expect(out.slice(2, 6)).toEqual([
       "$$\\begin{align}",
-      "a &= b  \\\\",
+      "a &= b \\label{eq:a} \\\\",
       "c &= d",
       "\\end{align}$$",
     ])

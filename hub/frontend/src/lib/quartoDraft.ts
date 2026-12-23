@@ -69,8 +69,7 @@ export function replaceInDraft(
 
 /**
  * A document with its LaTeX math environments, e.g., `align`, written as
- * display math, as Quarto 1 shows them, without their labels, which only
- * LaTeX reads. No line is added or removed.
+ * display math, as Quarto 1 shows them. No line is added or removed.
  */
 export function wrapMathEnvironments(text: string): string {
   const lines = text.split("\n")
@@ -85,9 +84,6 @@ export function wrapMathEnvironments(text: string): string {
     // Left as it is with a blank line in it, which ends display math
     if (lines.slice(i, end + 1).some((l) => !l.trim() || l.includes("$$"))) {
       continue
-    }
-    for (let j = i; j <= end; j++) {
-      lines[j] = lines[j].replace(/\\label\{[^}]*\}/g, "")
     }
     lines[i] = lines[i].replace("\\begin", () => "$$\\begin")
     lines[end] = lines[end].replace(close, () => `${close}$$`)

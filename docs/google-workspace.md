@@ -284,8 +284,9 @@ calkit sync
 which brings in what was edited in Google Docs, sends what was edited in the
 file, and commits and pushes the file.
 See [`calkit sync`](version-control.md#sync) for what else it syncs.
-`calkit sync status` says which side has edits, as does `calkit status`,
-which asks Google at most every five minutes.
+`calkit status` says which side has edits,
+asking Google at most every five minutes.
+To ask right away, run `calkit status -c syncs`.
 
 - Only the words that changed are edited in the document,
   so its formatting stays as it is.

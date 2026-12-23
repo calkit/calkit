@@ -298,41 +298,6 @@ def sync_all(
         raise typer.Exit(1)
 
 
-@sync_app.command(name="status|st")
-def sync_status(
-    as_json: Annotated[
-        bool, typer.Option("--json", help="Output status as JSON.")
-    ] = False,
-) -> None:
-    """Show what 'calkit sync' would do, asking each system for edits."""
-    import json
-
-    from calkit.syncs import (
-        APPS,
-        SyncError,
-        describe_status,
-        get_statuses,
-    )
-
-    try:
-        statuses = get_statuses(calkit.load_calkit_info())
-    except SyncError as e:
-        raise_error(str(e))
-    if as_json:
-        typer.echo(json.dumps(statuses, indent=2))
-        return
-    if not statuses:
-        typer.echo("Nothing is synced.")
-        return
-    width = max(len(s["path"]) for s in statuses)
-    for s in statuses:
-        text, color = describe_status(s)
-        typer.echo(
-            f"{s['path']:<{width}}  {APPS[s['kind']]:<11}  "
-            + typer.style(text, fg=color)
-        )
-
-
 def _refresh_import(
     ck_info: dict,
     target: str,

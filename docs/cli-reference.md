@@ -126,11 +126,11 @@ Arguments:
 
 Options:
 
-| Option             | Type      | Required | Default | Description                                                                                                                                                                                                  |
-| ------------------ | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--category`, `-c` | list[str] | no       |         | Status categories to show: project, questions, git, dvc, pipeline, syncs, or imports. By default, all but imports are shown, since checking imports asks each one's source. Can be specified multiple times. |
-| `--no-env-check`   | boolean   | no       | False   | Skip environment checks. Note that this may produce an inaccurate pipeline status if materialized environments have changed.                                                                                 |
-| `--json`           | boolean   | no       | False   | Output status as JSON.                                                                                                                                                                                       |
+| Option             | Type      | Required | Default | Description                                                                                                                                                                                                                                                                                                                               |
+| ------------------ | --------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--category`, `-c` | list[str] | no       |         | Status categories to show: project, questions, git, dvc, pipeline, syncs, or imports. By default, all but imports are shown, since checking imports asks each one's source. Naming syncs asks each system for new edits, which is otherwise done at most every few minutes, or for Overleaf, not at all. Can be specified multiple times. |
+| `--no-env-check`   | boolean   | no       | False   | Skip environment checks. Note that this may produce an inaccurate pipeline status if materialized environments have changed.                                                                                                                                                                                                              |
+| `--json`           | boolean   | no       | False   | Output status as JSON.                                                                                                                                                                                                                                                                                                                    |
 
 <a id="top-command-diff"></a>
 
@@ -6318,14 +6318,13 @@ Options:
 
 Sync with external systems.
 
-| Command                                    | Description                                                                                                           |
-| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| [`git`](#subcommand-sync-git)              | Sync the Git repository by pulling and then pushing.                                                                  |
-| [`dvc`](#subcommand-sync-dvc)              | Sync the DVC repository by pulling and then pushing.                                                                  |
-| [`all`](#subcommand-sync-all)              | Sync everything that can be edited in more than one place, as 'calkit sync' does on its own, or only the paths given. |
-| [`status\|st`](#subcommand-sync-status-st) | Show what 'calkit sync' would do, asking each system for edits.                                                       |
-| [`import`](#subcommand-sync-import)        | Pull an imported file from where it came from.                                                                        |
-| [`overleaf`](#subcommand-sync-overleaf)    | Sync folders with Overleaf.                                                                                           |
+| Command                                 | Description                                                                                                           |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| [`git`](#subcommand-sync-git)           | Sync the Git repository by pulling and then pushing.                                                                  |
+| [`dvc`](#subcommand-sync-dvc)           | Sync the DVC repository by pulling and then pushing.                                                                  |
+| [`all`](#subcommand-sync-all)           | Sync everything that can be edited in more than one place, as 'calkit sync' does on its own, or only the paths given. |
+| [`import`](#subcommand-sync-import)     | Pull an imported file from where it came from.                                                                        |
+| [`overleaf`](#subcommand-sync-overleaf) | Sync folders with Overleaf.                                                                                           |
 
 <a id="subcommand-sync-git"></a>
 
@@ -6390,24 +6389,6 @@ Options:
 | `--no-commit`   | boolean | no       | False   | Don't commit edits, or pull or push the project.                                      |
 | `--allow-stale` | boolean | no       | False   | Send documents even if they show out-of-date results.                                 |
 | `--any-branch`  | boolean | no       | False   | Sync documents even if the current branch is missing commits from the default branch. |
-
-<a id="subcommand-sync-status-st"></a>
-
-#### `calkit sync status|st`
-
-Show what 'calkit sync' would do, asking each system for edits.
-
-Usage:
-
-```text
-calkit sync status|st [OPTIONS]
-```
-
-Options:
-
-| Option   | Type    | Required | Default | Description            |
-| -------- | ------- | -------- | ------- | ---------------------- |
-| `--json` | boolean | no       | False   | Output status as JSON. |
 
 <a id="subcommand-sync-import"></a>
 

@@ -210,10 +210,10 @@ To only sync one file or folder, give its path:
 calkit sync docs/methods.md
 ```
 
-To see what has edits to sync first:
+To see which synced documents and folders have edits first:
 
 ```sh
-calkit sync status
+calkit status -c syncs
 ```
 
 One system can also be synced on its own:

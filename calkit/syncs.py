@@ -19,8 +19,6 @@ from calkit.models.core import GoogleDocsSync
 # How many times to start over when a document is edited while syncing it
 MAX_ATTEMPTS = 3
 APPS = {
-    "git": "Git",
-    "dvc": "DVC",
     "google-docs": "Google Docs",
     "overleaf": "Overleaf",
 }
@@ -356,7 +354,7 @@ def get_google_doc_status(
                     "get",
                     file_id,
                     connect=False,
-                    allow_login=not quick,
+                    allow_login=False,
                     max_retries=0 if quick else 2,
                     timeout=(2, 5) if quick else (10, 120),
                 )["modified_time"]
@@ -420,60 +418,10 @@ def get_overleaf_statuses(quick: bool = False) -> list[dict[str, Any]]:
     return statuses
 
 
-def get_git_status() -> dict[str, Any] | None:
-    """Whether the current branch has commits to push or pull."""
-    try:
-        repo = calkit.git.get_repo()
-        upstream = repo.active_branch.tracking_branch()
-    except Exception:
-        return None
-    if not repo.remotes:
-        return None
-    status: dict[str, Any] = {
-        "kind": "git",
-        "path": ".",
-        "url": repo.remotes[0].url,
-        "edited_here": True,
-        "edited_there": None,
-        "has_conflicts": bool(calkit.merge.get_unmerged_paths(repo)),
-        "error": None,
-    }
-    if upstream is None:
-        return status
-    try:
-        repo.git.fetch(upstream.remote_name)
-    except Exception:
-        status["error"] = "couldn't reach the remote"
-    ahead, behind = map(
-        int,
-        repo.git.rev_list(
-            "--left-right", "--count", f"HEAD...{upstream.name}"
-        ).split(),
-    )
-    status["edited_here"] = ahead > 0
-    status["edited_there"] = behind > 0 if not status["error"] else None
-    return status
-
-
-def get_statuses(ck_info: dict) -> list[dict[str, Any]]:
-    """Every sync's status, asking each system for what's new."""
-    git_status = get_git_status()
-    return [
-        *([git_status] if git_status is not None else []),
-        *(get_google_doc_status(s) for s in get_syncs(ck_info)),
-        *get_overleaf_statuses(),
-    ]
-
-
 def describe_status(status: dict[str, Any]) -> tuple[str, str | None]:
     """A sync's status in words, and the color to show it in."""
     app = APPS[status["kind"]]
     here, there = status["edited_here"], status["edited_there"]
-    if status["kind"] == "git" and (here or there):
-        text = " and ".join(
-            t for t, is_so in [("push", here), ("pull", there)] if is_so
-        )
-        return f"has commits to {text}", "yellow"
     if status["has_conflicts"]:
         return "has conflicts to resolve", "red"
     if here and there:

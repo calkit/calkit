@@ -144,9 +144,9 @@ def test_sync_google_docs(hub):
     write(read().replace("One two", "One 2"))
     hub.doc.blocks[2].chars += [(c, {}) for c in " Six."]
     hub.doc.revision += 1
-    status = json.loads(run("sync", "status", "--json"))[-1]
+    status = json.loads(run("status", "-c", "syncs", "--json"))["syncs"][0]
     assert (status["edited_here"], status["edited_there"]) == (True, True)
-    assert "edited here and in Google Docs" in run("sync", "status")
+    assert "edited here and in Google Docs" in run("status", "-c", "syncs")
     out = run("sync")
     assert "brought in edits from Google Docs and sent edits" in out
     assert "One 2 three.\n" in read()
@@ -155,7 +155,7 @@ def test_sync_google_docs(hub):
     assert "Four five. Six." in hub.doc.to_markdown()
     assert git("rev-parse", "origin/main") == git("rev-parse", "HEAD")
     assert not git("status", "--porcelain")
-    assert "up to date" in run("sync", "status")
+    assert "up to date" in run("status", "-c", "syncs")
     # What was synced is saved, so another clone picks up from here
     assert os.path.isfile(get_base_path(DOC_ID))
     # One file can be synced, by path
@@ -200,7 +200,7 @@ def test_sync_google_docs_conflict(hub):
     assert "nothing was sent" in " ".join(out.split())
     assert "<<<<<<< here\nOne 2 three.\n=======\nOne zwei three." in read()
     assert "2 three" not in hub.doc.to_markdown()
-    assert "conflicts to resolve" in run("sync", "status")
+    assert "conflicts to resolve" in run("status", "-c", "syncs")
     # It isn't committed or sent until it's resolved
     assert "still has" in " ".join(run("sync", exit_code=1).split())
     assert "<<<" not in git("show", f"HEAD:{PATH}")
@@ -313,33 +313,37 @@ def test_new_google_docs_sync(hub):
 def test_status(hub, monkeypatch):
     run("new", "google-docs-sync", URL, PATH)
     assert f"{PATH} (Google Docs): up to date" in run("status", "-c", "syncs")
-    # An edit here shows at once, but Google isn't asked again right away
+    # An edit here shows at once, and one there when asked for by name,
+    # though otherwise Google isn't asked again right away
     n = len(hub.calls)
     write(read().replace("One", "Won"))
-    out = run("status", "-c", "syncs")
+    out = run("status")
     assert "edited here" in out and "Run 'calkit sync'" in out
     assert len(hub.calls) == n
-    status = json.loads(run("status", "-c", "syncs", "--json"))
-    assert status["syncs"][0]["edited_here"] is True
+    hub.doc.revision += 1
+    assert "edited here and in Google Docs" not in run("status")
+    status = json.loads(run("status", "-c", "syncs", "--json"))["syncs"][0]
+    assert (status["edited_here"], status["edited_there"]) == (True, True)
     # Not reaching Google doesn't fail or hide the rest
     hub.fail = {"": 503}
-    monkeypatch.setattr("calkit.google.QUICK_CHECK_TTL_SECONDS", -1)
-    out = run("status", "-c", "syncs")
-    assert "edited here (couldn't check Google Docs" in out
+    for args in [["-c", "syncs"], []]:
+        out = run("status", *args)
+        assert "edited here (couldn't check Google Docs" in out
     # A mistake in calkit.yaml is said
     with open("calkit.yaml", "a") as f:
         f.write("  - {kind: google-docs, path: x.txt, url: y}\n")
     assert "sync of x.txt" in run("status", "-c", "syncs")
-    # A project that syncs nothing has no section for it
+    # A project that syncs nothing has no section for it unless asked
     with open("calkit.yaml", "w") as f:
         f.write("owner: me\nname: project\n")
-    assert "Syncs" not in run("status", "-c", "syncs")
+    assert "Syncs" not in run("status")
+    assert "No files are synced" in run("status", "-c", "syncs")
 
 
 def test_sync_nothing(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     git("init", "-q")
     assert "nothing to sync" in run("sync")
-    assert "Nothing is synced" in run("sync", "status")
+    assert "No files are synced" in run("status", "-c", "syncs")
     out = run("sync", "--help")
-    assert "status" in out and "overleaf" in out
+    assert "status" not in out and "overleaf" in out

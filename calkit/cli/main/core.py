@@ -741,8 +741,10 @@ def get_status(
             help=(
                 "Status categories to show: project, questions, git, dvc, "
                 "pipeline, syncs, or imports. By default, all but imports are "
-                "shown, since checking imports asks each one's source. Can "
-                "be specified multiple times."
+                "shown, since checking imports asks each one's source. "
+                "Naming syncs asks each system for new edits, which is "
+                "otherwise done at most every few minutes, or for Overleaf, "
+                "not at all. Can be specified multiple times."
             ),
         ),
     ] = None,
@@ -912,6 +914,8 @@ def get_status(
         "pipeline",
     ]
     valid_categories = default_categories + ["imports"]
+    # Asked for by name, it's worth waiting for
+    quick_syncs = categories is None
     if categories is not None:
         for category in categories:
             if category not in valid_categories:
@@ -922,7 +926,9 @@ def get_status(
     else:
         categories = default_categories
     # Without calkit.yaml, these would read as an empty project
-    if {"project", "questions", "pipeline", "imports"} & set(categories):
+    if {"project", "questions", "pipeline", "syncs", "imports"} & set(
+        categories
+    ):
         # Stop at the Git top level, since a nested repo is its own project,
         # and before home, where a calkit.yaml is likely stray
         home_path = os.path.realpath(os.path.expanduser("~"))
@@ -992,7 +998,7 @@ def get_status(
 
             try:
                 sync_futures = [
-                    pool.submit(get_google_doc_status, s, quick=True)
+                    pool.submit(get_google_doc_status, s, quick=quick_syncs)
                     for s in get_syncs(ck_info)
                 ]
             except SyncError as e:
@@ -1115,7 +1121,7 @@ def get_status(
 
             step("Checking syncs")
             sync_statuses = [f.result() for f in sync_futures]
-            sync_statuses += get_overleaf_statuses(quick=True)
+            sync_statuses += get_overleaf_statuses(quick=quick_syncs)
     if as_json:
         status_dict: dict[str, Any] = {}
         if "project" in categories:
@@ -1259,12 +1265,14 @@ def get_status(
         ):
             typer.echo("Run 'calkit sync import <path>' to bring one in.")
         typer.echo()
-    if sync_statuses or sync_problem:
+    if sync_statuses or sync_problem or categories == ["syncs"]:
         from calkit.syncs import APPS, describe_status
 
         print_sep("Syncs")
         if sync_problem:
             warn(sync_problem)
+        elif not sync_statuses:
+            typer.echo("No files are synced")
         for s in sync_statuses:
             text, color = describe_status(s)
             typer.echo(

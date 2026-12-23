@@ -55,15 +55,24 @@ to be fully understood.
 
 ## Keeping everything up to date
 
-Files get into a project, and into each other, in four ways.
-To tell which one something is, ask where it can be edited:
+What brings a file up to date depends on where it comes from
+and how it's connected to others.
+To tell which of these something is, ask where it can be edited.
 
-|             | Where to edit it                | What it does                                  | Examples                                                             | Bring up to date with                               |
-| ----------- | ------------------------------- | --------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------- |
-| **Stage**   | What it's made from             | Makes a file from others                      | A script's figure, a paper's PDF, a Google Drawing exported to a PNG | `calkit run`                                        |
-| **Include** | Its source, not the document    | Shows a figure, table, or value in a document | `\ckfigure` in LaTeX, an image in Markdown, a value on a slide       | Whatever updates the document, usually `calkit run` |
-| **Sync**    | Either copy                     | Keeps two copies of a file the same           | A paper on Overleaf, a Markdown file and a Google Docs document      | `calkit sync`                                       |
-| **Import**  | The original, which isn't yours | Brings in a copy of someone else's file       | A script or a figure from another repo                               | `calkit sync import <path>`                         |
+A file comes from one of three places:
+
+|             | Where to edit it                | Examples                                                             | Bring up to date with       |
+| ----------- | ------------------------------- | -------------------------------------------------------------------- | --------------------------- |
+| **Written** | The file itself                 | A script, a paper's text                                             | Nothing                     |
+| **Stage**   | What it's made from             | A script's figure, a paper's PDF, a Google Drawing exported to a PNG | `calkit run`                |
+| **Import**  | The original, which isn't yours | A script or a figure from another repo                               | `calkit sync import <path>` |
+
+Wherever it comes from, it can be connected to others in two ways:
+
+|             | Where to edit it             | What it does                                  | Examples                                                        | Bring up to date with                               |
+| ----------- | ---------------------------- | --------------------------------------------- | --------------------------------------------------------------- | --------------------------------------------------- |
+| **Include** | Its source, not the document | Shows a figure, table, or value in a document | `\ckfigure` in LaTeX, an image in Markdown, a value on a slide  | Whatever updates the document, usually `calkit run` |
+| **Sync**    | Either copy                  | Keeps two copies of a file the same           | A paper on Overleaf, a Markdown file and a Google Docs document | `calkit sync`                                       |
 
 In short, `calkit run` updates what the project makes,
 `calkit sync` matches files that can be edited in two places,
@@ -94,13 +103,14 @@ so there's nothing to run for each one:
 
 - **Images in Markdown** point to their files,
   so they're current as soon as the stage that makes them has run.
-- **LaTeX, Quarto, and MyST documents** read figures, tables, and values
+- **LaTeX, Typst, Quarto, and MyST documents** read figures, tables, and values
   when they're built.
   They're inputs of the stage that builds the document,
   so when one changes, the document is out of date and `calkit run`
   builds it again.
 - **Values in Markdown text** are a copy,
   between markers that say where each comes from.
+  For a file with a [Markdown stage](pipeline/markdown.md),
   `calkit run` rewrites them after every run,
   as does `calkit update markdown` without running anything.
 - **Documents synced with Overleaf or Google Docs** get the latest from
@@ -116,9 +126,13 @@ It doesn't make anything,
 so a paper on Overleaf still has a stage that builds its PDF.
 `calkit sync` merges edits made on both sides,
 and says if they changed the same thing, for you to choose.
-It doesn't run the pipeline,
-and won't send a document that shows out-of-date results,
+It doesn't update results,
+and won't send a document that shows out-of-date ones,
 so run `calkit run` first.
+The only stages it runs are ones that build a paper changed on Overleaf,
+so its PDF matches.
+Files under `push_paths` for [Overleaf](overleaf.md), usually figures,
+are only sent there, so edit those in the project.
 Git and DVC are synced the same way, by pulling and then pushing.
 
 Everything that's synced should normally match,
@@ -158,7 +172,7 @@ which integrate calculations and prose into the same files.
 Instead, Calkit takes a more modular approach.
 Figures, tables, and results can be generated in their
 own scripts or notebooks,
-while easily being included and synced in documents of many formats
+while easily being included in documents of many formats
 (including those that enable literate programming).
 This enables the analysis and writing stages of a project
 to be worked on with greater focus,
@@ -175,7 +189,7 @@ and all outputs can be backed up and shared with collaborators.
 
 Stages can be created in forward mode,
 where the scripts and notebooks are built first,
-and their outputs are imported into documents,
+and their outputs are included in documents,
 or in reverse mode,
 where components already included can be linked back to the
 processes that created them.

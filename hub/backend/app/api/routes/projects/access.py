@@ -60,6 +60,8 @@ ACTIONS: list[Action] = ["view", "comment", "suggest", "edit"]
 # committed in the project's repo, where it can start the project's CI, so
 # one that leaks stops working without anyone noticing it had.
 LINK_DAYS = 30
+# Links one user can make for email addresses in a day
+MAX_EMAILED_LINKS_PER_DAY = 50
 
 # A link's token, sent in a header, as opposed to its URL
 TokenHeader = Header(alias="X-Access-Link-Token")
@@ -269,9 +271,13 @@ def get_access(
     if can_write(project):
         return Access(action="edit", trusted=True, via="writer")
     best = Access()
+    comments_trusted = False
 
     def consider(access: Access) -> None:
-        nonlocal best
+        nonlocal best, comments_trusted
+        # Kept whatever else allows more, e.g., the public's suggestions
+        if access.trusted and access.allows("comment"):
+            comments_trusted = True
         rank = ACTIONS.index(access.action) if access.action else -1
         best_rank = ACTIONS.index(best.action) if best.action else -1
         # Of two alike, the one trusted more
@@ -307,6 +313,15 @@ def get_access(
     link = get_current_link(session)
     if link is not None and link.project_id == project.id:
         problem = get_link_problem(link, user)
+        # Someone signed in uses one by keeping what it gives
+        if (
+            problem is None
+            and user is not None
+            and link.max_uses is not None
+            and count_uses(session, link) >= link.max_uses
+            and not has_used(session, link, user)
+        ):
+            problem = "Link used up"
         if problem is not None:
             best.problem = problem
         else:
@@ -329,6 +344,7 @@ def get_access(
         consider(Access(action=project.public_collab, via="public"))
     if best.action is None and best.problem is None and user is None:
         best.problem = "Sign in to continue"
+    best.trusted = comments_trusted
     return best
 
 
@@ -498,6 +514,50 @@ def check_grantable(
         raise HTTPException(403, "Only writers can grant access")
 
 
+def check_email_limit(session: Session, user: User) -> None:
+    """Raise a 429 once a user has made a day's links for email addresses,
+    since each sends mail from the hub to someone who never asked for it.
+    """
+    n_links = session.exec(
+        select(func.count())
+        .select_from(AccessLink)
+        .where(
+            AccessLink.created_by_user_id == user.id,
+            col(AccessLink.recipient_email).is_not(None),
+            AccessLink.created > utcnow() - timedelta(days=1),
+        )
+    ).one()
+    if n_links >= MAX_EMAILED_LINKS_PER_DAY:
+        raise HTTPException(429, "Too many emailed today")
+
+
+def revoke_link(session: Session, link: AccessLink) -> None:
+    """Stop a link, uncommitted, and what those signed in kept by using
+    it: access to its parts, and reading a private project, which came with
+    them, but not a role it was made to grant.
+    """
+    link.revoked = True
+    link.updated = utcnow()
+    session.add(link)
+    for grant in session.exec(
+        select(ProjectPartAccess).where(
+            ProjectPartAccess.via_link_id == link.id
+        )
+    ).all():
+        session.delete(grant)
+    if link.role_id is not None:
+        return
+    for access in session.exec(
+        select(UserProjectAccess).where(
+            UserProjectAccess.link_id == link.id,
+            UserProjectAccess.role_id == ROLE_IDS["read"],
+        )
+    ).all():
+        access.role_id = None
+        access.link_id = None
+        session.add(access)
+
+
 @router.post("/projects/{owner_name}/{project_name}/access-links")
 def post_project_access_link(
     owner_name: str,
@@ -519,6 +579,14 @@ def post_project_access_link(
     if req.role is None and not req.part_access:
         raise HTTPException(400, "Role or access needed")
     check_grantable(project, req.part_access, req.role, req.identity)
+    if req.role is not None and project.superproject_id is not None:
+        raise HTTPException(
+            400,
+            f"Add collaborators to {project.root.address}, which subprojects "
+            "share",
+        )
+    if req.recipient_email:
+        check_email_limit(session, current_user)
     if req.identity == "verified" and not req.recipient_email:
         raise HTTPException(400, "Email needed to verify")
     # A role is only granted to someone signed in, as a fork is theirs
@@ -681,10 +749,12 @@ def patch_project_access_link(
         raise HTTPException(403, "Only its maker or admins can change it")
     if req.revoked is False and link.revoked and not is_admin(project):
         raise HTTPException(403, "Only admins can restore a link")
-    if req.revoked is not None:
-        link.revoked = req.revoked
-    link.updated = utcnow()
-    session.add(link)
+    if req.revoked:
+        revoke_link(session, link)
+    elif req.revoked is False:
+        link.revoked = False
+        link.updated = utcnow()
+        session.add(link)
     session.commit()
     session.refresh(link)
     return to_link_public(session, link, current_user, project)
@@ -925,13 +995,22 @@ def post_current_access_link_use(
 
     Using one again changes nothing, so opening it again doesn't use it up.
     """
-    # Locked, so concurrent uses can't both take its last
-    link = get_link_by_token(session, token, lock=True)
+    link = get_link_by_token(session, token)
     problem = get_link_problem(link, current_user)
     if problem is not None:
         raise HTTPException(409, problem)
+    # Made before the project was nested, so it's not what it was for
+    if link.role_id is not None and link.project.superproject_id is not None:
+        raise HTTPException(409, "Link no longer valid")
+    # Before locking, since working out access from GitHub commits
     project = get_project_with_access(session, link.project, current_user)
     root = project.root
+    # Locked, so concurrent uses can't both take its last
+    link = get_link_by_token(session, token, lock=True)
+    session.refresh(link)
+    problem = get_link_problem(link, current_user)
+    if problem is not None:
+        raise HTTPException(409, problem)
     granted = False
     # Never more than write, whatever an old invite link was made with:
     # admins are added by name
@@ -953,7 +1032,14 @@ def post_current_access_link_use(
                 )
             )
             granted = True
-        elif access.role_id is None or access.role_id < role_id:
+        # A role outranks access from GitHub, so one below it would lower it
+        elif (
+            max(
+                -1 if access.role_id is None else access.role_id,
+                ROLE_IDS.get(access.github_access or "", -1),
+            )
+            < role_id
+        ):
             access.role_id = role_id
             access.link_id = link.id
             if access.invited_by_user_id is None:
@@ -986,6 +1072,7 @@ def post_current_access_link_use(
                     trusted=g.trusted,
                     in_fork=g.in_fork,
                     user_id=current_user.id,
+                    via_link_id=link.id,
                     todo_id=g.todo_id,
                     granted_by_user_id=g.granted_by_user_id,
                     expires=g.expires,
@@ -1031,6 +1118,26 @@ def count_uses(session: Session, link: AccessLink) -> int:
         )
     ).one()
     return link.use_count + n_guests
+
+
+def has_used(session: Session, link: AccessLink, user: User) -> bool:
+    """Whether a user kept what a link gives by using it signed in."""
+    return (
+        session.exec(
+            select(ProjectPartAccess.id).where(
+                ProjectPartAccess.via_link_id == link.id,
+                ProjectPartAccess.user_id == user.id,
+            )
+        ).first()
+        is not None
+        or session.exec(
+            select(UserProjectAccess.user_id).where(
+                UserProjectAccess.link_id == link.id,
+                UserProjectAccess.user_id == user.id,
+            )
+        ).first()
+        is not None
+    )
 
 
 def used_up(

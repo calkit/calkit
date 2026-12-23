@@ -14965,12 +14965,14 @@ export const SuggestionFileSchema = {
   properties: {
     path: {
       type: "string",
+      maxLength: 1024,
       title: "Path",
     },
     text: {
       anyOf: [
         {
           type: "string",
+          maxLength: 2000000,
         },
         {
           type: "null",
@@ -14992,6 +14994,7 @@ export const SuggestionFileSchema = {
       anyOf: [
         {
           type: "string",
+          maxLength: 1000,
         },
         {
           type: "null",
@@ -15594,6 +15597,7 @@ export const SuggestionSubmissionSchema = {
       anyOf: [
         {
           type: "string",
+          maxLength: 20000,
         },
         {
           type: "null",

@@ -101,6 +101,7 @@ from app.api.deps import (
     SessionDep,
 )
 from app.api.routes.orgs import OrgPost, post_org
+from app.api.routes.projects.access import revoke_link
 from app.config import settings
 from app.core import (
     CATEGORIES_PLURAL_TO_SINGULAR,
@@ -2056,8 +2057,7 @@ def patch_project(
                     col(AccessLink.revoked).is_(False),
                 )
             ).all():
-                link.revoked = True
-                session.add(link)
+                revoke_link(session, link)
         for other in repo_projects:
             if other.is_public != req.is_public:
                 other.is_public = req.is_public

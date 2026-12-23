@@ -127,6 +127,9 @@ def has_link_read_access(session: Session, project: Project) -> bool:
         and link.identity == "anyone"
         and bool(link.part_access)
         and link.project.root.id == project.root.id
+        # Not a submodule's link, or a submodule, which is its own repo's
+        and link.project.git_repo_url.lower().removesuffix(".git")
+        == project.git_repo_url.lower().removesuffix(".git")
     )
 
 

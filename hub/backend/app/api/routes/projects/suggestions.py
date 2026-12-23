@@ -91,6 +91,8 @@ router = APIRouter()
 # When each suggestion's pull request was last checked on GitHub, so pages
 # listing them don't ask on every load
 STATUS_TTL_SECONDS = 60
+# The most text one save takes, since each is a commit in the project's repo
+MAX_TEXT_LENGTH = 2_000_000
 _STATUS_CHECKED: dict[uuid.UUID, float] = {}
 
 
@@ -121,11 +123,11 @@ class SuggestionState(TodoPublic):
 
 
 class SuggestionFile(BaseModel):
-    path: str
+    path: str = Field(max_length=1024)
     # Its text, or a comment the hub writes into it
-    text: str | None = None
+    text: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
     comment: SourceComment | None = None
-    message: str | None = None
+    message: str | None = Field(default=None, max_length=1000)
     # The head the text was edited on, so others' saves aren't replaced
     base: str
 
@@ -133,7 +135,7 @@ class SuggestionFile(BaseModel):
 class SuggestionSubmission(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     # A note to whoever reviews it
-    body: str | None = None
+    body: str | None = Field(default=None, max_length=20_000)
 
 
 class SuggestionChange(BaseModel):
@@ -331,19 +333,31 @@ def close_pull_request(
 ) -> None:
     """Close a submitted suggestion's pull request on GitHub, and the
     suggestion with it."""
-    upstream = str(project.github_repo)
-    token = _github_token_for_repo(session, user, upstream) if user else None
-    resp = (
-        github.call_api(
-            "PATCH",
-            f"/repos/{upstream}/pulls/{todo.pr_number}",
-            token,
-            json={"state": "closed"},
+
+    def close(token: str | None) -> bool:
+        return bool(
+            token
+            and todo.pr_number
+            and github.call_api(
+                "PATCH",
+                f"/repos/{upstream}/pulls/{todo.pr_number}",
+                token,
+                json={"state": "closed"},
+            ).ok
         )
-        if token and todo.pr_number
-        else None
+
+    upstream = str(project.github_repo)
+    closed = close(
+        _github_token_for_repo(session, user, upstream) if user else None
     )
-    if resp is None or not resp.ok:
+    # The App opened it for whoever can't close it themselves, e.g.,
+    # someone not signed in withdrawing their own
+    if not closed:
+        try:
+            closed = close(github.get_app_write_token(upstream))
+        except HTTPException:
+            pass
+    if not closed:
         raise HTTPException(502, "Couldn't close its pull request")
     todo.suggestion_state = "closed"
 
@@ -961,6 +975,11 @@ def post_project_suggestion_submission(
     head = f"{str(todo.repo).split('/')[0]}:{todo.branch}"
     name = get_creator_name(todo)
     note = f"\n\n{req.body.strip()}" if req.body and req.body.strip() else ""
+    # Without mentions, which would notify people from the App's post
+    credit, note = (
+        re.sub(r"(?<![\w.+-])@(?=[\w-])", "@\u200b", text)
+        for text in (f"Suggested by {name}", note)
+    )
     # Where it's reviewed on the hub
     link = (
         f"/{project.owner_account.name}/{project.address}"
@@ -984,7 +1003,7 @@ def post_project_suggestion_submission(
                 "head": head,
                 "base": state.default_branch,
                 "body": (
-                    f"Suggested by {name} [on Calkit]"
+                    f"{credit} [on Calkit]"
                     f"({settings.frontend_host.rstrip('/')}{link}).{note}"
                 ),
                 "maintainer_can_modify": True,
@@ -1067,12 +1086,8 @@ def get_changes(
     if not upstream or todo.direct:
         return []
     token = (
-        _github_token_for_repo(session, user, upstream)
-        if user
-        else github.get_app_write_token(upstream)
-    )
-    if token is None:
-        raise HTTPException(409, "Connect GitHub to see its changes")
+        _github_token_for_repo(session, user, upstream) if user else None
+    ) or github.get_app_write_token(upstream)
     if todo.pr_number:
         files = get_pull_files(upstream, todo.pr_number, token)
     elif todo.repo and todo.branch:

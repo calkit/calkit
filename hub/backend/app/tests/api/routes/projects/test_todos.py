@@ -6,10 +6,13 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app import users
-from app.api.routes.projects.todos import split_issue_body
+from app.api.routes.projects.todos import (
+    get_writable_clause,
+    split_issue_body,
+)
 from app.core import utcnow
 from app.models import (
     AccessLink,
@@ -192,6 +195,25 @@ def test_todos(client: TestClient, db: Session) -> None:
         assert link.identity == "anyone" and link.expires is not None
         assert link.part_access[0].trusted
         assert not link.part_access[0].in_fork
+        # What they make through it that's still waiting here is theirs to
+        # see, by the link alone
+        waiting = Todo(
+            project_id=project.id,
+            number=99,
+            kind="comment",
+            body="Hm",
+            comment_state="pending",
+            link_id=link.id,
+        )
+        db.add(waiting)
+        db.commit()
+        by_link = {"X-Access-Link-Token": token}
+        assert client.get(f"{base}/99", headers=by_link).status_code == 200
+        assert (
+            client.get(f"{base}/99", headers=headers[pi.id]).status_code == 404
+        )
+        db.delete(waiting)
+        db.commit()
         # Unless their suggestions are to go in a fork of their own, which
         # needs them signed in, and trusts them less; the link can be made
         # without emailing it
@@ -239,6 +261,20 @@ def test_todos(client: TestClient, db: Session) -> None:
         assert resp.status_code == 200, resp.text
         anyone = resp.json()
         assert anyone["assignee"] == "Anyone with link"
+        # Which only admins make on a private project, whoever it's
+        # assigned to
+        resp = client.post(
+            base,
+            json={
+                "title": "Comments?",
+                "link": True,
+                "grant": "comment",
+                "target_path": "paper/paper.tex",
+                "assign_self": True,
+            },
+            headers=headers[writer.id],
+        )
+        assert resp.status_code == 403
         # Someone who can't write asks the writers, granting nothing
         resp = client.post(
             base,
@@ -304,9 +340,24 @@ def test_todos(client: TestClient, db: Session) -> None:
             headers=headers[pi.id],
         )
         assert resp.status_code == 200, resp.text
+        told = db.exec(
+            select(Notification)
+            .where(Notification.user_id == owner.id)
+            .order_by(col(Notification.created).desc())
+        ).first()
+        assert told is not None and pi.account.name in told.message
+        assert " replied: " in told.message
         resp = client.get("/user/todos", headers=headers[owner.id])
         assert review["number"] in [t["number"] for t in resp.json()]
         assert client.get("/user/todos", headers=headers[pi.id]).json() == []
+        # A board, which shows done ones too, has the same open ones
+        for user, theirs in ((owner, True), (pi, False)):
+            resp = client.get(
+                "/user/todos?view=for-you&status=all", headers=headers[user.id]
+            )
+            assert (
+                review["number"] in [t["number"] for t in resp.json()]
+            ) == theirs
         resp = client.post(
             f"{url}/replies",
             json={"body": "Section 1"},
@@ -387,6 +438,48 @@ def test_todos(client: TestClient, db: Session) -> None:
             client.delete(fit_url, headers=headers[pi.id]).status_code == 200
         )
         assert client.get(fit_url, headers=headers[pi.id]).status_code == 404
+        # One's link stops with it
+        resp = client.post(
+            base,
+            json={
+                "title": "Gone soon",
+                "link": True,
+                "grant": "comment",
+                "target_path": "paper/paper.tex",
+            },
+            headers=headers[owner.id],
+        )
+        gone = resp.json()
+        assert (
+            client.delete(
+                f"{base}/{gone['number']}", headers=headers[owner.id]
+            ).status_code
+            == 200
+        )
+        gone_token = gone["link_url"].split("#", 1)[1]
+        resp = client.get(
+            "/access-links/current",
+            headers={"X-Access-Link-Token": gone_token},
+        )
+        assert resp.json()["problem"] == "Link revoked"
+        # A collaborator on the GitHub repo, given no role here, writes, so
+        # the writers' to-dos are theirs too, unlike an org's plain member
+        collaborator = create_random_user(db)
+        db.add(
+            UserProjectAccess(
+                user_id=collaborator.id,
+                project_id=project.id,
+                github_access="write",
+            )
+        )
+        db.commit()
+        for user, writes in ((collaborator, True), (third, False)):
+            found = db.exec(
+                select(Project.id).where(
+                    Project.id == project.id, get_writable_clause(user)
+                )
+            ).all()
+            assert bool(found) == writes
         # Made for oneself, it's theirs, without telling them so
         resp = client.post(
             base,

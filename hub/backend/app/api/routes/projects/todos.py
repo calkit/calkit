@@ -38,6 +38,7 @@ from app.api.routes.projects.access import (
     Identity,
     PartAccessPost,
     can_write,
+    check_email_limit,
     check_grantable,
     get_access,
     get_current_link,
@@ -49,6 +50,7 @@ from app.api.routes.projects.access import (
     make_link,
     normalize_target_path,
     notify,
+    revoke_link,
     send_todo_email,
 )
 from app.api.routes.projects.core import (
@@ -249,7 +251,9 @@ def get_project(
 
 def get_user_name(user: User) -> str:
     account = user.account.name
-    return f"{user.full_name} (@{account})" if user.full_name else account
+    # On one line, so a name can't add trailers to commit messages
+    name = " ".join((user.full_name or "").split())
+    return f"{name} (@{account})" if name else account
 
 
 def get_creator_name(todo: Todo) -> str:
@@ -300,7 +304,18 @@ def is_mine(todo: Todo, user: User | None, secret: str | None) -> bool:
         )
     ):
         return True
-    return False
+    token = app.projects.link_token.get()
+    link = todo.link
+    return bool(
+        user is None
+        and token
+        and todo.created_by_user_id is None
+        and todo.secret_hash is None
+        and link is not None
+        and link.recipient_name
+        and get_link_problem(link, None) is None
+        and secrets.compare_digest(hash_refresh_token(token), link.token_hash)
+    )
 
 
 def is_link_holder(session: Session, todo: Todo, user: User | None) -> bool:
@@ -582,16 +597,23 @@ def get_writable_clause(user: User) -> Any:
     of orgs they write for, and those granted them, or nested in one that
     is, since a grant is kept on the top-level project.
     """
-    write_roles = [ROLE_IDS["write"], ROLE_IDS["admin"], ROLE_IDS["owner"]]
     granted = select(UserProjectAccess.project_id).where(
         UserProjectAccess.user_id == user.id,
-        col(UserProjectAccess.role_id).in_(write_roles),
+        or_(
+            col(UserProjectAccess.role_id) >= ROLE_IDS["write"],
+            # A collaborator on its GitHub repo, given no role here
+            and_(
+                col(UserProjectAccess.role_id).is_(None),
+                col(UserProjectAccess.github_access).in_(["write", "admin"]),
+            ),
+        ),
     )
+    # An org's plain members only read its projects
     org_accounts = select(Account.id).where(
         col(Account.org_id).in_(
             select(UserOrgMembership.org_id).where(
                 UserOrgMembership.user_id == user.id,
-                col(UserOrgMembership.role_id).in_(write_roles),
+                col(UserOrgMembership.role_id) >= ROLE_IDS["admin"],
             )
         )
     )
@@ -984,12 +1006,13 @@ def post_project_todo(
         if personal
         else req.link_identity
     )
-    if grant is not None and not assignee_writes:
+    if personal:
+        check_email_limit(session, current_user)
+    # A link gives its access to whoever has it, whatever the assignee's
+    makes_link = bool(req.link or personal)
+    if grant is not None and (makes_link or not assignee_writes):
         check_grantable(
-            project,
-            [grant],
-            None,
-            link_identity if req.link or personal else None,
+            project, [grant], None, link_identity if makes_link else None
         )
     if assignee is not None and not assignee_reads and not is_admin(project):
         raise HTTPException(403, "Only admins can grant access")
@@ -1232,16 +1255,23 @@ def get_user_todos(
         ),
     )
     # Open ones whose turn it is, and closed ones that were theirs
-    for_you = (
+    open_turn = and_(
+        Todo.status == "open",
         or_(
             and_(Todo.waiting_on == "assignee", assigned),
             and_(
                 Todo.waiting_on == "creator",
                 Todo.created_by_user_id == current_user.id,
             ),
-        )
+        ),
+    )
+    closed_theirs = and_(Todo.status != "open", assigned)
+    for_you = (
+        open_turn
         if status == "open"
-        else assigned
+        else closed_theirs
+        if status == "closed"
+        else or_(open_turn, closed_theirs)
     )
     sent = and_(
         Todo.created_by_user_id == current_user.id,
@@ -1437,6 +1467,9 @@ def delete_project_todo(
     if todo.issue_number and todo.status == "open":
         todo.status = "dismissed"
         sync_issue(session, project, current_user, todo, strict=True)
+    # The link it was sent through gave access for it alone
+    for link in get_links(session, [todo.id]).get(todo.id, []):
+        revoke_link(session, link)
     session.delete(todo)
     session.commit()
 
@@ -1660,6 +1693,8 @@ def post_project_todo_reply(
         else None,
     )
     session.add(reply)
+    # So its author can be read from it
+    session.flush()
     # Whoever's turn it is now hears of it
     to_user = (
         todo.created_by_user_id

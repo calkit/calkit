@@ -751,14 +751,19 @@ def test_suggestions(client: TestClient, db: Session) -> None:
         )
         assert resp.json()["detail"] == "Thread not found"
         resp = client.post(
-            f"{url4}/submission", json={"title": "From Ann"}, headers=mine
+            f"{url4}/submission",
+            json={"title": "From Ann", "body": "cc @octocat, or a@b.co"},
+            headers=mine,
         )
         assert resp.status_code == 200, resp.text
         assert fake.pulls[-1]["body"].startswith(
             "Suggested by Ann Co-authored-by: V <v@x.com> (not signed in)"
             " [on Calkit]("
         )
-        assert fake.pulls[-1]["body"].endswith(").")
+        # Naming no one, so the App's post notifies nobody
+        assert fake.pulls[-1]["body"].endswith(
+            ").\n\ncc @\u200boctocat, or a@b.co"
+        )
         # The ask hears of it but stays open for the next person with the
         # link
         resp = client.get(f"{todos}/{link_ask}", headers=other)

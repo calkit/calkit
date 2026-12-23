@@ -1903,7 +1903,9 @@ class AccessLink(SQLModel, table=True):
         }
     )
     part_access: list["ProjectPartAccess"] = Relationship(
-        back_populates="link", cascade_delete=True
+        back_populates="link",
+        cascade_delete=True,
+        sa_relationship_kwargs={"foreign_keys": "[ProjectPartAccess.link_id]"},
     )
 
 
@@ -1947,6 +1949,13 @@ class ProjectPartAccess(SQLModel, table=True):
         ondelete="CASCADE",
         index=True,
     )
+    # The link a user got theirs by using, so revoking it takes theirs too
+    via_link_id: uuid.UUID | None = Field(
+        default=None,
+        foreign_key="accesslink.id",
+        ondelete="CASCADE",
+        index=True,
+    )
     todo_id: uuid.UUID | None = Field(
         default=None, foreign_key="todo.id", ondelete="SET NULL"
     )
@@ -1956,7 +1965,10 @@ class ProjectPartAccess(SQLModel, table=True):
     expires: datetime | None = None
     created: datetime = Field(default_factory=utcnow)
     # Relationships
-    link: AccessLink | None = Relationship(back_populates="part_access")
+    link: AccessLink | None = Relationship(
+        back_populates="part_access",
+        sa_relationship_kwargs={"foreign_keys": "[ProjectPartAccess.link_id]"},
+    )
 
 
 class Todo(SQLModel, table=True):

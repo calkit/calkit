@@ -186,6 +186,7 @@ def upgrade():
         ),
         sa.Column("user_id", sa.Uuid(), nullable=True),
         sa.Column("link_id", sa.Uuid(), nullable=True),
+        sa.Column("via_link_id", sa.Uuid(), nullable=True),
         sa.Column("todo_id", sa.Uuid(), nullable=True),
         sa.Column("granted_by_user_id", sa.Uuid(), nullable=True),
         sa.Column("expires", sa.DateTime(), nullable=True),
@@ -195,13 +196,16 @@ def upgrade():
         sa.ForeignKeyConstraint(
             ["link_id"], ["accesslink.id"], ondelete="CASCADE"
         ),
+        sa.ForeignKeyConstraint(
+            ["via_link_id"], ["accesslink.id"], ondelete="CASCADE"
+        ),
         sa.ForeignKeyConstraint(["todo_id"], ["todo.id"], ondelete="SET NULL"),
         sa.ForeignKeyConstraint(
             ["granted_by_user_id"], ["user.id"], ondelete="SET NULL"
         ),
         sa.PrimaryKeyConstraint("id"),
     )
-    for column in ("project_id", "user_id", "link_id"):
+    for column in ("project_id", "user_id", "link_id", "via_link_id"):
         op.create_index(
             op.f(f"ix_projectpartaccess_{column}"),
             "projectpartaccess",
@@ -294,7 +298,7 @@ def downgrade():
         type_="foreignkey",
     )
     op.drop_column("userprojectaccess", "link_id")
-    for column in ("project_id", "user_id", "link_id"):
+    for column in ("project_id", "user_id", "link_id", "via_link_id"):
         op.drop_index(
             op.f(f"ix_projectpartaccess_{column}"),
             table_name="projectpartaccess",

@@ -172,6 +172,27 @@ def test_access_links(client: TestClient, db: Session) -> None:
         db.expire_all()
         access = db.get(UserProjectAccess, (writer.id, private.id))
         assert access is not None and access.role_id == ROLE_IDS["write"]
+        # Nor a collaborator's on its GitHub repo, which a role outranks
+        collaborator = create_random_user(db)
+        headers[collaborator.id] = authentication_token_from_email(
+            client=client, email=collaborator.email, db=db
+        )
+        db.add(
+            UserProjectAccess(
+                user_id=collaborator.id,
+                project_id=private.id,
+                github_access="write",
+            )
+        )
+        db.commit()
+        resp = client.post(
+            "/access-links/current/use",
+            headers=with_token(read_token, headers[collaborator.id]),
+        )
+        assert resp.status_code == 200, resp.text
+        db.expire_all()
+        access = db.get(UserProjectAccess, (collaborator.id, private.id))
+        assert access is not None and access.role_id is None
         # Revoked, by whoever made it or an admin, it does nothing
         resp = client.patch(
             f"{base}/access-links/{read_link['id']}",
@@ -291,6 +312,16 @@ def test_access_links(client: TestClient, db: Session) -> None:
         ]
         resp = client.get(f"{base}/part-access", headers=headers[owner.id])
         assert [g["account_name"] for g in resp.json()] == [pi.account.name]
+        # Their comments stay trusted though they could suggest too, as
+        # anyone signed in with GitHub can
+        pi.account.github_name = f"gh{suffix}"
+        db.add(pi.account)
+        db.commit()
+        resp = client.get(f"{here}?path=paper/a.qmd", headers=headers[pi.id])
+        assert (resp.json()["action"], resp.json()["trusted"]) == (
+            "suggest",
+            True,
+        )
         # Taken back by an admin
         resp = client.delete(
             f"{base}/part-access/{grants[0].id}", headers=headers[owner.id]
@@ -342,6 +373,7 @@ def test_access_links(client: TestClient, db: Session) -> None:
         )
         assert resp.status_code == 200, resp.text
         assert resp.json()["part_access"][0]["in_fork"]
+        fork_link_id = resp.json()["id"]
         # Used signed in, it's still for a fork
         fourth = create_random_user(db)
         headers[fourth.id] = authentication_token_from_email(
@@ -361,6 +393,64 @@ def test_access_links(client: TestClient, db: Session) -> None:
             )
         ).one()
         assert grant.in_fork and grant.action == "suggest"
+        # Revoked, what they kept by using it goes too, and reading the
+        # private project, which came with it
+        assert client.get(base, headers=headers[fourth.id]).status_code == 200
+        resp = client.patch(
+            f"{base}/access-links/{fork_link_id}",
+            json={"revoked": True},
+            headers=headers[owner.id],
+        )
+        assert resp.status_code == 200, resp.text
+        db.expire_all()
+        assert not db.exec(
+            select(ProjectPartAccess).where(
+                ProjectPartAccess.user_id == fourth.id
+            )
+        ).all()
+        assert client.get(base, headers=headers[fourth.id]).status_code == 403
+        # One with a number of uses gives nothing to someone signed in who
+        # opens it once they're taken
+        resp = client.post(
+            f"{base}/access-links",
+            json={
+                "identity": "anyone",
+                "max_uses": 1,
+                "part_access": [{"target_path": "paper/a.qmd"}],
+            },
+            headers=headers[owner.id],
+        )
+        once_token = resp.json()["url"].split("#", 1)[1]
+        resp = client.post(
+            "/access-links/current/use",
+            headers=with_token(once_token, headers[fourth.id]),
+        )
+        assert resp.status_code == 200, resp.text
+        fifth = create_random_user(db)
+        headers[fifth.id] = authentication_token_from_email(
+            client=client, email=fifth.email, db=db
+        )
+        for user, action, problem in (
+            (fourth, "comment", None),
+            (fifth, None, "Link used up"),
+        ):
+            resp = client.get(
+                f"{here}?path=paper/a.qmd",
+                headers=with_token(once_token, headers[user.id]),
+            )
+            assert resp.status_code == 200, resp.text
+            assert (resp.json()["action"], resp.json()["problem"]) == (
+                action,
+                problem,
+            )
+        # Only so many made for email addresses in a day
+        with patch(f"{m}.MAX_EMAILED_LINKS_PER_DAY", 1):
+            resp = client.post(
+                f"{base}/access-links",
+                json=invite | {"send_email": False},
+                headers=headers[owner.id],
+            )
+            assert resp.status_code == 429
         # No link makes an admin, and one made before that could is held
         # to write
         resp = client.post(

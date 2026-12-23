@@ -151,6 +151,8 @@ or there already, once it is.
   whether suggestions go `in_fork`, which needs GitHub sign-in,
   an optional `expires`, the `todo_id` that granted it,
   and either a `user_id` or a `link_id`.
+  A user's, kept by using a link signed in, has that link's `via_link_id`,
+  so revoking the link takes it too.
   A target that doesn't exist yet is granted on what encloses it,
   e.g., a section's document.
   It's a table of its own, since `UserProjectAccess` is one row per user
@@ -169,6 +171,8 @@ or there already, once it is.
   a `UserProjectAccess` role once used,
   or the `ProjectPartAccess` rows pointing to it.
   Using one counts once against `max_uses`, under a row lock.
+  Revoking one stops it and removes what users kept by using it,
+  but not a role it was made to grant.
 
 ### `Project.public_collab`
 

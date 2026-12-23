@@ -78,9 +78,24 @@ In short, `calkit run` updates what the project makes,
 `calkit sync` matches files that can be edited in two places,
 and imports only change when you ask.
 
-These combine.
-A drawing made in Google Drawings is exported to a PNG by a stage,
-the PNG is included in a paper,
+To choose between them for something that's also kept elsewhere, ask:
+
+1. **Do people edit both copies?**
+   If so, it's a sync.
+2. **If not, should it update by itself when the original changes?**
+   If so, use a stage to make a file from it,
+   and an include to show that file in a document.
+3. **Otherwise**, it's an import,
+   which stays as it is until you ask for a newer version.
+
+For example, a drawing in Google Drawings that's shown in a Markdown file
+is only edited in Google Drawings, so it isn't a sync,
+and it should follow the drawing, so it isn't an import.
+It's a stage that exports the drawing to a PNG,
+and an include that shows the PNG in the Markdown file.
+
+These combine in larger documents too.
+A drawing's PNG is made by a stage and included in a paper,
 the paper's folder is synced with Overleaf,
 and another stage builds its PDF.
 So it's the paper that's synced, and the figure is included in it:

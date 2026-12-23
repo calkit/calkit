@@ -616,6 +616,14 @@ const DocumentEditor = ({
   const componentsSeqRef = useRef(0)
   // Set when closing on purpose, so leaving isn't asked about again
   const leavingRef = useRef(false)
+  // Where this editor has kept unsaved edits in the browser, or found
+  // some, which only it lets go of, not one open elsewhere with none
+  const unsavedKeysRef = useRef(new Set<string>())
+  // Kept edits that couldn't be put back, e.g., to a file that didn't
+  // load, which stay kept
+  const unrestoredRef = useRef<Record<string, { base: string; text: string }>>(
+    {},
+  )
   const renderingRef = useRef(false)
   const pendingRenderRef = useRef(false)
   const initializedRef = useRef(false)
@@ -713,6 +721,9 @@ const DocumentEditor = ({
   const anonymous = !user && access?.via === "link"
   const askName = anonymous && !access?.personal
   const [authorName, setAuthorName] = useState("")
+  // As last given, for a save that starts before the next render
+  const authorNameRef = useRef(authorName)
+  authorNameRef.current = authorName
   const [authorEmail, setAuthorEmail] = useState("")
   const getSecretHeaders = () => getTodoSecretHeaders(ownerName, projectName)
   const fetchSuggestion = async () => {
@@ -751,7 +762,7 @@ const DocumentEditor = ({
           doc_path: docPath,
           parent_number: access?.todo_number ?? null,
           direct: editingByRequest,
-          author_name: askName ? authorName.trim() || null : null,
+          author_name: askName ? authorNameRef.current.trim() || null : null,
           author_email: askName ? authorEmail.trim() || null : null,
         },
         ...getSecretHeaders(),
@@ -762,7 +773,9 @@ const DocumentEditor = ({
       // Unsaved edits are kept under the suggestion from here on
       writeUnsaved(created.number)
       try {
-        localStorage.removeItem(getUnsavedKey("new"))
+        if (unsavedKeysRef.current.delete(getUnsavedKey("new"))) {
+          localStorage.removeItem(getUnsavedKey("new"))
+        }
       } catch {
         // Not allowed, so nothing was kept
       }
@@ -828,7 +841,7 @@ const DocumentEditor = ({
     id: number | string | null = suggestionNumberRef.current,
   ) => {
     const key = getUnsavedKey(id)
-    const edits: Record<string, { base: string; text: string }> = {}
+    const edits = { ...unrestoredRef.current }
     for (const path of git.dirtyRef.current) {
       const base = git.baseBuffersRef.current.get(path) ?? ""
       const text = git.buffersRef.current.get(path) ?? ""
@@ -838,7 +851,10 @@ const DocumentEditor = ({
     try {
       if (Object.keys(edits).length) {
         localStorage.setItem(key, JSON.stringify(edits))
-      } else {
+        unsavedKeysRef.current.add(key)
+      } else if (unsavedKeysRef.current.delete(key)) {
+        // Saved or undone here; another editor's, e.g., in another tab,
+        // stay kept
         localStorage.removeItem(key)
       }
     } catch {
@@ -848,16 +864,19 @@ const DocumentEditor = ({
   // To the other way of saving, with what's unsaved kept for the editor
   // that's made again for it
   const switchMode = (to: "new" | undefined) => {
+    // Only where the editor is made again for it, and not to the way it's in
+    if (!onSuggestionChange || (to === "new") === suggesting) return
     if (git.dirtyRef.current.size) {
+      const key = getUnsavedKey(suggestionNumberRef.current)
       writeUnsaved(to ?? "edit")
       leavingRef.current = true
       try {
-        localStorage.removeItem(getUnsavedKey(suggestionNumberRef.current))
+        if (unsavedKeysRef.current.delete(key)) localStorage.removeItem(key)
       } catch {
         // Not allowed, so nothing was kept
       }
     }
-    onSuggestionChange?.(to)
+    onSuggestionChange(to)
   }
   // What a save said of Calkit's GitHub App not reaching their fork
   const [appNeeded, setAppNeeded] = useState<string | null>(null)
@@ -1018,14 +1037,19 @@ const DocumentEditor = ({
     try {
       // Or those made signed out by someone who turned out to be a writer
       const fromNew = !suggesting && !localStorage.getItem(getUnsavedKey(null))
-      const kept = JSON.parse(
-        localStorage.getItem(
-          getUnsavedKey(fromNew ? "new" : suggestionNumberRef.current),
-        ) ?? "{}",
-      ) as Record<string, { base: string; text: string }>
-      if (fromNew) localStorage.removeItem(getUnsavedKey("new"))
-      for (const [path, { base, text }] of Object.entries(kept)) {
-        git.restore(path, base, text)
+      const key = getUnsavedKey(fromNew ? "new" : suggestionNumberRef.current)
+      const stored = localStorage.getItem(key)
+      // This editor's to keep up from here on
+      if (stored !== null && !fromNew) unsavedKeysRef.current.add(key)
+      const kept = JSON.parse(stored ?? "{}") as Record<
+        string,
+        { base: string; text: string }
+      >
+      if (fromNew) localStorage.removeItem(key)
+      for (const [path, edit] of Object.entries(kept)) {
+        if (!git.restore(path, edit.base, edit.text)) {
+          unrestoredRef.current[path] = edit
+        }
       }
     } catch {
       // Unreadable, so there's nothing to restore
@@ -1306,7 +1330,9 @@ const DocumentEditor = ({
       ...(problemStage === "hidden" ? [] : renderProblems),
       ...unreadParts,
     ]) {
-      if (p.path !== activePath || p.line > view.state.doc.lines) continue
+      if (p.path !== activePath) continue
+      // Not one reported outside the file, which has no line to mark
+      if (p.line < 1 || p.line > view.state.doc.lines) continue
       const line = view.state.doc.line(p.line)
       const from = Math.min(line.from + Math.max(p.column - 1, 0), line.to)
       // An empty one can't be marked, so its whole line is, if it has any
@@ -1324,7 +1350,7 @@ const DocumentEditor = ({
     const to = jumpRef.current
     if (!view || !to || to.path !== activePathRef.current) return
     jumpRef.current = null
-    if (to.line > view.state.doc.lines) return
+    if (to.line < 1 || to.line > view.state.doc.lines) return
     const line = view.state.doc.line(to.line)
     view.dispatch({
       selection: {
@@ -1540,12 +1566,26 @@ const DocumentEditor = ({
       applyText(text, true)
     }
   }, [git.mergeNonce])
+  // By whoever's signed in, or else whom a link names or who they say
+  // they are
   const newEntry = (text: string) => ({
-    author: user?.full_name || user?.github_username || user?.email || "",
+    author:
+      user?.full_name ||
+      user?.github_username ||
+      user?.email ||
+      (anonymous && (access?.recipient_name || authorNameRef.current.trim())) ||
+      "",
     email: user?.email ?? null,
     date: commentDate(),
     text,
   })
+  // A name given with a comment, which their suggestion is made under too,
+  // since a comment can be what starts it
+  const takeAuthorName = (name: string | null) => {
+    if (!askName || !name) return
+    authorNameRef.current = name
+    setAuthorName(name)
+  }
   // Applies a change to the text being edited, saying why one can't be
   // made, e.g., the thread it's on is gone
   const editText = (change: (text: string) => string) => {
@@ -1562,17 +1602,19 @@ const DocumentEditor = ({
       throw e
     }
   }
-  // On what's selected, or without a selection, at the document's top,
-  // being about all of it, rather than wherever the cursor was left.
+  // On what's selected, or without a selection, on the paragraph the
+  // cursor is in, or for Quarto, whose comments can be on nothing, at the
+  // document's top, being about all of it.
   // Throws, keeping the draft, when it can't go there.
-  const postComment = (body: string) => {
+  const postComment = (body: string, name: string | null) => {
     const view = viewRef.current
     if (!view) return
+    takeAuthorName(name)
     const sel = view.state.selection.main
     const text = view.state.doc.toString()
     let next: string
     try {
-      if (sel.empty) {
+      if (sel.empty && engine.name === "Quarto") {
         try {
           next = engine.comments.add(text, 0, 0, newEntry(body))
         } catch {
@@ -1849,7 +1891,8 @@ const DocumentEditor = ({
                 ↻ Pull updates
               </Button>
             )}
-            {canWrite && (
+            {/* Only where the page can open the editor the other way */}
+            {canWrite && onSuggestionChange && (
               <Menu>
                 <MenuButton as={Button} size="sm" variant="ghost">
                   {suggesting && !editingByRequest ? "Suggesting" : "Editing"} ▾
@@ -2350,9 +2393,13 @@ const DocumentEditor = ({
                       showResolved={showResolvedComments}
                       onShowResolvedChange={setShowResolvedComments}
                       emptyText="Select text in source to comment on it"
+                      askAuthorName={askName}
                       onHighlightClick={(c) => goToThread(c.id)}
-                      onPostComment={(body) => postComment(body)}
-                      onPostReply={(parentId, body) => {
+                      onPostComment={(body, { authorName: name }) =>
+                        postComment(body, name)
+                      }
+                      onPostReply={(parentId, body, { authorName: name }) => {
+                        takeAuthorName(name)
                         const wasDirty = git.dirtyRef.current.size > 0
                         editText((text) =>
                           engine.comments.reply(text, parentId, newEntry(body)),
@@ -2572,6 +2619,10 @@ const DocumentEditor = ({
             return
           }
           leavingRef.current = true
+          unrestoredRef.current = {}
+          unsavedKeysRef.current.delete(
+            getUnsavedKey(suggestionNumberRef.current),
+          )
           localStorage.removeItem(getUnsavedKey(suggestionNumberRef.current))
           if (blocker.status === "blocked") blocker.proceed()
           else close()

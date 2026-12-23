@@ -94,23 +94,71 @@ export function wrapMathEnvironments(text: string): string {
 
 const LIST_ITEM = /^\s*-(\s|$)/
 
+// Where a flow list, e.g., [a.bib, b.bib], ends, before any comment
+const FLOW_END = /\]\s*(?:#.*)?$/
+
 /**
  * A draft without the lines of its front matter that name the files
  * picked, e.g., a bibliography that isn't there, and where in the source
- * those were. No line is added or removed.
+ * those were. One in a flow list is taken out of it, the list written on
+ * its first line, or all of the list goes if that can't be done exactly.
+ * No line is added or removed.
  */
 export function dropFrontMatterFiles(
   draft: Draft,
   pick: (name: string) => boolean,
 ): { draft: Draft; dropped: { line: number; name: string }[] } {
+  // A value as YAML reads it, without its quotes or a comment after it
+  const readScalar = (written: string) => {
+    const quoted = /^(["'])(.*?)\1\s*(?:#.*)?$/.exec(written.trim())
+    return quoted ? quoted[2] : written.replace(/(^|\s)#.*$/, "").trim()
+  }
   const lines = draft.text.split("\n")
   const dropped: { line: number; name: string }[] = []
   if (lines[0]?.trim() !== "---") return { draft, dropped }
   const end = lines.findIndex((l, i) => i > 0 && /^(---|\.\.\.)\s*$/.test(l))
   for (let i = 1; i < end; i++) {
-    const value = /^\s*(?:-|[\w-]+:)\s*(.*?)\s*$/
-      .exec(lines[i])?.[1]
-      .replace(/^(["'])(.*)\1$/, "$2")
+    const entry = /^(\s*(?:-|[\w-]+:)\s*)(.*?)\s*$/.exec(lines[i])
+    if (!entry?.[2]) continue
+    if (entry[2].startsWith("[")) {
+      // Through the line that closes it, of those indented under it, or
+      // left alone if none does
+      const indent = lines[i].search(/\S/)
+      let last = i
+      while (
+        !FLOW_END.test(lines[last]) &&
+        last + 1 < end &&
+        lines[last + 1].search(/\S/) > indent
+      ) {
+        last++
+      }
+      if (!FLOW_END.test(lines[last])) continue
+      const inner = [entry[2], ...lines.slice(i + 1, last + 1)]
+        .join(" ")
+        .replace(/^\[/, "")
+        .replace(FLOW_END, "")
+      const items = inner
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean)
+      const kept = items.filter((item) => !pick(readScalar(item)))
+      if (kept.length < items.length) {
+        for (const item of items) {
+          const name = readScalar(item)
+          if (pick(name)) dropped.push({ line: draft.lines[i], name })
+        }
+        for (let k = i; k <= last; k++) lines[k] = ""
+        // All of it goes where the rest can't be told apart to write
+        // again, e.g., with a comma in a quoted name
+        const exact =
+          !/[[\]{}#]/.test(inner) &&
+          items.every((item) => /^(?:[^"'].*|(["']).*\1)$/.test(item))
+        if (kept.length && exact) lines[i] = `${entry[1]}[${kept.join(", ")}]`
+      }
+      i = last
+      continue
+    }
+    const value = readScalar(entry[2])
     if (!value || !pick(value)) continue
     dropped.push({ line: draft.lines[i], name: value })
     const item = LIST_ITEM.test(lines[i])

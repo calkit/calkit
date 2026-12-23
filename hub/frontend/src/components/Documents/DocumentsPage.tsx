@@ -65,7 +65,10 @@ import {
   matchesQuery,
 } from "../../lib/documents"
 import { handleError } from "../../lib/errors"
-import { getTodoSecretHeaders } from "../../lib/guestAccess"
+import {
+  getTodoSecretHeaders,
+  saveAccessLinkToken,
+} from "../../lib/guestAccess"
 import { hasRelativeAssets, inlineRelativeAssets } from "../../lib/htmlAssets"
 import { decodeBase64Utf8 } from "../../lib/strings"
 import LoadingSpinner from "../Common/LoadingSpinner"
@@ -544,7 +547,15 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
         owner_name: accountName,
         project_name: projectName,
         path: search.path ?? null,
-      }).then((response) => response.data),
+      }).then((response) => {
+        // A link that can't be used anymore isn't kept, or sent again
+        if (
+          ["Link revoked", "Link expired"].includes(response.data.problem ?? "")
+        ) {
+          saveAccessLinkToken(accountName, projectName, null)
+        }
+        return response.data
+      }),
     enabled: !userHasWriteAccess && !ref && projectRequest.isSuccess,
   })
   const access = userHasWriteAccess || ref ? null : accessQuery.data ?? null

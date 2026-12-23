@@ -30,7 +30,12 @@ import {
   Textarea,
   useColorModeValue,
 } from "@chakra-ui/react"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  type QueryClient,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query"
 import { useNavigate, useSearch } from "@tanstack/react-router"
 import type { AxiosError } from "axios"
 import { useEffect, useMemo, useState } from "react"
@@ -40,13 +45,15 @@ import {
   type SuggestionChange,
   type TodoPublic,
 } from "../../client"
+import { isLoggedIn } from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import useProject, {
   useProjectPresentations,
   useProjectPublications,
 } from "../../hooks/useProject"
-import { listDocuments } from "../../lib/documents"
+import { getEditorKind, listDocuments } from "../../lib/documents"
 import { handleError } from "../../lib/errors"
+import { getAccessLinkToken } from "../../lib/guestAccess"
 import {
   ArtifactCompareModal,
   type ArtifactKind,
@@ -63,14 +70,22 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const getTimeAgo = (time: string) =>
   timeAgo(/[zZ]|[+-]\d\d:?\d\d$/.test(time) ? time : `${time}Z`)
 
-// Days from today to a date, by calendar day, e.g., 0 for later today
+// Days from today, where the user is, to the day a to-do is due, e.g., 0
+// for later today
 function getDaysUntil(date: Date): number {
-  const startOfDay = (d: Date) =>
-    new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
-  return Math.round((startOfDay(date) - startOfDay(new Date())) / DAY_MS)
+  const now = new Date()
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
+  const day = Date.UTC(
+    date.getUTCFullYear(),
+    date.getUTCMonth(),
+    date.getUTCDate(),
+  )
+  return Math.round((day - today) / DAY_MS)
 }
 
-// When a to-do is due, which the hub gives in UTC without saying so
+// The day a to-do is due, kept as that day's end in UTC, which the hub
+// gives without saying so; a calendar day, so read by its UTC parts, as
+// emails give it
 export function getDueDate(due: string): Date {
   return new Date(/(Z|[+-]\d\d:?\d\d)$/i.test(due) ? due : `${due}Z`)
 }
@@ -87,6 +102,7 @@ function getDueText(due: string): string {
   return `Due ${date.toLocaleDateString(undefined, {
     month: "short",
     day: "numeric",
+    timeZone: "UTC",
   })}`
 }
 
@@ -147,6 +163,34 @@ const DONE_DAYS = [
 function canMoveTo(todo: TodoPublic, lane: Lane): boolean {
   if (todo.lane === lane) return false
   return !todo.kind || (lane === "done") === (todo.lane === "done")
+}
+
+// Whether someone may close or move it, as the API allows: a writer,
+// whoever made it, whoever's turn it is, or whoever has the link it was sent
+// through
+function canChange(todo: TodoPublic, userHasWriteAccess: boolean): boolean {
+  return (
+    userHasWriteAccess ||
+    Boolean(todo.mine || todo.needs_user) ||
+    Boolean(
+      todo.has_link && getAccessLinkToken(todo.owner_name, todo.project_name),
+    )
+  )
+}
+
+// Reads a project's to-dos again, with the comment threads closing one
+// resolves, done once they're current
+function invalidateTodos(
+  queryClient: QueryClient,
+  ownerName: string,
+  projectName: string,
+) {
+  const projectKey = ["projects", ownerName, projectName]
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: ["user", "todos"] }),
+    queryClient.invalidateQueries({ queryKey: [...projectKey, "todos"] }),
+    queryClient.invalidateQueries({ queryKey: [...projectKey, "comments"] }),
+  ])
 }
 
 // Pages for what a comment made into a GitHub issue was on, by its kind
@@ -270,6 +314,9 @@ interface TodosProps {
   emptyText: string
   // Text to show only those matching, e.g., in a title or who it's from
   query?: string
+  // On their one project, for moving its cards; across projects, every
+  // to-do listed is the user's to move
+  userHasWriteAccess?: boolean
 }
 
 const Todos = ({
@@ -280,6 +327,7 @@ const Todos = ({
   checklist = false,
   emptyText,
   query = "",
+  userHasWriteAccess = false,
 }: TodosProps) => {
   const search = useSearch({ strict: false }) as OpenSearch
   const navigate = useNavigate()
@@ -363,9 +411,14 @@ const Todos = ({
         number: todo.number,
         todoPatch: { lane },
       }),
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ["user", "todos"] })
-      queryClient.invalidateQueries({ queryKey: ["projects"] })
+    // Still moving until the list is read again, unless it failed
+    onSettled: (_data, error, { todo }) => {
+      const refreshed = invalidateTodos(
+        queryClient,
+        todo.owner_name,
+        todo.project_name,
+      )
+      return error ? undefined : refreshed
     },
     onError: (err: AxiosError) => handleError(err, showToast),
   })
@@ -389,7 +442,11 @@ const Todos = ({
         compact={board}
         onOpen={() => open(todo)}
         onOpenDetails={() => open(todo, true)}
-        onDragChange={board ? setDragged : undefined}
+        onDragChange={
+          board && (showProject || canChange(todo, userHasWriteAccess))
+            ? setDragged
+            : undefined
+        }
       />
     )
   // Shown where it was dropped until the list comes back
@@ -486,6 +543,7 @@ const Todos = ({
       {opened && !direct && !search.show && (
         <TodoDetail
           todo={opened}
+          isOwn={showProject}
           onClose={() => setOpen(CLOSED)}
           onShow={(path, kind) =>
             setOpen({
@@ -664,12 +722,8 @@ function TodoCheckRow({
         number: todo.number,
         todoPatch: { status },
       }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["user", "todos"] })
-      queryClient.invalidateQueries({
-        queryKey: ["projects", todo.owner_name, todo.project_name, "todos"],
-      })
-    },
+    onSuccess: () =>
+      invalidateTodos(queryClient, todo.owner_name, todo.project_name),
     onError: (err: AxiosError) => handleError(err, showToast),
   })
   const state = getStateText(todo)
@@ -679,10 +733,14 @@ function TodoCheckRow({
           by merging it, not checked off */}
       <Checkbox
         aria-label={`Mark #${todo.number} done`}
-        isChecked={todo.status !== "open"}
+        isChecked={
+          mutation.isPending
+            ? mutation.variables === "done"
+            : todo.status !== "open"
+        }
         isDisabled={
           Boolean(todo.kind) ||
-          !(userHasWriteAccess || todo.mine) ||
+          !canChange(todo, userHasWriteAccess) ||
           mutation.isPending
         }
         onChange={(e) => mutation.mutate(e.target.checked ? "done" : "open")}
@@ -704,13 +762,17 @@ function TodoCheckRow({
 
 interface TodoDetailProps {
   todo: TodoPublic
+  // Listed as the user's across projects, so theirs to change, e.g., to
+  // reopen once done, when it's no longer their turn
+  isOwn?: boolean
   onClose: () => void
   // Show something of its project over the to-dos, e.g., a figure
   onShow: (path: string, kind: string) => void
 }
 
 /**
- * A to-do's document in its viewer, with its comments, over the to-dos.
+ * A to-do's document in its viewer, with its comments, over the to-dos, where
+ * someone who can't write does what they were asked to there, e.g., comment.
  */
 function TodoDocument({
   todo,
@@ -746,15 +808,44 @@ function TodoDocument({
       ),
     [documentsQuery.data, publicationsRequest.data, presentationsRequest.data],
   )
-  if (
+  const isLoading =
+    projectRequest.isPending ||
     documentsQuery.isPending ||
     publicationsRequest.isPending ||
     presentationsRequest.isPending
-  ) {
-    return null
-  }
   const doc =
     docs.find((d) => d.path === path) ?? docs.find((d) => d.sourcePath === path)
+  // What someone who can't write may do there, shared with the document's
+  // page, which asks the same
+  const asksAccess = !isLoading && !userHasWriteAccess && Boolean(doc)
+  const accessQuery = useQuery({
+    queryKey: [
+      "projects",
+      ownerName,
+      projectName,
+      "part-access",
+      "current",
+      path,
+      isLoggedIn(),
+    ],
+    queryFn: () =>
+      ProjectsService.getProjectCurrentPartAccess({
+        owner_name: ownerName,
+        project_name: projectName,
+        path,
+      }).then((response) => response.data),
+    enabled: asksAccess,
+  })
+  if (isLoading || (asksAccess && accessQuery.isPending)) return null
+  const access = userHasWriteAccess ? null : accessQuery.data ?? null
+  const action = access?.action ?? ""
+  // LaTeX's editor is for writers
+  const editorKind = doc?.sourcePath ? getEditorKind(doc.sourcePath) : null
+  const canEdit =
+    userHasWriteAccess ||
+    (["suggest", "edit"].includes(action) &&
+      editorKind !== null &&
+      editorKind !== "latex")
   // Not one of the project's documents, so shown as any file is
   if (!doc) {
     return (
@@ -776,9 +867,20 @@ function TodoDocument({
       canWrite={userHasWriteAccess}
       userHasWriteAccess={userHasWriteAccess}
       isPublic={Boolean(projectRequest.data?.is_public)}
+      commentRequest={
+        access && ["comment", "suggest", "edit"].includes(action)
+          ? {
+              allowsAnyone: access.via === "link",
+              personal: access.personal ?? false,
+              trusted: access.trusted ?? false,
+              note: null,
+              parentNumber: access.todo_number ?? null,
+            }
+          : null
+      }
       onClose={onClose}
       onEdit={
-        userHasWriteAccess && doc.sourcePath
+        canEdit && doc.sourcePath
           ? () =>
               navigate({
                 to: "/$accountName/$projectName/documents",
@@ -792,7 +894,7 @@ function TodoDocument({
 }
 
 // A to-do opened: what it asks, its conversation, and what can be done
-function TodoDetail({ todo, onClose, onShow }: TodoDetailProps) {
+function TodoDetail({ todo, isOwn, onClose, onShow }: TodoDetailProps) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
@@ -820,12 +922,9 @@ function TodoDetail({ todo, onClose, onShow }: TodoDetailProps) {
         (response) => response.data,
       ),
   })
-  const refresh = () => {
-    queryClient.invalidateQueries({ queryKey: ["user", "todos"] })
-    queryClient.invalidateQueries({
-      queryKey: ["projects", todo.owner_name, todo.project_name, "todos"],
-    })
-  }
+  // Returned from a mutation's callback, it's pending until they're current
+  const refresh = () =>
+    invalidateTodos(queryClient, todo.owner_name, todo.project_name)
   const replyMutation = useMutation({
     mutationFn: (status: "done" | "dismissed" | null) =>
       ProjectsService.postProjectTodoReply({
@@ -834,7 +933,7 @@ function TodoDetail({ todo, onClose, onShow }: TodoDetailProps) {
       }),
     onSuccess: () => {
       setReply("")
-      refresh()
+      return refresh()
     },
     onError: (err: AxiosError) => handleError(err, showToast),
   })
@@ -863,7 +962,7 @@ function TodoDetail({ todo, onClose, onShow }: TodoDetailProps) {
     },
     onSuccess: () => {
       showToast("Merged", `#${todo.number} merged`, "success")
-      refresh()
+      return refresh()
     },
     onError: (err: AxiosError) => handleError(err, showToast),
   })
@@ -877,7 +976,7 @@ function TodoDetail({ todo, onClose, onShow }: TodoDetailProps) {
       }),
     onSuccess: () => {
       showToast("Accepted", "Comment added to document", "success")
-      refresh()
+      return refresh()
     },
     onError: (err: AxiosError) => handleError(err, showToast),
   })
@@ -913,7 +1012,7 @@ function TodoDetail({ todo, onClose, onShow }: TodoDetailProps) {
         todo.assignee ?? todo.assignee_email ?? "",
         "success",
       )
-      refresh()
+      return refresh()
     },
     onError: (err: AxiosError) => handleError(err, showToast),
   })
@@ -967,6 +1066,9 @@ function TodoDetail({ todo, onClose, onShow }: TodoDetailProps) {
     isOpen &&
     todo.waiting_on === "assignee" &&
     Boolean(todo.assignee || todo.assignee_email)
+  // Shown only to whom the API lets: anyone signed in replies
+  const canClose = isOwn || canChange(todo, userHasWriteAccess)
+  const canReply = isLoggedIn() || canClose
   const replies = repliesQuery.data ?? []
   return (
     <>
@@ -1020,12 +1122,16 @@ function TodoDetail({ todo, onClose, onShow }: TodoDetailProps) {
               )
             )}
             <HStack spacing={3} fontSize="sm">
-              {(userHasWriteAccess || todo.mine || todo.needs_user) && (
+              {canClose && (
                 <Select
                   size="xs"
                   width="auto"
                   aria-label="Lane"
-                  value={todo.lane ?? "ready"}
+                  value={
+                    moveMutation.isPending
+                      ? moveMutation.variables
+                      : todo.lane ?? "ready"
+                  }
                   isDisabled={moveMutation.isPending}
                   onChange={(e) => moveMutation.mutate(e.target.value as Lane)}
                 >
@@ -1105,7 +1211,7 @@ function TodoDetail({ todo, onClose, onShow }: TodoDetailProps) {
                 </Box>
               ))}
             </Stack>
-            {isOpen && (
+            {isOpen && canReply && (
               <Textarea
                 mt={4}
                 autoComplete="off"
@@ -1135,7 +1241,7 @@ function TodoDetail({ todo, onClose, onShow }: TodoDetailProps) {
                 Remind
               </Button>
             )}
-            {!isOpen && !todo.kind && (
+            {!isOpen && !todo.kind && canClose && (
               <Button
                 size="sm"
                 onClick={() => statusMutation.mutate("open")}
@@ -1158,7 +1264,7 @@ function TodoDetail({ todo, onClose, onShow }: TodoDetailProps) {
               </Button>
             )}
             <Box flex="1" />
-            {isOpen && (
+            {isOpen && canReply && (
               <Button
                 size="sm"
                 onClick={() => replyMutation.mutate(null)}
@@ -1217,7 +1323,7 @@ function TodoDetail({ todo, onClose, onShow }: TodoDetailProps) {
                 {nUnreviewed > 0 ? "Accept rest and mark done" : "Mark done"}
               </Button>
             )}
-            {isOpen && !todo.kind && (
+            {isOpen && !todo.kind && canClose && (
               <Button
                 size="sm"
                 variant="primary"

@@ -264,13 +264,14 @@ const useGitBuffers = ({
     }
   }
   // Unsaved text kept from an earlier visit, edited on `base`, merged with
-  // what the file has now, with conflict markers where they overlap
-  const restore = (path: string, base: string, text: string) => {
+  // what the file has now, with conflict markers where they overlap, saying
+  // whether it could be, i.e., the file is loaded and can be edited
+  const restore = (path: string, base: string, text: string): boolean => {
     const current = baseBuffersRef.current.get(path)
-    if (current === undefined || readOnlyRef.current.has(path)) return
+    if (current === undefined || readOnlyRef.current.has(path)) return false
     if (base === current) {
       edit(path, text)
-      return
+      return true
     }
     const r = diff3Merge(
       text.split("\n"),
@@ -283,6 +284,7 @@ const useGitBuffers = ({
     )
     edit(path, r.result.join("\n"))
     if (r.conflict) setConflicts((c) => new Set(c).add(path))
+    return true
   }
   // Files with conflict markers left, which block saving
   const unresolved = () =>

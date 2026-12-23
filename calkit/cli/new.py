@@ -531,10 +531,23 @@ def new_project(
 
             with tempfile.TemporaryDirectory() as tmpdir:
                 clone_path = os.path.join(tmpdir, "template")
-                subprocess.run(
-                    ["git", "clone", template_git_url, clone_path],
-                    check=True,
+                # Only its latest files are copied, so without its history,
+                # unless its host can't clone that way
+                shallow = subprocess.run(
+                    [
+                        "git",
+                        "clone",
+                        "--depth",
+                        "1",
+                        template_git_url,
+                        clone_path,
+                    ]
                 )
+                if shallow.returncode != 0:
+                    subprocess.run(
+                        ["git", "clone", template_git_url, clone_path],
+                        check=True,
+                    )
                 git_rev = calkit.git.get_repo(clone_path).git.rev_parse("HEAD")
                 src_path = os.path.join(clone_path, template_subdir)
                 if not os.path.isdir(src_path):

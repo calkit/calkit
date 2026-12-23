@@ -48,11 +48,14 @@ let ready: Promise<void> | null = null
 // Each document as it was given to Quarto
 const drafts = new Map<string, Draft>()
 // Parts of each that Quarto couldn't read, by their text, with why, which
-// every render after leaves out
+// every render after leaves out, until other files change
 const unread = new Map<string, Map<string, string>>()
 // Those that only rendered with their raw LaTeX shown as written, which
-// every render after does
+// every render after does, until other files change
 const latexShown = new Set<string>()
+// Parts a lenient render left out and still failed, which the next one
+// leaves out too, once it fails with them, to carry on from there
+const tried = new Map<string, Map<string, string>>()
 // Files each one's front matter names that aren't there or can't be read,
 // by path, with what Quarto said, which every render after leaves out
 const missing = new Map<string, Map<string, string>>()
@@ -60,6 +63,9 @@ const missing = new Map<string, Map<string, string>>()
 // a document's folder onto the path in the project of a bibliography or
 // citation style it found
 const copies = new Map<string, string>()
+// Whether the next render finds again what it can't read, having left
+// some out that may be readable with the files that came since
+let relearn = false
 
 function start(): Promise<void> {
   ready ??= init().then(() => {
@@ -146,7 +152,8 @@ function inline(html: string, docPath: string): string {
       try {
         name = decodeURI(src)
       } catch {}
-      const path = (dir + name).replace(/^\.\//, "")
+      // From the project's root with a slash first, as Quarto reads it
+      const path = getProjectPath(name.startsWith("/") ? "" : dir, name)
       const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase()
       const data = readBase64(path)
       if (data === null || !MIME[ext]) return tag
@@ -320,6 +327,16 @@ function prepare(text: string, path: string): Draft {
 // A path as the files have it, from one in an error
 const getFilePath = (path: string) => path.replace(/^\/(?:project\/)?/, "")
 
+// A path in the project, from one a document in a folder names
+function getProjectPath(dir: string, name: string): string {
+  const parts: string[] = []
+  for (const part of `${dir}/${getFilePath(name)}`.split("/")) {
+    if (part === "..") parts.pop()
+    else if (part && part !== ".") parts.push(part)
+  }
+  return parts.join("/")
+}
+
 // A document rendered, leaving out the parts known to be unreadable, and,
 // if lenient, any more that stop it, with where in the sources those are,
 // or else where it failed
@@ -351,14 +368,15 @@ async function renderDraft(
     }
     return shielded
   }
-  // A path in the project, from one a document in a folder names
-  const getProjectPath = (dir: string, name: string) => {
-    const parts: string[] = []
-    for (const part of `${dir}/${getFilePath(name)}`.split("/")) {
-      if (part === "..") parts.pop()
-      else if (part && part !== ".") parts.push(part)
+  // Documents without their parts given, by their text, with why
+  const shieldKnown = (parts: Map<string, Map<string, string>>) => {
+    for (const [docPath, known] of parts) {
+      shield(
+        docPath,
+        (block) => known.has(block.text),
+        (text) => known.get(text) ?? "",
+      )
     }
-    return parts.join("/")
   }
   const getDir = (docPath: string) =>
     docPath.includes("/") ? docPath.slice(0, docPath.lastIndexOf("/")) : ""
@@ -395,13 +413,7 @@ async function renderDraft(
       working.set(docPath, shown)
       vfs_add_file(docPath, shown.text)
     }
-    for (const [docPath, known] of unread) {
-      shield(
-        docPath,
-        (block) => known.has(block.text),
-        (text) => known.get(text) ?? "",
-      )
-    }
+    shieldKnown(unread)
   }
   // Whether a bibliography or citation style Quarto says it can't find or
   // read was dealt with: copied to where it looks, or else left out
@@ -462,16 +474,23 @@ async function renderDraft(
               : [],
           )
         : []
-    if (withLatex.length) {
+    // With what the last try left out, so this one carries on from it
+    const carried = !result.success && lenient && tried.size > 0
+    if (withLatex.length || carried) {
       begin([...latexShown, ...withLatex])
+      shieldKnown(tried)
       result = await run()
     }
-    // What's newly left out, kept only if leaving it out works
+    // What's newly left out, kept if leaving it out works, or else for
+    // the next try
     const found: [string, string, string][] = []
     for (let round = 0; !result.success && lenient; round++) {
+      // Only where it failed, since a warning doesn't stop a render
       const failed = getRenderProblems(
         String(result.error ?? "").replace(ANSI, ""),
-      ).map((p) => ({ ...p, path: getFilePath(p.path) }))
+      )
+        .filter((p) => !p.warning)
+        .map((p) => ({ ...p, path: getFilePath(p.path) }))
       let changed = false
       for (const docPath of new Set(failed.map((p) => p.path))) {
         const here = failed.filter((p) => p.path === docPath)
@@ -496,7 +515,14 @@ async function renderDraft(
       if (!changed || round === MAX_ROUNDS) break
       result = await run()
     }
+    const keep = (parts: Map<string, Map<string, string>>) => {
+      for (const [docPath, text, message] of found) {
+        if (!parts.has(docPath)) parts.set(docPath, new Map())
+        parts.get(docPath)!.set(text, message)
+      }
+    }
     if (!result.success) {
+      keep(tried)
       const error = String(result.error ?? "Render failed").replace(ANSI, "")
       // Where it failed, in the source, not in what Quarto was given
       const failed = getRenderProblems(error).map((p) => {
@@ -507,10 +533,16 @@ async function renderDraft(
       return { error, problems: failed }
     }
     for (const docPath of withLatex) latexShown.add(docPath)
-    for (const [docPath, text, message] of found) {
-      if (!unread.has(docPath)) unread.set(docPath, new Map())
-      unread.get(docPath)!.set(text, message)
+    // With what was carried, if this was rendered without it
+    if (carried) {
+      for (const [docPath, known] of tried) {
+        for (const [text, message] of known) {
+          found.push([docPath, text, message])
+        }
+      }
     }
+    keep(unread)
+    tried.clear()
     return { html: inline(result.html as string, path), problems }
   } finally {
     // As they were, for the next render to start from
@@ -552,8 +584,13 @@ self.onmessage = async (event: MessageEvent<PreviewRequest>) => {
     const entries = Object.entries(msg.files)
     tryEach(entries, ([path, content]) => {
       if (isDoc(path)) return
-      // One that wasn't there may be now
+      // One that wasn't there may be now, and with it, e.g., an extension,
+      // what couldn't be read may be, which the next render finds out
+      relearn ||= unread.size > 0 || latexShown.size > 0
       missing.clear()
+      unread.clear()
+      latexShown.clear()
+      tried.clear()
       if (typeof content === "string") {
         vfs_add_file(path, content)
         const copy = copies.get(path)
@@ -572,10 +609,11 @@ self.onmessage = async (event: MessageEvent<PreviewRequest>) => {
     return
   }
   try {
-    const { html, error, problems } = await renderDraft(
-      msg.path,
-      Boolean(msg.lenient),
-    )
+    // Lenient after other files came, to leave out again at once what
+    // still can't be read, rather than fail until asked to
+    const lenient = Boolean(msg.lenient) || relearn
+    relearn = false
+    const { html, error, problems } = await renderDraft(msg.path, lenient)
     if (html !== undefined) {
       self.postMessage({ type: "rendered", id: msg.id, html, problems })
     } else {

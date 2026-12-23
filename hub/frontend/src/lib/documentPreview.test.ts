@@ -130,6 +130,17 @@ describe("getRenderProblems", () => {
     ])
     // Said once however often it's reported
     expect(getRenderProblems(`${error}\n${error}`)).toHaveLength(2)
+    // A warning says it's one, and what follows an error after it doesn't
+    const mixed = [
+      "Warning: Unresolved reference",
+      "   ╭─[ a.qmd:3:1 ]",
+      "Error: Parse error",
+      "   ╭─[ a.qmd:9:2 ]",
+    ].join("\n")
+    expect(getRenderProblems(mixed).map((p) => [p.line, p.warning])).toEqual([
+      [3, true],
+      [9, undefined],
+    ])
     // One that names no place has none
     expect(getRenderProblems("TypeError: x is undefined")).toEqual([])
     expect(getRenderProblems("")).toEqual([])

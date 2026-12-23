@@ -10,6 +10,7 @@ import {
   Button,
   Code,
   FormControl,
+  FormErrorMessage,
   FormHelperText,
   FormLabel,
   HStack,
@@ -154,7 +155,17 @@ const TodoModal = ({
   const [path, setPath] = useState("")
   const [recipient, setRecipient] = useState("")
   const [name, setName] = useState("")
-  const [grant, setGrant] = useState<Grant | "">(request ? defaultGrant : "")
+  const [chosenGrant, setGrant] = useState<Grant | "">(
+    request ? defaultGrant : "",
+  )
+  // LaTeX is changed in its editor, which is for writers, so access to it
+  // stops at commenting
+  const chosenPath = target?.path ?? (path.trim() || null)
+  const isLatex = /\.tex$/i.test(chosenPath ?? "")
+  const grant =
+    isLatex && (chosenGrant === "suggest" || chosenGrant === "edit")
+      ? "comment"
+      : chosenGrant
   const [trusted, setTrusted] = useState<boolean | null>(null)
   // Whether their suggestions go in a fork of their own, for someone
   // trusted less, which needs them signed in with GitHub
@@ -170,10 +181,12 @@ const TodoModal = ({
   const share = Boolean(target) && !invite
   const [more, setMore] = useState(false)
   const showOptions = !share || more
-  const chosenPath = target?.path ?? (path.trim() || null)
   const value = recipient.trim()
   const isEmail = value.includes("@")
   const isAccount = Boolean(value) && !isEmail
+  // An invitation is emailed, or a link for anyone signed in; no role can
+  // be given by username, which adding a GitHub collaborator does
+  const needsEmail = Boolean(invite) && isAccount
   // With no one named, a link anyone can use, which needs access to give
   const linkForAnyone = !value && Boolean(grant)
   const defaultTitle =
@@ -220,8 +233,9 @@ const TodoModal = ({
         todoPost: {
           title: title.trim() || defaultTitle,
           body: body.trim() || null,
-          // The end of the day it's due, where they are
-          due: due ? new Date(`${due}T23:59:59`).toISOString() : null,
+          // A calendar day, as the end of it in UTC, which emails and
+          // every reader give the day of
+          due: due ? `${due}T23:59:59Z` : null,
           target_kind: target?.kind ?? (chosenPath ? "path" : null),
           target_path: chosenPath,
           assignee_email: isEmail ? value : null,
@@ -229,7 +243,8 @@ const TodoModal = ({
           assignee_name: name.trim() || null,
           assign_self: plain && !value,
           grant: grant || null,
-          trusted: grant === "comment" ? trusted : null,
+          // As the switch shows, whatever the hub would take by default
+          trusted: grant === "comment" ? trusted ?? isEmail : null,
           in_fork: forks,
           link: linkForAnyone,
           link_identity: forks ? "account" : "anyone",
@@ -276,7 +291,7 @@ const TodoModal = ({
         as="form"
         onSubmit={(e) => {
           e.preventDefault()
-          if (!sent) mutation.mutate(true)
+          if (!sent && !needsEmail) mutation.mutate(true)
         }}
       >
         <ModalHeader>
@@ -355,12 +370,12 @@ const TodoModal = ({
                 </FormControl>
               )}
               <SimpleGrid columns={plain || share ? 1 : 2} spacing={3}>
-                <FormControl>
-                  <FormLabel fontSize="sm">To</FormLabel>
+                <FormControl isInvalid={needsEmail}>
+                  <FormLabel fontSize="sm">{invite ? "Email" : "To"}</FormLabel>
                   <Input
                     value={recipient}
                     {...noAutofill}
-                    list="todo-recipients"
+                    list={invite ? undefined : "todo-recipients"}
                     onChange={(e) => setRecipient(e.target.value)}
                     placeholder={
                       invite
@@ -370,15 +385,22 @@ const TodoModal = ({
                           : "Anyone with link"
                     }
                   />
-                  <CollaboratorOptions
-                    id="todo-recipients"
-                    ownerName={ownerName}
-                    projectName={projectName}
-                    search={recipient}
-                  />
-                  <FormHelperText>
-                    {plain ? "Calkit username" : "Email or Calkit username"}
-                  </FormHelperText>
+                  {!invite && (
+                    <>
+                      <CollaboratorOptions
+                        id="todo-recipients"
+                        ownerName={ownerName}
+                        projectName={projectName}
+                        search={recipient}
+                      />
+                      <FormHelperText>
+                        {plain ? "Calkit username" : "Email or Calkit username"}
+                      </FormHelperText>
+                    </>
+                  )}
+                  <FormErrorMessage>
+                    Email needed; add usernames with Add GitHub collaborator
+                  </FormErrorMessage>
                 </FormControl>
                 {!plain && !share && (
                   <FormControl>
@@ -419,8 +441,10 @@ const TodoModal = ({
                   >
                     <option value="view">View</option>
                     <option value="comment">Comment</option>
-                    <option value="suggest">Suggest changes</option>
-                    <option value="edit">Edit directly</option>
+                    {!isLatex && (
+                      <option value="suggest">Suggest changes</option>
+                    )}
+                    {!isLatex && <option value="edit">Edit directly</option>}
                   </Select>
                   <FormHelperText>
                     {isEmail
@@ -571,7 +595,7 @@ const TodoModal = ({
             <Button
               onClick={() => mutation.mutate(false)}
               isLoading={mutation.isPending && !mutation.variables}
-              isDisabled={mutation.isPending}
+              isDisabled={mutation.isPending || needsEmail}
               title="Without emailing it"
             >
               Create link
@@ -582,7 +606,7 @@ const TodoModal = ({
               variant="primary"
               type="submit"
               isLoading={mutation.isPending && mutation.variables !== false}
-              isDisabled={mutation.isPending}
+              isDisabled={mutation.isPending || needsEmail}
             >
               {invite
                 ? value

@@ -2078,9 +2078,10 @@ export default function DocumentViewer({
       </Box>
     </>
   )
-  const share = canWriteLatest && (
+  // Mounted when opened, so each one starts empty
+  const share = canWriteLatest && shareModal.isOpen && (
     <TodoModal
-      isOpen={shareModal.isOpen}
+      isOpen
       onClose={shareModal.onClose}
       ownerName={ownerName}
       projectName={projectName}

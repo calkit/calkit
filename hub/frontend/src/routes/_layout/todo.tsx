@@ -12,7 +12,7 @@ import {
   Icon,
   Input,
 } from "@chakra-ui/react"
-import { useQuery } from "@tanstack/react-query"
+import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router"
 import { FiInbox, FiSend } from "react-icons/fi"
 import { z } from "zod"
@@ -60,7 +60,16 @@ function UserTodos() {
       ProjectsService.getUserTodos({ view, status }).then(
         (response) => response.data,
       ),
+    // The list stays while one opened from it asks for the done ones too
+    placeholderData: todo ? keepPreviousData : undefined,
   })
+  // A list keeps to what's open or done, with the one opened from it
+  const todos = (todosQuery.data ?? []).filter(
+    (t) =>
+      board ||
+      `${t.owner_name}/${t.project_name}/${t.number}` === todo ||
+      (done ? t.status !== "open" : t.status === "open"),
+  )
   const setSearch = (next: {
     sent?: boolean
     done?: boolean
@@ -134,7 +143,7 @@ function UserTodos() {
         />
       </Flex>
       <Todos
-        todos={todosQuery.data ?? []}
+        todos={todos}
         isLoading={todosQuery.isPending}
         showProject
         board={board}

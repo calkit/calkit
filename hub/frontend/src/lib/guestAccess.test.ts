@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest"
 import {
+  clearGuestAccess,
+  getAccessLinkToken,
   getAccessLinkTokenForUrl,
   getTodoSecretHeaders,
   saveAccessLinkToken,
@@ -34,5 +36,20 @@ describe("guestAccess", () => {
     })
     saveTodoSecret("pat", "paper", null)
     expect(getTodoSecretHeaders("pat", "paper")).toEqual({})
+  })
+  it("forgets links and secrets, and nothing else, on signing out", () => {
+    saveAccessLinkToken("pat", "paper", "tok")
+    saveAccessLinkToken("pat", "other", "tok2")
+    saveTodoSecret("pat", "paper", "s3")
+    localStorage.setItem("access_token", "jwt")
+    // One link alone, e.g., once revoked
+    saveAccessLinkToken("pat", "other", null)
+    expect(getAccessLinkToken("pat", "other")).toBeNull()
+    expect(getAccessLinkToken("pat", "paper")).toBe("tok")
+    clearGuestAccess()
+    expect(getAccessLinkToken("pat", "paper")).toBeNull()
+    expect(getAccessLinkTokenForUrl("/projects/pat/paper/todos")).toBeNull()
+    expect(getTodoSecretHeaders("pat", "paper")).toEqual({})
+    expect(localStorage.getItem("access_token")).toBe("jwt")
   })
 })

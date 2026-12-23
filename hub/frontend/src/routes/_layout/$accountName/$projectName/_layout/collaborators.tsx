@@ -421,14 +421,17 @@ function Collaborators() {
           >
             Add GitHub collaborator
           </Button>
-          <TodoModal
-            isOpen={!!create_invite}
-            onClose={() => setSearch("create_invite", false)}
-            ownerName={accountName}
-            projectName={projectName}
-            isPublic={Boolean(projectRequest.data?.is_public)}
-            invite
-          />
+          {/* Mounted when opened, so each invitation starts empty */}
+          {create_invite && (
+            <TodoModal
+              isOpen
+              onClose={() => setSearch("create_invite", false)}
+              ownerName={accountName}
+              projectName={projectName}
+              isPublic={Boolean(projectRequest.data?.is_public)}
+              invite
+            />
+          )}
           <AddCollaborator
             isOpen={!!add_collaborator}
             onClose={() => setSearch("add_collaborator", false)}

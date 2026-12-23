@@ -225,6 +225,61 @@ describe("dropFrontMatterFiles", () => {
     )
     expect(both.draft.text).toBe("---\n\n\n\n---\n")
     expect(both.dropped.map((d) => d.line)).toEqual([3, 4])
+    // One of a flow list, on one line or more, then all of it, and one
+    // with a comment after it, quoted or not
+    const flow = toDraft(
+      [
+        "---",
+        "title: [Draft] A # 1",
+        'bibliography: [a.bib, "b.bib"] # ours',
+        "csl: [c.csl,",
+        "  d.csl]",
+        "nocite: e.bib # all",
+        'other: "f.bib" # too',
+        "---",
+        "",
+      ].join("\n"),
+    )
+    const some = dropFrontMatterFiles(flow, (name) =>
+      ["b.bib", "c.csl", "e.bib", "f.bib"].includes(name),
+    )
+    expect(some.draft.text.split("\n")).toEqual([
+      "---",
+      "title: [Draft] A # 1",
+      "bibliography: [a.bib]",
+      "csl: [d.csl]",
+      "",
+      "",
+      "",
+      "---",
+      "",
+    ])
+    expect(some.dropped).toEqual([
+      { line: 3, name: "b.bib" },
+      { line: 4, name: "c.csl" },
+      { line: 6, name: "e.bib" },
+      { line: 7, name: "f.bib" },
+    ])
+    const all = dropFrontMatterFiles(flow, (name) => /\.(bib|csl)$/.test(name))
+    expect(all.draft.text.split("\n").slice(1, 7)).toEqual([
+      "title: [Draft] A # 1",
+      "",
+      "",
+      "",
+      "",
+      "",
+    ])
+    expect(all.draft.lines).toEqual(flow.lines)
+    // All of a list that can't be written again exactly, e.g., with a comma
+    // in a name, and none of one that never closes
+    const odd = toDraft(
+      '---\ncsl: ["my, style.csl", c.csl]\nbibliography: [c.csl,\ntitle: T\n---\n',
+    )
+    const rough = dropFrontMatterFiles(odd, (name) => name === "c.csl")
+    expect(rough.draft.text).toBe(
+      "---\n\nbibliography: [c.csl,\ntitle: T\n---\n",
+    )
+    expect(rough.dropped).toEqual([{ line: 2, name: "c.csl" }])
     // None named, or no front matter, changes nothing
     expect(
       dropFrontMatterFiles(draft, (name) => ["x.bib"].includes(name)).draft,

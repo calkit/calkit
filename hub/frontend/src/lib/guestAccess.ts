@@ -36,10 +36,11 @@ const write = (key: string, value: string | null) => {
 export const getAccessLinkToken = (ownerName: string, projectName: string) =>
   read(getLinkKey(ownerName, projectName))
 
+// With no token, forgets it, e.g., once the link is revoked
 export const saveAccessLinkToken = (
   ownerName: string,
   projectName: string,
-  token: string,
+  token: string | null,
 ) => write(getLinkKey(ownerName, projectName), token)
 
 /**
@@ -82,4 +83,24 @@ export const getTodoSecretHeaders = (
 ): { "X-Todo-Secret"?: string } => {
   const secret = getTodoSecret(ownerName, projectName)
   return secret ? { "X-Todo-Secret": secret } : {}
+}
+
+/**
+ * Forgets every project's link and to-do secret, on signing out, so
+ * whoever uses this browser next has neither.
+ */
+export const clearGuestAccess = () => {
+  const isGuestKey = (key: string) =>
+    key.startsWith("calkit:access-link:") ||
+    key.startsWith("calkit:todo-secret:")
+  for (const key of [...memory.keys()]) {
+    if (isGuestKey(key)) memory.delete(key)
+  }
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (isGuestKey(key)) localStorage.removeItem(key)
+    }
+  } catch {
+    // Not allowed, so nothing was kept there
+  }
 }

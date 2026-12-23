@@ -13,8 +13,9 @@ import { useEffect, useRef, useState } from "react"
 import { type AccessLinkCurrent, ProjectsService } from "../../client"
 import { getDueDate } from "../../components/Projects/Todos"
 import { isLoggedIn } from "../../hooks/useAuth"
-import { setPostLoginRedirect } from "../../lib/auth"
+import { setGuestEditing, setPostLoginRedirect } from "../../lib/auth"
 import { saveAccessLinkToken } from "../../lib/guestAccess"
+import { toBrowserPath } from "../../lib/subprojects"
 
 export const Route = createFileRoute("/links/")({
   component: AccessLinkPage,
@@ -60,13 +61,21 @@ function AccessLinkPage() {
       navigate({ to: "/$accountName/$projectName", params, replace: true })
       return
     }
+    // Someone only given part of it needn't install the GitHub App or
+    // choose a plan first
+    setGuestEditing(
+      toBrowserPath(`/${current.owner_name}/${current.project_name}`),
+    )
     const path = current.todo_target_path ?? grant.target_path ?? undefined
     const toFile =
       Boolean(path) &&
       (grant.target_kind !== "path" || /\.[\w]+$/.test(path ?? ""))
-    // Comments are made in the viewer, and changes in the editor
+    // Comments are made in the viewer, and changes in the editor, but for
+    // LaTeX, whose editor is for writers
     const toEditor =
-      toFile && (grant.action === "suggest" || grant.action === "edit")
+      toFile &&
+      (grant.action === "suggest" || grant.action === "edit") &&
+      !/\.tex$/i.test(path ?? "")
     navigate({
       to: "/$accountName/$projectName/documents",
       params,
@@ -119,7 +128,10 @@ function AccessLinkPage() {
             )}
             {link?.todo_due && (
               <Text fontSize="sm">
-                Due {getDueDate(link.todo_due).toLocaleDateString()}
+                Due{" "}
+                {getDueDate(link.todo_due).toLocaleDateString(undefined, {
+                  timeZone: "UTC",
+                })}
               </Text>
             )}
             <Text>{error ?? link?.problem}</Text>

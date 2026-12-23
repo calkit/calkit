@@ -11,7 +11,7 @@ import {
   collectComponents,
 } from "./documentEngine"
 import { DocumentPreview } from "./documentPreview"
-import type { FileKinds } from "./latexProject"
+import { type FileKinds, fetchOne } from "./latexProject"
 import { mystEngine } from "./mystProject"
 
 const MARKDOWN_KINDS: FileKinds = {
@@ -61,7 +61,21 @@ export const markdownEngine: DocumentEngine = {
   // Only the images it shows, which the preview writes into the page
   async loadComponents(ownerName, projectName, docPath, sources, fetched, ref) {
     const dir = pathB.dirname(docPath)
-    const files = findImages(sources[docPath] ?? "").map((r) =>
+    // As the project has it when there's no unsaved text, e.g., in a viewer
+    const text =
+      sources[docPath] ??
+      (
+        await fetchOne(
+          ownerName,
+          projectName,
+          docPath,
+          docPath,
+          MARKDOWN_KINDS,
+          ref,
+        ).catch(() => null)
+      )?.text ??
+      ""
+    const files = findImages(text).map((r) =>
       pathB.normalize(pathB.join(dir, decodePath(r.path))),
     )
     return collectComponents(

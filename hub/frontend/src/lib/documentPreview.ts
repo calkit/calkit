@@ -25,6 +25,8 @@ export interface RenderProblem {
   line: number
   column: number
   message: string
+  // Reported as a warning, which doesn't stop a render
+  warning?: boolean
 }
 
 /**
@@ -36,15 +38,17 @@ export interface RenderProblem {
 export function getRenderProblems(error: string): RenderProblem[] {
   const out: RenderProblem[] = []
   let title = ""
+  let warning = false
   // Whether the last place found still lacks its reason
   let open = false
   // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal colors
   for (const line of error.replace(/\x1b\[[0-9;]*m/g, "").split("\n")) {
-    const headed = /^\s*(?:error|warning)(?:\[[^\]]*\])?:\s*(.+)$/i.exec(line)
+    const headed = /^\s*(error|warning)(?:\[[^\]]*\])?:\s*(.+)$/i.exec(line)
     const placed = /[╭┌]─+\[\s*(.+?):(\d+):(\d+)\s*\]/.exec(line)
     const reason = /[╰└]─+\s*(.+)$/.exec(line)
     if (headed) {
-      title = headed[1].trim()
+      title = headed[2].trim()
+      warning = headed[1].toLowerCase() === "warning"
       open = false
     } else if (placed) {
       out.push({
@@ -52,6 +56,7 @@ export function getRenderProblems(error: string): RenderProblem[] {
         line: Number(placed[2]),
         column: Number(placed[3]),
         message: title || "Error",
+        ...(warning && { warning }),
       })
       open = true
     } else if (reason && open) {

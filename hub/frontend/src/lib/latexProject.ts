@@ -63,6 +63,22 @@ const MAX_FILES = 150
 const MAX_DEPTH = 5
 // How many files outside its folder a document's text can bring in
 const MAX_NAMED_OUTSIDE = 30
+// Text a renderer reads from outside a document's folder: bibliographies,
+// citation styles, and what the document includes, not data or notebooks
+const OUTSIDE_TEXT_EXT = new Set([
+  "bib",
+  "yml",
+  "yaml",
+  "csl",
+  "bst",
+  "qmd",
+  "md",
+  "markdown",
+  "tex",
+  "typ",
+  "sty",
+  "cls",
+])
 
 export interface ProjectFile {
   path: string
@@ -394,8 +410,8 @@ export async function loadLatexProject(
   // A document at the project's root, e.g., its README, would make that the
   // whole repo, so there only the root's own files load, by starting the walk
   // at its depth limit, plus the paths its text names. One in a folder also
-  // gets the files its text names outside that folder, e.g., a bibliography
-  // at `../references.bib`.
+  // gets the files its text names outside that folder that a renderer
+  // reads, e.g., a bibliography at `../references.bib`.
   const source = await fetchOne(
     ownerName,
     projectName,
@@ -418,8 +434,13 @@ export async function loadLatexProject(
         rest.shift()
         parts.pop()
       }
-      // Not one that leaves the project
-      if (rest[0] !== ".." && named.size < MAX_NAMED_OUTSIDE) {
+      // Not one that leaves the project, or that only code would read
+      const e = ext(path)
+      if (
+        rest[0] !== ".." &&
+        (kinds.binary.has(e) || OUTSIDE_TEXT_EXT.has(e)) &&
+        named.size < MAX_NAMED_OUTSIDE
+      ) {
         named.add([...parts, ...rest].join("/"))
       }
     }

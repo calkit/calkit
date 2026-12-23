@@ -138,7 +138,12 @@ export default function SuggestionReview({
       }).then((response) => response.data),
     onSuccess: (data) => {
       queryClient.setQueryData([...changesKey, todo.n_commits ?? 0], data)
-      queryClient.invalidateQueries({ queryKey: ["projects"] })
+      // Its to-do and branch have a commit more; nothing else changed
+      const projectKey = ["projects", todo.owner_name, todo.project_name]
+      queryClient.invalidateQueries({ queryKey: [...projectKey, "todos"] })
+      queryClient.invalidateQueries({
+        queryKey: [...projectKey, "suggestions"],
+      })
       queryClient.invalidateQueries({ queryKey: ["user", "todos"] })
     },
     onError: (err: AxiosError) => handleError(err, showToast),

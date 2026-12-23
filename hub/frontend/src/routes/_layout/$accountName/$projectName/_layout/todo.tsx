@@ -11,7 +11,7 @@ import {
   Heading,
   Input,
 } from "@chakra-ui/react"
-import { useQuery } from "@tanstack/react-query"
+import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
 import { z } from "zod"
 
@@ -63,6 +63,8 @@ function ProjectTodos() {
         project_name: projectName,
         status,
       }).then((response) => response.data),
+    // The list stays while one opened from it asks for the done ones too
+    placeholderData: todo ? keepPreviousData : undefined,
   })
   const setSearch = (next: {
     todo?: number
@@ -144,6 +146,7 @@ function ProjectTodos() {
         isLoading={todosQuery.isPending}
         board={board}
         query={q}
+        userHasWriteAccess={userHasWriteAccess}
         emptyText={done ? "Nothing done" : "Nothing to do"}
       />
       {userHasWriteAccess && newKind && (

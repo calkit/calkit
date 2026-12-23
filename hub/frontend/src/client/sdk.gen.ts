@@ -6208,7 +6208,7 @@ export class ProjectsService {
    * Post Project Import Update
    *
    * Bring in the latest of a file imported from a Git repo or another
-   * project, like ``calkit sync import``.
+   * project, like ``calkit update import``.
    */
   public static postProjectImportUpdate<ThrowOnError extends boolean = true>(
     parameters: {

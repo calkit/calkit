@@ -116,22 +116,123 @@ def get_stale_stages(path: str, ck_info: dict) -> list[str]:
     return [name for name in status.stale_stage_names if name in feeding]
 
 
-def save_base(file_id: str, markdown: str, modified_time: str) -> None:
-    """Record what a document was when it last matched its file."""
-    from calkit.google import get_edit_time_path, write_edit_time
-    from calkit.google_docs import get_base_path, shorten_images
+def get_record_path(file_id: str) -> str:
+    """Where what a document and its file last had in common is recorded,
+    committed with the project, so everyone syncs from the same place.
+    """
+    return f".calkit/google/{file_id}-sync.json"
 
-    _write(get_base_path(file_id), shorten_images(markdown))
-    write_edit_time(get_edit_time_path(file_id), modified_time)
+
+def _get_copy_path(file_id: str) -> str:
+    return os.path.join(".calkit", "local", "google", f"{file_id}.json")
+
+
+def get_synced(path: str, file_id: str) -> tuple[str, str] | None:
+    """What a document's export was when it last matched its file, and when it
+    was last edited then, or None if that can't be told.
+
+    There's a copy where it was synced, ignored by Git. Elsewhere, it comes
+    from the version of the file that Git has.
+    """
+    import json
+
+    from calkit.google_docs import to_exported
+
+    record_path = get_record_path(file_id)
+    try:
+        content = _read(record_path)
+    except OSError:
+        return None
+    if has_conflict_markers(record_path):
+        raise SyncError(
+            f"{record_path} has Git merge conflicts; keep either version"
+        )
+    try:
+        copy = json.loads(_read(_get_copy_path(file_id)))
+        # Someone may have synced it elsewhere since
+        if copy["record"] == content:
+            return copy["text"], copy["modified_time"]
+    except (OSError, ValueError, KeyError):
+        pass
+    record = json.loads(content)
+    text = None
+    try:
+        git = calkit.git.get_repo().git
+        # Without the last newline, it's as if someone had removed it
+        options: dict[str, Any] = {"strip_newline_in_stdout": False}
+        try:
+            text = git.cat_file("blob", record["blob"], **options)
+        except Exception:
+            # Changed on its way into Git, e.g., by a formatter, so whatever
+            # was committed along with the record
+            commit = git.log("-1", "--format=%H", "--", record_path)
+            text = git.show(f"{commit}:./{path}", **options)
+    except Exception:
+        return None
+    text = to_exported(text.replace("\r\n", "\n"), record["unsent_comments"])
+    return text, record["modified_time"]
+
+
+def save_synced(
+    path: str,
+    file_id: str,
+    remote: str,
+    modified_time: str,
+    has_conflicts: bool = False,
+) -> None:
+    """Record what a document's export was when it last matched its file.
+
+    With conflicts to resolve in the file, there's no version of it that
+    matches, so that's only kept here.
+    """
+    import json
+
+    from calkit.core import ensure_local_dir
+    from calkit.google_docs import (
+        get_unsent_comments,
+        is_same_text,
+        shorten_images,
+    )
+
+    record_path = get_record_path(file_id)
+    if not has_conflicts:
+        text = _read(path)
+        unsent = get_unsent_comments(text, remote)
+        old: dict[str, Any] = {}
+        synced = get_synced(path, file_id)
+        if synced is not None:
+            old = json.loads(_read(record_path))
+        # Not only for how the file is written
+        if not (
+            synced is not None
+            and old["modified_time"] == modified_time
+            and old["unsent_comments"] == unsent
+            and is_same_text(synced[0], text)
+        ):
+            record = {
+                "modified_time": modified_time,
+                "blob": calkit.git.get_repo().git.hash_object("-w", path),
+                "unsent_comments": unsent,
+            }
+            _write(record_path, json.dumps(record, indent=2) + "\n")
+    ensure_local_dir()
+    _write(
+        _get_copy_path(file_id),
+        json.dumps(
+            {
+                "record": _read(record_path),
+                "modified_time": modified_time,
+                "text": shorten_images(remote),
+            }
+        ),
+    )
 
 
 def get_sync_paths(sync: GoogleDocsSync) -> list[str]:
     """What syncing a file can change in the project."""
-    from calkit.google import get_edit_time_path, get_file_id
-    from calkit.google_docs import get_base_path
+    from calkit.google import get_file_id
 
-    file_id = get_file_id(sync.url)
-    return [sync.path, get_base_path(file_id), get_edit_time_path(file_id)]
+    return [sync.path, get_record_path(get_file_id(sync.url))]
 
 
 def sync_google_doc(
@@ -155,7 +256,6 @@ def sync_google_doc(
     )
     from calkit.google_docs import (
         UnsupportedEdit,
-        get_base_path,
         get_requests,
         is_same_text,
         merge,
@@ -178,23 +278,16 @@ def sync_google_doc(
             f"{path} still has '<<<<<<<' and '>>>>>>>' marks; keep what "
             "should stay, delete the marks, and sync again"
         )
-    base_path = get_base_path(file_id)
-    if os.path.isfile(base_path):
-        base = _read(base_path)
-        if has_conflict_markers(base_path):
-            raise SyncError(
-                f"{base_path} has Git merge conflicts; keep either version"
-            )
-    else:
-        base = None
+    synced = get_synced(path, file_id)
+    base = synced[0] if synced is not None else None
     for attempt in range(MAX_ATTEMPTS):
         remote, modified_time = get_google_doc(file_id, sync.comments)
         if base is None:
             if not is_same_text(local, remote):
                 raise SyncError(
-                    f"{path} and its document differ, and {base_path}, which "
-                    "says what they last had in common, is missing; restore "
-                    "it, or make them match"
+                    f"{path} and its document differ, and what they last had "
+                    "in common can't be told, e.g., since Git's history "
+                    "isn't all here; make them match, then sync again"
                 )
             base = remote
         merged = merge(base, local, remote, comments=sync.comments)
@@ -209,7 +302,9 @@ def sync_google_doc(
             _write(path, merged.text)
             # What's in the file once they're resolved is then an edit of
             # what's in the document now
-            save_base(file_id, remote, modified_time)
+            save_synced(
+                path, file_id, remote, modified_time, has_conflicts=True
+            )
             return result
         if is_same_text(remote, merged.text):
             break
@@ -300,7 +395,7 @@ def sync_google_doc(
         break
     if merged.text != local:
         _write(path, merged.text)
-    save_base(file_id, remote, modified_time)
+    save_synced(path, file_id, remote, modified_time)
     return result
 
 
@@ -314,18 +409,16 @@ def get_google_doc_status(
     ``QUICK_CHECK_TTL_SECONDS``, for checks that must not hold things up,
     e.g., in ``calkit status``.
     """
-    import json
 
     from sqlitedict import SqliteDict
 
     from calkit.core import LOCAL_DIR, ensure_local_dir
     from calkit.google import (
         QUICK_CHECK_TTL_SECONDS,
-        get_edit_time_path,
         get_file_id,
         get_file_response,
     )
-    from calkit.google_docs import get_base_path, is_same_text
+    from calkit.google_docs import is_same_text
 
     file_id = get_file_id(sync.url)
     status: dict[str, Any] = {
@@ -337,14 +430,17 @@ def get_google_doc_status(
         "has_conflicts": False,
         "error": None,
     }
-    base_path = get_base_path(file_id)
     if not os.path.isfile(sync.path):
         status["error"] = "missing here"
         return status
     status["has_conflicts"] = has_conflict_markers(sync.path)
-    if os.path.isfile(base_path):
-        local, base = _read(sync.path), _read(base_path)
-        status["edited_here"] = local != base and not is_same_text(local, base)
+    try:
+        synced = get_synced(sync.path, file_id)
+    except SyncError as e:
+        status["error"] = str(e)
+        return status
+    if synced is not None:
+        status["edited_here"] = not is_same_text(_read(sync.path), synced[0])
     ensure_local_dir()
     with SqliteDict(
         os.path.join(LOCAL_DIR, "syncs.sqlite"), autocommit=True
@@ -364,17 +460,12 @@ def get_google_doc_status(
             except Exception as e:
                 error = f"couldn't check Google Docs: {e}"
             checked[file_id] = (time.time(), modified_time, error)
-    try:
-        with open(get_edit_time_path(file_id)) as f:
-            synced = json.load(f).get("modified_time")
-    except (OSError, ValueError):
-        synced = None
     if error:
         status["error"] = error
     else:
         # Later, not only different, since one synced since it was checked
         # is what's recorded
-        status["edited_there"] = synced is None or modified_time > synced
+        status["edited_there"] = synced is None or modified_time > synced[1]
     return status
 
 
@@ -677,7 +768,7 @@ def new_google_docs_sync(
     with open("calkit.yaml", "w") as f:
         ryaml.dump(ck_info, f)
     _write(path, markdown)
-    save_base(file_id, markdown, modified_time)
+    save_synced(path, file_id, markdown, modified_time)
     if replaced is not None:
         typer.echo(
             f"Took {path} out of stage '{replaced}', which would overwrite "

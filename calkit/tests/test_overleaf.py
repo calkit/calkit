@@ -588,7 +588,7 @@ def test_web_client():
     )
     assert client.download("p1") == buf.getvalue()
     with pytest.raises(TimeoutError):
-        client.download("p1", timeout=0)
+        client.download("p1", timeout=-1)
     client.http = Http({("GET", "/download/zip"): response("<html>")})
     with pytest.raises(calkit.overleaf.AuthError):
         client.download("p1")

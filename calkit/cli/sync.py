@@ -188,7 +188,7 @@ def sync_all(
             ):
                 raise_error(
                     f"'{path}' isn't synced with anything; see "
-                    "'calkit sync status'"
+                    "'calkit status -c syncs'"
                 )
     repo = None if no_commit else calkit.git.get_repo()
     with_remote = None if no_commit else _get_repo_with_remote()

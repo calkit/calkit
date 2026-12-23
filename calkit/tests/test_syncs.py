@@ -17,7 +17,6 @@ import calkit.google
 import calkit.overleaf
 import calkit.syncs
 from calkit.cli.main import app
-from calkit.google_docs import get_base_path
 from calkit.tests.fake_google_doc import FakeDoc
 
 DOC_ID = "a" * 30
@@ -161,8 +160,8 @@ def test_sync_google_docs(hub):
     assert git("rev-parse", "origin/main") == git("rev-parse", "HEAD")
     assert not git("status", "--porcelain")
     assert "up to date" in run("status", "-c", "syncs")
-    # What was synced is saved, so another clone picks up from here
-    assert os.path.isfile(get_base_path(DOC_ID))
+    # The document isn't kept in Git a second time
+    assert git("ls-files", ".calkit") == calkit.syncs.get_record_path(DOC_ID)
     # One file can be synced, by path
     write(read().replace("The end.", "The very end."))
     run("sync", PATH)
@@ -194,6 +193,68 @@ def test_sync_google_docs(hub):
     assert "One 2 three. During. After." in read()
     assert "One 2 three. During. After." in hub.doc.to_markdown()
     assert "This is the end." in hub.doc.to_markdown()
+
+
+def test_sync_google_docs_elsewhere(hub, tmp_path, monkeypatch):
+    """Another clone can tell whose edits are whose, from Git."""
+    run("new", "google-docs-sync", URL, PATH)
+    results = "The RMS is <!-- ckvalue r.json rms -->1<!-- /ckvalue -->.\n"
+    reply = "  Pete (2026-12-23 10:00):\n    Because.\n-->\n"
+    text = read().replace("-->\n", reply, 1) + "\n" + results
+    write(text)
+    run("sync")
+    assert "The RMS is 1." in hub.doc.to_markdown()
+    record_path = calkit.syncs.get_record_path(DOC_ID)
+
+    def edit_both(n):
+        write(read().replace("One two", f"One {n}"))
+        hub.doc.blocks[2].chars += [(c, {}) for c in f" Add {n}."]
+        hub.doc.revision += 1
+
+    def check(n):
+        status = json.loads(run("status", "-c", "syncs", "--json"))["syncs"][0]
+        assert (status["edited_here"], status["edited_there"]) == (True, True)
+        run("sync")
+        assert f"One {n} three." in hub.doc.to_markdown()
+        assert f"Add {n}." in read()
+        # What's only here isn't taken as removed there
+        assert "Because." in read() and results in read()
+
+    def clone(name):
+        git("clone", "-q", str(tmp_path / "remote.git"), str(tmp_path / name))
+        monkeypatch.chdir(tmp_path / name)
+
+    clone("second")
+    assert "up to date" in run("status", "-c", "syncs")
+    edit_both(2)
+    check(2)
+    # Including if what was committed isn't quite what was synced, e.g.,
+    # since a formatter changed it
+    write(read().replace("One 2", "One two"))
+    run("sync")
+    with open(record_path) as f:
+        record = json.load(f)
+    record["blob"] = "0" * 40
+    with open(record_path, "w") as f:
+        json.dump(record, f)
+    write(read().replace("# Methods", "# Methods #"))
+    git("commit", "-qam", "Format")
+    git("push", "-q")
+    clone("third")
+    edit_both(3)
+    check(3)
+    # The first one's copy is out of date once it has what they synced
+    monkeypatch.chdir(tmp_path / "project")
+    git("pull", "-q")
+    assert "up to date" in run("status", "-c", "syncs")
+    write(read().replace("One 3", "One two"))
+    edit_both(4)
+    check(4)
+    # Without a way to tell, nothing is guessed
+    os.remove(record_path)
+    write(read().replace("One 4", "One 5"))
+    assert "can't be told" in " ".join(run("sync", exit_code=1).split())
+    assert "One 4" in hub.doc.to_markdown()
 
 
 def test_sync_google_docs_conflict(hub):

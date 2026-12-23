@@ -1046,7 +1046,7 @@ class _FakeOverleafWeb(app.git.calkit.overleaf.WebClient):
         self.files = files
         self.rejected = False
 
-    def download(self, project_id: str) -> bytes:
+    def download(self, project_id: str, timeout: float = 300) -> bytes:
         import io
         import zipfile
 

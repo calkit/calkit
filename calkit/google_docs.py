@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import difflib
 import hashlib
-import os
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
@@ -573,6 +572,64 @@ def merge(base: str, local: str, remote: str, comments: bool = True) -> Merged:
     return _place_threads(out, parsed_base, ours, theirs, comments)
 
 
+def _get_messages(tc: TexComment) -> list[tuple[str, str]]:
+    return [(e.author, " ".join(e.text.split())) for e in tc.entries]
+
+
+def _hash_message(message: tuple[str, str]) -> str:
+    return hashlib.sha256("\n".join(message).encode()).hexdigest()[:12]
+
+
+def get_unsent_comments(text: str, remote: str) -> dict[str, dict | None]:
+    """The comment threads in a file that are different in its document, by
+    ID, with a hash of each message there, or None for one that isn't there.
+    """
+    theirs = {tc.id: tc for _, tc in parse(remote).threads}
+    unsent: dict[str, dict | None] = {}
+    for _, tc in parse(text).threads:
+        if not tc.id:
+            continue
+        there = theirs.get(tc.id)
+        if there is None:
+            unsent[tc.id] = None
+        elif (
+            _get_messages(there) != _get_messages(tc)
+            or there.resolved != tc.resolved
+        ):
+            unsent[tc.id] = {
+                "messages": [_hash_message(m) for m in _get_messages(there)],
+                "resolved": there.resolved,
+            }
+    return unsent
+
+
+def to_exported(text: str, unsent: dict[str, dict | None]) -> str:
+    """What a document's export was when it last matched a file, from what
+    the file was then and which of its comments weren't in the document.
+    """
+    parsed = parse(text)
+    lines = parsed.lines
+    for line, tc in reversed(parsed.threads):
+        if tc.id in unsent:
+            there = unsent[tc.id]
+            if there is None:
+                continue
+            tc = replace(
+                tc,
+                entries=[
+                    e
+                    for e, m in zip(tc.entries, _get_messages(tc))
+                    if _hash_message(m) in there["messages"]
+                ],
+                resolved=there["resolved"],
+            )
+        lines[line:line] = tc.render()
+    # Ones that aren't threads aren't in the document
+    return re.sub(
+        r"<!--(?!\s*COMMENT\b).*?-->", "", "\n".join(lines), flags=re.S
+    )
+
+
 def _place_threads(
     out: Merged,
     base: Parsed,
@@ -586,9 +643,6 @@ def _place_threads(
     merged = parse(out.text)
     if not ours.threads and not (comments and theirs.threads):
         return out
-
-    def get_messages(tc: TexComment) -> list[tuple[str, str]]:
-        return [(e.author, " ".join(e.text.split())) for e in tc.entries]
 
     def place(parsed: Parsed) -> Callable[[int], int]:
         """Where a thread above a line of one version goes in the merged."""
@@ -626,11 +680,11 @@ def _place_threads(
             tid = tc.id or ""
             mine, old = our_threads.get(tid), base_threads.get(tid)
             if mine is not None:
-                known = get_messages(old if old is not None else tc)
+                known = _get_messages(old if old is not None else tc)
                 new = [
                     e
-                    for e, m in zip(mine.entries, get_messages(mine))
-                    if m not in known and m not in get_messages(tc)
+                    for e, m in zip(mine.entries, _get_messages(mine))
+                    if m not in known and m not in _get_messages(tc)
                 ]
                 resolved = tc.resolved
                 if mine.resolved != (old or tc).resolved:
@@ -651,7 +705,7 @@ def _place_threads(
         old = base_threads.get(tc.id or "")
         # One removed from the document, unless there's something new in it
         if comments and old is not None:
-            if get_messages(old) == get_messages(tc):
+            if _get_messages(old) == _get_messages(tc):
                 continue
         out.n_unsent_comments += 1
         placed.append((get_line(line), tc))
@@ -1450,12 +1504,3 @@ def get_requests(document: dict, remote: str, merged: str) -> list[dict]:
         raise UnsupportedEdit(problems)
     edits.sort(key=lambda e: (e[0], e[1]), reverse=True)
     return [r for _, _, requests in edits for r in requests]
-
-
-def get_base_path(file_id: str) -> str:
-    """Where what a document and its file were when they last matched is
-    kept, committed with the project so everyone syncs from the same place.
-    """
-    return os.path.join(".calkit", "google", f"{file_id}.md").replace(
-        os.sep, "/"
-    )

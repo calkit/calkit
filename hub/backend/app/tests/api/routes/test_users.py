@@ -2463,15 +2463,14 @@ def test_user_google_presentations(
         )
         assert r.status_code == 422
         # A document can be edited, unless someone else has meanwhile
-        r = client.get(
-            f"{base}/{pid}/document", headers=normal_user_token_headers
-        )
+        docs_base = "/user/google/docs"
+        r = client.get(f"{docs_base}/{pid}", headers=normal_user_token_headers)
         assert r.status_code == 200, r.text
         assert r.json()["revision_id"] == "r1"
         edits = [{"insertText": {"location": {"index": 1}, "text": "a"}}]
         for revision_id, status_code in [("r1", 200), ("r0", 409)]:
             r = client.post(
-                f"{base}/{pid}/document/edits",
+                f"{docs_base}/{pid}/edits",
                 headers=normal_user_token_headers,
                 json={"requests": edits, "revision_id": revision_id},
             )

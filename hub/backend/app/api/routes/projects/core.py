@@ -9351,9 +9351,7 @@ def put_project_google_file_components(
     return GoogleComponentsPutResponse.model_validate(resp)
 
 
-@router.get(
-    "/projects/{owner_name}/{project_name}/google/files/{file_id}/document"
-)
+@router.get("/projects/{owner_name}/{project_name}/google/docs/{file_id}")
 def get_project_google_document(
     owner_name: str,
     project_name: str,
@@ -9375,8 +9373,7 @@ def get_project_google_document(
 
 
 @router.post(
-    "/projects/{owner_name}/{project_name}/google/files/{file_id}"
-    "/document/edits"
+    "/projects/{owner_name}/{project_name}/google/docs/{file_id}/edits"
 )
 def post_project_google_document_edits(
     owner_name: str,

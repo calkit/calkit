@@ -46,10 +46,10 @@ theme:
 nav:
   - Home: index.md
   # Ordered: the path a new user follows, starting with the two MVP tests
-  # TODO: put the Overleaf paper tutorial (#1863) right after installation
+  # TODO: put the Overleaf paper tutorial (#1863) right after installation,
+  # then the collaboration guide (collaboration/index.md) once #2451 merges
   - Get started:
       - Installation: installation.md
-      - Get feedback from collaborators: collaboration/index.md
       - Quickstart: quickstart.md
       - Convert an existing project: tutorials/existing-project.md
       - Let the paper drive the project: tutorials/writing-first.md
@@ -69,7 +69,6 @@ nav:
           - Add a LaTeX publication from a template: tutorials/adding-latex-pub-docker.md
           - Collaborate on LaTeX in Codespaces: tutorials/latex-codespaces.md
           - Collaborate on LaTeX through Word: tutorials/latex-word.md
-          - Keep Overleaf in sync: overleaf.md
           - Make a README runnable: tutorials/runnable-readme.md
           - Make figures in Google Workspace: google-workspace.md
           - Manage reference collections: references.md
@@ -83,7 +82,7 @@ nav:
           - Write runnable Markdown: pipeline/markdown.md
       - Analysis and pipelines:
           - Build a pipeline: pipeline/index.md
-          - Define calculations: calculations.md
+          - Define calculations (experimental): calculations.md
           - Define procedures: tutorials/procedures.md
           - Define requirements and setup: requirements.md
           - Manage environments: environments.md
@@ -108,10 +107,13 @@ nav:
           - Record provenance: provenance.md
           - Release and archive: releases.md
           - Track questions, answers, and evidence: questions.md
-      - Calkit apps:
-          - Self-host a hub: hub/self-hosting.md
+      - Integrations:
+          - Keep Overleaf in sync: overleaf.md
           - Use JupyterLab: jupyterlab.md
           - Use the browser extension: browser-ext/index.md
+          - Use VS Code: vscode.md
+      - The hub:
+          - Self-host a hub: hub/self-hosting.md
           - Use the hub: hub/index.md
   - Reference:
       - The calkit.yaml file: calkit-yaml.md

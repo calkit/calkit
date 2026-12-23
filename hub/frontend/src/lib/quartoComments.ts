@@ -62,7 +62,7 @@ interface Mark {
 }
 
 // Lines of front matter and code blocks, from 1
-function codeLines(lines: string[]): Set<number> {
+export function codeLines(lines: string[]): Set<number> {
   const out = new Set<number>()
   if (lines.length && lines[0].trimEnd() === "---") {
     const end = lines.findIndex(

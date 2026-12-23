@@ -15,8 +15,19 @@ import init, {
   vfs_remove_file,
 } from "../vendor/quarto/wasm_quarto_hub_client.js"
 import { setVfsCallbacks } from "../wasm-js-bridge/sass.js"
-import type { PreviewRequest } from "./documentPreview"
+import {
+  type PreviewRequest,
+  type RenderProblem,
+  getRenderProblems,
+} from "./documentPreview"
 import { orderAttributes } from "./quartoComments"
+import {
+  type Draft,
+  replaceInDraft,
+  shieldBlocks,
+  toDraft,
+  wrapMathEnvironments,
+} from "./quartoDraft"
 
 const MIME: Record<string, string> = {
   png: "image/png",
@@ -28,7 +39,15 @@ const MIME: Record<string, string> = {
   pdf: "application/pdf",
 }
 
+// How many times a lenient render tries again without what it couldn't read
+const MAX_ROUNDS = 8
+
 let ready: Promise<void> | null = null
+// Each document as it was given to Quarto
+const drafts = new Map<string, Draft>()
+// Parts of each that Quarto couldn't read, by their text, with why, which
+// every render after leaves out
+const unread = new Map<string, Map<string, string>>()
 
 function start(): Promise<void> {
   ready ??= init().then(() => {
@@ -230,13 +249,14 @@ let nUnlabeled = 0
 // A document's code cells with the outputs from its last render, since the
 // draft runs no code: the cell's code as text, then what it made, found by
 // label, or else by position, in the page it was rendered to
-function fillCells(text: string, dir: string, path: string): string {
+function fillCells(draft: Draft, dir: string, path: string): Draft {
   const page = readText(path.replace(/\.(qmd|md)$/i, ".html"))
   const cellParts = page?.split(/<div class="cell"[ >]/).slice(1) ?? []
   let nCells = 0
-  return text.replace(
+  return replaceInDraft(
+    draft,
     /^(`{3,})[ \t]*\{([a-zA-Z]\w*)[^}\n]*\}[^\n]*\n([\s\S]*?)^\1[ \t]*$/gm,
-    (cell, _fence, language, body: string) => {
+    (cell, _fence, language, body) => {
       if (["mermaid", "dot", "ojs"].includes(language)) return cell
       const index = nCells++
       const option = (name: string) =>
@@ -270,17 +290,116 @@ function fillCells(text: string, dir: string, path: string): string {
 }
 
 // A document as Quarto 2 can render it: attributes in its order, which
-// Quarto 1 doesn't require, its code cells' outputs from its last render,
-// and a notebook's output it embeds, which it can't read, from the
-// notebook's saved outputs
-function prepare(text: string, path: string): string {
+// Quarto 1 doesn't require, LaTeX math environments as display math, its
+// code cells' outputs from its last render, and a notebook's output it
+// embeds, which it can't read, from the notebook's saved outputs
+function prepare(text: string, path: string): Draft {
   const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : ""
   nUnlabeled = 0
-  return fillCells(orderAttributes(text), dir, path).replace(
+  const draft = toDraft(wrapMathEnvironments(orderAttributes(text)))
+  return replaceInDraft(
+    fillCells(draft, dir, path),
     /^([ \t]*)\{\{<\s*embed\s+(\S+?)\s*>\}\}[ \t]*$/gm,
     (_, indent, src) =>
       indent + (getEmbedded(dir, src) ?? `*Not in draft: output from ${src}*`),
   )
+}
+
+// A path as the files have it, from one in an error
+const getFilePath = (path: string) => path.replace(/^\/(?:project\/)?/, "")
+
+// A document rendered, leaving out the parts known to be unreadable, and,
+// if lenient, any more that stop it, with where in the sources those are,
+// or else where it failed
+async function renderDraft(
+  path: string,
+  lenient: boolean,
+): Promise<{ html?: string; error?: string; problems: RenderProblem[] }> {
+  // Documents as given to Quarto for this render
+  const working = new Map<string, Draft>()
+  const problems: RenderProblem[] = []
+  const shield = (
+    docPath: string,
+    pick: Parameters<typeof shieldBlocks>[1],
+    getMessage: (text: string, line: number) => string,
+  ) => {
+    const current = working.get(docPath) ?? drafts.get(docPath)
+    if (!current) return []
+    const { draft, shielded } = shieldBlocks(current, pick)
+    if (!shielded.length) return []
+    working.set(docPath, draft)
+    vfs_add_file(docPath, draft.text)
+    for (const part of shielded) {
+      problems.push({
+        path: docPath,
+        line: part.line,
+        column: 1,
+        message: `Not in draft: ${getMessage(part.text, part.line)}`,
+      })
+    }
+    return shielded
+  }
+  try {
+    for (const [docPath, known] of unread) {
+      shield(
+        docPath,
+        (block) => known.has(block.text),
+        (text) => known.get(text) ?? "",
+      )
+    }
+    let result = JSON.parse(await render_qmd(path))
+    // What's newly left out, kept only if leaving it out works
+    const found: [string, string, string][] = []
+    for (let round = 0; !result.success && lenient; round++) {
+      const failed = getRenderProblems(
+        String(result.error ?? "").replace(ANSI, ""),
+      ).map((p) => ({ ...p, path: getFilePath(p.path) }))
+      let changed = false
+      for (const docPath of new Set(failed.map((p) => p.path))) {
+        const here = failed.filter((p) => p.path === docPath)
+        const getMessage = (first: number, last: number) =>
+          here.find((p) => p.line >= first && p.line <= last)?.message
+        const current = working.get(docPath) ?? drafts.get(docPath)
+        const reasons = new Map<string, string>()
+        const shielded = shield(
+          docPath,
+          (block) => {
+            const message = getMessage(block.first, block.last)
+            if (message) reasons.set(block.text, message)
+            return Boolean(message)
+          },
+          (text) => reasons.get(text) ?? "",
+        )
+        for (const part of shielded) {
+          found.push([docPath, part.text, reasons.get(part.text) ?? ""])
+        }
+        changed ||= Boolean(current && shielded.length)
+      }
+      if (!changed || round === MAX_ROUNDS) break
+      result = JSON.parse(await render_qmd(path))
+    }
+    if (!result.success) {
+      const error = String(result.error ?? "Render failed").replace(ANSI, "")
+      // Where it failed, in the source, not in what Quarto was given
+      const failed = getRenderProblems(error).map((p) => {
+        const docPath = getFilePath(p.path)
+        const draft = working.get(docPath) ?? drafts.get(docPath)
+        return { ...p, path: docPath, line: draft?.lines[p.line - 1] ?? p.line }
+      })
+      return { error, problems: failed }
+    }
+    for (const [docPath, text, message] of found) {
+      if (!unread.has(docPath)) unread.set(docPath, new Map())
+      unread.get(docPath)!.set(text, message)
+    }
+    return { html: inline(result.html as string, path), problems }
+  } finally {
+    // As they were, for the next render to start from
+    for (const docPath of working.keys()) {
+      const draft = drafts.get(docPath)
+      if (draft) vfs_add_file(docPath, draft.text)
+    }
+  }
 }
 
 self.onmessage = async (event: MessageEvent<PreviewRequest>) => {
@@ -305,7 +424,10 @@ self.onmessage = async (event: MessageEvent<PreviewRequest>) => {
         }
       }
     }
-    tryEach(msg.remove ?? [], (path) => vfs_remove_file(path))
+    tryEach(msg.remove ?? [], (path) => {
+      drafts.delete(path)
+      vfs_remove_file(path)
+    })
     // Documents last, since one can embed outputs from a notebook
     const isDoc = (path: string) => /\.(qmd|md|markdown)$/.test(path)
     const entries = Object.entries(msg.files)
@@ -319,22 +441,22 @@ self.onmessage = async (event: MessageEvent<PreviewRequest>) => {
     })
     tryEach(entries, ([path, content]) => {
       if (isDoc(path) && typeof content === "string") {
-        vfs_add_file(path, prepare(content, path))
+        const draft = prepare(content, path)
+        drafts.set(path, draft)
+        vfs_add_file(path, draft.text)
       }
     })
     return
   }
   try {
-    const result = JSON.parse(await render_qmd(msg.path))
-    if (result.success) {
-      const html = inline(result.html as string, msg.path)
-      self.postMessage({ type: "rendered", id: msg.id, html })
+    const { html, error, problems } = await renderDraft(
+      msg.path,
+      Boolean(msg.lenient),
+    )
+    if (html !== undefined) {
+      self.postMessage({ type: "rendered", id: msg.id, html, problems })
     } else {
-      self.postMessage({
-        type: "failed",
-        id: msg.id,
-        error: String(result.error ?? "Render failed").replace(ANSI, ""),
-      })
+      self.postMessage({ type: "failed", id: msg.id, error, problems })
     }
   } catch (e) {
     self.postMessage({ type: "failed", id: msg.id, error: String(e) })

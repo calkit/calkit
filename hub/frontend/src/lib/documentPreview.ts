@@ -18,6 +18,55 @@ export const MYST_PLUGIN_CSS_PATH = `${PREVIEW_DIR}myst-plugin.css`
 // again, e.g., stuck in a filter's endless loop
 const RENDER_TIMEOUT_MS = 60000
 
+// Where a render failed, as its error says
+export interface RenderProblem {
+  path: string
+  // From 1, as errors count them
+  line: number
+  column: number
+  message: string
+}
+
+/**
+ * The places a render's error points to, e.g., to underline them in the
+ * source, from reports like Quarto's, which say what went wrong, then the
+ * file, line, and column in a box drawn around the line, then why. An error
+ * that names no place gives none.
+ */
+export function getRenderProblems(error: string): RenderProblem[] {
+  const out: RenderProblem[] = []
+  let title = ""
+  // Whether the last place found still lacks its reason
+  let open = false
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal colors
+  for (const line of error.replace(/\x1b\[[0-9;]*m/g, "").split("\n")) {
+    const headed = /^\s*(?:error|warning)(?:\[[^\]]*\])?:\s*(.+)$/i.exec(line)
+    const placed = /[╭┌]─+\[\s*(.+?):(\d+):(\d+)\s*\]/.exec(line)
+    const reason = /[╰└]─+\s*(.+)$/.exec(line)
+    if (headed) {
+      title = headed[1].trim()
+      open = false
+    } else if (placed) {
+      out.push({
+        path: placed[1],
+        line: Number(placed[2]),
+        column: Number(placed[3]),
+        message: title || "Error",
+      })
+      open = true
+    } else if (reason && open) {
+      out[out.length - 1].message += `: ${reason[1].trim()}`
+      open = false
+    }
+  }
+  // Said once, however often it's reported
+  const seen = new Set<string>()
+  return out.filter((p) => {
+    const key = `${p.path}:${p.line}:${p.message}`
+    return !seen.has(key) && Boolean(seen.add(key))
+  })
+}
+
 export type PreviewRequest =
   | {
       type: "files"
@@ -25,12 +74,31 @@ export type PreviewRequest =
       files: Record<string, string | Uint8Array>
       remove?: string[]
     }
-  | { type: "render"; id: number; path: string }
+  // Lenient, a render leaves out what it can't read rather than failing
+  | { type: "render"; id: number; path: string; lenient?: boolean }
 
+// Problems are where a render failed, or what one left out, in the source,
+// from a worker that can say
 export type PreviewResponse =
   | { type: "ready" }
-  | { type: "rendered"; id: number; html: string }
-  | { type: "failed"; id: number; error: string }
+  | { type: "rendered"; id: number; html: string; problems?: RenderProblem[] }
+  | { type: "failed"; id: number; error: string; problems?: RenderProblem[] }
+
+export interface RenderedPage {
+  html: string
+  // What it left out, in the source
+  problems: RenderProblem[]
+}
+
+export class RenderFailure extends Error {
+  // Where it failed, in the source, if its worker said
+  constructor(
+    message: string,
+    readonly problems?: RenderProblem[],
+  ) {
+    super(message)
+  }
+}
 
 // An error that leaves WebAssembly unusable, e.g., out of memory, so every
 // render after it would fail too
@@ -48,7 +116,7 @@ export class DocumentPreview {
   private pending = new Map<
     number,
     {
-      resolve: (html: string) => void
+      resolve: (page: RenderedPage) => void
       reject: (e: Error) => void
       timer?: ReturnType<typeof setTimeout>
     }
@@ -92,9 +160,9 @@ export class DocumentPreview {
       this.pending.delete(msg.id)
       clearTimeout(waiting.timer)
       if (msg.type === "rendered") {
-        waiting.resolve(msg.html)
+        waiting.resolve({ html: msg.html, problems: msg.problems ?? [] })
       } else {
-        waiting.reject(new Error(msg.error))
+        waiting.reject(new RenderFailure(msg.error, msg.problems))
         if (isTrap(msg.error)) this.restart()
       }
     }
@@ -143,17 +211,17 @@ export class DocumentPreview {
     }
   }
 
-  render(path: string): Promise<string> {
+  render(path: string, lenient = false): Promise<RenderedPage> {
     const id = this.nextId++
     const ready = this.workerReady
     return new Promise((resolve, reject) => {
       const waiting: {
-        resolve: (html: string) => void
+        resolve: (page: RenderedPage) => void
         reject: (e: Error) => void
         timer?: ReturnType<typeof setTimeout>
       } = { resolve, reject }
       this.pending.set(id, waiting)
-      this.post({ type: "render", id, path })
+      this.post({ type: "render", id, path, lenient })
       // Timed from when the renderer has loaded, which can take a while
       ready.then(() => {
         if (!this.pending.has(id)) return

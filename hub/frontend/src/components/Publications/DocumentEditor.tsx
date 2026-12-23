@@ -68,13 +68,16 @@ import {
   type ComponentRef,
   type DocumentEngine,
   type FlaggedComponent,
-  type RenderProblem,
   findSelection,
   flattenValues,
   getLabel,
-  getRenderProblems,
 } from "../../lib/documentEngine"
-import type { DocumentPreview } from "../../lib/documentPreview"
+import {
+  type DocumentPreview,
+  RenderFailure,
+  type RenderProblem,
+  getRenderProblems,
+} from "../../lib/documentPreview"
 import { handleError } from "../../lib/errors"
 import { setGitHubReturnTo } from "../../lib/github"
 import { getTodoSecretHeaders, saveTodoSecret } from "../../lib/guestAccess"
@@ -634,11 +637,19 @@ const DocumentEditor = ({
   const [problemStage, setProblemStage] = useState<
     "hidden" | "marked" | "shown"
   >("hidden")
-  const renderProblems = useMemo(
-    () => (renderError ? getRenderProblems(renderError) : []),
-    [renderError],
-  )
+  // Where in the source the last render failed, or what it left out
+  const [located, setLocated] = useState<RenderProblem[]>([])
   const failing = renderError !== null
+  const renderProblems = useMemo(
+    () => (failing ? located : []),
+    [failing, located],
+  )
+  const unreadParts = useMemo(
+    () => (failing ? [] : located),
+    [failing, located],
+  )
+  const problemStageRef = useRef(problemStage)
+  problemStageRef.current = problemStage
   // From when it first fails, not each time it fails again while typing
   useEffect(() => {
     setProblemStage("hidden")
@@ -1117,7 +1128,14 @@ const DocumentEditor = ({
       }
       componentsRef.current.written.forEach(add)
       preview.setFiles(files)
-      const page = await drawDiagrams(await preview.render(previewPath))
+      // Without what can't be read, rather than nothing, when there's no
+      // page yet or it's failed a while; else the last page stays while
+      // what's being typed is, for a moment, not readable
+      const rendered = await preview.render(
+        previewPath,
+        !htmlRef.current || problemStageRef.current === "shown",
+      )
+      const page = await drawDiagrams(rendered.html)
       const frame = frameRef.current?.contentWindow
       if (engine.updatesInPlace && frame && htmlRef.current) {
         frame.postMessage({ ckPreviewUpdate: page }, "*")
@@ -1125,8 +1143,13 @@ const DocumentEditor = ({
         setHtml(decoratePreview(page, scrollRef.current))
       }
       setRenderError(null)
+      setLocated(rendered.problems)
     } catch (e) {
-      setRenderError(e instanceof Error ? e.message : String(e))
+      const error = e instanceof Error ? e.message : String(e)
+      setRenderError(error)
+      setLocated(
+        (e instanceof RenderFailure && e.problems) || getRenderProblems(error),
+      )
     } finally {
       renderingRef.current = false
       setRendering(false)
@@ -1140,6 +1163,10 @@ const DocumentEditor = ({
   // open now
   const renderRef = useRef(render)
   renderRef.current = render
+  // Once it's failed a while, again without what can't be read
+  useEffect(() => {
+    if (problemStage === "shown") void renderRef.current()
+  }, [problemStage])
   // What the draft reads, from the hub, saying whether that changed
   const loadComponents = async (): Promise<boolean> => {
     const seq = ++componentsSeqRef.current
@@ -1275,7 +1302,10 @@ const DocumentEditor = ({
     const view = viewRef.current
     if (!view) return
     const marks: ProblemMark[] = []
-    for (const p of problemStage === "hidden" ? [] : renderProblems) {
+    for (const p of [
+      ...(problemStage === "hidden" ? [] : renderProblems),
+      ...unreadParts,
+    ]) {
       if (p.path !== activePath || p.line > view.state.doc.lines) continue
       const line = view.state.doc.line(p.line)
       const from = Math.min(line.from + Math.max(p.column - 1, 0), line.to)
@@ -1286,7 +1316,7 @@ const DocumentEditor = ({
       }
     }
     view.dispatch({ effects: setProblemMarks.of(marks) })
-  }, [renderProblems, problemStage, activePath, ready])
+  }, [renderProblems, unreadParts, problemStage, activePath, ready])
   // To where a render failed, in whichever file that is
   const jumpRef = useRef<RenderProblem | null>(null)
   const jump = () => {
@@ -2701,7 +2731,9 @@ export const DocumentView = ({
         }
         filesRef.current = [...found.files, ...projectFiles]
         preview.setFiles(files)
-        const page = await drawDiagrams(await preview.render(previewPath))
+        // Nobody's typing, so without what can't be read
+        const rendered = await preview.render(previewPath, true)
+        const page = await drawDiagrams(rendered.html)
         if (cancelled) return
         setHtml(decoratePreview(page, scrollRef.current))
         onRenderRef.current?.(true)

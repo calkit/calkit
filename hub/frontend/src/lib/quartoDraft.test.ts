@@ -1,0 +1,108 @@
+import { describe, expect, it } from "vitest"
+
+import {
+  UNREAD_NOTE,
+  replaceInDraft,
+  shieldBlocks,
+  toDraft,
+  wrapMathEnvironments,
+} from "./quartoDraft"
+
+describe("replaceInDraft", () => {
+  it("keeps where each line came from", () => {
+    const draft = toDraft("a\nB1\nB2\nc\nD\ne")
+    expect(draft.lines).toEqual([1, 2, 3, 4, 5, 6])
+    // Two lines made one, and one made three
+    const out = replaceInDraft(draft, /^B1\nB2$|^D$/gm, (match) =>
+      match === "D" ? "x\ny\nz" : "b",
+    )
+    expect(out.text).toBe("a\nb\nc\nx\ny\nz\ne")
+    expect(out.lines).toEqual([1, 3, 4, 5, 5, 5, 6])
+    // Again, on what that gave, still by the first source's lines
+    const again = replaceInDraft(out, /^c$/gm, () => "c1\nc2")
+    expect(again.text.split("\n")).toHaveLength(again.lines.length)
+    expect(again.lines).toEqual([1, 3, 4, 4, 5, 5, 5, 6])
+    // Groups are passed as String.replace passes them, and no match
+    // changes nothing
+    const grouped = replaceInDraft(toDraft("k=v"), /(\w)=(\w)/g, (_, k, v) =>
+      [v, k].join("="),
+    )
+    expect(grouped).toEqual({ text: "v=k", lines: [1] })
+    expect(replaceInDraft(draft, /nope/g, () => "")).toEqual(draft)
+  })
+})
+
+describe("wrapMathEnvironments", () => {
+  it("writes LaTeX math environments as display math", () => {
+    const text = [
+      "Text.",
+      "",
+      "\\begin{align}",
+      "a &= b \\label{eq:a} \\\\",
+      "c &= d",
+      "\\end{align}",
+      "",
+      "\\begin{equation*} E = mc^2 \\end{equation*}",
+      "",
+      "$$",
+      "\\begin{aligned}",
+      "x",
+      "\\end{aligned}",
+      "$$",
+      "",
+      "```",
+      "\\begin{align}",
+      "\\end{align}",
+      "```",
+      "",
+      "\\begin{table}",
+      "\\end{table}",
+      "",
+      "\\begin{gather}",
+      "never closed",
+    ].join("\n")
+    const out = wrapMathEnvironments(text).split("\n")
+    expect(out).toHaveLength(text.split("\n").length)
+    expect(out.slice(2, 6)).toEqual([
+      "$$\\begin{align}",
+      "a &= b  \\\\",
+      "c &= d",
+      "\\end{align}$$",
+    ])
+    expect(out[7]).toBe("$$\\begin{equation*} E = mc^2 \\end{equation*}$$")
+    // In display math or code already, not math, or not closed: as it was
+    expect(out.slice(9)).toEqual(text.split("\n").slice(9))
+  })
+})
+
+describe("shieldBlocks", () => {
+  it("shows picked paragraphs as written", () => {
+    const draft = toDraft("One.\n\n\\foo{a}\n``` b\n\nThree.\n")
+    const { draft: out, shielded } = shieldBlocks(
+      draft,
+      (b) => b.first <= 4 && b.last >= 4,
+    )
+    expect(out.text).toBe(
+      [
+        "One.",
+        "",
+        UNREAD_NOTE,
+        "",
+        "````",
+        "\\foo{a}",
+        "``` b",
+        "````",
+        "",
+        "Three.",
+        "",
+      ].join("\n"),
+    )
+    expect(out.lines).toEqual([1, 2, 3, 3, 3, 3, 4, 4, 5, 6, 7])
+    expect(shielded).toEqual([{ line: 3, text: "\\foo{a}\n``` b" }])
+    // Not again, even if picked, and nothing picked changes nothing
+    const again = shieldBlocks(out, () => true)
+    expect(again.shielded.map((s) => s.text)).toEqual(["One.", "Three."])
+    expect(again.draft.text).toContain("````\n\\foo{a}\n``` b\n````")
+    expect(shieldBlocks(draft, () => false)).toEqual({ draft, shielded: [] })
+  })
+})

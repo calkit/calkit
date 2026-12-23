@@ -27,6 +27,19 @@ DRIVE_API_URL = "https://www.googleapis.com/drive/v3/files"
 # Without this, Drive says a file in a shared drive doesn't exist
 SHARED_DRIVE_PARAMS = {"supportsAllDrives": "true"}
 SLIDES_API_URL = "https://slides.googleapis.com/v1/presentations"
+DOCS_API_URL = "https://docs.googleapis.com/v1/documents"
+# The kinds of edits syncing a document makes, and so the only ones the hub
+# makes for someone through another collaborator's Google account
+DOCUMENT_EDITS = {
+    "insertText",
+    "deleteContentRange",
+    "updateTextStyle",
+    "updateParagraphStyle",
+    "createParagraphBullets",
+    "deleteParagraphBullets",
+    "insertTableRow",
+    "deleteTableRow",
+}
 
 
 class FileKind(NamedTuple):
@@ -1261,7 +1274,7 @@ def get_info(file: dict) -> dict:
 
 
 class Client:
-    """Google Drive and Slides, with a user's OAuth token, which needs
+    """Google Drive, Docs, and Slides, with a user's OAuth token, which needs
     only the ``drive.file`` scope.
     """
 
@@ -1367,6 +1380,65 @@ class Client:
         self._check(resp, "export the file")
         content: bytes = resp.content
         return content
+
+    def get_document(self, document_id: str) -> dict:
+        """What's in a Google Docs document's first tab, with where it is,
+        including suggestions, how many tabs it has, and its revision, for
+        editing it.
+        """
+        resp = self.http.get(
+            f"{DOCS_API_URL}/{document_id}",
+            params={
+                "includeTabsContent": "true",
+                # The only view whose positions can be edited at
+                "suggestionsViewMode": "SUGGESTIONS_INLINE",
+                "fields": "revisionId,tabs(childTabs(tabProperties(tabId)),"
+                "documentTab(body))",
+            },
+            timeout=60,
+        )
+        self._check(resp, "read the document")
+        document = resp.json()
+        tabs = document.get("tabs", [])
+        return {
+            "revision_id": document.get("revisionId"),
+            "n_tabs": sum(1 + len(t.get("childTabs", [])) for t in tabs),
+            "body": tabs[0]["documentTab"].get("body", {}) if tabs else {},
+        }
+
+    def edit_document(
+        self, document_id: str, requests: list[dict], revision_id: str
+    ) -> dict:
+        """Edit a Google Docs document, all or nothing, returning what
+        ``get_file_info`` does.
+
+        It's refused, as a conflict, if someone has edited the document
+        since ``revision_id``, since the edits' positions may be off.
+        """
+        for request in requests:
+            if len(request) != 1 or not set(request) <= DOCUMENT_EDITS:
+                raise GoogleError(
+                    "Only a document's text, styles, lists, and table rows "
+                    "can be edited",
+                    422,
+                )
+        resp = self.http.post(
+            f"{DOCS_API_URL}/{document_id}:batchUpdate",
+            json={
+                "requests": requests,
+                "writeControl": {"requiredRevisionId": revision_id},
+            },
+            timeout=120,
+        )
+        if resp.status_code == 400:
+            # Google doesn't say which it is
+            now = self.get_document(document_id)["revision_id"]
+            if now != revision_id:
+                raise GoogleError(
+                    "The document was edited in Google Docs meanwhile", 409
+                )
+        self._check(resp, "edit the document")
+        return self.get_file_info(document_id)
 
     def put_figure(
         self, presentation_id: str, figure_path: str, image_url: str

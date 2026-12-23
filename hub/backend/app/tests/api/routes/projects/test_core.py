@@ -1679,6 +1679,12 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
             self.calls.append(("export", file_id))
             return b"%PDF"
 
+        def get_document(self, file_id):
+            return {"revision_id": "r1", "n_tabs": 1, "body": {}}
+
+        def edit_document(self, file_id, requests, revision_id):
+            return self.get_file_info(file_id)
+
         def get_slides(self, file_id):
             return {"page_size": [720.0, 405.0], "slides": []}
 
@@ -1751,6 +1757,31 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
         )
         assert r.status_code == 200, r.text
         assert r.content == b"%PDF"
+        # Including to edit a document, which only reading a public project
+        # isn't enough for
+        reader = create_verified_user()
+        reader_headers = authentication_token_from_email(
+            client=client, email=reader.email, db=db
+        )
+        was_public = project.is_public
+        project.is_public = True
+        db.add(project)
+        db.commit()
+        for headers, status_code in [
+            (collab_headers, 200),
+            (reader_headers, 403),
+        ]:
+            r = client.get(f"{base}/google/docs/{pid}", headers=headers)
+            assert r.status_code == status_code, r.text
+            r = client.post(
+                f"{base}/google/docs/{pid}/edits",
+                headers=headers,
+                json={"requests": [], "revision_id": "r1"},
+            )
+            assert r.status_code == status_code, r.text
+        project.is_public = was_public
+        db.add(project)
+        db.commit()
         # A presentation nobody linked is reached through their own, which
         # they need to connect
         r = client.get(f"{base}/google/files/other", headers=collab_headers)

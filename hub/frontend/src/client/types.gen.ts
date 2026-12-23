@@ -2576,6 +2576,44 @@ export type GoogleComponentsPutResponse = {
 }
 
 /**
+ * GoogleDocument
+ *
+ * A Google Docs document's content, as the Docs API gives it.
+ */
+export type GoogleDocument = {
+  /**
+   * Revision Id
+   */
+  revision_id?: string | null
+  /**
+   * N Tabs
+   */
+  n_tabs: number
+  /**
+   * Body
+   */
+  body: {
+    [key: string]: unknown
+  }
+}
+
+/**
+ * GoogleDocumentEditsPost
+ */
+export type GoogleDocumentEditsPost = {
+  /**
+   * Requests
+   */
+  requests: Array<{
+    [key: string]: unknown
+  }>
+  /**
+   * Revision Id
+   */
+  revision_id: string
+}
+
+/**
  * GoogleFigurePut
  */
 export type GoogleFigurePut = {
@@ -11433,6 +11471,70 @@ export type PutUserGooglePresentationComponentsResponses = {
 export type PutUserGooglePresentationComponentsResponse =
   PutUserGooglePresentationComponentsResponses[keyof PutUserGooglePresentationComponentsResponses]
 
+export type GetUserGoogleDocumentData = {
+  body?: never
+  path: {
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/user/google/docs/{file_id}"
+}
+
+export type GetUserGoogleDocumentErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserGoogleDocumentError =
+  GetUserGoogleDocumentErrors[keyof GetUserGoogleDocumentErrors]
+
+export type GetUserGoogleDocumentResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleDocument
+}
+
+export type GetUserGoogleDocumentResponse =
+  GetUserGoogleDocumentResponses[keyof GetUserGoogleDocumentResponses]
+
+export type PostUserGoogleDocumentEditsData = {
+  body: GoogleDocumentEditsPost
+  path: {
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/user/google/docs/{file_id}/edits"
+}
+
+export type PostUserGoogleDocumentEditsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostUserGoogleDocumentEditsError =
+  PostUserGoogleDocumentEditsErrors[keyof PostUserGoogleDocumentEditsErrors]
+
+export type PostUserGoogleDocumentEditsResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleFile
+}
+
+export type PostUserGoogleDocumentEditsResponse =
+  PostUserGoogleDocumentEditsResponses[keyof PostUserGoogleDocumentEditsResponses]
+
 export type GetUserGoogleFileExportData = {
   body?: never
   path: {
@@ -15028,6 +15130,86 @@ export type PutProjectGoogleFileComponentsResponses = {
 
 export type PutProjectGoogleFileComponentsResponse =
   PutProjectGoogleFileComponentsResponses[keyof PutProjectGoogleFileComponentsResponses]
+
+export type GetProjectGoogleDocumentData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/google/docs/{file_id}"
+}
+
+export type GetProjectGoogleDocumentErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectGoogleDocumentError =
+  GetProjectGoogleDocumentErrors[keyof GetProjectGoogleDocumentErrors]
+
+export type GetProjectGoogleDocumentResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleDocument
+}
+
+export type GetProjectGoogleDocumentResponse =
+  GetProjectGoogleDocumentResponses[keyof GetProjectGoogleDocumentResponses]
+
+export type PostProjectGoogleDocumentEditsData = {
+  body: GoogleDocumentEditsPost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/google/docs/{file_id}/edits"
+}
+
+export type PostProjectGoogleDocumentEditsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectGoogleDocumentEditsError =
+  PostProjectGoogleDocumentEditsErrors[keyof PostProjectGoogleDocumentEditsErrors]
+
+export type PostProjectGoogleDocumentEditsResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleFile
+}
+
+export type PostProjectGoogleDocumentEditsResponse =
+  PostProjectGoogleDocumentEditsResponses[keyof PostProjectGoogleDocumentEditsResponses]
 
 export type PostProjectOverleafPublicationData = {
   body: BodyProjectsPostProjectOverleafPublication

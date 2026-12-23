@@ -95,13 +95,13 @@ export function wrapMathEnvironments(text: string): string {
 const LIST_ITEM = /^\s*-(\s|$)/
 
 /**
- * A draft without the lines of its front matter that name the files given,
- * e.g., a bibliography that isn't there, and where in the source those
- * were. No line is added or removed.
+ * A draft without the lines of its front matter that name the files
+ * picked, e.g., a bibliography that isn't there, and where in the source
+ * those were. No line is added or removed.
  */
 export function dropFrontMatterFiles(
   draft: Draft,
-  names: Set<string>,
+  pick: (name: string) => boolean,
 ): { draft: Draft; dropped: { line: number; name: string }[] } {
   const lines = draft.text.split("\n")
   const dropped: { line: number; name: string }[] = []
@@ -111,7 +111,7 @@ export function dropFrontMatterFiles(
     const value = /^\s*(?:-|[\w-]+:)\s*(.*?)\s*$/
       .exec(lines[i])?.[1]
       .replace(/^(["'])(.*)\1$/, "$2")
-    if (!value || !names.has(value)) continue
+    if (!value || !pick(value)) continue
     dropped.push({ line: draft.lines[i], name: value })
     const item = LIST_ITEM.test(lines[i])
     lines[i] = ""

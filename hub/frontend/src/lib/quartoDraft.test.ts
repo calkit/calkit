@@ -196,9 +196,8 @@ describe("dropFrontMatterFiles", () => {
         "bibliography: ../refs.bib",
       ].join("\n"),
     )
-    const out = dropFrontMatterFiles(
-      draft,
-      new Set(["../refs.bib", "style.csl"]),
+    const out = dropFrontMatterFiles(draft, (name) =>
+      ["../refs.bib", "style.csl"].includes(name),
     )
     expect(out.dropped).toEqual([
       { line: 3, name: "../refs.bib" },
@@ -219,14 +218,20 @@ describe("dropFrontMatterFiles", () => {
     expect(out.draft.lines).toEqual(draft.lines)
     // One of a list, then the last of it, which takes its key along
     const listed = toDraft("---\nbibliography:\n  - a.bib\n  - b.bib\n---\n")
-    const one = dropFrontMatterFiles(listed, new Set(["a.bib"]))
+    const one = dropFrontMatterFiles(listed, (name) => ["a.bib"].includes(name))
     expect(one.draft.text).toBe("---\nbibliography:\n\n  - b.bib\n---\n")
-    const both = dropFrontMatterFiles(listed, new Set(["a.bib", "b.bib"]))
+    const both = dropFrontMatterFiles(listed, (name) =>
+      ["a.bib", "b.bib"].includes(name),
+    )
     expect(both.draft.text).toBe("---\n\n\n\n---\n")
     expect(both.dropped.map((d) => d.line)).toEqual([3, 4])
     // None named, or no front matter, changes nothing
-    expect(dropFrontMatterFiles(draft, new Set(["x.bib"])).draft).toBe(draft)
+    expect(
+      dropFrontMatterFiles(draft, (name) => ["x.bib"].includes(name)).draft,
+    ).toBe(draft)
     const bare = toDraft("bibliography: a.bib\n")
-    expect(dropFrontMatterFiles(bare, new Set(["a.bib"])).draft).toBe(bare)
+    expect(
+      dropFrontMatterFiles(bare, (name) => ["a.bib"].includes(name)).draft,
+    ).toBe(bare)
   })
 })

@@ -53,8 +53,8 @@ const unread = new Map<string, Map<string, string>>()
 // Those that only rendered with their raw LaTeX shown as written, which
 // every render after does
 const latexShown = new Set<string>()
-// Files each one's front matter names that aren't there, as it names them,
-// with what Quarto said, which every render after leaves out
+// Files each one's front matter names that aren't there or can't be read,
+// by path, with what Quarto said, which every render after leaves out
 const missing = new Map<string, Map<string, string>>()
 // Files copied to where Quarto looks for them, by where they are: it joins
 // a document's folder onto the path in the project of a bibliography or
@@ -351,20 +351,32 @@ async function renderDraft(
     }
     return shielded
   }
-  // A document without the files given that its front matter names, which
-  // aren't there
-  const dropFiles = (docPath: string, names: Map<string, string>) => {
+  // A path in the project, from one a document in a folder names
+  const getProjectPath = (dir: string, name: string) => {
+    const parts: string[] = []
+    for (const part of `${dir}/${getFilePath(name)}`.split("/")) {
+      if (part === "..") parts.pop()
+      else if (part && part !== ".") parts.push(part)
+    }
+    return parts.join("/")
+  }
+  const getDir = (docPath: string) =>
+    docPath.includes("/") ? docPath.slice(0, docPath.lastIndexOf("/")) : ""
+  // A document without the files given, by path, that its front matter
+  // names, each with why it's left out
+  const dropFiles = (docPath: string, files: Map<string, string>) => {
     const current = working.get(docPath) ?? drafts.get(docPath)
     if (!current) return false
-    const { draft, dropped } = dropFrontMatterFiles(
-      current,
-      new Set(names.keys()),
+    const dir = getDir(docPath)
+    const { draft, dropped } = dropFrontMatterFiles(current, (name) =>
+      files.has(getProjectPath(dir, name)),
     )
     if (!dropped.length) return false
     working.set(docPath, draft)
     vfs_add_file(docPath, draft.text)
     for (const { line, name } of dropped) {
-      const message = `Not in draft: ${names.get(name)}`
+      const why = files.get(getProjectPath(dir, name))
+      const message = `Not in draft: ${name}: ${why}`
       problems.push({ path: docPath, line, column: 1, message })
     }
     return true
@@ -391,37 +403,38 @@ async function renderDraft(
       )
     }
   }
-  // Whether a file Quarto says it can't find was dealt with: copied to
-  // where it looks, or, if it's not there at all, left out
+  // Whether a bibliography or citation style Quarto says it can't find or
+  // read was dealt with: copied to where it looks, or else left out
   const recoverFile = (error: string) => {
-    const found = /(Bibliography|CSL style) file '([^']+)' not found/.exec(
-      error,
-    )
+    const found =
+      /(?:Bibliography|CSL style) file '([^']+)' (not found)/.exec(error) ??
+      /Failed to parse (?:bibliography|CSL style) '([^']+)': ([^\n]*)/.exec(
+        error,
+      )
     if (!found) return false
-    const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""
-    const named = getFilePath(found[2])
-    const parts: string[] = []
-    for (const part of named.split("/")) {
-      if (part === "..") parts.pop()
-      else if (part !== ".") parts.push(part)
-    }
-    const sought = parts.join("/")
+    const dir = getDir(path)
+    const sought = getProjectPath("", found[1])
     // Where it is, if the document's folder was joined onto its path in
     // the project
     const there =
       dir && sought.startsWith(`${dir}/`) ? sought.slice(dir.length + 1) : null
-    const text = there && !copies.has(there) ? readText(there) : null
+    const text =
+      there && found[2] === "not found" && !copies.has(there)
+        ? readText(there)
+        : null
     if (there && text !== null) {
       copies.set(there, sought)
       vfs_add_file(sought, text)
       return true
     }
-    const name =
-      dir && named.startsWith(`${dir}/`) ? named.slice(dir.length + 1) : named
-    const what = `${found[1].toLowerCase()} file ${name} not found`
-    if (!dropFiles(path, new Map([[name, what]]))) return false
+    // By where it's sought and, if that's a copy, where it is
+    const files = new Map([[sought, found[2]]])
+    for (const [real, copy] of copies) {
+      if (copy === sought) files.set(real, found[2])
+    }
+    if (!dropFiles(path, files)) return false
     if (!missing.has(path)) missing.set(path, new Map())
-    missing.get(path)!.set(name, what)
+    for (const [file, why] of files) missing.get(path)!.set(file, why)
     return true
   }
   // Rendered, again each time a file it couldn't find is dealt with

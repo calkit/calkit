@@ -23,8 +23,8 @@ Calkit keeps your calculations connected to your documents and collaborators.
 
 Are you tired of copying and pasting figures and results from Jupyter
 Notebooks into Overleaf, worrying if you missed anything?
-Do you want to do the analysis in a GitHub repo but your collaborators
-prefer Microsoft Word?
+Do you want to do the analysis and writing in a GitHub repo but your
+collaborators prefer writing in Microsoft Word?
 Want to reproduce a figure from an old slide deck but lost
 track of how it was made?
 

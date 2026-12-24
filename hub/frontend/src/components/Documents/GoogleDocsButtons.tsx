@@ -22,6 +22,8 @@ interface GoogleDocsButtonsProps {
   ownerName: string
   projectName: string
   canSync: boolean
+  // Called once the file may have changed
+  onSynced: () => void
 }
 
 export default function GoogleDocsButtons({
@@ -30,6 +32,7 @@ export default function GoogleDocsButtons({
   ownerName,
   projectName,
   canSync,
+  onSynced,
 }: GoogleDocsButtonsProps) {
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
@@ -51,7 +54,8 @@ export default function GoogleDocsButtons({
       for (const warning of warnings) {
         showToast("Synced with a warning", warning, "warning")
       }
-      // Whatever shows the file, e.g., its preview and the project's files
+      onSynced()
+      // Whatever else shows the file, e.g., the project's files
       return queryClient.invalidateQueries({
         queryKey: ["projects", ownerName, projectName],
       })

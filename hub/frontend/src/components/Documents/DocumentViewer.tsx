@@ -627,6 +627,10 @@ function useSourceComments(
     pendingPanel,
     isLoading: enabled && source === null,
     reloadKey,
+    reload: () => {
+      setReadKey((k) => k + 1)
+      setReloadKey((k) => k + 1)
+    },
     pending,
     accept,
     reject,
@@ -1818,6 +1822,7 @@ export default function DocumentViewer({
             ownerName={ownerName}
             projectName={projectName}
             canSync={canWriteLatest}
+            onSynced={source.reload}
           />
         )}
         {canWriteLatest && (

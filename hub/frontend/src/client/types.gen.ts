@@ -8781,6 +8781,10 @@ export type SuggestionState = {
    */
   needs_user?: boolean
   /**
+   * Has Access
+   */
+  has_access?: boolean
+  /**
    * Doc Path
    */
   doc_path?: string | null
@@ -9230,6 +9234,10 @@ export type TodoCreated = {
    */
   needs_user?: boolean
   /**
+   * Has Access
+   */
+  has_access?: boolean
+  /**
    * Doc Path
    */
   doc_path?: string | null
@@ -9561,6 +9569,10 @@ export type TodoPublic = {
    * Needs User
    */
   needs_user?: boolean
+  /**
+   * Has Access
+   */
+  has_access?: boolean
   /**
    * Doc Path
    */

@@ -9386,13 +9386,13 @@ def post_project_google_document_edits(
     """Edit a project's Google Docs document, unless someone else has since
     the revision the edits are for.
     """
-    client = _get_project_google_client(
-        session, owner_name, project_name, file_id, current_user, "write"
+    info = users.edit_google_document(
+        lambda: _get_project_google_client(
+            session, owner_name, project_name, file_id, current_user, "write"
+        ),
+        file_id,
+        req,
     )
-    try:
-        info = client.edit_document(file_id, req.requests, req.revision_id)
-    except calkit.google.GoogleError as e:
-        users.raise_google_error(e)
     return GoogleFile.model_validate(info)
 
 

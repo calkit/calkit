@@ -2339,7 +2339,22 @@ def test_edit_document(monkeypatch):
                 },
             )
         assert params["suggestionsViewMode"] == "SUGGESTIONS_INLINE"
-        tab = {"documentTab": {"body": {"content": [1]}}}
+        size = {"width": {"magnitude": 90}, "height": {"magnitude": 45}}
+        image = {"size": size, "imageProperties": {"contentUri": "secret"}}
+        tab = {
+            "documentTab": {
+                "body": {"content": [1]},
+                "documentStyle": {
+                    "pageSize": {"width": {"magnitude": 612}},
+                    "marginLeft": {"magnitude": 72},
+                    "marginRight": {"magnitude": 72},
+                },
+                "inlineObjects": {
+                    "a": {"inlineObjectProperties": {"embeddedObject": image}},
+                    "b": {},
+                },
+            }
+        }
         return respond(
             200, {"revisionId": revision, "tabs": [{**tab, "childTabs": [1]}]}
         )
@@ -2355,6 +2370,8 @@ def test_edit_document(monkeypatch):
         "revision_id": "r1",
         "n_tabs": 2,
         "body": {"content": [1]},
+        "text_width": 468,
+        "image_sizes": {"a": [90, 45], "b": [0, 0]},
     }
     edits = [{"insertText": {}}]
     assert client.edit_document("d", edits, "r1")["modified_time"] == "t1"
@@ -2368,7 +2385,23 @@ def test_edit_document(monkeypatch):
         assert e.value.status_code == status_code
     # Only what a sync needs is let through
     n = len(posted)
-    for request in [{"insertInlineImage": {}}, {}, {"insertText": 1, "x": 2}]:
+    for request in [{"insertPageBreak": {}}, {}, {"insertText": 1, "x": 2}]:
         with pytest.raises(GoogleError, match="Only a document"):
             client.edit_document("d", [request], "r1")
+    # Including images from anywhere else
+    urls = {"a.png": "https://objects.test/a"}
+    for request in [
+        {"insertInlineImage": {"uri": "https://x.test/a.png"}},
+        {"replaceImage": {"uri": "b.png"}},
+        {"replaceImage": {}},
+        {"replaceImage": {"uri": ["a.png"]}},
+        {"replaceImage": 1},
+    ]:
+        with pytest.raises(GoogleError, match="No image was sent"):
+            client.edit_document("d", [request], "r1", urls)
     assert len(posted) == n
+    request = {"insertInlineImage": {"uri": "a.png", "location": 1}}
+    client.edit_document("d", [request], "r1", urls)
+    assert posted[-1]["requests"] == [
+        {"insertInlineImage": {"uri": urls["a.png"], "location": 1}}
+    ]

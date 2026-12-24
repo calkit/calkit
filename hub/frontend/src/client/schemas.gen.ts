@@ -15354,6 +15354,11 @@ export const SuggestionStateSchema = {
       title: "Needs User",
       default: false,
     },
+    has_access: {
+      type: "boolean",
+      title: "Has Access",
+      default: true,
+    },
     doc_path: {
       anyOf: [
         {
@@ -16174,6 +16179,11 @@ export const TodoCreatedSchema = {
       title: "Needs User",
       default: false,
     },
+    has_access: {
+      type: "boolean",
+      title: "Has Access",
+      default: true,
+    },
     doc_path: {
       anyOf: [
         {
@@ -16910,6 +16920,11 @@ export const TodoPublicSchema = {
       type: "boolean",
       title: "Needs User",
       default: false,
+    },
+    has_access: {
+      type: "boolean",
+      title: "Has Access",
+      default: true,
     },
     doc_path: {
       anyOf: [

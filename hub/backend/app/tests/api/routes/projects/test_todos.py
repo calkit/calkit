@@ -559,9 +559,24 @@ def test_todos(track: MagicMock, client: TestClient, db: Session) -> None:
         )
         resp = client.get("/user/todos", headers=later_headers)
         assert [t["title"] for t in resp.json()] == ["Later"]
+        assert resp.json()[0]["has_access"]
         db.expire_all()
         todo = db.exec(select(Todo).where(Todo.title == "Later")).one()
         assert todo.assignee_user_id == later.id
+        # Still listed once they've lost access, but not theirs to change
+        later_url = f"{base}/{todo.number}"
+        row = db.get(UserProjectAccess, (later.id, project.id))
+        assert row is not None
+        db.delete(row)
+        db.commit()
+        resp = client.get("/user/todos", headers=later_headers)
+        assert [(t["title"], t["has_access"]) for t in resp.json()] == [
+            ("Later", False)
+        ]
+        resp = client.patch(
+            later_url, json={"lane": "in_progress"}, headers=later_headers
+        )
+        assert resp.status_code == 403
         # GitHub issues are listed as to-dos, for writers, without the pull
         # requests among them, and kept in step both ways
         routes = "app.api.routes.projects"

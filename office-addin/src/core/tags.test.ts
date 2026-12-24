@@ -91,7 +91,7 @@ describe("tags", () => {
     // Names are unique within a kind, so a result's isn't values'
     expect(() =>
       resolveComponent(getComponent("calkit:?kind=values&name=wake"), names),
-    ).toThrow("no values is named");
+    ).toThrow("no values is named 'wake', but a result is");
     const value = resolveComponent(
       getComponent("calkit:?kind=value&name=u&format=.1f"),
       names,

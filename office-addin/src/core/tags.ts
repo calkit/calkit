@@ -337,7 +337,11 @@ export function resolveComponent(
   }
   const found = names[component.kind]?.[component.name];
   if (!found) {
-    throw new Error(`no ${component.kind} is named '${component.name}'`);
+    const other = Object.keys(names).find((k) => names[k][component.name!]);
+    throw new Error(
+      `no ${component.kind} is named '${component.name}'` +
+        (other ? `, but a ${other} is` : ""),
+    );
   }
   const [path, nameKey] = found;
   return {

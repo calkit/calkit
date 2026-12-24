@@ -391,12 +391,12 @@ stages:
     deps:
     - path: calkit/cli/latex.py
       hash: md5
-      md5: 85b3b44c6845f452681e51e96f33bfb5
-      size: 202562
+      md5: aa012ef2f91b6802fd87f2ccd2095c55
+      size: 202770
     - path: calkit/docx.py
       hash: md5
-      md5: 06fea26c40106c38f59f7100cf9b5108
-      size: 99965
+      md5: 2f7d861a70676fa7e85be9877e39b75a
+      size: 100266
     - path: calkit/latex.py
       hash: md5
       md5: 93e1dd5363e6af440ea26fc9e30494f1
@@ -431,8 +431,8 @@ stages:
       size: 5103
     - path: scripts/uv.lock
       hash: md5
-      md5: 7ca138e659672a61772c9c21e7461e5b
-      size: 866351
+      md5: 9fd17a480e72bc932dfa4276d6a0463e
+      size: 866436
     outs:
     - path: results/latex-word-round-trip.json
       hash: md5
@@ -468,8 +468,8 @@ stages:
       size: 5
     - path: scripts/uv.lock
       hash: md5
-      md5: 7ca138e659672a61772c9c21e7461e5b
-      size: 866351
+      md5: 9fd17a480e72bc932dfa4276d6a0463e
+      size: 866436
     outs:
     - path: images/latex/sizes.json
       hash: md5

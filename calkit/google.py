@@ -227,6 +227,13 @@ def get_export_mime_type(kind: str, path: str) -> str:
     return file_kind.export_mime_types[ext]
 
 
+def get_sync_path(file_id: str) -> str:
+    """Where what a synced file and its copy in Google last had in common is
+    recorded.
+    """
+    return f".calkit/google/syncs/{file_id}.json"
+
+
 def get_edit_time_path(file_id: str) -> str:
     """Where the time a file was last edited is recorded, relative to the
     project, which a stage exporting it depends on.
@@ -1154,6 +1161,13 @@ def add_docx_comments(markdown: str, docx: bytes) -> str:
         starts.append(starts[-1] + len(c))
     paragraphs = doc.paragraph_texts
     paragraph_chars = [get_chars(p) for p in paragraphs]
+    with_images = doc.paragraphs_with_images
+    # Those with only an image
+    image_blocks = [
+        k
+        for k, b in enumerate(blocks)
+        if not block_chars[k] and any("![" in ln.text for ln in b.lines)
+    ]
     n_chars = sum(map(len, paragraph_chars))
     # Google repeats a thread for each table row it covers
     threads: dict[tuple, list[tuple[int, calkit.latex.TexComment]]] = {}
@@ -1174,6 +1188,21 @@ def add_docx_comments(markdown: str, docx: bytes) -> str:
         )
         # An empty block has the same start as the next, which has the text
         i = bisect.bisect_right(starts, near if at < 0 else at) - 1
+        # Except one on an image, which has none
+        if at < 0:
+            closest = min(
+                (abs(starts[k] - near) for k in image_blocks), default=0
+            )
+            beside = [
+                k for k in image_blocks if abs(starts[k] - near) == closest
+            ]
+            # Several with no text between them are in the same order in both
+            n_before = 0
+            while n - n_before > 0 and not paragraph_chars[n - n_before - 1]:
+                n_before += 1
+            rank = len(with_images & set(range(n - n_before, n)))
+            if beside:
+                i = beside[min(rank, len(beside) - 1)]
         end = starts[i] + len(block_chars[i])
         # Without one, it's about the whole paragraph, which may be only
         # part of the block, e.g., a table's cell
@@ -2077,10 +2106,12 @@ def get_file_response(
     wdir: str | None = None,
     connect: bool = True,
     link: bool = False,
+    service: str = "files",
     **kwargs: Any,
 ) -> Any:
     """Return the hub's response to a request about a Google Workspace
-    file, e.g., ``suffix="/export"``, made of the project's route, which
+    file, e.g., ``suffix="/export"``, or ``service="docs"`` for what only a
+    Google Docs document has, made of the project's route, which
     reaches it through the Google account of whoever linked it to the
     project, or otherwise of the user's own.
 
@@ -2116,13 +2147,13 @@ def get_file_response(
     if project is not None:
         try:
             return request(
-                f"/projects/{project}/google/files/{file_id}{suffix}",
+                f"/projects/{project}/google/{service}/{file_id}{suffix}",
                 **kwargs,
             )
         except requests.HTTPError as e:
             if e.response is None or e.response.status_code not in (403, 404):
                 raise
-    path = f"/user/google/files/{file_id}{suffix}"
+    path = f"/user/google/{service}/{file_id}{suffix}"
     if not connect:
         return link_to_project(request(path, **kwargs))
     try:

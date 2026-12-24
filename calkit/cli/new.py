@@ -1627,6 +1627,49 @@ def new_google_slides(
     )
 
 
+@new_app.command(name="google-docs-sync")
+def new_google_docs_sync(
+    url: Annotated[str, typer.Argument(help="The document's URL.")],
+    path: Annotated[
+        str,
+        typer.Argument(
+            help="Markdown file to keep the same as it, e.g., "
+            "'docs/methods.md'."
+        ),
+    ],
+    no_comments: Annotated[
+        bool,
+        typer.Option(
+            "--no-comments", help="Leave its comments out of the file."
+        ),
+    ] = False,
+    overwrite: Annotated[
+        bool,
+        typer.Option(
+            "--overwrite",
+            help="Replace a file that's different from the document.",
+        ),
+    ] = False,
+    no_commit: Annotated[bool, typer.Option("--no-commit")] = False,
+) -> None:
+    """Keep a Markdown file the same as a Google Docs document, so it can be
+    edited in either place.
+
+    The file is written from the document, and 'calkit sync' then brings
+    edits in from Google Docs and sends the project's. To only bring them in,
+    use 'calkit import google-docs'.
+    """
+    from calkit.syncs import new_google_docs_sync
+
+    new_google_docs_sync(
+        url,
+        path,
+        comments=not no_comments,
+        overwrite=overwrite,
+        no_commit=no_commit,
+    )
+
+
 @new_app.command("question")
 def new_question(
     question: str,

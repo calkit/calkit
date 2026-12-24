@@ -111,6 +111,7 @@ import PdfAnnotator, {
 import PublicationComponents from "../Publications/PublicationComponents"
 import PublicationView from "../Publications/PublicationView"
 import ArtifactReleasesPanel from "../Releases/ArtifactReleasesPanel"
+import GoogleDocsButtons from "./GoogleDocsButtons"
 
 // The viewer's state in the URL, so a link opens it as it was
 export interface ViewerSearch {
@@ -626,6 +627,10 @@ function useSourceComments(
     pendingPanel,
     isLoading: enabled && source === null,
     reloadKey,
+    reload: () => {
+      setReadKey((k) => k + 1)
+      setReloadKey((k) => k + 1)
+    },
     pending,
     accept,
     reject,
@@ -1809,6 +1814,16 @@ export default function DocumentViewer({
               onClick={onEdit}
             />
           </Tooltip>
+        )}
+        {doc.googleDocUrl && (
+          <GoogleDocsButtons
+            url={doc.googleDocUrl}
+            path={doc.sourcePath ?? doc.path}
+            ownerName={ownerName}
+            projectName={projectName}
+            canSync={canWriteLatest}
+            onSynced={source.reload}
+          />
         )}
         {canWriteLatest && (
           <Button

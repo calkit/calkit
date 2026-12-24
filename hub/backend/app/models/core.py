@@ -2323,6 +2323,8 @@ class Document(_DeclaredArtifact):
     source_path: str | None = None
     # The kind of that stage, e.g., myst, which says how it's written
     stage_kind: str | None = None
+    # The Google Docs document it's kept the same as, if any
+    google_doc_url: str | None = None
 
 
 # The kinds a publication can be are the CLI's: it's what writes and reads

@@ -16,7 +16,11 @@ describe("listDocuments", () => {
   it("lists every document in one shape with what shows and edits each", () => {
     const docs = listDocuments(
       [
-        { path: "notes/plan.md", title: "Plan" },
+        {
+          path: "notes/plan.md",
+          title: "Plan",
+          google_doc_url: "https://docs.google.com/document/d/x/edit",
+        },
         {
           path: "docs",
           title: "Docs",
@@ -53,6 +57,7 @@ describe("listDocuments", () => {
     expect(byPath["notes/plan.md"]).toMatchObject({
       category: null,
       sourcePath: "notes/plan.md",
+      googleDocUrl: "https://docs.google.com/document/d/x/edit",
       built: null,
       stale: false,
     })

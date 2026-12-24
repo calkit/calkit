@@ -56,6 +56,9 @@ _STAGE_STATUS_CACHE_MAX = 64
 # missing outputs: objects deleted from storage after an entry was written
 # (the SHA pins everything in the tree itself).
 _STAGE_STATUS_CACHE_TTL_S = 600
+# In the shared cache's keys, so changing how statuses are worked out drops
+# those computed before
+_STAGE_STATUS_CACHE_VERSION = "stage-statuses-v2"
 # Statuses, plus the md5s of the outputs they found missing from storage
 _CachedStatuses = tuple[dict[str, "StageStatus"], list[str]]
 _stage_status_cache: "OrderedDict[str, tuple[float, _CachedStatuses]]" = (
@@ -121,6 +124,20 @@ def _declared_paths(dvc_stage: dict[str, Any] | None, key: str) -> set[str]:
             if isinstance(name, str) and "${" not in name:
                 paths.add(name.rstrip("/"))
     return paths
+
+
+def _has_templated_paths(dvc_stage: dict[str, Any] | None, key: str) -> bool:
+    """Whether a dvc.yaml stage declares any templated ``deps`` or ``outs``."""
+    if not isinstance(dvc_stage, dict):
+        return False
+    definition = dvc_stage.get("do", dvc_stage)
+    if not isinstance(definition, dict):
+        return False
+    return any(
+        isinstance(name, str) and "${" in name
+        for item in definition.get(key) or []
+        for name in (list(item) if isinstance(item, dict) else [item])
+    )
 
 
 def _safe_yaml_load(data: bytes) -> dict | None:
@@ -299,7 +316,7 @@ def _stage_status_cache_get(cache_key: str) -> _CachedStatuses | None:
     # Missing from this worker's memory doesn't mean nobody has computed it:
     # with several workers, the odds are it was another one. Fall through to
     # the shared cache before paying for the object-storage checks again.
-    shared_key = cache.make_key("stage-statuses", cache_key)
+    shared_key = cache.make_key(_STAGE_STATUS_CACHE_VERSION, cache_key)
     shared = cache.get_json(shared_key)
     if shared is None:
         return None
@@ -334,7 +351,7 @@ def _stage_status_cache_put(cache_key: str, value: _CachedStatuses) -> None:
             _stage_status_cache.popitem(last=False)
     statuses, missing_md5s = value
     cache.set_json(
-        cache.make_key("stage-statuses", cache_key),
+        cache.make_key(_STAGE_STATUS_CACHE_VERSION, cache_key),
         {
             "statuses": {k: v.model_dump() for k, v in statuses.items()},
             "missing_md5s": missing_md5s,
@@ -617,10 +634,21 @@ def compute_stage_statuses(
         stage_wdir = (
             yaml_stage.get("wdir") if isinstance(yaml_stage, dict) else None
         )
+        # DVC only reads locked hashes for deps dvc.yaml still declares, so
+        # one dropped since, e.g., calkit.yaml, can't make the stage stale.
+        # A templated declaration can't be matched, so keeps them all.
+        declared_deps = _declared_paths(yaml_stage, "deps")
+        if _has_templated_paths(yaml_stage, "deps"):
+            declared_deps = None
         for dep in lock_stage.get("deps") or []:
             dep_path = dep.get("path")
             lock_md5 = dep.get("md5") or dep.get("hash")
             if not dep_path:
+                continue
+            if (
+                declared_deps is not None
+                and dep_path.rstrip("/") not in declared_deps
+            ):
                 continue
             project_path = posixpath.normpath(
                 posixpath.join(str(stage_wdir or ""), dep_path)

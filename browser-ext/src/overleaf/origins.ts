@@ -42,6 +42,7 @@ import {
 } from "./index";
 import { problemLine, checkCitations } from "./citations";
 import { showInRail } from "./sidebar";
+import { askAgent } from "./terminals";
 
 /** All the data that can be uploaded with a script, as the hub allows. */
 const MAX_SCRIPT_DATA_BYTES = 50_000_000;
@@ -750,6 +751,89 @@ function renderDefineOrigin(
     clear(inline).append(input, el("div", { class: "row" }, [hint, save]));
     input.focus();
   };
+  const showNewScript = () => {
+    const owner = link.project_owner_name;
+    const project = link.project_name;
+    const kind = citation.kind;
+    const name = target.split("/").pop() ?? "";
+    const scriptName = textInput({ placeholder: "Script, e.g., plot.py" });
+    scriptName.value = `${
+      kind === "table" ? "make" : kind === "value" ? "compute" : "plot"
+    }_${name.replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_]/g, "_")}.py`;
+    const create = el("button", { class: "action", text: "Create" });
+    const message = el("div", { class: "small" });
+    create.addEventListener("click", async () => {
+      const scriptPath = scriptName.value.trim();
+      create.disabled = true;
+      clear(message).append(loading("Creating"));
+      try {
+        await prepare();
+        // Made outside the paper's folder, which syncs with Overleaf, and
+        // shown from there, except a value, which is read where it's made
+        const produces =
+          kind !== "value" &&
+          link.path &&
+          link.path !== "." &&
+          target.startsWith(`${link.path}/`)
+            ? `${kind === "table" ? "tables" : "figures"}/${name}`
+            : target;
+        const key = kind === "value" ? citation.key : undefined;
+        await send({
+          type: "local.newScript",
+          project: `${owner}/${project}`,
+          path: scriptPath,
+          text:
+            kind === "value"
+              ? getNewValueScript(
+                  produces,
+                  key ?? "",
+                  starterValues.get(`${target}:${key}`),
+                )
+              : kind === "table"
+              ? getNewTableScript(produces)
+              : getNewFigureScript(produces),
+        });
+        const saved = await send({
+          type: "project.stageFromScriptOrNotebook",
+          owner,
+          project,
+          scriptPath,
+          shows: target,
+          produces,
+          save: true,
+        });
+        clear(message).append(
+          el("span", {
+            class: "dim",
+            text: `Added stage ${saved.stage_name}`,
+          }),
+        );
+        openScriptEditor(link, {
+          stage: saved.stage_name,
+          source: scriptPath,
+          path: saved.produces ?? produces,
+          key,
+          run: true,
+        });
+      } catch (e) {
+        clear(message).append(
+          errorMessage(e instanceof Error ? e.message : String(e)),
+        );
+        create.disabled = false;
+      }
+    });
+    scriptName.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !create.disabled) {
+        create.click();
+      }
+    });
+    clear(inline).append(
+      scriptName,
+      el("div", { class: "actions" }, [create]),
+      message,
+    );
+    scriptName.focus();
+  };
   // Data is collected rather than created, e.g., in a lab
   const createdText = isData(target) ? "Collected" : "Created";
   const recordCreated = async () => {
@@ -780,6 +864,17 @@ function renderDefineOrigin(
     ],
     ["Imported", showImport],
   ];
+  // A figure, table, or value nothing makes yet can start from a new
+  // script, edited beside it, when the project's on this machine
+  if (
+    link.local_path &&
+    !upstream &&
+    ((citation.kind === "figure" && FIGURE_RE.test(target)) ||
+      (citation.kind === "table" && TABLE_DATA_RE.test(target)) ||
+      (citation.kind === "value" && citation.key && VALUE_DATA_RE.test(target)))
+  ) {
+    choices.unshift(["New script", showNewScript]);
+  }
   // Something exported, e.g., a PNG, comes from a file a person made
   if (!canBeCreatedByPerson(target)) {
     choices.push([
@@ -789,6 +884,28 @@ function renderDefineOrigin(
   }
   if (canBeCreatedByPerson(target)) {
     choices.push([createdText, () => void recordCreated()]);
+  }
+  // An agent on this machine can find what makes it, or write that
+  if (link.local_path) {
+    const shown =
+      citation.kind === "value" && citation.key
+        ? `${citation.key} in ${target}`
+        : target;
+    choices.push([
+      "Ask Claude",
+      () =>
+        askAgent(
+          link,
+          upstream
+            ? `${target} goes into what the paper shows, but the project ` +
+                "doesn't say where it comes from. Find what makes it and " +
+                "add it to the pipeline, or ask me where it came from and " +
+                "record that."
+            : `The paper shows ${shown}, but nothing in the pipeline ` +
+                "makes it. Find what makes it, or write a script that " +
+                "does, add it to the pipeline, and run it.",
+        ),
+    ]);
   }
   // What likely makes it, e.g., a notebook that writes it, read on this
   // machine, each opening its form filled in, to confirm
@@ -946,6 +1063,88 @@ function renderRunIt(
   ]);
 }
 
+// Figures a new script can make
+const FIGURE_RE = /\.(png|jpe?g|pdf|svg)$/i;
+
+/** A script to start a figure from, saving it where the paper reads it. */
+function getNewFigureScript(output: string): string {
+  return [
+    `"""Make ${output}."""`,
+    "",
+    "import matplotlib.pyplot as plt",
+    "",
+    "fig, ax = plt.subplots(figsize=(4, 3))",
+    "ax.plot([0, 1, 2, 3], [0, 1, 4, 9])",
+    'ax.set_xlabel("x")',
+    'ax.set_ylabel("y")',
+    "fig.tight_layout()",
+    `fig.savefig(${JSON.stringify(output)})`,
+    "",
+  ].join("\n");
+}
+
+const TABLE_DATA_RE = /\.(csv|tsv)$/i;
+
+/** A script to start a table from, saving it where the paper reads it. */
+function getNewTableScript(output: string): string {
+  const tsv = /\.tsv$/i.test(output);
+  return [
+    `"""Make ${output}."""`,
+    "",
+    "from pathlib import Path",
+    "",
+    "import pandas as pd",
+    "",
+    'df = pd.DataFrame({"x": [1, 2, 3], "y": [0.1, 0.2, 0.3]})',
+    `Path(${JSON.stringify(output)}).parent.mkdir(parents=True, exist_ok=True)`,
+    `df.to_csv(${JSON.stringify(output)}, index=False${
+      tsv ? ', sep="\\t"' : ""
+    })`,
+    "",
+  ].join("\n");
+}
+
+const VALUE_DATA_RE = /\.json$/i;
+// Numbers typed into the paper that a \\ckvalue took the place of, by file
+// and key, which a new script starts from, so the paper reads the same
+const starterValues = new Map<string, number>();
+
+/** Keep the number a value was typed as, for a script that'll compute it. */
+export function setStarterValue(
+  path: string,
+  key: string,
+  value: number,
+): void {
+  starterValues.set(`${path}:${key}`, value);
+}
+
+/** A script to start a value from, saving it where the paper reads it. */
+export function getNewValueScript(
+  output: string,
+  key: string,
+  value = 0,
+): string {
+  // A dotted key names a value nested in the file
+  const results = key
+    .split(".")
+    .reduceRight(
+      (inner, name) => `{${JSON.stringify(name)}: ${inner}}`,
+      String(value),
+    );
+  return [
+    `"""Compute ${key}, saved to ${output}."""`,
+    "",
+    "import json",
+    "from pathlib import Path",
+    "",
+    `results = ${results}`,
+    `path = Path(${JSON.stringify(output)})`,
+    "path.parent.mkdir(parents=True, exist_ok=True)",
+    'path.write_text(json.dumps(results, indent=2) + "\\n")',
+    "",
+  ].join("\n");
+}
+
 // Files an app exports from, e.g., a slide deck, which an editor can't open
 const EXPORT_SOURCE_RE = /\.(pptx|pptm|svg|xcf)$/i;
 
@@ -960,8 +1159,15 @@ const EDITABLE_SCRIPT_RE = /\.(py|r|jl|m|sh)$/i;
  */
 export function openScriptEditor(
   link: OverleafLinkPublic,
-  citation: Citation,
-  provenance: Provenance,
+  opened: {
+    stage: string;
+    source: string;
+    /** The figure, or the results file a value's in. */
+    path: string;
+    key?: string;
+    /** Run it at once, e.g., a new script, whose figure isn't made yet. */
+    run?: boolean;
+  },
 ): void {
   const refresh = () => {
     provenanceCache.clear();
@@ -969,20 +1175,20 @@ export function openScriptEditor(
   };
   const overlay = mountOverlay({
     id: "calkit-script-editor",
-    title: provenance.source ?? "Script",
+    title: opened.source,
     onClose: refresh,
   });
   const query = new URLSearchParams({
     parent: window.location.origin,
     project: `${link.project_owner_name}/${link.project_name}`,
-    stage: provenance.stage ?? "",
-    path:
-      citation.kind === "value"
-        ? citation.path
-        : provenance.copied_from ?? provenance.path,
+    stage: opened.stage,
+    path: opened.path,
   });
-  if (citation.kind === "value" && citation.key) {
-    query.set("key", citation.key);
+  if (opened.key) {
+    query.set("key", opened.key);
+  }
+  if (opened.run) {
+    query.set("run", "1");
   }
   const frame = el("iframe", { class: "frame" });
   frame.src = `${chrome.runtime.getURL("script-editor.html")}?${query}`;
@@ -1231,8 +1437,18 @@ export function renderProvenance(
   }
   // Defined in the sidebar, under the component, for what it's made from
   // with no origin, which is often the component's own file
+  // A figure, table, or value the project doesn't have yet is one too,
+  // e.g., one written into the paper before anything makes it
   const gapPaths = [
-    ...new Set(problems.filter((p) => p.kind === "origin").map((p) => p.path)),
+    ...new Set(
+      problems
+        .filter(
+          (p) =>
+            p.kind === "origin" ||
+            (p.kind === "missing" && citation.kind !== "file"),
+        )
+        .map((p) => p.path),
+    ),
   ];
   if (gapPaths.length && link.current_user_access !== "read") {
     if (named) {
@@ -1462,7 +1678,19 @@ export function renderProvenance(
               text: "Edit here",
               title: `Edit ${provenance.source} beside what it makes`,
               style: { padding: "4px 8px" },
-              onClick: () => openScriptEditor(link, citation, provenance),
+              onClick: () =>
+                openScriptEditor(link, {
+                  stage: provenance.stage ?? "",
+                  source: provenance.source ?? "",
+                  path:
+                    citation.kind === "value"
+                      ? citation.path
+                      : provenance.copied_from ?? provenance.path,
+                  key:
+                    citation.kind === "value"
+                      ? citation.key ?? undefined
+                      : undefined,
+                }),
             }),
           ]),
         );

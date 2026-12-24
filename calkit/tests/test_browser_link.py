@@ -2093,6 +2093,32 @@ def test_drafts(tmp_path, monkeypatch):
         {"type": "draft.end", "project": "me/proj", "stage": "plot"}
     )
     assert reply["result"] == {}
+    # A new script is written only where there's none
+    reply = get_reply(
+        {
+            "type": "project.newScript",
+            "project": "me/proj",
+            "path": "scripts/new/fit.py",
+            "text": "print(1)\n",
+        }
+    )
+    assert reply["ok"], reply
+    assert (proj / "scripts" / "new" / "fit.py").read_text() == "print(1)\n"
+    for path, error in [
+        ("scripts/new/fit.py", "already exists"),
+        ("notes.txt", "has to end in"),
+        ("../fit.py", "isn't in the project"),
+    ]:
+        reply = get_reply(
+            {
+                "type": "project.newScript",
+                "project": "me/proj",
+                "path": path,
+                "text": "",
+            }
+        )
+        assert error in reply["error"]
+    assert (proj / "scripts" / "new" / "fit.py").read_text() == "print(1)\n"
     reply = get_reply(
         {"type": "draft.run", "project": "me/gone", "stage": "x"}
     )
@@ -2207,10 +2233,13 @@ def test_get_policy_blocks(tmp_path, monkeypatch):
 @pytest.mark.skipif(os.name == "nt", reason="No terminals on Windows yet")
 def test_shells(tmp_path, monkeypatch):
     import base64
+    import socket
+    import threading
 
     from calkit.browser_link import get_reply
 
     monkeypatch.setenv("SHELL", "/bin/sh")
+    monkeypatch.setenv("CALKIT_USER_HOME", str(tmp_path / "home"))
     monkeypatch.setattr(
         calkit.browser_link, "get_login_shell_env", lambda: None
     )
@@ -2279,11 +2308,62 @@ def test_shells(tmp_path, monkeypatch):
     assert "30 100" in output
     with pytest.raises(ValueError):
         ask("shell.resize", shell=shell, cols=0, rows=30)
+    # It runs apart from the host, so a terminal opened later, e.g., once
+    # its page reloads, finds it by its project, with the name it was given,
+    # and shows what it printed from the start
+    ask("shell.rename", shell=shell, name="Fit")
+    other = ask("shell.open", project="me/other", cols=80, rows=24)["id"]
+    listed = ask("shells.list", project="me/proj")
+    assert [(s["id"], s["name"], s["program"]) for s in listed] == [
+        (shell, "Fit", "sh")
+    ]
+    replayed = ask("shell.read", shell=shell, since=0)
+    assert "typed-42" in base64.b64decode(replayed["data"]).decode()
+    assert replayed["offset"] > 0
+    assert not ask("shell.read", shell=shell, since=replayed["offset"])["data"]
+    # Asked from past its end, it carries on from the end
+    ahead = ask("shell.read", shell=shell, since=replayed["offset"] + 1000)
+    assert ahead["offset"] == replayed["offset"]
+    with pytest.raises(ValueError):
+        ask("shell.read", shell=shell, since=-1)
+    # Only what has its token is answered
+    record = calkit.browser_link.get_shell_record(shell)
+    calkit.browser_link.write_shell_record(record | {"token": "wrong"})
+    with pytest.raises(ValueError, match="didn't answer"):
+        ask("shell.write", shell=shell, data="echo no\n")
+    calkit.browser_link.write_shell_record(record)
+    # Closing ends one, leaving the other
+    ask("shell.close", shell=other)
+    assert ask("shells.list", project="me/other") == []
     # Exiting ends it, and it's gone after
     ask("shell.write", shell=shell, data="exit\n")
     for _ in range(50):
         if ask("shell.read", shell=shell).get("exited"):
             break
     with pytest.raises(ValueError, match="closed"):
-        ask("shell.read", shell=shell)
+        for _ in range(50):
+            ask("shell.read", shell=shell)
+    assert ask("shells.list", project="me/proj") == []
     ask("shell.close", shell=shell)
+    # One asked just as it ends, whose connection is dropped, has closed too
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen()
+    ending = {
+        "id": "0123456789ab",
+        "pid": os.getpid(),
+        "port": server.getsockname()[1],
+        "token": "t",
+    }
+    calkit.browser_link.write_shell_record(ending)
+
+    def end() -> None:
+        time.sleep(0.3)
+        calkit.browser_link.remove_shell_record(ending["id"])
+        server.close()
+
+    thread = threading.Thread(target=end)
+    thread.start()
+    with pytest.raises(ValueError, match="closed"):
+        ask("shell.read", shell=ending["id"])
+    thread.join()

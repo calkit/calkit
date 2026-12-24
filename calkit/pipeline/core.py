@@ -31,6 +31,7 @@ from calkit.models.pipeline import (
     Stage,
     StageIteration,
     StageOutput,
+    TypstStage,
     compile_output_template,
     is_flag_and_value,
 )
@@ -552,8 +553,8 @@ def stages_are_similar(stage1: dict, stage2: dict) -> bool:
     elif kind == "jupyter-notebook":
         if stage1.get("notebook_path") != stage2.get("notebook_path"):
             return False
-    # For latex, quarto, and myst
-    elif kind in ["latex", "quarto", "myst"]:
+    # For documents
+    elif kind in ["latex", "quarto", "myst", "typst"]:
         if stage1.get("target_path") != stage2.get("target_path"):
             return False
     # For command stages, check the command
@@ -1663,7 +1664,7 @@ def get_gated_stages(
             requirements.append(_BINARIES[kind]["submit"])
         return requirements
 
-    def requirements_problem(
+    def find_requirements_problem(
         requirements: list, machine_name: str | None, machine: dict
     ) -> tuple[str | None, bool]:
         """Why these requirements can't be met where the stage runs."""
@@ -1858,7 +1859,7 @@ def get_gated_stages(
                 )
             reason, is_error = check(
                 ["requirements", machine_name, requirements],
-                lambda: requirements_problem(
+                lambda: find_requirements_problem(
                     requirements, machine_name, machine
                 ),
             )
@@ -1888,7 +1889,7 @@ def get_gated_stages(
                 and local_machines
                 and check(
                     ["requirements", None, dict(resolved)[local_machines[0]]],
-                    lambda: requirements_problem(
+                    lambda: find_requirements_problem(
                         machine_requirements(
                             dict(resolved)[local_machines[0]]
                         ),
@@ -1923,7 +1924,7 @@ def get_gated_stages(
             if implied_apps and (
                 check(
                     ["requirements", None, implied_apps],
-                    lambda: requirements_problem(implied_apps, None, {}),
+                    lambda: find_requirements_problem(implied_apps, None, {}),
                 )[0]
                 is not None
             ):
@@ -2285,16 +2286,37 @@ def get_status(
             # long-running `dvc pull`/`push` or a concurrent `calkit run`. We
             # genuinely cannot compute status until it releases, so state what
             # is running plainly rather than surfacing an alarming error (e.g.
-            # to the VS Code extension's status poller). The holder PID is
-            # reliable here because we just failed to acquire the lock. We've
-            # already chdir'd into wdir above, so read the lock from the cwd
-            # rather than re-joining the (possibly relative) wdir.
+            # to the VS Code extension's status poller). The recorded PID is
+            # the holder's if the repo lock is what we failed on, but DVC
+            # releases that lock while a stage's command runs, so the failure
+            # may be on the stage's own paths instead, with this process's
+            # PID left in the file. We've already chdir'd into wdir above, so
+            # read the lock from the cwd rather than re-joining the (possibly
+            # relative) wdir.
             holder = calkit.dvc.get_dvc_lock_holder()
+            # While a stage's command runs, DVC holds only the stage's paths
+            runs = (
+                [] if holder else calkit.dvc.get_running_pipeline_processes()
+            )
             if holder is not None and holder.get("cmd"):
                 result["errors"].append(
                     f"A DVC process is in progress (PID {holder['pid']}: "
                     f"{holder['cmd']}). Status will be available once it "
                     "finishes."
+                )
+            elif runs:
+                described = "; ".join(
+                    f"PID {run['pid']}: {run['cmd']}" for run in runs
+                )
+                what = (
+                    "A pipeline run is"
+                    if len(runs) == 1
+                    else f"{len(runs)} pipeline runs are"
+                )
+                result["errors"].append(
+                    f"{what} in progress ({described}). Status will be "
+                    "available once "
+                    + ("it finishes." if len(runs) == 1 else "they finish.")
                 )
             else:
                 result["errors"].append(
@@ -3008,8 +3030,8 @@ def find_document_stages(
     """Find the project a document is in and the stages that build it.
 
     A stage builds a document if it's the stage's source, e.g., a latex
-    stage's ``target_path``, under its ``wdir``, or for a latex stage, the
-    PDF it writes. With ``inside``, ``path`` is a folder, and a stage builds
+    stage's ``target_path``, under its ``wdir``, or for a latex or typst
+    stage, the PDF it writes. With ``inside``, ``path`` is a folder, and a stage builds
     it if its source is in it. Paths are compared as real paths, so ``path``
     can be relative to anywhere in the project, and the project is the
     nearest folder at or above it with a ``calkit.yaml``.
@@ -3023,6 +3045,7 @@ def find_document_stages(
         "latex": (LatexStage, "target_path"),
         "quarto": (QuartoStage, "target_path"),
         "jupyter-notebook": (JupyterNotebookStage, "notebook_path"),
+        "typst": (TypstStage, "target_path"),
     }
     real_path = os.path.realpath(path)
     target = os.path.normcase(real_path)
@@ -3047,6 +3070,8 @@ def find_document_stages(
         paths = [getattr(s, field)]
         if isinstance(s, LatexStage) and not inside:
             paths.append(s.pdf_path)
+        elif isinstance(s, TypstStage) and not inside:
+            paths.append(s.resolved_output_path)
         for p in paths:
             built = os.path.normcase(
                 os.path.realpath(os.path.join(project_dir, s.wdir or "", p))
@@ -4556,11 +4581,11 @@ def to_dvc(
     ck_info = calkit.questions.expand_questions_stages(ck_info)
     # The project model isn't validated on every load, so this rule is
     # enforced where stages are compiled
-    from calkit.models.core import env_requirements_problem
+    from calkit.models.environments import get_requirements_problem
 
     for env_name, env in (ck_info.get("environments") or {}).items():
         if isinstance(env, dict) and (
-            problem := env_requirements_problem(env)
+            problem := get_requirements_problem(env)
         ):
             raise ValueError(f"Environment '{env_name}': {problem}")
     if write and markdown.environments:
@@ -4762,6 +4787,7 @@ def to_dvc(
     guest_names = {name: get_guest_names(name) for name in sorted(used_envs)}
     for names in guest_names.values():
         used_envs.update(names)
+    env_dvcignores: list[str] = []
     for env_name, env in environments.items():
         if env_name not in used_envs:
             continue
@@ -4817,6 +4843,11 @@ def to_dvc(
             ):
                 if source_path not in env_lock_fpaths[env_name]:
                     env_lock_fpaths[env_name].append(source_path)
+                # Running a stage writes bytecode here, which would make
+                # every stage in the environment stale as soon as it ran
+                pattern = f"/{source_path}/**/__pycache__/"
+                if language == "python" and pattern not in env_dvcignores:
+                    env_dvcignores.append(pattern)
     for host_name, names in guest_names.items():
         for name in names:
             for lock_path in env_lock_fpaths.get(name, []):
@@ -5273,16 +5304,19 @@ def to_dvc(
             if manage_gitignore:
                 _ensure_latex_aux_gitignore(stage, wdir=wdir)
     # Written whenever compiling writes, even for a status check, since what
-    # .dvcignore excludes changes the outputs' hashes
+    # .dvcignore excludes changes the hashes of outputs and package source
     if write:
-        for fname, lines in [
-            (".dvcignore", output_dvcignores),
-            (".gitignore", output_gitignores),
+        for fname, marker, lines in [
+            (".dvcignore", "calkit output ignores", output_dvcignores),
+            (".gitignore", "calkit output ignores", output_gitignores),
+            (
+                ".dvcignore",
+                "calkit environment source ignores",
+                env_dvcignores,
+            ),
         ]:
             _write_managed_gitignore_block(
-                os.path.join(wdir or ".", fname),
-                marker="calkit output ignores",
-                lines=lines,
+                os.path.join(wdir or ".", fname), marker=marker, lines=lines
             )
     # Now process any inputs from stage outputs
     for stage_name, stage in pipeline.stages.items():
@@ -5296,7 +5330,7 @@ def to_dvc(
                         stage_output_paths.append(out)
                         dvc_stages[stage_name]["deps"].append(out)
         # What a document reads from a folder those stages make is covered
-        if stage_output_paths and isinstance(stage, LatexStage):
+        if stage_output_paths and isinstance(stage, (LatexStage, TypstStage)):
             folders = tuple(p.rstrip("/") + "/" for p in stage_output_paths)
             found = set(stage.found_paths)
             dvc_stages[stage_name]["deps"] = [

@@ -1588,7 +1588,12 @@ def generate_stage_name(cmd: list[str]) -> str:
         ".zsh",
         ".R",
     ]
-    if any(first_arg.endswith(ext) for ext in script_extensions):
+    if first_arg.lower().endswith((".typ", ".qmd", ".md")):
+        # A document is named for its folder, since it's often main.typ or
+        # index.md, or with none, for itself
+        parent = os.path.basename(os.path.dirname(first_arg))
+        stage_name = parent or os.path.splitext(os.path.basename(first_arg))[0]
+    elif any(first_arg.endswith(ext) for ext in script_extensions):
         # Extract base name from the script/notebook path
         base_name = os.path.splitext(os.path.basename(first_arg))[0]
         stage_name = base_name

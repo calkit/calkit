@@ -276,7 +276,7 @@ def execute_and_record(
         list[str],
         typer.Argument(
             help="Command to execute and record. "
-            "If the first argument is a script, notebook or LaTeX file, "
+            "If the first argument is a script, notebook, or document, "
             "it will be treated as a stage with that file as "
             "the target. Any command, including arguments, is supported."
         ),
@@ -373,6 +373,7 @@ def execute_and_record(
     import contextlib
     import io
 
+    import calkit.myst
     from calkit.pipeline.detect import detect_stage, normalize_command
 
     # First, read the pipeline before running so we can revert if the stage
@@ -401,8 +402,14 @@ def execute_and_record(
     except ValueError as e:
         raise_error(str(e))
     first_arg = cmd[0]
-    # A Markdown file is a stage of its own kind
-    if first_arg.endswith(".md"):
+    # A Markdown file is a stage of its own kind, unless it's a page in a
+    # MyST project that declares no stages, which a MyST stage builds
+    myst_page = (
+        first_arg.endswith(".md")
+        and calkit.myst.get_target_paths(first_arg)[0] is not None
+        and "calkit stage" not in Path(first_arg).read_text(encoding="utf-8")
+    )
+    if first_arg.endswith(".md") and not myst_page:
         _xr_markdown(
             markdown_path=first_arg,
             ck_info=ck_info,

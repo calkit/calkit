@@ -1184,6 +1184,97 @@ def get_calkit_cmd(module: str = "calkit") -> list[str]:
     ]
 
 
+def is_path_within(path: str, base: str) -> bool:
+    """Whether a path is a base path or inside it, both given resolved,
+    e.g., by ``os.path.realpath``."""
+    try:
+        return os.path.commonpath([path, base]) == base
+    except ValueError:
+        return False
+
+
+# Calkit's version, at the top of a file it writes into projects, e.g.,
+# "// Written by Calkit 0.56.0; ...", so an older Calkit leaves it alone
+_WRITTEN_BY_RE = re.compile(
+    r"^(?P<prefix>\W*Written by Calkit)(?: (?P<version>[^\s;]+))?;", re.M
+)
+
+
+def stamp_version(text: str) -> str:
+    """A generated file's text with this Calkit's version after the "Written
+    by Calkit" near its top, replacing any there, without a development
+    build's suffix, so the file doesn't change with each commit.
+    """
+    from packaging.version import Version
+
+    version = Version(calkit.__version__).base_version
+    return _WRITTEN_BY_RE.sub(
+        lambda m: f"{m.group('prefix')} {version};", text, count=1
+    )
+
+
+def written_by_newer(text: str) -> bool:
+    """Whether a generated file was written by a newer Calkit than this one,
+    which must leave it alone, so no one is held back by a collaborator's
+    older version.
+    """
+    from packaging.version import InvalidVersion, Version
+
+    match = _WRITTEN_BY_RE.search(text, 0, 1000)
+    if match is None or match.group("version") is None:
+        return False
+    try:
+        return Version(match.group("version")) > Version(
+            Version(calkit.__version__).base_version
+        )
+    except InvalidVersion:
+        return False
+
+
+def write_generated(
+    path: str, content: str, project_dir: str = ".", keep_others: bool = False
+) -> bool:
+    """Write a file Calkit generates into a project, e.g., Calkit's Typst
+    library, with this Calkit's version, returning whether Calkit's is
+    there.
+
+    It's never written through a link, which could point outside the
+    project, e.g., one committed to Git, nor over a newer Calkit's, which is
+    warned about, nor, with ``keep_others``, over a file Calkit didn't
+    write. It's left alone if only the version that wrote it differs, so
+    its timestamp doesn't change.
+    """
+    content = stamp_version(content)
+    if os.path.islink(path) or not is_path_within(
+        os.path.realpath(os.path.dirname(path) or "."),
+        os.path.realpath(project_dir),
+    ):
+        return False
+    try:
+        with open(path, encoding="utf-8") as f:
+            existing: str | None = f.read()
+    except FileNotFoundError:
+        existing = None
+    except (OSError, UnicodeDecodeError):
+        if keep_others:
+            return False
+        existing = None
+    if existing is not None:
+        if keep_others and _WRITTEN_BY_RE.search(existing, 0, 1000) is None:
+            return False
+        if written_by_newer(existing):
+            warnings.warn(
+                f"{path} was written by a newer Calkit; run 'calkit upgrade'"
+            )
+            return True
+        if stamp_version(existing) == content:
+            return True
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(content)
+    return True
+
+
 def get_user_home() -> str:
     """The home directory Calkit keeps its own files in."""
     return os.environ.get(USER_HOME_ENV_VAR) or os.path.expanduser("~")

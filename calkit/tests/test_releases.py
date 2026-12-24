@@ -1,6 +1,7 @@
 """Tests for the ``releases`` module."""
 
 import os
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -20,6 +21,7 @@ from calkit.releases import (
     ls_files,
     parse_bibtex,
     read_authors_from_cff,
+    remove_draft,
     set_cff_authors,
     zip_paths,
 )
@@ -601,3 +603,202 @@ def test_prompt_authors(monkeypatch):
     assert settings.first_name == "Grace"
     assert settings.affiliation is None
     assert settings.orcid is None
+
+
+def test_remove_draft(tmp_dir, monkeypatch, httpserver):
+    monkeypatch.setenv(
+        "CALKIT_INVENIO_BASE_URL_ZENODO", httpserver.url_for("").rstrip("/")
+    )
+    monkeypatch.setenv("ZENODO_TOKEN", "test-token")
+    # A published record is served; a draft's only exists under /draft
+    httpserver.expect_request("/records/pub1", method="GET").respond_with_json(
+        {"id": "pub1"}
+    )
+    for record_id in ["draft2", "draft3", "draft4"]:
+        httpserver.expect_request(
+            f"/records/{record_id}", method="GET"
+        ).respond_with_json({"message": "Not registered"}, status=404)
+    for record_id in ["draft2", "draft4"]:
+        httpserver.expect_request(
+            f"/records/{record_id}/draft", method="DELETE"
+        ).respond_with_data("", status=204)
+    # Already deleted from the service's website
+    httpserver.expect_request(
+        "/records/draft3/draft", method="DELETE"
+    ).respond_with_json({"message": "Not found"}, status=404)
+    authors = [{"first_name": "Jane", "last_name": "Doe"}]
+
+    def write_project(releases: dict, cited: str) -> str:
+        badge_doi = releases[cited]["doi"]
+        ck_info = {
+            "title": "Test project",
+            "releases": releases,
+            "references": [{"path": "references.bib"}],
+        }
+        calkit.save_calkit_info(ck_info)
+        if os.path.isdir(".calkit/releases"):
+            shutil.rmtree(".calkit/releases")
+        references = "@article{smith2020,\n\tdoi = {10.1/abc},\n}\n"
+        for name, release in releases.items():
+            if release.get("doi"):
+                references += "\n" + create_bibtex(
+                    authors=authors,
+                    release_date=release["date"],
+                    title=name,
+                    doi=release["doi"],
+                    record_id=release["record_id"],
+                )
+                references += "\n"
+            os.makedirs(f".calkit/releases/{name}/files")
+            with open(f".calkit/releases/{name}/files/archive.zip", "w") as f:
+                f.write("zip")
+        with open("references.bib", "w") as f:
+            f.write(references)
+        with open("README.md", "w") as f:
+            f.write(
+                "# Test project\n\n"
+                f"[![DOI](https://zenodo.org/badge/DOI/{badge_doi}.svg)]"
+                f"(https://doi.org/{badge_doi})\n\nSome text.\n"
+            )
+        if os.path.isfile("CITATION.cff"):
+            os.remove("CITATION.cff")
+        with open("CITATION.cff", "w") as f:
+            calkit.ryaml.dump(
+                create_citation_cff(
+                    ck_info=ck_info,
+                    release_name=cited,
+                    release_date=releases[cited]["date"],
+                    authors=authors,
+                ),
+                f,
+            )
+        return references
+
+    def get_deleted() -> list[str]:
+        return [
+            request.path
+            for request, _ in httpserver.log
+            if request.method == "DELETE"
+        ]
+
+    releases = {
+        "v1": {
+            "kind": "project",
+            "path": ".",
+            "date": "2026-01-01",
+            "publisher": "zenodo",
+            "record_id": "pub1",
+            "doi": "10.5072/zenodo.1",
+        },
+        "v2": {
+            "kind": "project",
+            "path": ".",
+            "date": "2026-02-01",
+            "publisher": "zenodo",
+            "record_id": "draft2",
+            "doi": "10.5072/zenodo.2",
+        },
+        "fig": {
+            "kind": "figure",
+            "path": "fig.png",
+            "date": "2026-02-02",
+            "publisher": "zenodo",
+            "record_id": "draft3",
+            "doi": "10.5072/zenodo.3",
+        },
+        "snapshot": {"kind": "project", "path": ".", "internal": True},
+    }
+    references = write_project(releases, cited="v2")
+    # Nothing but a draft on an archival service is removed
+    with pytest.raises(ValueError, match="does not exist"):
+        remove_draft("nope")
+    with pytest.raises(ValueError, match="not a draft"):
+        remove_draft("snapshot")
+    with pytest.raises(ValueError, match="published on Zenodo"):
+        remove_draft("v1")
+    assert get_deleted() == []
+    assert set(calkit.load_calkit_info()["releases"]) == set(releases)
+    # A draft goes from the service and from everything that cited it, which
+    # goes back to citing the release before it
+    paths = remove_draft("v2")
+    assert get_deleted() == ["/records/draft2/draft"]
+    assert sorted(paths) == [
+        ".calkit/releases/v2",
+        "CITATION.cff",
+        "README.md",
+        "calkit.yaml",
+        "references.bib",
+    ]
+    assert set(calkit.load_calkit_info()["releases"]) == {
+        "v1",
+        "fig",
+        "snapshot",
+    }
+    v2_entry = create_bibtex(
+        authors=authors,
+        release_date="2026-02-01",
+        title="v2",
+        doi="10.5072/zenodo.2",
+        record_id="draft2",
+    )
+    with open("references.bib") as f:
+        assert f.read() == references.replace(v2_entry + "\n\n", "")
+    with open("README.md") as f:
+        assert f.read() == (
+            "# Test project\n\n"
+            "[![DOI](https://zenodo.org/badge/DOI/10.5072/zenodo.1.svg)]"
+            "(https://doi.org/10.5072/zenodo.1)\n\nSome text.\n"
+        )
+    with open("CITATION.cff") as f:
+        cff = calkit.ryaml.load(f)
+    assert cff["version"] == "v1"
+    assert cff["date-released"] == "2026-01-01"
+    assert [i["value"] for i in cff["identifiers"]] == ["10.5072/zenodo.1"]
+    assert read_authors_from_cff()[0]["last_name"] == "Doe"
+    assert not os.path.exists(".calkit/releases/v2")
+    assert os.path.isfile(".calkit/releases/v1/files/archive.zip")
+    # A draft already deleted from the service is still removed here, and
+    # one that isn't a project's leaves the README and CITATION.cff alone
+    paths = remove_draft("fig")
+    assert get_deleted() == ["/records/draft2/draft", "/records/draft3/draft"]
+    assert sorted(paths) == [
+        ".calkit/releases/fig",
+        "calkit.yaml",
+        "references.bib",
+    ]
+    # The last entry goes without leaving a blank line at the end
+    with open("references.bib") as f:
+        assert f.read().endswith("zenodo.1},\n}\n")
+    assert set(calkit.load_calkit_info()["releases"]) == {"v1", "snapshot"}
+    with open("references.bib") as f:
+        assert [e["doi"] for e in parse_bibtex(f.read())] == [
+            "10.1/abc",
+            "10.5072/zenodo.1",
+        ]
+    # With no release before it, nothing's left to cite
+    write_project(
+        {
+            "v0": {
+                "kind": "project",
+                "path": ".",
+                "date": "2026-02-01",
+                "publisher": "zenodo",
+                "record_id": "draft4",
+                "doi": "10.5072/zenodo.4",
+            },
+            "snapshot": {"kind": "project", "path": ".", "internal": True},
+        },
+        cited="v0",
+    )
+    remove_draft("v0")
+    assert get_deleted()[-1] == "/records/draft4/draft"
+    with open("README.md") as f:
+        assert f.read() == "# Test project\n\nSome text.\n"
+    with open("CITATION.cff") as f:
+        cff = calkit.ryaml.load(f)
+    assert "version" not in cff
+    assert "date-released" not in cff
+    assert "identifiers" not in cff
+    assert cff["authors"][0]["family-names"] == "Doe"
+    with open("references.bib") as f:
+        assert f.read() == "@article{smith2020,\n\tdoi = {10.1/abc},\n}\n"

@@ -342,10 +342,11 @@ and stops working once the image is copied.
 
 Text, headings, lists, links, images, and table rows can be edited from the
 file.
-New tables, table columns, and code blocks can't be sent yet,
-nor can edits to text with suggestions waiting,
-or to a document with several tabs.
+New tables, table columns, code blocks, footnotes, checklists, and other HTML
+can't be sent yet, nor can edits to text with suggestions waiting,
+rows with cells merged across them, or a document with several tabs.
 If the file has any of those, the sync says where and changes nothing.
+Math is sent as it's written, e.g., `$x^2$`.
 
 `calkit import google-docs` is different:
 it adds a stage that exports the document,

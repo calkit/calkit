@@ -74,9 +74,12 @@ def test_post_project_google_docs_sync(
     (folder / "calkit.yaml").write_text(
         "name: p\nsyncs:\n"
         + "".join(
-            f"  - {{kind: google-docs, path: {p}, url: {URL}, "
+            f"  - {{kind: google-docs, path: {p}, url: {url}, "
             "comments: false}\n"
-            for p in [PATH, "docs/link.md"]
+            for p, url in [
+                (PATH, URL),
+                ("docs/link.md", URL.replace("abc123", "def456")),
+            ]
         )
     )
     (folder / ".gitignore").write_text("/figures\n/.calkit/local\n")

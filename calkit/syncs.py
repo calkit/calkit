@@ -122,10 +122,12 @@ def _write(path: str, text: str) -> None:
 
 
 def get_google_doc(
-    file_id: str, comments: bool = True
+    file_id: str, comments: bool = True, **kwargs: Any
 ) -> tuple[str, dict[str, ExportedImage], str]:
     """A Google Docs document as Markdown, its images by what they're named
     there, and when it was last edited.
+
+    Other arguments are for the requests.
     """
     from calkit.google import add_docx_comments, get_file_response
     from calkit.google_docs import take_images
@@ -137,11 +139,12 @@ def get_google_doc(
             "/export",
             params={"format": fmt},
             as_json=False,
+            **kwargs,
         ).content
         return content
 
     # Read first, so an edit made while exporting is seen as one next time
-    info = get_file_response("get", file_id, link=True)
+    info = get_file_response("get", file_id, **({"link": True} | kwargs))
     markdown = export("md").decode("utf-8").replace("\r\n", "\n")
     if comments:
         markdown = add_docx_comments(markdown, export("docx"))
@@ -496,7 +499,6 @@ def save_synced(
     import json
     from dataclasses import asdict
 
-    from calkit.core import ensure_local_dir
     from calkit.google_docs import (
         get_images,
         get_unsent_comments,
@@ -515,10 +517,10 @@ def save_synced(
         synced = get_synced(path, file_id)
         if synced is not None:
             old = json.loads(_read(record_path))
-        # Not only for how the file is written
+        # Not only for how the file is written, or for when the document was
+        # edited, which Google can say late, or for an edit since undone
         if not (
             synced is not None
-            and old["modified_time"] == modified_time
             and old["unsent_comments"] == unsent
             and old["images"] == kept
             and is_same_text(synced.text, text)
@@ -530,16 +532,28 @@ def save_synced(
                 "images": kept,
             }
             _write(record_path, json.dumps(record, indent=2) + "\n")
+    _save_copy(
+        file_id,
+        Synced(
+            remote,
+            modified_time,
+            {name: SyncedImage(**image) for name, image in kept.items()},
+        ),
+    )
+
+
+def _save_copy(file_id: str, synced: Synced) -> None:
+    """Keep what a document and its file had in common on this machine."""
+    import json
+    from dataclasses import asdict
+
+    from calkit.core import ensure_local_dir
+
     ensure_local_dir()
     _write(
         _get_copy_path(file_id),
         json.dumps(
-            {
-                "record": _read(record_path),
-                "modified_time": modified_time,
-                "text": remote,
-                "images": kept,
-            }
+            {"record": _read(get_record_path(file_id)), **asdict(synced)}
         ),
     )
 
@@ -888,6 +902,27 @@ def get_untracked_images(path: str, ck_info: dict) -> list[str]:
     ]
 
 
+def _is_same_document(
+    synced: Synced, text: str, exported: dict[str, ExportedImage]
+) -> bool:
+    """Whether a document's export is what it was when it was synced."""
+    from calkit.google_docs import get_images, is_same_text, name_images
+
+    names, digests = get_images(synced.text), get_images(text)
+    if len(names) != len(digests):
+        return False
+    if not is_same_text(name_images(text, names), synced.text):
+        return False
+    # One that was just sent isn't known by its export yet
+    return all(
+        digest not in exported
+        or name not in synced.images
+        or not synced.images[name].exported
+        or digest in synced.images[name].exported
+        for name, digest in zip(names, digests)
+    )
+
+
 def get_google_doc_status(
     sync: GoogleDocsSync, quick: bool = False
 ) -> dict[str, Any]:
@@ -910,6 +945,12 @@ def get_google_doc_status(
     from calkit.google_docs import is_same_text
 
     file_id = get_file_id(sync.url)
+    options: dict[str, Any] = {
+        "connect": False,
+        "allow_login": False,
+        "max_retries": 0 if quick else 2,
+        "timeout": (2, 5) if quick else (10, 120),
+    }
     status: dict[str, Any] = {
         "kind": sync.kind,
         "path": sync.path,
@@ -940,25 +981,41 @@ def get_google_doc_status(
         if not quick or time.time() - checked_at > QUICK_CHECK_TTL_SECONDS:
             error = ""
             try:
-                modified_time = get_file_response(
-                    "get",
-                    file_id,
-                    connect=False,
-                    allow_login=False,
-                    max_retries=0 if quick else 2,
-                    timeout=(2, 5) if quick else (10, 120),
-                )["modified_time"]
+                modified_time = get_file_response("get", file_id, **options)[
+                    "modified_time"
+                ]
             except Exception as e:
                 error = f"couldn't check Google Docs: {e}"
             checked[file_id] = (time.time(), modified_time, error)
-    if error:
-        status["error"] = error
-    else:
+        if error:
+            status["error"] = error
+            return status
         # Later, not only different, since one synced since it was checked
         # is what's recorded
         status["edited_there"] = synced is None or (
             modified_time > synced.modified_time
         )
+        if synced is None or not status["edited_there"]:
+            return status
+        # Google can take a while to say when a document was edited, even by
+        # its last sync, so what it says is what tells, checked only once
+        times = (synced.modified_time, modified_time)
+        if checked.get(f"{file_id}:edited") == times:
+            return status
+        try:
+            text, exported, modified_time = get_google_doc(
+                file_id, sync.comments, **options
+            )
+        except Exception:
+            # It most likely was, and the next check may tell
+            return status
+        if _is_same_document(synced, text, exported):
+            status["edited_there"] = False
+            _save_copy(
+                file_id, Synced(synced.text, modified_time, synced.images)
+            )
+        else:
+            checked[f"{file_id}:edited"] = times
     return status
 
 

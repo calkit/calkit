@@ -2636,32 +2636,33 @@ Options:
 
 List Calkit objects.
 
-| Command                                                         | Description                                                                                    |
-| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| [`notebooks\|nb`](#subcommand-list-ls-notebooks-nb)             | List notebooks in the project.                                                                 |
-| [`figures\|figs`](#subcommand-list-ls-figures-figs)             | List figures in the project.                                                                   |
-| [`datasets`](#subcommand-list-ls-datasets)                      | List datasets in the project.                                                                  |
-| [`results`](#subcommand-list-ls-results)                        | List results in the project.                                                                   |
-| [`presentations\|pres`](#subcommand-list-ls-presentations-pres) | List presentations in the project.                                                             |
-| [`tables\|tbls`](#subcommand-list-ls-tables-tbls)               | List tables in the project.                                                                    |
-| [`questions\|q`](#subcommand-list-ls-questions-q)               | List the project's questions (1-indexed).                                                      |
-| [`comments`](#subcommand-list-ls-comments)                      | List review comment threads in LaTeX, Typst, Markdown, and Quarto documents.                   |
-| [`publications\|pubs`](#subcommand-list-ls-publications-pubs)   | List publications in the project.                                                              |
-| [`misc`](#subcommand-list-ls-misc)                              | List misc artifacts in the project, i.e., attributed paths that aren't one of the typed kinds. |
-| [`references\|refs`](#subcommand-list-ls-references-refs)       | List reference collections in the project.                                                     |
-| [`environments\|envs`](#subcommand-list-ls-environments-envs)   | List environments in the project.                                                              |
-| [`requirements\|reqs`](#subcommand-list-ls-requirements-reqs)   | List what a machine needs to run the project.                                                  |
-| [`templates`](#subcommand-list-ls-templates)                    | List all available Calkit templates, grouped by kind.                                          |
-| [`installed`](#subcommand-list-ls-installed)                    | List apps installed on this machine that Calkit can install.                                   |
-| [`installers`](#subcommand-list-ls-installers)                  | List apps with a registered native installer.                                                  |
-| [`procedures`](#subcommand-list-ls-procedures)                  | List procedures in the current project.                                                        |
-| [`releases`](#subcommand-list-ls-releases)                      | List releases.                                                                                 |
-| [`stages`](#subcommand-list-ls-stages)                          | List pipeline stages, including subprojects'.                                                  |
-| [`subprojects`](#subcommand-list-ls-subprojects)                | List subprojects, including nested ones, by path.                                              |
-| [`latex-diffs`](#subcommand-list-ls-latex-diffs)                | List the LaTeX diffs the pipeline keeps and whether each is current.                           |
-| [`remotes`](#subcommand-list-ls-remotes)                        | List Git and DVC remotes.                                                                      |
-| [`imports`](#subcommand-list-ls-imports)                        | List everything in the project that was imported from elsewhere.                               |
-| [`kits`](#subcommand-list-ls-kits)                              | List the kits created from this project, newest first.                                         |
+| Command                                                         | Description                                                                                                                               |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| [`notebooks\|nb`](#subcommand-list-ls-notebooks-nb)             | List notebooks in the project.                                                                                                            |
+| [`figures\|figs`](#subcommand-list-ls-figures-figs)             | List figures in the project.                                                                                                              |
+| [`datasets`](#subcommand-list-ls-datasets)                      | List datasets in the project.                                                                                                             |
+| [`results`](#subcommand-list-ls-results)                        | List results in the project.                                                                                                              |
+| [`documents\|docs`](#subcommand-list-ls-documents-docs)         | List documents in the project, including publications and presentations, each with which it is, and those synced with, e.g., Google Docs. |
+| [`presentations\|pres`](#subcommand-list-ls-presentations-pres) | List presentations in the project.                                                                                                        |
+| [`tables\|tbls`](#subcommand-list-ls-tables-tbls)               | List tables in the project.                                                                                                               |
+| [`questions\|q`](#subcommand-list-ls-questions-q)               | List the project's questions (1-indexed).                                                                                                 |
+| [`comments`](#subcommand-list-ls-comments)                      | List review comment threads in LaTeX, Typst, Markdown, and Quarto documents.                                                              |
+| [`publications\|pubs`](#subcommand-list-ls-publications-pubs)   | List publications in the project.                                                                                                         |
+| [`misc`](#subcommand-list-ls-misc)                              | List misc artifacts in the project, i.e., attributed paths that aren't one of the typed kinds.                                            |
+| [`references\|refs`](#subcommand-list-ls-references-refs)       | List reference collections in the project.                                                                                                |
+| [`environments\|envs`](#subcommand-list-ls-environments-envs)   | List environments in the project.                                                                                                         |
+| [`requirements\|reqs`](#subcommand-list-ls-requirements-reqs)   | List what a machine needs to run the project.                                                                                             |
+| [`templates`](#subcommand-list-ls-templates)                    | List all available Calkit templates, grouped by kind.                                                                                     |
+| [`installed`](#subcommand-list-ls-installed)                    | List apps installed on this machine that Calkit can install.                                                                              |
+| [`installers`](#subcommand-list-ls-installers)                  | List apps with a registered native installer.                                                                                             |
+| [`procedures`](#subcommand-list-ls-procedures)                  | List procedures in the current project.                                                                                                   |
+| [`releases`](#subcommand-list-ls-releases)                      | List releases.                                                                                                                            |
+| [`stages`](#subcommand-list-ls-stages)                          | List pipeline stages, including subprojects'.                                                                                             |
+| [`subprojects`](#subcommand-list-ls-subprojects)                | List subprojects, including nested ones, by path.                                                                                         |
+| [`latex-diffs`](#subcommand-list-ls-latex-diffs)                | List the LaTeX diffs the pipeline keeps and whether each is current.                                                                      |
+| [`remotes`](#subcommand-list-ls-remotes)                        | List Git and DVC remotes.                                                                                                                 |
+| [`imports`](#subcommand-list-ls-imports)                        | List everything in the project that was imported from elsewhere.                                                                          |
+| [`kits`](#subcommand-list-ls-kits)                              | List the kits created from this project, newest first.                                                                                    |
 
 <a id="subcommand-list-ls-notebooks-nb"></a>
 
@@ -2740,6 +2741,25 @@ Options:
 | `--json`          | boolean | no       | False   | Output result as JSON.                                          |
 | `--declared-only` | boolean | no       | False   | Only list results declared in calkit.yaml; skip auto-detection. |
 | `--status`, `-s`  | boolean | no       | False   | Also say whether each result's stage is up to date.             |
+
+<a id="subcommand-list-ls-documents-docs"></a>
+
+#### `calkit list|ls documents|docs`
+
+List documents in the project, including publications and presentations, each with which it is, and those synced with, e.g., Google Docs.
+
+Usage:
+
+```text
+calkit list|ls documents|docs [OPTIONS]
+```
+
+Options:
+
+| Option           | Type    | Required | Default | Description                                           |
+| ---------------- | ------- | -------- | ------- | ----------------------------------------------------- |
+| `--status`, `-s` | boolean | no       | False   | Also say whether each document's stage is up to date. |
+| `--json`         | boolean | no       | False   | Output result as JSON.                                |
 
 <a id="subcommand-list-ls-presentations-pres"></a>
 

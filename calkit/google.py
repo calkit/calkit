@@ -1483,11 +1483,11 @@ class Client:
                 )
             [(kind, args)] = request.items()
             if kind in ("insertInlineImage", "replaceImage"):
-                name = args.get("uri")
-                if name not in (image_urls or {}):
+                name = args.get("uri") if isinstance(args, dict) else None
+                url = (image_urls or {}).get(str(name))
+                if url is None:
                     raise GoogleError(f"No image was sent for {name}", 422)
-                assert image_urls is not None
-                request = {kind: {**args, "uri": image_urls[name]}}
+                request = {kind: {**args, "uri": url}}
             checked.append(request)
         resp = self.http.post(
             f"{DOCS_API_URL}/{document_id}:batchUpdate",

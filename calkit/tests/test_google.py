@@ -2417,6 +2417,8 @@ def test_edit_document(monkeypatch):
         {"insertInlineImage": {"uri": "https://x.test/a.png"}},
         {"replaceImage": {"uri": "b.png"}},
         {"replaceImage": {}},
+        {"replaceImage": {"uri": ["a.png"]}},
+        {"replaceImage": 1},
     ]:
         with pytest.raises(GoogleError, match="No image was sent"):
             client.edit_document("d", [request], "r1", urls)

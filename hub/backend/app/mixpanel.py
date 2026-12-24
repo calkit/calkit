@@ -159,14 +159,15 @@ def get_usage(days: int = 30) -> Usage | None:
 
 
 def track(
-    user: User,
+    user: User | None,
     event_name: str,
     add_event_info: dict | None = None,
     meta: dict | None = None,
 ):
     # Users who haven't answered the consent question are treated as having
-    # said no, the same as in the browser
-    if user.analytics_consent is not True:
+    # said no, the same as in the browser, as is someone with no account,
+    # e.g., who was sent a link
+    if user is None or user.analytics_consent is not True:
         return
     return mp.track(
         str(user.id),
@@ -682,3 +683,194 @@ def user_used_machine(
 
 def user_created_google_slides_presentation(user: User) -> None:
     track(user, "Created Google Slides presentation")
+
+
+def user_created_access_link(
+    user: User,
+    project: Project,
+    role: str | None,
+    actions: list[str],
+    identity: str,
+    in_fork: bool,
+    to_email: bool,
+    for_todo: bool,
+) -> None:
+    """A link made, to invite to a role or give access to parts, by what it
+    gives, never what it's to or who it's for.
+
+    ``identity`` says who can use it: ``anyone``, ``account``, or
+    ``verified``.
+    """
+    track(
+        user,
+        "Created access link",
+        add_event_info=dict(
+            owner_name=project.owner_account_name,
+            project_name=project.name,
+            role=role,
+            actions=actions,
+            identity=identity,
+            in_fork=in_fork,
+            to_email=to_email,
+            for_todo=for_todo,
+        ),
+    )
+
+
+def user_used_access_link(
+    user: User, project: Project, role: bool, identity: str
+) -> None:
+    """Someone signed in kept what a link gives, which is how an invitation
+    is accepted."""
+    track(
+        user,
+        "Used access link",
+        add_event_info=dict(
+            owner_name=project.owner_account_name,
+            project_name=project.name,
+            role=role,
+            identity=identity,
+        ),
+    )
+
+
+def user_created_todo(
+    user: User | None,
+    project: Project,
+    assignee: str,
+    grant: str | None,
+    target_kind: str | None,
+    emailed: bool,
+) -> None:
+    """A to-do made. ``assignee`` is ``self``, ``user``, ``email``,
+    ``link`` (anyone with it), or ``writers``, and ``grant`` the access it
+    gave, if it was a request to someone.
+    """
+    track(
+        user,
+        "Created to-do",
+        add_event_info=dict(
+            owner_name=project.owner_account_name,
+            project_name=project.name,
+            assignee=assignee,
+            grant=grant,
+            target_kind=target_kind,
+            emailed=emailed,
+        ),
+    )
+
+
+def user_updated_todo(
+    user: User | None,
+    project: Project,
+    kind: str | None,
+    fields: list[str],
+    status: str,
+    stage: str | None,
+) -> None:
+    """A to-do changed, e.g., moved on the board (``stage``), closed
+    (``status``), or reassigned, with the names of the fields sent."""
+    track(
+        user,
+        "Updated to-do",
+        add_event_info=dict(
+            owner_name=project.owner_account_name,
+            project_name=project.name,
+            kind=kind,
+            fields=fields,
+            status=status,
+            stage=stage,
+        ),
+    )
+
+
+def user_replied_to_todo(
+    user: User | None, project: Project, kind: str | None
+) -> None:
+    track(
+        user,
+        "Replied to to-do",
+        add_event_info=dict(
+            owner_name=project.owner_account_name,
+            project_name=project.name,
+            kind=kind,
+        ),
+    )
+
+
+def user_posted_document_comment(
+    user: User | None, project: Project, via: str | None, trusted: bool
+) -> None:
+    """A comment made from a document's viewer. ``via`` is how they could:
+    ``writer``, ``grant``, ``link``, or ``public``; one not ``trusted``
+    waits for a writer.
+    """
+    track(
+        user,
+        "Posted document comment",
+        add_event_info=dict(
+            owner_name=project.owner_account_name,
+            project_name=project.name,
+            via=via,
+            trusted=trusted,
+        ),
+    )
+
+
+def user_accepted_document_comments(
+    user: User, project: Project, n_comments: int
+) -> None:
+    track(
+        user,
+        "Accepted document comments",
+        add_event_info=dict(
+            owner_name=project.owner_account_name,
+            project_name=project.name,
+            n_comments=n_comments,
+        ),
+    )
+
+
+def user_submitted_suggestion(
+    user: User | None, project: Project, in_fork: bool, for_request: bool
+) -> None:
+    """A suggestion submitted as a pull request, from the suggester's fork
+    or a branch in the project's repo, and whether someone asked for it."""
+    track(
+        user,
+        "Submitted suggestion",
+        add_event_info=dict(
+            owner_name=project.owner_account_name,
+            project_name=project.name,
+            in_fork=in_fork,
+            for_request=for_request,
+        ),
+    )
+
+
+def user_merged_suggestion(user: User, project: Project) -> None:
+    """A writer merged a suggestion's pull request from the hub."""
+    track(
+        user,
+        "Merged suggestion",
+        add_event_info=dict(
+            owner_name=project.owner_account_name,
+            project_name=project.name,
+        ),
+    )
+
+
+def user_changed_public_collab(
+    user: User, project: Project, public_collab: str
+) -> None:
+    """What the public can do on a project changed: ``off``, ``comment``,
+    or ``suggest``."""
+    track(
+        user,
+        "Changed public collaboration",
+        add_event_info=dict(
+            owner_name=project.owner_account_name,
+            project_name=project.name,
+            public_collab=public_collab,
+        ),
+    )

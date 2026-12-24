@@ -41,6 +41,7 @@ from app.api.routes.projects.core import (
     _try_reopen_github_issue,
     make_comment_issue_footer,
 )
+from app.api.routes.projects.todos import add_todo
 from app.config import settings
 from app.core import ryaml
 from app.git import (
@@ -50,7 +51,7 @@ from app.git import (
     get_repo_tree_for_ref,
     resolve_commit_sha,
 )
-from app.models import CommentHighlight, Project, ProjectComment, User
+from app.models import CommentHighlight, Project, ProjectComment, Todo, User
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -671,6 +672,25 @@ def post_project_latex_comment(
         _try_edit_github_issue_body(
             session, current_user, tc.issue, f"{body}\n\n{footer}"
         )
+    # It's a to-do for the project's writers, done once resolved
+    issue_number = (tc.issue or "").rstrip("/").rsplit("/", 1)[-1]
+    add_todo(
+        session,
+        Todo(
+            project_id=doc.project.id,
+            number=0,
+            kind="comment",
+            title=" ".join(req.comment.split())[:80] or None,
+            body=req.comment,
+            doc_path=req.path,
+            path=where.get("path", doc.source),
+            anchor={"highlight": highlight_text} if highlight_text else {},
+            thread_id=tc.id,
+            comment_state="in_source",
+            created_by_user_id=current_user.id,
+            issue_number=int(issue_number) if issue_number.isdigit() else None,
+        ),
+    )
     return _read_comments(doc, commit, session, current_user)
 
 

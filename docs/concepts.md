@@ -130,7 +130,7 @@ so there's nothing to run for each one:
   as does `calkit update markdown` without running anything.
 - **Documents synced with Overleaf or Google Docs** get the latest from
   `calkit sync`, once `calkit run` has updated them in the project.
-  Images can't be sent to Google Docs yet.
+  In Google Docs, that includes figures from the pipeline.
 - **Figures, values, and tables in Google Slides** are replaced by the stage
   that exports the presentation, so by `calkit run`.
 
@@ -157,6 +157,8 @@ and `calkit status -c syncs` checks each system for new edits first.
 - For a Google Docs document,
   `calkit new google-docs-sync <url> <path>` sets one up with a Markdown
   file.
+  An image added there is saved in the project,
+  and can be edited in either place.
 - For Overleaf, `calkit new overleaf-sync <url> <folder>` does,
   or `calkit overleaf link` for a paper already in the project.
 

@@ -165,10 +165,20 @@ function canMoveTo(todo: TodoPublic, lane: Lane): boolean {
   return !todo.kind || (lane === "done") === (todo.lane === "done")
 }
 
+// Whether someone can open its project, and so do anything with it; one
+// assigned to them stays listed after they lose access
+function hasAccess(todo: TodoPublic): boolean {
+  return (
+    todo.has_access !== false ||
+    Boolean(getAccessLinkToken(todo.owner_name, todo.project_name))
+  )
+}
+
 // Whether someone may close or move it, as the API allows: a writer,
 // whoever made it, whoever's turn it is, or whoever has the link it was sent
 // through
 function canChange(todo: TodoPublic, userHasWriteAccess: boolean): boolean {
+  if (!hasAccess(todo)) return false
   return (
     userHasWriteAccess ||
     Boolean(todo.mine || todo.needs_user) ||
@@ -368,7 +378,7 @@ const Todos = ({
   // A card opens what its to-do is about, if that has a viewer, and its
   // number the to-do itself
   const open = (todo: TodoPublic, details = false) => {
-    const target = details ? null : getTodoTarget(todo)
+    const target = details || !hasAccess(todo) ? null : getTodoTarget(todo)
     setOpen({
       ...CLOSED,
       todo: showProject ? getKey(todo) : todo.number,
@@ -377,7 +387,10 @@ const Todos = ({
   }
   // A comment's to-do opened by its number alone, e.g., from a
   // notification, shows its document too
-  const direct = opened && !search.details ? getTodoDocument(opened) : null
+  const direct =
+    opened && !search.details && hasAccess(opened)
+      ? getTodoDocument(opened)
+      : null
   const directPath = search.show ? null : direct?.show
   // biome-ignore lint/correctness/useExhaustiveDependencies: only when what's opened changes
   useEffect(() => {
@@ -443,7 +456,8 @@ const Todos = ({
         onOpen={() => open(todo)}
         onOpenDetails={() => open(todo, true)}
         onDragChange={
-          board && (showProject || canChange(todo, userHasWriteAccess))
+          board &&
+          (showProject ? hasAccess(todo) : canChange(todo, userHasWriteAccess))
             ? setDragged
             : undefined
         }
@@ -687,6 +701,7 @@ function TodoRow({
               {getDueText(todo.due)}
             </Badge>
           )}
+          {!hasAccess(todo) && <Badge>No access</Badge>}
           {state && <Badge colorScheme="purple">{state}</Badge>}
           {todo.pr_conflicts && <Badge colorScheme="red">Conflicts</Badge>}
           {(todo.n_children ?? 0) > 0 && (
@@ -901,6 +916,7 @@ function TodoDetail({ todo, isOwn, onClose, onShow }: TodoDetailProps) {
   const [reply, setReply] = useState("")
   // A suggestion's changes not yet accepted or dismissed in its review
   const [nUnreviewed, setNUnreviewed] = useState(0)
+  const canOpen = hasAccess(todo)
   const { userHasWriteAccess } = useProject(todo.owner_name, todo.project_name)
   const params = {
     owner_name: todo.owner_name,
@@ -921,6 +937,7 @@ function TodoDetail({ todo, isOwn, onClose, onShow }: TodoDetailProps) {
       ProjectsService.getProjectTodoReplies(params).then(
         (response) => response.data,
       ),
+    enabled: canOpen,
   })
   // Returned from a mutation's callback, it's pending until they're current
   const refresh = () =>
@@ -1062,13 +1079,14 @@ function TodoDetail({ todo, isOwn, onClose, onShow }: TodoDetailProps) {
   const isPending =
     isOpen && todo.kind === "comment" && todo.comment_state === "pending"
   const canRemind =
+    canOpen &&
     todo.mine &&
     isOpen &&
     todo.waiting_on === "assignee" &&
     Boolean(todo.assignee || todo.assignee_email)
   // Shown only to whom the API lets: anyone signed in replies
-  const canClose = isOwn || canChange(todo, userHasWriteAccess)
-  const canReply = isLoggedIn() || canClose
+  const canClose = canOpen && (isOwn || canChange(todo, userHasWriteAccess))
+  const canReply = canOpen && (isLoggedIn() || canClose)
   const replies = repliesQuery.data ?? []
   return (
     <>
@@ -1097,6 +1115,12 @@ function TodoDetail({ todo, isOwn, onClose, onShow }: TodoDetailProps) {
               {todo.due && ` · ${getDueText(todo.due)}`}
               {todo.reminded && ` · Reminded ${getTimeAgo(todo.reminded)}`}
             </Text>
+            {!canOpen && (
+              <Text fontSize="sm" mb={3}>
+                You don't have access to this project. Ask its owner for access
+                to work on this to-do.
+              </Text>
+            )}
             {todo.highlight && (
               <Text
                 color="ui.dim"
@@ -1189,7 +1213,7 @@ function TodoDetail({ todo, isOwn, onClose, onShow }: TodoDetailProps) {
                 </Link>
               )}
             </HStack>
-            {todo.kind === "suggestion" && !todo.direct && (
+            {canOpen && todo.kind === "suggestion" && !todo.direct && (
               <Box mt={3}>
                 <Heading size="xs" mb={2}>
                   Changes
@@ -1250,12 +1274,12 @@ function TodoDetail({ todo, isOwn, onClose, onShow }: TodoDetailProps) {
                 Reopen
               </Button>
             )}
-            {path && (
+            {canOpen && path && (
               <Button size="sm" onClick={open}>
                 {isDraft && todo.mine ? "Open in editor" : "Open document"}
               </Button>
             )}
-            {targetKind && todo.target_path && (
+            {canOpen && targetKind && todo.target_path && (
               <Button
                 size="sm"
                 onClick={() => onShow(todo.target_path ?? "", targetKind)}
@@ -1297,7 +1321,7 @@ function TodoDetail({ todo, isOwn, onClose, onShow }: TodoDetailProps) {
                 </Button>
               </>
             )}
-            {isSubmitted && (userHasWriteAccess || todo.mine) && (
+            {canOpen && isSubmitted && (userHasWriteAccess || todo.mine) && (
               <Button
                 size="sm"
                 onClick={() => statusMutation.mutate("dismissed")}

@@ -419,8 +419,40 @@ def test_update_components(tmp_path: Path) -> None:
     assert table_props is not None
     table_props.set("title", "calkit:results/stats.json?kind=result&key=gain")
     pres.save(str(edited))
-    with pytest.raises(ValueError, match="link it as a value"):
+    with pytest.raises(ValueError, match="is a single value"):
         update_components(str(edited), project_dir=str(tmp_path))
+    # A result that's one value, here picked by a key, shows in text, both a
+    # text box's and in a sentence
+    pres = Presentation(str(edited))
+    shapes = pres.get_linked_shapes(names)
+    table_props = shapes[3].element.find(f"./*/{{{P}}}cNvPr")
+    assert table_props is not None
+    table_props.set("title", "calkit:?kind=result&name=stats")
+    box = next(s for s in shapes if s.component.key and not s.inline)
+    props = box.element.find(f"./*/{{{P}}}cNvPr")
+    assert props is not None
+    one = "calkit:?kind=result&name=stats&key=gain&format=.1f"
+    props.set("title", one)
+    next(s for s in shapes if s.inline).element.set("type", one)
+    pres.save(str(edited))
+    done = update_components(str(edited), project_dir=str(tmp_path))
+    results = [s for s, _ in done if s.component.kind == "result"]
+    assert [s.component.tag for s in results] == [
+        one,
+        one,
+        "calkit:?kind=result&name=stats",
+    ]
+    assert ["".join(s.element.itertext()).strip() for s in results[:2]] == [
+        "1.3",
+        "1.3",
+    ]
+    # Kept through the cache the pipeline reads
+    from calkit.pptx import get_linked_components
+
+    for _ in range(2):
+        assert one in [
+            c.tag for c in get_linked_components("edited.pptx", str(tmp_path))
+        ]
     (tmp_path / "calkit.yaml").unlink()
     # A smaller table drops rows and columns, and an output leaves the source
     (tmp_path / "results/cases.csv").write_text("Case\nA\n")
@@ -454,7 +486,7 @@ def test_update_components(tmp_path: Path) -> None:
     field = [s for s in pres.get_linked_shapes() if s.inline][0].element
     field.set("type", "calkit:results/cases.csv?kind=table")
     pres.save(str(out))
-    with pytest.raises(ValueError, match="a field can only show a value"):
+    with pytest.raises(ValueError, match="a field can only show one value"):
         Presentation(str(out)).get_linked_shapes()
 
 

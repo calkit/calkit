@@ -1853,13 +1853,13 @@ class Client:
         n_values = 0
         n_tables = 0
         for c in self.get_components(presentation_id, get_args(ComponentKind)):
-            if c["kind"] in TEXT_KINDS and c["tag"] in values:
+            if "text" in c and c["tag"] in values:
                 requests = get_text_requests(
                     {"objectId": c["element_id"]}, values[c["tag"]], c["text"]
                 )
                 n_values += bool(requests)
                 batch += requests
-            elif c["kind"] in TABLE_KINDS and c["tag"] in tables:
+            elif "rows" in c and c["tag"] in tables:
                 rows = tables[c["tag"]]
                 n_cols = max(len(r) for r in rows)
                 cells = c["rows"]
@@ -2474,7 +2474,15 @@ def export_file(
     # anyone who can edit it can link a text box to any path
     declared = {posixpath.normpath(p) for p in inputs + figures}
     for c in found:
-        shape = "text box" if c["kind"] in TEXT_KINDS else "table"
+        # A result can be in either, so what the shape has says which it is
+        is_text = c.get("text") is not None
+        shape = (
+            "image"
+            if c["kind"] == "figure"
+            else "text box"
+            if is_text
+            else "table"
+        )
         where = f"a {shape} linked to '{c['tag']}'"
         try:
             component = get_component(c["tag"], names, local)
@@ -2482,7 +2490,9 @@ def export_file(
             warn(f"Left {where} as it is: {e}")
             continue
         components.append(dict(c, path=component.path, key=component.key))
-        if c["kind"] == "figure" or c["tag"] in values or c["tag"] in tables:
+        if c["kind"] == "figure" or c["tag"] in (
+            values if is_text else tables
+        ):
             continue
         if posixpath.normpath(component.path) not in declared:
             warn(
@@ -2492,7 +2502,7 @@ def export_file(
             )
             continue
         try:
-            if component.kind in TEXT_KINDS:
+            if is_text:
                 values[c["tag"]] = get_text(component)
             else:
                 tables[c["tag"]] = get_rows(component)

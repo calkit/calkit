@@ -83,7 +83,7 @@ and again whenever one changes.
 A Word document's stage depends on the document and the inputs declared
 for it.
 A PowerPoint deck's export stage depends on the files its shapes are
-[linked to](../powerpoint.md#linking-shapes-to-the-project),
+[linked to](../powerpoint.md#including-project-components),
 also found by reading it.
 
 ## Environments

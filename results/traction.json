@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-22",
+  "date": "2026-12-24",
   "hub_users": 149,
   "hub_projects": 55,
   "hub_projects_worked_on": 19,
@@ -15,8 +15,8 @@
   "hub_projects_viewed_last_30_days": 9,
   "github_stars": 62,
   "github_forks": 25,
-  "pypi_downloads_last_month": 6702,
-  "releases": 389,
-  "releases_per_week_last_90_days": 8.9,
+  "pypi_downloads_last_month": 6312,
+  "releases": 391,
+  "releases_per_week_last_90_days": 8.3,
   "papers_shipped": 5
 }

@@ -157,6 +157,9 @@ class TodoPublic(BaseModel):
     mine: bool = False
     # Whether the user's turn it is
     needs_user: bool = False
+    # Whether the user can open its project, which someone it's assigned to
+    # can't once they've lost access, though it's still listed for them
+    has_access: bool = True
     # A comment's document, source file, where, and state
     doc_path: str | None = None
     path: str | None = None
@@ -428,7 +431,8 @@ def to_public_list(
     links = get_links(session, ids)
     out = []
     for t in todos:
-        project = (projects or {}).get(t.project_id) or t.project
+        known = (projects or {}).get(t.project_id)
+        project = known or t.project
         writer = project.current_user_can_write
         anchor = t.anchor or {}
         pdf = anchor.get("pdf_highlight")
@@ -506,6 +510,8 @@ def to_public_list(
                 n_children_open=n_open,
                 mine=mine,
                 needs_user=own_turn,
+                has_access=known is None
+                or known.current_user_access is not None,
                 doc_path=t.doc_path,
                 path=t.path,
                 highlight=anchor.get("highlight")

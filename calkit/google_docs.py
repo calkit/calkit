@@ -18,8 +18,11 @@ from __future__ import annotations
 import base64
 import difflib
 import hashlib
+import itertools
+import json
 import posixpath
 import re
+from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -33,6 +36,8 @@ T = TypeVar("T")
 IMAGE_CHAR = "\ufffc"
 # And for something in a document that isn't exported, e.g., a page break
 OTHER_CHAR = "\ufffb"
+# And for a horizontal line, which is
+RULE_CHAR = "\ufffa"
 # What names an image in an export, followed by a hash of it
 IMAGE_DATA_PREFIX = "data:sha256,"
 # How wide and tall a new image can be, in points, which is within the margins
@@ -57,6 +62,7 @@ MIN_SIMILARITY = 0.5
 LOCAL_LABEL = "here"
 REMOTE_LABEL = "Google Docs"
 
+_FOOTNOTE_RE = re.compile(r"(?<!\\)\[\^[^\]\s]+\]")
 _VALUE_RE = re.compile(
     r"(?P<open><!--\s*(?:ckvalue|ckrefval|calkit value)\b.*?-->)"
     r"(?P<value>.*?)"
@@ -238,7 +244,7 @@ def _get_chars(tokens: list) -> list[Char]:
             elif m := _HTML_IMAGE_RE.fullmatch(t.content):
                 add_image(m["src"])
             elif not t.content.startswith("<!--"):
-                add(t.content)
+                add(t.content, frozenset({"html"}))
         else:
             add(t.content)
     while out and out[-1].text == " ":
@@ -787,6 +793,65 @@ def is_same_text(a: str, b: str) -> bool:
     return [u.key for u in parse(a).units] == [u.key for u in parse(b).units]
 
 
+def _describe_unit(unit: Unit, with_images: bool = True) -> str:
+    return json.dumps(
+        [
+            unit.kind,
+            unit.level,
+            unit.ordered,
+            unit.quote,
+            [
+                [
+                    [
+                        c.text,
+                        sorted(c.styles),
+                        c.link,
+                        c.image if with_images else None,
+                    ]
+                    for c in cell
+                ]
+                for cell in unit.cells
+            ],
+        ]
+    )
+
+
+def get_digest(text: str) -> str:
+    """A hash of what a file says, the same however it's written, apart from
+    its comments.
+    """
+    units = [_describe_unit(u) for u in parse(text).units]
+    return hashlib.sha256("\n".join(units).encode()).hexdigest()
+
+
+def count_units(text: str, with_images: bool = True) -> Counter[str]:
+    """How many of each paragraph, list item, etc. a file has, taking images
+    to all be the same one without ``with_images``.
+    """
+    return Counter(_describe_unit(u, with_images) for u in parse(text).units)
+
+
+def was_applied(
+    before: str, after: str, now: str, resent: Collection[str] = ()
+) -> bool:
+    """Whether edits to a document that were to take its export from one
+    version to another are in what it is now, though it may have been edited
+    since. All of them are or none are.
+
+    Images are named by their data in ``before`` and ``now``, and ``resent``
+    are those that were to be put in place of what they were. If it can't be
+    told, they're taken not to be, since they'd then be made twice rather
+    than lost.
+    """
+    old, new, current = (count_units(t, False) for t in (before, after, now))
+    added, removed = new - old, old - new
+    if added:
+        return bool(added & (current - old))
+    if removed:
+        return not removed & (current - new)
+    return bool(resent) and get_images(before) != get_images(now)
+
+
 # ---- Images ----
 
 
@@ -951,6 +1016,8 @@ class _Item:
     row: int = 0
     n_rows: int = 0
     is_merged: bool = False
+    # Whether it shares a cell with another row
+    is_spanned: bool = False
     # Whether the newline that ends it can't be deleted
     is_last: bool = False
     # The paragraph right before, if one is
@@ -964,6 +1031,13 @@ class _Item:
     def has_suggestions(self) -> bool:
         return any(p.has_suggestions for p in self.paragraphs)
 
+    @property
+    def visible(self) -> str:
+        """What it shows, without spaces."""
+        return _to_visible(
+            "".join(c for p in self.paragraphs for c, _ in p.chars)
+        )
+
 
 def _utf16_len(text: str) -> int:
     return len(text.encode("utf-16-le")) // 2
@@ -974,6 +1048,16 @@ def _to_key(text: str) -> str:
     escapes, or spacing.
     """
     return re.sub(rf"(?!{IMAGE_CHAR})[\W_]", "", text)
+
+
+def _to_visible(text: str) -> str:
+    return re.sub(rf"[\s\u200b{OTHER_CHAR}]", "", text)
+
+
+def _is_rule(unit: Unit) -> bool:
+    return unit.kind == "fixed" and bool(
+        re.fullmatch(r"([-*_])(\s*\1){2,}", unit.text)
+    )
 
 
 def _read_items(document: dict) -> list[_Item]:
@@ -1001,7 +1085,8 @@ def _read_items(document: dict) -> list[_Item]:
                 chars.append((IMAGE_CHAR, at))
                 images[at] = e["inlineObjectElement"].get("inlineObjectId", "")
             else:
-                chars.append((OTHER_CHAR, at))
+                is_rule = "horizontalRule" in e
+                chars.append((RULE_CHAR if is_rule else OTHER_CHAR, at))
         style = paragraph.get("paragraphStyle", {})
         above, below = [
             style[name].get("magnitude", 0) if name in style else None
@@ -1038,6 +1123,15 @@ def _read_items(document: dict) -> list[_Item]:
             )
         elif "table" in element:
             rows = element["table"].get("tableRows", [])
+            # Those with a cell that's also in another
+            spanned = {
+                n
+                for r, row in enumerate(rows)
+                for cell in row.get("tableCells", [])
+                if (span := cell.get("tableCellStyle", {}).get("rowSpan", 1))
+                > 1
+                for n in range(r, r + span)
+            }
             for r, row in enumerate(rows):
                 cells = row.get("tableCells", [])
                 items.append(
@@ -1060,6 +1154,7 @@ def _read_items(document: dict) -> list[_Item]:
                             for cell in cells
                             for span in ("rowSpan", "columnSpan")
                         ),
+                        is_spanned=r in spanned,
                     )
                 )
     return items
@@ -1073,19 +1168,25 @@ def _match_items(units: list[Unit], items: list[_Item]) -> dict[int, _Item]:
     """
 
     def get_item_key(item: _Item) -> tuple:
-        text = "".join(c for p in item.paragraphs for c, _ in p.chars)
-        return (item.table is not None, _to_key(text))
+        # Only symbols, e.g., an arrow, are told apart by what they are
+        return (
+            item.table is not None,
+            _to_key(item.visible) or item.visible,
+        )
 
-    # Blank paragraphs aren't exported
-    kept = [
-        item
-        for item in items
-        if item.table is not None
-        or any(not c.isspace() for p in item.paragraphs for c, _ in p.chars)
-    ]
+    def get_unit_key(unit: Unit) -> tuple:
+        if _is_rule(unit):
+            return (False, RULE_CHAR)
+        return (
+            unit.kind == "row",
+            _to_key(unit.text) or _to_visible(unit.text),
+        )
+
+    # Blank paragraphs aren't exported, nor are, e.g., page breaks
+    kept = [it for it in items if it.table is not None or it.visible]
     matcher = difflib.SequenceMatcher(
         None,
-        [(u.kind == "row", _to_key(u.text)) for u in units],
+        [get_unit_key(u) for u in units],
         [get_item_key(item) for item in kept],
         autojunk=False,
     )
@@ -1109,28 +1210,62 @@ def _match_items(units: list[Unit], items: list[_Item]) -> dict[int, _Item]:
         for n in range(block.size):
             places[block.a + n] = kept[block.b + n]
         at, kept_at = block.a + block.size, block.b + block.size
+    # Paragraphs with only symbols can be part of one too, but aren't in what
+    # it was matched by
+    placed = {id(item) for item in places.values()}
+    for i, item in sorted(places.items()):
+        want = _to_visible(units[i].text)
+        if units[i].kind != "p" or item.table or item.visible == want:
+            continue
+        n = next(n for n, it in enumerate(items) if it is item)
+        first, last = n, n + 1
+
+        def can_join(k: int) -> bool:
+            return (
+                0 <= k < len(items)
+                and items[k].table is None
+                and id(items[k]) not in placed
+                and bool(items[k].visible)
+                and not _to_key(items[k].visible)
+            )
+
+        def get_visible() -> str:
+            return "".join(it.visible for it in items[first:last])
+
+        while want.startswith(get_visible()) and can_join(last):
+            last += 1
+        while want.endswith(get_visible()) and can_join(first - 1):
+            first -= 1
+        if get_visible() == want:
+            joined = _join(items[first:last])
+            items[first:last] = [joined]
+            places[i] = joined
     return places
+
+
+def _join(items: list[_Item]) -> _Item:
+    return _Item(
+        [[p for it in items for p in it.cells[0]]],
+        items[0].start,
+        items[-1].end,
+        is_last=items[-1].is_last,
+        previous=items[0].previous,
+    )
 
 
 def _join_items(unit: Unit, items: list[_Item]) -> _Item | None:
     """Paragraphs in a row, starting with the first, that are one unit."""
-    key = _to_key(unit.text)
+    normalize = _to_key if _to_key(unit.text) else _to_visible
+    key = normalize(unit.text)
     if unit.kind != "p" or not key:
         return None
     text = ""
     for n, item in enumerate(items):
         if item.table is not None or (n and items[n - 1].end != item.start):
             return None
-        text += _to_key("".join(c for c, _ in item.cells[0][0].chars))
+        text += normalize(item.visible)
         if n and text == key:
-            joined = items[: n + 1]
-            return _Item(
-                [[it.cells[0][0] for it in joined]],
-                joined[0].start,
-                item.end,
-                is_last=item.is_last,
-                previous=joined[0].previous,
-            )
+            return _join(items[: n + 1])
         if not key.startswith(text):
             return None
     return None
@@ -1253,10 +1388,13 @@ def _get_style_requests(
     chars: Sequence[tuple[Char, int]],
     reset: bool = False,
     beside: Sequence[Char] = (),
+    linked: Collection[int] = (),
 ) -> list[dict]:
     """Style characters at the given places, together where they're alike.
 
-    New text starts out styled as what it's ``beside``.
+    New text starts out styled as what it's ``beside``. Those at the places
+    in ``linked`` already have their links, which are left as they are, since
+    one to a heading isn't a URL in the document.
     """
     runs: list[tuple[int, int, Char]] = []
     # The only style that shows on an image is its link
@@ -1271,6 +1409,7 @@ def _get_style_requests(
         if runs:
             start, last_end, last = runs[-1]
             alike = (last.styles, last.link) == (c.styles, c.link)
+            alike = alike and (start in linked) == (at in linked)
             if last_end == at and alike:
                 runs[-1] = (start, end, last)
                 continue
@@ -1278,7 +1417,9 @@ def _get_style_requests(
     is_beside_code = any("code" in c.styles for c in beside)
     requests = []
     for start, end, c in runs:
-        fields = "bold,italic,strikethrough,link"
+        fields = "bold,italic,strikethrough"
+        if start not in linked:
+            fields += ",link"
         # Otherwise the document's font is left as it is
         if is_beside_code or "code" in c.styles:
             fields += ",weightedFontFamily"
@@ -1339,8 +1480,9 @@ def _edit_text(
     image_ids = {at: i for p in paragraphs for at, i in p.images.items()}
     breaks = [p.end - 1 for p in paragraphs[:-1]]
     edits: list[list[dict]] = []
-    # Where each character that needs styling ends up
-    to_style: list[tuple[Char, int]] = []
+    # Where each character ends up, which link it has there until it's
+    # styled, if that's known, and whether it needs to be
+    final: list[tuple[Char, int, str | None, bool]] = []
     updates: list[dict] = []
     shift = 0
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(
@@ -1350,14 +1492,23 @@ def _edit_text(
         if op == "equal":
             for k in range(b - a):
                 was, now = old[a + k], new[c + k]
-                if was != now and now.text != " ":
-                    to_style.append((now, starts[a + k] + shift))
+                if now.text == " ":
+                    continue
+                final.append(
+                    (now, starts[a + k] + shift, was.link, was != now)
+                )
                 if now.image in images.changed:
                     assert now.image is not None
                     at = starts[a + k]
-                    updates += images.update(
+                    replaced = images.update(
                         at + shift, now.image, image_ids.get(at, "")
                     )
+                    if now.link and len(replaced) > 1:
+                        at += shift
+                        replaced.append(
+                            _get_style_request(at, at + 1, now, "link")
+                        )
+                    updates += replaced
             continue
         start = get_start(a)
         end = get_end(b) if b > a else start
@@ -1388,17 +1539,45 @@ def _edit_text(
             if at > start:
                 requests.append(_get_delete(start, at))
             index = start + shift
+            # What it's formatted as
+            near = old[a] if end > start else old[a - 1] if a else None
+            if near is None and old:
+                near = old[0]
             for ch in new[c:d]:
-                to_style.append((ch, index))
+                final.append((ch, index, near.link if near else None, True))
                 index += _utf16_len(ch.text)
         elif end > start:
             requests.append(_get_delete(start, end))
         edits.append(requests)
         shift += size - (end - start)
+    # Giving part of a link another one changes all of it, so it's taken off
+    # and each part's put on
+    unlinked: list[dict] = []
+    relinked: set[int] = set()
+    for link, group in itertools.groupby(final, key=lambda f: f[2]):
+        parts = [f for f in group if f[0].text != " "]
+        if link and len({f[0].link for f in parts}) > 1:
+            first, last_at = parts[0][1], parts[-1][1]
+            last_at += _utf16_len(parts[-1][0].text)
+            unlinked.append(
+                _get_style_request(first, last_at, Char(""), "link")
+            )
+            relinked |= {f[1] for f in parts}
+    to_style = [
+        (ch, at)
+        for ch, at, _, is_changed in final
+        if is_changed or at in relinked
+    ]
+    linked = {
+        at
+        for ch, at, link, _ in final
+        if link and ch.link == link and at not in relinked
+    }
     # From the end, so places before stay where they are
     return [
         *(r for e in reversed(edits) for r in e),
-        *_get_style_requests(to_style, beside=old),
+        *unlinked,
+        *_get_style_requests(to_style, beside=old, linked=linked),
         *updates,
     ]
 
@@ -1435,7 +1614,8 @@ def _insert_paragraphs(
     is_removed: bool = False,
 ) -> tuple[list[dict], list[tuple[int, bool]]]:
     """Insert paragraphs before or after another, which they start out
-    formatted as, or, if it was removed, as what's now in its place.
+    formatted as, or, if it was removed or made another kind, as what's now
+    in its place.
 
     Also returns where each ends up, and if it's formatted as that one.
     """
@@ -1461,6 +1641,10 @@ def _insert_paragraphs(
             [Char("\n"), *u.cells[0]] if after else [*u.cells[0], Char("\n")]
         )
     requests = _get_insert(at, new, images)
+    # It'd otherwise be part of the same link
+    if beside_unit is None or any(c.link for c in beside_unit.cells[0]):
+        end = at + sum(_utf16_len(c.text) for c in new)
+        requests.append(_get_style_request(at, end, Char(""), "link"))
     places = []
     at += 1 if after else 0
     for u in units:
@@ -1654,7 +1838,27 @@ def get_requests(
             )
         return places[i]
 
+    footnotes = set(_FOOTNOTE_RE.findall("\n".join(theirs.lines)))
+
+    def check_new(unit: Unit, old: Unit | None = None) -> None:
+        """Refuse what a document would only show the Markdown of."""
+        chars = [c for cell in unit.cells for c in cell]
+        html = get_text([c for c in chars if "html" in c.styles])
+        if html and (old is None or html not in old.text):
+            raise ValueError(f"HTML ({html}) can't be shown in Google Docs")
+        if set(_FOOTNOTE_RE.findall(ours.get_raw(unit))) - footnotes:
+            raise ValueError("footnotes can't be added in Google Docs yet")
+        if unit.kind == "li" and re.match(r"\[[ xX]\] ", unit.text):
+            if old is None or not re.match(r"\[[ xX]\] ", old.text):
+                raise ValueError(
+                    "checklist items can't be added in Google Docs yet"
+                )
+        # Google leaves these out, which would put what's after them off
+        if re.search("[\ue000-\uf8ff\x00-\x08\x0c-\x1f]", unit.text):
+            raise ValueError("it has a character Google Docs can't show")
+
     def change(old: Unit, new: Unit, item: _Item) -> list[dict]:
+        check_new(new, old)
         if "fixed" in (old.kind, new.kind):
             raise ValueError(
                 "code, HTML, and horizontal lines can't be changed in Google "
@@ -1717,8 +1921,11 @@ def get_requests(
             )
         return requests + styles
 
-    def remove(item: _Item) -> list[dict]:
+    def remove(item: _Item, unit: Unit) -> list[dict]:
         if item.table is not None:
+            # All of the rows a cell is in would be
+            if item.is_spanned:
+                raise ValueError("it has a cell merged with another row's")
             return [
                 {
                     "deleteTableRow": {
@@ -1730,6 +1937,8 @@ def get_requests(
                     }
                 }
             ]
+        if item.visible != _to_visible(unit.text):
+            raise ValueError("it couldn't be matched with the document")
         if not item.is_last:
             return [_get_delete(item.start, item.end)]
         # A document, or what's before a table, always ends with a newline
@@ -1740,6 +1949,11 @@ def get_requests(
     def insert_rows(
         rows: list[Unit], item: _Item, below: bool = True
     ) -> list[dict]:
+        if item.is_spanned:
+            raise ValueError(
+                "rows can't be added beside one with a cell merged with "
+                "another row's"
+            )
         if item.is_merged or any(
             len(u.cells) != len(item.cells) for u in rows
         ):
@@ -1793,6 +2007,8 @@ def get_requests(
                 "code, HTML, and horizontal lines can't be added in Google "
                 "Docs yet"
             )
+        for u in new:
+            check_new(u)
         rows = []
         while new and new[0].kind == "row":
             if before is None or before.table != new[0].table:
@@ -1867,7 +2083,7 @@ def get_requests(
             unit,
             after=False,
             images=images,
-            is_removed=any(following is it for it in removed),
+            is_removed=any(following is it for it in [*removed, *restyled]),
         )
         edits.append((p.start, 1, requests, 0))
         lay_out(new, following, p, starts, after=False)
@@ -2027,6 +2243,14 @@ def get_requests(
 
     # Tables to delete whole, since one can't be left with no rows
     removed = [places[i] for i, j in pairs if j is None and i in places]
+    # Those that'll be another kind by the time anything's put above them
+    restyled = [
+        places[i]
+        for i, j in pairs
+        if i in places and j is not None
+        if (u := theirs.units[i]) and (v := ours.units[j])
+        if (u.kind, u.level, u.ordered) != (v.kind, v.level, v.ordered)
+    ]
     # Once what's after one is removed, it's what's last
     for item, following in reversed(list(zip(items, items[1:]))):
         if (
@@ -2080,7 +2304,7 @@ def get_requests(
                         (
                             item.start,
                             2,
-                            remove(item),
+                            remove(item, old),
                             item.start - item.end if is_row else 0,
                         )
                     )

@@ -287,6 +287,8 @@ See [`calkit sync`](version-control.md#sync) for what else it syncs.
 `calkit status` says which side has edits,
 asking Google at most every five minutes.
 To ask right away, run `calkit status -c syncs`.
+The file is also listed with the project's documents on the Hub,
+with buttons to open it in Google Docs and to sync it.
 
 - Only the words that changed are edited in the document,
   so its formatting stays as it is.
@@ -340,10 +342,11 @@ and stops working once the image is copied.
 
 Text, headings, lists, links, images, and table rows can be edited from the
 file.
-New tables, table columns, and code blocks can't be sent yet,
-nor can edits to text with suggestions waiting,
-or to a document with several tabs.
+New tables, table columns, code blocks, footnotes, checklists, and other HTML
+can't be sent yet, nor can edits to text with suggestions waiting,
+rows with cells merged across them, or a document with several tabs.
 If the file has any of those, the sync says where and changes nothing.
+Math is sent as it's written, e.g., `$x^2$`.
 
 `calkit new google-docs-export-stage` is different:
 it adds a stage that exports the document,

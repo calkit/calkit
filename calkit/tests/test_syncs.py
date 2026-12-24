@@ -267,7 +267,7 @@ def test_sync_google_docs_elsewhere(hub, tmp_path, monkeypatch):
     # Without a way to tell, nothing is guessed
     os.remove(record_path)
     write(read().replace("One 4", "One 5"))
-    assert "can't be told" in " ".join(run("sync", exit_code=1).split())
+    assert "can't be found" in " ".join(run("sync", exit_code=1).split())
     assert "One 4" in hub.doc.to_markdown()
 
 
@@ -351,6 +351,303 @@ def test_sync_google_docs_refused(hub):
     assert "output of stage 'fit'" in " ".join(
         run("sync", exit_code=1).split()
     )
+
+
+def edit_doc(hub, block, old, new):
+    p = hub.doc.blocks[block]
+    at = "".join(c for c, _ in p.chars).index(old)
+    p.chars[at : at + len(old)] = [(c, {}) for c in new]
+    hub.doc.revision += 1
+
+
+def edit_file(old, new):
+    assert old in read()
+    write(read().replace(old, new))
+
+
+def clone_project(tmp_path, monkeypatch, name, *args):
+    url = f"file://{tmp_path / 'remote.git'}"
+    git("clone", "-q", *args, url, str(tmp_path / name))
+    monkeypatch.chdir(tmp_path / name)
+
+
+def test_sync_google_docs_discarded_conflict(hub):
+    run("new", "google-docs-sync", URL, PATH)
+    edit_file("One two", "One 2")
+    edit_doc(hub, 1, "two", "zwei")
+    edit_doc(hub, 3, "The end", "The very end")
+    # A file from before the conflicts isn't one with them resolved, so
+    # what else was edited in the document isn't undone
+    for _ in range(2):
+        assert "changed the same text" in run("sync", exit_code=1)
+        assert "The very end" in read()
+        git("checkout", "--", PATH)
+    assert "One zwei" in hub.doc.to_markdown()
+    assert "The very end" in hub.doc.to_markdown()
+    # Resolved by keeping what was here
+    run("sync", exit_code=1)
+    text = read()
+    start, middle = text.index("<<<<<<<"), text.index("=======")
+    end = text.index(">>>>>>> Google Docs\n") + len(">>>>>>> Google Docs\n")
+    ours = text[start:middle].split("\n", 1)[1]
+    write(text[:start] + ours + text[end:])
+    run("sync")
+    for t in [read(), hub.doc.to_markdown()]:
+        assert "One 2" in t and "The very end" in t
+
+
+@pytest.mark.parametrize("side", ["file", "doc"])
+def test_sync_google_docs_resolved_elsewhere(hub, tmp_path, monkeypatch, side):
+    run("new", "google-docs-sync", URL, PATH)
+    edit_file("One two", "One 2")
+    edit_doc(hub, 1, "two", "zwei")
+    run("sync", exit_code=1)
+    # Resolved with the document's version, which other clones know too
+    text = read()
+    start, middle = text.index("<<<<<<<"), text.index("=======\n") + 8
+    end = text.index(">>>>>>> Google Docs\n")
+    write(text[:start] + text[middle:end] + text[end + 20 :])
+    run("sync")
+    clone_project(tmp_path, monkeypatch, "clone")
+    if side == "file":
+        edit_file("zwei", "two")
+    else:
+        edit_doc(hub, 1, "zwei", "two")
+    run("sync")
+    assert "One two" in read() and "One two" in hub.doc.to_markdown()
+
+
+@pytest.mark.parametrize("how", ["shallow", "squashed"])
+def test_sync_google_docs_missing_history(hub, tmp_path, monkeypatch, how):
+    run("new", "google-docs-sync", URL, PATH)
+    git("push", "-q")
+    git("checkout", "-qb", "feature")
+    git("push", "-qu", "origin", "feature")
+    edit_file("One two", "One 2")
+    run("sync")
+    edit_file("The end", "The very end")
+    git("commit", "-qam", "Edit after syncing")
+    git("checkout", "-q", "main")
+    if how == "squashed":
+        git("merge", "-q", "--squash", "feature")
+        git("commit", "-qm", "Squash")
+    else:
+        git("merge", "-q", "feature")
+    git("push", "-q")
+    git("push", "-q", "origin", ":feature")
+    args = ["--depth", "1"] if how == "shallow" else []
+    clone_project(tmp_path, monkeypatch, "clone", *args)
+    # The edit since isn't taken for one the document undid
+    assert "can't be found" in run("sync", exit_code=1)
+    assert "The very end" in read()
+    assert "The end" in hub.doc.to_markdown()
+
+
+@pytest.mark.parametrize("fails", ["response", "export", "process", "send"])
+def test_sync_google_docs_cut_short(hub, monkeypatch, fails):
+    run("new", "google-docs-sync", URL, PATH)
+    make_image("docs/a.png")
+    write(read() + "\nNew one.\n\n![](a.png)\n")
+    edit_doc(hub, 3, "The end", "The very end")
+    update, save = hub.doc.update, calkit.syncs.save_synced
+
+    def lose_response(*args):
+        if fails != "send":
+            update(*args)
+        raise requests.ConnectionError("Lost")
+
+    def fail_export(*args):
+        update(*args)
+        hub.fail["/export"] = 503
+
+    def stop(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    if fails in ("response", "send"):
+        hub.doc.update = lose_response
+        assert "sync again" in run("sync", exit_code=1)
+    elif fails == "export":
+        hub.doc.update = fail_export
+        run("sync")
+    else:
+        monkeypatch.setattr(calkit.syncs, "save_synced", stop)
+        runner.invoke(app, ["sync"])
+        monkeypatch.setattr(calkit.syncs, "save_synced", save)
+    hub.doc.update, hub.fail = update, {}
+    # An edit since is kept too, and nothing is there twice
+    edit_file("Four", "4")
+    run("sync")
+    for text in [read(), hub.doc.to_markdown()]:
+        assert text.count("New one.") == 1
+        assert "The very end" in text and "4 five" in text
+    assert read().count("![") == 1
+    assert len(hub.doc.get_shown_images()) == 1
+    assert "already up to date" in run("sync")
+
+
+def test_sync_google_docs_edited_during(hub, tmp_path, monkeypatch):
+    run("new", "google-docs-sync", URL, PATH)
+    edit_doc(hub, 1, "two", "zwei")
+    make_image("docs/a.png")
+    write(read().replace("Four", "4") + "\n![](a.png)\n")
+
+    def save():
+        edit_file("The end", "The very end")
+        make_image("docs/a.png", "blue")
+
+    hub.before["/docs/edits"] = save
+    run("sync")
+    # Kept, but not said to have been sent, here or in another clone
+    assert "One zwei" in read() and "The very end" in read()
+    assert "The very end" not in hub.doc.to_markdown()
+    git("add", ".")
+    git("commit", "-qm", "New image")
+    run("sync")
+    assert "The very end" in hub.doc.to_markdown()
+    with open("docs/a.png", "rb") as f:
+        assert hub.doc.get_shown_images()[0]["data"] == f.read()
+    clone_project(tmp_path, monkeypatch, "clone")
+    assert "already up to date" in run("sync")
+
+
+def test_sync_google_docs_late_export(hub):
+    run("new", "google-docs-sync", URL, PATH)
+    export, old = hub.doc.to_markdown, hub.doc.to_markdown()
+    edit_file("The end", "The very end")
+    hub.doc.to_markdown = lambda: old
+    run("sync")
+    assert "caught up" in run("sync", exit_code=1)
+    assert "The very end" in read()
+    hub.doc.to_markdown = export
+    assert "already up to date" in run("sync")
+
+
+def test_sync_google_docs_older_image(hub, tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        calkit.core, "get_dvc_size_thresh_bytes", lambda path: 100
+    )
+    dvc = ["dvc", "remote", "add", "-q", "-d", "r", str(tmp_path / "dvc")]
+    subprocess.run(["dvc", "init", "-q"], check=True)
+    subprocess.run(dvc, check=True)
+    git("add", ".")
+    git("commit", "-qm", "Use DVC")
+    run("new", "google-docs-sync", URL, PATH)
+    image = "docs/a.png"
+    make_image(image)
+    write(read() + "\n![](a.png)\n")
+    # Pushed to DVC along with what points to it
+    run("sync", PATH)
+    clone_project(tmp_path, monkeypatch, "clone")
+    subprocess.run(["dvc", "pull", "-q"], check=True)
+    monkeypatch.chdir(tmp_path / "project")
+    new = make_image(image, "blue")
+    run("sync", PATH)
+    monkeypatch.chdir(tmp_path / "clone")
+    # The one here is only older, not an edit
+    with open(f"{image}.dvc") as f:
+        before = f.read()
+    assert "calkit pull" in run("sync", PATH, exit_code=1)
+    assert hub.doc.get_shown_images()[0]["data"] == new
+    with open(f"{image}.dvc") as f:
+        assert f.read() != before
+    subprocess.run(["dvc", "pull", "-q"], check=True)
+    assert "already up to date" in run("sync", PATH)
+    # Edited here
+    new = make_image(image, "green")
+    run("sync", PATH)
+    assert hub.doc.get_shown_images()[0]["data"] == new
+
+
+def test_sync_google_docs_outside(hub, tmp_path):
+    # Links in the project mustn't have anything written, or sent, elsewhere
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other" / "secret.md").write_text("Secret")
+    os.makedirs("docs")
+    os.symlink(tmp_path / "other", "docs/img")
+    run("new", "google-docs-sync", URL, PATH)
+    hub.doc.blocks.insert(2, Para([hub.doc.add_image(b"image")]))
+    hub.doc.revision += 1
+    assert "outside the project" in run("sync", exit_code=1)
+    assert os.listdir(tmp_path / "other") == ["secret.md"]
+    os.remove(PATH)
+    os.symlink(tmp_path / "other" / "secret.md", PATH)
+    assert "is a link" in run("sync", exit_code=1)
+    assert "Secret" not in hub.doc.to_markdown()
+
+
+def test_sync_google_docs_subproject(hub, monkeypatch):
+    # In a folder of a repo that has a file by the same path
+    os.makedirs("docs")
+    write("Not this\n")
+    os.makedirs("sub")
+    with open("sub/calkit.yaml", "w") as f:
+        f.write("owner: me\nname: sub\n")
+    git("add", ".")
+    git("commit", "-qm", "Add subproject")
+    monkeypatch.chdir("sub")
+    run("new", "google-docs-sync", URL, PATH)
+    edit_file("The end", "The very end")
+    run("sync")
+    assert "The very end" in hub.doc.to_markdown()
+    assert not git("status", "--porcelain")
+    monkeypatch.chdir("docs")
+    assert "isn't the project's folder" in run("sync", exit_code=1)
+
+
+def test_sync_git_problems(hub, tmp_path, monkeypatch):
+    run("new", "google-docs-sync", URL, PATH)
+    git("push", "-q")
+    # A hook that finds a problem with the file only stops its sync
+    hook = tmp_path / "project" / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    edit_file("The end", "The very end")
+    out = run("sync", exit_code=1)
+    assert "Not synced: docs/methods.md" in out and "Pushing to Git" in out
+    assert "The end" in hub.doc.to_markdown()
+    hook.unlink()
+    # Nor does a branch that's behind stop what else there is, though it's
+    # checked without commits too
+    git("commit", "-qam", "Edit")
+    git("checkout", "-qb", "feature")
+    git("checkout", "-q", "main")
+    git("commit", "-q", "--allow-empty", "-m", "More")
+    git("push", "-q")
+    git("checkout", "-q", "feature")
+    git("push", "-qu", "origin", "feature")
+    for args in [[], ["--no-commit"]]:
+        assert "no branches" in run("sync", *args, exit_code=1)
+    assert "The end" in hub.doc.to_markdown()
+    git("checkout", "-q", "--detach")
+    assert "Check out a branch" in run("sync", exit_code=1)
+    git("checkout", "-q", "main")
+    with open(".git/MERGE_HEAD", "w") as f:
+        f.write(git("rev-parse", "HEAD"))
+    assert "merge is in progress" in run("sync", exit_code=1)
+
+
+@pytest.mark.parametrize(
+    "path, text, problem",
+    [
+        ("calkit.yaml", "syncs: 3\n", "must be a list"),
+        ("calkit.yaml", "publications:\noverleaf_sync:\n", None),
+        ("calkit.yaml", "overleaf_sync: {paper: {url: }}\n", None),
+        (".calkit/overleaf-sync.json", "<<<<<<< a", "merge conflicts"),
+        (f".calkit/google/syncs/{DOC_ID}.json", "{", "Expecting"),
+        (PATH, b"\xff\xfe", "decode"),
+    ],
+)
+def test_status_unreadable(hub, path, text, problem):
+    # Whatever is wrong with a sync is said, along with everything else
+    run("new", "google-docs-sync", URL, PATH)
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(text if isinstance(text, bytes) else text.encode())
+    out = run("status")
+    assert "Pipeline" in out or "pipeline" in out
+    if problem:
+        assert problem in " ".join(out.split())
 
 
 def make_image(path, color="red", size=(200, 100), dpi=100):
@@ -798,7 +1095,7 @@ def test_status_overleaf(tmp_path, monkeypatch):
     # A sync going on has it, and isn't waited for
     set_checked_long_ago()
     with calkit.overleaf.lock("abc123"):
-        assert calkit.syncs.pull_from_overleaf_quickly("abc123") == ""
+        assert "being synced" in get_status()[2]
     # Without Git access, the project's files are compared with the last ones
     config.overleaf_token, config.overleaf_session = None, "session"
     files = {"main.tex": b"Two\n"}

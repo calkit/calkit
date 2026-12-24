@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 import typer
 from typing_extensions import Annotated
@@ -12,11 +12,17 @@ import calkit
 from calkit.cli import AliasGroup, raise_error, warn
 from calkit.cli.update import update_app
 
+if TYPE_CHECKING:
+    from calkit.models.core import GoogleDocsSync
+
 
 class SyncGroup(AliasGroup):
     """Syncs everything if no system is named, or the paths given."""
 
     def parse_args(self, ctx: Any, args: list[str]) -> list[str]:
+        # Completing what's being typed, which may be a system
+        if ctx.resilient_parsing:
+            return super().parse_args(ctx, args)
         named = next((a for a in args if not a.startswith("-")), None)
         asks_for_help = named is None and "--help" in args
         if not asks_for_help and (
@@ -82,6 +88,22 @@ def _get_repo_with_remote() -> Any:
     return repo if repo.remotes else None
 
 
+def _find_other_project() -> str | None:
+    """The folder of the project this is a folder of, if it's not one."""
+    if os.path.isfile("calkit.yaml"):
+        return None
+    try:
+        top = str(calkit.git.get_repo().working_dir)
+    except Exception:
+        return None
+    folder = os.path.realpath(".")
+    while folder != os.path.realpath(top):
+        folder = os.path.dirname(folder)
+        if os.path.isfile(os.path.join(folder, "calkit.yaml")):
+            return folder
+    return None
+
+
 def _has_dvc_remote() -> bool:
     from dvc.exceptions import NotDvcRepoError
 
@@ -135,6 +157,9 @@ def sync_all(
     """
     import posixpath
 
+    from git.exc import InvalidGitRepositoryError
+
+    import calkit.merge
     from calkit.cli.main.core import pull, push
     from calkit.cli.overleaf import sync as sync_overleaf
     from calkit.syncs import (
@@ -147,6 +172,9 @@ def sync_all(
         sync_google_doc,
         track_images,
     )
+
+    failures: list[str] = []
+    with_dvc = False
 
     def attempt(name: str, func: Callable[[], Any]) -> Any:
         """Do one thing, so another can go on if it fails."""
@@ -162,18 +190,32 @@ def sync_all(
         return None
 
     def commit(changed: list[str], message: str) -> None:
-        assert repo is not None
+        nonlocal with_dvc
         existing = [p for p in changed if os.path.exists(p)]
-        repo.git.add(["-f", "--", *existing])
-        if repo.git.diff("--staged", "--name-only", "--", *existing):
-            repo.git.commit(["-m", message, "--", *existing])
+        git.add(["-f", "--", *existing])
+        if git.diff("--staged", "--name-only", "--", *existing):
+            git.commit(["-m", message, "--", *existing])
+        # What it points to has to be pushed along with it
+        if any(p.endswith(".dvc") for p in existing):
+            with_dvc = with_dvc or _has_dvc_remote()
 
-    failures: list[str] = []
+    def commit_edits(sync: GoogleDocsSync) -> None:
+        images = get_untracked_images(sync.path, ck_info)
+        if images or git.status("--porcelain", "--", sync.path):
+            typer.echo(f"Committing edits to {sync.path}")
+            commit([sync.path, *track_images(images)], f"Update {sync.path}")
+
+    project_dir = _find_other_project()
+    if project_dir is not None:
+        raise_error(
+            f"This isn't the project's folder; change to {project_dir} to "
+            "sync it"
+        )
     try:
         syncs = get_syncs(calkit.load_calkit_info())
-    except SyncError as e:
+        folders = list(calkit.overleaf.get_sync_info(fix_legacy=False))
+    except (SyncError, ValueError) as e:
         raise_error(str(e))
-    folders = list(calkit.overleaf.get_sync_info(fix_legacy=False))
     if paths:
         wanted = {
             posixpath.normpath(p.replace(os.sep, "/")).rstrip("/")
@@ -194,29 +236,38 @@ def sync_all(
                     f"'{path}' isn't synced with anything; see "
                     "'calkit status -c syncs'"
                 )
-    repo = None if no_commit else calkit.git.get_repo()
+    try:
+        repo = calkit.git.get_repo()
+    except InvalidGitRepositoryError:
+        raise_error("This isn't a Git repo; run 'git init' first")
+    git = calkit.git.get_git()
     with_remote = None if no_commit else _get_repo_with_remote()
+    has_upstream = False
+    # Said before anything is changed
+    if not no_commit:
+        operation = calkit.merge.get_operation(repo)
+        if operation is not None:
+            raise_error(
+                f"A Git {operation[0]} is in progress; finish it, then sync"
+            )
+    if with_remote is not None:
+        try:
+            has_upstream = bool(with_remote.active_branch.tracking_branch())
+        except TypeError:
+            raise_error("Check out a branch to sync")
     # One file's sync only needs what's in Git
     with_dvc = not paths and not no_commit and _has_dvc_remote()
     ck_info = calkit.load_calkit_info()
-    if repo is not None:
+    if not no_commit:
         for sync in syncs:
-            if not os.path.isfile(sync.path) or has_conflict_markers(
+            if os.path.isfile(sync.path) and not has_conflict_markers(
                 sync.path
             ):
-                continue
-            images = get_untracked_images(sync.path, ck_info)
-            if images or repo.git.status("--porcelain", "--", sync.path):
-                typer.echo(f"Committing edits to {sync.path}")
-                commit(
-                    [sync.path, *track_images(images)], f"Update {sync.path}"
-                )
+                attempt(sync.path, lambda: commit_edits(sync))
+    # Those whose edits couldn't be, e.g., since a hook found a problem
+    skipped = set(failures)
     # What others have synced comes first, so their edits aren't merged twice
     if with_remote is not None:
-        try:
-            has_upstream = with_remote.active_branch.tracking_branch()
-        except TypeError:
-            raise_error("Check out a branch to sync")
         if has_upstream:
             typer.echo("Pulling from Git")
             # Nothing else is safe to do without it
@@ -229,17 +280,21 @@ def sync_all(
     if with_dvc:
         typer.echo("Pulling from DVC")
         attempt("DVC", lambda: pull(targets=["dvc"], git_args=[], dvc_args=[]))
-    if syncs and repo is not None and not any_branch:
+    to_sync = [s for s in syncs if s.path not in skipped]
+    if to_sync and not any_branch:
         problem = calkit.git.check_branch_is_current(repo)
         if problem:
-            raise_error(
-                problem + ".\nDocuments have no branches, so syncing from "
+            typer.echo(
+                f"{problem}.\nDocuments have no branches, so syncing from "
                 "here can send collaborators a version that's missing work "
                 "already on the default branch.\nMerge or rebase first, or "
-                "use --any-branch to sync anyway."
+                "use --any-branch to sync anyway.",
+                err=True,
             )
+            failures += [s.path for s in to_sync]
+            to_sync = []
     ck_info = calkit.load_calkit_info()
-    for sync in syncs:
+    for sync in to_sync:
         app = APPS[sync.kind]
         typer.echo(f"Syncing {sync.path} with {app}")
         res = attempt(
@@ -259,8 +314,9 @@ def sync_all(
         if res["n_conflicts"]:
             warn(
                 f"{sync.path} and its document changed the same text in "
-                f"{res['n_conflicts']} place(s), so nothing was sent. Keep "
-                "what should stay between the '<<<<<<<' and '>>>>>>>' marks, "
+                f"{res['n_conflicts']} place(s), so "
+                + ("only some edits were" if res["pushed"] else "nothing was")
+                + " sent. Keep what should stay between the '<<<<<<<' and '>>>>>>>' marks, "
                 "delete the marks, and sync again"
             )
             failures.append(sync.path)
@@ -276,14 +332,14 @@ def sync_all(
         typer.echo(
             f"{sync.path}: " + (" and ".join(done) or "already up to date")
         )
-        if repo is not None:
-            tracked = track_images(res["images"])
-            commit(
-                [*get_sync_paths(sync), *tracked],
-                f"Sync {sync.path} with {app}",
+        if not no_commit:
+            attempt(
+                sync.path,
+                lambda: commit(
+                    [*get_sync_paths(sync), *track_images(res["images"])],
+                    f"Sync {sync.path} with {app}",
+                ),
             )
-            if any(p.endswith(".dvc") for p in tracked):
-                with_dvc = with_dvc or _has_dvc_remote()
     if folders:
         typer.echo("Syncing with Overleaf")
         attempt(
@@ -291,6 +347,7 @@ def sync_all(
             lambda: sync_overleaf(
                 paths=folders if paths else None,
                 no_commit=no_commit,
+                no_pull=no_commit,
                 allow_stale=allow_stale,
                 any_branch=any_branch,
             ),

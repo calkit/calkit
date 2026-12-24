@@ -2745,7 +2745,6 @@
         },
         "kind": {
           "const": "google-docs",
-          "default": "google-docs",
           "title": "Kind",
           "type": "string"
         },
@@ -2761,6 +2760,7 @@
         }
       },
       "required": [
+        "kind",
         "path",
         "url"
       ],

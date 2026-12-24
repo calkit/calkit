@@ -3218,6 +3218,17 @@ export const DocumentSchema = {
       ],
       title: "Stage Kind",
     },
+    google_doc_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Google Doc Url",
+    },
   },
   type: "object",
   required: ["path", "title"],
@@ -5202,6 +5213,41 @@ export const GoogleComponentsPutResponseSchema = {
   type: "object",
   required: ["values", "tables", "modified_time"],
   title: "GoogleComponentsPutResponse",
+} as const
+
+export const GoogleDocsSyncPostSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+  },
+  type: "object",
+  required: ["path"],
+  title: "GoogleDocsSyncPost",
+} as const
+
+export const GoogleDocsSyncResponseSchema = {
+  properties: {
+    pulled: {
+      type: "boolean",
+      title: "Pulled",
+    },
+    pushed: {
+      type: "boolean",
+      title: "Pushed",
+    },
+    warnings: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Warnings",
+    },
+  },
+  type: "object",
+  required: ["pulled", "pushed", "warnings"],
+  title: "GoogleDocsSyncResponse",
 } as const
 
 export const GoogleDocumentSchema = {
@@ -15378,6 +15424,11 @@ export const SuggestionStateSchema = {
       title: "Needs User",
       default: false,
     },
+    has_access: {
+      type: "boolean",
+      title: "Has Access",
+      default: true,
+    },
     doc_path: {
       anyOf: [
         {
@@ -16198,6 +16249,11 @@ export const TodoCreatedSchema = {
       title: "Needs User",
       default: false,
     },
+    has_access: {
+      type: "boolean",
+      title: "Has Access",
+      default: true,
+    },
     doc_path: {
       anyOf: [
         {
@@ -16934,6 +16990,11 @@ export const TodoPublicSchema = {
       type: "boolean",
       title: "Needs User",
       default: false,
+    },
+    has_access: {
+      type: "boolean",
+      title: "Has Access",
+      default: true,
     },
     doc_path: {
       anyOf: [

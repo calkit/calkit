@@ -66,6 +66,8 @@ export interface ListedDoc {
   files?: string[] | null
   // Found in the repo rather than declared
   detected?: boolean
+  // The Google Docs document it's synced with
+  googleDocUrl?: string | null
   publication?: Publication
   presentation?: Presentation
 }
@@ -209,6 +211,7 @@ export function listDocuments(
         built: null,
         files: d.files,
         detected: d.detected,
+        googleDocUrl: d.google_doc_url,
       }),
     ),
     ...publications.map(

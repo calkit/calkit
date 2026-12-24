@@ -1764,6 +1764,10 @@ export type Document = {
    * Stage Kind
    */
   stage_kind?: string | null
+  /**
+   * Google Doc Url
+   */
+  google_doc_url?: string | null
 }
 
 /**
@@ -2997,6 +3001,34 @@ export type GoogleComponentsPutResponse = {
    * Modified Time
    */
   modified_time: string
+}
+
+/**
+ * GoogleDocsSyncPost
+ */
+export type GoogleDocsSyncPost = {
+  /**
+   * Path
+   */
+  path: string
+}
+
+/**
+ * GoogleDocsSyncResponse
+ */
+export type GoogleDocsSyncResponse = {
+  /**
+   * Pulled
+   */
+  pulled: boolean
+  /**
+   * Pushed
+   */
+  pushed: boolean
+  /**
+   * Warnings
+   */
+  warnings: Array<string>
 }
 
 /**
@@ -8749,6 +8781,10 @@ export type SuggestionState = {
    */
   needs_user?: boolean
   /**
+   * Has Access
+   */
+  has_access?: boolean
+  /**
    * Doc Path
    */
   doc_path?: string | null
@@ -9198,6 +9234,10 @@ export type TodoCreated = {
    */
   needs_user?: boolean
   /**
+   * Has Access
+   */
+  has_access?: boolean
+  /**
    * Doc Path
    */
   doc_path?: string | null
@@ -9529,6 +9569,10 @@ export type TodoPublic = {
    * Needs User
    */
   needs_user?: boolean
+  /**
+   * Has Access
+   */
+  has_access?: boolean
   /**
    * Doc Path
    */
@@ -16826,6 +16870,42 @@ export type PostProjectGoogleDocumentEditsResponses = {
 
 export type PostProjectGoogleDocumentEditsResponse =
   PostProjectGoogleDocumentEditsResponses[keyof PostProjectGoogleDocumentEditsResponses]
+
+export type PostProjectGoogleDocsSyncData = {
+  body: GoogleDocsSyncPost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/google-docs-syncs"
+}
+
+export type PostProjectGoogleDocsSyncErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectGoogleDocsSyncError =
+  PostProjectGoogleDocsSyncErrors[keyof PostProjectGoogleDocsSyncErrors]
+
+export type PostProjectGoogleDocsSyncResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleDocsSyncResponse
+}
+
+export type PostProjectGoogleDocsSyncResponse =
+  PostProjectGoogleDocsSyncResponses[keyof PostProjectGoogleDocsSyncResponses]
 
 export type PostProjectOverleafPublicationData = {
   body: BodyProjectsPostProjectOverleafPublication

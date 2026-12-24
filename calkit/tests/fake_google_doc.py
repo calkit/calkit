@@ -10,6 +10,12 @@ import copy
 import re
 
 IMAGE = "\ufffc"
+# What isn't text, by what's in its style
+ELEMENTS = {
+    "image": "inlineObjectElement",
+    "break": "pageBreak",
+    "rule": "horizontalRule",
+}
 
 
 def _size(text: str) -> int:
@@ -35,6 +41,8 @@ class Table:
     def __init__(self, rows):
         # Rows of cells of paragraphs
         self.rows = rows
+        # How many rows each cell that's in more than one is in, by its place
+        self.merged = {}
 
 
 class FakeDoc:
@@ -123,13 +131,17 @@ class FakeDoc:
             at = where[id(p)]
             elements, i = [], at
             for c, style in [*p.chars, ("\n", {})]:
-                if "image" in style:
-                    image = {"inlineObjectId": style["image"]}
+                if name := next((k for k in ELEMENTS if k in style), ""):
+                    value = (
+                        {"inlineObjectId": style["image"]}
+                        if name == "image"
+                        else {}
+                    )
                     elements.append(
                         {
                             "startIndex": i,
                             "endIndex": i + 1,
-                            "inlineObjectElement": image,
+                            ELEMENTS[name]: value,
                         }
                     )
                     i += 1
@@ -173,11 +185,18 @@ class FakeDoc:
                                 "startIndex": span[0],
                                 "endIndex": span[1],
                                 "tableCells": [
-                                    {"content": [dump(p) for p in cell]}
-                                    for cell in row
+                                    {
+                                        "content": [dump(p) for p in cell],
+                                        "tableCellStyle": {
+                                            "rowSpan": b.merged.get((r, c), 1)
+                                        },
+                                    }
+                                    for c, cell in enumerate(row)
                                 ],
                             }
-                            for row, span in zip(b.rows, b.row_spans)
+                            for r, (row, span) in enumerate(
+                                zip(b.rows, b.row_spans)
+                            )
                         ]
                     },
                 }
@@ -212,14 +231,19 @@ class FakeDoc:
                     if was.get(name) and not style.get(name):
                         out += marks[name]
                 if was.get("link") != style.get("link") and was.get("link"):
-                    out += f"]({was['link']['url']})"
+                    link = was["link"]
+                    out += f"]({link.get('url') or '#' + link['headingId']})"
                 if style.get("link") and was.get("link") != style.get("link"):
                     out += "["
                 for name in marks:
                     if style.get(name) and not was.get(name):
                         out += marks[name]
+                if "break" in style:
+                    continue
                 out += (
-                    f"![][image{next(labels)}]"
+                    "---"
+                    if "rule" in style
+                    else f"![][image{next(labels)}]"
                     if "image" in style
                     else c
                     if style["code"]
@@ -297,6 +321,19 @@ class FakeDoc:
                 return p, offset, siblings
         raise AssertionError(f"nowhere to edit at {index}")
 
+    def _find_last(self, end):
+        """Where the character that ends at an index is."""
+        for p, at, siblings in self._walk():
+            if at < end <= at + p.size:
+                i = at
+                for n, (c, _) in enumerate(p.chars):
+                    i += _size(c)
+                    if i >= end:
+                        assert i == end, "in the middle of a character"
+                        return p, n, siblings
+                return p, len(p.chars), siblings
+        raise AssertionError(f"nothing ends at {end}")
+
     def _in_range(self, r):
         """Paragraphs a range touches, each with its characters in it."""
         for p, at, _ in list(self._walk()):
@@ -340,7 +377,10 @@ class FakeDoc:
     def _insertText(self, args):
         p, n, siblings = self._find(args["location"]["index"])
         near = p.chars[n - 1] if n else p.chars[0] if p.chars else ("", {})
-        near = (near[0], {k: v for k, v in near[1].items() if k != "image"})
+        near = (
+            near[0],
+            {k: v for k, v in near[1].items() if k not in ELEMENTS},
+        )
         parts = args["text"].split("\n")
         tail = p.chars[n:]
         p.chars[n:] = [(c, dict(near[1])) for c in parts[0]]
@@ -381,7 +421,7 @@ class FakeDoc:
                 self.blocks.remove(b)
                 return
         p, n, siblings = self._find(start)
-        q, m, others = self._find(end - 1)
+        q, m, others = self._find_last(end)
         assert siblings is others, "across a table's edge"
         first, final = siblings.index(p), siblings.index(q)
         assert not any(
@@ -405,6 +445,25 @@ class FakeDoc:
         del siblings[first + 1 : final + 1]
 
     def _updateTextStyle(self, args):
+        # A link given to part of one changes all of it
+        if "link" in args["fields"].split(",") and args["textStyle"].get(
+            "link"
+        ):
+            for p, inside in self._in_range(args["range"]):
+                for n in inside:
+                    was = p.chars[n][1].get("link")
+                    for step in (1, -1) if was else ():
+                        k = n
+                        while (
+                            0 <= k < len(p.chars)
+                            and p.chars[k][1].get("link") == was
+                        ):
+                            link = args["textStyle"]["link"]
+                            p.chars[k] = (
+                                p.chars[k][0],
+                                {**p.chars[k][1], "link": link},
+                            )
+                            k += step
         for p, inside in self._in_range(args["range"]):
             for n in inside:
                 c, style = p.chars[n]

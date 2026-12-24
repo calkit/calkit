@@ -374,6 +374,7 @@ import type {
   GlobalSearchErrors,
   GlobalSearchResponses,
   GoogleComponentsPut,
+  GoogleDocsSyncPost,
   GoogleDocumentEditsPost,
   GooglePresentationPost,
   GoogleSlidesPresentationPost,
@@ -525,6 +526,8 @@ import type {
   PostProjectFsOpResponses,
   PostProjectGithubReleaseErrors,
   PostProjectGithubReleaseResponses,
+  PostProjectGoogleDocsSyncErrors,
+  PostProjectGoogleDocsSyncResponses,
   PostProjectGoogleDocumentEditsErrors,
   PostProjectGoogleDocumentEditsResponses,
   PostProjectGoogleFileErrors,
@@ -7195,6 +7198,54 @@ export class ProjectsService {
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
       url: "/projects/{owner_name}/{project_name}/google/docs/{file_id}/edits",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Project Google Docs Sync
+   *
+   * Sync a Markdown file with its Google Docs document, as ``calkit sync``
+   * does, and commit and push what changed.
+   */
+  public static postProjectGoogleDocsSync<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      googleDocsSyncPost: GoogleDocsSyncPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectGoogleDocsSyncResponses,
+    PostProjectGoogleDocsSyncErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { key: "googleDocsSyncPost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectGoogleDocsSyncResponses,
+      PostProjectGoogleDocsSyncErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/google-docs-syncs",
       ...options,
       ...params,
       headers: {

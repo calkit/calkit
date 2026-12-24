@@ -906,9 +906,9 @@ def get_sync_info(
     overleaf_info = {}
     # If we have any publications synced with Overleaf, get those and remove
     # from calkit.yaml if desired, since that's legacy behavior
-    pubs = ck_info.get("publications", [])
+    pubs = ck_info.get("publications") or []
     for pub in pubs:
-        if "overleaf" in pub:
+        if isinstance(pub, dict) and pub.get("overleaf"):
             pub_overleaf = pub.pop("overleaf")
             pub_wdir = pub_overleaf.get("wdir")
             if not pub_wdir:
@@ -921,23 +921,29 @@ def get_sync_info(
     info_path = get_sync_info_fpath(wdir=wdir)
     if os.path.isfile(info_path):
         with open(info_path) as f:
-            ol_info_private = json.load(f)
+            try:
+                ol_info_private = json.load(f)
+            except ValueError as e:
+                raise ValueError(
+                    f"{info_path} can't be read, e.g., since it has Git "
+                    f"merge conflicts: {e}"
+                )
         for k, v in ol_info_private.items():
             if k not in overleaf_info:
                 overleaf_info[k] = {}
             for k1, v1 in v.items():
                 overleaf_info[k][k1] = v1
     # Override with any values defined in calkit.yaml
-    if "overleaf_sync" in ck_info:
+    if ck_info.get("overleaf_sync"):
         ol_info_ck = deepcopy(ck_info["overleaf_sync"])
         for k, v in ol_info_ck.items():
             if k not in overleaf_info:
                 overleaf_info[k] = {}
-            for k1, v1 in v.items():
+            for k1, v1 in (v or {}).items():
                 overleaf_info[k][k1] = v1
     # Iterate through and fix data if necessary
     for synced_dir, dirinfo in overleaf_info.items():
-        if "url" in dirinfo:
+        if dirinfo.get("url"):
             dirinfo["project_id"] = project_id_from_url(dirinfo["url"])
     if fix_legacy:
         overleaf_sync_for_ck_info = ck_info.get("overleaf_sync", {})

@@ -310,6 +310,101 @@ def test_get_requests_like_google():
     assert "spaceAbove" not in str(requests)
 
 
+def link(doc, block, text, link):
+    """Link some of a paragraph's text in a document."""
+    p = doc.blocks[block]
+    at = "".join(c for c, _ in p.chars).index(text)
+    for n in range(at, at + len(text)):
+        p.chars[n][1]["link"] = link
+
+
+def test_get_requests_beside_changed():
+    # New paragraphs above one that's made another kind, or taken out, which
+    # is all there is for them to go beside
+    for block, changed in [
+        ("One **two**.", "# One **two**."),
+        ("One **two**.", "* One **two**."),
+        ("## One **two**.", "One **two**."),
+        ("## One", "### One"),
+        ("* One **two**.", "One **two**."),
+        ("* One", "1. One"),
+    ]:
+        for new in ["New *one*.", "# New", "* New **one**"]:
+            for above in [[], [[["a", "b"], ["c", "d"]]]]:
+                doc = FakeDoc([*above, block, "End."])
+                base = doc.to_markdown()
+                sync(doc, base, base.replace(block, f"{new}\n\n{changed}"))
+
+
+def test_get_requests_symbols():
+    # Paragraphs of only symbols, joined with others or not
+    for blocks in [
+        ["One.", "\u2192"],
+        ["\u2192", "One."],
+        ["\u2192", "\u2193"],
+    ]:
+        for edits in [("One", "Two"), ("\u2192", "\u2190"), ("\u2192", "")]:
+            doc = FakeDoc([*blocks, "", "End."], spaced=False)
+            base = doc.to_markdown()
+            sync(doc, base, base.replace(*edits))
+        doc = FakeDoc([*blocks, "", "End."], spaced=False)
+        sync(doc, doc.to_markdown(), "End.\n")
+        assert len([b for b in doc.blocks if b.chars]) == 1
+    # What isn't exported, e.g., a page break, isn't taken for one, nor is a
+    # line for another
+    doc = FakeDoc(["One.", "", "\u2192", "", "\u2193", "End."])
+    doc.blocks[1].chars = [("\f", {"break": True})]
+    doc.blocks[3].chars = [("-", {"rule": True})]
+    base = doc.to_markdown()
+    assert "---" in base
+    sync(doc, base, base.replace("\u2192\n\n", "").replace("\u2193", "New"))
+    styles = [s for b in doc.blocks for _, s in b.chars if s]
+    assert styles == [{"break": True}, {"rule": True}]
+
+
+def test_get_requests_links():
+    url, other = {"url": "https://a.test"}, {"url": "https://b.test"}
+    # Changing part of one leaves the rest
+    for new in [
+        "[One](https://a.test) two [three](https://b.test).",
+        "[One](https://b.test) [two three](https://a.test).",
+        "[One](https://a.test) new [two three](https://a.test).",
+        "One [two](https://a.test) **three**.",
+        "[One 2](https://b.test)[ three](https://a.test).",
+    ]:
+        doc = FakeDoc(["One two three.", "End."])
+        link(doc, 0, "One two three", url)
+        sync(doc, doc.to_markdown(), f"{new}\n\nEnd.\n")
+    # New text beside one isn't in it
+    doc = FakeDoc(["One", "End."])
+    link(doc, 0, "One", url)
+    base = doc.to_markdown()
+    sync(doc, base, base.replace("End", "New [x](https://b.test)\n\nEnd"))
+    assert doc.blocks[1].chars[0][1].get("link") is None
+    assert doc.blocks[1].chars[-1][1]["link"] == other
+    # One to a heading stays that when it's styled
+    doc = FakeDoc(["See the methods.", "End."])
+    heading = {"headingId": "h.1"}
+    link(doc, 0, "the methods", heading)
+    base = doc.to_markdown()
+    sync(doc, base, base.replace("the methods", "the **methods**"))
+    assert doc.blocks[0].chars[-2][1] == {"bold": True, "link": heading}
+    # A linked image that's replaced with one of another shape
+    doc = FakeDoc(["See", "End."])
+    doc.blocks[0].chars.append(doc.add_image(b"a_wide.png", (50, 100)))
+    doc.blocks[0].chars[-1][1]["link"] = url
+    text = export(doc)
+    size = {i: im["size"] for i, im in doc.images.items()}
+    images = ImageEditor(get_size, changed=["a_wide.png"], sizes=size)
+    doc.update(
+        get_requests(doc.to_json(), text, text, images),
+        images={"a_wide.png": b"new"},
+    )
+    (shown,) = doc.get_shown_images()
+    assert shown["data"] == b"new"
+    assert doc.blocks[0].chars[-1][1]["link"] == url
+
+
 def test_get_requests_unsupported():
     doc = FakeDoc(BLOCKS)
     base = doc.to_markdown()
@@ -318,6 +413,10 @@ def test_get_requests_unsupported():
         ("Closing words.", "| a | b |\n| - | - |\n| 1 | 2 |", "new tables"),
         ("Closing words.", "Closing words.\n\n![x](y.svg)", "show SVG"),
         ("Closing words.", "Closing words.\n\n> Quote", "quotes"),
+        ("Closing words.", "H<sub>2</sub>O", "HTML"),
+        ("Closing words.", "Closing words.[^1]\n\n[^1]: Note", "footnotes"),
+        ("* Check stresses", "* [ ] Check stresses", "checklist"),
+        ("Closing words.", "Closing \ue000 words.", "character"),
     ]:
         with pytest.raises(UnsupportedEdit, match=problem) as e:
             get_requests(
@@ -342,6 +441,16 @@ def test_get_requests_unsupported():
     with pytest.raises(UnsupportedEdit, match="suggestions waiting"):
         get_requests(doc.to_json(), base, base.replace("three", "two"))
     assert get_requests(doc.to_json(), base, base.replace("Loads", "Forces"))
+    # Rows that share a cell can be edited, but not taken out or added to,
+    # since that'd take out all of them
+    doc = FakeDoc(BLOCKS)
+    doc.blocks[10].merged[1, 0] = 2
+    sync(doc, base, base.replace("10 m/s |", "12 m/s |"))
+    base = doc.to_markdown()
+    row = "| Spinning | 12 m/s |  |\n"
+    for new in ["", f"{row}| New | 1 | 2 |\n"]:
+        with pytest.raises(UnsupportedEdit, match="merged"):
+            get_requests(doc.to_json(), base, base.replace(row, new))
 
 
 @pytest.mark.parametrize("seed", range(6))
@@ -350,7 +459,7 @@ def test_random_edits(seed):
     rng = random.Random(seed)
     words = (
         "alpha *beta* **gamma** `delta` 3.5 m/s \U0001f600 end ![](a.png) "
-        "![](b_wide.png)"
+        "![](b_wide.png) [link](https://x.test) \u2192"
     ).split()
 
     def edit(markdown: str) -> str:
@@ -408,6 +517,9 @@ def test_random_edits(seed):
         doc = FakeDoc(BLOCKS, spaced=seed % 2 == 0)
         doc.blocks[9].chars.insert(3, doc.add_image(b"c.png"))
         doc.blocks.insert(2, Para([doc.add_image(b"d.png")]))
+        doc.blocks.insert(3, Para([("\f", {"break": True})]))
+        doc.blocks.insert(4, Para([("\u2192", {})]))
+        link(doc, 1, "blades", {"url": "https://a.test"})
         base = export(doc)
         # One side's edits, applied to the document
         try:

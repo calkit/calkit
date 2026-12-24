@@ -16,6 +16,7 @@ header, so it's in no server's logs.
 import logging
 import posixpath
 import uuid
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Literal
 
@@ -343,13 +344,18 @@ def get_link_url(
         or has_expired(link.expires)
     ):
         return None
-    grants_access = link.role_id is not None or any(
-        g.action == "edit" for g in link.part_access
-    )
     if not (
         link.created_by_user_id == user.id
         or project.current_user_is_admin
-        or (project.current_user_can_write and not grants_access)
+        or (
+            project.current_user_can_write
+            and not needs_admin(
+                project,
+                link.part_access,
+                link.role_id is not None,
+                link.identity,
+            )
+        )
     ):
         return None
     try:
@@ -480,36 +486,57 @@ def make_link(
     return link, token
 
 
+def needs_admin(
+    project: Project,
+    part_access: Sequence[PartAccessPost | ProjectPartAccess],
+    role: bool,
+    identity: Identity | None,
+) -> bool:
+    """Whether only an admin grants this: a role on the whole project, or
+    edits, or, by a link (one with an ``identity``), reading a private
+    project, suggestions outside a fork, which go on a branch in the
+    project's repo, or comments from someone not signed in that go
+    straight into its source.
+    """
+    return (
+        role
+        or any(g.action == "edit" for g in part_access)
+        or (
+            identity is not None
+            and (
+                not project.is_public
+                or any(
+                    g.action == "suggest" and not g.in_fork
+                    for g in part_access
+                )
+                or (
+                    identity == "anyone"
+                    and any(
+                        g.trusted and g.action != "view" for g in part_access
+                    )
+                )
+            )
+        )
+    )
+
+
 def check_grantable(
     project: Project,
     part_access: list[PartAccessPost],
     role: str | None,
     identity: Identity | None,
 ) -> None:
-    """Raise a 403 or 400 unless the user can grant what's asked: only
-    admins grant edits, roles on the whole project, links anyone can use
-    on a private project, which let whoever has them read it, or ones for
-    suggesting without sign-in, which put a branch in the project's repo.
-    """
+    """Raise a 403 or 400 unless the user can grant what's asked, some of
+    which only admins do (see ``needs_admin``)."""
     for g in part_access:
         if g.target_kind != "project" and not normalize_target_path(
             g.target_path
         ):
             raise HTTPException(400, f"Path needed for {g.target_kind}")
     if (
-        identity == "anyone"
-        and any(g.action == "suggest" for g in part_access)
+        needs_admin(project, part_access, role is not None, identity)
         and not project.current_user_is_admin
     ):
-        raise HTTPException(
-            403, "Only admins can take suggestions without sign-in"
-        )
-    needs_admin = (
-        role is not None
-        or any(g.action == "edit" for g in part_access)
-        or (not project.is_public and identity is not None)
-    )
-    if needs_admin and not project.current_user_is_admin:
         raise HTTPException(403, "Only admins can grant access")
     if not project.current_user_can_write:
         raise HTTPException(403, "Only writers can grant access")

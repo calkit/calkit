@@ -293,7 +293,6 @@ def test_todos(track: MagicMock, client: TestClient, db: Session) -> None:
                 headers=headers[writer.id],
             )
             assert resp.status_code == 403, resp.text
-            assert "without sign-in" in resp.json()["detail"]
         project.is_public = False
         db.add(project)
         db.commit()

@@ -326,7 +326,12 @@ def test_suggestions(
         assert state["fork"] is None and state["pr_number"] is None
         assert fake.files[(upstream, branch, "sub/paper/a.qmd")] == "Hi\n"
         assert fake.commits[0]["message"] == "Edit paper/a.qmd"
-        assert fake.commits[0]["author"]["email"] == guest.email
+        # Credited by their GitHub no-reply address, not the email they
+        # signed in with, which may be private there
+        assert (
+            fake.commits[0]["author"]["email"]
+            == f"{gh}@users.noreply.github.com"
+        )
         assert {t for _, p, t in fake.calls if upstream in p} == {"app-token"}
         assert not fake.pulls
         # Saving on a stale head is refused, so others' saves aren't

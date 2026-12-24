@@ -38,7 +38,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, func, select
 
-from app import github, mixpanel, users
+from app import cache, github, mixpanel, users
 from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
 from app.api.routes.projects.access import (
     Access,
@@ -176,6 +176,12 @@ APP_NEEDED = "Calkit app needed on"
 
 # How many changed files' text is read for showing them as suggested
 MAX_CHANGED_TEXTS = 10
+
+
+def mute_mentions(text: str) -> str:
+    """Text without mentions, which would notify people from what the App
+    posts for someone, leaving emails as they are."""
+    return re.sub(r"(?<![\w.+-])@(?=[\w-])", "@\u200b", text)
 
 
 def quote_path(path: str) -> str:
@@ -449,7 +455,9 @@ def get_state(
     if todo.repo is None or token is None or todo.branch is None:
         return state, None if state.problem else token
     ref = github.call_api(
-        "GET", f"/repos/{todo.repo}/git/ref/heads/{todo.branch}", token
+        "GET",
+        f"/repos/{todo.repo}/git/ref/heads/{quote_path(todo.branch)}",
+        token,
     )
     if ref.ok:
         state.exists = True
@@ -823,21 +831,25 @@ def post_project_suggestion_file(
     # On one line when the App commits it for someone, so it can't add
     # trailers, e.g., crediting anyone
     if not in_fork and not project.current_user_can_write:
-        message = " ".join(message.split())[:200] or f"Edit {path}"
+        message = (
+            mute_mentions(" ".join(message.split())[:200]) or f"Edit {path}"
+        )
     body: dict[str, Any] = {
         "content": base64.b64encode(text.encode()).decode(),
         "branch": branch,
     }
     # The App commits on the editor's behalf; in a fork it's them already.
     # GitHub credits a commit to whoever has its email, so it's only an
-    # author's if it's theirs for sure, and otherwise in a trailer.
+    # author's if it's theirs for sure, and otherwise in a trailer. Their
+    # GitHub no-reply address comes first, since the email they signed in
+    # with may be private there.
     author_email: str | None = None
-    if current_user and current_user.email_verified:
-        author_email = current_user.email
-    elif current_user and current_user.github_username:
+    if current_user and current_user.github_username:
         author_email = (
             f"{current_user.github_username}@users.noreply.github.com"
         )
+    elif current_user and current_user.email_verified:
+        author_email = current_user.email
     if not in_fork and author_email and current_user:
         body["author"] = {
             "name": current_user.full_name or current_user.account.name,
@@ -974,11 +986,7 @@ def post_project_suggestion_submission(
     head = f"{str(todo.repo).split('/')[0]}:{todo.branch}"
     name = get_creator_name(todo)
     note = f"\n\n{req.body.strip()}" if req.body and req.body.strip() else ""
-    # Without mentions, which would notify people from the App's post
-    credit, note = (
-        re.sub(r"(?<![\w.+-])@(?=[\w-])", "@\u200b", text)
-        for text in (f"Suggested by {name}", note)
-    )
+    credit, note = mute_mentions(f"Suggested by {name}"), mute_mentions(note)
     # Where it's reviewed on the hub
     link = (
         f"/{project.owner_account.name}/{project.address}"
@@ -998,7 +1006,7 @@ def post_project_suggestion_submission(
             f"/repos/{upstream}/pulls",
             token,
             json={
-                "title": req.title,
+                "title": mute_mentions(req.title),
                 "head": head,
                 "base": state.default_branch,
                 "body": (
@@ -1090,9 +1098,20 @@ def get_changes(
     upstream = project.github_repo
     if not upstream or todo.direct:
         return []
-    token = (
+    own_token = (
         _github_token_for_repo(session, user, upstream) if user else None
-    ) or github.get_app_write_token(upstream)
+    )
+    # Asked for with the App's token, e.g., by someone not signed in,
+    # they're kept until it's saved to again, or a minute, so asking over
+    # and over doesn't use up what the App can ask GitHub
+    key = cache.make_key(
+        "suggestion-changes", str(todo.id), todo.updated.isoformat()
+    )
+    if own_token is None:
+        kept = cache.get_json(key)
+        if isinstance(kept, list):
+            return [SuggestionChange(**change) for change in kept]
+    token = own_token or github.get_app_write_token(upstream)
     if todo.pr_number:
         files = get_pull_files(upstream, todo.pr_number, token)
     elif todo.repo and todo.branch:
@@ -1144,6 +1163,8 @@ def get_changes(
                 change.text = base64.b64decode(resp.json()["content"]).decode()
             except ValueError:
                 continue
+    if own_token is None:
+        cache.set_json(key, [c.model_dump() for c in changes], ttl=60)
     return changes
 
 

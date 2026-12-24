@@ -189,11 +189,13 @@ const TodoModal = ({
   const needsEmail = Boolean(invite) && isAccount
   // With no one named, a link anyone can use, which needs access to give
   const linkForAnyone = !value && Boolean(grant)
-  // Only admins take suggestions from someone not signed in, which go on
-  // a branch in the project's repo
+  // Only admins take suggestions outside a fork from someone sent a link,
+  // which go on a branch in the project's repo
   const { userHasAdminAccess } = useProject(ownerName, projectName)
   const mustFork = !userHasAdminAccess && (isEmail || linkForAnyone)
   const forks = grant === "suggest" && (inFork || mustFork)
+  // Nor do they let comments in unreviewed from someone not signed in
+  const trusts = !mustFork && (trusted ?? isEmail)
   const defaultTitle =
     grant && chosenPath ? `${DEFAULT_TITLES[grant]} ${chosenPath}` : ""
   const close = () => {
@@ -249,7 +251,7 @@ const TodoModal = ({
           assign_self: plain && !value,
           grant: grant || null,
           // As the switch shows, whatever the hub would take by default
-          trusted: grant === "comment" ? trusted ?? isEmail : null,
+          trusted: grant === "comment" ? trusts : null,
           in_fork: forks,
           link: linkForAnyone,
           link_identity: forks ? "account" : "anyone",
@@ -544,7 +546,8 @@ const TodoModal = ({
                 <FormControl display="flex" alignItems="center" gap={2}>
                   <Switch
                     id="trusted"
-                    isChecked={trusted ?? isEmail}
+                    isChecked={trusts}
+                    isDisabled={mustFork}
                     onChange={(e) => setTrusted(e.target.checked)}
                   />
                   <FormLabel htmlFor="trusted" fontSize="sm" mb={0}>

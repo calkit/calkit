@@ -328,7 +328,8 @@ Whether these are tracked files or Git refs is open.
   and the frontend sends it to the API in a header,
   so it's in neither server's logs.
 - Only admins grant edits, access to a whole private project,
-  or suggesting without sign-in.
+  or, by a link, suggestions outside a fork
+  or comments from someone not signed in that skip review.
 - The hub writes comments into the source with Calkit's own comment
   writers, escaping what would run, e.g., a Quarto comment's backticks,
   which knitr and Jupyter run even escaped.

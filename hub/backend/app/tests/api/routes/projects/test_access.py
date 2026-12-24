@@ -96,16 +96,21 @@ def test_access_links(
             headers=headers[writer.id],
         )
         assert resp.status_code == 403
-        # Nor, on a public one, links for suggesting without sign-in, which
-        # put a branch in its repo; its other links are a writer's to make
+        # Nor, on a public one, links for suggesting outside a fork, which
+        # put a branch in its repo, or for comments from someone not signed
+        # in that skip review; its other links are a writer's to make, and
+        # one an admin made that they couldn't isn't theirs to copy
         private.is_public = True
         db.add(private)
         db.commit()
-        for who, identity, action, in_fork, status in (
-            (writer, "anyone", "suggest", False, 403),
-            (writer, "anyone", "comment", False, 200),
-            (writer, "account", "suggest", True, 200),
-            (owner, "anyone", "suggest", False, 200),
+        for who, identity, action, in_fork, trusted, status in (
+            (writer, "anyone", "suggest", False, False, 403),
+            (writer, "account", "suggest", False, False, 403),
+            (writer, "anyone", "comment", False, True, 403),
+            (writer, "anyone", "comment", False, False, 200),
+            (writer, "account", "comment", False, True, 200),
+            (writer, "account", "suggest", True, False, 200),
+            (owner, "anyone", "suggest", False, False, 200),
         ):
             resp = client.post(
                 f"{base}/access-links",
@@ -116,25 +121,18 @@ def test_access_links(
                             "target_path": "paper/a.qmd",
                             "action": action,
                             "in_fork": in_fork,
+                            "trusted": trusted,
                         }
                     ],
                 },
                 headers=headers[who.id],
             )
             assert resp.status_code == status, resp.text
-        assert (
-            "without sign-in"
-            in client.post(
-                f"{base}/access-links",
-                json={
-                    "identity": "anyone",
-                    "part_access": [
-                        {"target_path": "paper/a.qmd", "action": "suggest"}
-                    ],
-                },
-                headers=headers[writer.id],
-            ).json()["detail"]
-        )
+        resp = client.get(f"{base}/access-links", headers=headers[writer.id])
+        assert [
+            (lk["created_by"] == owner.account.name, lk["url"] is None)
+            for lk in resp.json()
+        ] == [(True, True), (False, False), (False, False), (False, False)]
         for made in db.exec(
             select(ProjectAccessLink).where(
                 ProjectAccessLink.project_id == private.id

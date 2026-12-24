@@ -267,18 +267,20 @@ def get_creator_name(todo: Todo) -> str:
 
 def get_trailer(todo: Todo) -> str:
     """The trailer crediting a todo's creator in a commit someone else
-    makes: as a co-author, linked to whichever GitHub account has their
-    email, only if it's theirs for sure, i.e., verified, or vouched for by
-    whoever sent them a link, and otherwise named, unlinked."""
+    makes: as a co-author, linked to their GitHub account by its no-reply
+    address, since the email they signed in with may be private there, or
+    to whichever account has their email, only if it's theirs for sure,
+    i.e., verified, or vouched for by whoever sent them a link, and
+    otherwise named, unlinked."""
     user = todo.created_by
     if user is not None:
         # On one line, so a name can't add trailers of its own
         name = " ".join((user.full_name or user.account.name).split())
-        if user.email_verified:
-            return f"Co-authored-by: {name} <{user.email}>"
         if user.github_username:
             email = f"{user.github_username}@users.noreply.github.com"
             return f"Co-authored-by: {name} <{email}>"
+        if user.email_verified:
+            return f"Co-authored-by: {name} <{user.email}>"
         return f"Suggested-by: {get_user_name(user)}"
     link = todo.link
     if link is not None and link.recipient_name and link.recipient_email:
@@ -980,9 +982,13 @@ def post_project_todo(
             else ("document" if target_path else "project"),
             target_path=target_path,
             action=action,
+            # By default for someone emailed their own link by an admin,
+            # as only admins trust comments from someone not signed in
             trusted=req.trusted
             if req.trusted is not None
-            else personal and not req.in_fork,
+            else personal
+            and not req.in_fork
+            and project.current_user_is_admin,
             in_fork=req.in_fork,
         )
     # Someone who can't read a private project reads it once they have

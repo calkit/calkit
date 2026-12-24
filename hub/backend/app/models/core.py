@@ -2766,6 +2766,10 @@ class GoogleDocument(BaseModel):
     revision_id: str | None = None
     n_tabs: int
     body: dict[str, Any]
+    # How wide its text is, and each image's width and height, by ID, in
+    # points
+    text_width: float = 0
+    image_sizes: dict[str, list[float]] = {}
 
 
 class GoogleDocumentEditsPost(BaseModel):
@@ -2773,6 +2777,9 @@ class GoogleDocumentEditsPost(BaseModel):
     # since the revision
     requests: list[dict[str, Any]]
     revision_id: str
+    # The images they put in the document, in base64, by the path requests
+    # have in place of a URL
+    images: dict[str, str] = {}
 
 
 class GoogleComponentsPut(BaseModel):

@@ -1707,7 +1707,7 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
         def get_document(self, file_id):
             return {"revision_id": "r1", "n_tabs": 1, "body": {}}
 
-        def edit_document(self, file_id, requests, revision_id):
+        def edit_document(self, file_id, requests, revision_id, image_urls):
             return self.get_file_info(file_id)
 
         def get_slides(self, file_id):

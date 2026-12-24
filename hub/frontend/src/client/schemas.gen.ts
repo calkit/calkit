@@ -5226,6 +5226,22 @@ export const GoogleDocumentSchema = {
       type: "object",
       title: "Body",
     },
+    text_width: {
+      type: "number",
+      title: "Text Width",
+      default: 0,
+    },
+    image_sizes: {
+      additionalProperties: {
+        items: {
+          type: "number",
+        },
+        type: "array",
+      },
+      type: "object",
+      title: "Image Sizes",
+      default: {},
+    },
   },
   type: "object",
   required: ["n_tabs", "body"],
@@ -5246,6 +5262,14 @@ export const GoogleDocumentEditsPostSchema = {
     revision_id: {
       type: "string",
       title: "Revision Id",
+    },
+    images: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Images",
+      default: {},
     },
   },
   type: "object",

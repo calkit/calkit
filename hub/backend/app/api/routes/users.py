@@ -1585,11 +1585,11 @@ def post_user_google_document_edits(
     """Edit a Google Docs document, unless someone else has since the
     revision the edits are for.
     """
-    client = users.get_google_client(session=session, user=current_user)
-    try:
-        info = client.edit_document(file_id, req.requests, req.revision_id)
-    except calkit.google.GoogleError as e:
-        users.raise_google_error(e)
+    info = users.edit_google_document(
+        lambda: users.get_google_client(session=session, user=current_user),
+        file_id,
+        req,
+    )
     return GoogleFile.model_validate(info)
 
 

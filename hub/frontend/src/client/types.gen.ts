@@ -3019,6 +3019,16 @@ export type GoogleDocument = {
   body: {
     [key: string]: unknown
   }
+  /**
+   * Text Width
+   */
+  text_width?: number
+  /**
+   * Image Sizes
+   */
+  image_sizes?: {
+    [key: string]: Array<number>
+  }
 }
 
 /**
@@ -3035,6 +3045,12 @@ export type GoogleDocumentEditsPost = {
    * Revision Id
    */
   revision_id: string
+  /**
+   * Images
+   */
+  images?: {
+    [key: string]: string
+  }
 }
 
 /**

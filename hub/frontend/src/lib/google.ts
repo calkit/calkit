@@ -1,17 +1,24 @@
 // Functionality for working with Google OAuth and its file picker
 
 const GOOGLE_OAUTH_STATE_KEY = "google_oauth_state"
+const GOOGLE_OAUTH_SELECT_KEY = "google_oauth_select_file"
 
 // Generate a fresh, unguessable OAuth `state`, persisting it in sessionStorage
 // so the /auth/google callback can confirm the response belongs to a flow this
 // browser started (CSRF protection). Returns the value to send to Google.
-export const createGoogleOAuthState = (): string => {
+// `selectFileId` is a file to select in Google's picker once it's connected.
+export const createGoogleOAuthState = (selectFileId?: string): string => {
   const bytes = new Uint8Array(16)
   crypto.getRandomValues(bytes)
   const state = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(
     "",
   )
   sessionStorage.setItem(GOOGLE_OAUTH_STATE_KEY, state)
+  // Not one left from a flow that was abandoned
+  sessionStorage.removeItem(GOOGLE_OAUTH_SELECT_KEY)
+  if (selectFileId) {
+    sessionStorage.setItem(GOOGLE_OAUTH_SELECT_KEY, selectFileId)
+  }
   return state
 }
 
@@ -20,6 +27,13 @@ export const consumeGoogleOAuthState = (): string | null => {
   const state = sessionStorage.getItem(GOOGLE_OAUTH_STATE_KEY)
   sessionStorage.removeItem(GOOGLE_OAUTH_STATE_KEY)
   return state
+}
+
+// Read and clear the file to select now that Google is connected, if any
+export const consumeGoogleFileToSelect = (): string | undefined => {
+  const fileId = sessionStorage.getItem(GOOGLE_OAUTH_SELECT_KEY)
+  sessionStorage.removeItem(GOOGLE_OAUTH_SELECT_KEY)
+  return fileId ?? undefined
 }
 
 // Google OAuth authorization endpoint

@@ -43,7 +43,7 @@ UPLOAD_URL_EXPIRES = 900
 # its own folder within the storage root so other kinds can be added
 # alongside it without touching every deployment's config
 DVC_DATA_DIR = "data"
-# Figures held only until Google Slides has copied them
+# Figures held only until Google Slides or Docs has copied them
 GOOGLE_SLIDES_FIGURES_DIR = "google-slides-figures"
 STORAGE_USAGE_CACHE_TTL_SECONDS = 300
 STORAGE_USAGE_CACHE_MAXSIZE = 2048

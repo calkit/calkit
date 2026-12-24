@@ -718,9 +718,25 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
   })
+  // In a folder of documents, the one the viewer shows is what's edited
+  const getShownDoc = (doc: ListedDoc): ListedDoc => {
+    if (!doc.files?.length) return doc
+    const file =
+      search.file && doc.files.includes(search.file)
+        ? search.file
+        : getFirstFile(doc.files)
+    return { ...doc, sourcePath: file ?? null }
+  }
   // Not in a suggestion left open from before
   const edit = (doc: ListedDoc) =>
-    navigate({ path: doc.path, editor_open: true, suggestion: undefined })
+    navigate({
+      path: doc.path,
+      file: doc.files?.length
+        ? getShownDoc(doc).sourcePath ?? undefined
+        : undefined,
+      editor_open: true,
+      suggestion: undefined,
+    })
   const closeViewer = () =>
     navigate({
       path: undefined,
@@ -798,7 +814,9 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
       : undefined
   const editTarget =
     search.editor_open && search.path
-      ? getEditTarget(selected ?? { sourcePath: search.path })
+      ? getEditTarget(
+          selected ? getShownDoc(selected) : { sourcePath: search.path },
+        )
       : null
   // The list view shows the selected document's contents under the list,
   // leaving the document the width
@@ -1075,7 +1093,9 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
               commentRequest={commentRequest}
               onClose={closeViewer}
               onEdit={
-                getEditableTarget(selected) ? () => edit(selected) : undefined
+                getEditableTarget(getShownDoc(selected))
+                  ? () => edit(selected)
+                  : undefined
               }
               onLabel={(labelCategory, kind) =>
                 labelMutation.mutate({
@@ -1099,7 +1119,13 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
               gitRef={ref}
               isActive={i === active}
               onOpen={() => open(doc)}
-              onEdit={getEditableTarget(doc) ? () => edit(doc) : undefined}
+              // Which one isn't clear for a folder of several
+              onEdit={
+                (doc.files?.length ?? 0) < 2 &&
+                getEditableTarget(getShownDoc(doc))
+                  ? () => edit(doc)
+                  : undefined
+              }
             />
           ))}
         </SimpleGrid>
@@ -1186,7 +1212,9 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
           commentRequest={commentRequest}
           onClose={closeViewer}
           onEdit={
-            getEditableTarget(selected) ? () => edit(selected) : undefined
+            getEditableTarget(getShownDoc(selected))
+              ? () => edit(selected)
+              : undefined
           }
           onLabel={(labelCategory, kind) =>
             labelMutation.mutate({

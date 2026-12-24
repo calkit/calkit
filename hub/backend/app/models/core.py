@@ -1,5 +1,6 @@
 """Core models that should make it into the top-level ``models`` namespace."""
 
+import posixpath
 import uuid
 from datetime import date, datetime
 from typing import (
@@ -960,7 +961,7 @@ class Project(ProjectBase, table=True):
     google_files: list["ProjectGoogleFile"] = Relationship(
         back_populates="project", cascade_delete=True
     )
-    access_links: list["AccessLink"] = Relationship(
+    access_links: list["ProjectAccessLink"] = Relationship(
         back_populates="project", cascade_delete=True
     )
     part_access: list["ProjectPartAccess"] = Relationship(cascade_delete=True)
@@ -1050,6 +1051,14 @@ class Project(ProjectBase, table=True):
         self, val: Literal["read", "write", "admin", "owner"] | None
     ):
         self._current_user_access = val
+
+    @property
+    def current_user_can_write(self) -> bool:
+        return self.current_user_access in ("write", "admin", "owner")
+
+    @property
+    def current_user_is_admin(self) -> bool:
+        return self.current_user_access in ("admin", "owner")
 
     @property
     def github_repo(self) -> str | None:
@@ -1143,7 +1152,7 @@ class UserProjectAccess(SQLModel, table=True):
     # The link that granted ``role_id``, if one did, e.g., to see who joined
     # by a link, or take back what a link granted
     link_id: uuid.UUID | None = Field(
-        default=None, foreign_key="accesslink.id", ondelete="SET NULL"
+        default=None, foreign_key="projectaccesslink.id", ondelete="SET NULL"
     )
     created: datetime = Field(default_factory=utcnow)
     updated: datetime = Field(
@@ -1856,7 +1865,7 @@ class OverleafLink(SQLModel, table=True):
     project: Project = Relationship(back_populates="overleaf_links")
 
 
-class AccessLink(SQLModel, table=True):
+class ProjectAccessLink(SQLModel, table=True):
     """A secret link to a project, or part of it, giving the access its
     ``ProjectPartAccess`` rows say, or, once used by someone signed in, a
     role on the whole project, e.g., an invitation to collaborate.
@@ -1899,7 +1908,7 @@ class AccessLink(SQLModel, table=True):
     project: Project = Relationship(back_populates="access_links")
     created_by: User | None = Relationship(
         sa_relationship_kwargs={
-            "foreign_keys": "[AccessLink.created_by_user_id]"
+            "foreign_keys": "[ProjectAccessLink.created_by_user_id]"
         }
     )
     part_access: list["ProjectPartAccess"] = Relationship(
@@ -1945,14 +1954,14 @@ class ProjectPartAccess(SQLModel, table=True):
     )
     link_id: uuid.UUID | None = Field(
         default=None,
-        foreign_key="accesslink.id",
+        foreign_key="projectaccesslink.id",
         ondelete="CASCADE",
         index=True,
     )
     # The link a user got theirs by using, so revoking it takes theirs too
     via_link_id: uuid.UUID | None = Field(
         default=None,
-        foreign_key="accesslink.id",
+        foreign_key="projectaccesslink.id",
         ondelete="CASCADE",
         index=True,
     )
@@ -1965,10 +1974,25 @@ class ProjectPartAccess(SQLModel, table=True):
     expires: datetime | None = None
     created: datetime = Field(default_factory=utcnow)
     # Relationships
-    link: AccessLink | None = Relationship(
+    link: ProjectAccessLink | None = Relationship(
         back_populates="part_access",
         sa_relationship_kwargs={"foreign_keys": "[ProjectPartAccess.link_id]"},
     )
+
+    def covers_path(self, path: str | None) -> bool:
+        """Whether it covers a path in its project: a document covers the
+        files in its folder, e.g., what it includes, and a folder, what's
+        in it. Without a path, any counts.
+        """
+        if path is None or self.target_kind == "project":
+            return True
+        target = posixpath.normpath(self.target_path or ".")
+        root = (
+            target if self.target_kind == "path" else posixpath.dirname(target)
+        )
+        return (
+            root in ("", ".") or path == target or path.startswith(f"{root}/")
+        )
 
 
 class Todo(SQLModel, table=True):
@@ -2016,7 +2040,7 @@ class Todo(SQLModel, table=True):
         default=None, foreign_key="user.id", ondelete="SET NULL", index=True
     )
     link_id: uuid.UUID | None = Field(
-        default=None, foreign_key="accesslink.id", ondelete="SET NULL"
+        default=None, foreign_key="projectaccesslink.id", ondelete="SET NULL"
     )
     guest_name: str | None = Field(default=None, max_length=255)
     guest_email: str | None = Field(default=None, max_length=320)
@@ -2094,7 +2118,7 @@ class Todo(SQLModel, table=True):
     assignee: User | None = Relationship(
         sa_relationship_kwargs={"foreign_keys": "[Todo.assignee_user_id]"}
     )
-    link: AccessLink | None = Relationship(
+    link: ProjectAccessLink | None = Relationship(
         sa_relationship_kwargs={"foreign_keys": "[Todo.link_id]"}
     )
     replies: list["TodoReply"] = Relationship(
@@ -2114,7 +2138,7 @@ class TodoReply(SQLModel, table=True):
         default=None, foreign_key="user.id", ondelete="SET NULL"
     )
     link_id: uuid.UUID | None = Field(
-        default=None, foreign_key="accesslink.id", ondelete="SET NULL"
+        default=None, foreign_key="projectaccesslink.id", ondelete="SET NULL"
     )
     guest_name: str | None = Field(default=None, max_length=255)
     body: str = Field(
@@ -2128,7 +2152,7 @@ class TodoReply(SQLModel, table=True):
     # Relationships
     todo: Todo = Relationship(back_populates="replies")
     user: User | None = Relationship()
-    link: AccessLink | None = Relationship()
+    link: ProjectAccessLink | None = Relationship()
 
 
 class ProjectGoogleFile(SQLModel, table=True):

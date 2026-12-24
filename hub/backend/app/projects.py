@@ -64,7 +64,6 @@ from app.git import (
     get_repo_tree_for_ref,
 )
 from app.models import (
-    AccessLink,
     Account,
     ContentsItem,
     Figure,
@@ -73,6 +72,7 @@ from app.models import (
     Org,
     OverleafLink,
     Project,
+    ProjectAccessLink,
     ProjectDvcPush,
     ProjectGoogleFile,
     ProjectGoogleFileGrant,
@@ -116,8 +116,8 @@ def has_link_read_access(session: Session, project: Project) -> bool:
     if not token:
         return False
     link = session.exec(
-        select(AccessLink).where(
-            AccessLink.token_hash == hash_refresh_token(token)
+        select(ProjectAccessLink).where(
+            ProjectAccessLink.token_hash == hash_refresh_token(token)
         )
     ).first()
     return (

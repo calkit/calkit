@@ -160,7 +160,7 @@ or there already, once it is.
   and caches what GitHub grants,
   so rows for parts would break its lookups,
   or leak into project-wide checks.
-- **`AccessLink`**, a secret link:
+- **`ProjectAccessLink`**, a secret link:
   `token_hash`, to look it up, and `token_encrypted`,
   so whoever made it can copy it again,
   `identity`: anyone with it, any Calkit account,

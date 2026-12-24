@@ -871,7 +871,9 @@ def test_get_target() -> None:
     # that can do only what suggestions need
     granted = Access(action="suggest", via="grant")
     with (
-        patch(f"{m}.get_access", return_value=granted) as get_access,
+        patch(
+            f"{m}.get_user_access_for_path", return_value=granted
+        ) as get_user_access_for_path,
         patch(
             "app.github.get_app_installation_token", return_value="app-token"
         ) as get_app_installation_token,
@@ -881,7 +883,7 @@ def test_get_target() -> None:
             "o",
             False,
         )
-    assert get_access.call_args.args[1:] == (project, user, "a")
+    assert get_user_access_for_path.call_args.args[1:] == (project, user, "a")
     assert get_app_installation_token.call_args.kwargs["permissions"] == {
         "contents": "write",
         "pull_requests": "write",
@@ -891,7 +893,7 @@ def test_get_target() -> None:
         ("GitHub returned 422 (Bad permissions)", "can't write pull requests"),
     ]:
         with (
-            patch(f"{m}.get_access", return_value=granted),
+            patch(f"{m}.get_user_access_for_path", return_value=granted),
             patch(
                 "app.github.get_app_installation_token",
                 side_effect=HTTPException(502, detail),
@@ -905,7 +907,7 @@ def test_get_target() -> None:
         Access(action="comment", via="grant"),
     ):
         with (
-            patch(f"{m}.get_access", return_value=access),
+            patch(f"{m}.get_user_access_for_path", return_value=access),
             pytest.raises(HTTPException) as e,
         ):
             suggestions.get_target(session, project, user)
@@ -913,7 +915,7 @@ def test_get_target() -> None:
     # A writer pushes there with their own token
     writer = Access(action="edit", trusted=True, via="writer")
     with (
-        patch(f"{m}.get_access", return_value=writer),
+        patch(f"{m}.get_user_access_for_path", return_value=writer),
         patch(f"{m}._github_token_for_repo", return_value="user-token"),
     ):
         assert suggestions.get_target(session, project, user)[:3] == (
@@ -922,14 +924,14 @@ def test_get_target() -> None:
             False,
         )
     with (
-        patch(f"{m}.get_access", return_value=writer),
+        patch(f"{m}.get_user_access_for_path", return_value=writer),
         patch(f"{m}._github_token_for_repo", return_value=None),
         pytest.raises(HTTPException, match="Reconnect GitHub"),
     ):
         suggestions.get_target(session, project, user)
     # The public, in their own fork, which needs GitHub
     public = Access(action="suggest", via="public")
-    with patch(f"{m}.get_access", return_value=public):
+    with patch(f"{m}.get_user_access_for_path", return_value=public):
         with pytest.raises(HTTPException, match="GitHub account needed"):
             suggestions.get_target(session, project, user)
         with pytest.raises(HTTPException, match="Sign in to save"):
@@ -952,7 +954,7 @@ def test_get_target() -> None:
     # As does someone given access that says their suggestions go in a
     # fork, e.g., by a link, which then needs them signed in
     forked = Access(action="suggest", via="link", fork=True)
-    with patch(f"{m}.get_access", return_value=forked):
+    with patch(f"{m}.get_user_access_for_path", return_value=forked):
         with pytest.raises(HTTPException, match="Sign in to save"):
             suggestions.get_target(session, project, None)
         with patch(f"{m}.users.get_github_token", return_value="guest-token"):

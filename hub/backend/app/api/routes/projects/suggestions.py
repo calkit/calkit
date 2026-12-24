@@ -42,9 +42,8 @@ from app import github, users
 from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
 from app.api.routes.projects.access import (
     Access,
-    can_write,
-    get_access,
     get_current_link,
+    get_user_access_for_path,
     used_up,
 )
 from app.api.routes.projects.comment_todos import (
@@ -210,7 +209,7 @@ def get_target(
     """
     upstream = str(project.github_repo)
     owner = upstream.split("/")[0]
-    access = get_access(session, project, user, path)
+    access = get_user_access_for_path(session, project, user, path)
     if not access.allows("suggest"):
         raise HTTPException(409, access.problem or "Can't suggest here")
     if access.via == "writer":
@@ -823,7 +822,7 @@ def post_project_suggestion_file(
     message = req.message or f"Edit {path}"
     # On one line when the App commits it for someone, so it can't add
     # trailers, e.g., crediting anyone
-    if not in_fork and not can_write(project):
+    if not in_fork and not project.current_user_can_write:
         message = " ".join(message.split())[:200] or f"Edit {path}"
     body: dict[str, Any] = {
         "content": base64.b64encode(text.encode()).decode(),
@@ -1197,7 +1196,7 @@ def post_project_suggestion_dismissal(
     commit on the suggestion's branch, so merging it takes only the rest.
     """
     project = get_project(owner_name, project_name, session, current_user)
-    if not can_write(project):
+    if not project.current_user_can_write:
         raise HTTPException(403, "Only writers review")
     todo = get_todo(session, project, number)
     if todo.kind != "suggestion":
@@ -1268,7 +1267,7 @@ def post_project_suggestion_merge(
     writers, which makes it done, unless it's changed since it was
     reviewed."""
     project = get_project(owner_name, project_name, session, current_user)
-    if not can_write(project):
+    if not project.current_user_can_write:
         raise HTTPException(403, "Only writers merge")
     todo = get_todo(session, project, number)
     if todo.kind != "suggestion":

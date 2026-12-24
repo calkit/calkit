@@ -10,11 +10,14 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from app import users
-from app.api.routes.projects.access import Access, covers, get_access
+from app.api.routes.projects.access import (
+    Access,
+    get_user_access_for_path,
+)
 from app.core import utcnow
 from app.models import (
-    AccessLink,
     Project,
+    ProjectAccessLink,
     ProjectPartAccess,
     UserCreate,
     UserProjectAccess,
@@ -130,7 +133,9 @@ def test_access_links(client: TestClient, db: Session) -> None:
             ).json()["detail"]
         )
         for made in db.exec(
-            select(AccessLink).where(AccessLink.project_id == private.id)
+            select(ProjectAccessLink).where(
+                ProjectAccessLink.project_id == private.id
+            )
         ).all():
             db.delete(made)
         private.is_public = False
@@ -329,9 +334,9 @@ def test_access_links(client: TestClient, db: Session) -> None:
         assert resp.status_code == 403
         # Or once it's expired
         link = db.exec(
-            select(AccessLink).where(
-                AccessLink.project_id == private.id,
-                AccessLink.recipient_name == "Dr. P",
+            select(ProjectAccessLink).where(
+                ProjectAccessLink.project_id == private.id,
+                ProjectAccessLink.recipient_name == "Dr. P",
             )
         ).one()
         link.expires = utcnow() - timedelta(days=1)
@@ -510,7 +515,7 @@ def test_access_links(client: TestClient, db: Session) -> None:
             json={"role": "read"},
             headers=headers[owner.id],
         )
-        old = db.get(AccessLink, uuid.UUID(resp.json()["id"]))
+        old = db.get(ProjectAccessLink, uuid.UUID(resp.json()["id"]))
         assert old is not None
         old.role_id = ROLE_IDS["admin"]
         db.add(old)
@@ -538,11 +543,13 @@ def test_access_links(client: TestClient, db: Session) -> None:
 
 def test_get_access(db: Session) -> None:
     project_id = uuid.uuid4()
-    project: Any = SimpleNamespace(
-        id=project_id, current_user_access="owner", public_collab="off"
+    project = Project(
+        id=project_id, name="p", title="P", owner_account_id=uuid.uuid4()
     )
+    project.current_user_access = "owner"
+    project.public_collab = "off"
     # Everything for a writer, trusted
-    access = get_access(db, project, None, "a.qmd")
+    access = get_user_access_for_path(db, project, None, "a.qmd")
     assert (access.action, access.trusted, access.via) == (
         "edit",
         True,
@@ -550,7 +557,7 @@ def test_get_access(db: Session) -> None:
     )
     # Nothing otherwise, saying why
     project.current_user_access = "read"
-    access = get_access(db, project, None, "a.qmd")
+    access = get_user_access_for_path(db, project, None, "a.qmd")
     assert access.action is None and access.problem == "Sign in to continue"
     assert not access.allows("view")
     # The public, signed in with GitHub, comment or suggest in their forks,
@@ -563,22 +570,26 @@ def test_get_access(db: Session) -> None:
     )
     user: Any = SimpleNamespace(id=uuid.uuid4(), github_username=None)
     project.public_collab = "suggest"
-    assert get_access(db, project, user).action is None
+    assert get_user_access_for_path(db, project, user).action is None
     user.github_username = "gh"
-    access = get_access(db, project, user)
+    access = get_user_access_for_path(db, project, user)
     assert access.allows("suggest") and not access.allows("edit")
     assert access.in_fork and not access.trusted
     assert Access(action="suggest", via="link", fork=True).in_fork
     assert not Access(action="suggest", via="link").in_fork
     # A grant on a document covers the files in its folder, and a folder's
     # what's in it, or, at the top, everything
-    grant: Any = SimpleNamespace(target_kind="document", target_path="p/a.qmd")
-    assert covers(grant, "p/a.qmd") and covers(grant, "p/fig.png")
-    assert not covers(grant, "data/x.csv") and covers(grant, None)
+    grant = ProjectPartAccess(
+        project_id=project_id, target_kind="document", target_path="p/a.qmd"
+    )
+    assert grant.covers_path("p/a.qmd") and grant.covers_path("p/fig.png")
+    assert not grant.covers_path("data/x.csv") and grant.covers_path(None)
     grant.target_path = "a.qmd"
-    assert covers(grant, "data/x.csv")
-    grant = SimpleNamespace(target_kind="path", target_path="figs")
-    assert covers(grant, "figs") and covers(grant, "figs/a.png")
-    assert not covers(grant, "figsx/a.png")
-    grant = SimpleNamespace(target_kind="project", target_path=None)
-    assert covers(grant, "anything")
+    assert grant.covers_path("data/x.csv")
+    grant = ProjectPartAccess(
+        project_id=project_id, target_kind="path", target_path="figs"
+    )
+    assert grant.covers_path("figs") and grant.covers_path("figs/a.png")
+    assert not grant.covers_path("figsx/a.png")
+    grant = ProjectPartAccess(project_id=project_id, target_kind="project")
+    assert grant.covers_path("anything")

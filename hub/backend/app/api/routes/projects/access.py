@@ -16,7 +16,6 @@ header, so it's in no server's logs.
 import logging
 import posixpath
 import uuid
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
 
@@ -30,9 +29,9 @@ from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
 from app.config import settings
 from app.core import utcnow
 from app.models import (
-    AccessLink,
     Notification,
     Project,
+    ProjectAccessLink,
     ProjectPartAccess,
     Todo,
     User,
@@ -144,8 +143,7 @@ class AccessLinkCurrent(AccessLinkPublic):
     needs_sign_in: bool = False
 
 
-@dataclass
-class Access:
+class Access(BaseModel):
     """What a user, or whoever has the request's link, can do on part of a
     project, and through what."""
 
@@ -155,7 +153,7 @@ class Access:
     via: Literal["writer", "grant", "link", "public"] | None = None
     # Whether what's granted says suggestions go in the suggester's fork
     fork: bool = False
-    link: AccessLink | None = None
+    link: ProjectAccessLink | None = None
     # Why they can't, if they can't
     problem: str | None = None
 
@@ -177,14 +175,6 @@ class Access:
         return self.via == "public" or self.fork
 
 
-def can_write(project: Project) -> bool:
-    return project.current_user_access in ("write", "admin", "owner")
-
-
-def is_admin(project: Project) -> bool:
-    return project.current_user_access in ("admin", "owner")
-
-
 def has_expired(expires: datetime | None) -> bool:
     return expires is not None and expires < utcnow()
 
@@ -202,23 +192,11 @@ def normalize_target_path(path: str | None) -> str | None:
     return out
 
 
-def covers(grant: ProjectPartAccess, path: str | None) -> bool:
-    """Whether a grant covers a path in its project: a document covers the
-    files in its folder, e.g., what it includes, and a folder, what's in
-    it. Without a path, any grant counts.
-    """
-    if path is None or grant.target_kind == "project":
-        return True
-    target = posixpath.normpath(grant.target_path or ".")
-    root = target if grant.target_kind == "path" else posixpath.dirname(target)
-    return root in ("", ".") or path == target or path.startswith(f"{root}/")
-
-
 def get_link_by_token(
     session: Session, token: str, lock: bool = False
-) -> AccessLink:
-    query = select(AccessLink).where(
-        AccessLink.token_hash == hash_refresh_token(token)
+) -> ProjectAccessLink:
+    query = select(ProjectAccessLink).where(
+        ProjectAccessLink.token_hash == hash_refresh_token(token)
     )
     link = session.exec(query.with_for_update() if lock else query).first()
     if link is None:
@@ -226,7 +204,7 @@ def get_link_by_token(
     return link
 
 
-def get_link_problem(link: AccessLink, user: User | None) -> str | None:
+def get_link_problem(link: ProjectAccessLink, user: User | None) -> str | None:
     """Why a user can't use a link, if they can't."""
     if link.revoked:
         return "Link revoked"
@@ -246,7 +224,7 @@ def get_link_problem(link: AccessLink, user: User | None) -> str | None:
     return None
 
 
-def get_current_link(session: Session) -> AccessLink | None:
+def get_current_link(session: Session) -> ProjectAccessLink | None:
     """The link the request came with, if any."""
     token = app.projects.link_token.get()
     if not token:
@@ -257,7 +235,7 @@ def get_current_link(session: Session) -> AccessLink | None:
         return None
 
 
-def get_access(
+def get_user_access_for_path(
     session: Session,
     project: Project,
     user: User | None,
@@ -268,7 +246,7 @@ def get_access(
     writer, what's granted them or the link, or what the public can, for
     someone signed in with GitHub.
     """
-    if can_write(project):
+    if project.current_user_can_write:
         return Access(action="edit", trusted=True, via="writer")
     best = Access()
     comments_trusted = False
@@ -301,7 +279,7 @@ def get_access(
             )
         ).all()
         for g in grants:
-            if covers(g, path):
+            if g.covers_path(path):
                 consider(
                     Access(
                         action=g.action,
@@ -326,7 +304,7 @@ def get_access(
             best.problem = problem
         else:
             for g in link.part_access:
-                if covers(g, path) and not has_expired(g.expires):
+                if g.covers_path(path) and not has_expired(g.expires):
                     consider(
                         Access(
                             action=g.action,
@@ -349,10 +327,14 @@ def get_access(
 
 
 def get_link_url(
-    link: AccessLink, user: User | None, project: Project
+    link: ProjectAccessLink, user: User | None, project: Project
 ) -> str | None:
-    """A link's URL while it can be used, for whoever made it, or its
-    project's admins, or writers for one granting nothing they can't do.
+    """A link's URL, for whoever made it, or its project's admins, or
+    writers for one granting nothing they can't do.
+
+    ``None`` for anyone else, for a link that can't be used anymore
+    (revoked or expired), and for one whose token wasn't kept or can't be
+    decrypted, e.g., after the hub's key changed.
     """
     if (
         link.token_encrypted is None
@@ -366,8 +348,8 @@ def get_link_url(
     )
     if not (
         link.created_by_user_id == user.id
-        or is_admin(project)
-        or (can_write(project) and not grants_access)
+        or project.current_user_is_admin
+        or (project.current_user_can_write and not grants_access)
     ):
         return None
     try:
@@ -407,7 +389,7 @@ def to_part_public(
 
 def to_link_public(
     session: Session,
-    link: AccessLink,
+    link: ProjectAccessLink,
     user: User | None,
     project: Project,
 ) -> AccessLinkPublic:
@@ -415,7 +397,7 @@ def to_link_public(
     if link.role_id is not None:
         role = ROLE_NAMES[min(link.role_id, ROLE_IDS["write"])]
     show_email = user is not None and (
-        can_write(project) or link.created_by_user_id == user.id
+        project.current_user_can_write or link.created_by_user_id == user.id
     )
     return AccessLinkPublic(
         id=link.id,
@@ -449,11 +431,11 @@ def make_link(
     expires: datetime | None = None,
     max_uses: int | None = None,
     todo_id: uuid.UUID | None = None,
-) -> tuple[AccessLink, str]:
+) -> tuple[ProjectAccessLink, str]:
     """Add a link, unchecked, and its token, which is only ever shown now,
     and kept encrypted for whoever can copy it again."""
     token = generate_refresh_token()
-    link = AccessLink(
+    link = ProjectAccessLink(
         project_id=project.id,
         created_by_user_id=user.id,
         token_hash=hash_refresh_token(token),
@@ -507,7 +489,7 @@ def check_grantable(
     if (
         identity == "anyone"
         and any(g.action == "suggest" for g in part_access)
-        and not is_admin(project)
+        and not project.current_user_is_admin
     ):
         raise HTTPException(
             403, "Only admins can take suggestions without sign-in"
@@ -517,9 +499,9 @@ def check_grantable(
         or any(g.action == "edit" for g in part_access)
         or (not project.is_public and identity is not None)
     )
-    if needs_admin and not is_admin(project):
+    if needs_admin and not project.current_user_is_admin:
         raise HTTPException(403, "Only admins can grant access")
-    if not can_write(project):
+    if not project.current_user_can_write:
         raise HTTPException(403, "Only writers can grant access")
 
 
@@ -529,18 +511,18 @@ def check_email_limit(session: Session, user: User) -> None:
     """
     n_links = session.exec(
         select(func.count())
-        .select_from(AccessLink)
+        .select_from(ProjectAccessLink)
         .where(
-            AccessLink.created_by_user_id == user.id,
-            col(AccessLink.recipient_email).is_not(None),
-            AccessLink.created > utcnow() - timedelta(days=1),
+            ProjectAccessLink.created_by_user_id == user.id,
+            col(ProjectAccessLink.recipient_email).is_not(None),
+            ProjectAccessLink.created > utcnow() - timedelta(days=1),
         )
     ).one()
     if n_links >= MAX_EMAILED_LINKS_PER_DAY:
         raise HTTPException(429, "Too many emailed today")
 
 
-def revoke_link(session: Session, link: AccessLink) -> None:
+def revoke_link(session: Session, link: ProjectAccessLink) -> None:
     """Stop a link, uncommitted, and what those signed in kept by using
     it: access to its parts, and reading a private project, which came with
     them, but not a role it was made to grant.
@@ -723,11 +705,12 @@ def get_project_access_links(
         min_access_level="write",
     )
     links = session.exec(
-        select(AccessLink)
+        select(ProjectAccessLink)
         .where(
-            AccessLink.project_id == project.id, AccessLink.revoked == revoked
+            ProjectAccessLink.project_id == project.id,
+            ProjectAccessLink.revoked == revoked,
         )
-        .order_by(col(AccessLink.created).desc())
+        .order_by(col(ProjectAccessLink.created).desc())
         .limit(200)
     ).all()
     return [to_link_public(session, lk, current_user, project) for lk in links]
@@ -751,12 +734,19 @@ def patch_project_access_link(
         current_user=current_user,
         min_access_level="write",
     )
-    link = session.get(AccessLink, link_id)
+    link = session.get(ProjectAccessLink, link_id)
     if link is None or link.project_id != project.id:
         raise HTTPException(404, "Link not found")
-    if link.created_by_user_id != current_user.id and not is_admin(project):
+    if (
+        link.created_by_user_id != current_user.id
+        and not project.current_user_is_admin
+    ):
         raise HTTPException(403, "Only its maker or admins can change it")
-    if req.revoked is False and link.revoked and not is_admin(project):
+    if (
+        req.revoked is False
+        and link.revoked
+        and not project.current_user_is_admin
+    ):
         raise HTTPException(403, "Only admins can restore a link")
     if req.revoked:
         revoke_link(session, link)
@@ -832,7 +822,7 @@ def get_project_current_part_access(
         current_user=current_user,
         min_access_level="read",
     )
-    access = get_access(
+    access = get_user_access_for_path(
         session, project, current_user, normalize_target_path(path)
     )
     link = access.link or get_current_link(session)
@@ -844,7 +834,7 @@ def get_project_current_part_access(
         session.get(Todo, link.todo_id)
         if link
         and link.todo_id
-        and any(covers(g, target_path) for g in link.part_access)
+        and any(g.covers_path(target_path) for g in link.part_access)
         else None
     )
     # Otherwise the latest still open granting the user access there
@@ -863,7 +853,7 @@ def get_project_current_part_access(
             if (
                 t is not None
                 and t.status == "open"
-                and covers(g, normalize_target_path(path))
+                and g.covers_path(normalize_target_path(path))
             ):
                 todo = t
                 break
@@ -908,7 +898,10 @@ def delete_project_part_access(
     grant = session.get(ProjectPartAccess, part_access_id)
     if grant is None or grant.project_id != project.id:
         raise HTTPException(404, "Access not found")
-    if grant.granted_by_user_id != current_user.id and not is_admin(project):
+    if (
+        grant.granted_by_user_id != current_user.id
+        and not project.current_user_is_admin
+    ):
         raise HTTPException(403, "Only admins can take back access")
     session.delete(grant)
     session.commit()
@@ -934,7 +927,7 @@ def get_project_with_access(
 
 
 def to_link_current(
-    session: Session, link: AccessLink, user: User | None
+    session: Session, link: ProjectAccessLink, user: User | None
 ) -> AccessLinkCurrent:
     project = get_project_with_access(session, link.project, user)
     todo = session.get(Todo, link.todo_id) if link.todo_id else None
@@ -1055,7 +1048,7 @@ def post_current_access_link_use(
                 access.invited_by_user_id = link.created_by_user_id
             session.add(access)
             granted = True
-    if not can_write(project):
+    if not project.current_user_can_write:
         have = session.exec(
             select(ProjectPartAccess).where(
                 ProjectPartAccess.user_id == current_user.id,
@@ -1118,7 +1111,7 @@ def post_current_access_link_use(
     return to_link_current(session, link, current_user)
 
 
-def count_uses(session: Session, link: AccessLink) -> int:
+def count_uses(session: Session, link: ProjectAccessLink) -> int:
     """How many have used a link: signed in, or, not signed in, by starting
     something answering it, e.g., a first comment."""
     n_guests = session.exec(
@@ -1129,7 +1122,7 @@ def count_uses(session: Session, link: AccessLink) -> int:
     return link.use_count + n_guests
 
 
-def has_used(session: Session, link: AccessLink, user: User) -> bool:
+def has_used(session: Session, link: ProjectAccessLink, user: User) -> bool:
     """Whether a user kept what a link gives by using it signed in."""
     return (
         session.exec(
@@ -1150,7 +1143,7 @@ def has_used(session: Session, link: AccessLink, user: User) -> bool:
 
 
 def used_up(
-    session: Session, link: AccessLink | None, secret: str | None
+    session: Session, link: ProjectAccessLink | None, secret: str | None
 ) -> bool:
     """Whether a link has no uses left for someone not signed in, who's
     known by the secret their browser keeps, if they've used it already."""

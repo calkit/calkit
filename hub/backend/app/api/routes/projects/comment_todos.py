@@ -27,8 +27,7 @@ from sqlmodel import Session, col, select
 from app import github
 from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
 from app.api.routes.projects.access import (
-    can_write,
-    get_access,
+    get_user_access_for_path,
     used_up,
 )
 from app.api.routes.projects.core import (
@@ -454,7 +453,7 @@ def post_project_comment_todo(
         raise HTTPException(400, "Path can't have line breaks")
     if not path.lower().endswith(COMMENT_SUFFIXES):
         raise HTTPException(409, f"Comments can't go in {path}")
-    access = get_access(session, project, current_user, path)
+    access = get_user_access_for_path(session, project, current_user, path)
     access.check("comment")
     link = access.link if current_user is None else None
     # Someone sent a personal link is who it says; anyone else not signed in
@@ -583,7 +582,7 @@ def post_project_comment_todos_acceptance(
     project = get_project(
         owner_name, project_name, session, current_user, github=True
     )
-    if not can_write(project):
+    if not project.current_user_can_write:
         raise HTTPException(403, "Only writers accept comments")
     todos = list(
         session.exec(

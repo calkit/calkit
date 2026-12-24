@@ -37,16 +37,14 @@ from app.api.routes.projects.access import (
     Action,
     Identity,
     PartAccessPost,
-    can_write,
     check_email_limit,
     check_grantable,
-    get_access,
     get_current_link,
     get_link_problem,
     get_link_url,
     get_project_with_access,
     get_url,
-    is_admin,
+    get_user_access_for_path,
     make_link,
     normalize_target_path,
     notify,
@@ -60,9 +58,9 @@ from app.api.routes.projects.core import (
 from app.config import settings
 from app.core import utcnow
 from app.models import (
-    AccessLink,
     Account,
     Project,
+    ProjectAccessLink,
     ProjectComment,
     ProjectPartAccess,
     Todo,
@@ -346,7 +344,7 @@ def is_assignee(
     if todo.assignee_user_id is None and not todo.assignee_email:
         links = get_links(session, [todo.id])
         if not links.get(todo.id):
-            return can_write(project)
+            return project.current_user_can_write
     return is_link_holder(session, todo, user)
 
 
@@ -360,18 +358,24 @@ def can_see(
     staged = todo.comment_state in ("pending", "rejected") or (
         todo.suggestion_state == "draft"
     )
-    return not staged or can_write(project) or is_mine(todo, user, secret)
+    return (
+        not staged
+        or project.current_user_can_write
+        or is_mine(todo, user, secret)
+    )
 
 
 def get_links(
     session: Session, todo_ids: Sequence[uuid.UUID]
-) -> dict[uuid.UUID, list[AccessLink]]:
+) -> dict[uuid.UUID, list[ProjectAccessLink]]:
     """The links todos were sent through, by todo."""
-    out: dict[uuid.UUID, list[AccessLink]] = {}
+    out: dict[uuid.UUID, list[ProjectAccessLink]] = {}
     if not todo_ids:
         return out
     for link in session.exec(
-        select(AccessLink).where(col(AccessLink.todo_id).in_(todo_ids))
+        select(ProjectAccessLink).where(
+            col(ProjectAccessLink.todo_id).in_(todo_ids)
+        )
     ).all():
         assert link.todo_id is not None
         out.setdefault(link.todo_id, []).append(link)
@@ -423,7 +427,7 @@ def to_public_list(
     out = []
     for t in todos:
         project = (projects or {}).get(t.project_id) or t.project
-        writer = can_write(project)
+        writer = project.current_user_can_write
         anchor = t.anchor or {}
         pdf = anchor.get("pdf_highlight")
         upstream = project.github_repo
@@ -920,7 +924,7 @@ def post_project_todo(
     nothing, e.g., a writer asking for another fit.
     """
     project = get_project(owner_name, project_name, session, current_user)
-    writer = can_write(project)
+    writer = project.current_user_can_write
     assigning = bool(
         req.assignee_account_name or req.assignee_email or req.assign_self
     )
@@ -930,7 +934,8 @@ def post_project_todo(
     if (
         not writer
         and project.public_collab == "off"
-        and get_access(session, project, current_user).action is None
+        and get_user_access_for_path(session, project, current_user).action
+        is None
     ):
         raise HTTPException(403, "Project not open to requests")
     parent = get_parent(session, project, req.parent_number)
@@ -991,8 +996,9 @@ def post_project_todo(
         assignee_project is not None
         and assignee_project.current_user_access is not None
     )
-    assignee_writes = assignee_project is not None and can_write(
-        assignee_project
+    assignee_writes = (
+        assignee_project is not None
+        and assignee_project.current_user_can_write
     )
     if assignee_project is not None:
         # The request's project's access was replaced by the assignee's
@@ -1014,7 +1020,11 @@ def post_project_todo(
         check_grantable(
             project, [grant], None, link_identity if makes_link else None
         )
-    if assignee is not None and not assignee_reads and not is_admin(project):
+    if (
+        assignee is not None
+        and not assignee_reads
+        and not project.current_user_is_admin
+    ):
         raise HTTPException(403, "Only admins can grant access")
     if req.link and grant is None:
         raise HTTPException(400, "Access needed for link")
@@ -1153,14 +1163,14 @@ def get_project_todos(
 
     project = get_project(owner_name, project_name, session, current_user)
     if (
-        can_write(project)
+        project.current_user_can_write
         and current_user is not None
         and kind in (None, "suggestion")
         and status != "closed"
     ):
         suggestions.import_pull_requests(session, project, current_user)
     if (
-        can_write(project)
+        project.current_user_can_write
         and current_user is not None
         and kind in (None, "plain")
         and not mine
@@ -1235,8 +1245,8 @@ def get_user_todos(
             t.assignee_user_id = current_user.id
             session.add(t)
         session.commit()
-    sent_by_link = select(AccessLink.todo_id).where(
-        col(AccessLink.todo_id).is_not(None)
+    sent_by_link = select(ProjectAccessLink.todo_id).where(
+        col(ProjectAccessLink.todo_id).is_not(None)
     )
     to_writers = and_(
         col(Todo.assignee_user_id).is_(None),
@@ -1356,7 +1366,7 @@ def patch_project_todo(
     todo = get_todo(session, project, number)
     if not can_see(project, todo, current_user, secret):
         raise HTTPException(404, "To-do not found")
-    writer = can_write(project)
+    writer = project.current_user_can_write
     mine = is_mine(todo, current_user, secret)
     assigned = is_assignee(session, project, todo, current_user)
     if not (writer or mine or assigned):
@@ -1456,7 +1466,9 @@ def delete_project_todo(
     todo = get_todo(session, project, number)
     if not can_see(project, todo, current_user, secret):
         raise HTTPException(404, "To-do not found")
-    if not (is_mine(todo, current_user, secret) or is_admin(project)):
+    if not (
+        is_mine(todo, current_user, secret) or project.current_user_is_admin
+    ):
         raise HTTPException(403, "Not yours to delete")
     if todo.comment_state == "in_source" or todo.suggestion_state in (
         "submitted",
@@ -1591,7 +1603,11 @@ def add_issue_comment(
     posts as Calkit's App.
     """
     upstream = project.github_repo
-    if not todo.issue_number or not upstream or not can_write(project):
+    if (
+        not todo.issue_number
+        or not upstream
+        or not project.current_user_can_write
+    ):
         return None
     root = get_issue_thread(session, project, todo)
     if root is not None:
@@ -1664,7 +1680,7 @@ def post_project_todo_reply(
     if req.status is not None:
         if not (
             mine
-            or can_write(project)
+            or project.current_user_can_write
             or holder
             or (is_assignee(session, project, todo, current_user))
         ):
@@ -1736,7 +1752,10 @@ def post_project_todo_reminder(
     made it or the project's writers, once a day at most."""
     project = get_project(owner_name, project_name, session, current_user)
     todo = get_todo(session, project, number)
-    if not (todo.created_by_user_id == current_user.id or can_write(project)):
+    if not (
+        todo.created_by_user_id == current_user.id
+        or project.current_user_can_write
+    ):
         raise HTTPException(403, "Only its maker or writers remind")
     if todo.status != "open":
         raise HTTPException(409, f"To-do {todo.status}")

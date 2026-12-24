@@ -15,9 +15,9 @@ from app.api.routes.projects.todos import (
 )
 from app.core import utcnow
 from app.models import (
-    AccessLink,
     Notification,
     Project,
+    ProjectAccessLink,
     ProjectComment,
     ProjectPartAccess,
     Todo,
@@ -187,8 +187,8 @@ def test_todos(client: TestClient, db: Session) -> None:
         token = personal["link_url"].split("#", 1)[1]
         assert send_email.call_args.kwargs["html_content"].count(token)
         link = db.exec(
-            select(AccessLink).where(
-                AccessLink.todo_id == uuid.UUID(personal["id"])
+            select(ProjectAccessLink).where(
+                ProjectAccessLink.todo_id == uuid.UUID(personal["id"])
             )
         ).one()
         assert link.recipient_name == "Prof Co-authored-by: X <x@y.z>"
@@ -235,8 +235,8 @@ def test_todos(client: TestClient, db: Session) -> None:
         assert forked["link_url"] and not forked["emailed"]
         assert not send_email.called
         link = db.exec(
-            select(AccessLink).where(
-                AccessLink.todo_id == uuid.UUID(forked["id"])
+            select(ProjectAccessLink).where(
+                ProjectAccessLink.todo_id == uuid.UUID(forked["id"])
             )
         ).one()
         assert link.identity == "account"

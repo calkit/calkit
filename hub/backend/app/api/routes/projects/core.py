@@ -145,7 +145,6 @@ from app.git import (
     seed_shared_read_clone,
 )
 from app.models import (
-    AccessLink,
     Account,
     ContentsItem,
     Dataset,
@@ -186,6 +185,7 @@ from app.models import (
     Presentation,
     PresentationKind,
     Project,
+    ProjectAccessLink,
     ProjectComment,
     ProjectCommentPatch,
     ProjectCommentPost,
@@ -2049,12 +2049,12 @@ def patch_project(
         # stop until an admin restores them
         if not req.is_public:
             for link in session.exec(
-                select(AccessLink).where(
-                    col(AccessLink.project_id).in_(
+                select(ProjectAccessLink).where(
+                    col(ProjectAccessLink.project_id).in_(
                         [p.id for p in repo_projects]
                     ),
-                    col(AccessLink.role_id).is_(None),
-                    col(AccessLink.revoked).is_(False),
+                    col(ProjectAccessLink.role_id).is_(None),
+                    col(ProjectAccessLink.revoked).is_(False),
                 )
             ).all():
                 revoke_link(session, link)

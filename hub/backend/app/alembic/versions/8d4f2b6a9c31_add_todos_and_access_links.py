@@ -35,7 +35,7 @@ def upgrade():
     )
     # Its todo is added once the todo table exists, which refers back to it
     op.create_table(
-        "accesslink",
+        "projectaccesslink",
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("project_id", sa.Uuid(), nullable=False),
         sa.Column("created_by_user_id", sa.Uuid(), nullable=True),
@@ -59,11 +59,13 @@ def upgrade():
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index(
-        op.f("ix_accesslink_project_id"), "accesslink", ["project_id"]
+        op.f("ix_projectaccesslink_project_id"),
+        "projectaccesslink",
+        ["project_id"],
     )
     op.create_index(
-        op.f("ix_accesslink_token_hash"),
-        "accesslink",
+        op.f("ix_projectaccesslink_token_hash"),
+        "projectaccesslink",
         ["token_hash"],
         unique=True,
     )
@@ -124,7 +126,7 @@ def upgrade():
             ["parent_id"], ["todo.id"], ondelete="SET NULL"
         ),
         sa.ForeignKeyConstraint(
-            ["link_id"], ["accesslink.id"], ondelete="SET NULL"
+            ["link_id"], ["projectaccesslink.id"], ondelete="SET NULL"
         ),
         *(
             sa.ForeignKeyConstraint([column], ["user.id"], ondelete="SET NULL")
@@ -145,8 +147,8 @@ def upgrade():
     ):
         op.create_index(op.f(f"ix_todo_{column}"), "todo", [column])
     op.create_foreign_key(
-        "accesslink_todo_id_fkey",
-        "accesslink",
+        "projectaccesslink_todo_id_fkey",
+        "projectaccesslink",
         "todo",
         ["todo_id"],
         ["id"],
@@ -165,7 +167,7 @@ def upgrade():
         sa.ForeignKeyConstraint(["todo_id"], ["todo.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["user_id"], ["user.id"], ondelete="SET NULL"),
         sa.ForeignKeyConstraint(
-            ["link_id"], ["accesslink.id"], ondelete="SET NULL"
+            ["link_id"], ["projectaccesslink.id"], ondelete="SET NULL"
         ),
         sa.PrimaryKeyConstraint("id"),
     )
@@ -194,10 +196,10 @@ def upgrade():
         sa.ForeignKeyConstraint(["project_id"], ["project.id"]),
         sa.ForeignKeyConstraint(["user_id"], ["user.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(
-            ["link_id"], ["accesslink.id"], ondelete="CASCADE"
+            ["link_id"], ["projectaccesslink.id"], ondelete="CASCADE"
         ),
         sa.ForeignKeyConstraint(
-            ["via_link_id"], ["accesslink.id"], ondelete="CASCADE"
+            ["via_link_id"], ["projectaccesslink.id"], ondelete="CASCADE"
         ),
         sa.ForeignKeyConstraint(["todo_id"], ["todo.id"], ondelete="SET NULL"),
         sa.ForeignKeyConstraint(
@@ -217,7 +219,7 @@ def upgrade():
     op.create_foreign_key(
         "userprojectaccess_link_id_fkey",
         "userprojectaccess",
-        "accesslink",
+        "projectaccesslink",
         ["link_id"],
         ["id"],
         ondelete="SET NULL",
@@ -227,7 +229,7 @@ def upgrade():
     # than write (1), which redeeming one was held to
     op.execute(
         """
-        INSERT INTO accesslink (
+        INSERT INTO projectaccesslink (
             id, project_id, created_by_user_id, token_hash, identity,
             recipient_name, recipient_email, role_id, expires, max_uses,
             use_count, revoked, created, updated
@@ -288,7 +290,7 @@ def downgrade():
             id, project_id, token_hash, role_id, created_by_user_id, created,
             expires, max_uses, use_count, revoked, recipient_name,
             left(recipient_email, 255)
-        FROM accesslink
+        FROM projectaccesslink
         WHERE role_id IS NOT NULL
         """
     )
@@ -307,7 +309,9 @@ def downgrade():
     op.drop_index(op.f("ix_todoreply_todo_id"), table_name="todoreply")
     op.drop_table("todoreply")
     op.drop_constraint(
-        "accesslink_todo_id_fkey", "accesslink", type_="foreignkey"
+        "projectaccesslink_todo_id_fkey",
+        "projectaccesslink",
+        type_="foreignkey",
     )
     for column in (
         "project_id",
@@ -318,7 +322,11 @@ def downgrade():
     ):
         op.drop_index(op.f(f"ix_todo_{column}"), table_name="todo")
     op.drop_table("todo")
-    op.drop_index(op.f("ix_accesslink_token_hash"), table_name="accesslink")
-    op.drop_index(op.f("ix_accesslink_project_id"), table_name="accesslink")
-    op.drop_table("accesslink")
+    op.drop_index(
+        op.f("ix_projectaccesslink_token_hash"), table_name="projectaccesslink"
+    )
+    op.drop_index(
+        op.f("ix_projectaccesslink_project_id"), table_name="projectaccesslink"
+    )
+    op.drop_table("projectaccesslink")
     op.drop_column("project", "public_collab")

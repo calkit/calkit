@@ -78,6 +78,7 @@ def test_create_user_reserved_account_names(db: Session) -> None:
         "todo",
         "task",
         "tasks",
+        "sl",
         "work",
         "join",
         "verify-email",

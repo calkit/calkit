@@ -191,7 +191,7 @@ def test_access_links(client: TestClient, db: Session) -> None:
         # nothing, so opening it again doesn't use it up
         for _ in range(2):
             resp = client.post(
-                "/access-links/current/use",
+                "/access-links/current/uses",
                 headers=with_token(token, headers[third.id]),
             )
             assert resp.status_code == 200, resp.text
@@ -203,7 +203,7 @@ def test_access_links(client: TestClient, db: Session) -> None:
         assert share.call_count == 1
         # Used up, it grants no one else
         resp = client.post(
-            "/access-links/current/use",
+            "/access-links/current/uses",
             headers=with_token(token, headers[pi.id]),
         )
         assert resp.status_code == 409
@@ -216,7 +216,7 @@ def test_access_links(client: TestClient, db: Session) -> None:
         ).json()
         read_token = read_link["url"].split("#", 1)[1]
         resp = client.post(
-            "/access-links/current/use",
+            "/access-links/current/uses",
             headers=with_token(read_token, headers[writer.id]),
         )
         assert resp.status_code == 200, resp.text
@@ -237,7 +237,7 @@ def test_access_links(client: TestClient, db: Session) -> None:
         )
         db.commit()
         resp = client.post(
-            "/access-links/current/use",
+            "/access-links/current/uses",
             headers=with_token(read_token, headers[collaborator.id]),
         )
         assert resp.status_code == 200, resp.text
@@ -259,7 +259,7 @@ def test_access_links(client: TestClient, db: Session) -> None:
         assert resp.json()["part_access"] == []
         assert resp.json()["recipient_name"] is None
         resp = client.post(
-            "/access-links/current/use",
+            "/access-links/current/uses",
             headers=with_token(read_token, headers[pi.id]),
         )
         assert resp.status_code == 409
@@ -351,7 +351,7 @@ def test_access_links(client: TestClient, db: Session) -> None:
         db.add(link)
         db.commit()
         resp = client.post(
-            "/access-links/current/use",
+            "/access-links/current/uses",
             headers=with_token(part_token, headers[pi.id]),
         )
         assert resp.status_code == 200, resp.text
@@ -432,7 +432,7 @@ def test_access_links(client: TestClient, db: Session) -> None:
         )
         fork_token = resp.json()["url"].split("#", 1)[1]
         resp = client.post(
-            "/access-links/current/use",
+            "/access-links/current/uses",
             headers=with_token(fork_token, headers[fourth.id]),
         )
         assert resp.status_code == 200, resp.text
@@ -473,7 +473,7 @@ def test_access_links(client: TestClient, db: Session) -> None:
         )
         once_token = resp.json()["url"].split("#", 1)[1]
         resp = client.post(
-            "/access-links/current/use",
+            "/access-links/current/uses",
             headers=with_token(once_token, headers[fourth.id]),
         )
         assert resp.status_code == 200, resp.text
@@ -521,7 +521,7 @@ def test_access_links(client: TestClient, db: Session) -> None:
         db.add(old)
         db.commit()
         resp = client.post(
-            "/access-links/current/use",
+            "/access-links/current/uses",
             headers=with_token(
                 resp.json()["url"].split("#", 1)[1], headers[fourth.id]
             ),

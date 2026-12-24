@@ -219,6 +219,8 @@ INVALID_ACCOUNT_NAMES = [
     "search",
     "settings",
     "signup",
+    # Kept for short links
+    "sl",
     "software",
     "sw",
     "task",

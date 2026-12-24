@@ -984,7 +984,7 @@ def get_current_access_link(
     )
 
 
-@router.post("/access-links/current/use")
+@router.post("/access-links/current/uses")
 def post_current_access_link_use(
     session: SessionDep,
     current_user: CurrentUser,

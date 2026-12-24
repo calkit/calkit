@@ -20138,7 +20138,7 @@ export type PostCurrentAccessLinkUseData = {
   }
   path?: never
   query?: never
-  url: "/access-links/current/use"
+  url: "/access-links/current/uses"
 }
 
 export type PostCurrentAccessLinkUseErrors = {

@@ -11032,7 +11032,7 @@ export class ProjectsService {
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/access-links/current/use",
+      url: "/access-links/current/uses",
       ...options,
       ...params,
     })

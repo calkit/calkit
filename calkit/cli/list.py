@@ -728,6 +728,12 @@ def list_releases(
 
 @list_app.command(name="stages")
 def list_stages(
+    targets: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help="List target stages and their dependencies.",
+        ),
+    ] = None,
     kinds: Annotated[
         list[str] | None,
         typer.Option("--kind", "-k", help="Filter stages by kind."),
@@ -738,7 +744,7 @@ def list_stages(
     json_output: Annotated[
         bool, typer.Option("--json", help="Output result as JSON.")
     ] = False,
-):
+) -> None:
     """List pipeline stages, including subprojects'."""
     ck_info = calkit.load_calkit_info()
     # Named as 'calkit status' names them and 'calkit run' accepts them
@@ -749,11 +755,40 @@ def list_stages(
             (info.get("pipeline") or {}).get("stages") or {}
         ).items()
     }
+    if targets and not stale_only:
+        calkit.pipeline.to_dvc(
+            ck_info=ck_info, write=True, preprocess_stages=True
+        )
+        upstream_by_project = calkit.pipeline.get_upstream_stages_by_project(
+            targets, ck_info=ck_info
+        )
+        if upstream_by_project is None:
+            raise_error("Failed to determine stages for targets.")
+        target_stage_names: set[str] = set()
+        for project_path, upstream_names in upstream_by_project.items():
+            if upstream_names is None:
+                target_stage_names.update(
+                    name
+                    for name in stages
+                    if (name.rsplit(":", 1)[0] if ":" in name else ".")
+                    == project_path
+                )
+            else:
+                target_stage_names.update(
+                    calkit.qualify_with_project(
+                        project_path, name.split("@")[0]
+                    )
+                    for name in upstream_names
+                )
     # If we only want stale stages, we need to get the status first.
     # This compiles the pipeline, cleans notebooks, and checks environments,
     # all of which can affect whether a stage is stale, so we don't skip them.
     if stale_only:
-        status = calkit.pipeline.get_status(ck_info=ck_info)
+        status = calkit.pipeline.get_status(
+            ck_info=ck_info,
+            targets=targets,
+            with_deps=targets is not None,
+        )
         if status.errors:
             raise_error(
                 "Failed to determine stale stages: " + "; ".join(status.errors)
@@ -762,6 +797,8 @@ def list_stages(
     result = {}
     for name, stage in stages.items():
         if kinds is not None and stage.get("kind") not in kinds:
+            continue
+        if targets and not stale_only and name not in target_stage_names:
             continue
         if stale_only and name not in stale_stage_names:
             continue

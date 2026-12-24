@@ -1161,6 +1161,13 @@ def add_docx_comments(markdown: str, docx: bytes) -> str:
         starts.append(starts[-1] + len(c))
     paragraphs = doc.paragraph_texts
     paragraph_chars = [get_chars(p) for p in paragraphs]
+    with_images = doc.paragraphs_with_images
+    # Those with only an image
+    image_blocks = [
+        k
+        for k, b in enumerate(blocks)
+        if not block_chars[k] and any("![" in ln.text for ln in b.lines)
+    ]
     n_chars = sum(map(len, paragraph_chars))
     # Google repeats a thread for each table row it covers
     threads: dict[tuple, list[tuple[int, calkit.latex.TexComment]]] = {}
@@ -1183,16 +1190,19 @@ def add_docx_comments(markdown: str, docx: bytes) -> str:
         i = bisect.bisect_right(starts, near if at < 0 else at) - 1
         # Except one on an image, which has none
         if at < 0:
-            i = min(
-                (
-                    k
-                    for k, b in enumerate(blocks)
-                    if not block_chars[k]
-                    and any("![" in ln.text for ln in b.lines)
-                ),
-                key=lambda k: abs(starts[k] - near),
-                default=i,
+            closest = min(
+                (abs(starts[k] - near) for k in image_blocks), default=0
             )
+            beside = [
+                k for k in image_blocks if abs(starts[k] - near) == closest
+            ]
+            # Several with no text between them are in the same order in both
+            n_before = 0
+            while n - n_before > 0 and not paragraph_chars[n - n_before - 1]:
+                n_before += 1
+            rank = len(with_images & set(range(n - n_before, n)))
+            if beside:
+                i = beside[min(rank, len(beside) - 1)]
         end = starts[i] + len(block_chars[i])
         # Without one, it's about the whole paragraph, which may be only
         # part of the block, e.g., a table's cell

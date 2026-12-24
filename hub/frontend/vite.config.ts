@@ -46,6 +46,10 @@ export default defineConfig({
   // Modules, so a worker can load what it needs lazily, e.g., sass for the
   // Quarto preview
   worker: { format: "es" },
+  // The previews' workers too, which the dev server's scan for dependencies
+  // to pre-bundle doesn't reach from index.html, so finding one on a first
+  // render, e.g., sass for Quarto, re-bundled them and reloaded the page
+  optimizeDeps: { entries: ["index.html", "src/**/*.worker.ts"] },
   build: {
     rollupOptions: {
       output: {

@@ -82,6 +82,7 @@ import calkit.quarto
 import calkit.questions
 import calkit.references.values
 import calkit.resources
+import calkit.syncs
 import calkit.templates
 import calkit.typst
 from app import (
@@ -8451,10 +8452,54 @@ def get_project_documents(
         for p in get_document_paths(s)
         if p is not None
     }
+
+    def read_text(path: str) -> str:
+        try:
+            if ref:
+                return str(repo.git.show(f"{ref}:{prefix}{path}"))[:20_000]
+            with open(
+                os.path.join(repo.working_dir, prefix + path),
+                encoding="utf-8",
+                errors="replace",
+            ) as f:
+                return f.read(20_000)
+        except Exception:
+            return ""
+
+    labeled_paths, labeled_stages = set(), set()
+    for section in ["publications", "presentations"]:
+        for d in ck_info.get(section) or []:
+            if isinstance(d, dict):
+                labeled_paths.add(str(d.get("path")))
+                labeled_stages.add(str(d.get("stage")))
+    # One synced with Google Docs is listed without being declared, unless
+    # it's listed otherwise, by itself or by what its stage builds
+    google_doc_urls = {
+        sync.path: sync.url
+        for sync in calkit.syncs.get_syncs(ck_info, strict=False)
+    }
+    listed_paths = labeled_paths | {
+        normalize_artifact_path(d["path"])
+        for d in documents
+        if isinstance(d, dict) and isinstance(d.get("path"), str)
+    }
+    synced = []
+    for path in google_doc_urls:
+        stage_name = stage_names.get(path)
+        built_path = (
+            get_document_paths(stages[stage_name])[1] if stage_name else None
+        )
+        if {path, built_path} & listed_paths or stage_name in labeled_stages:
+            continue
+        # Not one that isn't there, e.g., since deleted
+        text = read_text(path)
+        if text:
+            title = get_title_from_text(text, path) or title_from_path(path)
+            synced.append({"path": path, "title": title, "detected": True})
     # calkit.yaml is hand-written, so skip entries that can't be documents
     # rather than failing the whole listing
     resp = []
-    for doc in documents:
+    for doc in [*documents, *synced]:
         if not isinstance(doc, dict) or not doc.get("path"):
             continue
         try:
@@ -8489,6 +8534,9 @@ def get_project_documents(
             )
             if isinstance(stage, dict) and isinstance(stage.get("kind"), str):
                 document.stage_kind = stage["kind"]
+        document.google_doc_url = google_doc_urls.get(
+            normalize_artifact_path(document.path)
+        ) or google_doc_urls.get(document.source_path or "")
         resp.append(document)
     # Documents stages build, by their sources, unless they're listed
     # otherwise, e.g., in a folder of them, or labeled a publication or
@@ -8496,26 +8544,6 @@ def get_project_documents(
     declared = [d.path.strip("/") for d in resp]
     declared += [d.source_path for d in resp if d.source_path]
     declared_stages = {d.stage for d in resp if d.stage}
-    labeled_paths, labeled_stages = set(), set()
-    for section in ["publications", "presentations"]:
-        for d in ck_info.get(section) or []:
-            if isinstance(d, dict):
-                labeled_paths.add(str(d.get("path")))
-                labeled_stages.add(str(d.get("stage")))
-
-    def read_text(path: str) -> str:
-        try:
-            if ref:
-                return str(repo.git.show(f"{ref}:{prefix}{path}"))[:20_000]
-            with open(
-                os.path.join(repo.working_dir, prefix + path),
-                encoding="utf-8",
-                errors="replace",
-            ) as f:
-                return f.read(20_000)
-        except Exception:
-            return ""
-
     for name, stage in stages.items() if isinstance(stages, dict) else []:
         if not isinstance(stage, dict) or not isinstance(
             stage.get("target_path"), str
@@ -8924,6 +8952,8 @@ def post_project_document_label(
         not (
             is_detected_document(path, staged=stage_name is not None)
             or path.lower() == "readme.md"
+            or path
+            in [s.path for s in calkit.syncs.get_syncs(ck_info, strict=False)]
             or (
                 path.lower().endswith(ANYWHERE_DOCUMENT_EXTENSIONS)
                 and not any(p.startswith((".", "_")) for p in path.split("/"))

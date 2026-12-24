@@ -83,14 +83,22 @@ class ReadImages:
     warnings: list[str] = field(default_factory=list)
 
 
-def get_syncs(ck_info: dict) -> list[GoogleDocsSync]:
+def get_syncs(ck_info: dict, strict: bool = True) -> list[GoogleDocsSync]:
+    """A project's syncs, without those that are invalid unless ``strict``,
+    e.g., for listing what's in a project.
+    """
     from pydantic import ValidationError
 
-    syncs = []
-    for n, entry in enumerate(ck_info.get("syncs") or []):
+    syncs: list[GoogleDocsSync] = []
+    entries = ck_info.get("syncs") or []
+    if not strict and not isinstance(entries, list):
+        return syncs
+    for n, entry in enumerate(entries):
         try:
             syncs.append(GoogleDocsSync.model_validate(entry))
         except ValidationError as e:
+            if not strict:
+                continue
             name = entry.get("path") if isinstance(entry, dict) else None
             problem = e.errors()[0]
             where = ".".join(str(loc) for loc in problem["loc"])

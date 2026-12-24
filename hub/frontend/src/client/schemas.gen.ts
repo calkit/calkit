@@ -3218,6 +3218,17 @@ export const DocumentSchema = {
       ],
       title: "Stage Kind",
     },
+    google_doc_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Google Doc Url",
+    },
   },
   type: "object",
   required: ["path", "title"],

@@ -1043,6 +1043,18 @@ function DocInfo({
             Open in Google Slides
           </Button>
         )}
+        {doc.googleDocUrl && (
+          <Button
+            as="a"
+            target="_blank"
+            href={safeHref(doc.googleDocUrl)}
+            rel="noopener noreferrer"
+            size="sm"
+            leftIcon={<FiExternalLink />}
+          >
+            Open in Google Docs
+          </Button>
+        )}
         {doc.built && !doc.built.src.startsWith("data:") && (
           <Button
             as="a"

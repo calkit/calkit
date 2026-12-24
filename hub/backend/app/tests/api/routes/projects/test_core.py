@@ -1262,6 +1262,7 @@ def test_get_project_presentations_reads_declared_at_ref(
 
 def test_get_project_documents(client: TestClient) -> None:
     # Read at the ref, forgiving about hand-written entries
+    doc_url = "https://docs.google.com/document/d/abc/edit"
     response, mock_get_repo, mock_ck_for_ref, _ = _get_declared_at_ref(
         client,
         "documents",
@@ -1311,8 +1312,21 @@ def test_get_project_documents(client: TestClient) -> None:
                 }
             },
             "presentations": [{"path": "talks/t.pdf", "kind": "slides"}],
+            "syncs": [
+                {"kind": "google-docs", "path": p, "url": doc_url}
+                for p in [
+                    # Listed on its own, not only in its folder
+                    "docs/synced.md",
+                    # Declared, so not listed again
+                    "notes/field-notes.md",
+                    # Not at this ref
+                    "gone.md",
+                ]
+            ]
+            + ["odd", {"path": "docs/index.md", "url": "https://x.org"}],
         },
         contents={
+            "docs/synced.md": "Intro\n\n# In two places\n",
             "paper/paper.typ": '#set document(title: "A \\"Typst\\" paper")\n',
         },
         tracked=[
@@ -1324,6 +1338,7 @@ def test_get_project_documents(client: TestClient) -> None:
             "docs/api/core.md",
             "docs/.hidden/x.md",
             "docs/some-thing.md",
+            "docs/synced.md",
             "notes/field-notes.md",
             "README.md",
         ],
@@ -1334,6 +1349,7 @@ def test_get_project_documents(client: TestClient) -> None:
         "detected": False,
         "source_path": None,
         "stage_kind": None,
+        "google_doc_url": None,
     }
     assert response.json() == [
         {
@@ -1349,7 +1365,8 @@ def test_get_project_documents(client: TestClient) -> None:
             "description": None,
             "stage": None,
         }
-        | no_files,
+        | no_files
+        | {"google_doc_url": doc_url},
         {
             "path": "talk.qmd",
             "title": "Talk",
@@ -1367,6 +1384,7 @@ def test_get_project_documents(client: TestClient) -> None:
             "detected": False,
             "source_path": None,
             "stage_kind": None,
+            "google_doc_url": None,
         },
         {
             "path": "docs/some-thing.md",
@@ -1385,6 +1403,7 @@ def test_get_project_documents(client: TestClient) -> None:
             "detected": False,
             "source_path": "built/b.tex",
             "stage_kind": "latex",
+            "google_doc_url": None,
         },
         # Itself, with the stage building the folder it's in
         {
@@ -1396,7 +1415,16 @@ def test_get_project_documents(client: TestClient) -> None:
             "detected": False,
             "source_path": "site/index.md",
             "stage_kind": "myst",
+            "google_doc_url": None,
         },
+        {
+            "path": "docs/synced.md",
+            "title": "In two places",
+            "description": None,
+            "stage": None,
+        }
+        | no_files
+        | {"detected": True, "google_doc_url": doc_url},
         # A document a stage builds, titled as it titles itself, or else by
         # its path, unless it's listed otherwise, e.g., labeled a
         # presentation, in a folder, or not a document
@@ -1409,6 +1437,7 @@ def test_get_project_documents(client: TestClient) -> None:
             "detected": True,
             "source_path": "paper/paper.typ",
             "stage_kind": "typst",
+            "google_doc_url": None,
         },
         {
             "path": "draft/d.tex",
@@ -1419,6 +1448,7 @@ def test_get_project_documents(client: TestClient) -> None:
             "detected": True,
             "source_path": "draft/d.tex",
             "stage_kind": "latex",
+            "google_doc_url": None,
         },
         # A docs folder shows without being declared, though a document in
         # it is, without that document, and notes/ has no other documents
@@ -1431,6 +1461,7 @@ def test_get_project_documents(client: TestClient) -> None:
             "detected": True,
             "source_path": None,
             "stage_kind": None,
+            "google_doc_url": None,
         },
         # The README of a project at the repo root
         {
@@ -1442,6 +1473,7 @@ def test_get_project_documents(client: TestClient) -> None:
             "detected": True,
             "source_path": None,
             "stage_kind": None,
+            "google_doc_url": None,
         },
     ]
     assert mock_get_repo.call_args.kwargs["ref"] == "some-branch"

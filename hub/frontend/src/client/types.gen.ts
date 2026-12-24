@@ -1764,6 +1764,10 @@ export type Document = {
    * Stage Kind
    */
   stage_kind?: string | null
+  /**
+   * Google Doc Url
+   */
+  google_doc_url?: string | null
 }
 
 /**

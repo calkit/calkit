@@ -10,7 +10,7 @@ import posixpath
 import re
 import time
 from collections.abc import Collection
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 import calkit
@@ -28,6 +28,12 @@ MAX_ATTEMPTS = 3
 QUICK_ERROR_TTL_SECONDS = 30
 # How long Google can take to export what was sent to a document
 LATE_EXPORT_SECONDS = 5 * 60
+# How many pixels wide and tall to make images to compare what they look
+# like, and how different each of those can be, out of 255. The same plot
+# exported at different sizes was up to 14 apart, and one with its points in
+# another color, 55.
+LOOK_SIZE = 8
+LOOK_TOLERANCE = 25
 # How long a check in passing waits for Overleaf, which sends a whole project
 # when syncing with a browser session
 OVERLEAF_QUICK_TIMEOUT_SECONDS = 8
@@ -60,6 +66,13 @@ class SyncedImage:
     # it's shown more than once. If it's empty, it was sent, but hasn't been
     # seen in the export yet.
     exported: list[str] = field(default_factory=list)
+    # A hash of the image file's pixels, since some programs put when they
+    # ran in what they write
+    pixels: str | None = None
+    # How many pixels wide and tall the export's is, which is as large as the
+    # document shows it, and roughly what it looks like
+    size: list[int] | None = None
+    look: str | None = None
 
 
 @dataclass
@@ -254,6 +267,83 @@ def _hash_bytes(content: bytes) -> str:
     return hashlib.md5(content, usedforsecurity=False).hexdigest()
 
 
+def _get_pixels(content: bytes) -> str | None:
+    """A hash of an image's pixels, or None if it has more than one frame or
+    can't be read.
+    """
+    import io
+
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(content)) as image:
+            if getattr(image, "n_frames", 1) > 1:
+                return None
+            pixels = image.convert("RGBA").tobytes()
+            return _hash_bytes(repr(image.size).encode() + pixels)
+    except Exception:
+        return None
+
+
+def _is_edited(path: str, known: SyncedImage) -> bool:
+    """Whether an image file changed since it was synced. One that isn't
+    here, e.g., since it's in DVC, isn't known to have.
+    """
+    try:
+        content = _read_bytes(path)
+    except OSError:
+        return False
+    if _hash_bytes(content) == known.md5:
+        return False
+    return known.pixels is None or _get_pixels(content) != known.pixels
+
+
+def _read_bytes(path: str) -> bytes:
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def _set_look(known: SyncedImage, content: bytes) -> None:
+    """Note what an image in the document's export looks like."""
+    import io
+
+    from PIL import Image
+
+    known.size = known.look = None
+    try:
+        with Image.open(io.BytesIO(content)) as image:
+            rgba = image.convert("RGBA")
+        shown = Image.new("RGBA", rgba.size, "white")
+        shown.alpha_composite(rgba)
+        small = shown.convert("RGB").resize(
+            (LOOK_SIZE, LOOK_SIZE), Image.Resampling.BOX
+        )
+    except Exception:
+        return
+    known.size = list(rgba.size)
+    known.look = small.tobytes().hex()
+
+
+def _is_resized(known: SyncedImage, now: SyncedImage) -> bool:
+    """Whether a different image in the export is the same one shown larger
+    or smaller, rather than one put in its place.
+
+    One that's as large as before was replaced, however alike they look.
+    """
+    if not (known.size and known.look and now.size and now.look):
+        return False
+    if now.size == known.size:
+        return False
+    # What the height would be if it were only resized, which is rounded
+    height = now.size[0] * known.size[1] / known.size[0]
+    if abs(height - now.size[1]) > 1 + 0.01 * height:
+        return False
+    before, after = bytes.fromhex(known.look), bytes.fromhex(now.look)
+    return len(before) == len(after) and all(
+        abs(a - b) <= LOOK_TOLERANCE for a, b in zip(before, after)
+    )
+
+
 def _with_document_stages(ck_info: dict) -> dict:
     """Project info with the stages documents make to export what they show,
     e.g., from Google Drawings.
@@ -333,6 +423,7 @@ def read_images(
             name = added[digest] = f"{folder}/{n}{ext}"
             out.to_write[name] = image.data
             out.known[name] = SyncedImage(exported=[digest])
+            _set_look(out.known[name], image.data)
         return added[digest]
 
     matches = match_images(
@@ -344,11 +435,24 @@ def read_images(
             continue
         known = out.known.setdefault(name, SyncedImage())
         if is_same:
+            if known.look is None:
+                _set_look(known, exported[digest].data)
             out.names.append(name)
             continue
         # What was sent, now that it's been exported
         if not known.exported:
             known.exported = [digest]
+            _set_look(known, exported[digest].data)
+            out.names.append(name)
+            continue
+        # Google exports an image as large as it's shown, so resizing one
+        # there exports another
+        now = SyncedImage()
+        _set_look(now, exported[digest].data)
+        if _is_resized(known, now):
+            known.exported = [d for d in known.exported if d in digests]
+            known.exported.append(digest)
+            known.size, known.look = now.size, now.look
             out.names.append(name)
             continue
         image_path = get_image_path(path, name)
@@ -356,7 +460,7 @@ def read_images(
         if source is not None:
             known.exported.append(digest)
             # So it's sent whenever something next is
-            known.md5 = None
+            known.md5 = known.pixels = None
             out.names.append(name)
             if name in shown:
                 out.to_send.add(name)
@@ -366,10 +470,7 @@ def read_images(
                     "makes it instead"
                 )
             continue
-        is_edited = name in shown and _get_hash(image_path) not in (
-            known.md5,
-            None,
-        )
+        is_edited = name in shown and _is_edited(image_path, known)
         image = exported[digest]
         if (
             name in shown
@@ -379,6 +480,7 @@ def read_images(
         ):
             out.to_write[name] = image.data
             known.exported = [digest]
+            known.size, known.look = now.size, now.look
             out.names.append(name)
             continue
         new = add(digest)
@@ -398,13 +500,11 @@ def get_changed_images(path: str, synced: dict[str, SyncedImage]) -> set[str]:
     """The images a file shows that changed since they were synced."""
     from calkit.google_docs import get_images
 
-    changed = set()
-    for name in set(get_images(_read(path))) & set(synced):
-        digest = _get_hash(get_image_path(path, name))
-        # One that isn't here, e.g., since it's in DVC, isn't known to have
-        if digest is not None and digest != synced[name].md5:
-            changed.add(name)
-    return changed
+    return {
+        name
+        for name in set(get_images(_read(path))) & set(synced)
+        if _is_edited(get_image_path(path, name), synced[name])
+    }
 
 
 def _write_images(path: str, images: dict[str, bytes]) -> None:
@@ -544,7 +644,13 @@ def _get_pending_path(file_id: str) -> str:
 
 def _load_images(images: dict) -> dict[str, SyncedImage]:
     return {
-        name: SyncedImage(image.get("md5"), list(image.get("exported") or []))
+        name: SyncedImage(
+            image.get("md5"),
+            list(image.get("exported") or []),
+            image.get("pixels"),
+            image.get("size"),
+            image.get("look"),
+        )
         for name, image in images.items()
     }
 
@@ -1027,7 +1133,9 @@ def sync_google_doc(
         last = None
         while True:
             try:
-                now, _, modified_time = get_google_doc(file_id, sync.comments)
+                now, latest, modified_time = get_google_doc(
+                    file_id, sync.comments
+                )
             except Exception:
                 # What was sent is known without it
                 matches = is_latest = False
@@ -1054,8 +1162,11 @@ def sync_google_doc(
             for name in names:
                 images.known[name].exported = []
             for name, digest in zip(names, digests):
-                if digest not in images.known[name].exported:
-                    images.known[name].exported.append(digest)
+                known = images.known[name]
+                if digest not in known.exported:
+                    known.exported.append(digest)
+                if name in sent:
+                    _set_look(known, latest[digest].data)
         if not matches or modified_time == before:
             modified_time = str(info["modified_time"])
         is_late = not is_latest and last == raw
@@ -1252,10 +1363,13 @@ def _with_hashes(
     given.
     """
     return {
-        name: SyncedImage(
-            _hash_bytes(contents[name]) if name in contents else image.md5,
-            image.exported,
+        name: replace(
+            image,
+            md5=_hash_bytes(contents[name]),
+            pixels=_get_pixels(contents[name]),
         )
+        if name in contents
+        else image
         for name, image in images.items()
     }
 

@@ -322,7 +322,10 @@ Images are synced too, including figures the pipeline makes:
 - An image added in Google Docs is saved beside the Markdown file, e.g.,
   `docs/img/methods.md/1.png` for `docs/methods.md`,
   and one replaced there replaces its file here.
+  Google exports these only as large as they're shown,
+  so put the original in the project instead if you need its full resolution.
   Large ones go in DVC.
+- Resizing an image in Google Docs doesn't change its file.
 - A figure the pipeline makes, or one that's imported,
   is put back if it's replaced in Google Docs.
 - If one was changed on both sides, nothing is sent,

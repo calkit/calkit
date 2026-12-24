@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import base64
 import copy
+import io
 import re
+
+from PIL import Image
 
 IMAGE = "\ufffc"
 # What isn't text, by what's in its style
@@ -58,6 +61,9 @@ class FakeDoc:
         self.comments = []
         # Each image's data and size, by ID
         self.images = {}
+        # Whether images are exported as large as they're shown, as Google
+        # does, for tests with real ones
+        self.scales_images = False
         for b in blocks:
             if isinstance(b, list):
                 self.blocks.append(
@@ -208,10 +214,22 @@ class FakeDoc:
             "image_sizes": {i: im["size"] for i, im in self.images.items()},
         }
 
+    @staticmethod
+    def _scale(image):
+        with Image.open(io.BytesIO(image["data"])) as im:
+            size = [min(round(s * 96 / 72), 624) for s in image["size"]]
+            out = io.BytesIO()
+            im.convert("RGBA").resize(size).save(out, "PNG")
+        return out.getvalue()
+
     def to_markdown(self):
         # Google keeps its own copy of each
         data = [
-            base64.b64encode(b"copy of " + image["data"]).decode()
+            base64.b64encode(
+                self._scale(image)
+                if self.scales_images
+                else b"copy of " + image["data"]
+            ).decode()
             for image in self.get_shown_images()
         ]
         labels = iter(range(1, len(data) + 1))

@@ -8,14 +8,19 @@ only what changed is turned into edits of the document.
 A file is read as units, i.e., paragraphs, headings, list items, and table
 rows, compared by what they say rather than how they're written, so, e.g.,
 a formatter wrapping lines or changing a list's markers isn't an edit.
+
+An export has its images as data, but a file names them, so which of the
+project's files each one is gets worked out first, and that's what's compared.
 """
 
 from __future__ import annotations
 
+import base64
 import difflib
 import hashlib
+import posixpath
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -26,6 +31,17 @@ T = TypeVar("T")
 
 # What stands in for an image in a unit's text
 IMAGE_CHAR = "\ufffc"
+# And for something in a document that isn't exported, e.g., a page break
+OTHER_CHAR = "\ufffb"
+# What names an image in an export, followed by a hash of it
+IMAGE_DATA_PREFIX = "data:sha256,"
+# How wide and tall a new image can be, in points, which is within the margins
+# of a page if the document doesn't say how wide its are
+MAX_IMAGE_WIDTH = 450.0
+MAX_IMAGE_HEIGHT = 600.0
+# How different an image's shape can be for it to take another's place, which
+# Google crops it to fit, e.g., since pixels are rounded
+IMAGE_SHAPE_TOLERANCE = 0.01
 # The one Google exports as code; it leaves others out, e.g., Courier New
 CODE_FONT = "Roboto Mono"
 # What the "Add space after paragraph" button in Google Docs adds
@@ -47,7 +63,18 @@ _VALUE_RE = re.compile(
     r"(?P<close><!--\s*/\s*(?:ckvalue|ckrefval|calkit value)\s*-->)",
     flags=re.S,
 )
-_IMAGE_DEF_RE = re.compile(r"^\[(?P<label>[^\]]+)\]:\s*<?data:")
+_IMAGE_DEF_RE = re.compile(
+    r"^\[(?P<label>[^\]]+)\]:\s*<?data:(?P<type>[^;,>\s]*);base64,"
+    r"(?P<data>[^>\s]*)>?[ \t]*$",
+    flags=re.M,
+)
+_IMAGE_RE = re.compile(
+    r"!\[(?:\\.|[^\]\\])*\]\((?:<(?P<quoted>[^>]*)>|(?P<src>[^()\s]+))"
+    r"(?:\s+\"[^\"]*\")?\)"
+)
+_HTML_IMAGE_RE = re.compile(
+    r"<img\b[^>]*?\bsrc\s*=\s*[\"'](?P<src>[^\"']+)[\"'][^>]*>", flags=re.I
+)
 
 
 class UnsupportedEdit(ValueError):
@@ -59,12 +86,26 @@ class UnsupportedEdit(ValueError):
 
 
 @dataclass(frozen=True)
+class ExportedImage:
+    """An image as a document's export has it."""
+
+    mime_type: str
+    data: bytes
+
+    @property
+    def digest(self) -> str:
+        return hashlib.sha256(self.data).hexdigest()
+
+
+@dataclass(frozen=True)
 class Char:
     """A character of a unit's text and how it's styled."""
 
     text: str
     styles: frozenset[str] = frozenset()
     link: str | None = None
+    # For an image, what the file calls it
+    image: str | None = None
 
 
 @dataclass
@@ -96,6 +137,10 @@ class Unit:
     @property
     def text(self) -> str:
         return " | ".join(get_text(c) for c in self.cells)
+
+    @property
+    def images(self) -> list[str]:
+        return [c.image for cell in self.cells for c in cell if c.image]
 
 
 @dataclass
@@ -132,6 +177,17 @@ def get_text(chars: Sequence[Char]) -> str:
     return "".join(c.text for c in chars)
 
 
+def _get_image_name(src: str) -> str:
+    """An image's path relative to its file, however it's written, or its
+    URL.
+    """
+    from urllib.parse import unquote
+
+    if re.match(r"[A-Za-z][\w+.-]+:", src):
+        return src
+    return posixpath.normpath(unquote(src))
+
+
 def _get_chars(tokens: list) -> list[Char]:
     """An inline token's children as characters, without what isn't shown,
     and with breaks and repeated spaces as single ones.
@@ -155,6 +211,10 @@ def _get_chars(tokens: list) -> list[Char]:
                 )
             )
 
+    def add_image(src: str) -> None:
+        link = links[-1] if links else None
+        out.append(Char(IMAGE_CHAR, link=link, image=_get_image_name(src)))
+
     for t in tokens:
         name = t.type.removesuffix("_open").removesuffix("_close")
         if name in TEXT_STYLES:
@@ -171,14 +231,12 @@ def _get_chars(tokens: list) -> list[Char]:
         elif t.type in ("softbreak", "hardbreak"):
             add(" ")
         elif t.type == "image":
-            src = str(t.attrGet("src") or "")
-            digest = src.removeprefix("data:sha256,")
-            if digest == src:
-                digest = hashlib.sha256(src.encode()).hexdigest()
-            out.append(Char(IMAGE_CHAR, frozenset({f"image:{digest}"})))
+            add_image(str(t.attrGet("src") or ""))
         elif t.type == "html_inline":
             if re.fullmatch(r"<br\s*/?>", t.content):
                 add(" ")
+            elif m := _HTML_IMAGE_RE.fullmatch(t.content):
+                add_image(m["src"])
             elif not t.content.startswith("<!--"):
                 add(t.content)
         else:
@@ -204,7 +262,7 @@ def parse(markdown: str) -> Parsed:
         n_removed += tc.nlines
         threads.append((at, tc))
     md = MarkdownIt("commonmark").enable(["table", "strikethrough"])
-    # A document's images are data, which this would otherwise not link to
+    # Images can be data, which this would otherwise not link to
     md.validateLink = lambda url: True  # type: ignore[method-assign]
     md.normalizeLink = lambda url: url  # type: ignore[method-assign]
     units: list[Unit] = []
@@ -262,11 +320,18 @@ def parse(markdown: str) -> Parsed:
             while end > start and not lines[end - 1].strip():
                 end -= 1
             text = "\n".join(lines[start:end])
-            if (
-                t.type == "html_block"
-                and not re.sub(r"<!--.*?-->", "", text, flags=re.S).strip()
-            ):
-                continue
+            if t.type == "html_block":
+                shown = re.sub(r"<!--.*?-->", "", text, flags=re.S).strip()
+                if not shown:
+                    continue
+                # One on its own, e.g., to say how wide it is
+                if m := _HTML_IMAGE_RE.fullmatch(shown):
+                    name = _get_image_name(m["src"])
+                    cells = [[Char(IMAGE_CHAR, image=name)]]
+                    units.append(
+                        Unit("p", start, end, quote=quote, cells=cells)
+                    )
+                    continue
             units.append(
                 Unit(
                     "fixed",
@@ -415,14 +480,25 @@ def _merge_words(
     return "".join(out)
 
 
-def merge(base: str, local: str, remote: str, comments: bool = True) -> Merged:
+def merge(
+    base: str,
+    local: str,
+    remote: str,
+    comments: bool = True,
+    clashing_images: Collection[str] = (),
+) -> Merged:
     """Merge a file and its document's export, given what both were when
-    they last matched.
+    they last matched. The document's images are named as the file does.
+
+    ``clashing_images`` are those in the document in place of one whose file
+    was changed here too, so which to keep is a conflict.
 
     What's only in the file is kept: how it's written, comments that aren't
     shown, e.g., ones that say where an image comes from, and the values the
     pipeline fills in, which an edit in the document doesn't change.
     """
+    # How the file shows an image, e.g., its alt text, isn't in the document
+    remote = _write_images_like(remote, local)
     parsed_base, ours, theirs = parse(base), parse(local), parse(remote)
     out = Merged("")
 
@@ -502,13 +578,10 @@ def merge(base: str, local: str, remote: str, comments: bool = True) -> Merged:
                 carried += get_hidden(ours.get_lead(i))
             continue
         our_unit, their_unit = ours.units[i], theirs.units[j]
-        has_image = IMAGE_CHAR in our_unit.text
         if is_same(our_unit, their_unit):
-            # An image's label is only its place among the document's
-            if has_image and "<!--" not in ours.get_raw(our_unit):
-                emit(ours, i, theirs.get_raw(their_unit))
-            else:
-                emit(ours, i)
+            emit(ours, i)
+        elif any(name in clashing_images for name in their_unit.images):
+            emit_conflict(i, j)
         elif is_same(their_unit, unit):
             emit(ours, i)
         elif is_same(our_unit, unit) and "<!--" not in ours.get_raw(our_unit):
@@ -524,17 +597,7 @@ def merge(base: str, local: str, remote: str, comments: bool = True) -> Merged:
                 emit_conflict(i, j)
             else:
                 emit(ours, i, text)
-    # The document's images, at the end
-    tail = [
-        ln
-        for ln in ours.get_lead(len(ours.units))
-        if not _IMAGE_DEF_RE.match(ln)
-    ]
-    images = [
-        ln
-        for ln in theirs.get_lead(len(theirs.units))
-        if _IMAGE_DEF_RE.match(ln)
-    ]
+    tail = ours.get_lead(len(ours.units))
     lines: list[str] = []
     last: tuple[int, int] | None = None
     for lead, text, source in chunks:
@@ -555,13 +618,6 @@ def merge(base: str, local: str, remote: str, comments: bool = True) -> Merged:
     if carried:
         lines += ["", *carried]
     lines += tail
-    if images:
-        while lines and not lines[-1].strip():
-            lines.pop()
-        lines += [""] + "\n\n".join(images).split("\n")
-        # Google leaves out the newline at the end
-        if not ours.lines[-1].strip():
-            lines.append("")
     # Values are the pipeline's, so one edited in the document is put back
     shown: dict[str, list[str]] = {}
     for m in _VALUE_RE.finditer("\n".join(ours.lines)):
@@ -671,14 +727,7 @@ def _place_threads(
                             if "-->" in merged.lines[start]:
                                 return start + 1
                     return start
-            # Above the document's images, which come last
-            end = len(merged.lines)
-            for i in range(end - 1, -1, -1):
-                if _IMAGE_DEF_RE.match(merged.lines[i]):
-                    end = i
-                elif merged.lines[i].strip():
-                    break
-            return end
+            return len(merged.lines)
 
         return get_line
 
@@ -738,17 +787,129 @@ def is_same_text(a: str, b: str) -> bool:
     return [u.key for u in parse(a).units] == [u.key for u in parse(b).units]
 
 
-def shorten_images(markdown: str) -> str:
-    """Replace images kept as data with a hash of it, to tell if one
-    changed without keeping it twice.
+# ---- Images ----
+
+
+def take_images(markdown: str) -> tuple[str, dict[str, ExportedImage]]:
+    """Take the images an export has as data out of it, leaving each named by
+    a hash, and return them by that name.
     """
-    lines = markdown.split("\n")
-    for i, line in enumerate(lines):
-        if m := _IMAGE_DEF_RE.match(line):
-            data = line.split(":", 1)[1].strip().strip("<>")
-            digest = hashlib.sha256(data.encode()).hexdigest()
-            lines[i] = f"[{m['label']}]: <data:sha256,{digest}>"
-    return "\n".join(lines)
+    images: dict[str, ExportedImage] = {}
+    names: dict[str, str] = {}
+    for m in _IMAGE_DEF_RE.finditer(markdown):
+        image = ExportedImage(m["type"], base64.b64decode(m["data"]))
+        name = names[m["label"]] = IMAGE_DATA_PREFIX + image.digest
+        images[name] = image
+    if not names:
+        return markdown, images
+    markdown = _IMAGE_DEF_RE.sub("", markdown)
+    markdown = re.sub(
+        r"(!\[(?:\\.|[^\]\\])*\])\[([^\]]+)\]",
+        lambda m: f"{m[1]}({names[m[2]]})" if m[2] in names else str(m[0]),
+        markdown,
+    )
+    # Which they were at the end of
+    return markdown.rstrip() + "\n", images
+
+
+def get_images(markdown: str) -> list[str]:
+    """The images a Markdown file shows, in order, by path relative to it."""
+    return [name for u in parse(markdown).units for name in u.images]
+
+
+def get_image_widths(markdown: str) -> dict[str, float]:
+    """How wide a file says images are, in points, by path relative to it."""
+    widths = {}
+    for m in _HTML_IMAGE_RE.finditer(markdown):
+        # In pixels, unless it's, e.g., a percentage
+        width = re.search(
+            r"\bwidth\s*=\s*[\"']?(\d+(?:\.\d+)?)(?:px)?(?=[\"'\s/>])", m[0]
+        )
+        if width and float(width[1]):
+            widths[_get_image_name(m["src"])] = float(width[1]) * 0.75
+    return widths
+
+
+def _write_images_like(markdown: str, other: str) -> str:
+    """Write each image as another version of the file does, if it has it."""
+    written: dict[str, str] = {}
+    for regex in (_IMAGE_RE, _HTML_IMAGE_RE):
+        for m in regex.finditer(other):
+            src = m["src"] or m["quoted"]
+            written.setdefault(_get_image_name(src), m[0])
+    return _IMAGE_RE.sub(
+        lambda m: written.get(_get_image_name(m["src"] or m["quoted"]), m[0]),
+        markdown,
+    )
+
+
+def name_images(markdown: str, names: Sequence[str]) -> str:
+    """Name each of an export's images, in order, once its data is taken
+    out.
+    """
+    left = iter(names)
+
+    def get_link(m: re.Match) -> str:
+        name = next(left, None)
+        if name is None:
+            return str(m[0])
+        # Only one that would otherwise end the link early needs these
+        return str(m[1]) + (
+            f"(<{name}>)" if re.search(r"[\s()]", name) else f"({name})"
+        )
+
+    return re.sub(
+        rf"(!\[(?:\\.|[^\]\\])*\])\({re.escape(IMAGE_DATA_PREFIX)}\w+\)",
+        get_link,
+        markdown,
+    )
+
+
+def match_images(
+    markdown: str, base: str, known: Mapping[str, Collection[str]]
+) -> list[tuple[str | None, bool]]:
+    """Which of its file's images each of an export's is, in order, once its
+    data is taken out, and whether it was the same when they last matched.
+
+    ``base`` is what they both said then, and ``known`` what each image in
+    it was named in the export. One that's different but in the same place
+    is a new version of it, and one that isn't in place of any is None.
+    """
+    exported = get_images(markdown)
+    # The same image can be in several files, which are then in order
+    left = get_images(base)
+    names: list[str | None] = []
+    for digest in exported:
+        same = [name for name in known if digest in known[name]]
+        name = next((n for n in left if n in same), None)
+        if name is not None:
+            left.remove(name)
+        names.append(name or (same[0] if same else None))
+    out = [(name, name is not None) for name in names]
+    if all(names):
+        return out
+    old = parse(base).units
+    new = parse(
+        name_images(markdown, [n or d for n, d in zip(names, exported)])
+    ).units
+    # Where each of a unit's is among all of them
+    starts = [0]
+    for unit in new:
+        starts.append(starts[-1] + len(unit.images))
+    for i, j in align(old, new):
+        if i is None or j is None:
+            continue
+        gone = list(old[i].images)
+        added = []
+        for n in range(starts[j], starts[j + 1]):
+            name = names[n]
+            if name is None:
+                added.append(n)
+            elif name in gone:
+                gone.remove(name)
+        for n, name in zip(added, gone):
+            out[n] = (name, False)
+    return out
 
 
 # ---- Editing the document ----
@@ -765,6 +926,8 @@ class _Paragraph:
     named_style: str
     has_bullet: bool
     has_suggestions: bool
+    # Each image's ID, by where it is
+    images: dict[int, str]
     # How nested it is in its list, if it's in one
     level: int = 0
     # In points, if it has its own rather than its named style's
@@ -810,7 +973,7 @@ def _to_key(text: str) -> str:
     """Only what the document and its export both have, i.e., not markup,
     escapes, or spacing.
     """
-    return re.sub(r"[\W_]", "", text)
+    return re.sub(rf"(?!{IMAGE_CHAR})[\W_]", "", text)
 
 
 def _read_items(document: dict) -> list[_Item]:
@@ -827,14 +990,18 @@ def _read_items(document: dict) -> list[_Item]:
     def read_paragraph(element: dict) -> _Paragraph:
         paragraph = element["paragraph"]
         chars: list[tuple[str, int]] = []
+        images: dict[int, str] = {}
         for e in paragraph.get("elements", []):
             at = e.get("startIndex", 0)
             if "textRun" in e:
                 for c in e["textRun"].get("content", ""):
                     chars.append((c, at))
                     at += _utf16_len(c)
-            else:
+            elif "inlineObjectElement" in e:
                 chars.append((IMAGE_CHAR, at))
+                images[at] = e["inlineObjectElement"].get("inlineObjectId", "")
+            else:
+                chars.append((OTHER_CHAR, at))
         style = paragraph.get("paragraphStyle", {})
         above, below = [
             style[name].get("magnitude", 0) if name in style else None
@@ -847,6 +1014,7 @@ def _read_items(document: dict) -> list[_Item]:
             named_style=style.get("namedStyleType", "NORMAL_TEXT"),
             has_bullet="bullet" in paragraph,
             has_suggestions=has_suggestion(paragraph),
+            images=images,
             level=paragraph.get("bullet", {}).get("nestingLevel", 0),
             space_above=above,
             space_below=below,
@@ -968,6 +1136,99 @@ def _join_items(unit: Unit, items: list[_Item]) -> _Item | None:
     return None
 
 
+@dataclass
+class ImageEditor:
+    """Puts the project's images in a document.
+
+    A request names one as the file does, for the hub to give Google a URL
+    to copy it from.
+    """
+
+    # An image's width and height in points, which raises a ``ValueError`` if
+    # Google can't show it
+    get_size: Callable[[str], tuple[float, float]] | None = None
+    # Those whose files changed since they were sent
+    changed: Collection[str] = ()
+    # The width and height of those in the document, by ID, in points
+    sizes: Mapping[str, Sequence[float]] = field(default_factory=dict)
+    text_width: float = MAX_IMAGE_WIDTH
+
+    def _get_size(self, name: str) -> tuple[float, float]:
+        if self.get_size is None:
+            raise ValueError("images can't be sent to Google Docs from here")
+        return self.get_size(name)
+
+    def insert(
+        self, at: int, name: str, n_columns: int = 1, width: float = 0
+    ) -> dict:
+        """Add an image, as wide as given or as it's made to be, if there's
+        room.
+        """
+        natural_width, natural_height = self._get_size(name)
+        scale = (width or natural_width) / natural_width
+        scale = min(
+            scale,
+            self.text_width / n_columns / natural_width,
+            MAX_IMAGE_HEIGHT / natural_height,
+        )
+        size = {
+            side: {"magnitude": round(length * scale, 2), "unit": "PT"}
+            for side, length in [
+                ("width", natural_width),
+                ("height", natural_height),
+            ]
+        }
+        return {
+            "insertInlineImage": {
+                "location": {"index": at},
+                "uri": name,
+                "objectSize": size,
+            }
+        }
+
+    def update(self, at: int, name: str, image_id: str) -> list[dict]:
+        """Replace an image with its file's latest version, as wide as it
+        is.
+        """
+        width, height = self._get_size(name)
+        size = self.sizes.get(image_id)
+        if not size or not all(size):
+            return [_get_delete(at, at + 1), self.insert(at, name)]
+        shape = width / height / (size[0] / size[1])
+        # This keeps what's attached to it, e.g., comments, but crops it
+        if abs(shape - 1) <= IMAGE_SHAPE_TOLERANCE:
+            return [
+                {
+                    "replaceImage": {
+                        "imageObjectId": image_id,
+                        "uri": name,
+                        "imageReplaceMethod": "CENTER_CROP",
+                    }
+                }
+            ]
+        return [
+            _get_delete(at, at + 1),
+            self.insert(at, name, width=size[0]),
+        ]
+
+
+def _get_insert(
+    at: int, chars: Sequence[Char], images: ImageEditor, n_columns: int = 1
+) -> list[dict]:
+    """Insert text, then each image in it where it goes."""
+    text = get_text([c for c in chars if c.image is None])
+    requests: list[dict] = []
+    if text:
+        requests.append(
+            {"insertText": {"location": {"index": at}, "text": text}}
+        )
+    for c in chars:
+        if c.image is not None:
+            requests.append(images.insert(at, c.image, n_columns))
+        at += _utf16_len(c.text)
+    return requests
+
+
 def _get_style_request(start: int, end: int, char: Char, fields: str) -> dict:
     style: dict[str, Any] = {
         name: True
@@ -998,12 +1259,14 @@ def _get_style_requests(
     New text starts out styled as what it's ``beside``.
     """
     runs: list[tuple[int, int, Char]] = []
+    # The only style that shows on an image is its link
+    chars = [(c, at) for c, at in chars if c.image is None or c.link]
     for n, (c, at) in enumerate(chars):
         # A space is styled as what's around it if that's one style
         if c.text == " " and 0 < n < len(chars) - 1:
             before, after = chars[n - 1][0], chars[n + 1][0]
             if (before.styles, before.link) == (after.styles, after.link):
-                c = replace(before, text=" ")
+                c = replace(before, text=" ", image=None)
         end = at + _utf16_len(c.text)
         if runs:
             start, last_end, last = runs[-1]
@@ -1029,13 +1292,14 @@ def _edit_text(
     old: list[Char],
     new: list[Char],
     paragraphs: list[_Paragraph],
-    in_table: bool = False,
+    images: ImageEditor,
+    n_columns: int = 0,
 ) -> list[dict]:
     """Edit a cell or paragraph's text, changing only the words that did,
     so what's attached to the others, e.g., comments, stays.
 
     Outside a table, an edit across several paragraphs joins them, since the
-    file has them as one.
+    file has them as one. In a table, ``n_columns`` is how many it has.
     """
     where = [
         (c, at)
@@ -1049,8 +1313,6 @@ def _edit_text(
             "it couldn't be matched with the document, e.g., since it has a "
             "footnote or a smart chip"
         )
-    if [c for c in new if c.text == IMAGE_CHAR and c not in old]:
-        raise ValueError("images can't be sent to Google Docs yet")
     starts = {i: at for i, (_, at) in zip(visible, where)}
     ends = {i: at + _utf16_len(c) for i, (c, at) in zip(visible, where)}
     last = max(ends.values(), default=paragraphs[0].start)
@@ -1064,19 +1326,22 @@ def _edit_text(
         """Where the character before ``i`` ends."""
         return ends[i - 1] if i - 1 in ends else starts[i]
 
-    def split(chars: list[Char]) -> list[str]:
-        return re.findall(r"\s+|\w+|[^\w\s]", get_text(chars))
+    def split(chars: list[Char]) -> tuple[list[tuple], list[int]]:
+        """Words, and which image each is, if it's one, and where they are."""
+        found = list(re.finditer(r"\s+|\w+|[^\w\s]", get_text(chars)))
+        return (
+            [(m[0], chars[m.start()].image) for m in found],
+            [0, *(m.end() for m in found)],
+        )
 
-    old_words, new_words = split(old), split(new)
-    old_at, new_at = [0], [0]
-    for w in old_words:
-        old_at.append(old_at[-1] + len(w))
-    for w in new_words:
-        new_at.append(new_at[-1] + len(w))
+    old_words, old_at = split(old)
+    new_words, new_at = split(new)
+    image_ids = {at: i for p in paragraphs for at, i in p.images.items()}
     breaks = [p.end - 1 for p in paragraphs[:-1]]
     edits: list[list[dict]] = []
     # Where each character that needs styling ends up
     to_style: list[tuple[Char, int]] = []
+    updates: list[dict] = []
     shift = 0
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(
         None, old_words, new_words, autojunk=False
@@ -1087,10 +1352,16 @@ def _edit_text(
                 was, now = old[a + k], new[c + k]
                 if was != now and now.text != " ":
                     to_style.append((now, starts[a + k] + shift))
+                if now.image in images.changed:
+                    assert now.image is not None
+                    at = starts[a + k]
+                    updates += images.update(
+                        at + shift, now.image, image_ids.get(at, "")
+                    )
             continue
         start = get_start(a)
         end = get_end(b) if b > a else start
-        if in_table and any(start <= at < end for at in breaks):
+        if n_columns and any(start <= at < end for at in breaks):
             raise ValueError(
                 "it's in a table cell with several paragraphs there, and the "
                 "edit goes across them"
@@ -1111,9 +1382,7 @@ def _edit_text(
                 0,
             )
             at = start + first if end > start else start
-            requests.append(
-                {"insertText": {"location": {"index": at}, "text": text}}
-            )
+            requests += _get_insert(at, new[c:d], images, n_columns or 1)
             if end > at:
                 requests.append(_get_delete(at + size, end + size))
             if at > start:
@@ -1127,9 +1396,11 @@ def _edit_text(
         edits.append(requests)
         shift += size - (end - start)
     # From the end, so places before stay where they are
-    return [r for e in reversed(edits) for r in e] + _get_style_requests(
-        to_style, beside=old
-    )
+    return [
+        *(r for e in reversed(edits) for r in e),
+        *_get_style_requests(to_style, beside=old),
+        *updates,
+    ]
 
 
 def _get_delete(start: int, end: int) -> dict:
@@ -1160,6 +1431,7 @@ def _insert_paragraphs(
     beside: _Paragraph,
     beside_unit: Unit | None,
     after: bool,
+    images: ImageEditor,
     is_removed: bool = False,
 ) -> tuple[list[dict], list[tuple[int, bool]]]:
     """Insert paragraphs before or after another, which they start out
@@ -1174,8 +1446,6 @@ def _insert_paragraphs(
         u.quote != (beside_unit.quote if beside_unit else 0) for u in units
     ):
         raise ValueError("indented quotes can't be added in Google Docs yet")
-    if any(IMAGE_CHAR in u.text for u in units):
-        raise ValueError("images can't be sent to Google Docs yet")
 
     def is_alike(u: Unit) -> bool:
         return (
@@ -1185,15 +1455,12 @@ def _insert_paragraphs(
             and beside.named_style == _get_named_style(u)
         )
 
-    text = "\n".join(get_text(u.cells[0]) for u in units)
-    requests: list[dict] = [
-        {
-            "insertText": {
-                "location": {"index": at},
-                "text": f"\n{text}" if after else f"{text}\n",
-            }
-        }
-    ]
+    new: list[Char] = []
+    for u in units:
+        new += (
+            [Char("\n"), *u.cells[0]] if after else [*u.cells[0], Char("\n")]
+        )
+    requests = _get_insert(at, new, images)
     places = []
     at += 1 if after else 0
     for u in units:
@@ -1296,6 +1563,8 @@ def _get_shift(requests: list[dict]) -> int:
     for r in requests:
         if "insertText" in r:
             shift += _utf16_len(r["insertText"]["text"])
+        elif "insertInlineImage" in r:
+            shift += 1
         elif "deleteContentRange" in r:
             where = r["deleteContentRange"]["range"]
             shift -= where["endIndex"] - where["startIndex"]
@@ -1322,9 +1591,15 @@ class _Laid:
     item: _Item | None = None
 
 
-def get_requests(document: dict, remote: str, merged: str) -> list[dict]:
+def get_requests(
+    document: dict,
+    remote: str,
+    merged: str,
+    images: ImageEditor | None = None,
+) -> list[dict]:
     """The Google Docs API requests that change a document from what its
-    export says to what a merged file does.
+    export says, with its images named as the file does, to what a merged
+    file does.
 
     They run in order. Edits to text go from the end of the document to the
     start, so each finds the places it names where the document given has
@@ -1332,10 +1607,18 @@ def get_requests(document: dict, remote: str, merged: str) -> list[dict]:
     """
     theirs, ours = parse(remote), parse(merged)
     pairs = align(theirs.units, ours.units)
+    images = images or ImageEditor()
+
+    def is_edited(old: Unit, new: Unit) -> bool:
+        assert images is not None
+        return old.key != new.key or any(
+            name in images.changed for name in new.images
+        )
+
     if all(
         i is not None
         and j is not None
-        and theirs.units[i].key == ours.units[j].key
+        and not is_edited(theirs.units[i], ours.units[j])
         for i, j in pairs
     ):
         return []
@@ -1354,7 +1637,10 @@ def get_requests(document: dict, remote: str, merged: str) -> list[dict]:
         line = unit.start + 1
         if where != REMOTE_LABEL:
             line += sum(n for at, n in n_above if at <= unit.start)
-        text = unit.text if len(unit.text) <= 60 else unit.text[:57] + "..."
+        text = " | ".join(
+            "".join(c.image or c.text for c in cell) for cell in unit.cells
+        )
+        text = text if len(text) <= 60 else text[:57] + "..."
         label = "removed" if where == REMOTE_LABEL else f"line {line}"
         problems.append(f"{label} ({text}): {problem}")
 
@@ -1388,9 +1674,13 @@ def get_requests(document: dict, remote: str, merged: str) -> list[dict]:
         for was, now, paragraphs in reversed(
             list(zip(old.cells, new.cells, item.cells))
         ):
-            if was != now:
+            if was != now or any(c.image in images.changed for c in now):
                 requests += _edit_text(
-                    was, now, paragraphs, in_table=item.table is not None
+                    was,
+                    now,
+                    paragraphs,
+                    images,
+                    n_columns=len(item.cells) if item.table else 0,
                 )
         if (old.kind, old.level, old.ordered) == (
             new.kind,
@@ -1457,8 +1747,6 @@ def get_requests(document: dict, remote: str, merged: str) -> list[dict]:
                 "rows with a different number of cells can't be added in "
                 "Google Docs yet"
             )
-        if any(IMAGE_CHAR in u.text for u in rows):
-            raise ValueError("images can't be sent to Google Docs yet")
         assert item.table is not None
         requests: list[dict] = []
         # Each goes right beside the same row, so what's furthest goes first,
@@ -1482,14 +1770,7 @@ def get_requests(document: dict, remote: str, merged: str) -> list[dict]:
                     continue
                 # A row, and each empty cell and its paragraph, take one
                 at = start + 2 + 2 * n
-                requests.append(
-                    {
-                        "insertText": {
-                            "location": {"index": at},
-                            "text": get_text(cell),
-                        }
-                    }
-                )
+                requests += _get_insert(at, cell, images, len(u.cells))
                 chars = []
                 for c in cell:
                     chars.append((c, at))
@@ -1555,7 +1836,7 @@ def get_requests(document: dict, remote: str, merged: str) -> list[dict]:
             p = item.cells[0][-1]
             assert i is not None
             requests, starts = _insert_paragraphs(
-                new, p.end - 1, p, theirs.units[i], after=True
+                new, p.end - 1, p, theirs.units[i], after=True, images=images
             )
             edits.append((p.end - 1, 1, requests, 0))
             lay_out(new, item, p, starts, after=True)
@@ -1585,6 +1866,7 @@ def get_requests(document: dict, remote: str, merged: str) -> list[dict]:
             p,
             unit,
             after=False,
+            images=images,
             is_removed=any(following is it for it in removed),
         )
         edits.append((p.start, 1, requests, 0))
@@ -1808,7 +2090,7 @@ def get_requests(document: dict, remote: str, merged: str) -> list[dict]:
         new = ours.units[j]
         flush(i, new)
         previous, previous_unit = i, new
-        if old.key != new.key:
+        if is_edited(old, new):
             try:
                 item = get_place(i)
                 edits.append((item.start, 2, change(old, new, item), 0))

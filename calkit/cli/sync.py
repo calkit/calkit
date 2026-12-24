@@ -142,8 +142,10 @@ def sync_all(
         SyncError,
         get_sync_paths,
         get_syncs,
+        get_untracked_images,
         has_conflict_markers,
         sync_google_doc,
+        track_images,
     )
 
     def attempt(name: str, func: Callable[[], Any]) -> Any:
@@ -196,15 +198,19 @@ def sync_all(
     with_remote = None if no_commit else _get_repo_with_remote()
     # One file's sync only needs what's in Git
     with_dvc = not paths and not no_commit and _has_dvc_remote()
+    ck_info = calkit.load_calkit_info()
     if repo is not None:
         for sync in syncs:
-            if os.path.isfile(sync.path) and repo.git.status(
-                "--porcelain", "--", sync.path
+            if not os.path.isfile(sync.path) or has_conflict_markers(
+                sync.path
             ):
-                if has_conflict_markers(sync.path):
-                    continue
+                continue
+            images = get_untracked_images(sync.path, ck_info)
+            if images or repo.git.status("--porcelain", "--", sync.path):
                 typer.echo(f"Committing edits to {sync.path}")
-                commit([sync.path], f"Update {sync.path}")
+                commit(
+                    [sync.path, *track_images(images)], f"Update {sync.path}"
+                )
     # What others have synced comes first, so their edits aren't merged twice
     if with_remote is not None:
         try:
@@ -271,7 +277,13 @@ def sync_all(
             f"{sync.path}: " + (" and ".join(done) or "already up to date")
         )
         if repo is not None:
-            commit(get_sync_paths(sync), f"Sync {sync.path} with {app}")
+            tracked = track_images(res["images"])
+            commit(
+                [*get_sync_paths(sync), *tracked],
+                f"Sync {sync.path} with {app}",
+            )
+            if any(p.endswith(".dvc") for p in tracked):
+                with_dvc = with_dvc or _has_dvc_remote()
     if folders:
         typer.echo("Syncing with Overleaf")
         attempt(

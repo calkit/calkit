@@ -39,6 +39,8 @@ DOCUMENT_EDITS = {
     "deleteParagraphBullets",
     "insertTableRow",
     "deleteTableRow",
+    "insertInlineImage",
+    "replaceImage",
 }
 
 
@@ -130,7 +132,7 @@ NAME_OPTION = "stage-name"
 # How long an export waits for Google to say when Calkit's own edits to a
 # presentation happened
 EDIT_WAIT_SECONDS = 10
-# What Slides can show
+# What Slides and Docs can show
 FIGURE_MIME_TYPES = {
     ".png": "image/png",
     ".jpg": "image/jpeg",
@@ -223,6 +225,13 @@ def get_export_mime_type(kind: str, path: str) -> str:
             + ", ".join(file_kind.export_mime_types)
         )
     return file_kind.export_mime_types[ext]
+
+
+def get_sync_path(file_id: str) -> str:
+    """Where what a synced file and its copy in Google last had in common is
+    recorded.
+    """
+    return f".calkit/google/syncs/{file_id}.json"
 
 
 def get_edit_time_path(file_id: str) -> str:
@@ -474,11 +483,11 @@ def get_table_rows(path: str) -> list[list[str]]:
     return rows
 
 
-def get_figure_mime_type(path: str) -> str:
+def get_figure_mime_type(path: str, kind: str = "presentation") -> str:
     ext = posixpath.splitext(path)[1].lower()
     if ext not in FIGURE_MIME_TYPES:
         raise ValueError(
-            f"Google Slides can't show {path}; figures in a presentation "
+            f"{FILE_KINDS[kind].app} can't show {path}; figures in a {kind} "
             "must be PNG, JPEG, or GIF"
         )
     return FIGURE_MIME_TYPES[ext]
@@ -1397,7 +1406,15 @@ class Client:
         """What's in a Google Docs document's first tab, with where it is,
         including suggestions, how many tabs it has, and its revision, for
         editing it.
+
+        Also how wide its text is, and each image's width and height, by ID,
+        in points.
         """
+
+        def get_points(dim: dict | None) -> float:
+            # The Docs API only has the one unit
+            return float((dim or {}).get("magnitude", 0))
+
         resp = self.http.get(
             f"{DOCS_API_URL}/{document_id}",
             params={
@@ -1405,39 +1422,77 @@ class Client:
                 # The only view whose positions can be edited at
                 "suggestionsViewMode": "SUGGESTIONS_INLINE",
                 "fields": "revisionId,tabs(childTabs(tabProperties(tabId)),"
-                "documentTab(body))",
+                "documentTab(body,documentStyle,inlineObjects))",
             },
             timeout=60,
         )
         self._check(resp, "read the document")
         document = resp.json()
         tabs = document.get("tabs", [])
+        tab = tabs[0]["documentTab"] if tabs else {}
+        style = tab.get("documentStyle", {})
+        # Not the images' URLs, which anyone could open them with
+        image_sizes = {}
+        for image_id, image in tab.get("inlineObjects", {}).items():
+            size = (
+                image.get("inlineObjectProperties", {})
+                .get("embeddedObject", {})
+                .get("size", {})
+            )
+            image_sizes[image_id] = [
+                get_points(size.get("width")),
+                get_points(size.get("height")),
+            ]
         return {
             "revision_id": document.get("revisionId"),
             "n_tabs": sum(1 + len(t.get("childTabs", [])) for t in tabs),
-            "body": tabs[0]["documentTab"].get("body", {}) if tabs else {},
+            "body": tab.get("body", {}),
+            # Zero if it has no pages
+            "text_width": max(
+                0,
+                get_points(style.get("pageSize", {}).get("width"))
+                - get_points(style.get("marginLeft"))
+                - get_points(style.get("marginRight")),
+            ),
+            "image_sizes": image_sizes,
         }
 
     def edit_document(
-        self, document_id: str, requests: list[dict], revision_id: str
+        self,
+        document_id: str,
+        requests: list[dict],
+        revision_id: str,
+        image_urls: dict[str, str] | None = None,
     ) -> dict:
         """Edit a Google Docs document, all or nothing, returning what
         ``get_file_info`` does.
 
         It's refused, as a conflict, if someone has edited the document
         since ``revision_id``, since the edits' positions may be off.
+
+        Edits name images by the keys of ``image_urls``, which Google copies
+        them from.
         """
+        checked = []
         for request in requests:
             if len(request) != 1 or not set(request) <= DOCUMENT_EDITS:
                 raise GoogleError(
-                    "Only a document's text, styles, lists, and table rows "
-                    "can be edited",
+                    "Only a document's text, styles, lists, table rows, and "
+                    "images can be edited",
                     422,
                 )
+            [(kind, args)] = request.items()
+            if kind in ("insertInlineImage", "replaceImage"):
+                name = args.get("uri")
+                if name not in (image_urls or {}):
+                    raise GoogleError(f"No image was sent for {name}", 422)
+                assert image_urls is not None
+                request = {kind: {**args, "uri": image_urls[name]}}
+            checked.append(request)
         resp = self.http.post(
             f"{DOCS_API_URL}/{document_id}:batchUpdate",
             json={
-                "requests": requests,
+                "requests": checked,
                 "writeControl": {"requiredRevisionId": revision_id},
             },
             timeout=120,

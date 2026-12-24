@@ -304,11 +304,43 @@ To ask right away, run `calkit status -c syncs`.
   text.
   If someone edits one in Google Docs, it's put back,
   since the next run would do so anyway.
-  A document showing out-of-date results isn't sent;
+  A document showing out-of-date values or figures isn't sent;
   run `calkit run` first.
 
-Text, headings, lists, links, and table rows can be edited from the file.
-New images, tables, table columns, and code blocks can't be sent yet,
+### Images and figures
+
+Images are synced too, including figures the pipeline makes:
+
+```markdown
+![Power at each wind speed.](../figures/power.png)
+```
+
+- After `calkit run` changes a figure, `calkit sync` replaces it in the
+  document, where it is and as wide as it is there.
+- An image added in Google Docs is saved beside the Markdown file, e.g.,
+  `docs/img/methods.md/1.png` for `docs/methods.md`,
+  and one replaced there replaces its file here.
+  Large ones go in DVC.
+- A figure the pipeline makes, or one that's imported,
+  is put back if it's replaced in Google Docs.
+- If one was changed on both sides, nothing is sent,
+  and the file gets both for you to choose from, like any other conflict.
+
+Google Docs takes PNG, JPEG, and GIF images, up to 25 megapixels,
+so save a copy of a PDF or SVG figure as one of those.
+To say how wide a new one should be, use HTML,
+e.g., `<img src="../figures/power.png" width="400">`.
+Alt text and captions in the brackets stay in the file.
+
+Google can only copy an image from a URL,
+so the hub gives it one that can't be guessed
+and stops working once the image is copied.
+
+### What can't be sent yet
+
+Text, headings, lists, links, images, and table rows can be edited from the
+file.
+New tables, table columns, and code blocks can't be sent yet,
 nor can edits to text with suggestions waiting,
 or to a document with several tabs.
 If the file has any of those, the sync says where and changes nothing.

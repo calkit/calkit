@@ -1,5 +1,6 @@
 """Tests for syncing files with copies edited elsewhere."""
 
+import base64
 import io
 import json
 import os
@@ -10,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 import requests
 from git import Repo as git_repo
+from PIL import Image
 from typer.testing import CliRunner
 
 import calkit
@@ -17,7 +19,7 @@ import calkit.google
 import calkit.overleaf
 import calkit.syncs
 from calkit.cli.main import app
-from calkit.tests.fake_google_doc import FakeDoc
+from calkit.tests.fake_google_doc import FakeDoc, Para
 
 DOC_ID = "a" * 30
 URL = f"https://docs.google.com/document/d/{DOC_ID}/edit"
@@ -66,7 +68,11 @@ class FakeHub:
             return {
                 "revision_id": document["revisionId"],
                 "n_tabs": 1,
-                "body": document["body"],
+                **{
+                    k: document[k]
+                    for k in ("body", "text_width", "image_sizes")
+                    if k in document
+                },
             }
         assert (kind, suffix) == ("post", "/docs/edits")
         body = json.loads(json.dumps(kwargs["json"]))
@@ -76,7 +82,8 @@ class FakeHub:
             raise requests.HTTPError(
                 "Conflict", response=SimpleNamespace(status_code=409)
             )
-        self.doc.update(body["requests"], body["revision_id"])
+        images = {k: base64.b64decode(v) for k, v in body["images"].items()}
+        self.doc.update(body["requests"], body["revision_id"], images)
         info["modified_time"] = f"2026-12-23T00:00:{self.doc.revision:02d}Z"
         return info
 
@@ -285,10 +292,21 @@ def test_sync_google_docs_refused(hub):
     run("new", "google-docs-sync", URL, PATH)
     before = hub.doc.to_markdown()
     text = read()
-    write(text + "\n![Setup](setup.png)\n")
-    out = " ".join(run("sync", exit_code=1).split())
-    assert "images can't be sent" in out and f"{PATH}, line " in out
-    assert hub.doc.to_markdown() == before
+    with open("docs/fake.png", "w") as f:
+        f.write("Not an image")
+    make_image("other.png")
+    for name, message in [
+        ("setup.png", "docs/setup.png doesn't exist; run 'calkit pull'"),
+        ("setup.svg", "must be PNG, JPEG, or GIF"),
+        ("fake.png", "can't be read"),
+        ("https://x.test/a.png", "only images in the project"),
+        ("../../a.png", "isn't in the project"),
+    ]:
+        write(text + f"\n![Setup]({name})\n")
+        out = " ".join(run("sync", exit_code=1).split())
+        assert message in out and f"{PATH}, line " in out
+        assert "\ufffc" not in out
+        assert hub.doc.to_markdown() == before
     write(text.replace("One", "Won"))
     for suffix, code, message in [
         ("/docs", 404, "hub can't edit Google Docs"),
@@ -328,6 +346,248 @@ def test_sync_google_docs_refused(hub):
     assert "output of stage 'fit'" in " ".join(
         run("sync", exit_code=1).split()
     )
+
+
+def make_image(path, color="red", size=(200, 100), dpi=100):
+    folder = os.path.dirname(path)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    image = Image.new("RGB", size, color)
+    image.save(path, dpi=(dpi, dpi))
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def test_sync_google_docs_images(hub, tmp_path, monkeypatch):
+    """Figures and images are synced both ways, but not over the
+    pipeline's.
+    """
+    # One from the document gets a file beside the Markdown
+    photo = make_image("photo.png", "blue")
+    os.remove("photo.png")
+    hub.doc.blocks.insert(2, Para([hub.doc.add_image(photo)]))
+    out = run("new", "google-docs-sync", URL, PATH)
+    assert "images are in docs/img/methods.md" in " ".join(out.split())
+    first = "docs/img/methods.md/1.png"
+
+    def read_bytes(path):
+        with open(path, "rb") as f:
+            return f.read()
+
+    assert "![](img/methods.md/1.png)" in read()
+    assert read_bytes(first) == b"copy of " + photo
+    assert first in git("ls-files")
+    assert not git("status", "--porcelain")
+    assert "up to date" in run("status", "-c", "syncs")
+    assert "already up to date" in run("sync")
+    record_path = f".calkit/google/syncs/{DOC_ID}.json"
+    with open(record_path) as f:
+        assert set(json.load(f)["images"]) == {"img/methods.md/1.png"}
+
+    def edit_doc(n, data):
+        """Someone swaps an image for another, in the same place."""
+        hub.doc.get_shown_images()[n]["data"] = data
+        hub.doc.revision += 1
+
+    # A new version there replaces the file
+    edit_doc(0, photo + b"2")
+    assert "brought in edits" in run("sync", PATH)
+    assert read_bytes(first) == b"copy of " + photo + b"2"
+    assert not git("status", "--porcelain")
+    # One added here is sent, along with what the pipeline made
+    with open("calkit.yaml", "a") as f:
+        f.write(
+            "environments:\n  _: {kind: system}\n"
+            "pipeline:\n  stages:\n    plot:\n      kind: command\n"
+            "      environment: _system\n"
+            "      command: echo\n      outputs:\n"
+            "        - {path: figures/power.png, storage: git}\n"
+        )
+    power = make_image("figures/power.png")
+    sketch = make_image("docs/sketch.png", "green", (720, 720), 72)
+    git("add", "calkit.yaml", "figures")
+    git("commit", "-qm", "Add figure")
+    write(
+        read()
+        + "\n![Power](../figures/power.png)\n\n![Sketch](sketch.png) too\n"
+    )
+    subprocess.run(["dvc", "init", "-q"], check=True)
+    git("commit", "-qm", "Set up DVC")
+    out = " ".join(run("sync", PATH, exit_code=1).split())
+    assert "out-of-date stages: plot" in out
+    assert len(hub.doc.get_shown_images()) == 1
+    git("add", "dvc.yaml")
+    git("commit", "-qm", "Compile pipeline")
+    monkeypatch.setattr("calkit.syncs.get_stale_stages", lambda *args: [])
+    out = run("sync", PATH)
+    assert "brought in" not in out and "sent edits" in out
+    images = hub.doc.get_shown_images()
+    assert [im["data"] for im in images[1:]] == [power, sketch]
+    # As large as they're made to be, or as fits
+    assert [im["size"] for im in images[1:]] == [[144, 72], [468, 468]]
+    # One that isn't the pipeline's is committed with the file
+    assert "docs/sketch.png" in git("ls-files")
+    assert not git("status", "--porcelain")
+    assert "up to date" in run("status", "-c", "syncs")
+    n_calls = len(hub.calls)
+    assert "already up to date" in run("sync", PATH)
+    assert ("post", "/docs/edits") not in hub.calls[n_calls:]
+    # A new version is too, as large as someone made it there
+    images[1]["size"] = [100, 50]
+    power = make_image("figures/power.png", "yellow")
+    git("commit", "-qam", "Update figure")
+    status = json.loads(run("status", "-c", "syncs", "--json"))["syncs"][0]
+    assert (status["edited_here"], status["edited_there"]) == (True, False)
+    run("sync", PATH)
+    images = hub.doc.get_shown_images()
+    assert (images[1]["data"], images[1]["size"]) == (power, [100, 50])
+    # One swapped there for something else is put back
+    edit_doc(1, photo)
+    out = " ".join(run("sync", PATH).split())
+    assert "comes from stage 'plot'" in out and "put back" in out
+    assert hub.doc.get_shown_images()[1]["data"] == power
+    assert read_bytes("figures/power.png") == power
+    assert "already up to date" in run("sync", PATH)
+
+    # Someone else who has only what's in Git can tell which is which
+    def clone(name):
+        git("clone", "-q", str(tmp_path / "remote.git"), str(tmp_path / name))
+        monkeypatch.chdir(tmp_path / name)
+
+    clone("second")
+    assert "up to date" in run("status", "-c", "syncs")
+    assert "already up to date" in run("sync", PATH)
+    # One changed on both sides is for them to choose, with both here
+    mine = make_image("docs/sketch.png", "black")
+    edit_doc(2, sketch + b"3")
+    out = " ".join(run("sync", PATH, exit_code=1).split())
+    assert "nothing was sent" in out
+    assert read_bytes("docs/sketch.png") == mine
+    assert read_bytes("docs/img/methods.md/2.png") == (
+        b"copy of " + sketch + b"3"
+    )
+    text = read()
+    assert (
+        "<<<<<<< here\n![Sketch](sketch.png) too\n=======\n"
+        "![](img/methods.md/2.png) too\n>>>>>>> Google Docs\n" in text
+    )
+    start, end = text.index("<<<<<<<"), text.index(">>>>>>> Google Docs\n")
+    write(text[:start] + "![Sketch](sketch.png) too\n" + text[end + 20 :])
+    run("sync", PATH)
+    assert hub.doc.get_shown_images()[2]["data"] == mine
+    assert "already up to date" in run("sync", PATH)
+    # One removed there goes from the file
+    hub.doc.blocks.remove(
+        next(
+            b
+            for b in hub.doc.blocks
+            if [s.get("image") for _, s in getattr(b, "chars", [])]
+            == ["kix.1"]
+        )
+    )
+    hub.doc.revision += 1
+    run("sync", PATH)
+    assert "power.png" not in read()
+    assert os.path.isfile("figures/power.png")
+    # One can be made narrower
+    make_image("docs/b.png")
+    write(read() + '\n<img src="b.png" width="80">\n')
+    run("sync", PATH)
+    assert hub.doc.get_shown_images()[-1]["size"] == [60, 30]
+    # A hub that can't take images yet says so
+    write(read() + "\n![](sketch.png)\n")
+    to_json = hub.doc.to_json
+    monkeypatch.setattr(
+        hub.doc,
+        "to_json",
+        lambda: {k: v for k, v in to_json().items() if k != "image_sizes"},
+    )
+    assert "hub can't put images" in " ".join(
+        run("sync", PATH, exit_code=1).split()
+    )
+
+
+def test_sync_google_docs_images_slow_export(hub):
+    """An image that isn't in the export yet isn't taken for an edit."""
+    make_image("docs/a.png")
+    run("new", "google-docs-sync", URL, PATH)
+    write(read() + "\n![](a.png)\n")
+    run("sync")
+    new = make_image("docs/a.png", "blue")
+    [image] = hub.doc.get_shown_images()
+    old = image["data"]
+    to_markdown = hub.doc.to_markdown
+    is_late = True
+
+    def export():
+        now = image["data"]
+        image["data"] = old if is_late else now
+        try:
+            return to_markdown()
+        finally:
+            image["data"] = now
+
+    hub.doc.to_markdown = export
+    run("sync")
+    is_late = False
+    n_calls = len(hub.calls)
+    out = run("sync")
+    assert "already up to date" in out and "put back" not in out
+    assert ("post", "/docs/edits") not in hub.calls[n_calls:]
+    assert image["data"] == new
+    with open("docs/a.png", "rb") as f:
+        assert f.read() == new
+    assert not git("status", "--porcelain")
+
+
+def test_sync_google_docs_large_images(hub):
+    """Those too large for Git go in DVC."""
+    subprocess.run(["dvc", "init", "-q"], check=True)
+    git("commit", "-qm", "Set up DVC")
+    hub.doc.blocks[1].chars.append(hub.doc.add_image(b"x" * 1_100_000))
+    run("new", "google-docs-sync", URL, PATH)
+    files = git("ls-files").split("\n")
+    assert "docs/img/methods.md/1.png.dvc" in files
+    assert "docs/img/methods.md/1.png" not in files
+    assert os.path.isfile("docs/img/methods.md/1.png")
+    assert not git("status", "--porcelain")
+    hub.doc.get_shown_images()[0]["data"] = b"y" * 1_100_000
+    hub.doc.revision += 1
+    run("sync")
+    with open("docs/img/methods.md/1.png", "rb") as f:
+        assert f.read(9) == b"copy of y"
+    assert not git("status", "--porcelain")
+    # Including one that was edited here
+    make_image("docs/img/methods.md/1.png")
+    run("sync")
+    assert "1.png.dvc" in git("show", "--stat", "HEAD")
+    assert not git("status", "--porcelain")
+    assert subprocess.run(["dvc", "status", "-q"]).returncode == 0
+
+
+def test_new_google_docs_sync_images(hub):
+    """A file that already shows the document's images keeps its own, and
+    how it's written.
+    """
+    hub.doc.blocks[1].chars.append(hub.doc.add_image(b"old"))
+    plot = make_image("plot.png")
+    os.makedirs("docs")
+    text = (
+        hub.doc.to_markdown()
+        .split("\n[image1]")[0]
+        .replace("three.![][image1]", 'three.<img src="../plot.png">')
+    )
+    write(text)
+    git("add", ".")
+    git("commit", "-qm", "Write")
+    run("new", "google-docs-sync", URL, PATH)
+    assert read() == text.replace("Four", THREAD + "Four")
+    assert not os.path.exists("docs/img")
+    # Whether the document's is the same can't be told, so it's sent
+    assert "edited here" in run("status", "-c", "syncs")
+    assert "sent edits" in run("sync")
+    assert hub.doc.get_shown_images()[0]["data"] == plot
+    assert "already up to date" in run("sync")
 
 
 def test_new_google_docs_sync(hub):

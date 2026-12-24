@@ -467,7 +467,7 @@ It's a web page in PowerPoint's task pane, using Office.js.
   e.g., a notebook, or another deck it's exported from,
   and coming back to it updated, as with Overleaf.
   Selecting a linked shape shows the stage that makes it and whether
-  it's stale, with Edit source, Run & sync, and Sync;
+  it's stale, with Edit source, Run & update, and Update;
   a Project tab shows stale stages and unsaved files,
   with Save, which commits and pushes,
   and Add to pipeline, which adds a `pptx-export` stage for the deck.

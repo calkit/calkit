@@ -26,6 +26,12 @@ describe("getNames", () => {
                   name: "fit-results",
                   values: [{ name: "fit-slope", key: "fit.slope" }],
                 },
+                // Naming values doesn't make it a result
+                {
+                  path: "other.json",
+                  name: "other",
+                  values: [{ name: "other-x", key: "x" }],
+                },
               ],
             },
           },
@@ -35,10 +41,11 @@ describe("getNames", () => {
       figure: { fit: ["figures/fit.png", null] },
       table: { cal: ["data/cal.csv", null] },
       value: {
-        "n-points": ["data/params.json", "n"],
         "fit-slope": ["sub/fit.json", "fit.slope"],
+        "other-x": ["sub/other.json", "x"],
       },
       result: {
+        "n-points": ["data/params.json", "n"],
         everything: ["results/all.json", null],
         "fit-results": ["sub/fit.json", null],
       },

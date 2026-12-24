@@ -443,31 +443,44 @@ export class PowerPointHost implements PresentationHost {
           bad.push({ ...found, error: (e as Error).message });
           continue;
         }
-        let fits: boolean;
-        let kind: string;
+        // A result can be shown as either text or a table
+        const isTable = shape.type === "Table";
+        let fits = false;
+        const kinds: string[] = [];
         if (TABLE_KINDS.includes(component.kind)) {
-          fits = shape.type === "Table";
-          kind = "a table";
-        } else if (TEXT_KINDS.includes(component.kind)) {
-          fits = [
+          fits ||= isTable;
+          kinds.push("a table");
+        }
+        if (TEXT_KINDS.includes(component.kind)) {
+          fits ||= [
             "TextBox",
             "GeometricShape",
             "Placeholder",
             "Callout",
           ].includes(shape.type);
-          kind = "a text box or shape with text";
-        } else {
+          kinds.push("a text box or shape with text");
+        }
+        if (component.kind === "figure") {
           fits = shape.type === "Image";
-          kind = "a picture";
+          kinds.push("a picture");
         }
         if (!fits) {
           bad.push({
             ...found,
-            error: `shows ${getLabel(component)}, so it should be ${kind}`,
+            error:
+              `shows ${getLabel(component)}, so it should be ` +
+              kinds.join(", or "),
           });
           continue;
         }
-        linked.push({ id: shape.id, slideId, ...found, tag, component });
+        linked.push({
+          id: shape.id,
+          slideId,
+          ...found,
+          tag,
+          component,
+          isTable,
+        });
       }
       return { linked, bad };
     });
@@ -697,7 +710,7 @@ export class PowerPointHost implements PresentationHost {
       const values = await readShapeValues(context, shape);
       const value = values[index];
       if (!value || value.tag !== linked.tag) {
-        throw new Error("its values changed while syncing; sync again");
+        throw new Error("its values changed while updating; update again");
       }
       const at = locateInlineValue(range.text, value);
       if (at < 0) {
@@ -964,6 +977,7 @@ export class PowerPointHost implements PresentationHost {
             name: shape.name,
             tag,
             component: getComponent(tag, local),
+            isTable: shape.type === "Table",
           });
         } catch {
           // A bad link shows when updating, with why

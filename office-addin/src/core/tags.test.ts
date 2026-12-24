@@ -72,7 +72,10 @@ describe("tags", () => {
     // A named component is linked by its name rather than its path, and a
     // named value needs no key
     const names = {
-      result: { wake: ["results/wake.json", null] as [string, null] },
+      result: {
+        wake: ["results/wake.json", null] as [string, string | null],
+        best: ["sweep.json", "runs.best"] as [string, string | null],
+      },
       value: { u: ["results/wake.json", "case.u"] as [string, string] },
     };
     const named = getComponent("calkit:?kind=result&name=wake");
@@ -95,6 +98,21 @@ describe("tags", () => {
     );
     expect(value).toMatchObject({ path: "results/wake.json", key: "case.u" });
     expect(getTag(value)).toBe("calkit:?kind=value&name=u&format=.1f");
+    // A key picks what's in a named result, which can itself be part of a
+    // file, and only the link's part of the key is written back
+    for (const [tag, path, key] of [
+      [
+        "calkit:?kind=result&name=wake&key=case.u&format=.1f",
+        "results/wake.json",
+        "case.u",
+      ],
+      ["calkit:?kind=result&name=best", "sweep.json", "runs.best"],
+      ["calkit:?kind=result&name=best&key=x", "sweep.json", "runs.best.x"],
+    ]) {
+      const result = resolveComponent(getComponent(tag), names);
+      expect(result).toMatchObject({ path, key });
+      expect(getTag(result)).toBe(tag);
+    }
     // Values are also linked by their file's path, with a key picking those
     // nested in it
     expect(

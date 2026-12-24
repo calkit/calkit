@@ -1,6 +1,6 @@
 /**
  * What the add-in needs from the app a presentation is edited in, so the
- * same task pane and syncing can drive PowerPoint now, and Google Slides,
+ * same task pane and updating can drive PowerPoint now, and Google Slides,
  * through the hub, later.
  */
 import type { Picture } from "./figures";
@@ -16,6 +16,8 @@ export interface LinkedShape {
   name: string;
   tag: string;
   component: Component;
+  /** Whether it's a table, since a result can be in one or in text. */
+  isTable?: boolean;
   /**
    * For a value in a sentence, which of its shape's recorded values it is,
    * and its text and where, as recorded.

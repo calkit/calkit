@@ -21,9 +21,9 @@ function normalize(path: string, wdir = ""): string {
 
 /**
  * The components a project names, by kind and name, each with its path and
- * key, as documents read them: from the figures and tables sections,
- * results, where one with a key names a value, and stage outputs, with the
- * values they name.
+ * key: from the figures, tables, and results sections, where a result with
+ * a key is the part of its file at that key, and stage outputs, with the
+ * values they name. A result is only one that's declared as such.
  */
 export function getNames(info: ProjectInfo): Names {
   const names: Record<string, Record<string, [string, string | null]>> = {};
@@ -55,7 +55,7 @@ export function getNames(info: ProjectInfo): Names {
     }
   }
   for (const entry of getList(info.results)) {
-    add(entry.key ? "value" : "result", entry.name, entry.path, entry.key);
+    add("result", entry.name, entry.path, entry.key);
   }
   const pipeline = info.pipeline as Record<string, unknown> | undefined;
   const stages = pipeline?.stages;
@@ -67,8 +67,7 @@ export function getNames(info: ProjectInfo): Names {
       const { outputs, wdir } = stage as Record<string, unknown>;
       const dir = wdir ? String(wdir) : "";
       for (const output of getList(outputs)) {
-        // One naming values is a result, which needn't say so
-        const kind = output.kind || (output.values ? "result" : null);
+        const { kind } = output;
         if (kind === "figure" || kind === "table" || kind === "result") {
           add(kind, output.name, output.path, null, dir);
         }

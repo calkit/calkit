@@ -3,6 +3,9 @@
  * table, value, values, or result, the same in every app, as
  * `calkit/presentations.py` reads and writes them, in a shape's hidden tag.
  *
+ * A result is what the project declares as one, a single value or a set,
+ * and a key picks what's nested in it.
+ *
  * A link is a URI naming the project's hub, owner, and name, the component
  * by its path from the project or by its name, never both, and settings,
  * starting with its kind, e.g.,
@@ -23,13 +26,18 @@ const KINDS = ["figure", "table", "value", "values", "result"] as const;
 
 export type ComponentKind = (typeof KINDS)[number];
 
-/** What shapes show components as: text for one value, a table for rows. */
-export const TEXT_KINDS: readonly ComponentKind[] = ["value"];
-/** Values and results are structured alike, so they show alike. */
+/**
+ * What shapes show components as: text for one value, a table for rows, or
+ * either for a result, which can be one value or a set.
+ */
+export const TEXT_KINDS: readonly ComponentKind[] = ["value", "result"];
 export const VALUES_KINDS: readonly ComponentKind[] = ["values", "result"];
 export const TABLE_KINDS: readonly ComponentKind[] = ["table", ...VALUES_KINDS];
 
-/** Names by kind, each standing for a path and, for a value, its key. */
+/**
+ * Names by kind, each standing for a path and, for a value or a result
+ * that's only part of a file, its key.
+ */
 export type Names = Record<string, Record<string, [string, string | null]>>;
 
 /** The settings a link names its component with, in the order written. */
@@ -66,8 +74,9 @@ export function isSameProject(a: LinkProject, b: LinkProject): boolean {
 }
 
 /**
- * A figure, table, value, values, or result a link names, with a `name` instead of
- * a path until it's looked up, settings this version doesn't know in
+ * A figure, table, value, values, or result a link names, with a `name`
+ * instead of a path until it's looked up, the part of its key that comes
+ * from its name in `nameKey`, settings this version doesn't know in
  * `options`, and the project it names, or none for the one holding the
  * presentation.
  */
@@ -79,6 +88,7 @@ export interface Component {
   name?: string | null;
   options?: [string, string][];
   project?: LinkProject | null;
+  nameKey?: string | null;
 }
 
 /** What a component is called in messages: its path, or else its name. */
@@ -134,14 +144,15 @@ function encode(text: string, safe = ""): string {
 
 /** A link's settings, in a fixed order, as a query. */
 function getQuery(component: Component): string {
+  // The part of a key that comes from the name isn't the link's
+  const key =
+    component.key && component.nameKey
+      ? component.key.slice(component.nameKey.length + 1)
+      : component.key;
   const settings: [string, string | null | undefined][] = [
     ["kind", component.kind],
     ["name", component.name],
-    // A named value's key is its name's, not the link's
-    [
-      "key",
-      component.name && component.kind === "value" ? null : component.key,
-    ],
+    ["key", key],
     ["format", component.format],
   ];
   const parts = settings
@@ -249,7 +260,7 @@ export function getComponent(
     table: ["name"],
     value: ["name", "key", "format"],
     values: ["name", "key"],
-    result: ["name", "key"],
+    result: ["name", "key", "format"],
   }[kind_];
   const given: [string, string | null][] = [
     ["name", name],
@@ -283,8 +294,8 @@ export function getComponent(
     }
     if (kind_ === "value" && key !== null) {
       throw new Error(
-        `'${tag}' names a value, which takes no key; link one of values ` +
-          "by its file's path and key",
+        `'${tag}' names a value, which takes no key; only a result's ` +
+          "name takes one",
       );
     }
     return { kind: kind_, path: "", key, format, name, options, project };
@@ -328,11 +339,12 @@ export function resolveComponent(
   if (!found) {
     throw new Error(`no ${component.kind} is named '${component.name}'`);
   }
-  const [path, key] = found;
+  const [path, nameKey] = found;
   return {
     ...component,
     path: normPath(path.replace(/\\/g, "/")),
-    key: key ?? component.key,
+    key: [nameKey, component.key].filter(Boolean).join(".") || null,
+    nameKey,
   };
 }
 

@@ -3,7 +3,7 @@
 # Agent instructions for the PowerPoint add-in
 
 - `src/core/` is the same whichever app a presentation is in:
-  tags, values, tables, figures, the hub client, and syncing.
+  tags, values, tables, figures, the hub client, and updating.
   Nothing there imports Office.js, so a Google Slides host can use it.
 - `src/powerpoint/` implements `PresentationHost` with Office.js.
 - `src/taskpane/` is the UI.

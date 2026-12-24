@@ -545,7 +545,7 @@ export function formatValue(value: unknown, format: string | null): string {
   return pyStr(value);
 }
 
-function isMapping(value: unknown): value is Record<string, unknown> {
+export function isMapping(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
@@ -557,17 +557,23 @@ export function getText(value: unknown, format: string | null): string {
   return formatValue(value, format);
 }
 
-/** A value from a results file's text, as it shows in a slide. */
+/**
+ * A value from a results file's text, or the only one in it without a key,
+ * as it shows in a slide.
+ */
 export function getValueText(
   text: string,
   path: string,
-  key: string,
+  key: string | null,
   format: string | null,
 ): string {
-  const value = resolveKey(parseResults(text, path), key);
+  const data = parseResults(text, path);
+  const value = key === null ? data : resolveKey(data, key);
   if (isMapping(value)) {
+    const where = key === null ? path : `${key} in ${path}`;
     throw new Error(
-      `${key} in ${path} is values, not a value; link it as values`,
+      `${where} is a set of values; link one of them by its key, or all of ` +
+        "them in a table",
     );
   }
   return getText(value, format);
@@ -606,7 +612,7 @@ export function getValuesRows(
   if (!isMapping(value)) {
     const where = key === null ? path : `${key} in ${path}`;
     throw new Error(
-      `${where} is a single value, not values; link it as a value`,
+      `${where} is a single value; link it in a text box instead of a table`,
     );
   }
   const rows = getRows(value);

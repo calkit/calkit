@@ -37,6 +37,7 @@ import {
 import { isContentPath } from "../core/paths";
 import {
   getExtension,
+  getLabel,
   getProjectUri,
   getTag,
   TABLE_EXTENSIONS,
@@ -876,7 +877,7 @@ async function runJob(
   );
 }
 
-async function runAndSync(
+async function runAndUpdate(
   project: ProjectRef,
   stages: string[] | null = null,
 ): Promise<void> {
@@ -1004,7 +1005,7 @@ function renderPipeline(project: ProjectRef, pipeline: Pipeline): HTMLElement {
         }),
         el("span", { class: "path mono", text: stale.join(", ") }),
       ]),
-      button("Run & sync", () => runAndSync(project), {
+      button("Run & update", () => runAndUpdate(project), {
         class: "small primary",
         title: "Run the pipeline, then update this deck",
       }),
@@ -1077,7 +1078,7 @@ function renderDeck(project: ProjectRef): HTMLElement {
         }),
       ]),
       stages.length
-        ? button("Run & sync", () => runAndSync(project, stages), {
+        ? button("Run & update", () => runAndUpdate(project, stages), {
             class: "small",
             title: "Update this deck, then export it",
           })
@@ -1101,9 +1102,8 @@ function renderDeck(project: ProjectRef): HTMLElement {
 
 /** What a component is, as the selection shows it. */
 function describeComponent(component: Component): string {
-  return component.key
-    ? `${component.path} › ${component.key}`
-    : component.path;
+  const label = getLabel(component);
+  return component.key ? `${label} › ${component.key}` : label;
 }
 
 /**
@@ -1242,9 +1242,9 @@ function renderSelection(): void {
   const { component } = shape;
   const detail = el("span", { class: "path" });
   const edit = button("Edit source", () => {}, { class: "small", hidden: "" });
-  const run = button("Run & sync", () => {}, { class: "small", hidden: "" });
-  const sync = button(
-    "Sync",
+  const run = button("Run & update", () => {}, { class: "small", hidden: "" });
+  const update = button(
+    "Update",
     () =>
       act("Updating", async () => {
         const report = await updateAll(
@@ -1264,20 +1264,22 @@ function renderSelection(): void {
       el("span", { class: "text" }, [
         el("span", {
           class: "title mono",
-          text: component.key
-            ? `${component.path} › ${component.key}`
-            : component.path,
+          text: describeComponent(component),
         }),
         detail,
       ]),
-      el("div", { class: "actions" }, [edit, run, sync]),
+      el("div", { class: "actions" }, [edit, run, update]),
     ]),
   );
   if (!state.checkout) {
     detail.textContent = "From the hub";
     return;
   }
-  void getProvenance(project, component).then(
+  // A named one's file is the one its name stands for
+  const provenance = getFiles()
+    .resolve(component)
+    .then((c) => getProvenance(project, c));
+  void provenance.then(
     (prov) => {
       const stage = prov.stage as string | null;
       const source = prov.source as string | null;
@@ -1300,14 +1302,14 @@ function renderSelection(): void {
             } else {
               await state.link.open(project, source);
             }
-            return `Opened ${source}; come back here to sync`;
+            return `Opened ${source}; come back here to update`;
           });
       }
       if (stage) {
         run.hidden = false;
         run.classList.toggle("primary", stale);
         run.title = `Run ${stage}, then update this deck`;
-        run.onclick = () => void runAndSync(project, [stage.split("@")[0]]);
+        run.onclick = () => void runAndUpdate(project, [stage.split("@")[0]]);
       }
     },
     (e) => {

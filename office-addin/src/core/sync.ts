@@ -17,7 +17,14 @@ import {
   type Component,
   type LinkProject,
 } from "./tags";
-import { getValueText, getValuesRows, MissingKeyError } from "./values";
+import {
+  getValuesRows,
+  getValueText,
+  isMapping,
+  MissingKeyError,
+  parseResults,
+  resolveKey,
+} from "./values";
 
 /** Reads a project's files once each, however many shapes show them. */
 export class ProjectFiles {
@@ -67,12 +74,19 @@ export class ProjectFiles {
     return resolveComponent(component, getNames(await this.getInfo()));
   }
 
-  /** What a shape showing a value shows. */
+  /** Whether a component is shown in a table, rather than as text. */
+  async isTable(linked: Component): Promise<boolean> {
+    if (linked.kind !== "result") {
+      return !TEXT_KINDS.includes(linked.kind);
+    }
+    const { path, key } = await this.resolve(linked);
+    const data = parseResults(await this.getText(path), path);
+    return isMapping(key === null ? data : resolveKey(data, key));
+  }
+
+  /** What a shape showing a value, or a result that's one, shows. */
   async getValueText(linked: Component): Promise<string> {
     const component = await this.resolve(linked);
-    if (component.key === null) {
-      throw new Error(`${getTag(component)} has no key`);
-    }
     try {
       return getValueText(
         await this.getText(component.path),
@@ -94,6 +108,9 @@ export class ProjectFiles {
    */
   async getTableRows(linked: Component): Promise<string[][]> {
     const component = await this.resolve(linked);
+    if (component.format) {
+      throw new Error("a format is only for a single value");
+    }
     let rows: string[][];
     if (VALUES_KINDS.includes(component.kind)) {
       try {
@@ -213,7 +230,7 @@ function updateShape(
       .then((r) => files.getPicture(r.path))
       .then((p) => host.updateFigure(shape, p));
   }
-  if (TEXT_KINDS.includes(c.kind)) {
+  if (TEXT_KINDS.includes(c.kind) && !shape.isTable) {
     return files.getValueText(c).then((t) => host.updateValue(shape, t));
   }
   return files.getTableRows(c).then((r) => host.updateTable(shape, r));
@@ -229,10 +246,10 @@ export async function insertComponent(
   if (component.kind === "figure") {
     const { path } = await files.resolve(component);
     await host.insertFigure(tag, await files.getPicture(path));
-  } else if (TEXT_KINDS.includes(component.kind)) {
-    await host.insertValue(tag, await files.getValueText(component));
-  } else {
+  } else if (await files.isTable(component)) {
     await host.insertTable(tag, await files.getTableRows(component));
+  } else {
+    await host.insertValue(tag, await files.getValueText(component));
   }
 }
 

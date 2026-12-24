@@ -1589,7 +1589,7 @@ class _FakeWebClient(calkit.overleaf.WebClient):
         self.files = files
         self.uploads: list[str] = []
 
-    def download(self, project_id: str) -> bytes:
+    def download(self, project_id: str, timeout: float = 300) -> bytes:
         import zipfile
 
         buf = io.BytesIO()
@@ -1911,7 +1911,7 @@ def test_overleaf_sync_with_session(tmp_dir, monkeypatch):
     download = overleaf.download
     downloads = []
 
-    def racing_download(project_id):
+    def racing_download(project_id, timeout=300):
         downloads.append(project_id)
         if len(downloads) == 2:
             overleaf.files["refs.bib"] = (
@@ -2010,7 +2010,7 @@ class _GitOverleaf(_FakeWebClient):
             if isinstance(obj, git.Blob)
         }
 
-    def download(self, project_id: str) -> bytes:
+    def download(self, project_id: str, timeout: float = 300) -> bytes:
         self._read()
         return super().download(project_id)
 

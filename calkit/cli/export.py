@@ -773,11 +773,21 @@ def export_google_docs(
     url: GoogleUrl,
     outputs: GoogleOutputs = [],
     edit_time_path: GoogleEditTimePath = None,
+    comments: Annotated[
+        bool,
+        typer.Option("--comments", help="Keep its comments in Markdown."),
+    ] = False,
 ) -> None:
     """Export a Google Docs document."""
     from calkit.google import export_file
 
-    export_file(url, "document", outputs, edit_time_path=edit_time_path)
+    export_file(
+        url,
+        "document",
+        outputs,
+        edit_time_path=edit_time_path,
+        comments=comments,
+    )
 
 
 @export_app.command(name="google-sheets")

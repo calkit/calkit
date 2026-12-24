@@ -1625,6 +1625,7 @@ def get_overleaf_sync_statuses(
     pull: bool = True,
     overleaf_files: dict[str, str] | None = None,
     overleaf_texts: dict[str, str] | None = None,
+    wait: bool = True,
 ) -> list[dict]:
     """What a sync of each folder of a checkout synced with Overleaf would
     do, after pulling from Overleaf, as the hub's status reports it,
@@ -1713,7 +1714,9 @@ def get_overleaf_sync_statuses(
                 pulled = (pull and not fresh) or not os.path.isdir(
                     os.path.join(clone_path, ".git")
                 )
-                with calkit.overleaf.lock(project_id, lambda _: None):
+                with calkit.overleaf.lock(
+                    project_id, lambda _: None, wait=wait
+                ):
                     if (
                         pulled
                         and overleaf_files is not None

@@ -35,6 +35,29 @@ the one it'd be exported as, e.g., `paper/paper.pdf`,
 with the stage that builds it;
 one built into a site, e.g., with Quarto or MyST, is listed by its source.
 
+## Editing and suggesting
+
+<!-- TODO: needs human review -->
+
+Quarto, Typst, MyST, and Markdown documents can be edited in the hub.
+Unsaved edits are kept in the browser between visits.
+
+Collaborators who can write to the project are editing:
+they save to its default branch.
+They can switch to suggesting from the editor's toolbar.
+Anyone else asked to suggest changes is suggesting:
+they save to a suggestion, a branch of their own,
+which they can pull the default branch into when it has changes
+they don't have.
+Comments made in the editor go in the suggestion too,
+since they're kept in the document's source.
+When they're done, **Submit** opens a pull request for you to review and
+merge.
+
+To ask someone for comments, suggestions, or edits,
+select **Share** in the viewer or editor.
+See [collaboration](../collaboration/index.md) for examples.
+
 ## Citing project components
 
 <!-- TODO: needs human review -->

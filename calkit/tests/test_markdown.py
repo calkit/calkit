@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pytest
 
 from calkit.markdown import (
     MarkdownParseError,
+    get_shown_values,
     parse_attrs,
     parse_markdown,
 )
@@ -638,6 +640,38 @@ def test_markdown_pdf(tmp_path, monkeypatch):
     lua = image_prefix_filter("../../docs/doc")
     assert 'local prefix = "../../docs/doc"' in lua
     assert 'el.src = prefix .. "/" .. el.src' in lua
+
+
+def test_declare_unicode():
+    from calkit.markdown import declare_unicode
+
+    def get_tex(text: str) -> str:
+        return (
+            "\\documentclass{article}\n\\begin{document}\n"
+            f"{text}\n\\end{{document}}\n"
+        )
+
+    # What pdfLaTeX already has, or nothing does, is left alone
+    for text in ["Plain", "Caf\u00e9 \u201cquoted\u201d \u00b0", "\u4e2d"]:
+        assert declare_unicode(get_tex(text)) == get_tex(text)
+    assert declare_unicode("No document \U0001f389") == (
+        "No document \U0001f389"
+    )
+    # An emoji with a skin tone, math, and a line of a folder tree
+    text = "\U0001f389 \U0001f44d\U0001f3fd \u2264 5 m\u207b\u00b9 \u2514\u2500\u2500"
+    tex = declare_unicode(get_tex(text))
+    head, body = tex.split("\n\\begin{document}")
+    assert body == get_tex(text).split("\n\\begin{document}")[1]
+    for package in ["amssymb", "pmboxdraw", "twemojis"]:
+        assert f"\\usepackage{{{package}}}" in head
+    assert r"\texttwemoji{1f389}" in head
+    assert r"\DeclareUnicodeCharacter{1F3FD}{}" in head
+    assert r"\ensuremath{\leq}" in head
+    # On nothing, since two in a row would otherwise be an error
+    assert r"\ensuremath{{}^-}" in head
+    assert "\u00b9" not in head
+    # Only what's there needs to be found
+    assert "twemojis" not in declare_unicode(get_tex("\u2264"))
 
 
 def test_expand_ck_info_env_conflict(tmp_path, monkeypatch):
@@ -2170,3 +2204,23 @@ def test_image_sources(tmp_path, monkeypatch):
     )
     with pytest.raises(MarkdownParseError, match="two different sources"):
         expand_ck_info(ck_info)
+
+
+def test_get_shown_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # The cache's directory keeps itself out of Git, in the working
+    # directory or another project's, even if it was there already
+    monkeypatch.chdir(tmp_path)
+    fpath = tmp_path / "README.md"
+    fpath.write_text("# Hi\n")
+    for project_dir in [None, str(tmp_path / "sub")]:
+        local_dir = Path(project_dir or ".") / ".calkit" / "local"
+        for exists in [False, True]:
+            if exists:
+                (local_dir / ".gitignore").unlink()
+                (local_dir / "markdown-values.json").unlink()
+            assert (
+                get_shown_values(str(fpath), "README.md", {}, project_dir)
+                == []
+            )
+            assert (local_dir / "markdown-values.json").is_file()
+            assert (local_dir / ".gitignore").read_text() == "*\n"

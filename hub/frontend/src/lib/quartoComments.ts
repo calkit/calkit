@@ -27,6 +27,9 @@ export interface QmdThread {
   line: number
   start: number
   end: number
+  // The line its marks end in, where replies are on lines of their own,
+  // if not the one they start in
+  endLine?: number
 }
 
 export const COMMENT_CLASS = "quarto-edit-comment"
@@ -59,7 +62,7 @@ interface Mark {
 }
 
 // Lines of front matter and code blocks, from 1
-function codeLines(lines: string[]): Set<number> {
+export function codeLines(lines: string[]): Set<number> {
   const out = new Set<number>()
   if (lines.length && lines[0].trimEnd() === "---") {
     const end = lines.findIndex(
@@ -231,9 +234,13 @@ export function parseComments(text: string): QmdThread[] {
   const lines = text.split("\n")
   const code = codeLines(lines)
   const out: QmdThread[] = []
+  // Replies read with their thread, by line and where they start
+  const taken = new Set<string>()
   lines.forEach((line, k) => {
     if (code.has(k + 1) || !line.includes("[")) return
-    const marks = findMarks(line)
+    const marks = findMarks(line).filter(
+      (m) => !taken.has(`${k + 1}:${m.start}`),
+    )
     let i = 0
     while (i < marks.length) {
       let mark = marks[i]
@@ -276,19 +283,69 @@ export function parseComments(text: string): QmdThread[] {
         thread.end = marks[i].end
         i++
       }
+      // Replies may each be on a line of their own after it, where it
+      // ends its line, as calkit/quarto.py reads them
+      let endLine = k + 1
+      while (
+        thread.id &&
+        !lines[endLine - 1].slice(thread.end).trim() &&
+        endLine < lines.length &&
+        !code.has(endLine + 1)
+      ) {
+        const below = lines[endLine]
+        let at = below.length - below.replace(/^[ \t>]+/, "").length
+        const replies: Mark[] = []
+        for (const m of findMarks(below)) {
+          if (
+            m.start !== at ||
+            m.kind !== "comment" ||
+            get(m.attrs, "reply-to") !== thread.id
+          ) {
+            break
+          }
+          replies.push(m)
+          at = m.end
+        }
+        if (!replies.length) break
+        endLine++
+        for (const m of replies) {
+          thread.entries.push(
+            toEntry(m, ["author", "email", "date", "reply-to"]),
+          )
+          taken.add(`${endLine}:${m.start}`)
+        }
+        thread.end = at
+      }
+      if (endLine !== k + 1) thread.endLine = endLine
       out.push(thread)
     }
   })
   return out
 }
 
-export function renderComment(t: QmdThread): string {
+// A thread's marks, with a separator before each reply, e.g., a line break
+export function renderComment(t: QmdThread, sep = ""): string {
+  // Without a backtick, between which knitr and Jupyter run inline code
+  // even escaped, or a shortcode's braces, which Quarto runs
   const escapeText = (s: string) =>
-    s.split(/\s+/).filter(Boolean).join(" ").replace(ESCAPED, "\\$&")
+    s
+      .split(/\s+/)
+      .filter(Boolean)
+      .join(" ")
+      .replace(/`/g, "\u02cb")
+      .replace(/\{(?=\{)/g, "{\u200b")
+      .replace(ESCAPED, "\\$&")
   const renderAttrs = (ident: string | null, attrs: [string, string][]) => {
     const parts = ident ? [`#${ident}`] : []
     for (const [k, v] of attrs) {
-      parts.push(`${k}="${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`)
+      // On one line, without a backtick or a shortcode's braces, as in text
+      const value = v
+        .split(/\s+/)
+        .filter(Boolean)
+        .join(" ")
+        .replace(/`/g, "\u02cb")
+        .replace(/\{(?=\{)/g, "{\u200b")
+      parts.push(`${k}="${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`)
     }
     return parts.length ? `{${parts.join(" ")}}` : ""
   }
@@ -307,7 +364,7 @@ export function renderComment(t: QmdThread): string {
       attrs.push(...t.attrs)
     }
     attrs.push(...e.attrs)
-    out += `[>> ${escapeText(e.text)}]${renderAttrs(i ? null : t.id, attrs)}`
+    out += `${i ? sep : ""}[>> ${escapeText(e.text)}]${renderAttrs(i ? null : t.id, attrs)}`
   })
   return out
 }
@@ -336,6 +393,112 @@ export function findComment(
         (where.line !== undefined && t.line === where.line),
     ) ?? null
   )
+}
+
+// What an insert or delete mark's text can't have, which Markdown would
+// read as markup the mark would split, or as the mark's end
+const UNMARKABLE = /[\\[\]`*_$\{\}"<>~^@|]/
+// What starts a block on a line, e.g., a heading or list item, which stays
+// outside a mark on the rest of it
+const BLOCK_LEAD = /^\s*(#{1,6}\s+|[-*+]\s+|\d+[.)]\s+|>\s+)?/
+
+// A file's text with suggested changes written as editorial marks, so it
+// renders with them tracked: words put in as inserted, and words taken
+// out as deleted, where a mark can go, i.e., on a prose line changed to
+// another, or put in, outside code, math, and the like. Anywhere else,
+// the text is as changed. Each change gives its lines in the text, from a
+// line numbered from 1, and those it replaced.
+export function markChanges(
+  text: string,
+  changes: { newStart: number; oldLines: string[]; newLines: string[] }[],
+): string {
+  // The longest run of tokens two lines share, in order, as pairs of
+  // their places in each
+  const getCommon = (a: string[], b: string[]): [number, number][] => {
+    const n = Array.from({ length: a.length + 1 }, () =>
+      new Array<number>(b.length + 1).fill(0),
+    )
+    for (let i = a.length - 1; i >= 0; i--) {
+      for (let j = b.length - 1; j >= 0; j--) {
+        n[i][j] =
+          a[i] === b[j]
+            ? n[i + 1][j + 1] + 1
+            : Math.max(n[i + 1][j], n[i][j + 1])
+      }
+    }
+    const pairs: [number, number][] = []
+    for (let i = 0, j = 0; i < a.length && j < b.length; ) {
+      if (a[i] === b[j]) pairs.push([i++, j++])
+      else if (n[i + 1][j] >= n[i][j + 1]) i++
+      else j++
+    }
+    return pairs
+  }
+  // With the space around what's marked left outside the mark
+  const mark = (kind: "++" | "--", words: string) => {
+    const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(words)
+    return m?.[2] ? `${m[1]}[${kind} ${m[2]}]${m[3]}` : words
+  }
+  const lines = text.split("\n")
+  const code = codeLines(lines)
+  for (const { newStart, oldLines, newLines } of changes) {
+    // Only where each line has the one it replaced, or replaced none
+    if (oldLines.length && oldLines.length !== newLines.length) continue
+    newLines.forEach((line, k) => {
+      const i = newStart + k
+      if (
+        lines[i - 1] !== line ||
+        code.has(i) ||
+        !line.trim() ||
+        NOT_PROSE.test(line)
+      ) {
+        return
+      }
+      const lead = BLOCK_LEAD.exec(line)?.[0] ?? ""
+      const body = line.slice(lead.length)
+      if (!oldLines.length) {
+        if (!UNMARKABLE.test(body)) lines[i - 1] = lead + mark("++", body)
+        return
+      }
+      const old = oldLines[k]
+      if ((BLOCK_LEAD.exec(old)?.[0] ?? "") !== lead) return
+      // Where a mark can't go in the line, e.g., in code or another mark
+      const taken: [number, number][] = findMarks(body).map((m) => [
+        m.start,
+        m.end,
+      ])
+      for (const m of body.matchAll(PROTECTED)) {
+        taken.push([m.index, m.index + m[0].length])
+      }
+      const a = old.slice(lead.length).split(/(\s+)/)
+      const b = body.split(/(\s+)/)
+      let out = ""
+      let [i0, j0, pos] = [0, 0, 0]
+      for (const [ia, jb] of [...getCommon(a, b), [a.length, b.length]]) {
+        const gone = a.slice(i0, ia).join("")
+        const added = b.slice(j0, jb).join("")
+        if (gone || added) {
+          const end = pos + added.length
+          if (
+            UNMARKABLE.test(gone + added) ||
+            taken.some(([s, e]) => s < end && pos < e) ||
+            taken.some(([s, e]) => s < pos && pos < e)
+          ) {
+            return
+          }
+          out += mark("--", gone) + mark("++", added)
+          pos = end
+        }
+        if (jb < b.length) {
+          out += b[jb]
+          pos += b[jb].length
+        }
+        ;[i0, j0] = [ia + 1, jb + 1]
+      }
+      lines[i - 1] = lead + out
+    })
+  }
+  return lines.join("\n")
 }
 
 // Where a highlight's text is on a line, outside marks, code, and the
@@ -375,6 +538,30 @@ export function addComment(
     !code.has(i) &&
     lines[i - 1].trim() !== "" &&
     !NOT_PROSE.test(lines[i - 1])
+  // One on nothing goes at the top, in a paragraph of its own under any
+  // front matter, as calkit/quarto.py puts it
+  if (!line && !thread.highlight) {
+    const fmEnd =
+      lines[0]?.trimEnd() === "---"
+        ? lines.findIndex(
+            (l, i) => i > 0 && (l.trimEnd() === "---" || l.trimEnd() === "..."),
+          )
+        : -1
+    const nFm = fmEnd > 0 ? fmEnd + 1 : 0
+    const rendered = renderComment({ ...thread, line: 0, start: 0, end: 0 })
+    const before = nFm ? [""] : []
+    const after = lines[nFm]?.trim() ? [""] : []
+    lines.splice(nFm, 0, ...before, rendered, ...after)
+    return {
+      text: lines.join("\n"),
+      thread: {
+        ...thread,
+        line: nFm + before.length + 1,
+        start: 0,
+        end: rendered.length,
+      },
+    }
+  }
   let first = Math.max(line, 1)
   while (first <= lines.length && !isProse(first)) first++
   if (first > lines.length) {
@@ -447,8 +634,10 @@ export function addComment(
   }
 }
 
-// A thread changed, giving it an ID if it had none, or removed with no
-// change, keeping the text it highlighted
+// A thread changed, giving it an ID if it had none, with each reply on a
+// line of its own where a line can end, i.e., not in a heading or table
+// row, or before more of its line, or removed with no change, keeping the
+// text it highlighted
 export function editComment(
   text: string,
   thread: QmdThread,
@@ -456,6 +645,8 @@ export function editComment(
 ): string {
   const lines = text.split("\n")
   const src = lines[thread.line - 1]
+  const endLine = thread.endLine ?? thread.line
+  const rest = lines[endLine - 1].slice(thread.end)
   let { start } = thread
   let replacement: string
   if (change === null) {
@@ -464,19 +655,35 @@ export function editComment(
       !replacement &&
       start > 0 &&
       src[start - 1] === " " &&
-      (thread.end === src.length || " .,;:!?)".includes(src[thread.end]))
+      (!rest || " .,;:!?)".includes(rest[0]))
     ) {
       start--
     }
   } else {
     const changed = change(thread)
-    replacement = renderComment({
-      ...changed,
-      id: changed.id ?? newCommentId(),
-    })
+    // Indented to stay in a list item or quote
+    const lead = /^(\s*>\s?)*\s*(([-*+]|\d+[.)])\s+)?/.exec(src)?.[0] ?? ""
+    // A line under it of only = or - makes it a heading, and a | may make
+    // it a table's row
+    const below = lines[endLine] ?? ""
+    const sep =
+      !rest.trim() &&
+      !/^\s*#/.test(src) &&
+      !NOT_PROSE.test(src) &&
+      !src.includes("|") &&
+      !/^\s*(=+|-+)\s*$/.test(below)
+        ? `\n${lead.replace(/[^>\s]/g, " ")}`
+        : ""
+    replacement = renderComment(
+      { ...changed, id: changed.id ?? newCommentId() },
+      sep,
+    )
   }
-  lines[thread.line - 1] =
-    src.slice(0, start) + replacement + src.slice(thread.end)
+  lines.splice(
+    thread.line - 1,
+    endLine - thread.line + 1,
+    src.slice(0, start) + replacement + rest,
+  )
   return lines.join("\n")
 }
 

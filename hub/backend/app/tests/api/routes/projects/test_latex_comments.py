@@ -86,6 +86,7 @@ def test_latex_comments(
     with (
         patch(f"{MODULE}.app.projects.get_project", return_value=project),
         patch(f"{MODULE}.get_repo", return_value=repo),
+        patch(f"{MODULE}.add_todo") as add_todo,
     ):
         # The threads in the source are placed on the PDF
         resp = client.get(
@@ -143,6 +144,14 @@ def test_latex_comments(
         assert (tc.highlight, tc.highlight_occ) == ("the wake recovers", 1)
         assert main[tc.lineno - 1 + tc.nlines].startswith("The model fits")
         assert tc.entries[0].email and tc.id == new["id"]
+        # It's a to-do for the project's writers, found by its thread
+        (todo,) = [call.args[1] for call in add_todo.call_args_list]
+        assert (todo.kind, todo.comment_state) == ("comment", "in_source")
+        assert (todo.thread_id, todo.body) == (tc.id, "How quickly?")
+        assert (todo.doc_path, todo.path) == (
+            "paper/main.pdf",
+            "paper/main.tex",
+        )
         # It's a commit on the branch, authored by the commenter, and the
         # rest of the file is untouched
         commit = origin.commit(branch)

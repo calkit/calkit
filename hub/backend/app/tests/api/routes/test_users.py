@@ -1,3 +1,4 @@
+import base64
 import uuid
 from datetime import datetime
 from types import SimpleNamespace
@@ -2329,6 +2330,21 @@ def test_user_google_presentations(
                 "modified_time": "t3",
             }
 
+        def get_document(self, document_id):
+            return {"revision_id": "r1", "n_tabs": 1, "body": {"content": []}}
+
+        def edit_document(
+            self, document_id, requests, revision_id, image_urls
+        ):
+            # They can be copied until this is done
+            for url in image_urls.values():
+                fpath = url.removeprefix("https://objects.test/").split("?")[0]
+                calls.append(("image", memory_fs.cat_file(fpath)))
+            if revision_id != "r1":
+                raise gs.GoogleError("Edited meanwhile", 409)
+            calls.append(("edits", requests))
+            return info
+
         def export_file(self, file_id, mime_type):
             pptx = gs.FILE_KINDS["presentation"].export_mime_types[".pptx"]
             if mime_type == pptx:
@@ -2472,6 +2488,50 @@ def test_user_google_presentations(
             params={"format": "docx"},
         )
         assert r.status_code == 422
+        # A document can be edited, unless someone else has meanwhile
+        docs_base = "/user/google/docs"
+        r = client.get(f"{docs_base}/{pid}", headers=normal_user_token_headers)
+        assert r.status_code == 200, r.text
+        assert r.json()["revision_id"] == "r1"
+        edits = [{"insertText": {"location": {"index": 1}, "text": "a"}}]
+        for revision_id, status_code in [("r1", 200), ("r0", 409)]:
+            r = client.post(
+                f"{docs_base}/{pid}/edits",
+                headers=normal_user_token_headers,
+                json={"requests": edits, "revision_id": revision_id},
+            )
+            assert r.status_code == status_code, r.text
+        assert calls.count(("edits", edits)) == 1
+        # Images are only kept until Google has copied them, even if it
+        # refuses the edits
+        for revision_id, status_code in [("r1", 200), ("r0", 409)]:
+            r = client.post(
+                f"{docs_base}/{pid}/edits",
+                headers=normal_user_token_headers,
+                json={
+                    "requests": edits,
+                    "revision_id": revision_id,
+                    "images": {
+                        "../figures/a.png": base64.b64encode(b"A").decode(),
+                        "b.jpg": base64.b64encode(b"B").decode(),
+                    },
+                },
+            )
+            assert r.status_code == status_code, r.text
+            assert not memory_fs.find(figures_dir)
+        assert calls.count(("image", b"A")) == 2
+        assert calls.count(("image", b"B")) == 2
+        for path, content in [("a.svg", "QQ=="), ("a.png", "not base64")]:
+            r = client.post(
+                f"{docs_base}/{pid}/edits",
+                headers=normal_user_token_headers,
+                json={
+                    "requests": edits,
+                    "revision_id": "r1",
+                    "images": {path: content},
+                },
+            )
+            assert r.status_code == 422, r.text
         # What it shows can be found, and values and tables put in, with
         # only the kinds released CLIs know unless more are asked for
         r = client.get(

@@ -11,7 +11,7 @@
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
 | [`init`](#top-command-init)                      | Initialize the current working directory.                                                                    |
 | [`clone`](#top-command-clone)                    | Clone or download a copy of a project.                                                                       |
-| [`status\|st`](#top-command-status-st)           | View status (project, version control, and/or pipeline).                                                     |
+| [`status\|st`](#top-command-status-st)           | View status (project, version control, syncs, and/or pipeline).                                              |
 | [`diff`](#top-command-diff)                      | Get a unified Git and DVC diff.                                                                              |
 | [`add`](#top-command-add)                        | Add paths to the repo.                                                                                       |
 | [`commit`](#top-command-commit)                  | Commit a change to the repo.                                                                                 |
@@ -110,7 +110,7 @@ Options:
 
 ### `calkit status|st`
 
-View status (project, version control, and/or pipeline).
+View status (project, version control, syncs, and/or pipeline).
 
 Usage:
 
@@ -126,11 +126,11 @@ Arguments:
 
 Options:
 
-| Option             | Type      | Required | Default | Description                                                                                                                                                                                           |
-| ------------------ | --------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--category`, `-c` | list[str] | no       |         | Status categories to show: project, questions, git, dvc, pipeline, or imports. By default, all but imports are shown, since checking imports asks each one's source. Can be specified multiple times. |
-| `--no-env-check`   | boolean   | no       | False   | Skip environment checks. Note that this may produce an inaccurate pipeline status if materialized environments have changed.                                                                          |
-| `--json`           | boolean   | no       | False   | Output status as JSON.                                                                                                                                                                                |
+| Option             | Type      | Required | Default | Description                                                                                                                                                                                                                                                                                                  |
+| ------------------ | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--category`, `-c` | list[str] | no       |         | Status categories to show: project, questions, git, dvc, pipeline, syncs, or imports. By default, all but imports are shown, since checking imports asks each one's source. Naming syncs asks each system for new edits, which is otherwise done at most every few minutes. Can be specified multiple times. |
+| `--no-env-check`   | boolean   | no       | False   | Skip environment checks. Note that this may produce an inaccurate pipeline status if materialized environments have changed.                                                                                                                                                                                 |
+| `--json`           | boolean   | no       | False   | Output status as JSON.                                                                                                                                                                                                                                                                                       |
 
 <a id="top-command-diff"></a>
 
@@ -899,6 +899,7 @@ Create a new Calkit object.
 | [`presentation\|pres`](#subcommand-new-create-presentation-pres)          | Declare a new presentation, or, with a template, create one.                                                                                                 |
 | [`document\|doc`](#subcommand-new-create-document-doc)                    | Create a new document and a stage that builds it.                                                                                                            |
 | [`google-slides`](#subcommand-new-create-google-slides)                   | Create a Google Slides presentation and add it to the project, with a stage that exports it.                                                                 |
+| [`google-docs-sync`](#subcommand-new-create-google-docs-sync)             | Keep a Markdown file the same as a Google Docs document, so it can be edited in either place.                                                                |
 | [`question`](#subcommand-new-create-question)                             | Add a new question.                                                                                                                                          |
 | [`subproject`](#subcommand-new-create-subproject)                         | Create a subproject in a folder of this project.                                                                                                             |
 | [`ref-value`](#subcommand-new-create-ref-value)                           | Record a value a document quotes from a reference, to cite with \ckrefval.                                                                                   |
@@ -1127,6 +1128,35 @@ Options:
 | `--figure`    | list[str] | no       |         | Project figure to put in it, a PNG, JPEG, or GIF.                            |
 | `--no-pptx`   | boolean   | no       | False   | Don't keep a PowerPoint copy in the project.                                 |
 | `--no-commit` | boolean   | no       | False   |                                                                              |
+
+<a id="subcommand-new-create-google-docs-sync"></a>
+
+#### `calkit new|create google-docs-sync`
+
+Keep a Markdown file the same as a Google Docs document, so it can be edited in either place.
+
+The file is written from the document, and 'calkit sync' then brings edits in from Google Docs and sends the project's. To only bring them in, use 'calkit import google-docs'.
+
+Usage:
+
+```text
+calkit new|create google-docs-sync [OPTIONS] URL PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                                                    |
+| -------- | ---- | -------- | ------- | -------------------------------------------------------------- |
+| `url`    | str  | yes      |         | The document's URL.                                            |
+| `path`   | str  | yes      |         | Markdown file to keep the same as it, e.g., 'docs/methods.md'. |
+
+Options:
+
+| Option          | Type    | Required | Default | Description                                        |
+| --------------- | ------- | -------- | ------- | -------------------------------------------------- |
+| `--no-comments` | boolean | no       | False   | Leave its comments out of the file.                |
+| `--overwrite`   | boolean | no       | False   | Replace a file that's different from the document. |
+| `--no-commit`   | boolean | no       | False   |                                                    |
 
 <a id="subcommand-new-create-question"></a>
 
@@ -2606,32 +2636,33 @@ Options:
 
 List Calkit objects.
 
-| Command                                                         | Description                                                                                    |
-| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| [`notebooks\|nb`](#subcommand-list-ls-notebooks-nb)             | List notebooks in the project.                                                                 |
-| [`figures\|figs`](#subcommand-list-ls-figures-figs)             | List figures in the project.                                                                   |
-| [`datasets`](#subcommand-list-ls-datasets)                      | List datasets in the project.                                                                  |
-| [`results`](#subcommand-list-ls-results)                        | List results in the project.                                                                   |
-| [`presentations\|pres`](#subcommand-list-ls-presentations-pres) | List presentations in the project.                                                             |
-| [`tables\|tbls`](#subcommand-list-ls-tables-tbls)               | List tables in the project.                                                                    |
-| [`questions\|q`](#subcommand-list-ls-questions-q)               | List the project's questions (1-indexed).                                                      |
-| [`comments`](#subcommand-list-ls-comments)                      | List review comment threads in LaTeX, Typst, Markdown, and Quarto documents.                   |
-| [`publications\|pubs`](#subcommand-list-ls-publications-pubs)   | List publications in the project.                                                              |
-| [`misc`](#subcommand-list-ls-misc)                              | List misc artifacts in the project, i.e., attributed paths that aren't one of the typed kinds. |
-| [`references\|refs`](#subcommand-list-ls-references-refs)       | List reference collections in the project.                                                     |
-| [`environments\|envs`](#subcommand-list-ls-environments-envs)   | List environments in the project.                                                              |
-| [`requirements\|reqs`](#subcommand-list-ls-requirements-reqs)   | List what a machine needs to run the project.                                                  |
-| [`templates`](#subcommand-list-ls-templates)                    | List all available Calkit templates, grouped by kind.                                          |
-| [`installed`](#subcommand-list-ls-installed)                    | List apps installed on this machine that Calkit can install.                                   |
-| [`installers`](#subcommand-list-ls-installers)                  | List apps with a registered native installer.                                                  |
-| [`procedures`](#subcommand-list-ls-procedures)                  | List procedures in the current project.                                                        |
-| [`releases`](#subcommand-list-ls-releases)                      | List releases.                                                                                 |
-| [`stages`](#subcommand-list-ls-stages)                          | List pipeline stages, including subprojects'.                                                  |
-| [`subprojects`](#subcommand-list-ls-subprojects)                | List subprojects, including nested ones, by path.                                              |
-| [`latex-diffs`](#subcommand-list-ls-latex-diffs)                | List the LaTeX diffs the pipeline keeps and whether each is current.                           |
-| [`remotes`](#subcommand-list-ls-remotes)                        | List Git and DVC remotes.                                                                      |
-| [`imports`](#subcommand-list-ls-imports)                        | List everything in the project that was imported from elsewhere.                               |
-| [`kits`](#subcommand-list-ls-kits)                              | List the kits created from this project, newest first.                                         |
+| Command                                                         | Description                                                                                                                               |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| [`notebooks\|nb`](#subcommand-list-ls-notebooks-nb)             | List notebooks in the project.                                                                                                            |
+| [`figures\|figs`](#subcommand-list-ls-figures-figs)             | List figures in the project.                                                                                                              |
+| [`datasets`](#subcommand-list-ls-datasets)                      | List datasets in the project.                                                                                                             |
+| [`results`](#subcommand-list-ls-results)                        | List results in the project.                                                                                                              |
+| [`documents\|docs`](#subcommand-list-ls-documents-docs)         | List documents in the project, including publications and presentations, each with which it is, and those synced with, e.g., Google Docs. |
+| [`presentations\|pres`](#subcommand-list-ls-presentations-pres) | List presentations in the project.                                                                                                        |
+| [`tables\|tbls`](#subcommand-list-ls-tables-tbls)               | List tables in the project.                                                                                                               |
+| [`questions\|q`](#subcommand-list-ls-questions-q)               | List the project's questions (1-indexed).                                                                                                 |
+| [`comments`](#subcommand-list-ls-comments)                      | List review comment threads in LaTeX, Typst, Markdown, and Quarto documents.                                                              |
+| [`publications\|pubs`](#subcommand-list-ls-publications-pubs)   | List publications in the project.                                                                                                         |
+| [`misc`](#subcommand-list-ls-misc)                              | List misc artifacts in the project, i.e., attributed paths that aren't one of the typed kinds.                                            |
+| [`references\|refs`](#subcommand-list-ls-references-refs)       | List reference collections in the project.                                                                                                |
+| [`environments\|envs`](#subcommand-list-ls-environments-envs)   | List environments in the project.                                                                                                         |
+| [`requirements\|reqs`](#subcommand-list-ls-requirements-reqs)   | List what a machine needs to run the project.                                                                                             |
+| [`templates`](#subcommand-list-ls-templates)                    | List all available Calkit templates, grouped by kind.                                                                                     |
+| [`installed`](#subcommand-list-ls-installed)                    | List apps installed on this machine that Calkit can install.                                                                              |
+| [`installers`](#subcommand-list-ls-installers)                  | List apps with a registered native installer.                                                                                             |
+| [`procedures`](#subcommand-list-ls-procedures)                  | List procedures in the current project.                                                                                                   |
+| [`releases`](#subcommand-list-ls-releases)                      | List releases.                                                                                                                            |
+| [`stages`](#subcommand-list-ls-stages)                          | List pipeline stages, including subprojects'.                                                                                             |
+| [`subprojects`](#subcommand-list-ls-subprojects)                | List subprojects, including nested ones, by path.                                                                                         |
+| [`latex-diffs`](#subcommand-list-ls-latex-diffs)                | List the LaTeX diffs the pipeline keeps and whether each is current.                                                                      |
+| [`remotes`](#subcommand-list-ls-remotes)                        | List Git and DVC remotes.                                                                                                                 |
+| [`imports`](#subcommand-list-ls-imports)                        | List everything in the project that was imported from elsewhere.                                                                          |
+| [`kits`](#subcommand-list-ls-kits)                              | List the kits created from this project, newest first.                                                                                    |
 
 <a id="subcommand-list-ls-notebooks-nb"></a>
 
@@ -2710,6 +2741,25 @@ Options:
 | `--json`          | boolean | no       | False   | Output result as JSON.                                          |
 | `--declared-only` | boolean | no       | False   | Only list results declared in calkit.yaml; skip auto-detection. |
 | `--status`, `-s`  | boolean | no       | False   | Also say whether each result's stage is up to date.             |
+
+<a id="subcommand-list-ls-documents-docs"></a>
+
+#### `calkit list|ls documents|docs`
+
+List documents in the project, including publications and presentations, each with which it is, and those synced with, e.g., Google Docs.
+
+Usage:
+
+```text
+calkit list|ls documents|docs [OPTIONS]
+```
+
+Options:
+
+| Option           | Type    | Required | Default | Description                                           |
+| ---------------- | ------- | -------- | ------- | ----------------------------------------------------- |
+| `--status`, `-s` | boolean | no       | False   | Also say whether each document's stage is up to date. |
+| `--json`         | boolean | no       | False   | Output result as JSON.                                |
 
 <a id="subcommand-list-ls-presentations-pres"></a>
 
@@ -3612,6 +3662,7 @@ Options:
 | `--figure`       | list[str] | no       |         | Project figure to put in it, a PNG, JPEG, or GIF.                                     |
 | `--kind`         | str       | no       |         | Kind of presentation, either 'slides' or 'poster'.                                    |
 | `--no-commit`    | boolean   | no       | False   |                                                                                       |
+| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
 
 <a id="subcommand-import-google-drawings"></a>
 
@@ -3638,6 +3689,7 @@ Options:
 | `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
 | `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
 | `--no-commit`    | boolean   | no       | False   |                                                                                       |
+| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
 
 <a id="subcommand-import-google-docs"></a>
 
@@ -3664,6 +3716,8 @@ Options:
 | `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
 | `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
 | `--no-commit`    | boolean   | no       | False   |                                                                                       |
+| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
+| `--no-comments`  | boolean   | no       | False   | Leave its comments out of Markdown.                                                   |
 
 <a id="subcommand-import-google-sheets"></a>
 
@@ -3690,6 +3744,7 @@ Options:
 | `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
 | `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
 | `--no-commit`    | boolean   | no       | False   |                                                                                       |
+| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
 
 <a id="command-group-office"></a>
 
@@ -4138,6 +4193,7 @@ Options:
 | ------------------ | --------- | -------- | ------- | ------------------------------------------------------------- |
 | `--output`, `-o`   | list[str] | no       |         | File to export to, by extension, e.g., a .pdf, .png, or .csv. |
 | `--edit-time-path` | str       | no       |         | Where to record when it was last edited.                      |
+| `--comments`       | boolean   | no       | False   | Keep its comments in Markdown.                                |
 
 <a id="subcommand-export-google-sheets"></a>
 
@@ -6310,13 +6366,13 @@ Options:
 
 Sync with external systems.
 
-| Command                                 | Description                                          |
-| --------------------------------------- | ---------------------------------------------------- |
-| [`git`](#subcommand-sync-git)           | Sync the Git repository by pulling and then pushing. |
-| [`dvc`](#subcommand-sync-dvc)           | Sync the DVC repository by pulling and then pushing. |
-| [`all`](#subcommand-sync-all)           | Sync all registered systems.                         |
-| [`import`](#subcommand-sync-import)     | Pull an imported file from where it came from.       |
-| [`overleaf`](#subcommand-sync-overleaf) | Sync folders with Overleaf.                          |
+| Command                                 | Description                                                                                                           |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| [`git`](#subcommand-sync-git)           | Sync the Git repository by pulling and then pushing.                                                                  |
+| [`dvc`](#subcommand-sync-dvc)           | Sync the DVC repository by pulling and then pushing.                                                                  |
+| [`all`](#subcommand-sync-all)           | Sync everything that can be edited in more than one place, as 'calkit sync' does on its own, or only the paths given. |
+| [`import`](#subcommand-sync-import)     | Pull an imported file from where it came from.                                                                        |
+| [`overleaf`](#subcommand-sync-overleaf) | Sync folders with Overleaf.                                                                                           |
 
 <a id="subcommand-sync-git"></a>
 
@@ -6358,13 +6414,29 @@ Options:
 
 #### `calkit sync all`
 
-Sync all registered systems.
+Sync everything that can be edited in more than one place, as 'calkit sync' does on its own, or only the paths given.
+
+Commits edits to synced files, pulls from Git and DVC, merges in edits made in Google Docs and Overleaf and sends the project's, then pushes to Git and DVC. What isn't set up is skipped. Results aren't updated, so a document that shows out-of-date ones isn't sent, but a paper changed on Overleaf is rebuilt. Imports aren't updated.
 
 Usage:
 
 ```text
-calkit sync all
+calkit sync all [OPTIONS] [PATHS...]
 ```
+
+Arguments:
+
+| Argument | Type      | Required | Default | Description                                                                                       |
+| -------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------- |
+| `paths`  | list[str] | no       |         | Files or folders to sync, from 'syncs' or 'overleaf_sync' in calkit.yaml. Defaults to everything. |
+
+Options:
+
+| Option          | Type    | Required | Default | Description                                                                           |
+| --------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------- |
+| `--no-commit`   | boolean | no       | False   | Don't commit edits, or pull or push the project.                                      |
+| `--allow-stale` | boolean | no       | False   | Send documents even if they show out-of-date results.                                 |
+| `--any-branch`  | boolean | no       | False   | Sync documents even if the current branch is missing commits from the default branch. |
 
 <a id="subcommand-sync-import"></a>
 

@@ -27,7 +27,13 @@ interface Options {
   // Whether a text file can be edited and saved, rather than only read
   isEditable: (path: string) => boolean
   // Commits files, by default to the branch being edited
-  saveFiles?: (files: SavedFile[], message: string) => Promise<void>
+  saveFiles?: (
+    files: SavedFile[],
+    message: string,
+    base: string | null,
+  ) => Promise<void>
+  // What saving builds on, by default origin's head of that branch
+  fetchHead?: () => Promise<string | null>
   // For analytics, e.g., "Quarto"
   editorName: string
 }
@@ -44,6 +50,7 @@ const useGitBuffers = ({
   enabled,
   isEditable,
   saveFiles,
+  fetchHead,
   editorName,
 }: Options) => {
   const showToast = useCustomToast()
@@ -104,6 +111,7 @@ const useGitBuffers = ({
   }
   const fetchRemoteHead = async (): Promise<string | null> => {
     try {
+      if (fetchHead) return await fetchHead()
       const head = await ProjectsService.getProjectGitRemoteHead({
         owner_name: ownerName,
         project_name: projectName,
@@ -115,7 +123,8 @@ const useGitBuffers = ({
   }
   // Poll origin for others' pushes, and check at once when something done
   // in the app may have pushed, e.g., a comment made in the document viewer,
-  // or when coming back to the page from elsewhere
+  // or when coming back to the page from elsewhere, e.g., another window
+  // beside it, which hiding and showing the page doesn't tell of
   // biome-ignore lint/correctness/useExhaustiveDependencies: polls for this project while enabled
   useEffect(() => {
     if (!enabled) return
@@ -141,7 +150,9 @@ const useGitBuffers = ({
       if (document.visibilityState === "visible") void check()
     }
     document.addEventListener("visibilitychange", onVisible)
+    window.addEventListener("focus", onVisible)
     return () => {
+      window.removeEventListener("focus", onVisible)
       cancelled = true
       window.clearInterval(timer)
       unsubscribe()
@@ -252,6 +263,29 @@ const useGitBuffers = ({
       setPulling(false)
     }
   }
+  // Unsaved text kept from an earlier visit, edited on `base`, merged with
+  // what the file has now, with conflict markers where they overlap, saying
+  // whether it could be, i.e., the file is loaded and can be edited
+  const restore = (path: string, base: string, text: string): boolean => {
+    const current = baseBuffersRef.current.get(path)
+    if (current === undefined || readOnlyRef.current.has(path)) return false
+    if (base === current) {
+      edit(path, text)
+      return true
+    }
+    const r = diff3Merge(
+      text.split("\n"),
+      base.split("\n"),
+      current.split("\n"),
+      {
+        excludeFalseConflicts: true,
+        label: { a: "You (unsaved)", b: "Latest from others" },
+      },
+    )
+    edit(path, r.result.join("\n"))
+    if (r.conflict) setConflicts((c) => new Set(c).add(path))
+    return true
+  }
   // Files with conflict markers left, which block saving
   const unresolved = () =>
     [...dirtyRef.current].filter((p) =>
@@ -315,7 +349,7 @@ const useGitBuffers = ({
             result = "behind"
             break
           }
-          await (saveFiles ?? commitFiles)([file], message)
+          await (saveFiles ?? commitFiles)([file], message, baseShaRef.current)
           baseBuffersRef.current.set(file.path, file.text)
           // TODO: have the hub say which commit it made, and on what, since
           // a push landing between it and this read is taken as ours
@@ -361,6 +395,7 @@ const useGitBuffers = ({
     mergeNonce,
     addFiles,
     edit,
+    restore,
     fetchRemoteHead,
     behind,
     pullUpdates,

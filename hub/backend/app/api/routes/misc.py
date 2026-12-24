@@ -105,6 +105,9 @@ class TemplatePublic(BaseModel):
     # The kinds of document it starts, e.g., slides, as publications' and
     # presentations' kinds are named, or None for a project template
     document_kinds: list[str] | None = None
+    # A project template's folder in its repo, if kept among others, which
+    # then comes without its history
+    subdir: str | None = None
 
 
 @router.get("/templates")
@@ -133,6 +136,7 @@ def get_templates(kind: str | None = None) -> list[TemplatePublic]:
             document_kinds=None
             if template.kind == "project"
             else template.get_document_kinds(),
+            subdir=getattr(template, "subdir", None),
         )
         for template in templates
     ]

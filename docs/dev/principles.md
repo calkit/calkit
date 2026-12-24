@@ -318,8 +318,7 @@ Calkit has to make integration so painless that it happens by default:
   after a one-time setup.
   When something has to be asked,
   it's asked once, when the answer pays off.
-- **Established tools show through; new ones stay underneath.**
-  <!-- TODO: needs human review -->
+- **Established tools show through; new ones stay underneath.** <!-- TODO: needs human review -->
   When people already use a tool, e.g., uv, Conda, or renv,
   its environment kind keeps its name and its own files,
   so they can bring what they know and have into a project.

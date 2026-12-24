@@ -500,6 +500,8 @@ def new_project(
                 if verbose:
                     typer.echo(f"Using known template {project}")
                 template_git_url = known.git_repo_url
+                # One kept in a folder of its repo, among others
+                template_subdir = template_subdir or known.subdir
             else:
                 typer.echo(f"Fetching Git repo URL for {project} from the hub")
                 try:
@@ -529,10 +531,23 @@ def new_project(
 
             with tempfile.TemporaryDirectory() as tmpdir:
                 clone_path = os.path.join(tmpdir, "template")
-                subprocess.run(
-                    ["git", "clone", template_git_url, clone_path],
-                    check=True,
+                # Only its latest files are copied, so without its history,
+                # unless its host can't clone that way
+                shallow = subprocess.run(
+                    [
+                        "git",
+                        "clone",
+                        "--depth",
+                        "1",
+                        template_git_url,
+                        clone_path,
+                    ]
                 )
+                if shallow.returncode != 0:
+                    subprocess.run(
+                        ["git", "clone", template_git_url, clone_path],
+                        check=True,
+                    )
                 git_rev = calkit.git.get_repo(clone_path).git.rev_parse("HEAD")
                 src_path = os.path.join(clone_path, template_subdir)
                 if not os.path.isdir(src_path):
@@ -1608,6 +1623,49 @@ def new_google_slides(
         stage_name=stage_name,
         figures=figures,
         presentation_kind=kind,
+        no_commit=no_commit,
+    )
+
+
+@new_app.command(name="google-docs-sync")
+def new_google_docs_sync(
+    url: Annotated[str, typer.Argument(help="The document's URL.")],
+    path: Annotated[
+        str,
+        typer.Argument(
+            help="Markdown file to keep the same as it, e.g., "
+            "'docs/methods.md'."
+        ),
+    ],
+    no_comments: Annotated[
+        bool,
+        typer.Option(
+            "--no-comments", help="Leave its comments out of the file."
+        ),
+    ] = False,
+    overwrite: Annotated[
+        bool,
+        typer.Option(
+            "--overwrite",
+            help="Replace a file that's different from the document.",
+        ),
+    ] = False,
+    no_commit: Annotated[bool, typer.Option("--no-commit")] = False,
+) -> None:
+    """Keep a Markdown file the same as a Google Docs document, so it can be
+    edited in either place.
+
+    The file is written from the document, and 'calkit sync' then brings
+    edits in from Google Docs and sends the project's. To only bring them in,
+    use 'calkit import google-docs'.
+    """
+    from calkit.syncs import new_google_docs_sync
+
+    new_google_docs_sync(
+        url,
+        path,
+        comments=not no_comments,
+        overwrite=overwrite,
         no_commit=no_commit,
     )
 

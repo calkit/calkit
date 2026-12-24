@@ -170,10 +170,11 @@ The error falls to \ckvalue[.2f]{results/metrics.json}{rmse}.
 \cktable{tables/summary.tex}
 ```
 
+<!-- TODO: needs human review -->
+
 - `\ckvalue[format]{path}{key}` prints a value from a JSON, YAML, or TOML
   file.
   Keys are separated by dots to reach into nested values, e.g., `fit.slope`.
-  <!-- TODO: needs human review -->
   For a value saved from a notebook cell, use the notebook's path,
   e.g., `\ckvalue[.3f]{fit-rates.ipynb}{k_25}`.
   See [saving values from cells](notebooks.md#saving-values-figures-and-tables-from-cells)
@@ -657,6 +658,10 @@ The metadata a thread can have:
   that the thread is about, and `occ`, which occurrence of that text it is.
   Without a highlight, a thread is about the whole paragraph.
 - `issue`: the URL of an issue that mirrors the thread, e.g., on GitHub.
+<!-- TODO: needs human review -->
+- `assignee`: the one person who should address it,
+by email or Calkit account name, e.g., from a comment assigned in Word or
+Google Docs.
 <!-- TODO: needs human review -->
 - `overleaf`: the ID of the Overleaf comment thread it's kept in step with,
   set by the [browser extension](browser-ext/index.md#comments-on-the-pdf).

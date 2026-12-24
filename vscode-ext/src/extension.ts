@@ -8,7 +8,7 @@ import * as net from "node:net";
 import * as os from "node:os";
 import * as vscode from "vscode";
 import YAML from "yaml";
-import { isAppControlBlock, missingInstallDirs } from "./cli";
+import { isAppControlBlock, isCliTimeout, missingInstallDirs } from "./cli";
 import {
   compactSlurmOptions,
   findCalkitEnvKernelSourceCandidate,
@@ -230,6 +230,7 @@ const NOTEBOOK_EXTENSION = ".ipynb";
 const STATE_KEY_NOTEBOOK_PROFILES = "calkit.notebook.launchProfiles";
 const execFileAsync = promisify(execFile);
 const DEFAULT_MIN_CALKIT_VERSION = "0.55.3";
+const CLI_VERSION_CHECK_TIMEOUT_MS = 15_000;
 const DEFAULT_NOTEBOOK_SLURM_TIME = "120";
 const CALKIT_INSTALL_DOCS_URL = "https://docs.calkit.org/installation";
 const SMART_APP_CONTROL_DOCS_URL = `${CALKIT_INSTALL_DOCS_URL}/#windows-smart-app-control`;
@@ -2914,7 +2915,7 @@ async function ensureCalkitCliReady(): Promise<void> {
   try {
     const { stdout, stderr } = await execFileAsync("calkit", ["--version"], {
       cwd: workspaceRoot,
-      timeout: 5_000,
+      timeout: CLI_VERSION_CHECK_TIMEOUT_MS,
     });
     const output = `${stdout ?? ""}\n${stderr ?? ""}`;
     const installedVersion = extractFirstSemver(output);
@@ -2941,6 +2942,12 @@ async function ensureCalkitCliReady(): Promise<void> {
       `Calkit CLI check passed (installed=${installedVersion}, min=${minimumVersion})`,
     );
   } catch (error) {
+    if (isCliTimeout(error)) {
+      log(
+        `Calkit CLI check timed out after ${CLI_VERSION_CHECK_TIMEOUT_MS} ms; skipping install prompt.`,
+      );
+      return;
+    }
     const details = error instanceof Error ? error.message : String(error);
     log(`Calkit CLI check failed: ${details}`);
     // Installing again wouldn't help when Windows won't run what's there

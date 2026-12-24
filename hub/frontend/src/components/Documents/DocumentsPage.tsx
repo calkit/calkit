@@ -41,6 +41,7 @@ import {
   FiMonitor,
 } from "react-icons/fi"
 import { MdEdit } from "react-icons/md"
+import { SiGoogledocs } from "react-icons/si"
 import { SiOverleaf } from "react-icons/si"
 import { z } from "zod"
 import ClearableInput from "../Common/ClearableInput"
@@ -70,7 +71,7 @@ import {
   saveAccessLinkToken,
 } from "../../lib/guestAccess"
 import { hasRelativeAssets, inlineRelativeAssets } from "../../lib/htmlAssets"
-import { decodeBase64Utf8 } from "../../lib/strings"
+import { decodeBase64Utf8, safeHref } from "../../lib/strings"
 import LoadingSpinner from "../Common/LoadingSpinner"
 import Markdown from "../Common/Markdown"
 import NoArtifactFound from "../Common/NoArtifactFound"
@@ -483,6 +484,22 @@ function DocCard({
                 position="relative"
                 zIndex={1}
                 onClick={onEdit}
+              />
+            </Tooltip>
+          )}
+          {doc.googleDocUrl && (
+            <Tooltip label="Open in Google Docs">
+              <IconButton
+                as="a"
+                target="_blank"
+                href={safeHref(doc.googleDocUrl)}
+                rel="noopener noreferrer"
+                aria-label="Open in Google Docs"
+                icon={<SiGoogledocs />}
+                size="xs"
+                variant="ghost"
+                position="relative"
+                zIndex={1}
               />
             </Tooltip>
           )}

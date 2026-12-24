@@ -111,6 +111,7 @@ import PdfAnnotator, {
 import PublicationComponents from "../Publications/PublicationComponents"
 import PublicationView from "../Publications/PublicationView"
 import ArtifactReleasesPanel from "../Releases/ArtifactReleasesPanel"
+import GoogleDocsButtons from "./GoogleDocsButtons"
 
 // The viewer's state in the URL, so a link opens it as it was
 export interface ViewerSearch {
@@ -1043,18 +1044,6 @@ function DocInfo({
             Open in Google Slides
           </Button>
         )}
-        {doc.googleDocUrl && (
-          <Button
-            as="a"
-            target="_blank"
-            href={safeHref(doc.googleDocUrl)}
-            rel="noopener noreferrer"
-            size="sm"
-            leftIcon={<FiExternalLink />}
-          >
-            Open in Google Docs
-          </Button>
-        )}
         {doc.built && !doc.built.src.startsWith("data:") && (
           <Button
             as="a"
@@ -1821,6 +1810,15 @@ export default function DocumentViewer({
               onClick={onEdit}
             />
           </Tooltip>
+        )}
+        {doc.googleDocUrl && (
+          <GoogleDocsButtons
+            url={doc.googleDocUrl}
+            path={doc.sourcePath ?? doc.path}
+            ownerName={ownerName}
+            projectName={projectName}
+            canSync={canWriteLatest}
+          />
         )}
         {canWriteLatest && (
           <Button

@@ -35,6 +35,7 @@ from typing import (
 from urllib.parse import quote, urlparse
 
 import bibtexparser
+import filelock
 import git
 import requests
 import sqlalchemy
@@ -62,6 +63,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, and_, col, func, not_, or_, select
 from TexSoup import TexSoup
 
+import app.google_docs
 import app.imports
 import app.index
 import app.projects
@@ -9618,6 +9620,171 @@ def post_project_google_document_edits(
         req,
     )
     return GoogleFile.model_validate(info)
+
+
+class GoogleDocsSyncPost(BaseModel):
+    # The Markdown file to sync
+    path: str
+
+
+class GoogleDocsSyncResponse(BaseModel):
+    # Whether the file was changed, and whether the document was
+    pulled: bool
+    pushed: bool
+    warnings: list[str]
+
+
+@router.post("/projects/{owner_name}/{project_name}/google-docs-syncs")
+def post_project_google_docs_sync(
+    owner_name: str,
+    project_name: str,
+    req: GoogleDocsSyncPost,
+    current_user: CurrentUser,
+    session: SessionDep,
+) -> GoogleDocsSyncResponse:
+    """Sync a Markdown file with its Google Docs document, as ``calkit sync``
+    does, and commit and push what changed.
+    """
+    path = _normalize_artifact_file_path(req.path)
+    project = app.projects.get_project(
+        session=session,
+        owner_name=owner_name,
+        project_name=project_name,
+        current_user=current_user,
+        min_access_level="write",
+    )
+    repo = get_repo(
+        project=project, user=current_user, session=session, ttl=None
+    )
+    project_dir = get_project_dir(repo, project.path)
+    if not _inside(project_dir, os.path.join(project_dir, "calkit.yaml")):
+        raise HTTPException(400, "calkit.yaml is outside the project")
+    ck_info = get_ck_info_from_repo(repo, read_only=True, path=project.path)
+    url = next(
+        (
+            s.url
+            for s in calkit.syncs.get_syncs(ck_info, strict=False)
+            if s.path == path
+        ),
+        None,
+    )
+    if url is None:
+        raise HTTPException(404, f"{path} isn't synced with Google Docs")
+    file_id = calkit.google.get_file_id(url)
+    client = app.projects.get_project_google_client(
+        session=session, project=project, file_id=file_id, user=current_user
+    )
+    tree = app.projects.get_repo_tree_for_ref(repo, None, path=project.path)
+
+    def answer(message: dict[str, Any]) -> dict[str, Any]:
+        if "file" in message:
+            try:
+                content = app.projects.read_project_file(
+                    project=project,
+                    tree=tree,
+                    path=message["file"],
+                    max_bytes=calkit.syncs.MAX_IMAGE_BYTES,
+                    session=session,
+                    current_user=current_user,
+                )
+            except HTTPException:
+                return {"content": None}
+            return {"content": base64.b64encode(content).decode()}
+        request = message["request"]
+        if request == "get files/export":
+            exported = users.get_google_file_export(
+                client, file_id, message["params"]["format"]
+            )
+            return {"content": base64.b64encode(exported.body).decode()}
+        if request == "post docs/edits":
+            edits = GoogleDocumentEditsPost.model_validate(message["json"])
+            info = users.edit_google_document(lambda: client, file_id, edits)
+            return {"json": info}
+        try:
+            if request == "get docs":
+                return {"json": client.get_document(file_id)}
+            assert request == "get files"
+            return {"json": client.get_file_info(file_id)}
+        except calkit.google.GoogleError as e:
+            users.raise_google_error(e)
+
+    # One at a time, since they work in the same checkout
+    lock = filelock.FileLock(f"{repo.working_dir}-google-docs-sync.lock")
+    try:
+        lock.acquire(timeout=5)
+    except filelock.Timeout:
+        raise HTTPException(409, "Already syncing; try again in a minute")
+    try:
+        result = app.google_docs.run_sync(
+            project_dir, path, _get_stale_stages(project, repo, tree), answer
+        )
+        if result["n_conflicts"]:
+            raise HTTPException(
+                409,
+                f"{path} and its document changed the same text in "
+                f"{result['n_conflicts']} place(s), so nothing was synced. "
+                "Make them say the same there, or run 'calkit sync' on your "
+                "computer to choose what stays.",
+            )
+        to_commit = result["to_commit"]
+        if any(p.endswith(".dvc") for p in to_commit):
+            _push_dvc_cache_to_storage(
+                repo_dir=str(repo.working_dir),
+                target=get_project_storage(session, project),
+                owner_name=project.owner_account_name,
+                project_name=project.address,
+            )
+        in_repo = [posixpath.join(project.path or "", p) for p in to_commit]
+        repo.git.add(["-f", "--", *in_repo])
+        if repo.git.diff("--staged", "--name-only"):
+            repo.git.commit(["-m", f"Sync {path} with Google Docs"])
+            push_and_expire(project, repo, in_folder=True)
+    except Exception:
+        # So nothing is left for an unrelated commit to sweep up, or for the
+        # next sync to take for the project's
+        repo.git.reset(["--hard", "@{u}"])
+        repo.git.clean(["-fdq"])
+        raise
+    finally:
+        lock.release()
+    mixpanel.track(
+        user=current_user,
+        event_name="Google Docs sync",
+        add_event_info={
+            "pulled": result["pulled"],
+            "pushed": result["pushed"],
+        },
+    )
+    return GoogleDocsSyncResponse.model_validate(result)
+
+
+def _get_stale_stages(
+    project: Project, repo: git.Repo, tree: RepoTree
+) -> list[str]:
+    """The names of a project's out-of-date pipeline stages at its head."""
+    dvc_files = {}
+    for name in ("dvc.yaml", "dvc.lock"):
+        dvc_files[name] = (
+            load_yaml_fast(tree.read_bytes(name)) or {}
+            if tree.is_file(name)
+            else {}
+        )
+    statuses = compute_stage_statuses(
+        dvc_yaml=dvc_files["dvc.yaml"],
+        dvc_lock=dvc_files["dvc.lock"],
+        tree=tree,
+        owner_name=project.owner_account_name,
+        project_name=project.address,
+        storage_locations=app.projects.get_storage_locations_for_project(
+            project
+        ),
+        cache_token=resolve_commit_sha(repo, None),
+    )
+    return [
+        name
+        for name, s in statuses.items()
+        if s.status in ("stale", "not-run")
+    ]
 
 
 @router.post("/projects/{owner_name}/{project_name}/publications")

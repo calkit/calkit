@@ -288,7 +288,7 @@ See [`calkit sync`](version-control.md#sync) for what else it syncs.
 asking Google at most every five minutes.
 To ask right away, run `calkit status -c syncs`.
 The file is also listed with the project's documents on the Hub,
-with a link to open it in Google Docs.
+with buttons to open it in Google Docs and to sync it.
 
 - Only the words that changed are edited in the document,
   so its formatting stays as it is.

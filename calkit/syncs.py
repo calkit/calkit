@@ -8,6 +8,7 @@ import os
 import posixpath
 import re
 import time
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -392,9 +393,13 @@ def read_image_file(path: str, name: str) -> tuple[bytes, tuple[float, float]]:
     return content, (width * points, height * points)
 
 
-def get_stale_stages(path: str, ck_info: dict) -> list[str]:
+def get_stale_stages(
+    path: str, ck_info: dict, stale: Collection[str] | None = None
+) -> list[str]:
     """Out-of-date stages that the values and images a Markdown file shows
     come from.
+
+    ``stale`` is every one in the pipeline, if that's already known.
     """
     import calkit.markdown
     import calkit.pipeline
@@ -410,18 +415,22 @@ def get_stale_stages(path: str, ck_info: dict) -> list[str]:
     makers.discard(None)
     if not makers:
         return []
-    # Environments are left alone, since checking them can build them
-    status = calkit.pipeline.get_status(
-        check_environments=False, clean_notebooks=True, compile_to_dvc=True
-    )
-    if status.errors:
-        raise SyncError("Pipeline checks failed: " + "; ".join(status.errors))
+    if stale is None:
+        # Environments are left alone, since checking them can build them
+        status = calkit.pipeline.get_status(
+            check_environments=False, clean_notebooks=True, compile_to_dvc=True
+        )
+        if status.errors:
+            raise SyncError(
+                "Pipeline checks failed: " + "; ".join(status.errors)
+            )
+        stale = status.stale_stage_names
     # Once it's compiled
     feeding: set[str] = set()
     for name in makers:
         assert name is not None
         feeding |= {name} | calkit.pipeline.get_upstream_stages(name)
-    return [name for name in status.stale_stage_names if name in feeding]
+    return [name for name in stale if name in feeding]
 
 
 def get_record_path(file_id: str) -> str:
@@ -574,7 +583,10 @@ def get_sync_paths(sync: GoogleDocsSync) -> list[str]:
 
 
 def sync_google_doc(
-    sync: GoogleDocsSync, ck_info: dict, allow_stale: bool = False
+    sync: GoogleDocsSync,
+    ck_info: dict,
+    allow_stale: bool = False,
+    stale_stages: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """Merge a file with its Google Docs document, and put the file's edits
     in the document.
@@ -583,6 +595,7 @@ def sync_google_doc(
     conflicts there are to resolve in the file, in which case nothing was
     sent, how many comments are only in the file, the paths of any ``images``
     to commit, and any ``warnings``.
+    ``stale_stages`` are all of the pipeline's, if they're already known.
     Nothing is changed on either side if it raises, unless the document was
     edited and what it became couldn't be read.
     """
@@ -680,7 +693,7 @@ def sync_google_doc(
         if is_same_text(remote, merged.text) and not changed:
             break
         if not allow_stale:
-            stale = get_stale_stages(path, ck_info)
+            stale = get_stale_stages(path, ck_info, stale_stages)
             if stale:
                 raise SyncError(
                     f"{path} shows results from out-of-date stages: "

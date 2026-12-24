@@ -5215,6 +5215,41 @@ export const GoogleComponentsPutResponseSchema = {
   title: "GoogleComponentsPutResponse",
 } as const
 
+export const GoogleDocsSyncPostSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+  },
+  type: "object",
+  required: ["path"],
+  title: "GoogleDocsSyncPost",
+} as const
+
+export const GoogleDocsSyncResponseSchema = {
+  properties: {
+    pulled: {
+      type: "boolean",
+      title: "Pulled",
+    },
+    pushed: {
+      type: "boolean",
+      title: "Pushed",
+    },
+    warnings: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Warnings",
+    },
+  },
+  type: "object",
+  required: ["pulled", "pushed", "warnings"],
+  title: "GoogleDocsSyncResponse",
+} as const
+
 export const GoogleDocumentSchema = {
   properties: {
     revision_id: {

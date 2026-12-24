@@ -37,6 +37,11 @@ class FakeHub:
         self.fail = {}
         # Run right before the next request for each route
         self.before = {}
+        # Google says it was edited this much later than it was
+        self.delay = 0
+
+    def get_modified_time(self):
+        return f"2026-12-23T00:00:{self.doc.revision + self.delay:02d}Z"
 
     def __call__(self, kind, file_id, suffix="", **kwargs):
         assert file_id == DOC_ID
@@ -55,7 +60,7 @@ class FakeHub:
             "title": "Methods",
             "kind": "document",
             "url": URL,
-            "modified_time": f"2026-12-23T00:00:{self.doc.revision:02d}Z",
+            "modified_time": self.get_modified_time(),
         }
         if suffix == "":
             return info
@@ -84,7 +89,7 @@ class FakeHub:
             )
         images = {k: base64.b64decode(v) for k, v in body["images"].items()}
         self.doc.update(body["requests"], body["revision_id"], images)
-        info["modified_time"] = f"2026-12-23T00:00:{self.doc.revision:02d}Z"
+        info["modified_time"] = self.get_modified_time()
         return info
 
 
@@ -648,10 +653,15 @@ def test_status(hub, monkeypatch):
     out = run("status")
     assert "edited here" in out and "Run 'calkit sync'" in out
     assert len(hub.calls) == n
+    hub.doc.blocks[3].chars += [(c, {}) for c in " Really."]
     hub.doc.revision += 1
     assert "edited here and in Google Docs" not in run("status")
     status = json.loads(run("status", "-c", "syncs", "--json"))["syncs"][0]
     assert (status["edited_here"], status["edited_there"]) == (True, True)
+    # Which takes exporting it, but only once
+    n = len(hub.calls)
+    assert "edited here and in Google Docs" in run("status", "-c", "syncs")
+    assert hub.calls[n:] == [("get", "")]
     # Not reaching Google doesn't fail or hide the rest
     hub.fail = {"": 503}
     for args in [["-c", "syncs"], []]:
@@ -666,6 +676,32 @@ def test_status(hub, monkeypatch):
         f.write("owner: me\nname: project\n")
     assert "Syncs" not in run("status")
     assert "No files are synced" in run("status", "-c", "syncs")
+
+
+def test_status_late_time(hub):
+    run("new", "google-docs-sync", URL, PATH)
+    write(read().replace("One", "Won"))
+    run("sync")
+    assert "Won two" in hub.doc.to_markdown()
+    commit = git("rev-parse", "HEAD")
+    # When Google only later says when the sync edited it, that's not an edit
+    # someone made there, which is only checked once
+    hub.delay = 5
+    n = len(hub.calls)
+    assert f"{PATH} (Google Docs): up to date" in run("status", "-c", "syncs")
+    assert ("get", "/export") in hub.calls[n:]
+    n = len(hub.calls)
+    assert f"{PATH} (Google Docs): up to date" in run("status", "-c", "syncs")
+    assert hub.calls[n:] == [("get", "")]
+    # Nor is there anything to commit
+    hub.delay = 6
+    assert "already up to date" in run("sync")
+    assert git("rev-parse", "HEAD") == commit
+    assert not git("status", "--porcelain")
+    # An edit someone makes after that still shows
+    hub.doc.blocks[3].chars += [(c, {}) for c in " Really."]
+    hub.doc.revision += 1
+    assert "edited in Google Docs" in run("status", "-c", "syncs")
 
 
 def test_sync_nothing(tmp_path, monkeypatch):

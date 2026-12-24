@@ -9,20 +9,22 @@ which go stale as soon as the analysis changes.
 
 With Calkit, a PowerPoint deck stays a file you edit in PowerPoint,
 with its layout, text, and styling all yours,
-and the shapes that show the project's results are linked to the files
+and the shapes that show the project's results include them from the files
 the pipeline makes:
-pictures to figures, text to values in results files,
-and tables to CSV or TSV files.
-Updating the deck puts the latest of each in place,
+pictures include figures, text includes values from results files,
+and tables include CSV or TSV files.
+Each is edited at its source, not in the deck,
+and updating the deck puts the latest of each in place,
 keeping its position, size, and style,
 and the pipeline exports it to PDF with everything current.
 
-## Linking shapes to the project
+## Including project components
 
 <!-- TODO: needs human review -->
 
-A shape is linked by a Calkit link in a hidden tag on it,
-`CALKIT_COMPONENT`, which PowerPoint keeps but doesn't show,
+A shape includes a figure, table, value, or result by a Calkit link in a
+hidden tag on it, `CALKIT_COMPONENT`,
+which PowerPoint keeps but doesn't show,
 so its alt text stays for people.
 Links are written by tools, e.g., an AI agent or the Calkit add-in for
 PowerPoint, not typed.
@@ -72,19 +74,22 @@ The examples below are written that way for short:
   A key picks values nested in the file, e.g., `key=farm`,
   but not a single value, which is linked as a value.
   A list shows its items separated by commas.
-- **A result**, i.e., values a stage outputs,
-  declared in `calkit.yaml` with a name,
-  is shown the same way and linked by its name instead of its path,
-  e.g., `calkit:?kind=result&name=gain`.
+- **A result**, i.e., what `calkit.yaml` declares as one,
+  is linked by its name, e.g., `calkit:?kind=result&name=gain`.
+  It can be a set of values, shown in a table as above,
+  or a single value, shown in text with an optional format.
+  A key picks one from a set,
+  e.g., `calkit:?kind=result&name=gain&key=pct&format=.1f`.
 
 <!-- TODO: needs human review -->
 
 Anything named in `calkit.yaml` is linked by its name,
 as [documents](latex.md) refer to it:
-a figure or table its section names,
-a result a stage outputs or `results` lists,
-or a value one of them names with its key,
+a figure, table, or result its section or a stage's output names,
+or a value an output names with its key,
 e.g., `calkit:?kind=value&name=slope`, with no key.
+The kind is what `calkit.yaml` declares it as,
+so a named result isn't found as a value.
 
 - **A table** is a table linked to a CSV or TSV file,
   e.g., `calkit:results/monthly.csv?kind=table`.
@@ -167,12 +172,12 @@ In the Calkit add-in's task pane:
   Since an add-in can't make or read the field that shows a value in a
   sentence,
   it's recorded in the text box's hidden tags, by its text and where it is.
-  **Sync** updates it from there,
+  **Update** updates it from there,
   and the next `calkit office update-pptx` or export turns it into a field.
   Updating also records each field in those tags,
   so the add-in sees values linked any other way too.
   <!-- TODO: needs human review -->
-  If its text is edited, Sync says so rather than write over the edit;
+  If its text is edited, Update says so rather than write over the edit;
   insert it again to link it.
 - **Find components**, with a project on this machine, finds what the deck
   shows from the project as `calkit office link-pptx` does,

@@ -200,6 +200,15 @@ e.g., a picture can't show a value,
 but that's a check between two named things, not a guess,
 and leaves room for pairs that make sense later,
 e.g., a table drawn as a picture.
+A kind is what the project declares the thing as.
+A value is the least specific,
+and doesn't say whether it's an input or an output;
+a result is an output, and a parameter an input that changes what the
+pipeline does,
+though parameters have no links yet.
+A result can be one value or a set,
+so it suits either text or a table,
+and its contents decide which.
 Kinds were first inferred,
 a key meaning a value, a CSV a table, and anything else a figure,
 which broke down as soon as a CSV could be a chart
@@ -230,7 +239,9 @@ and each setting named as the text commands name it:
 - `calkit://calkit.io/alice/wake/results/wake.json?kind=value&key=deficit`
   on text,
 - `calkit://calkit.io/alice/wake?kind=result&name=wake`
-  on a table, for a named result, with no path.
+  on a table, for a named result, with no path,
+- `calkit://calkit.io/alice/wake?kind=result&name=wake&key=deficit`
+  on text, for one value in it.
 
 The first form was `calkit:path#key:fmt`,
 and `calkit figure path key=...` was considered,

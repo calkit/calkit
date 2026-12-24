@@ -11,12 +11,14 @@ picture, or
 on a text box, with the same settings as the ``ckvalue`` shortcode takes by
 name.
 Values are named values together, e.g., a JSON file, shown as a table of
-each key beside its value, and a result is values a stage outputs, named as
-one in calkit.yaml, shown the same way.
+each key beside its value.
+A result is what the project declares as one, either a single value, shown
+as text, or a set of them, shown as values are.
 A component with a name is linked by it rather than by its path, never
 both, e.g., ``calkit://calkit.io/alice/wake?kind=result&name=wake``.
-A value is linked by its own name, or by its file's path and a key, and
-the key of values or a result, if any, picks values nested in its file.
+A value is linked by its own name, or by its file's path and a key.
+A key picks what's nested in values or a result, e.g.,
+``calkit://calkit.io/alice/wake?kind=result&name=wake&key=deficit``.
 Names are unique within a kind, so a value and a result can share one.
 
 Presentations are often kept, sent, and copied outside their project's
@@ -47,14 +49,15 @@ INLINE_VALUES_TAG = "CALKIT_VALUES"
 # The settings a link names its component with, in the order they're
 # written
 SETTINGS = ("kind", "name", "key", "format")
-# What shapes show components as: text for one value, and a table for rows
-TEXT_KINDS = ("value",)
-# Values and results are structured alike, so they show alike
+# What shapes show components as: text for one value, and a table for rows,
+# or either for a result, which can be one value or a set
+TEXT_KINDS = ("value", "result")
 VALUES_KINDS = ("values", "result")
 TABLE_KINDS = ("table",) + VALUES_KINDS
 
 ComponentKind = Literal["figure", "table", "value", "values", "result"]
-# Names by kind, each standing for a path and, for a value, its key
+# Names by kind, each standing for a path and, for a value or a result that's
+# only part of a file, its key
 Names = Mapping[str, Mapping[str, tuple[str, str | None]]]
 
 
@@ -77,10 +80,11 @@ class ProjectRef:
 class Component:
     """A figure, table, value, values, or result a Calkit link names.
 
-    ``path`` is the file's, which for a named component is the one its name
-    stands for, ``options`` are settings this version doesn't know, and
-    ``project`` is the one the link names, or None for the project holding
-    the presentation.
+    ``path`` is the file's, and ``key`` is what's shown from it, which for a
+    named component start with what its name stands for, ``name_key`` being
+    the part of the key that comes from the name.
+    ``options`` are settings this version doesn't know, and ``project`` is
+    the one the link names, or None for the project holding the presentation.
     """
 
     kind: ComponentKind
@@ -90,6 +94,7 @@ class Component:
     name: str | None = None
     options: tuple[tuple[str, str], ...] = ()
     project: ProjectRef | None = None
+    name_key: str | None = None
 
     @property
     def tag(self) -> str:
@@ -102,18 +107,16 @@ def get_tag(component: Component) -> str:
     """
     from urllib.parse import quote, urlencode
 
+    # The part of a key that comes from the name isn't the link's
+    key = component.key
+    if key and component.name_key:
+        key = key[len(component.name_key) + 1 :]
     settings = [
         (name, value)
         for name, value in (
             ("kind", component.kind),
             ("name", component.name),
-            # A named value's key is its name's, not the link's
-            (
-                "key",
-                None
-                if component.name and component.kind == "value"
-                else component.key,
-            ),
+            ("key", key),
             ("format", component.format),
         )
         if value
@@ -310,7 +313,7 @@ def parse_tag(tag: str | None) -> Component:
         "table": ("name",),
         "value": ("name", "key", "format"),
         "values": ("name", "key"),
-        "result": ("name", "key"),
+        "result": ("name", "key", "format"),
     }[kind]
     given = {"name": name, "key": key, "format": fmt}
     extra = [s for s, v in given.items() if v is not None and s not in allowed]
@@ -323,8 +326,8 @@ def parse_tag(tag: str | None) -> Component:
             raise ValueError(f"{tag!r} names both a path and a {kind}")
         if kind == "value" and key is not None:
             raise ValueError(
-                f"{tag!r} names a value, which takes no key; link one of "
-                "values by its file's path and key"
+                f"{tag!r} names a value, which takes no key; only a result's "
+                "name takes one"
             )
         return Component(kind_, "", key, fmt, name, tuple(options), project)
     if kind == "value" and key is None:
@@ -369,11 +372,12 @@ def get_component(
     found = (names or {}).get(component.kind, {}).get(component.name)
     if found is None:
         raise ValueError(f"no {component.kind} is named {component.name!r}")
-    path, key = found
+    path, name_key = found
     return dataclasses.replace(
         component,
         path=posixpath.normpath(path.replace("\\", "/")),
-        key=component.key if key is None else key,
+        key=".".join(k for k in (name_key, component.key) if k) or None,
+        name_key=name_key,
     )
 
 
@@ -404,9 +408,10 @@ def get_names(
     """A project's named components' paths and keys, by kind and name, or
     none if its calkit.yaml can't be read.
 
-    Names come from the figures and tables sections, results, where one
-    with a key names a value, and stage outputs, with the values they name,
-    as documents read them.
+    Names come from the figures, tables, and results sections, where a
+    result with a key is the part of its file at that key, and stage
+    outputs, with the values they name.
+    A result is only one that's declared as such.
     The named entities registry (#2429) can replace this, and checks names
     rather than skipping what it can't read.
     """
@@ -437,18 +442,14 @@ def get_names(
         for entry in get_list(ck_info.get(section)):
             add(kind, entry.get("name"), entry.get("path"))
     for entry in get_list(ck_info.get("results")):
-        kind = "value" if entry.get("key") else "result"
-        add(kind, entry.get("name"), entry.get("path"), entry.get("key"))
+        add("result", entry.get("name"), entry.get("path"), entry.get("key"))
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
     for stage in stages.values() if isinstance(stages, dict) else []:
         if not isinstance(stage, dict):
             continue
         wdir = str(stage.get("wdir") or "")
         for output in get_list(stage.get("outputs")):
-            # One naming values is a result, which needn't say so
-            output_kind = output.get("kind") or (
-                "result" if output.get("values") else None
-            )
+            output_kind = output.get("kind")
             if output_kind in ("figure", "table", "result"):
                 add(
                     output_kind,
@@ -529,21 +530,23 @@ def _get_rows(values: Mapping, prefix: str = "") -> list[list[str]]:
     return rows
 
 
-def get_value_text(path: str, key: str, fmt: str | None = None) -> str:
-    """A value from a results file as text, formatted as the ``ckvalue``
-    shortcode formats one: with a Python format spec, e.g., '.2f', '.2r'
-    for significant figures without exponents, or '.2m' for scientific
-    notation written as math, in Unicode, or a template, e.g.,
-    '{value:.1f} m/s'.
+def get_value_text(path: str, key: str | None, fmt: str | None = None) -> str:
+    """A value from a results file, or the only one in it without a key, as
+    text, formatted as the ``ckvalue`` shortcode formats one: with a Python
+    format spec, e.g., '.2f', '.2r' for significant figures without
+    exponents, or '.2m' for scientific notation written as math, in Unicode,
+    or a template, e.g., '{value:.1f} m/s'.
     """
     from calkit.questions import parse_evidence_text, resolve_key
 
     with open(path, encoding="utf-8") as f:
         data = parse_evidence_text(f.read(), path)
-    value = resolve_key(data, key)
+    value = data if key is None else resolve_key(data, key)
     if isinstance(value, Mapping):
+        where = path if key is None else f"{key} in {path}"
         raise ValueError(
-            f"{key} in {path} is values, not a value; link it as values"
+            f"{where} is a set of values; link one of them by its key, or "
+            "all of them in a table"
         )
     return _get_text(value, fmt)
 
@@ -560,7 +563,8 @@ def get_values_rows(path: str, key: str | None = None) -> list[list[str]]:
     if not isinstance(value, Mapping):
         where = path if key is None else f"{key} in {path}"
         raise ValueError(
-            f"{where} is a single value, not values; link it as a value"
+            f"{where} is a single value; link it in a text box instead of a "
+            "table"
         )
     rows = _get_rows(value)
     if not rows:
@@ -569,8 +573,7 @@ def get_values_rows(path: str, key: str | None = None) -> list[list[str]]:
 
 
 def get_text(component: Component, project_dir: str = ".") -> str:
-    """What a shape showing a value shows."""
-    assert component.key is not None
+    """What a shape showing a value, or a result that's one, shows."""
     return get_value_text(
         _get_full_path(component, project_dir),
         component.key,
@@ -582,6 +585,8 @@ def get_rows(component: Component, project_dir: str = ".") -> list[list[str]]:
     """What a table showing a table, values, or a result shows: a table's
     cells, header first, or each key beside its value.
     """
+    if component.format:
+        raise ValueError("a format is only for a single value")
     path = _get_full_path(component, project_dir)
     if component.kind in VALUES_KINDS:
         return get_values_rows(path, component.key)

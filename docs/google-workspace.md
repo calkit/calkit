@@ -220,7 +220,7 @@ like `\ckvalue` and `\cktable` in LaTeX.
 - For a value, add a text box, then set its alt text title
   (right-click, **Alt text**, **Advanced options**, **Title**)
   to `calkit:`, the results file, and its settings, as in
-  [PowerPoint](powerpoint.md#linking-shapes-to-the-project), e.g.,
+  [PowerPoint](powerpoint.md#including-project-components), e.g.,
   `calkit:results/wake.json?kind=value&key=mean_deficit&format=.2f`.
   Results files can be JSON, YAML, or TOML,
   and keys reach into nested values with dots, e.g., `case.score`.

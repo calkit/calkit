@@ -39,8 +39,11 @@ significant figures, `.2m` for scientific notation, or a template, e.g.,
 `{value:.1f} m/s`. Values show each key of a results file beside its value,
 or of the values nested at their `key`. Anything `calkit.yaml` names, e.g.,
 a figure, table, result, or value, is linked by name instead of path, never
-both, e.g., `calkit:?kind=result&name=gain` or `calkit:?kind=value&name=slope`
-(a named value takes no key).
+both, and by the kind it's declared as, e.g., `calkit:?kind=result&name=gain`
+or `calkit:?kind=value&name=slope` (a named value takes no key). A result can
+be a set of values, shown in a table, or one value, shown in text with an
+optional `format`; a `key` picks one from a set, e.g.,
+`calkit:?kind=result&name=gain&key=pct&format=.1f`.
 Build links with `urllib.parse.urlencode`, as below, rather than by hand.
 Leave the alt text description for a description of the shape for people.
 

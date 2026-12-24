@@ -813,6 +813,11 @@ def test_components(tmp_path, monkeypatch):
                             ]
                         },
                     },
+                    {
+                        "objectId": "one",
+                        "title": "calkit:?kind=result&name=wake&key=n",
+                        "shape": {"text": text(["1\n"])},
+                    },
                 ],
             }
         ]
@@ -865,7 +870,9 @@ def test_components(tmp_path, monkeypatch):
     found = {
         c["element_id"]: c for c in client.get_components(pid, ["result"])
     }
-    assert set(found) == {"res"}
+    assert set(found) == {"res", "one"}
+    # One that's a single value is text
+    assert found["one"]["text"] == "1" and "rows" not in found["one"]
     assert (found["res"]["name"], found["res"]["path"]) == ("wake", "")
     found = {c["element_id"]: c for c in client.get_components(pid)}
     assert found["empty"]["text"] == ""
@@ -884,6 +891,7 @@ def test_components(tmp_path, monkeypatch):
             tag: "0.12",
             "calkit:results/wake.json?kind=value&key=case.n": "3",
             "calkit:?kind=value&name=n": "2",
+            "calkit:?kind=result&name=wake&key=n": "2",
         },
         tables={
             "calkit:t.csv?kind=table": [["a", "b"], ["1", "2"]],
@@ -891,7 +899,7 @@ def test_components(tmp_path, monkeypatch):
         },
     )
     # Results are put in too, here unchanged
-    assert resp == {"values": 2, "tables": 1, "modified_time": "t2"}
+    assert resp == {"values": 3, "tables": 1, "modified_time": "t2"}
     batch = http.calls[-2][2]["json"]["requests"]
     assert batch[:2] == [
         {
@@ -917,11 +925,14 @@ def test_components(tmp_path, monkeypatch):
             "number": 1,
         }
     }
+    assert {
+        "insertText": {"objectId": "one", "text": "2", "insertionIndex": 0}
+    } in batch
     cells_set = [
         (r[k]["cellLocation"]["rowIndex"], r[k]["cellLocation"]["columnIndex"])
         for r in batch[4:]
         for k in r
-        if k == "insertText"
+        if k == "insertText" and "cellLocation" in r[k]
     ]
     assert cells_set == [(0, 1), (1, 0), (1, 1)]
 
@@ -1744,6 +1755,7 @@ def test_cli_files(tmp_dir, monkeypatch):
         "res": "calkit:?kind=result&name=fit",
         "nested": "calkit:results/fit.json?kind=values&key=case",
         "unnamed": "calkit:?kind=value&name=missing",
+        "one": "calkit:?kind=result&name=fit&key=slope&format=.2f",
     }
     for element_id, tag in linked.items():
         kind = tag.partition("kind=")[2].partition("&")[0]
@@ -1754,6 +1766,9 @@ def test_cli_files(tmp_dir, monkeypatch):
                 "slide_id": "s3",
                 "element_id": element_id,
                 "tag": tag,
+                # As the hub gives them, with nothing for the other shape
+                "text": "" if element_id in ("unnamed", "one") else None,
+                "rows": None if element_id in ("unnamed", "one") else [[""]],
             }
         )
     res = runner.invoke(
@@ -1771,7 +1786,7 @@ def test_cli_files(tmp_dir, monkeypatch):
     )
     assert res.exit_code == 0, res.output
     assert put[-1][1] == {
-        "values": {value_tag: "0.12"},
+        "values": {value_tag: "0.12", linked["one"]: "2.50"},
         "tables": {
             linked["res"]: [["slope", "2.5"], ["case.n", "3"]],
             linked["nested"]: [["n", "3"]],

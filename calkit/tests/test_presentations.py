@@ -69,6 +69,20 @@ def test_tags(tmp_path, monkeypatch):
     c = pr.get_component("calkit:?kind=value&name=u&format=.1f", names)
     assert (c.path, c.key, c.format) == ("results/wake.json", "case.u", ".1f")
     assert c.tag == "calkit:?kind=value&name=u&format=.1f"
+    # A key picks what's in a named result, which can itself be part of a
+    # file, and only the link's part of the key is written back
+    names["result"]["best"] = ("sweep.json", "runs.best")
+    for named, path, key in [
+        (
+            "calkit:?kind=result&name=wake&key=case.u&format=.1f",
+            "results/wake.json",
+            "case.u",
+        ),
+        ("calkit:?kind=result&name=best", "sweep.json", "runs.best"),
+        ("calkit:?kind=result&name=best&key=x", "sweep.json", "runs.best.x"),
+    ]:
+        c = pr.get_component(named, names)
+        assert (c.path, c.key, c.tag) == (path, key, named)
     # Values are also linked by their file's path, with a key picking those
     # nested in it
     c = pr.get_component("calkit:results/wake.json?kind=values&key=case")
@@ -169,7 +183,7 @@ def test_tags(tmp_path, monkeypatch):
     ) == ("0.1 m/s")
     with pytest.raises(KeyError):
         pr.get_value_text("results/wake.json", "missing")
-    with pytest.raises(ValueError, match="link it as values"):
+    with pytest.raises(ValueError, match="is a set of values"):
         pr.get_value_text("results/wake.json", "case")
     # Values show each key beside its value, a nested one's keys joined to
     # its own
@@ -182,7 +196,7 @@ def test_tags(tmp_path, monkeypatch):
         ["name", "A"],
         ["n", "3"],
     ]
-    with pytest.raises(ValueError, match="link it as a value"):
+    with pytest.raises(ValueError, match="is a single value"):
         pr.get_values_rows("results/wake.json", "case.n")
     c = pr.get_component("calkit:results/wake.json?kind=values&key=case")
     assert pr.get_rows(c) == [["name", "A"], ["n", "3"]]
@@ -190,6 +204,24 @@ def test_tags(tmp_path, monkeypatch):
     assert pr.get_rows(c) == [["name", "A"], ["n", "3"]]
     c = pr.get_component("calkit:results/wake.json?kind=value&key=case.n")
     assert pr.get_text(c) == "3"
+    # A result can also be a single value, shown as text with a format, or
+    # one picked by a key, or the only one in its file
+    (tmp_path / "rmse.json").write_text("0.12345")
+    for tag, text in [
+        ("calkit:results/wake.json?kind=result&key=case.n", "3"),
+        ("calkit:rmse.json?kind=result&format=.2f", "0.12"),
+    ]:
+        assert pr.get_text(pr.get_component(tag)) == text
+    for tag in [
+        "calkit:results/wake.json?kind=result",
+        "calkit:results/wake.json?kind=result&key=case",
+    ]:
+        with pytest.raises(ValueError, match="is a set of values"):
+            pr.get_text(pr.get_component(tag))
+    with pytest.raises(ValueError, match="only for a single value"):
+        pr.get_rows(
+            pr.get_component("calkit:results/wake.json?kind=result&format=.2f")
+        )
     # A list's items are separated by commas
     (tmp_path / "results/list.json").write_text(json.dumps({"a": [1, 2.5]}))
     assert pr.get_value_text("results/list.json", "a") == "1, 2.5"
@@ -201,8 +233,9 @@ def test_tags(tmp_path, monkeypatch):
     (tmp_path / "blank.csv").write_text("\n\n")
     with pytest.raises(ValueError, match="is empty"):
         pr.get_table_rows("blank.csv")
-    # Names are read as documents read them: a result with a key names a
-    # value, and a stage's outputs name results and the values in them
+    # A result with a key is part of its file, and a stage's outputs name
+    # results and values, where one naming values isn't a result unless it
+    # says so
     (tmp_path / "calkit.yaml").write_text(
         "figures:\n  - {path: figures/fit.png, name: fit}\n"
         "tables:\n  - {path: data/cal.csv, name: cal}\n"
@@ -214,15 +247,18 @@ def test_tags(tmp_path, monkeypatch):
         "        - path: fit.json\n          kind: result\n"
         "          name: fit-results\n          values:\n"
         "            - {name: fit-slope, key: fit.slope}\n"
+        "        - path: other.json\n          name: other\n"
+        "          values:\n            - {name: other-x, key: x}\n"
     )
     assert pr.get_names(str(tmp_path)) == {
         "figure": {"fit": ("figures/fit.png", None)},
         "table": {"cal": ("data/cal.csv", None)},
         "value": {
-            "n-points": ("data/params.json", "n"),
             "fit-slope": ("sub/fit.json", "fit.slope"),
+            "other-x": ("sub/other.json", "x"),
         },
         "result": {
+            "n-points": ("data/params.json", "n"),
             "everything": ("results/all.json", None),
             "fit-results": ("sub/fit.json", None),
         },

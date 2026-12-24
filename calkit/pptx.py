@@ -507,8 +507,8 @@ class Presentation:
                     if component.kind not in TEXT_KINDS:
                         raise ValueError(
                             f"{where} has a field linked to a "
-                            f"{component.kind}, but a field can only show a "
-                            "value"
+                            f"{component.kind}, but a field can only show "
+                            "one value"
                         )
                     found.append(LinkedShape(number, name, component, el))
                     continue
@@ -526,19 +526,22 @@ class Presentation:
                     component = get_component(tag, names, local)
                 except ValueError as e:
                     raise ValueError(f"{where} is linked to {e}") from None
+                # A result can be shown as either text or a table
+                fits = False
+                shape_kinds = []
                 if component.kind in TABLE_KINDS:
-                    fits = el.find(f".//{_tag(A, 'tbl')}") is not None
-                    shape_kind = "a table"
-                elif component.kind in TEXT_KINDS:
-                    fits = el.find(_tag(P, "txBody")) is not None
-                    shape_kind = "a text box or shape with text"
-                else:
+                    fits |= el.find(f".//{_tag(A, 'tbl')}") is not None
+                    shape_kinds.append("a table")
+                if component.kind in TEXT_KINDS:
+                    fits |= el.find(_tag(P, "txBody")) is not None
+                    shape_kinds.append("a text box or shape with text")
+                if component.kind == "figure":
                     fits = el.tag == _tag(P, "pic")
-                    shape_kind = "a picture"
+                    shape_kinds.append("a picture")
                 if not fits:
                     raise ValueError(
                         f"{where} is linked to a {component.kind}, so it "
-                        f"should be {shape_kind}"
+                        f"should be {', or '.join(shape_kinds)}"
                     )
                 found.append(LinkedShape(number, name, component, el))
         return found
@@ -547,9 +550,8 @@ class Presentation:
         self, project_dir: str = ".", dpi: int = 300
     ) -> list[tuple[LinkedShape, bool]]:
         """Put the figures, tables, values, and results linked shapes show
-        in them,
-        from the project in ``project_dir``, keeping each shape's style,
-        position, and width.
+        in them, from the project in ``project_dir``, keeping each shape's
+        style, position, and width.
 
         Returns each linked shape and whether it changed. Raises
         ``ValueError`` if one can't be filled, e.g., because its file
@@ -579,9 +581,9 @@ class Presentation:
                         t = ET.SubElement(linked.element, _tag(A, "t"))
                     changed = t.text != text
                     t.text = text
-                elif c.kind in TEXT_KINDS:
-                    tx_body = linked.element.find(_tag(P, "txBody"))
-                    assert tx_body is not None
+                elif (
+                    tx_body := linked.element.find(_tag(P, "txBody"))
+                ) is not None:
                     changed = _set_text(tx_body, get_text(c, project_dir))
                 else:
                     changed = _fill_table(

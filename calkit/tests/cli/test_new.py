@@ -3092,6 +3092,14 @@ def test_new_project_from_a_known_template_skips_the_hub(tmp_dir, monkeypatch):
     assert known is not None
     assert known.git_repo_url == "https://github.com/calkit/example-r"
     assert asked == []
+    # One of Calkit's own examples is a folder of its repo, which is what
+    # gets copied
+    known = calkit.templates.find_project_template("calkit/example-quarto")
+    assert known is not None
+    assert (known.git_repo_url, known.subdir) == (
+        "https://github.com/calkit/calkit",
+        "examples/quarto",
+    )
     # Something unregistered still has to be asked about, which is the
     # path that keeps any other project usable as a template
     assert calkit.templates.find_template(

@@ -1,5 +1,6 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, Header
 
+import app.projects
 from app.api.routes import (
     accounts,
     analytics,
@@ -16,7 +17,20 @@ from app.api.routes import (
 )
 from app.api.routes.projects import releases
 
-api_router = APIRouter()
+
+async def set_link_token(
+    token: str | None = Header(
+        default=None, alias="X-Access-Link-Token", include_in_schema=False
+    ),
+) -> None:
+    """Keep a request's access link token for checking access to projects,
+    set in the request's own context, since it's async, and out of the API's
+    schema, since the frontend adds it to every request about the project
+    the link is for."""
+    app.projects.link_token.set(token)
+
+
+api_router = APIRouter(dependencies=[Depends(set_link_token)])
 api_router.include_router(accounts.router, tags=["accounts"])
 api_router.include_router(analytics.router, tags=["analytics"])
 api_router.include_router(login.router, tags=["login"])

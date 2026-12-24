@@ -88,7 +88,6 @@ from app import (
     arxiv,
     cache,
     github,
-    messaging,
     mixpanel,
     orgs,
     pdftext,
@@ -102,6 +101,7 @@ from app.api.deps import (
     SessionDep,
 )
 from app.api.routes.orgs import OrgPost, post_org
+from app.api.routes.projects.access import revoke_link
 from app.config import settings
 from app.core import (
     CATEGORIES_PLURAL_TO_SINGULAR,
@@ -129,6 +129,7 @@ from app.git import (
     get_ck_info,
     get_ck_info_from_repo,
     get_commit_history,
+    get_default_branch,
     get_file_history,
     get_overleaf_repo,
     get_project_dir,
@@ -184,14 +185,10 @@ from app.models import (
     Presentation,
     PresentationKind,
     Project,
+    ProjectAccessLink,
     ProjectComment,
     ProjectCommentPatch,
     ProjectCommentPost,
-    ProjectInvitation,
-    ProjectInvitationCreated,
-    ProjectInvitationPost,
-    ProjectInvitationPublic,
-    ProjectInvitationRedeemed,
     ProjectPost,
     ProjectPublic,
     ProjectsPublic,
@@ -210,6 +207,7 @@ from app.models import (
     Result,
     StageStatus,
     Table,
+    Todo,
     TypstComponents,
     TypstComponentsRequest,
     User,
@@ -247,7 +245,6 @@ from app.pipeline import (
     find_stage_for_path,
     pipeline_at_ref,
 )
-from app.security import generate_refresh_token, hash_refresh_token
 from app.storage import (
     ProjectStorage,
     get_project_object_url,
@@ -844,7 +841,7 @@ def get_owned_projects(
 
 def _resolve_project_template(
     session: Session, current_user: User, template: str
-) -> tuple[Project | None, str]:
+) -> tuple[Project | None, str, str | None]:
     """Work out which repo a new project should be started from.
 
     A template hosted here is preferred: being a project on this hub is
@@ -856,8 +853,9 @@ def _resolve_project_template(
     which is what makes the built-in templates work on a hub that doesn't
     host them, a local dev instance included.
 
-    Returns the project if this hub has one, and the Git repo URL to pull
-    from either way.
+    Returns the project if this hub has one, the Git repo URL to pull
+    from either way, and the template's folder in that repo, if it's kept
+    among others, e.g., one of Calkit's examples.
     """
     if template.count("/") != 1:
         raise HTTPException(
@@ -872,7 +870,11 @@ def _resolve_project_template(
             current_user=current_user,
             min_access_level="read",
         )
-        return template_project, template_project.git_repo_url
+        return (
+            template_project,
+            template_project.git_repo_url,
+            template_project.path or None,
+        )
     except HTTPException as e:
         if e.status_code not in (403, 404):
             raise
@@ -889,7 +891,40 @@ def _resolve_project_template(
     logger.info(
         f"Template {template} isn't hosted here; using {known.git_repo_url}"
     )
-    return None, known.git_repo_url
+    return None, known.git_repo_url, known.subdir
+
+
+def _copy_template_dir(git_repo_url: str, subdir: str, dest: str) -> str:
+    """Copy a template kept in a folder of its repo, e.g., one of Calkit's
+    examples, into a new project's repo, returning the commit it's from.
+
+    Only that folder is fetched, and none of the repo's history comes with
+    it, which is of everything else in the repo too.
+    """
+
+    def get_links(folder: str, names: list[str]) -> list[str]:
+        return [n for n in names if os.path.islink(os.path.join(folder, n))]
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        template_repo = git.Repo.clone_from(
+            git_repo_url, tmp_dir, depth=1, filter="blob:none", sparse=True
+        )
+        try:
+            template_repo.git.sparse_checkout("set", subdir)
+        except git.GitCommandError:
+            # Not a folder, e.g., a link
+            raise HTTPException(404, f"Template has no folder {subdir}")
+        src = os.path.join(tmp_dir, subdir)
+        # A real folder inside the clone, not a link out of it
+        inside = os.path.realpath(src).startswith(
+            os.path.realpath(tmp_dir) + os.sep
+        )
+        if not os.path.isdir(src) or os.path.islink(src) or not inside:
+            raise HTTPException(404, f"Template has no folder {subdir}")
+        # Links are left out, since copying one would bring in whatever it
+        # points to on this server
+        shutil.copytree(src, dest, dirs_exist_ok=True, ignore=get_links)
+        return str(template_repo.head.commit.hexsha)
 
 
 def _commit_new_project(session: Session) -> None:
@@ -958,8 +993,13 @@ def post_project(
     # First check if template even exists, if specified
     template_project: Project | None = None
     template_git_repo_url: str | None = None
+    template_subdir: str | None = None
     if project_in.template is not None:
-        template_project, template_git_repo_url = _resolve_project_template(
+        (
+            template_project,
+            template_git_repo_url,
+            template_subdir,
+        ) = _resolve_project_template(
             session=session,
             current_user=current_user,
             template=project_in.template,
@@ -1240,8 +1280,21 @@ def post_project(
                 user=current_user,
                 fresh=True,
             )
+            if project_in.template is not None and template_subdir:
+                # Only a folder of its repo, so its files are copied, and
+                # its history, which is the whole repo's, is left
+                template_git_rev = _copy_template_dir(
+                    str(template_git_repo_url),
+                    template_subdir,
+                    str(repo.working_dir),
+                )
+                _clear_template_pipeline_outputs(str(repo.working_dir))
+                repo.git.add("-A")
+                repo.git.commit(
+                    ["-m", f"Start from template {project_in.template}"]
+                )
             # If we have a template, set as upstream and pull from it
-            if project_in.template is not None:
+            elif project_in.template is not None:
                 repo.git.remote(["add", "upstream", template_git_repo_url])
                 repo.git.pull(["upstream", repo.active_branch.name])
                 # Read off the remote-tracking ref while it is still here.
@@ -1308,12 +1361,26 @@ def post_project(
                         )
                     )
                 repo.git.add(".devcontainer")
-            # Create the README
-            logger.info("Creating README.md")
-            with open(os.path.join(repo.working_dir, "README.md"), "w") as f:
+            # Create the README, or for a template's, which is its
+            # instructions, and may be its pipeline, give it the project's
+            # title and description
+            readme_fpath = os.path.join(repo.working_dir, "README.md")
+            if project_in.template is not None and os.path.isfile(
+                readme_fpath
+            ):
+                logger.info("Updating README.md")
+                with open(readme_fpath, encoding="utf-8") as f:
+                    txt = calkit.update_readme_content(
+                        f.read(),
+                        project_title=project_in.title,
+                        project_description=project_in.description,
+                    )
+            else:
+                logger.info("Creating README.md")
                 txt = f"# {project_in.title}\n\n"
                 if project_in.description is not None:
                     txt += f"\n{project_in.description}\n"
+            with open(readme_fpath, "w", encoding="utf-8") as f:
                 f.write(txt)
             repo.git.add("README.md")
             # Setup the DVC remote
@@ -1813,6 +1880,9 @@ class ProjectPatch(BaseModel):
     # Whether making it public lets anyone with their links view its Google
     # files too, whose speaker notes and skipped slides an export leaves out
     share_google_files: bool = False
+    # Whether anyone who can read it and signs in with GitHub can comment or
+    # suggest changes without being asked
+    public_collab: Literal["off", "comment", "suggest"] | None = None
 
 
 @router.patch("/projects/{owner_name}/{project_name}")
@@ -1974,6 +2044,20 @@ def patch_project(
         repo_projects = app.projects.get_repo_projects(
             session, project.git_repo_url
         )
+        # Links to parts of it were made while anyone could read it, some
+        # by writers, who can't let others into a private project, so they
+        # stop until an admin restores them
+        if not req.is_public:
+            for link in session.exec(
+                select(ProjectAccessLink).where(
+                    col(ProjectAccessLink.project_id).in_(
+                        [p.id for p in repo_projects]
+                    ),
+                    col(ProjectAccessLink.role_id).is_(None),
+                    col(ProjectAccessLink.revoked).is_(False),
+                )
+            ).all():
+                revoke_link(session, link)
         for other in repo_projects:
             if other.is_public != req.is_public:
                 other.is_public = req.is_public
@@ -2013,6 +2097,18 @@ def patch_project(
             is_public=req.is_public,
             n_buckets=n_buckets,
         )
+    # Opening a private project to its readers is an admin's call
+    if req.public_collab is not None:
+        if not project.is_public and project.current_user_access not in (
+            "admin",
+            "owner",
+        ):
+            raise HTTPException(403, "Admin access required")
+        if req.public_collab != project.public_collab:
+            mixpanel.user_changed_public_collab(
+                current_user, project, req.public_collab
+            )
+        project.public_collab = req.public_collab
     session.commit()
     session.refresh(project)
     _raise_for_google_files_left_shared(
@@ -2183,7 +2279,7 @@ def get_project_git_remote_head(
     owner_name: str,
     project_name: str,
     session: SessionDep,
-    current_user: CurrentUser,
+    current_user: CurrentUserOptional,
     branch: str | None = None,
 ) -> GitRemoteHead:
     """Return origin's current HEAD commit SHA for a branch.
@@ -2199,13 +2295,19 @@ def get_project_git_remote_head(
         current_user=current_user,
         min_access_level="read",
     )
+    # Someone signed out only reads, e.g., to edit a public project's
+    # documents before signing in to save
     repo = get_repo(
         project=project,
         user=current_user,
         session=session,
         ttl=FULL_HISTORY_REPO_TTL,
+        read_only=current_user is None,
     )
-    branch_name = branch or repo.active_branch.name
+    # The shared read-only checkout may not have a branch out
+    branch_name = branch or (
+        repo.active_branch.name if current_user else get_default_branch(repo)
+    )
     try:
         out = repo.git.ls_remote(["origin", branch_name])
     except GitCommandError:
@@ -5266,6 +5368,24 @@ def patch_project_comment(
             session.add(child)
             if child.id:
                 queue.append(child.id)
+    # The to-do its GitHub issue is listed as is done with it
+    issue = re.search(r"/issues/(\d+)/?$", comment.external_url or "")
+    todo = (
+        session.exec(
+            select(Todo).where(
+                Todo.project_id == project.id,
+                Todo.issue_number == int(issue.group(1)),
+                col(Todo.kind).is_(None),
+            )
+        ).first()
+        if issue
+        else None
+    )
+    if todo is not None:
+        todo.status = "done" if patch.resolved else "open"
+        todo.closed = now
+        todo.updated = utcnow()
+        session.add(todo)
     session.commit()
     session.refresh(comment)
     if patch.resolved:
@@ -8267,6 +8387,10 @@ def post_project_import_update(
 # Folders shown on the Documents page without being declared, and what in
 # them is a document
 MAX_FOLDER_DOCUMENTS = 500
+# Documents found wherever they are, as Quarto renders any it's given,
+# unless a name on the way starts with "_" or "."
+ANYWHERE_DOCUMENT_EXTENSIONS = (".qmd",)
+MAX_ANYWHERE_DOCUMENTS = 50
 # Kinds of stage whose source is a document, found without being declared
 DOCUMENT_STAGE_KINDS = ("latex", "typst", "quarto", "myst", "markdown")
 
@@ -8340,11 +8464,31 @@ def get_project_documents(
             continue
         if not posixpath.splitext(document.path)[1]:
             document.files = list_folder_documents(document.path) or None
-        document.stage = document.stage or stage_names.get(document.path)
+        # Or the one building the folder it's in, e.g., a MyST project's
+        document.stage = (
+            document.stage
+            or stage_names.get(document.path)
+            or next(
+                (
+                    name
+                    for p, name in stage_names.items()
+                    if document.path.startswith(f"{p.rstrip('/')}/")
+                ),
+                None,
+            )
+        )
         if document.stage and isinstance(stages, dict):
-            document.source_path = get_document_paths(
-                stages.get(document.stage)
-            )[0]
+            stage = stages.get(document.stage)
+            source = get_document_paths(stage)[0]
+            # Itself, if it's in the folder its stage builds
+            document.source_path = (
+                document.path
+                if source
+                and document.path.startswith(f"{source.rstrip('/')}/")
+                else source
+            )
+            if isinstance(stage, dict) and isinstance(stage.get("kind"), str):
+                document.stage_kind = stage["kind"]
         resp.append(document)
     # Documents stages build, by their sources, unless they're listed
     # otherwise, e.g., in a folder of them, or labeled a publication or
@@ -8405,6 +8549,7 @@ def get_project_documents(
                 title=get_title_from_text(read_text(path), path)
                 or title_from_path(path),
                 stage=name,
+                stage_kind=stage.get("kind"),
                 detected=True,
                 source_path=path,
             )
@@ -8425,6 +8570,51 @@ def get_project_documents(
                     detected=True,
                 )
             )
+    # Quarto documents anywhere else, e.g., in a repo that was just imported
+    # with nothing declared, unless something lists them already: an entry
+    # for them, their stage, or what they're rendered to
+    tracked = (
+        repo.git.ls_tree(
+            "-r", "--name-only", ref, *(["--", prefix] if prefix else [])
+        )
+        if ref
+        else repo.git.ls_files(*(["--", prefix] if prefix else []))
+    ).splitlines()
+    listed = set(declared) | labeled_paths
+    listed_stages = labeled_stages | declared_stages
+    n_found = 0
+    # Shallowest first, so a capped list keeps a project's main documents
+    for path in sorted(
+        (f.removeprefix(prefix) for f in tracked),
+        key=lambda f: (f.count("/"), f.lower()),
+    ):
+        stem, ext = posixpath.splitext(path)
+        if (
+            ext.lower() not in ANYWHERE_DOCUMENT_EXTENSIONS
+            or any(p.startswith((".", "_")) for p in path.split("/"))
+            or path.split("/")[0] in DOCUMENT_FOLDER_NAMES
+            or path in listed
+            or {f"{stem}{e}" for e in (".html", ".pdf", ".docx")} & listed
+            or stage_names.get(path) in listed_stages
+            or any(
+                path.startswith(f"{p}/")
+                for p in declared
+                if not posixpath.splitext(p)[1]
+            )
+        ):
+            continue
+        if n_found == MAX_ANYWHERE_DOCUMENTS:
+            break
+        n_found += 1
+        resp.append(
+            Document(
+                path=path,
+                title=get_title_from_text(read_text(path), path)
+                or title_from_path(path),
+                stage=stage_names.get(path),
+                detected=True,
+            )
+        )
     # The README, which can be commented on and exported like any document
     labeled = [
         str(d.get("path"))
@@ -8734,6 +8924,10 @@ def post_project_document_label(
         not (
             is_detected_document(path, staged=stage_name is not None)
             or path.lower() == "readme.md"
+            or (
+                path.lower().endswith(ANYWHERE_DOCUMENT_EXTENSIONS)
+                and not any(p.startswith((".", "_")) for p in path.split("/"))
+            )
         )
         or not _inside(project_dir, fpath)
         or not os.path.isfile(fpath)
@@ -11391,207 +11585,6 @@ def delete_project_native_collaborator(
         "remove whoever shouldn't have access",
     )
     return Message(message="Success")
-
-
-@router.post("/projects/{owner_name}/{project_name}/invitations")
-def post_project_invitation(
-    owner_name: str,
-    project_name: str,
-    req: ProjectInvitationPost,
-    current_user: CurrentUser,
-    session: SessionDep,
-) -> ProjectInvitationCreated:
-    """Create a shareable invite link granting native project membership.
-
-    The raw token is returned only here; the DB stores its hash. Invite links
-    grant collaborator access only (read or write) — never admin or ownership;
-    admins must be added deliberately, not via a shareable link.
-    """
-    project = app.projects.get_project(
-        owner_name=owner_name,
-        project_name=project_name,
-        session=session,
-        current_user=current_user,
-        min_access_level="admin",
-    )
-    if project.superproject_id is not None:
-        raise HTTPException(
-            400,
-            f"Add collaborators to {project.root.address}, which subprojects "
-            "share",
-        )
-    token = generate_refresh_token()
-    expires = (
-        utcnow() + timedelta(days=req.expires_days)
-        if req.expires_days is not None
-        else None
-    )
-    invitation = ProjectInvitation(
-        project_id=project.id,
-        token_hash=hash_refresh_token(token),
-        role_id=ROLE_IDS[req.role],
-        name=req.name,
-        email=req.email,
-        created_by_user_id=current_user.id,
-        expires=expires,
-        max_uses=req.max_uses,
-    )
-    session.add(invitation)
-    session.commit()
-    session.refresh(invitation)
-    url = f"{settings.frontend_host.rstrip('/')}/join/{token}"
-    # Best-effort: email the link if a recipient was given and SMTP is set up.
-    # Never fail the request over email; the creator still gets the copyable URL.
-    emailed = False
-    if req.email and settings.emails_enabled:
-        inviter = current_user.full_name or current_user.email
-        email_data = messaging.generate_project_invitation_email(
-            email_to=req.email,
-            project_name=project.address,
-            link=url,
-            inviter=inviter,
-            role=req.role,
-        )
-        try:
-            messaging.send_email(
-                email_to=req.email,
-                subject=email_data.subject,
-                html_content=email_data.html_content,
-            )
-            emailed = True
-        except Exception:
-            logger.exception(f"Failed to send invite email to {req.email}")
-    return ProjectInvitationCreated(
-        id=invitation.id,
-        name=invitation.name,
-        email=invitation.email,
-        role_name=invitation.role_name,
-        created=invitation.created,
-        expires=invitation.expires,
-        max_uses=invitation.max_uses,
-        use_count=invitation.use_count,
-        revoked=invitation.revoked,
-        token=token,
-        url=url,
-        emailed=emailed,
-    )
-
-
-@router.get("/projects/{owner_name}/{project_name}/invitations")
-def get_project_invitations(
-    owner_name: str,
-    project_name: str,
-    current_user: CurrentUser,
-    session: SessionDep,
-) -> list[ProjectInvitationPublic]:
-    project = app.projects.get_project(
-        owner_name=owner_name,
-        project_name=project_name,
-        session=session,
-        current_user=current_user,
-        min_access_level="admin",
-    )
-    invitations = session.exec(
-        select(ProjectInvitation)
-        .where(ProjectInvitation.project_id == project.id)
-        .order_by(sqlalchemy.desc(ProjectInvitation.created))  # type: ignore
-    ).all()
-    return list(invitations)  # type: ignore[return-value]
-
-
-@router.delete(
-    "/projects/{owner_name}/{project_name}/invitations/{invitation_id}"
-)
-def delete_project_invitation(
-    owner_name: str,
-    project_name: str,
-    invitation_id: uuid.UUID,
-    current_user: CurrentUser,
-    session: SessionDep,
-) -> Message:
-    project = app.projects.get_project(
-        owner_name=owner_name,
-        project_name=project_name,
-        session=session,
-        current_user=current_user,
-        min_access_level="admin",
-    )
-    invitation = session.get(ProjectInvitation, invitation_id)
-    if invitation is None or invitation.project_id != project.id:
-        raise HTTPException(404, "Invitation not found")
-    invitation.revoked = True
-    session.add(invitation)
-    session.commit()
-    return Message(message="Invitation revoked")
-
-
-@router.post("/project-invitations/{token}")
-def post_project_invitation_redemption(
-    token: str,
-    current_user: CurrentUser,
-    session: SessionDep,
-) -> ProjectInvitationRedeemed:
-    """Redeem an invite link, granting the current user native membership."""
-    # Lock the invitation row for the transaction so concurrent redemptions
-    # serialize: without this, two redeems can both read the same use_count,
-    # both pass is_valid, and both increment past max_uses.
-    invitation = session.exec(
-        select(ProjectInvitation)
-        .where(ProjectInvitation.token_hash == hash_refresh_token(token))
-        .with_for_update()
-    ).first()
-    if invitation is None:
-        raise HTTPException(404, "Invitation not found")
-    if not invitation.is_valid:
-        raise HTTPException(410, "Invitation is no longer valid")
-    project = session.get(Project, invitation.project_id)
-    if project is None:
-        raise HTTPException(404, "Project not found")
-    # Made before the project was nested, so it's not what it was for
-    if project.superproject_id is not None:
-        raise HTTPException(410, "Invitation is no longer valid")
-    # Project owners already have full access; don't create a lesser membership.
-    if project.owner_account.user_id == current_user.id:
-        return ProjectInvitationRedeemed(
-            owner_name=project.owner_account.name,
-            project_name=project.address,
-            role_name="owner",
-        )
-    # Invite links never confer more than collaborator (write) access, even if
-    # a legacy link was created with a higher role. Admins are added directly.
-    granted_role_id = min(invitation.role_id, ROLE_IDS["write"])
-    existing = session.exec(
-        select(UserProjectAccess)
-        .where(UserProjectAccess.project_id == project.id)
-        .where(UserProjectAccess.user_id == current_user.id)
-    ).first()
-    if existing is None:
-        session.add(
-            UserProjectAccess(
-                user_id=current_user.id,
-                project_id=project.id,
-                role_id=granted_role_id,
-                invited_by_user_id=invitation.created_by_user_id,
-            )
-        )
-    elif existing.role_id is None or granted_role_id > existing.role_id:
-        # Grant, or upgrade if the invite confers more than they already have
-        # (the row may have existed as GitHub-derived access with no role_id).
-        existing.role_id = granted_role_id
-        if existing.invited_by_user_id is None:
-            existing.invited_by_user_id = invitation.created_by_user_id
-        session.add(existing)
-    invitation.use_count += 1
-    session.add(invitation)
-    session.commit()
-    app.projects.share_project_google_files(
-        session=session, project=project, user_ids=[current_user.id]
-    )
-    return ProjectInvitationRedeemed(
-        owner_name=project.owner_account.name,
-        project_name=project.address,
-        role_name=invitation.role_name,
-    )
 
 
 class Issue(BaseModel):

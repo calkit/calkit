@@ -15,6 +15,7 @@ import {
   Heading,
   Icon,
   IconButton,
+  Input,
   Link,
   Menu,
   MenuButton,
@@ -29,9 +30,11 @@ import {
   ModalOverlay,
   Portal,
   Spinner,
+  Stack,
   Text,
   VStack,
   useColorModeValue,
+  useDisclosure,
 } from "@chakra-ui/react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
@@ -50,12 +53,15 @@ import {
   FiFile,
   FiMaximize,
   FiMinimize,
+  FiShare2,
 } from "react-icons/fi"
 import { MdEdit } from "react-icons/md"
 import { SiOverleaf } from "react-icons/si"
 import Tooltip from "../Common/Tooltip"
 
 import {
+  type CommentHighlight,
+  type CommentTodoPost,
   type ProjectComment,
   ProjectsService,
   type PublicationLatexDiff,
@@ -77,6 +83,7 @@ import {
   listDocuments,
 } from "../../lib/documents"
 import { handleError } from "../../lib/errors"
+import { getTodoSecretHeaders, saveTodoSecret } from "../../lib/guestAccess"
 import { commentDate } from "../../lib/latexComments"
 import { classifyPublicationDeps, declaredInputs } from "../../lib/provenance"
 import { decodeBase64Utf8, safeHref } from "../../lib/strings"
@@ -85,11 +92,13 @@ import CommentsPanel, {
   type PanelComment,
   projectCommentToPanelComment,
 } from "../Common/CommentsPanel"
+import HeadingContents from "../Common/HeadingContents"
 import InputsRow, { type InputLink } from "../Common/InputsRow"
 import NotBuiltAlert from "../Common/NotBuiltAlert"
 import type { HtmlSelection } from "../Common/SandboxedHtml"
 import FileContent from "../Files/FileContent"
 import PresentationView from "../Presentations/PresentationView"
+import TodoModal from "../Projects/TodoModal"
 import { DocumentView } from "../Publications/DocumentEditor"
 import PdfAnnotator, {
   AddCommentTip,
@@ -107,6 +116,8 @@ import ArtifactReleasesPanel from "../Releases/ArtifactReleasesPanel"
 export interface ViewerSearch {
   // Whether the source is drafted rather than the build shown
   view?: "source" | "built"
+  // The comment opened on, by its thread's ID
+  comment?: string
   // Which document of a folder is open
   file?: string
   // Path of the LaTeX diff shown in place of the publication
@@ -236,19 +247,59 @@ function useHubComments(
   return { query, post, reply, resolve }
 }
 
+// Access to comment for someone who can't write, e.g., sent a link, whose
+// comments go straight into the source if trusted, or else wait on the hub
+// for a writer to accept them
+export interface CommentRequest {
+  // Without signing in, through a link
+  allowsAnyone: boolean
+  // Through a link of their own, which says who they are
+  personal?: boolean
+  trusted: boolean
+  note?: string | null
+  // The to-do they answer, e.g., the ask to review
+  parentNumber?: number | null
+}
+
+// A comment waiting on a writer, as the viewer shows it
+interface PendingComment {
+  number: number
+  author: string
+  text: string
+  created: string
+  highlight: string | null
+  pdf_highlight: { [key: string]: unknown } | null
+  thread_id: string | null
+}
+
 // Comment threads kept in a source file, each change committed to it after
-// reading it fresh, so a comment never replaces what others pushed
+// reading it fresh, so a comment never replaces what others pushed, or,
+// from someone answering a request who can't write, held on the hub until
+// a writer accepts it into the source, which writers see and accept or
+// reject here
 function useSourceComments(
   engine: DocumentEngine | null,
   ownerName: string,
   projectName: string,
   path: string | null,
+  docPath: string,
   enabled: boolean,
+  request: CommentRequest | null,
+  canWrite: boolean,
 ) {
   const showToast = useCustomToast()
+  const queryClient = useQueryClient()
   const { user } = useAuth()
   const [source, setSource] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
+  const [readKey, setReadKey] = useState(0)
+  // Not signed in, and asked their name, unless the link is their own
+  const anonymous =
+    !user && Boolean(request?.allowsAnyone) && !request?.personal
+  const [authorName, setAuthorName] = useState("")
+  const [authorEmail, setAuthorEmail] = useState("")
+  const getSecretHeaders = () => getTodoSecretHeaders(ownerName, projectName)
+  // As it is on the default branch
   const readSource = async (): Promise<string> => {
     const item = await ProjectsService.getProjectContents({
       owner_name: ownerName,
@@ -277,7 +328,7 @@ function useSourceComments(
     return () => {
       cancelled = true
     }
-  }, [enabled, ownerName, projectName, path])
+  }, [enabled, ownerName, projectName, path, readKey])
   const threads = useMemo(
     () =>
       source === null || !engine
@@ -285,12 +336,153 @@ function useSourceComments(
         : engine.comments.list(source),
     [engine, source],
   )
+  // Those waiting on a writer: all of the document's, for its writers, or
+  // else the user's own
+  const pendingKey = ["projects", ownerName, projectName, "todos"]
+  const pendingQuery = useQuery({
+    queryKey: [
+      ...pendingKey,
+      { kind: "comment", doc_path: docPath, mine: !canWrite },
+      Boolean(user),
+    ],
+    queryFn: () =>
+      ProjectsService.getProjectTodos({
+        owner_name: ownerName,
+        project_name: projectName,
+        kind: "comment",
+        doc_path: docPath,
+        mine: !canWrite,
+        // Done ones too, to reopen with their thread
+        status: "all",
+        ...getSecretHeaders(),
+      }).then((response) => response.data),
+    enabled: Boolean(request) || canWrite,
+  })
+  // A thread's to-dos are done once it's resolved, and open again if it's
+  // reopened
+  const finishTodos = async (threadId: string, resolved: boolean) => {
+    const todos = (pendingQuery.data ?? []).filter(
+      (t) =>
+        t.thread_id === threadId &&
+        t.comment_state === "in_source" &&
+        (t.status === "open") === resolved,
+    )
+    if (!todos.length) return
+    try {
+      await Promise.all(
+        todos.map((t) =>
+          ProjectsService.patchProjectTodo({
+            owner_name: ownerName,
+            project_name: projectName,
+            number: t.number,
+            todoPatch: { status: resolved ? "done" : "open" },
+          }),
+        ),
+      )
+    } catch (e) {
+      handleError(e as AxiosError, showToast)
+    }
+    queryClient.invalidateQueries({ queryKey: pendingKey })
+    queryClient.invalidateQueries({ queryKey: ["user", "todos"] })
+  }
+  // Resolved elsewhere, e.g., in an editor, a thread's to-dos are done too
+  const caughtUpRef = useRef(new Set<string>())
+  // biome-ignore lint/correctness/useExhaustiveDependencies: when the threads or to-dos change
+  useEffect(() => {
+    if (!canWrite) return
+    for (const c of threads.comments) {
+      if (c.parentId || !c.resolved || caughtUpRef.current.has(c.id)) continue
+      const open = (pendingQuery.data ?? []).some(
+        (t) =>
+          t.thread_id === c.id &&
+          t.comment_state === "in_source" &&
+          t.status === "open",
+      )
+      if (!open) continue
+      caughtUpRef.current.add(c.id)
+      void finishTodos(c.id, true)
+    }
+  }, [threads, pendingQuery.data, canWrite])
+  const pending: PendingComment[] = (pendingQuery.data ?? [])
+    .filter((t) => t.comment_state === "pending")
+    .map((t) => ({
+      number: t.number,
+      author: t.creator,
+      text: t.body ?? "",
+      created: t.created,
+      highlight: t.highlight ?? null,
+      pdf_highlight: t.pdf_highlight ?? null,
+      thread_id: t.thread_id ?? null,
+    }))
+  // Made before signing in, theirs once they do, which sends them
+  // biome-ignore lint/correctness/useExhaustiveDependencies: claims once signed in
+  useEffect(() => {
+    if (!user) return
+    const headers = getSecretHeaders()
+    if (!headers["X-Todo-Secret"]) return
+    ProjectsService.postProjectCommentTodosClaim({
+      owner_name: ownerName,
+      project_name: projectName,
+      ...headers,
+    }).then(
+      () => {
+        saveTodoSecret(ownerName, projectName, null)
+        queryClient.invalidateQueries({ queryKey: pendingKey })
+      },
+      () => {},
+    )
+  }, [user?.id, ownerName, projectName])
+  // Without an email, which would be in the project's history for good
   const newEntry = (text: string) => ({
-    author: user?.full_name || user?.github_username || user?.email || "",
-    email: user?.email ?? null,
+    author: user?.full_name || user?.github_username || "",
+    email: null,
     date: commentDate(),
     text,
   })
+  const track = (action: string, keptIn: string) =>
+    mixpanel.track("Commented on document", {
+      project: `${ownerName}/${projectName}`,
+      doc_path: docPath,
+      action,
+      kept_in: keptIn,
+    })
+  // Straight into the source, if trusted, or else for a writer to accept,
+  // throwing, keeping the draft, when it can't be
+  const leave = async (
+    fields: Omit<CommentTodoPost, "doc_path" | "path" | "text">,
+    text: string,
+  ) => {
+    try {
+      const created = await ProjectsService.postProjectCommentTodo({
+        owner_name: ownerName,
+        project_name: projectName,
+        commentTodoPost: {
+          doc_path: docPath,
+          path: path!,
+          text,
+          parent_number: request?.parentNumber ?? null,
+          author_name: anonymous ? authorName.trim() || null : null,
+          author_email: anonymous ? authorEmail.trim() || null : null,
+          ...fields,
+        },
+        ...getSecretHeaders(),
+      }).then((response) => response.data)
+      if (created.secret) {
+        saveTodoSecret(ownerName, projectName, created.secret)
+      }
+      await queryClient.invalidateQueries({ queryKey: pendingKey })
+      queryClient.invalidateQueries({ queryKey: ["user", "todos"] })
+      const inSource = created.comment_state === "in_source"
+      if (inSource) {
+        setReadKey((k) => k + 1)
+        setReloadKey((k) => k + 1)
+      }
+      track("add", inSource ? "source" : "hub")
+    } catch (e) {
+      handleError(e as AxiosError, showToast)
+      throw e
+    }
+  }
   // Throws, keeping the draft, when it can't be saved
   const commit = async (action: string, change: (text: string) => string) => {
     try {
@@ -312,12 +504,7 @@ function useSourceComments(
       })
       setSource(next)
       setReloadKey((k) => k + 1)
-      mixpanel.track("Commented on document", {
-        project: `${ownerName}/${projectName}`,
-        doc_path: path,
-        action,
-        kept_in: "source",
-      })
+      track(action, "source")
     } catch (e) {
       showToast(
         "Comment not saved",
@@ -327,33 +514,166 @@ function useSourceComments(
       throw e
     }
   }
+  const accept = useMutation({
+    mutationFn: (numbers: number[]) =>
+      ProjectsService.postProjectCommentTodosAcceptance({
+        owner_name: ownerName,
+        project_name: projectName,
+        commentTodoAcceptance: { numbers },
+      }).then((response) => response.data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: pendingKey })
+      queryClient.invalidateQueries({
+        queryKey: ["projects", ownerName, projectName, "latex-comments"],
+      })
+      queryClient.invalidateQueries({ queryKey: ["user", "todos"] })
+      setReadKey((k) => k + 1)
+      setReloadKey((k) => k + 1)
+    },
+    onError: (e) => handleError(e as AxiosError, showToast),
+  })
+  // Rejected by a writer, or withdrawn by whoever made it, so it's never
+  // in the project's history
+  const reject = useMutation({
+    mutationFn: (number: number) =>
+      canWrite
+        ? ProjectsService.patchProjectTodo({
+            owner_name: ownerName,
+            project_name: projectName,
+            number,
+            todoPatch: { status: "dismissed" },
+          })
+        : ProjectsService.deleteProjectTodo({
+            owner_name: ownerName,
+            project_name: projectName,
+            number,
+            ...getSecretHeaders(),
+          }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: pendingKey })
+      queryClient.invalidateQueries({ queryKey: ["user", "todos"] })
+    },
+    onError: (e) => handleError(e as AxiosError, showToast),
+  })
+  // As cards, a reply under the thread it's on
+  const pendingPanel: PanelComment[] = pending.map((c) => ({
+    id: `pending:${c.number}`,
+    parentId: c.thread_id ?? null,
+    authorName: c.author,
+    comment: c.text,
+    created: c.created,
+    resolved: null,
+    externalUrl: null,
+    hasHighlight: Boolean(c.highlight),
+    highlightText: c.highlight ?? null,
+    note: "Pending review",
+  }))
+  // Those the user made while suggesting changes are in their suggestions,
+  // not the document, until merged, so they're read from there, and shown
+  // as part of them
+  const suggestedQuery = useQuery({
+    queryKey: [...pendingKey, { kind: "suggestion", doc_path: path }, user?.id],
+    queryFn: async () => {
+      const todos = await ProjectsService.getProjectTodos({
+        owner_name: ownerName,
+        project_name: projectName,
+        kind: "suggestion",
+        doc_path: path!,
+        mine: true,
+        status: "open",
+      }).then((response) => response.data)
+      const found: PanelComment[] = []
+      for (const todo of todos) {
+        const state = await ProjectsService.getProjectSuggestion({
+          owner_name: ownerName,
+          project_name: projectName,
+          number: todo.number,
+        }).then((response) => response.data)
+        if (!state.exists || !state.head_sha) continue
+        const item = await ProjectsService.getProjectContents({
+          owner_name: ownerName,
+          project_name: projectName,
+          path: path!,
+          ref: state.head_sha,
+        }).then((response) => response.data)
+        const tag = (id: string) => `suggestion:${todo.number}:${id}`
+        for (const c of engine!.comments.list(
+          decodeBase64Utf8(item.content ?? ""),
+        ).comments) {
+          found.push({
+            ...c,
+            id: tag(c.id),
+            parentId: c.parentId ? tag(c.parentId) : null,
+            note: `Pending in suggestion #${todo.number}`,
+          })
+        }
+      }
+      return found
+    },
+    enabled: enabled && Boolean(user) && Boolean(engine) && Boolean(path),
+    retry: false,
+  })
+  // Without those the document has by now, e.g., from one merged
+  const inDocument = new Set(threads.comments.map((c) => c.id))
+  const suggested = (suggestedQuery.data ?? []).filter(
+    (c) => !inDocument.has(c.id.split(":").slice(2).join(":")),
+  )
+  // Trusted comments go straight in, through the hub, too
+  const guest = Boolean(request) && !canWrite
+  const isPending = (id: string) => id.startsWith("pending:")
   return {
-    comments: threads.comments,
+    comments: [...threads.comments, ...pendingPanel, ...suggested],
+    pendingPanel,
     isLoading: enabled && source === null,
     reloadKey,
-    post: (selected: string, n: number, body: string) =>
-      commit("add", (text) => {
-        const range = findSelection(text, selected, n)
-        if (!range) throw new Error("Selected text not found in source")
-        return engine!.comments.add(text, range[0], range[1], newEntry(body))
-      }),
+    pending,
+    accept,
+    reject,
+    guest: guest
+      ? {
+          anonymous,
+          trusted: Boolean(request?.trusted),
+          authorName,
+          setAuthorName,
+          authorEmail,
+          setAuthorEmail,
+        }
+      : null,
+    // Through the hub, for a writer too, so it's a to-do
+    post: async (selected: string, n: number, body: string) => {
+      const text = source ?? (await readSource())
+      const range = findSelection(text, selected, n)
+      if (!range) throw new Error("Selected text not found in source")
+      const place = engine!.comments.place(text, range[0], range[1])
+      return leave(
+        { line: place.line, highlight: place.highlight, occurrence: place.occ },
+        body,
+      )
+    },
     // On no text: in the first paragraph, after any front matter
-    postOnDocument: (body: string) =>
-      commit("add", (text) => {
-        const fm = /^---\r?\n[\s\S]*?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(
-          text,
-        )
-        const at = fm ? fm[0].length : 0
-        return engine!.comments.add(text, at, at, newEntry(body))
-      }),
-    reply: (parentId: string, body: string) =>
-      commit("reply", (text) =>
-        engine!.comments.reply(text, parentId, newEntry(body)),
-      ),
+    postOnDocument: (body: string) => leave({}, body),
+    // On text selected in a PDF its source builds, or the whole PDF, which
+    // the hub places in the source once accepted
+    postOnPdf: (highlight: CommentHighlight | null, body: string) =>
+      leave(highlight ? { pdf_highlight: highlight } : {}, body),
+    reply: (parentId: string, body: string) => {
+      if (isPending(parentId)) {
+        showToast("Not yet", "Replies wait till it's accepted", "error")
+        return Promise.reject(new Error("Pending"))
+      }
+      return guest
+        ? leave({ thread_id: parentId }, body)
+        : commit("reply", (text) =>
+            engine!.comments.reply(text, parentId, newEntry(body)),
+          )
+    },
     resolve: (id: string, resolved: boolean) =>
-      commit(resolved ? "resolve" : "reopen", (text) =>
-        engine!.comments.resolve(text, id, resolved),
-      ),
+      isPending(id)
+        ? Promise.resolve()
+        : commit(resolved ? "resolve" : "reopen", (text) =>
+            engine!.comments.resolve(text, id, resolved),
+          ).then(() => finishTodos(id, resolved)),
+    finishTodos,
   }
 }
 
@@ -759,6 +1079,11 @@ interface DocumentViewerProps {
   // Where to show the table of contents instead of beside the document,
   // e.g., under the page's list
   contentsContainer?: HTMLElement | null
+  // A request someone who can't write is answering, whose comments go in a
+  // change set of theirs
+  commentRequest?: CommentRequest | null
+  // Whether the project is public, for whom it can be shared with
+  isPublic?: boolean
 }
 
 export default function DocumentViewer({
@@ -774,6 +1099,8 @@ export default function DocumentViewer({
   isLabeling,
   inline = false,
   contentsContainer,
+  commentRequest,
+  isPublic = false,
 }: DocumentViewerProps) {
   const search = useSearch({ strict: false }) as ViewerSearch
   const navigate = useNavigate()
@@ -872,6 +1199,7 @@ export default function DocumentViewer({
       }
     : listedDoc
   const canWrite = canWriteLatest && !at
+  const shareModal = useDisclosure()
   const [showResolved, setShowResolved] = useState(false)
   const [selection, setSelection] = useState<{
     text: string
@@ -889,6 +1217,9 @@ export default function DocumentViewer({
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const pdfScrollRef = useRef<(h: any) => void>(() => {})
+  // Focused on opening, rather than the first button, whose tooltip
+  // focus would show
+  const modalContentRef = useRef<HTMLElement>(null)
   // What to show: the build when there is one, unless the source is asked
   // for, which is offered when the build is out of date. Drafts read the
   // default branch, so they aren't offered at another ref.
@@ -899,12 +1230,39 @@ export default function DocumentViewer({
       : getFirstFile(files)
     : undefined
   const sourcePath = file ?? doc.sourcePath
-  const engine = sourcePath && !gitRef ? getDraftEngine(sourcePath) : null
+  // Someone who can't write, answering a request, whose comments wait on
+  // the hub for a writer to accept
+  const commentsPending =
+    !canWrite &&
+    !at &&
+    !pageRef &&
+    Boolean(commentRequest) &&
+    (Boolean(user) || Boolean(commentRequest?.allowsAnyone))
+  // Plain Markdown reads as it does among the files, at any ref; only a
+  // MyST stage's source renders with MyST
+  const isPlainMarkdown = Boolean(
+    sourcePath &&
+      /\.(md|markdown)$/i.test(sourcePath) &&
+      doc.stageKind !== "myst",
+  )
+  // Rendered as the editor renders it, though, for someone who can comment,
+  // since comments are made on what it renders
+  const engine =
+    sourcePath && !gitRef && (!isPlainMarkdown || canWrite || commentsPending)
+      ? getDraftEngine(sourcePath, doc.stageKind)
+      : null
   const diff = doc.publication?.latex_diffs?.find((d) => d.path === search.diff)
   const canToggle = Boolean(doc.built && engine && doc.stale)
+  // Someone answering a request to comment on a PDF, whose comments go in
+  // its source, comments on the source as rendered here
+  const commentsOnSource =
+    commentsPending &&
+    Boolean(engine) &&
+    doc.built?.format === "pdf" &&
+    ["latex", "typst"].includes(doc.stageKind ?? "")
   const mode: "built" | "source" | "none" = diff
     ? "built"
-    : doc.built && !(canToggle && search.view === "source")
+    : doc.built && !(canToggle && search.view === "source") && !commentsOnSource
       ? "built"
       : engine
         ? "source"
@@ -925,17 +1283,29 @@ export default function DocumentViewer({
       }).then((response) => response.data as unknown as Commit[]),
     staleTime: 5 * 60 * 1000,
   })
-  // A document with no build, as its source was at a commit
+  // A document with no build, as its source was at a commit, or plain
+  // Markdown
+  const atSourceRef = at ?? gitRef
+  const [markdownRoot, setMarkdownRoot] = useState<HTMLDivElement | null>(null)
   const atSourceQuery = useQuery({
-    queryKey: ["projects", ownerName, projectName, "contents", sourcePath, at],
-    enabled: Boolean(at && !doc.built && sourcePath),
-    staleTime: Number.POSITIVE_INFINITY,
+    queryKey: [
+      "projects",
+      ownerName,
+      projectName,
+      "contents",
+      sourcePath,
+      atSourceRef,
+    ],
+    enabled: Boolean(
+      (at || (isPlainMarkdown && !engine)) && !doc.built && sourcePath,
+    ),
+    staleTime: atSourceRef ? Number.POSITIVE_INFINITY : 0,
     queryFn: () =>
       ProjectsService.getProjectContents({
         owner_name: ownerName,
         project_name: projectName,
         path: sourcePath!,
-        ref: at,
+        ref: atSourceRef,
       }).then((response) => response.data),
   })
   // A PDF a latex or typst stage builds keeps its comments in its source,
@@ -946,6 +1316,9 @@ export default function DocumentViewer({
   const pdfThreadsInSource =
     doc.built?.format === "pdf" &&
     ["latex", "typst"].includes(doc.stageKind ?? "")
+  // Answering a request to comment on a PDF whose source can't be rendered
+  // here, e.g., LaTeX, on text selected in it, which the hub places
+  const pdfPending = commentsPending && pdfThreadsInSource && mode === "built"
   const hub = useHubComments(
     ownerName,
     projectName,
@@ -967,8 +1340,51 @@ export default function DocumentViewer({
     ownerName,
     projectName,
     sourcePath,
+    doc.path,
     mode === "source" || htmlInSource,
+    commentsPending ? commentRequest ?? null : null,
+    canWrite,
   )
+  const postOnPdf = source.postOnPdf
+  // Closing the ask they answer, e.g., a review, once they're done
+  const queryClient = useQueryClient()
+  const showToast = useCustomToast()
+  const finish = useMutation({
+    mutationFn: () =>
+      ProjectsService.postProjectTodoReply({
+        owner_name: ownerName,
+        project_name: projectName,
+        number: commentRequest!.parentNumber!,
+        todoReplyPost: { status: "done" },
+        ...getTodoSecretHeaders(ownerName, projectName),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["user", "todos"] })
+      queryClient.invalidateQueries({
+        queryKey: ["projects", ownerName, projectName, "part-access"],
+      })
+      showToast("Marked done", "", "success")
+    },
+    onError: (err: AxiosError) => handleError(err, showToast),
+  })
+  // Those with a place in the PDF, shown there
+  const pendingPdfHighlights: AnnotationHighlight[] = source.pending
+    .filter((c) => c.pdf_highlight?.position)
+    .map((c) => ({
+      id: `pending:${c.number}`,
+      dbId: `pending:${c.number}`,
+      position: c.pdf_highlight!.position as AnnotationHighlight["position"],
+      content: (c.pdf_highlight!.content ??
+        {}) as AnnotationHighlight["content"],
+      comment: { text: c.text, emoji: "" },
+      commentBody: c.text,
+      authorName: c.author,
+      createdAt: c.created,
+      resolved: false,
+      externalUrl: null,
+    }))
+  // Whether comments in its source can be made, if only pending review
+  const canSourceComment = canWrite || commentsPending
   // A selection belongs to the page it was made on
   // biome-ignore lint/correctness/useExhaustiveDependencies: clears it when what's shown changes
   useEffect(() => setSelection(null), [sourcePath, mode])
@@ -996,13 +1412,16 @@ export default function DocumentViewer({
   const pdfHighlights: AnnotationHighlight[] = [
     ...(pdfThreadsInSource ? latexThreads.map(latexThreadToHighlight) : []),
     ...hubComments.map(commentToHighlight),
+    ...pendingPdfHighlights,
   ].filter((h): h is AnnotationHighlight => h !== null)
   const keptHereThreads = pdfThreadsInSource
     ? hubComments.filter((c) => !c.parent_id).length
     : 0
   const canMove = !at && keptHereThreads > 0 && !!latex.query.data?.can_comment
   const builtCanComment =
-    !at && (pdfThreadsInSource ? !!latex.query.data?.can_comment : !!user)
+    !at &&
+    (pdfPending ||
+      (pdfThreadsInSource ? !!latex.query.data?.can_comment : !!user))
   const selectableBuild =
     doc.built?.format === "pdf" || doc.built?.format === "html"
   const builtPanel = {
@@ -1014,18 +1433,21 @@ export default function DocumentViewer({
         ...projectCommentToPanelComment(c),
         note: pdfThreadsInSource ? "Kept on the hub" : null,
       })),
+      ...(pdfThreadsInSource ? source.pendingPanel : []),
     ],
     isLoading: pdfThreadsInSource ? latex.query.isPending : hub.query.isPending,
     // On the document, or on text selected in a PDF or HTML page
     canComment: builtCanComment,
     canReply: builtCanComment,
     canResolve: builtCanComment,
-    showCreateIssueCheckbox: true,
+    showCreateIssueCheckbox: !pdfPending,
     defaultCreateIssue: !pdfThreadsInSource,
     emptyText:
       builtCanComment && selectableBuild
         ? "Select text to comment"
-        : "No comments",
+        : commentRequest && pdfThreadsInSource
+          ? "Commenting needs edit access"
+          : "No comments",
     onHighlightClick: (c: PanelComment) => {
       if (doc.built?.format === "html") {
         if (c.highlightText) setHtmlFind({ text: c.highlightText })
@@ -1035,29 +1457,38 @@ export default function DocumentViewer({
       if (h) pdfScrollRef.current(h)
     },
     onPostComment: (body: string, opts: { createIssue: boolean }) =>
-      pdfThreadsInSource
-        ? latex.post.mutateAsync({
-            comment: body,
-            highlight: null,
-            createIssue: opts.createIssue,
-          })
-        : hub.post.mutateAsync({ body, createIssue: opts.createIssue }),
+      pdfPending
+        ? postOnPdf(null, body)
+        : pdfThreadsInSource
+          ? latex.post.mutateAsync({
+              comment: body,
+              highlight: null,
+              createIssue: opts.createIssue,
+            })
+          : hub.post.mutateAsync({ body, createIssue: opts.createIssue }),
     postingComment: pdfThreadsInSource
       ? latex.post.isPending
       : hub.post.isPending,
     onPostReply: (parentId: string, body: string) =>
-      pdfThreadsInSource && !keptHere.has(parentId)
-        ? latex.reply.mutateAsync({ key: parentId, body })
-        : hub.reply.mutateAsync({ commentId: parentId, body }),
+      (pdfPending || parentId.startsWith("pending:")) && !keptHere.has(parentId)
+        ? source.reply(parentId, body)
+        : pdfThreadsInSource && !keptHere.has(parentId)
+          ? latex.reply.mutateAsync({ key: parentId, body })
+          : hub.reply.mutateAsync({ commentId: parentId, body }),
     postingReplyForId: latex.reply.isPending
       ? latex.reply.variables?.key ?? null
       : hub.reply.isPending
         ? hub.reply.variables?.commentId ?? null
         : null,
     onResolve: (id: string, resolved: boolean) =>
-      pdfThreadsInSource && !keptHere.has(id)
-        ? latex.resolve.mutate({ key: id, resolved })
-        : hub.resolve.mutate({ commentId: id, resolved }),
+      (pdfPending || id.startsWith("pending:")) && !keptHere.has(id)
+        ? source.resolve(id, resolved)
+        : pdfThreadsInSource && !keptHere.has(id)
+          ? latex.resolve.mutate(
+              { key: id, resolved },
+              { onSuccess: () => source.finishTodos(id, resolved) },
+            )
+          : hub.resolve.mutate({ commentId: id, resolved }),
     resolvingId: latex.resolve.isPending
       ? latex.resolve.variables?.key ?? null
       : hub.resolve.isPending
@@ -1075,9 +1506,9 @@ export default function DocumentViewer({
   const sourcePanel = {
     comments: [...source.comments, ...hubHtmlComments],
     isLoading: source.isLoading,
-    canComment: canWrite,
-    canReply: canWrite,
-    canResolve: canWrite,
+    canComment: canSourceComment,
+    canReply: canSourceComment,
+    canResolve: canSourceComment,
     emptyText: "No comments",
     onHighlightClick: (c: PanelComment) =>
       c.highlightText &&
@@ -1089,16 +1520,47 @@ export default function DocumentViewer({
         setSelection(null)
       } else await source.postOnDocument(body)
     },
-    onPostReply: (parentId: string, body: string) =>
-      keptHere.has(parentId)
+    // One in a suggestion of theirs is changed where the suggestion is
+    onPostReply: (parentId: string, body: string) => {
+      if (parentId.startsWith("suggestion:")) {
+        showToast("Not replied", "Reply in editor, in suggestion", "error")
+        throw new Error("In suggestion")
+      }
+      return keptHere.has(parentId)
         ? hub.reply.mutateAsync({ commentId: parentId, body })
-        : source.reply(parentId, body),
-    onResolve: (id: string, resolved: boolean) =>
-      keptHere.has(id)
+        : source.reply(parentId, body)
+    },
+    onResolve: (id: string, resolved: boolean) => {
+      if (id.startsWith("suggestion:")) {
+        showToast("Not resolved", "Resolve in editor, in suggestion", "error")
+        return
+      }
+      return keptHere.has(id)
         ? hub.resolve.mutateAsync({ commentId: id, resolved })
-        : source.resolve(id, resolved),
+        : source.resolve(id, resolved)
+    },
   }
   const panel = mode === "source" || htmlInSource ? sourcePanel : builtPanel
+  // A comment opened from its to-do is found in the document too, once
+  // By its thread's ID, or as issue:number, the one with that GitHub issue
+  const focusedIssue = search.comment?.startsWith("issue:")
+    ? `/issues/${search.comment.slice(6)}`
+    : null
+  const focusedComment = search.comment
+    ? panel.comments.find((c) =>
+        focusedIssue
+          ? c.externalUrl?.replace(/\/$/, "").endsWith(focusedIssue)
+          : c.id === search.comment,
+      )
+    : undefined
+  const focusedRef = useRef<string | null>(null)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once it's listed
+  useEffect(() => {
+    if (!focusedComment || focusedRef.current === focusedComment.id) return
+    focusedRef.current = focusedComment.id
+    if (focusedComment.resolved) setShowResolved(true)
+    panel.onHighlightClick?.(focusedComment)
+  }, [focusedComment?.id])
   const editAction = onEdit && (
     <Button size="sm" leftIcon={<MdEdit />} onClick={onEdit}>
       Edit
@@ -1164,6 +1626,12 @@ export default function DocumentViewer({
         pagedNav={paged}
         externalScrollRef={pdfScrollRef}
         latex={pdfThreadsInSource}
+        extraHighlights={pdfThreadsInSource ? pendingPdfHighlights : undefined}
+        onComment={
+          pdfPending
+            ? (text, highlight) => postOnPdf(highlight, text)
+            : undefined
+        }
       />
     )
   } else if (mode === "built" && doc.presentation) {
@@ -1219,19 +1687,27 @@ export default function DocumentViewer({
         projectName={projectName}
         docPath={sourcePath}
         height="100%"
-        onSelection={canWrite ? setSelection : undefined}
+        onSelection={canSourceComment ? setSelection : undefined}
         find={find}
         reloadKey={source.reloadKey}
       />
     )
-  } else if (at && !doc.built && sourcePath) {
+  } else if ((at || isPlainMarkdown) && !doc.built && sourcePath) {
     content = atSourceQuery.data ? (
-      <Box h="100%" overflowY="auto" p={4}>
+      <Box h="100%" overflowY="auto" p={4} ref={setMarkdownRoot}>
+        {isPlainMarkdown && (
+          <HeadingContents
+            root={markdownRoot}
+            container={contentsTarget}
+            section={search.section}
+            onSectionChange={(section) => setSearch({ section })}
+          />
+        )}
         <FileContent
           item={atSourceQuery.data}
           accountName={ownerName}
           projectName={projectName}
-          gitRef={at}
+          gitRef={atSourceRef}
         />
       </Box>
     ) : atSourceQuery.isError ? (
@@ -1333,6 +1809,16 @@ export default function DocumentViewer({
               onClick={onEdit}
             />
           </Tooltip>
+        )}
+        {canWriteLatest && (
+          <Button
+            size="sm"
+            variant="outline"
+            leftIcon={<FiShare2 />}
+            onClick={shareModal.onOpen}
+          >
+            Share
+          </Button>
         )}
       </HStack>
     </>
@@ -1444,7 +1930,136 @@ export default function DocumentViewer({
               </Button>
             </Box>
           )}
-          {mode === "source" && canWrite && (
+          {source.guest && (
+            <Box
+              borderWidth={1}
+              borderColor="purple.300"
+              borderRadius="md"
+              p={2}
+              fontSize="xs"
+            >
+              <Badge colorScheme="purple" mb={1}>
+                {source.guest.trusted
+                  ? "Your comments go into document"
+                  : "Your comments need approval"}
+              </Badge>
+              {commentRequest?.note && (
+                <Text noOfLines={3} title={commentRequest.note}>
+                  {commentRequest.note}
+                </Text>
+              )}
+              {!source.guest.trusted && (
+                <Text color="ui.dim">
+                  {source.pending.length
+                    ? `${source.pending.length} sent for owners to accept`
+                    : "Only you and owners see them until accepted"}
+                </Text>
+              )}
+              {source.guest.anonymous && !source.pending.length && (
+                <HStack mt={1}>
+                  <Input
+                    size="xs"
+                    placeholder="Name (optional)"
+                    value={source.guest.authorName}
+                    onChange={(e) =>
+                      source.guest?.setAuthorName(e.target.value)
+                    }
+                  />
+                  <Input
+                    size="xs"
+                    type="email"
+                    placeholder="Email (optional)"
+                    value={source.guest.authorEmail}
+                    onChange={(e) =>
+                      source.guest?.setAuthorEmail(e.target.value)
+                    }
+                  />
+                </HStack>
+              )}
+              {commentRequest?.parentNumber && (
+                <Button
+                  size="xs"
+                  w="full"
+                  mt={2}
+                  variant="primary"
+                  isLoading={finish.isPending}
+                  isDisabled={finish.isSuccess}
+                  onClick={() => finish.mutate()}
+                >
+                  {finish.isSuccess ? "Done" : "Mark done"}
+                </Button>
+              )}
+            </Box>
+          )}
+          {canWrite && source.pending.length > 0 && (
+            <Box
+              borderWidth={1}
+              borderColor="purple.300"
+              borderRadius="md"
+              p={2}
+              fontSize="sm"
+            >
+              <HStack justify="space-between" mb={2}>
+                <Badge colorScheme="purple">
+                  {source.pending.length} pending review
+                </Badge>
+                <Button
+                  size="xs"
+                  variant="primary"
+                  isLoading={source.accept.isPending}
+                  onClick={() =>
+                    source.accept.mutate(source.pending.map((c) => c.number))
+                  }
+                >
+                  Accept all
+                </Button>
+              </HStack>
+              <Stack spacing={2} maxH="240px" overflowY="auto">
+                {source.pending.map((c) => (
+                  <Box key={c.number} borderTopWidth={1} pt={2}>
+                    <Text fontSize="xs" fontWeight="semibold">
+                      {c.author}
+                    </Text>
+                    {c.highlight && (
+                      <Text
+                        fontSize="xs"
+                        color="ui.dim"
+                        fontStyle="italic"
+                        noOfLines={1}
+                      >
+                        “{c.highlight}”
+                      </Text>
+                    )}
+                    <Text fontSize="sm" noOfLines={4}>
+                      {c.text}
+                    </Text>
+                    <HStack mt={1} spacing={2}>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        isDisabled={source.accept.isPending}
+                        onClick={() => source.accept.mutate([c.number])}
+                      >
+                        Accept
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        isLoading={
+                          source.reject.isPending &&
+                          source.reject.variables === c.number
+                        }
+                        onClick={() => source.reject.mutate(c.number)}
+                      >
+                        Reject
+                      </Button>
+                    </HStack>
+                  </Box>
+                ))}
+              </Stack>
+            </Box>
+          )}
+          {mode === "source" && canSourceComment && (
             <Text fontSize="xs" color="gray.500" noOfLines={2}>
               {selection ? `On “${selection.text}”` : "Select text to comment"}
             </Text>
@@ -1453,6 +2068,7 @@ export default function DocumentViewer({
             <CommentsPanel
               key={`${mode}:${sourcePath ?? doc.path}`}
               {...panel}
+              focusedId={focusedComment?.id ?? search.comment}
               canResolve={panel.canResolve ?? panel.canComment}
               showResolved={showResolved}
               onShowResolvedChange={setShowResolved}
@@ -1461,6 +2077,21 @@ export default function DocumentViewer({
         </VStack>
       </Box>
     </>
+  )
+  // Mounted when opened, so each one starts empty
+  const share = canWriteLatest && shareModal.isOpen && (
+    <TodoModal
+      isOpen
+      onClose={shareModal.onClose}
+      ownerName={ownerName}
+      projectName={projectName}
+      isPublic={isPublic}
+      target={{
+        kind: "document",
+        path: latestDoc.sourcePath ?? latestDoc.path,
+      }}
+      defaultGrant="comment"
+    />
   )
   const compare = (
     <ArtifactCompareModal
@@ -1476,8 +2107,8 @@ export default function DocumentViewer({
       ownerName={ownerName}
       projectName={projectName}
       // Without a publication's build, its source, as text
-      path={doc.publication ? doc.path : historyPath}
-      kind={doc.publication ? "publication" : "file"}
+      path={doc.publication && doc.built ? doc.path : historyPath}
+      kind={doc.publication && doc.built ? "publication" : "file"}
       sourcePath={doc.built ? doc.sourcePath ?? undefined : undefined}
       initialRef={search.base_ref}
       initialRef2={search.compare_ref}
@@ -1500,13 +2131,21 @@ export default function DocumentViewer({
           {body}
         </Flex>
         {compare}
+        {share}
       </Flex>
     )
   return (
-    <Modal isOpen onClose={onClose} size="full" motionPreset="none">
+    <Modal
+      isOpen
+      onClose={onClose}
+      size="full"
+      motionPreset="none"
+      initialFocusRef={modalContentRef}
+    >
       <ModalOverlay />
       {/* Nearly full, with a little of the page showing around it */}
       <ModalContent
+        ref={modalContentRef}
         maxW="calc(100vw - 48px)"
         minH="unset"
         h="calc(100vh - 48px)"
@@ -1522,6 +2161,7 @@ export default function DocumentViewer({
           {body}
         </ModalBody>
         {compare}
+        {share}
       </ModalContent>
     </Modal>
   )

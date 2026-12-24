@@ -192,7 +192,7 @@ on Git and DVC remotes, in [Google Docs](google-workspace.md#editing-a-document-
 and on [Overleaf](overleaf.md).
 It:
 
-1. Commits edits to files synced with Google Docs or Overleaf.
+1. Commits edits to files synced with Google Docs.
 2. Pulls from Git and DVC.
 3. Merges in edits made in Google Docs and on Overleaf,
    and sends them the project's.

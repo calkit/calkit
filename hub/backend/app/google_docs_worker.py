@@ -105,13 +105,10 @@ def sync(path: str, stale_stages: list[str], ask: Any) -> dict:
     )
     for p in [path, record_path, copy_path, folder]:
         check_inside(p)
-    # What they last had in common is what was committed, not what was left
-    # here by a sync that didn't end up in the project
-    if os.path.lexists(copy_path):
-        os.remove(copy_path)
     # Images in DVC aren't here, or are an older version
     git = calkit.git.get_repo().git
     fetched, missing = [], []
+    has_conflicts = False
     try:
         for p in calkit.syncs.get_shown_images(path):
             check_inside(p)
@@ -130,6 +127,7 @@ def sync(path: str, stale_stages: list[str], ask: Any) -> dict:
         result = calkit.syncs.sync_google_doc(
             found[0], ck_info, stale_stages=stale_stages
         )
+        has_conflicts = bool(result["n_conflicts"])
         if missing:
             result["warnings"].append(
                 f"{', '.join(missing)} couldn't be read, e.g., since it "
@@ -142,7 +140,9 @@ def sync(path: str, stale_stages: list[str], ask: Any) -> dict:
             ]
         return result
     finally:
-        for p in [*fetched, copy_path]:
+        # The file with conflicts isn't kept here, so neither is what says
+        # they're to be resolved
+        for p in [*fetched, *([copy_path] if has_conflicts else [])]:
             if os.path.lexists(p):
                 os.remove(p)
 

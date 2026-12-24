@@ -567,12 +567,12 @@ A 1-D lookup table.
 A Markdown file kept the same as a Google Docs document, so it can be
 edited in either place.
 
-| Parameter  | Type                   | Required | Default       | Description                                          |
-| ---------- | ---------------------- | -------- | ------------- | ---------------------------------------------------- |
-| `kind`     | Literal['google-docs'] | no       | 'google-docs' |                                                      |
-| `path`     | str                    | yes      |               | Path to the Markdown file.                           |
-| `url`      | str                    | yes      |               | URL of the Google Docs document.                     |
-| `comments` | bool                   | no       | True          | Whether to keep the document's comments in the file. |
+| Parameter  | Type                   | Required | Default | Description                                          |
+| ---------- | ---------------------- | -------- | ------- | ---------------------------------------------------- |
+| `kind`     | Literal['google-docs'] | yes      |         |                                                      |
+| `path`     | str                    | yes      |         | Path to the Markdown file.                           |
+| `url`      | str                    | yes      |         | URL of the Google Docs document.                     |
+| `comments` | bool                   | no       | True    | Whether to keep the document's comments in the file. |
 
 #### `OverleafSync`
 

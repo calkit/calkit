@@ -989,10 +989,9 @@ def get_status(
         # unless it's slower than all of that
         sync_futures = []
         overleaf_futures = {}
-        sync_problem = None
+        sync_problems: list[str] = []
         if "syncs" in categories:
             from calkit.syncs import (
-                SyncError,
                 get_google_doc_status,
                 get_overleaf_project_ids,
                 get_syncs,
@@ -1004,15 +1003,20 @@ def get_status(
                     pool.submit(get_google_doc_status, s, quick=quick_syncs)
                     for s in get_syncs(ck_info)
                 ]
-            except SyncError as e:
-                sync_problem = str(e)
-            if quick_syncs:
-                overleaf_futures = {
-                    project_id: pool.submit(
-                        pull_from_overleaf_quickly, project_id
-                    )
-                    for project_id in get_overleaf_project_ids()
-                }
+            except Exception as e:
+                sync_problems.append(str(e))
+            # One that can't be read mustn't keep the rest from being shown
+            try:
+                if quick_syncs:
+                    overleaf_futures = {
+                        project_id: pool.submit(
+                            pull_from_overleaf_quickly, project_id
+                        )
+                        for project_id in get_overleaf_project_ids()
+                    }
+            except Exception:
+                # Said below, where it happens again
+                pass
         pipeline_status = None
         running_status = None
         import_statuses = None
@@ -1131,11 +1135,14 @@ def get_status(
 
             step("Checking syncs")
             sync_statuses = [f.result() for f in sync_futures]
-            sync_statuses += get_overleaf_statuses(
-                {k: f.result() for k, f in overleaf_futures.items()}
-                if quick_syncs
-                else None
-            )
+            try:
+                sync_statuses += get_overleaf_statuses(
+                    {k: f.result() for k, f in overleaf_futures.items()}
+                    if quick_syncs
+                    else None
+                )
+            except Exception as e:
+                sync_problems.append(f"Couldn't check Overleaf: {e}")
     if as_json:
         status_dict: dict[str, Any] = {}
         if "project" in categories:
@@ -1213,6 +1220,8 @@ def get_status(
                 )
         if "syncs" in categories:
             status_dict["syncs"] = sync_statuses
+            if sync_problems:
+                status_dict["sync_problems"] = sync_problems
         if import_statuses is not None:
             status_dict["imports"] = import_statuses
         print(json.dumps(status_dict, indent=2, default=str))
@@ -1279,13 +1288,13 @@ def get_status(
         ):
             typer.echo("Run 'calkit sync import <path>' to bring one in.")
         typer.echo()
-    if sync_statuses or sync_problem or categories == ["syncs"]:
+    if sync_statuses or sync_problems or categories == ["syncs"]:
         from calkit.syncs import APPS, describe_status
 
         print_sep("Syncs")
-        if sync_problem:
-            warn(sync_problem)
-        elif not sync_statuses:
+        for problem in sync_problems:
+            warn(problem)
+        if not sync_statuses and not sync_problems:
             typer.echo("No files are synced")
         for s in sync_statuses:
             text, color = describe_status(s)

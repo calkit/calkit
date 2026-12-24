@@ -4,12 +4,13 @@ declared in the ``syncs`` section of ``calkit.yaml``.
 
 from __future__ import annotations
 
+import json
 import os
 import posixpath
 import re
 import time
 from collections.abc import Collection
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import calkit
@@ -19,10 +20,14 @@ import calkit.overleaf
 from calkit.models.core import GoogleDocsSync
 
 if TYPE_CHECKING:
-    from calkit.google_docs import ExportedImage
+    from calkit.google_docs import ExportedImage, Merged
 
 # How many times to start over when a document is edited while syncing it
 MAX_ATTEMPTS = 3
+# How long a problem checking in passing is shown without checking again
+QUICK_ERROR_TTL_SECONDS = 30
+# How long Google can take to export what was sent to a document
+LATE_EXPORT_SECONDS = 5 * 60
 # How long a check in passing waits for Overleaf, which sends a whole project
 # when syncing with a browser session
 OVERLEAF_QUICK_TIMEOUT_SECONDS = 8
@@ -48,8 +53,9 @@ class SyncError(RuntimeError):
 class SyncedImage:
     """An image a file shows, as of when it last matched its document."""
 
-    # The image file's hash, or None if it isn't known to be what's there
-    sha256: str | None = None
+    # The image file's hash, as DVC does it, or None if it isn't known to be
+    # what's there
+    md5: str | None = None
     # What it's named in the document's export, which can be more than one if
     # it's shown more than once. If it's empty, it was sent, but hasn't been
     # seen in the export yet.
@@ -90,13 +96,27 @@ def get_syncs(ck_info: dict, strict: bool = True) -> list[GoogleDocsSync]:
     """
     from pydantic import ValidationError
 
+    from calkit.google import get_file_id
+
     syncs: list[GoogleDocsSync] = []
     entries = ck_info.get("syncs") or []
-    if not strict and not isinstance(entries, list):
+    if not isinstance(entries, list):
+        if strict:
+            raise SyncError("'syncs' in calkit.yaml must be a list")
         return syncs
+    seen: set[str] = set()
     for n, entry in enumerate(entries):
         try:
-            syncs.append(GoogleDocsSync.model_validate(entry))
+            sync = GoogleDocsSync.model_validate(entry)
+            # They'd overwrite each other's record
+            ids = {sync.path, get_file_id(sync.url)}
+            if ids & seen and strict:
+                raise SyncError(
+                    f"{sync.path} or its document is in calkit.yaml's syncs "
+                    "more than once; keep one"
+                )
+            seen |= ids
+            syncs.append(sync)
         except ValidationError as e:
             if not strict:
                 continue
@@ -120,14 +140,47 @@ def _read(path: str) -> str:
 
 
 def _write(path: str, text: str) -> None:
-    newline = "\n"
     if os.path.isfile(path):
         with open(path, "rb") as existing:
             if b"\r\n" in existing.read():
-                newline = "\r\n"
+                text = text.replace("\n", "\r\n")
+    _write_bytes(path, text.encode("utf-8"))
+
+
+def _write_bytes(path: str, content: bytes) -> None:
+    """Write a file all at once, since one that was cut off would look like
+    the rest of it was deleted.
+    """
+    import shutil
+
+    _check_inside(path)
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "w", encoding="utf-8", newline=newline) as f:
-        f.write(text)
+    temp_path = f"{path}.calkit-tmp"
+    try:
+        with open(temp_path, "wb") as f:
+            f.write(content)
+        # Not DVC's, which may have made it read-only
+        if os.path.isfile(path) and os.access(path, os.W_OK):
+            shutil.copymode(path, temp_path)
+        os.replace(temp_path, path)
+    finally:
+        if os.path.lexists(temp_path):
+            os.remove(temp_path)
+
+
+def _check_inside(path: str) -> None:
+    """Refuse to write outside of the project, e.g., where a link in it that
+    someone else committed goes. The file itself is replaced if it's one.
+    """
+    root = os.path.realpath(".")
+    if os.path.isabs(path):
+        raise SyncError(f"{path} is outside the project")
+    folder = os.path.realpath(os.path.dirname(path) or ".")
+    parts = os.path.relpath(folder, root).split(os.sep)
+    if os.path.splitdrive(folder)[0] != os.path.splitdrive(root)[0] or parts[
+        0
+    ] in ("..", ".git"):
+        raise SyncError(f"{path} is outside the project")
 
 
 def get_google_doc(
@@ -188,13 +241,17 @@ def get_shown_images(path: str) -> list[str]:
 
 
 def _get_hash(path: str) -> str | None:
-    import hashlib
-
     try:
         with open(path, "rb") as f:
-            return hashlib.sha256(f.read()).hexdigest()
+            return _hash_bytes(f.read())
     except OSError:
         return None
+
+
+def _hash_bytes(content: bytes) -> str:
+    import hashlib
+
+    return hashlib.md5(content, usedforsecurity=False).hexdigest()
 
 
 def _with_document_stages(ck_info: dict) -> dict:
@@ -258,7 +315,10 @@ def read_images(
         files = os.listdir(get_image_path(path, folder))
     except OSError:
         files = []
-    in_use |= {f"{folder}/{posixpath.splitext(f)[0]}" for f in files}
+    in_use |= {
+        f"{folder}/{posixpath.splitext(f.removesuffix('.dvc'))[0]}"
+        for f in files
+    }
     added: dict[str, str] = {}
 
     def add(digest: str) -> str:
@@ -296,7 +356,7 @@ def read_images(
         if source is not None:
             known.exported.append(digest)
             # So it's sent whenever something next is
-            known.sha256 = None
+            known.md5 = None
             out.names.append(name)
             if name in shown:
                 out.to_send.add(name)
@@ -307,7 +367,7 @@ def read_images(
                 )
             continue
         is_edited = name in shown and _get_hash(image_path) not in (
-            known.sha256,
+            known.md5,
             None,
         )
         image = exported[digest]
@@ -342,20 +402,49 @@ def get_changed_images(path: str, synced: dict[str, SyncedImage]) -> set[str]:
     for name in set(get_images(_read(path))) & set(synced):
         digest = _get_hash(get_image_path(path, name))
         # One that isn't here, e.g., since it's in DVC, isn't known to have
-        if digest is not None and digest != synced[name].sha256:
+        if digest is not None and digest != synced[name].md5:
             changed.add(name)
     return changed
 
 
 def _write_images(path: str, images: dict[str, bytes]) -> None:
+    # Not in place, since DVC may have them linked to its cache
     for name, content in images.items():
+        _write_bytes(get_image_path(path, name), content)
+
+
+def check_image_versions(path: str, synced: dict[str, SyncedImage]) -> None:
+    """Refuse to sync a file that shows an image in DVC that isn't the
+    version the project has now, unless it was edited here, since an older
+    one would otherwise be taken for an edit.
+    """
+    from calkit.google_docs import get_images
+
+    def is_cached(digest: str) -> bool:
+        try:
+            cache = calkit.dvc.get_dvc_repo().cache.local
+            return os.path.isfile(cache.oid_to_path(digest))
+        except Exception:
+            return False
+
+    for name in dict.fromkeys(get_images(_read(path))):
         image_path = get_image_path(path, name)
-        os.makedirs(os.path.dirname(image_path) or ".", exist_ok=True)
-        # Not in place, since DVC may have it linked to its cache
-        if os.path.lexists(image_path):
-            os.remove(image_path)
-        with open(image_path, "wb") as f:
-            f.write(content)
+        if _is_url(name) or not os.path.isfile(f"{image_path}.dvc"):
+            continue
+        found = _get_hash(image_path)
+        content = _read(f"{image_path}.dvc")
+        m = re.search(r"\bmd5: *([0-9a-f]{32})\b", content)
+        if found is None or m is None or found == m[1]:
+            continue
+        known = synced[name].md5 if name in synced else None
+        # One DVC knows is another version, and one changed in the project
+        # since the last sync was changed by someone else
+        if is_cached(found) or known not in (None, m[1]):
+            raise SyncError(
+                f"{image_path} isn't the version the project has now; run "
+                "'calkit pull' to get that one, or 'calkit add' to keep this "
+                "one"
+            )
 
 
 def read_image_file(path: str, name: str) -> tuple[bytes, tuple[float, float]]:
@@ -446,6 +535,79 @@ def _get_copy_path(file_id: str) -> str:
     return os.path.join(".calkit", "local", "google", f"{file_id}.json")
 
 
+def _get_pending_path(file_id: str) -> str:
+    """Where edits are kept from before they're sent until they're recorded,
+    in case it's cut short in between.
+    """
+    return os.path.join(".calkit", "local", "google", f"{file_id}-sent.json")
+
+
+def _load_images(images: dict) -> dict[str, SyncedImage]:
+    return {
+        name: SyncedImage(image.get("md5"), list(image.get("exported") or []))
+        for name, image in images.items()
+    }
+
+
+def _load_synced(copy: dict) -> Synced:
+    return Synced(
+        copy["text"], copy["modified_time"], _load_images(copy["images"])
+    )
+
+
+def _describe_conflict(
+    path: str, local: str, conflicted: str, written: dict[str, bytes]
+) -> dict[str, Any]:
+    """What tells if a file that had conflicts is that file with them
+    resolved, or one from before or without them, e.g., from Git, which
+    doesn't have what else the document changed.
+    """
+    from calkit.google_docs import count_units, get_images
+
+    outside = re.sub(
+        r"^<{7} .*?^>{7} [^\n]*$", "", conflicted, flags=re.M | re.S
+    )
+    before, after = count_units(local), count_units(outside)
+    in_conflict = count_units(
+        re.sub(r"^(<{7}|={7}|>{7})( .*)?$", "\n", conflicted, flags=re.M)
+    )
+    try:
+        head = calkit.git.get_git().rev_parse("HEAD")
+    except Exception:
+        head = None
+    old_images = set(get_images(local))
+    return {
+        "head": head,
+        "added": list(after - before),
+        "removed": list(before - in_conflict),
+        "images": {
+            get_image_path(path, n): _hash_bytes(c)
+            for n, c in written.items()
+            if n in old_images
+        },
+    }
+
+
+def _is_resolved(path: str, conflict: dict[str, Any]) -> bool:
+    from calkit.google_docs import count_units
+
+    if conflict["head"]:
+        try:
+            calkit.git.get_git().merge_base(
+                "--is-ancestor", conflict["head"], "HEAD"
+            )
+        except Exception:
+            # Somewhere else in Git's history
+            return False
+    now = count_units(_read(path))
+    if conflict["added"] or conflict["removed"]:
+        return any(u in now for u in conflict["added"]) or any(
+            u not in now for u in conflict["removed"]
+        )
+    images = conflict["images"]
+    return not images or any(_get_hash(p) == h for p, h in images.items())
+
+
 def get_synced(path: str, file_id: str) -> Synced | None:
     """What a document and its file had in common when they last matched, or
     None if that can't be told.
@@ -453,9 +615,8 @@ def get_synced(path: str, file_id: str) -> Synced | None:
     There's a copy where it was synced, ignored by Git. Elsewhere, it comes
     from the version of the file that Git has.
     """
-    import json
 
-    from calkit.google_docs import to_exported
+    from calkit.google_docs import get_digest, to_exported
 
     record_path = get_record_path(file_id)
     try:
@@ -470,17 +631,16 @@ def get_synced(path: str, file_id: str) -> Synced | None:
         copy = json.loads(_read(_get_copy_path(file_id)))
         # Someone may have synced it elsewhere since
         if copy["record"] == content:
-            return Synced(
-                copy["text"],
-                copy["modified_time"],
-                {n: SyncedImage(**i) for n, i in copy["images"].items()},
-            )
+            conflict = copy.get("conflict")
+            if conflict and not _is_resolved(path, conflict):
+                return _load_synced(conflict["before"])
+            return _load_synced(copy)
     except (OSError, ValueError, KeyError, TypeError):
         pass
     record = json.loads(content)
     text = None
     try:
-        git = calkit.git.get_repo().git
+        git = calkit.git.get_git()
         # Without the last newline, it's as if someone had removed it
         options: dict[str, Any] = {"strip_newline_in_stdout": False}
         try:
@@ -493,33 +653,38 @@ def get_synced(path: str, file_id: str) -> Synced | None:
     except Exception:
         return None
     text = to_exported(text.replace("\r\n", "\n"), record["unsent_comments"])
+    # Not one with edits made since, which would look like the document had
+    # undone them
+    if get_digest(text) != record.get("digest"):
+        return None
     return Synced(
-        text,
-        record["modified_time"],
-        {n: SyncedImage(**i) for n, i in record["images"].items()},
+        text, record["modified_time"], _load_images(record["images"])
     )
 
 
 def save_synced(
     path: str,
     file_id: str,
+    text: str,
     remote: str,
     modified_time: str,
     images: dict[str, SyncedImage],
-    has_conflicts: bool = False,
+    conflict: dict[str, Any] | None = None,
+    late: dict[str, Any] | None = None,
 ) -> None:
-    """Record what a document's export was when it last matched its file.
+    """Record what a document's export was when it last matched its file,
+    and the version of the file, ``text``, that it did.
 
     With conflicts to resolve in the file, there's no version of it that
-    matches, so that's only kept here.
+    matches, so that's only kept here. ``late`` is what the export still was
+    if it hadn't caught up.
     """
-    import json
-    from dataclasses import asdict
-
+    from calkit.core import ensure_local_dir
     from calkit.google_docs import (
+        get_digest,
         get_images,
         get_unsent_comments,
-        is_same_text,
+        to_exported,
     )
 
     record_path = get_record_path(file_id)
@@ -527,52 +692,74 @@ def save_synced(
         name: asdict(images[name])
         for name in sorted(set(get_images(remote)) & set(images))
     }
-    if not has_conflicts:
-        text = _read(path)
+    if conflict is None:
         unsent = get_unsent_comments(text, remote)
-        old: dict[str, Any] = {}
-        synced = get_synced(path, file_id)
-        if synced is not None:
+        digest = get_digest(to_exported(text, unsent))
+        try:
             old = json.loads(_read(record_path))
+        except (OSError, ValueError):
+            old = {}
         # Not only for how the file is written, or for when the document was
         # edited, which Google can say late, or for an edit since undone
-        if not (
-            synced is not None
-            and old["unsent_comments"] == unsent
-            and old["images"] == kept
-            and is_same_text(synced.text, text)
+        if (
+            old.get("digest"),
+            old.get("unsent_comments"),
+            old.get("images"),
+        ) != (
+            digest,
+            unsent,
+            kept,
         ):
             record = {
                 "modified_time": modified_time,
-                "blob": calkit.git.get_repo().git.hash_object("-w", path),
+                "blob": _write_blob(path, text),
+                "digest": digest,
                 "unsent_comments": unsent,
                 "images": kept,
             }
             _write(record_path, json.dumps(record, indent=2) + "\n")
-    _save_copy(
-        file_id,
-        Synced(
-            remote,
-            modified_time,
-            {name: SyncedImage(**image) for name, image in kept.items()},
-        ),
-    )
-
-
-def _save_copy(file_id: str, synced: Synced) -> None:
-    """Keep what a document and its file had in common on this machine."""
-    import json
-    from dataclasses import asdict
-
-    from calkit.core import ensure_local_dir
-
     ensure_local_dir()
-    _write(
-        _get_copy_path(file_id),
-        json.dumps(
-            {"record": _read(get_record_path(file_id)), **asdict(synced)}
-        ),
-    )
+    try:
+        content = _read(record_path)
+    except OSError:
+        content = None
+    copy = {
+        "record": content,
+        "text": remote,
+        "modified_time": modified_time,
+        "images": kept,
+        "conflict": conflict,
+        "late": late,
+    }
+    _write(_get_copy_path(file_id), json.dumps(copy))
+
+
+def _write_blob(path: str, text: str) -> str:
+    """Put a version of a file in Git, though it may have been edited since,
+    returning what it's called.
+    """
+    import tempfile
+
+    with tempfile.TemporaryFile() as f:
+        f.write(text.encode("utf-8"))
+        f.seek(0)
+        return str(
+            calkit.git.get_git().hash_object(
+                "-w", "--stdin", "--path", path, istream=f
+            )
+        )
+
+
+def _update_copy(file_id: str, modified_time: str) -> None:
+    """Keep when a document that hasn't changed was last edited."""
+    copy_path = _get_copy_path(file_id)
+    try:
+        copy = json.loads(_read(copy_path))
+    except (OSError, ValueError):
+        return
+    if not copy.get("conflict"):
+        copy["modified_time"] = modified_time
+        _write(copy_path, json.dumps(copy))
 
 
 def get_sync_paths(sync: GoogleDocsSync) -> list[str]:
@@ -596,13 +783,14 @@ def sync_google_doc(
     sent, how many comments are only in the file, the paths of any ``images``
     to commit, and any ``warnings``.
     ``stale_stages`` are all of the pipeline's, if they're already known.
-    Nothing is changed on either side if it raises, unless the document was
-    edited and what it became couldn't be read.
+    Nothing is changed on either side if it raises, unless it can't be told
+    whether the document was, which the next sync works out.
     """
     import base64
 
     import requests
 
+    from calkit.core import ensure_local_dir
     from calkit.google import (
         EDIT_WAIT_SECONDS,
         get_file_id,
@@ -622,6 +810,10 @@ def sync_google_doc(
     from calkit.pipeline import get_stage_for_output
 
     path = sync.path
+    # A link to something else isn't the project's to send
+    _check_inside(path)
+    if os.path.islink(path):
+        raise SyncError(f"{path} is a link, so it can't be synced")
     stage = get_stage_for_output(path, ck_info)
     if stage is not None:
         raise SyncError(
@@ -631,24 +823,35 @@ def sync_google_doc(
     if not os.path.isfile(path):
         raise SyncError(f"{path} doesn't exist")
     file_id = get_file_id(sync.url)
-    local = _read(path)
     if has_conflict_markers(path):
         raise SyncError(
             f"{path} still has '<<<<<<<' and '>>>>>>>' marks; keep what "
             "should stay, delete the marks, and sync again"
         )
+    finished = _finish_sync(sync, file_id)
+    if finished is not None and finished["n_conflicts"]:
+        return finished
     synced = get_synced(path, file_id)
+    check_image_versions(path, synced.images if synced is not None else {})
     for attempt in range(MAX_ATTEMPTS):
-        remote, exported, modified_time = get_google_doc(
-            file_id, sync.comments
-        )
+        local = _read(path)
+        # As it's exported, with images named by their data
+        raw, exported, modified_time = get_google_doc(file_id, sync.comments)
+        remote = raw
+        if _is_late(file_id, raw):
+            raise SyncError(
+                "Google Docs hasn't caught up with the last sync yet; try "
+                "again in a few minutes"
+            )
         if synced is None:
             synced = match_file(local, remote, modified_time)
             if synced is None:
                 raise SyncError(
-                    f"{path} and its document differ, and what they last had "
-                    "in common can't be told, e.g., since Git's history "
-                    "isn't all here; make them match, then sync again"
+                    f"{path} and its document differ, and the version they "
+                    "last had in common can't be found, e.g., since only "
+                    "some of Git's history is here or its commits were "
+                    "squashed; sync from a copy of the project that has it, "
+                    "or make them match, then sync again"
                 )
         images = read_images(path, ck_info, local, remote, exported, synced)
         remote = name_images(remote, images.names)
@@ -667,6 +870,13 @@ def sync_google_doc(
             (get_changed_images(path, synced.images) | images.to_send)
             - set(written)
         ) & merged_images
+        for name in written:
+            _check_inside(get_image_path(path, name))
+        # Saved while the document was being read
+        if _read(path) != local:
+            if attempt + 1 < MAX_ATTEMPTS:
+                continue
+            raise SyncError(f"{path} is being edited; try again in a minute")
         result: dict[str, Any] = {
             "pulled": merged.text != local or bool(written),
             "pushed": False,
@@ -676,6 +886,7 @@ def sync_google_doc(
             "warnings": images.warnings + merged.warnings,
         }
         if merged.n_conflicts:
+            conflict = _describe_conflict(path, local, merged.text, written)
             _write_images(path, written)
             _write(path, merged.text)
             # What's in the file once they're resolved is then an edit of
@@ -683,10 +894,11 @@ def sync_google_doc(
             save_synced(
                 path,
                 file_id,
+                merged.text,
                 remote,
                 modified_time,
-                _with_hashes(path, images.known, written, set(written)),
-                has_conflicts=True,
+                _with_hashes(images.known, written),
+                conflict={**conflict, "before": asdict(synced)},
             )
             return result
         sent: dict[str, bytes] = {}
@@ -755,6 +967,20 @@ def sync_google_doc(
             )
         if not edits:
             break
+        pending = {
+            "record": _read_record(file_id),
+            "local": local,
+            "before": raw,
+            "merged": merged.text,
+            "resent": sorted(changed),
+            "sent": {n: _hash_bytes(c) for n, c in sent.items()},
+            "images": {n: asdict(i) for n, i in images.known.items()},
+            "written": {
+                n: base64.b64encode(c).decode() for n, c in written.items()
+            },
+        }
+        ensure_local_dir()
+        _write(_get_pending_path(file_id), json.dumps(pending))
         try:
             info = get_file_response(
                 "post",
@@ -762,6 +988,8 @@ def sync_google_doc(
                 "/edits",
                 service="docs",
                 connect=False,
+                # They'd be made twice if only the response was lost
+                max_retries=0,
                 json={
                     "requests": edits,
                     "revision_id": document["revision_id"],
@@ -771,12 +999,22 @@ def sync_google_doc(
                     },
                 },
             )
-        except requests.HTTPError as e:
-            if e.response is not None and e.response.status_code == 409:
-                if attempt + 1 < MAX_ATTEMPTS:
+        except requests.RequestException as e:
+            code = e.response.status_code if e.response is not None else 500
+            if code >= 500:
+                raise SyncError(
+                    "The edits may not have reached Google Docs, so nothing "
+                    f"was changed here; sync again to finish ({e})"
+                )
+            os.remove(_get_pending_path(file_id))
+            if code == 409:
+                # A new image may have just been sent from another copy of
+                # the project, which only Git can say
+                is_new = bool(set(sent) - set(synced.images))
+                if attempt + 1 < MAX_ATTEMPTS and not is_new:
                     continue
                 raise SyncError(
-                    "The document is being edited; try again in a minute"
+                    "The document was just edited; try again in a minute"
                 )
             raise
         result["pushed"] = True
@@ -786,8 +1024,16 @@ def sync_google_doc(
         before = modified_time
         deadline = time.monotonic() + EDIT_WAIT_SECONDS
         names = get_images(merged.text)
+        last = None
         while True:
-            now, _, modified_time = get_google_doc(file_id, sync.comments)
+            try:
+                now, _, modified_time = get_google_doc(file_id, sync.comments)
+            except Exception:
+                # What was sent is known without it
+                matches = is_latest = False
+                modified_time = before
+                break
+            last = now
             digests = get_images(now)
             matches = len(digests) == len(names) and is_same_text(
                 now := name_images(now, names), merged.text
@@ -812,7 +1058,8 @@ def sync_google_doc(
                     images.known[name].exported.append(digest)
         if not matches or modified_time == before:
             modified_time = str(info["modified_time"])
-        if not matches:
+        is_late = not is_latest and last == raw
+        if not matches and not is_late:
             result["warnings"].append(
                 f"The document doesn't match {path} after sending its edits, "
                 "e.g., since someone is editing it; sync again to bring in "
@@ -821,8 +1068,19 @@ def sync_google_doc(
             # What was sent is what they have in common. If what the document
             # has now were, an edit someone just made there would look like
             # one that was undone here.
-            now = merged.text
-        remote = now
+        done = _write_synced(
+            sync,
+            file_id,
+            local,
+            merged.text,
+            now if matches else merged.text,
+            modified_time,
+            _with_hashes(images.known, written | sent),
+            written,
+            late=raw if is_late else None,
+        )
+        result["n_conflicts"] = done.n_conflicts
+        result["warnings"] += done.warnings
         break
     # DVC needs a version that was sent too, as Git has those it keeps
     result["images"] += [
@@ -830,26 +1088,172 @@ def sync_google_doc(
         for n in sent
         if os.path.isfile((p := get_image_path(path, n)) + ".dvc")
     ]
-    _write_images(path, written)
-    if merged.text != local:
-        _write(path, merged.text)
-    known = _with_hashes(path, images.known, written, {*written, *sent})
-    save_synced(path, file_id, remote, modified_time, known)
+    if not result["pushed"]:
+        _write_images(path, written)
+        if merged.text != local:
+            _write(path, merged.text)
+        save_synced(
+            path,
+            file_id,
+            merged.text,
+            remote,
+            modified_time,
+            _with_hashes(images.known, written),
+        )
+    if finished is not None:
+        result["pulled"] |= finished["pulled"]
+        result["pushed"] = True
+        result["images"] = list(
+            dict.fromkeys([*finished["images"], *result["images"]])
+        )
+        result["warnings"] = finished["warnings"] + result["warnings"]
+    # Whatever was last found out is out of date
+    with _open_checks() as checked:
+        checked.pop(file_id, None)
     return result
 
 
-def _with_hashes(
-    path: str,
+def _read_record(file_id: str) -> str | None:
+    try:
+        return _read(get_record_path(file_id))
+    except OSError:
+        return None
+
+
+def _is_late(file_id: str, exported: str) -> bool:
+    """Whether a document's export is still from before the last sync's
+    edits, which would look like someone had undone them.
+    """
+    try:
+        copy = json.loads(_read(_get_copy_path(file_id)))
+    except (OSError, ValueError):
+        return False
+    late = copy.get("late")
+    return bool(
+        late
+        and copy["record"] == _read_record(file_id)
+        and time.time() < late["until"]
+        and late["text"] == exported
+    )
+
+
+def _write_synced(
+    sync: GoogleDocsSync,
+    file_id: str,
+    local: str,
+    sent: str,
+    remote: str,
+    modified_time: str,
     images: dict[str, SyncedImage],
     written: dict[str, bytes],
-    names: set[str],
+    late: str | None = None,
+) -> Merged:
+    """Give a file what its document has after edits were sent to it, and
+    record that, keeping any edits made to the file since it was read as
+    ``local``, which weren't sent.
+    """
+    from calkit.google_docs import Merged, merge
+
+    path = sync.path
+    now = _read(path)
+    merged = (
+        Merged(sent)
+        if now in (local, sent)
+        else merge(local, now, sent, comments=sync.comments)
+    )
+    conflict = None
+    if merged.n_conflicts:
+        conflict = {
+            **_describe_conflict(path, now, merged.text, written),
+            "before": asdict(Synced(local, modified_time, images)),
+        }
+    _write_images(path, written)
+    if merged.text != now:
+        _write(path, merged.text)
+    save_synced(
+        path,
+        file_id,
+        sent,
+        remote,
+        modified_time,
+        images,
+        conflict=conflict,
+        late={"text": late, "until": time.time() + LATE_EXPORT_SECONDS}
+        if late is not None
+        else None,
+    )
+    os.remove(_get_pending_path(file_id))
+    return merged
+
+
+def _finish_sync(sync: GoogleDocsSync, file_id: str) -> dict[str, Any] | None:
+    """Finish a sync that was cut short after its edits were sent, returning
+    what ``sync_google_doc`` does, or None if there isn't one.
+
+    Otherwise, what it sent would look like someone had added it there.
+    """
+    import base64
+
+    from calkit.google_docs import was_applied
+
+    pending_path = _get_pending_path(file_id)
+    try:
+        pending = json.loads(_read(pending_path))
+    except (OSError, ValueError):
+        return None
+    done = None
+    # If it's been synced elsewhere since, that has what was sent
+    if pending["record"] == _read_record(file_id):
+        now, _, modified_time = get_google_doc(file_id, sync.comments)
+        if was_applied(
+            pending["before"], pending["merged"], now, pending["resent"]
+        ):
+            images = _load_images(pending["images"])
+            written = {
+                n: base64.b64decode(c) for n, c in pending["written"].items()
+            }
+            for name, content in written.items():
+                images[name].md5 = _hash_bytes(content)
+            for name, digest in pending["sent"].items():
+                images[name] = SyncedImage(digest)
+            done = _write_synced(
+                sync,
+                file_id,
+                pending["local"],
+                pending["merged"],
+                pending["merged"],
+                modified_time,
+                images,
+                written,
+            )
+    if done is None:
+        os.remove(pending_path)
+        return None
+    changed = [get_image_path(sync.path, n) for n in written]
+    changed += [
+        p
+        for n in pending["sent"]
+        if os.path.isfile((p := get_image_path(sync.path, n)) + ".dvc")
+    ]
+    return {
+        "pulled": pending["merged"] != pending["local"] or bool(written),
+        "pushed": True,
+        "n_conflicts": done.n_conflicts,
+        "n_unsent_comments": done.n_unsent_comments,
+        "images": changed,
+        "warnings": done.warnings,
+    }
+
+
+def _with_hashes(
+    images: dict[str, SyncedImage], contents: dict[str, bytes]
 ) -> dict[str, SyncedImage]:
-    """Synced images with the hashes of those that now match their files."""
+    """Synced images with the hashes of those that now have the contents
+    given.
+    """
     return {
         name: SyncedImage(
-            _get_hash(get_image_path(path, name))
-            if name in names
-            else image.sha256,
+            _hash_bytes(contents[name]) if name in contents else image.md5,
             image.exported,
         )
         for name, image in images.items()
@@ -912,7 +1316,7 @@ def get_untracked_images(path: str, ck_info: dict) -> list[str]:
     """The images a file shows that have changes to commit along with it,
     other than those the pipeline makes, which are committed after a run.
     """
-    git = calkit.git.get_repo().git
+    git = calkit.git.get_git()
     return [
         p
         for p in get_shown_images(path)
@@ -953,24 +1357,6 @@ def get_google_doc_status(
     ``QUICK_CHECK_TTL_SECONDS``, for checks that must not hold things up,
     e.g., in ``calkit status``.
     """
-
-    from sqlitedict import SqliteDict
-
-    from calkit.core import LOCAL_DIR, ensure_local_dir
-    from calkit.google import (
-        QUICK_CHECK_TTL_SECONDS,
-        get_file_id,
-        get_file_response,
-    )
-    from calkit.google_docs import is_same_text
-
-    file_id = get_file_id(sync.url)
-    options: dict[str, Any] = {
-        "connect": False,
-        "allow_login": False,
-        "max_retries": 0 if quick else 2,
-        "timeout": (2, 5) if quick else (10, 120),
-    }
     status: dict[str, Any] = {
         "kind": sync.kind,
         "path": sync.path,
@@ -980,25 +1366,63 @@ def get_google_doc_status(
         "has_conflicts": False,
         "error": None,
     }
+    # Anything wrong with one, e.g., a record that can't be read, mustn't
+    # keep anything else from being shown
+    try:
+        _check_google_doc(sync, quick, status)
+    except Exception as e:
+        status["error"] = str(e) or type(e).__name__
+    return status
+
+
+def _open_checks() -> Any:
+    """What was last found out from the systems files are synced with, by
+    what was asked about.
+    """
+    from sqlitedict import SqliteDict
+
+    from calkit.core import LOCAL_DIR, ensure_local_dir
+
+    ensure_local_dir()
+    return SqliteDict(os.path.join(LOCAL_DIR, "syncs.sqlite"), autocommit=True)
+
+
+def _is_check_due(checked_at: float, error: str) -> bool:
+    from calkit.google import QUICK_CHECK_TTL_SECONDS
+
+    # An error can be fixed at any time, e.g., by connecting to the internet
+    ttl = QUICK_ERROR_TTL_SECONDS if error else QUICK_CHECK_TTL_SECONDS
+    return time.time() - checked_at > ttl
+
+
+def _check_google_doc(
+    sync: GoogleDocsSync, quick: bool, status: dict[str, Any]
+) -> None:
+    """Fill in what ``get_google_doc_status`` returns."""
+    from calkit.google import get_file_id, get_file_response
+    from calkit.google_docs import is_same_text
+
+    file_id = get_file_id(sync.url)
+    options: dict[str, Any] = {
+        "connect": False,
+        "allow_login": False,
+        # Only looking mustn't share the document with the project
+        "link": False,
+        "max_retries": 0 if quick else 2,
+        "timeout": (2, 5) if quick else (10, 120),
+    }
     if not os.path.isfile(sync.path):
         status["error"] = "missing here"
-        return status
+        return
     status["has_conflicts"] = has_conflict_markers(sync.path)
-    try:
-        synced = get_synced(sync.path, file_id)
-    except SyncError as e:
-        status["error"] = str(e)
-        return status
+    synced = get_synced(sync.path, file_id)
     if synced is not None:
         status["edited_here"] = not is_same_text(
             _read(sync.path), synced.text
         ) or bool(get_changed_images(sync.path, synced.images))
-    ensure_local_dir()
-    with SqliteDict(
-        os.path.join(LOCAL_DIR, "syncs.sqlite"), autocommit=True
-    ) as checked:
+    with _open_checks() as checked:
         checked_at, modified_time, error = checked.get(file_id, (0, None, ""))
-        if not quick or time.time() - checked_at > QUICK_CHECK_TTL_SECONDS:
+        if not quick or _is_check_due(checked_at, error):
             error = ""
             try:
                 modified_time = get_file_response("get", file_id, **options)[
@@ -1009,34 +1433,31 @@ def get_google_doc_status(
             checked[file_id] = (time.time(), modified_time, error)
         if error:
             status["error"] = error
-            return status
+            return
         # Later, not only different, since one synced since it was checked
         # is what's recorded
         status["edited_there"] = synced is None or (
             modified_time > synced.modified_time
         )
         if synced is None or not status["edited_there"]:
-            return status
+            return
         # Google can take a while to say when a document was edited, even by
         # its last sync, so what it says is what tells, checked only once
         times = (synced.modified_time, modified_time)
         if checked.get(f"{file_id}:edited") == times:
-            return status
+            return
         try:
             text, exported, modified_time = get_google_doc(
                 file_id, sync.comments, **options
             )
         except Exception:
             # It most likely was, and the next check may tell
-            return status
+            return
         if _is_same_document(synced, text, exported):
             status["edited_there"] = False
-            _save_copy(
-                file_id, Synced(synced.text, modified_time, synced.images)
-            )
+            _update_copy(file_id, modified_time)
         else:
             checked[f"{file_id}:edited"] = times
-    return status
 
 
 def _has_overleaf_copy(project_id: str) -> bool:
@@ -1067,17 +1488,10 @@ def pull_from_overleaf_quickly(project_id: str) -> str:
 
     import git
     from filelock import Timeout
-    from sqlitedict import SqliteDict
 
-    from calkit.core import LOCAL_DIR, ensure_local_dir
-    from calkit.google import QUICK_CHECK_TTL_SECONDS
-
-    ensure_local_dir()
-    with SqliteDict(
-        os.path.join(LOCAL_DIR, "syncs.sqlite"), autocommit=True
-    ) as checked:
+    with _open_checks() as checked:
         checked_at, error = checked.get(project_id, (0, ""))
-        if time.time() - checked_at <= QUICK_CHECK_TTL_SECONDS:
+        if not _is_check_due(checked_at, error):
             return str(error)
         error = ""
         try:
@@ -1105,8 +1519,7 @@ def pull_from_overleaf_quickly(project_id: str) -> str:
                 elif not session:
                     error = "not signed in; run 'calkit overleaf login'"
         except Timeout:
-            # Being synced right now
-            return ""
+            return "being synced now"
         except calkit.overleaf.AuthError:
             error = "sign-in was rejected; run 'calkit overleaf login'"
         except (subprocess.TimeoutExpired, TimeoutError):
@@ -1151,6 +1564,8 @@ def get_overleaf_statuses(
     Overleaf isn't asked if that was done with
     ``pull_from_overleaf_quickly``, whose errors are given by project ID.
     """
+    from filelock import Timeout
+
     from calkit.browser_link import get_overleaf_sync_statuses
 
     statuses = []
@@ -1176,8 +1591,17 @@ def get_overleaf_statuses(
         error = (quick_errors or {}).get(project_id or "")
         try:
             [s] = get_overleaf_sync_statuses(
-                ".", path=folder, pull=quick_errors is None
+                ".",
+                path=folder,
+                pull=quick_errors is None,
+                wait=quick_errors is None,
             )
+            if quick_errors is None and project_id:
+                with _open_checks() as checked:
+                    checked[project_id] = (time.time(), "")
+        except Timeout:
+            status["error"] = "being synced now"
+            continue
         except Exception as e:
             status["error"] = error or f"couldn't check Overleaf: {e}"
             continue
@@ -1343,8 +1767,8 @@ def new_google_docs_sync(
     paths = ["calkit.yaml", *get_sync_paths(sync)]
     commit = not no_commit
     if commit:
-        repo = calkit.git.get_repo()
-        if repo.git.status("--porcelain", "--", *paths):
+        git = calkit.git.get_git()
+        if git.status("--porcelain", "--", *paths):
             warn(
                 "The files this changes had uncommitted changes, so it isn't "
                 "committed"
@@ -1354,10 +1778,8 @@ def new_google_docs_sync(
         ryaml.dump(ck_info, f)
     _write_images(path, images.to_write)
     _write(path, markdown)
-    known = _with_hashes(
-        path, images.known, images.to_write, set(images.to_write)
-    )
-    save_synced(path, file_id, remote, modified_time, known)
+    known = _with_hashes(images.known, images.to_write)
+    save_synced(path, file_id, markdown, remote, modified_time, known)
     if replaced is not None:
         typer.echo(
             f"Took {path} out of stage '{replaced}', which would overwrite "
@@ -1372,5 +1794,5 @@ def new_google_docs_sync(
         paths += track_images(
             [get_image_path(path, name) for name in images.to_write]
         )
-        repo.git.add(["-f", "--", *paths])
-        repo.git.commit(["-m", f"Sync {path} with Google Docs", "--", *paths])
+        git.add(["-f", "--", *paths])
+        git.commit(["-m", f"Sync {path} with Google Docs", "--", *paths])

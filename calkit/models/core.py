@@ -1515,7 +1515,9 @@ class GoogleDocsSync(Model):
     edited in either place.
     """
 
-    kind: Literal["google-docs"] = "google-docs"
+    # Always given, so what else can be synced, e.g., only a document's
+    # figures, can be told apart
+    kind: Literal["google-docs"]
     path: str = Field(description="Path to the Markdown file.")
     url: str = Field(description="URL of the Google Docs document.")
     comments: bool = Field(
@@ -1540,7 +1542,7 @@ class GoogleDocsSync(Model):
 
         if get_file_kind(v) != "document":
             raise ValueError(f"Not a Google Docs URL: {v}")
-        return v
+        return v if "://" in v else f"https://{v}"
 
 
 class ProjectInfo(Model):
@@ -1776,10 +1778,15 @@ class ProjectInfo(Model):
     def check_sync_paths_unique(
         cls, v: list[GoogleDocsSync]
     ) -> list[GoogleDocsSync]:
-        paths = [s.path for s in v]
-        dupes = sorted({p for p in paths if paths.count(p) > 1})
-        if dupes:
-            raise ValueError(f"Paths can only be synced once: {dupes}")
+        from calkit.google import get_file_id
+
+        for what, values in [
+            ("Paths", [s.path for s in v]),
+            ("Documents", [get_file_id(s.url) for s in v]),
+        ]:
+            dupes = sorted({x for x in values if values.count(x) > 1})
+            if dupes:
+                raise ValueError(f"{what} can only be synced once: {dupes}")
         return v
 
     @field_validator("questions")

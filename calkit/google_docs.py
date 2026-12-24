@@ -18,8 +18,10 @@ from __future__ import annotations
 import base64
 import difflib
 import hashlib
+import json
 import posixpath
 import re
+from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -785,6 +787,65 @@ def is_same_text(a: str, b: str) -> bool:
     from comments.
     """
     return [u.key for u in parse(a).units] == [u.key for u in parse(b).units]
+
+
+def _describe_unit(unit: Unit, with_images: bool = True) -> str:
+    return json.dumps(
+        [
+            unit.kind,
+            unit.level,
+            unit.ordered,
+            unit.quote,
+            [
+                [
+                    [
+                        c.text,
+                        sorted(c.styles),
+                        c.link,
+                        c.image if with_images else None,
+                    ]
+                    for c in cell
+                ]
+                for cell in unit.cells
+            ],
+        ]
+    )
+
+
+def get_digest(text: str) -> str:
+    """A hash of what a file says, the same however it's written, apart from
+    its comments.
+    """
+    units = [_describe_unit(u) for u in parse(text).units]
+    return hashlib.sha256("\n".join(units).encode()).hexdigest()
+
+
+def count_units(text: str, with_images: bool = True) -> Counter[str]:
+    """How many of each paragraph, list item, etc. a file has, taking images
+    to all be the same one without ``with_images``.
+    """
+    return Counter(_describe_unit(u, with_images) for u in parse(text).units)
+
+
+def was_applied(
+    before: str, after: str, now: str, resent: Collection[str] = ()
+) -> bool:
+    """Whether edits to a document that were to take its export from one
+    version to another are in what it is now, though it may have been edited
+    since. All of them are or none are.
+
+    Images are named by their data in ``before`` and ``now``, and ``resent``
+    are those that were to be put in place of what they were. If it can't be
+    told, they're taken not to be, since they'd then be made twice rather
+    than lost.
+    """
+    old, new, current = (count_units(t, False) for t in (before, after, now))
+    added, removed = new - old, old - new
+    if added:
+        return bool(added & (current - old))
+    if removed:
+        return not removed & (current - new)
+    return bool(resent) and get_images(before) != get_images(now)
 
 
 # ---- Images ----

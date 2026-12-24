@@ -2197,6 +2197,17 @@ def test_add_docx_comments_image():
         assert f"    Source?\n-->\n{image}\n" in out
         # Nothing moves in a sync with nothing to do
         assert calkit.google_docs.merge(out, out, out).text == out
+    # Several in a row are told apart by which comes first
+    markdown = f"One\n\n![][image1]\n\n![][image2]\n\nTwo\n\n{images}"
+    drawing = "<w:r><w:drawing/></w:r>"
+    for n, image in [(1, "![][image1]"), (3, "![][image2]")]:
+        paragraphs = [get_run("One"), drawing, "", drawing, get_run("Two")]
+        paragraphs[n] = get_run("", 0) + drawing
+        docx = make_docx(
+            paragraphs, [{"author": "Ann", "minute": 1, "text": "Source?"}]
+        )
+        out = gs.add_docx_comments(markdown, docx)
+        assert f"    Source?\n-->\n{image}\n" in out
 
 
 def test_add_docx_comments_assigned():

@@ -558,6 +558,70 @@ def test_sync_google_docs_older_image(hub, tmp_path, monkeypatch):
     assert hub.doc.get_shown_images()[0]["data"] == new
 
 
+def test_sync_google_docs_resized_image(hub):
+    from PIL import Image, ImageDraw, PngImagePlugin
+
+    def draw(color, note="", path="docs/a.png"):
+        image = Image.new("RGB", (600, 300), "white")
+        shape = ImageDraw.Draw(image)
+        shape.rectangle([60, 40, 300, 200], fill=color)
+        shape.line([10, 290, 590, 20], fill="black", width=5)
+        info = PngImagePlugin.PngInfo()
+        info.add_text("Made", note)
+        image.save(path, pnginfo=info)
+        with open(path, "rb") as f:
+            return f.read()
+
+    hub.doc.scales_images = True
+    run("new", "google-docs-sync", URL, PATH)
+    data = draw("red")
+    write(read() + "\n![](a.png)\n")
+    run("sync")
+    assert "already up to date" in run("sync")
+    (image,) = hub.doc.get_shown_images()
+    # Google exports one as large as it's shown, which isn't a new version
+    # to replace the file with
+    for size in ([225, 112.5], [90, 45], [450, 225]):
+        image["size"] = size
+        hub.doc.revision += 1
+        assert "already up to date" in run("sync")
+        with open("docs/a.png", "rb") as f:
+            assert f.read() == data
+        assert not os.path.exists("docs/img")
+        assert not git("status", "--porcelain")
+        assert "up to date" in run("status", "-c", "syncs")
+    record = calkit.syncs.get_synced(PATH, DOC_ID)
+    assert record is not None
+    assert len(record.images["a.png"].exported) == 1
+    # Written again with only its metadata changed, there's nothing to send
+    revision = hub.doc.revision
+    draw("red", note="Later")
+    run("sync")
+    assert hub.doc.revision == revision
+    # A new version is still sent, and keeps its size there
+    data = draw("blue")
+    run("sync")
+    assert hub.doc.get_shown_images()[0]["data"] == data
+    assert hub.doc.get_shown_images()[0]["size"] == [450, 225]
+    # One put in its place there is brought in, as large as it was or not
+    for color, size in [("green", [450, 225]), ("black", [300, 150])]:
+        image = hub.doc.get_shown_images()[0]
+        image["data"] = draw(color, path="docs/new.png")
+        image["size"] = size
+        os.remove("docs/new.png")
+        hub.doc.revision += 1
+        assert "brought in edits" in run("sync")
+        with Image.open("docs/a.png") as im:
+            assert im.size == tuple(round(s * 96 / 72) for s in size)
+            assert (
+                im.convert("RGB").getpixel((100, 60))
+                == {
+                    "green": (0, 128, 0),
+                    "black": (0, 0, 0),
+                }[color]
+            )
+
+
 def test_sync_google_docs_outside(hub, tmp_path):
     # Links in the project mustn't have anything written, or sent, elsewhere
     (tmp_path / "other").mkdir()

@@ -277,7 +277,15 @@ def get_component(
         return component
     found = (names or {}).get(component.kind, {}).get(component.name)
     if found is None:
-        raise ValueError(f"no {component.kind} is named {component.name!r}")
+        others = [
+            kind
+            for kind, named in (names or {}).items()
+            if component.name in named
+        ]
+        raise ValueError(
+            f"no {component.kind} is named {component.name!r}"
+            + (f", but a {others[0]} is" if others else "")
+        )
     path, name_key = found
     return dataclasses.replace(
         component,

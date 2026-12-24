@@ -64,7 +64,9 @@ def test_tags(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="no result is named"):
         pr.get_component(named)
     # Names are unique within a kind, so a result's isn't values'
-    with pytest.raises(ValueError, match="no values is named"):
+    with pytest.raises(
+        ValueError, match="no values is named 'wake', but a result is"
+    ):
         pr.get_component("calkit:?kind=values&name=wake", names)
     c = pr.get_component("calkit:?kind=value&name=u&format=.1f", names)
     assert (c.path, c.key, c.format) == ("results/wake.json", "case.u", ".1f")

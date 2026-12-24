@@ -6,14 +6,18 @@ import re
 import pytest
 
 from calkit.google_docs import (
+    ImageEditor,
     UnsupportedEdit,
+    get_image_widths,
+    get_images,
     get_requests,
     is_same_text,
+    match_images,
     merge,
-    parse,
-    shorten_images,
+    name_images,
+    take_images,
 )
-from calkit.tests.fake_google_doc import FakeDoc
+from calkit.tests.fake_google_doc import FakeDoc, Para
 
 BLOCKS = [
     "# Methods",
@@ -36,14 +40,31 @@ BLOCKS = [
 ]
 
 
+def export(doc: FakeDoc) -> str:
+    """A document's export, with each image named for its data."""
+    names = [im["data"].decode() for im in doc.get_shown_images()]
+    return name_images(take_images(doc.to_markdown())[0], names)
+
+
+def get_size(name: str) -> tuple[float, float]:
+    if name.endswith(".svg"):
+        raise ValueError("Google Docs can't show SVG")
+    return (200, 100) if "wide" in name else (100, 100)
+
+
 def sync(doc: FakeDoc, base: str, local: str):
     """Merge a file with a document and send it, returning the file."""
-    remote = doc.to_markdown()
+    remote = export(doc)
     merged = merge(base, local, remote)
     assert not merged.n_conflicts, merged.text
-    doc.update(get_requests(doc.to_json(), remote, merged.text))
-    assert is_same_text(doc.to_markdown(), merged.text), (
-        doc.to_markdown() + "\n=======\n" + merged.text
+    document = doc.to_json()
+    images = ImageEditor(get_size, sizes=document["image_sizes"])
+    doc.update(
+        get_requests(document, remote, merged.text, images),
+        images={n: n.encode() for n in get_images(merged.text)},
+    )
+    assert is_same_text(export(doc), merged.text), (
+        export(doc) + "\n=======\n" + merged.text
     )
     return merged
 
@@ -295,11 +316,16 @@ def test_get_requests_unsupported():
     for old, new, problem in [
         ("Closing words.", "```\ncode\n```", "code, HTML"),
         ("Closing words.", "| a | b |\n| - | - |\n| 1 | 2 |", "new tables"),
-        ("Closing words.", "Closing words.\n\n![x](y.png)", "images"),
+        ("Closing words.", "Closing words.\n\n![x](y.svg)", "show SVG"),
         ("Closing words.", "Closing words.\n\n> Quote", "quotes"),
     ]:
         with pytest.raises(UnsupportedEdit, match=problem) as e:
-            get_requests(doc.to_json(), base, base.replace(old, new))
+            get_requests(
+                doc.to_json(),
+                base,
+                base.replace(old, new),
+                ImageEditor(get_size),
+            )
         assert "line " in str(e.value) or "removed" in str(e.value)
     # Every problem is said, by its line in the file with its comments
     local = (
@@ -322,7 +348,10 @@ def test_get_requests_unsupported():
 def test_random_edits(seed):
     """Whatever is edited on either side, both end up the same."""
     rng = random.Random(seed)
-    words = "alpha *beta* **gamma** `delta` 3.5 m/s \U0001f600 end".split()
+    words = (
+        "alpha *beta* **gamma** `delta` 3.5 m/s \U0001f600 end ![](a.png) "
+        "![](b_wide.png)"
+    ).split()
 
     def edit(markdown: str) -> str:
         lines = markdown.split("\n")
@@ -377,13 +406,15 @@ def test_random_edits(seed):
     n_merged = 0
     for _ in range(40):
         doc = FakeDoc(BLOCKS, spaced=seed % 2 == 0)
-        base = doc.to_markdown()
+        doc.blocks[9].chars.insert(3, doc.add_image(b"c.png"))
+        doc.blocks.insert(2, Para([doc.add_image(b"d.png")]))
+        base = export(doc)
         # One side's edits, applied to the document
         try:
-            doc.update(get_requests(doc.to_json(), base, edit(base)))
+            sync(doc, base, edit(base))
         except UnsupportedEdit:
             continue
-        remote, local = doc.to_markdown(), edit(base)
+        remote, local = export(doc), edit(base)
         merged = merge(base, local, remote)
         if merged.n_conflicts:
             continue
@@ -394,18 +425,127 @@ def test_random_edits(seed):
             n_merged -= 1
             continue
         # And once they match, there's nothing left to do
-        remote = doc.to_markdown()
+        remote = export(doc)
         again = merge(remote, merged.text, remote)
         assert again.text == merged.text
         assert get_requests(doc.to_json(), remote, again.text) == []
     assert n_merged > 15
 
 
-def test_shorten_images():
-    markdown = "![][image1]\n\n[image1]: <data:image/png;base64,AAAA>\n"
-    short = shorten_images(markdown)
-    assert "AAAA" not in short and "sha256" in short
-    # Told apart without what they are
-    other = shorten_images(markdown.replace("AAAA", "BBBB"))
-    assert short != other
-    assert parse(markdown).units[0].text == "\ufffc"
+def test_match_images():
+    def markdown(*data):
+        lines = [f"Text {i}.\n\n![][image{i}]\n" for i in range(len(data))]
+        lines += [
+            f"\n[image{i}]: <data:image/png;base64,{d}>\n"
+            for i, d in enumerate(data)
+        ]
+        return "\n".join(lines)
+
+    exported, images = take_images(markdown("AAAA", "BBBB", "AAAA"))
+    a, b, a2 = get_images(exported)
+    assert a == a2 != b
+    assert set(images) == {a, b}
+    assert images[a].data == b"\0\0\0" and images[a].mime_type == "image/png"
+    assert "AAAA" not in exported and exported.endswith(")\n")
+    # One that isn't data is left alone
+    linked = "![][x]\n\n[x]: y.png\n"
+    assert take_images(linked) == (linked, {})
+    # Each is told by what it was before, in order if several are the same
+    names = ["fig/a 1.png", "b.png", "c.png"]
+    base = name_images(exported, names)
+    assert "![](<fig/a 1.png>)" in base and get_images(base) == names
+    known = {"fig/a 1.png": [a], "b.png": [b], "c.png": [a]}
+    assert match_images(exported, base, known) == [(n, True) for n in names]
+    # A new version is in the same place, and a new one isn't
+    exported, _ = take_images(markdown("AAAA", "CCCC", "AAAA"))
+    assert match_images(exported, base, known)[1] == ("b.png", False)
+    exported = exported.replace("Text 0.", f"Text 0. ![]({b[:-1]}0)")
+    matches = match_images(exported, base, known)
+    assert matches == [
+        (None, False),
+        ("fig/a 1.png", True),
+        ("b.png", False),
+        ("c.png", True),
+    ]
+
+
+def test_images():
+    doc = FakeDoc(["Setup:", "See it.", [["Case", "Plot"], ["One", ""]]])
+    base = export(doc)
+    # Alone, in text, in a table, as HTML, and beside a page break, which
+    # isn't exported
+    local = (
+        base.replace("Setup:", "Setup:\n\n![A rotor](./fig/a.png)")
+        .replace("See it.", "See ![](wide.png) it.")
+        .replace("| One |  |", "| One | ![](b.png) |\n| Two | ![](a.png) x |")
+        + '\n<img src="fig/c.png" width="400">\n'
+    )
+    sync(doc, base, local)
+    shown = [im["data"].decode() for im in doc.get_shown_images()]
+    assert shown == ["fig/a.png", "wide.png", "b.png", "a.png", "fig/c.png"]
+    assert doc.get_shown_images()[1]["size"] == [200, 100]
+    # How the file shows them stays when the document's text is edited
+    base = export(doc)
+    doc.blocks[2].chars += [(c, {}) for c in " Now."]
+    remote = export(doc)
+    merged = merge(base, local, remote)
+    assert "See ![](wide.png) it. Now." in merged.text
+    assert "![A rotor](./fig/a.png)" in merged.text
+    assert '<img src="fig/c.png" width="400">' in merged.text
+    # One whose file changed is replaced where it is if it's the same shape,
+    # and otherwise put in again as wide as it was
+    document = doc.to_json()
+    images = doc.get_shown_images()
+    ids = {im["data"].decode(): i for i, im in doc.images.items()}
+    images[0]["size"] = [50, 50]
+    images[1]["size"] = [60, 60]
+    editor = ImageEditor(
+        get_size,
+        changed={"fig/a.png", "wide.png"},
+        sizes=doc.to_json()["image_sizes"],
+    )
+    requests = get_requests(document, remote, merged.text, editor)
+    kinds = [next(iter(r)) for r in requests]
+    assert sorted(kinds) == [
+        "deleteContentRange",
+        "insertInlineImage",
+        "replaceImage",
+    ]
+    assert requests[kinds.index("replaceImage")]["replaceImage"] == {
+        "imageObjectId": ids["fig/a.png"],
+        "uri": "fig/a.png",
+        "imageReplaceMethod": "CENTER_CROP",
+    }
+    size = requests[kinds.index("insertInlineImage")]["insertInlineImage"][
+        "objectSize"
+    ]
+    assert size["width"] == {"magnitude": 60, "unit": "PT"}
+    assert size["height"] == {"magnitude": 30, "unit": "PT"}
+    doc.update(
+        requests,
+        images={"fig/a.png": b"fig/a.png", "wide.png": b"wide.png"},
+    )
+    assert is_same_text(export(doc), merged.text)
+    # A file can say how wide a new one is
+    assert get_image_widths(
+        '![](a.png) <img width="400" src="./b.png"> <img src="c.png" '
+        'width=100px/> <img src="d.png" width="50%">'
+    ) == {"b.png": 300, "c.png": 75}
+    # A large one is made to fit
+    editor = ImageEditor(lambda name: (900, 300), text_width=468)
+    insert = editor.insert(1, "x.png")["insertInlineImage"]
+    assert insert["objectSize"]["width"]["magnitude"] == 468
+    assert insert["objectSize"]["height"]["magnitude"] == 156
+    # Moving, swapping, and removing them
+    base = export(doc)
+    sync(doc, base, base.replace("wide.png", "b.png", 1))
+    base = export(doc)
+    sync(doc, base, base.replace("![](fig/a.png)\n\n", ""))
+    assert "fig/a.png" not in export(doc)
+    # Which to keep is a conflict if both sides changed one
+    base = "One.\n\n![](a.png)\n"
+    remote = base.replace("a.png", "img/x.md/1.png")
+    assert merge(base, base, remote).text == remote
+    merged = merge(base, base, remote, clashing_images={"img/x.md/1.png"})
+    assert merged.n_conflicts == 1
+    assert "![](a.png)\n=======\n![](img/x.md/1.png)" in merged.text

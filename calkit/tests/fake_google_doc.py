@@ -5,8 +5,11 @@ way Google does, for testing without Google.
 
 from __future__ import annotations
 
+import base64
 import copy
 import re
+
+IMAGE = "\ufffc"
 
 
 def _size(text: str) -> int:
@@ -45,6 +48,8 @@ class FakeDoc:
         self.blocks = []
         self.revision = 1
         self.comments = []
+        # Each image's data and size, by ID
+        self.images = {}
         for b in blocks:
             if isinstance(b, list):
                 self.blocks.append(
@@ -71,6 +76,21 @@ class FakeDoc:
                 continue
             chars += [(c, {"bold": True} if bold else {}) for c in part]
         return Para(chars, named, bullet)
+
+    def add_image(self, data, size=(100, 50)):
+        """Add an image, returning what a paragraph has in its place."""
+        image_id = f"kix.{len(self.images)}"
+        self.images[image_id] = {"data": data, "size": list(size)}
+        return (IMAGE, {"image": image_id})
+
+    def get_shown_images(self):
+        """The images in the document, in order."""
+        return [
+            self.images[style["image"]]
+            for p, _, _ in self._walk()
+            for _, style in p.chars
+            if "image" in style
+        ]
 
     # ---- Reading ----
 
@@ -103,6 +123,17 @@ class FakeDoc:
             at = where[id(p)]
             elements, i = [], at
             for c, style in [*p.chars, ("\n", {})]:
+                if "image" in style:
+                    image = {"inlineObjectId": style["image"]}
+                    elements.append(
+                        {
+                            "startIndex": i,
+                            "endIndex": i + 1,
+                            "inlineObjectElement": image,
+                        }
+                    )
+                    i += 1
+                    continue
                 elements.append(
                     {
                         "startIndex": i,
@@ -154,9 +185,18 @@ class FakeDoc:
         return {
             "revisionId": str(self.revision),
             "body": {"content": content},
+            "text_width": 468,
+            "image_sizes": {i: im["size"] for i, im in self.images.items()},
         }
 
     def to_markdown(self):
+        # Google keeps its own copy of each
+        data = [
+            base64.b64encode(b"copy of " + image["data"]).decode()
+            for image in self.get_shown_images()
+        ]
+        labels = iter(range(1, len(data) + 1))
+
         def inline(p):
             out, was = "", {}
             for c, style in [*p.chars, ("", {})]:
@@ -179,7 +219,9 @@ class FakeDoc:
                     if style.get(name) and not was.get(name):
                         out += marks[name]
                 out += (
-                    c
+                    f"![][image{next(labels)}]"
+                    if "image" in style
+                    else c
                     if style["code"]
                     else re.sub(r"([\\*_=<>#\[\]|~`-])", r"\\\1", c)
                 )
@@ -221,6 +263,11 @@ class FakeDoc:
                 lines.append(text + "  ")
                 continue
             lines += [text, ""]
+        for n, content in enumerate(data):
+            lines += [
+                "",
+                f"[image{n + 1}]: <data:image/png;base64,{content}>",
+            ]
         return "\n".join(lines)
 
     def _is_joined(self, p):
@@ -273,8 +320,12 @@ class FakeDoc:
         )
         return table, cell["rowIndex"]
 
-    def update(self, requests, revision=None):
+    def update(self, requests, revision=None, images=None):
+        """Edit it, copying images from those given by what requests call
+        them.
+        """
         assert revision in (None, str(self.revision)), "stale revision"
+        self.uploads = images or {}
         # All or nothing, as the API is
         before = copy.deepcopy(self.blocks)
         try:
@@ -289,6 +340,7 @@ class FakeDoc:
     def _insertText(self, args):
         p, n, siblings = self._find(args["location"]["index"])
         near = p.chars[n - 1] if n else p.chars[0] if p.chars else ("", {})
+        near = (near[0], {k: v for k, v in near[1].items() if k != "image"})
         parts = args["text"].split("\n")
         tail = p.chars[n:]
         p.chars[n:] = [(c, dict(near[1])) for c in parts[0]]
@@ -299,6 +351,25 @@ class FakeDoc:
             at += 1
             siblings.insert(at, last)
         last.chars += tail
+
+    def _insertInlineImage(self, args):
+        p, n, _ = self._find(args["location"]["index"])
+        size = args["objectSize"]
+        assert {s["unit"] for s in size.values()} == {"PT"}
+        p.chars.insert(
+            n,
+            self.add_image(
+                self.uploads[args["uri"]],
+                (size["width"]["magnitude"], size["height"]["magnitude"]),
+            ),
+        )
+
+    def _replaceImage(self, args):
+        assert args["imageReplaceMethod"] == "CENTER_CROP"
+        shown = [im["data"] for im in self.get_shown_images()]
+        image = self.images[args["imageObjectId"]]
+        assert image["data"] in shown
+        image["data"] = self.uploads[args["uri"]]
 
     def _deleteContentRange(self, args):
         r = args["range"]
@@ -340,7 +411,8 @@ class FakeDoc:
                 style = dict(style)
                 fields = args["fields"].split(",")
                 if fields == ["*"]:
-                    style, fields = {}, list(args["textStyle"])
+                    style = {k: v for k, v in style.items() if k == "image"}
+                    fields = list(args["textStyle"])
                 for name in fields:
                     style.pop(name, None)
                     if name in args["textStyle"]:
@@ -357,7 +429,10 @@ class FakeDoc:
             named = args["paragraphStyle"]["namedStyleType"]
             # As Google does, though its reference doesn't say so
             if named == p.named:
-                p.chars = [(c, {}) for c, _ in p.chars]
+                p.chars = [
+                    (c, {k: v for k, v in s.items() if k == "image"})
+                    for c, s in p.chars
+                ]
             p.named = named
 
     def _deleteParagraphBullets(self, args):

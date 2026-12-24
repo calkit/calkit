@@ -767,8 +767,9 @@ def sync_google_doc(
                 )
             raise
         result["pushed"] = True
-        # Google can take a few seconds to export its latest version, and to
-        # say it was edited
+        # Google can take a few seconds to export its latest version. It can
+        # take longer to say it was edited, which isn't waited for, since
+        # that's only a hint that it may have been.
         before = modified_time
         deadline = time.monotonic() + EDIT_WAIT_SECONDS
         names = get_images(merged.text)
@@ -785,9 +786,7 @@ def sync_google_doc(
                 for name, digest in zip(names, digests)
                 if name in changed or name not in sent
             )
-            if (
-                is_latest and modified_time != before
-            ) or time.monotonic() > deadline:
+            if is_latest or time.monotonic() > deadline:
                 break
             time.sleep(min(1, EDIT_WAIT_SECONDS))
         for name in sent:

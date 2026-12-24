@@ -90,6 +90,52 @@ def test_access_links(client: TestClient, db: Session) -> None:
             headers=headers[writer.id],
         )
         assert resp.status_code == 403
+        # Nor, on a public one, links for suggesting without sign-in, which
+        # put a branch in its repo; its other links are a writer's to make
+        private.is_public = True
+        db.add(private)
+        db.commit()
+        for who, identity, action, in_fork, status in (
+            (writer, "anyone", "suggest", False, 403),
+            (writer, "anyone", "comment", False, 200),
+            (writer, "account", "suggest", True, 200),
+            (owner, "anyone", "suggest", False, 200),
+        ):
+            resp = client.post(
+                f"{base}/access-links",
+                json={
+                    "identity": identity,
+                    "part_access": [
+                        {
+                            "target_path": "paper/a.qmd",
+                            "action": action,
+                            "in_fork": in_fork,
+                        }
+                    ],
+                },
+                headers=headers[who.id],
+            )
+            assert resp.status_code == status, resp.text
+        assert (
+            "without sign-in"
+            in client.post(
+                f"{base}/access-links",
+                json={
+                    "identity": "anyone",
+                    "part_access": [
+                        {"target_path": "paper/a.qmd", "action": "suggest"}
+                    ],
+                },
+                headers=headers[writer.id],
+            ).json()["detail"]
+        )
+        for made in db.exec(
+            select(AccessLink).where(AccessLink.project_id == private.id)
+        ).all():
+            db.delete(made)
+        private.is_public = False
+        db.add(private)
+        db.commit()
         assert (
             client.post(
                 f"{base}/access-links", json={}, headers=headers[owner.id]

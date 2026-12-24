@@ -42,6 +42,7 @@ import { FiCopy } from "react-icons/fi"
 import { useDebounce } from "use-debounce"
 import { AccountsService, ProjectsService, type TodoPost } from "../../client"
 import useCustomToast from "../../hooks/useCustomToast"
+import useProject from "../../hooks/useProject"
 import { handleError } from "../../lib/errors"
 
 type Grant = NonNullable<TodoPost["grant"]>
@@ -170,7 +171,6 @@ const TodoModal = ({
   // Whether their suggestions go in a fork of their own, for someone
   // trusted less, which needs them signed in with GitHub
   const [inFork, setInFork] = useState(false)
-  const forks = grant === "suggest" && inFork
   const [role, setRole] = useState<"write" | "read">("write")
   const [due, setDue] = useState("")
   const [expiresDays, setExpiresDays] = useState("")
@@ -189,6 +189,11 @@ const TodoModal = ({
   const needsEmail = Boolean(invite) && isAccount
   // With no one named, a link anyone can use, which needs access to give
   const linkForAnyone = !value && Boolean(grant)
+  // Only admins take suggestions from someone not signed in, which go on
+  // a branch in the project's repo
+  const { userHasAdminAccess } = useProject(ownerName, projectName)
+  const mustFork = !userHasAdminAccess && (isEmail || linkForAnyone)
+  const forks = grant === "suggest" && (inFork || mustFork)
   const defaultTitle =
     grant && chosenPath ? `${DEFAULT_TITLES[grant]} ${chosenPath}` : ""
   const close = () => {
@@ -444,7 +449,9 @@ const TodoModal = ({
                     {!isLatex && (
                       <option value="suggest">Suggest changes</option>
                     )}
-                    {!isLatex && <option value="edit">Edit directly</option>}
+                    {!isLatex && userHasAdminAccess && (
+                      <option value="edit">Edit directly</option>
+                    )}
                   </Select>
                   <FormHelperText>
                     {isEmail
@@ -470,7 +477,8 @@ const TodoModal = ({
                   <HStack spacing={2}>
                     <Switch
                       id="in-fork"
-                      isChecked={inFork}
+                      isChecked={forks}
+                      isDisabled={mustFork}
                       onChange={(e) => setInFork(e.target.checked)}
                     />
                     <FormLabel htmlFor="in-fork" fontSize="sm" mb={0}>
@@ -478,9 +486,11 @@ const TodoModal = ({
                     </FormLabel>
                   </HStack>
                   <FormHelperText>
-                    {inFork
-                      ? "Suggestions come from their fork, as any outsider's"
-                      : "Suggestions go on branch in project repo"}
+                    {mustFork
+                      ? "Only admins can skip; suggestions come from their fork"
+                      : forks
+                        ? "Suggestions come from their fork, as any outsider's"
+                        : "Suggestions go on branch in project repo"}
                   </FormHelperText>
                 </FormControl>
               )}

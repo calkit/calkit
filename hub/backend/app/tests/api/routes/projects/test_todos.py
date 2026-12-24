@@ -275,6 +275,27 @@ def test_todos(client: TestClient, db: Session) -> None:
             headers=headers[writer.id],
         )
         assert resp.status_code == 403
+        # Nor, on a public one, does a writer email someone a link to
+        # suggest without signing in, or make one for anyone
+        project.is_public = True
+        db.add(project)
+        db.commit()
+        for who in ({"assignee_email": "new@example.com"}, {"link": True}):
+            resp = client.post(
+                base,
+                json={
+                    "title": "Edits?",
+                    "grant": "suggest",
+                    "target_path": "paper/a.qmd",
+                }
+                | who,
+                headers=headers[writer.id],
+            )
+            assert resp.status_code == 403, resp.text
+            assert "without sign-in" in resp.json()["detail"]
+        project.is_public = False
+        db.add(project)
+        db.commit()
         # Someone who can't write asks the writers, granting nothing
         resp = client.post(
             base,

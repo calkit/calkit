@@ -87,6 +87,7 @@ where your GitHub Actions run on it as on your own.
 For someone you trust less, turn on **Require GitHub sign-in**,
 and it comes from their own fork instead,
 as any outsider's pull request does, without your repo's secrets.
+Only admins can leave it off.
 A link that lets someone change anything expires,
 after 30 days unless you say otherwise, in case it leaks.
 
@@ -207,7 +208,8 @@ page to **Comments** or **Off**.
 
 - **Read**: view a private project.
 - **Write**: edit the project, and make requests.
-- **Admin**: also invite people and give edit access.
+- **Admin**: also invite people, give edit access,
+  and take suggestions from people not signed in.
 - **Owner**: full control of the project.
 
 A request gives access to only what it's about,

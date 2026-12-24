@@ -495,14 +495,23 @@ def check_grantable(
     identity: Identity | None,
 ) -> None:
     """Raise a 403 or 400 unless the user can grant what's asked: only
-    admins grant edits, roles on the whole project, or links anyone can use
-    on a private project, which let whoever has them read it.
+    admins grant edits, roles on the whole project, links anyone can use
+    on a private project, which let whoever has them read it, or ones for
+    suggesting without sign-in, which put a branch in the project's repo.
     """
     for g in part_access:
         if g.target_kind != "project" and not normalize_target_path(
             g.target_path
         ):
             raise HTTPException(400, f"Path needed for {g.target_kind}")
+    if (
+        identity == "anyone"
+        and any(g.action == "suggest" for g in part_access)
+        and not is_admin(project)
+    ):
+        raise HTTPException(
+            403, "Only admins can take suggestions without sign-in"
+        )
     needs_admin = (
         role is not None
         or any(g.action == "edit" for g in part_access)

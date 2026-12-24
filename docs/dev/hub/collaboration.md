@@ -327,13 +327,14 @@ Whether these are tracked files or Git refs is open.
 - A link's token is after the "#" in its URL,
   and the frontend sends it to the API in a header,
   so it's in neither server's logs.
-- Only admins grant edits, or access to a whole private project.
+- Only admins grant edits, access to a whole private project,
+  or suggesting without sign-in.
 - The hub writes comments into the source with Calkit's own comment
   writers, escaping what would run, e.g., a Quarto comment's backticks,
   which knitr and Jupyter run even escaped.
 - A branch in the project's repo runs in its CI
   with a token that can write to it once its pull request is open,
-  so only someone sent a link, or a writer, makes one.
+  so only someone sent a link by an admin, or a writer, makes one.
   The public suggest in forks, as does anyone whose access says so,
   and a link that lets its holder change anything always expires.
 

@@ -24,7 +24,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlmodel import Session, col, func, or_, select
 
 import app.projects
-from app import messaging
+from app import messaging, mixpanel
 from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
 from app.config import settings
 from app.core import utcnow
@@ -467,6 +467,16 @@ def make_link(
                 expires=expires,
             )
         )
+    mixpanel.user_created_access_link(
+        user,
+        project,
+        role=role,
+        actions=sorted({g.action for g in part_access}),
+        identity=identity,
+        in_fork=any(g.in_fork for g in part_access),
+        to_email=recipient_email is not None,
+        for_todo=todo_id is not None,
+    )
     return link, token
 
 
@@ -1088,6 +1098,12 @@ def post_current_access_link_use(
             session.rollback()
             raise HTTPException(409, "Link used up")
         link.use_count += 1
+        mixpanel.user_used_access_link(
+            current_user,
+            link.project,
+            role=link.role_id is not None,
+            identity=link.identity,
+        )
     # Someone a to-do was sent to by email has it once they sign in with it
     if link.todo_id is not None:
         todo = session.get(Todo, link.todo_id)

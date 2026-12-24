@@ -24,7 +24,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, EmailStr, Field
 from sqlmodel import Session, col, select
 
-from app import github
+from app import github, mixpanel
 from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
 from app.api.routes.projects.access import (
     get_user_access_for_path,
@@ -533,6 +533,9 @@ def post_project_comment_todo(
         else:
             session.commit()
             session.refresh(todo)
+    mixpanel.user_posted_document_comment(
+        current_user, project, via=access.via, trusted=access.trusted
+    )
     return TodoCreated(
         **to_public(session, todo, current_user, owner_secret).model_dump(),
         secret=new_secret,
@@ -622,4 +625,7 @@ def post_project_comment_todos_acceptance(
         if t.status != "open":
             set_status(t, "open")
     session.commit()
+    mixpanel.user_accepted_document_comments(
+        current_user, project, n_comments=len(todos)
+    )
     return CommentTodosAccepted(n_accepted=len(todos), commit_shas=commit_shas)

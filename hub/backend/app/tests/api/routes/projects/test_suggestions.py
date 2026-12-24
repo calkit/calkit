@@ -202,7 +202,10 @@ class FakeGitHub:
         )
 
 
-def test_suggestions(client: TestClient, db: Session) -> None:
+@patch("app.mixpanel.track")
+def test_suggestions(
+    track: MagicMock, client: TestClient, db: Session
+) -> None:
     suffix = uuid.uuid4().hex[:8]
     owner = users.create_user(
         session=db,
@@ -860,6 +863,11 @@ def test_suggestions(client: TestClient, db: Session) -> None:
         )
     ).one()
     assert todo.guest_email == "ann@example.com"
+    # What was done is counted, for those who agreed to analytics
+    assert {c.args[1] for c in track.call_args_list} >= {
+        "Merged suggestion",
+        "Submitted suggestion",
+    }
 
 
 def test_get_target() -> None:

@@ -32,7 +32,10 @@ def with_token(
     return {"X-Access-Link-Token": token} | (headers or {})
 
 
-def test_access_links(client: TestClient, db: Session) -> None:
+@patch("app.mixpanel.track")
+def test_access_links(
+    track: MagicMock, client: TestClient, db: Session
+) -> None:
     suffix = uuid.uuid4().hex[:8]
     owner = users.create_user(
         session=db,
@@ -539,6 +542,11 @@ def test_access_links(client: TestClient, db: Session) -> None:
             ProjectPartAccess.project_id == private.id
         )
     ).all()
+    # What was done is counted, for those who agreed to analytics
+    assert {c.args[1] for c in track.call_args_list} >= {
+        "Created access link",
+        "Used access link",
+    }
 
 
 def test_get_access(db: Session) -> None:

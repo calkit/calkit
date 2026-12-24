@@ -28,7 +28,8 @@ from app.models.core import ROLE_IDS
 from app.tests import authentication_token_from_email, create_random_user
 
 
-def test_todos(client: TestClient, db: Session) -> None:
+@patch("app.mixpanel.track")
+def test_todos(track: MagicMock, client: TestClient, db: Session) -> None:
     def call_github(method: str, path: str, token: str, **kwargs: Any) -> Any:
         github_calls.append((method, path, kwargs.get("json")))
         if method == "POST":
@@ -776,3 +777,9 @@ def test_todos(client: TestClient, db: Session) -> None:
             github_issues.clear()
             resp = client.get(base, headers=headers[owner.id])
             assert number not in [t["number"] for t in resp.json()]
+    # What was done is counted, for those who agreed to analytics
+    assert {c.args[1] for c in track.call_args_list} >= {
+        "Created to-do",
+        "Replied to to-do",
+        "Updated to-do",
+    }

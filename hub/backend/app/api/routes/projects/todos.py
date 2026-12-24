@@ -30,7 +30,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, and_, col, func, or_, select
 
 import app.projects
-from app import github, users
+from app import github, mixpanel, users
 from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
 from app.api.routes.projects.access import (
     LINK_DAYS,
@@ -1136,6 +1136,22 @@ def post_project_todo(
             if token
             else get_frontend_url(project, todo.number),
         )
+    mixpanel.user_created_todo(
+        current_user,
+        project,
+        assignee="email"
+        if assignee_email
+        else "link"
+        if req.link
+        else "writers"
+        if assignee is None
+        else "self"
+        if current_user is not None and assignee.id == current_user.id
+        else "user",
+        grant=grant.action if grant is not None else None,
+        target_kind=todo.target_kind,
+        emailed=emailed,
+    )
     out = to_public(session, todo, current_user)
     if token is not None:
         out.link_url = get_url(token)
@@ -1447,6 +1463,14 @@ def patch_project_todo(
     session.add(todo)
     session.commit()
     session.refresh(todo)
+    mixpanel.user_updated_todo(
+        current_user,
+        project,
+        kind=todo.kind,
+        fields=sorted(req.model_fields_set),
+        status=todo.status,
+        stage=todo.stage,
+    )
     return to_public(session, todo, current_user, secret)
 
 
@@ -1731,6 +1755,7 @@ def post_project_todo_reply(
         )
     session.commit()
     session.refresh(reply)
+    mixpanel.user_replied_to_todo(current_user, project, kind=todo.kind)
     return TodoReplyPublic(
         id=reply.id,
         author=get_reply_author(reply),

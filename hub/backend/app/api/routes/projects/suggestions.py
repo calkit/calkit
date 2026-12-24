@@ -38,7 +38,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, func, select
 
-from app import github, users
+from app import github, mixpanel, users
 from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
 from app.api.routes.projects.access import (
     Access,
@@ -1051,6 +1051,12 @@ def post_project_suggestion_submission(
             session.add(parent)
     session.commit()
     session.refresh(todo)
+    mixpanel.user_submitted_suggestion(
+        current_user,
+        project,
+        in_fork=todo.repo is not None,
+        for_request=todo.parent_id is not None,
+    )
     return get_state(session, project, current_user, todo, repo)[0]
 
 
@@ -1316,4 +1322,5 @@ def post_project_suggestion_merge(
     session.add(todo)
     session.commit()
     session.refresh(todo)
+    mixpanel.user_merged_suggestion(current_user, project)
     return to_public(session, todo, current_user)

@@ -2104,6 +2104,10 @@ def patch_project(
             "owner",
         ):
             raise HTTPException(403, "Admin access required")
+        if req.public_collab != project.public_collab:
+            mixpanel.user_changed_public_collab(
+                current_user, project, req.public_collab
+            )
         project.public_collab = req.public_collab
     session.commit()
     session.refresh(project)

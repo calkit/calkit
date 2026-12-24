@@ -14,7 +14,10 @@ from app.models import Project, Todo, UserCreate
 from app.tests import authentication_token_from_email, create_random_user
 
 
-def test_comment_todos(client: TestClient, db: Session) -> None:
+@patch("app.mixpanel.track")
+def test_comment_todos(
+    track: MagicMock, client: TestClient, db: Session
+) -> None:
     suffix = uuid.uuid4().hex[:8]
     owner = users.create_user(
         session=db,
@@ -257,3 +260,8 @@ def test_comment_todos(client: TestClient, db: Session) -> None:
             )
         ).one()
         assert todo.guest_email == "ann@example.com"
+    # What was done is counted, for those who agreed to analytics
+    assert {c.args[1] for c in track.call_args_list} >= {
+        "Accepted document comments",
+        "Posted document comment",
+    }

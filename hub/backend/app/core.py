@@ -221,6 +221,7 @@ INVALID_ACCOUNT_NAMES = [
     "signup",
     "software",
     "sw",
+    "task",
     "tasks",
     "teams",
     "templates",

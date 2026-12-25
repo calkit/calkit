@@ -821,6 +821,26 @@ def test_get_staged_files_for_a_deleted_path(tmp_dir):
     assert "é.txt" in calkit.git.get_staged_files(repo=repo)
 
 
+def test_get_web_url() -> None:
+    for url, web_url in [
+        ("git@github.com:alice/wake.git", "https://github.com/alice/wake"),
+        (
+            "https://alice:secret@gitlab.com/alice/wake.git",
+            "https://gitlab.com/alice/wake",
+        ),
+        (
+            "https://git.example.edu:8443/a/b/",
+            "https://git.example.edu:8443/a/b",
+        ),
+        ("https://example.org/a?token=x#y", "https://example.org/a"),
+        ("git@gitlab.com:alice/wake.git", None),
+        ("/home/alice/wake", None),
+        ("https://example.org:port/a", None),
+        ("", None),
+    ]:
+        assert calkit.git.get_web_url(url) == web_url
+
+
 def test_get_web_file_url() -> None:
     sha = "abc123"
     for remote, expected in [

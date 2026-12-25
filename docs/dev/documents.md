@@ -308,15 +308,28 @@ so a deck in a fork, a renamed project,
 or a project started from a template still shows its own files,
 and updating it rewrites them,
 along with any relative ones, to name the project as it is now.
+Exporting always reads the project the stage is in,
+but updating the deck itself first checks that it's from that project,
+i.e., it has the same hub, owner, and name, is in the same repo and folder,
+or has the commit the deck was last filled at,
+since paths like `figures/plot.png` are common to many projects.
+
+The deck also records its project's Git repo, by its web URL,
+and folder in it, in `calkit-sources` beside the commit,
+under the names an Overleaf project's `_calkit/info.yaml` uses,
+so it can be traced without a hub.
+A deck updated outside its project is filled from a checkout found by either,
+or else from its hub, but only if that's the one in use,
+since anyone can make a deck that names any hub or repo.
+For the same reason, a repo isn't cloned automatically.
 
 Links to other projects are refused until they're built.
 In a project, they'd be read through an `imported_from` entry pinning the
 other project at a commit, made when the component is inserted,
 so the pin shows in `calkit.yaml` rather than inside the deck,
 and staleness shows across projects as it does for any import.
-A deck in no project would read the latest from a local clone,
-found with the folders recorded in `~/.calkit/project-paths.json`,
-or from the hub.
+A deck in no project would read the latest from a local checkout
+or the hub, as one kept outside its project does.
 
 ### Where a PowerPoint link is kept
 

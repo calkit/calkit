@@ -510,8 +510,9 @@ class Presentation:
         return sources if isinstance(sources, dict) else None
 
     def set_sources(self, sources: dict) -> bool:
-        """Record what the files the deck shows were, unless they're the
-        files and contents it already records, and say whether it changed.
+        """Record what the files the deck shows were, unless it already
+        records the same files, contents, and repo, and say whether it
+        changed.
 
         The commit isn't compared, so updating a deck after an unrelated
         commit doesn't change it, which would need another commit.
@@ -519,7 +520,10 @@ class Presentation:
         import json
 
         recorded = self.get_sources()
-        if recorded is not None and recorded.get("files") == sources["files"]:
+        if recorded is not None and all(
+            recorded.get(k) == sources.get(k)
+            for k in ("files", "git_repo_url", "path")
+        ):
             return False
         return self._set_property(
             SOURCES_PROPERTY, json.dumps(sources, separators=(",", ":"))
@@ -927,9 +931,12 @@ def update_components(
     output: str | None = None,
     project_dir: str = ".",
     dpi: int = 300,
+    relink: bool = False,
+    fetched: tuple[ProjectRef, dict] | None = None,
 ) -> list[tuple[LinkedShape, bool]]:
     """Put the figures, values, and tables a deck's shapes are linked to in
-    them, from the project in ``project_dir``.
+    them, from the project in ``project_dir``, or, if they were ``fetched``
+    there, from the project and commit that says.
 
     Writes ``output``, or ``source`` itself if anything changed, and
     returns each linked shape and whether what it shows changed. If the
@@ -938,13 +945,33 @@ def update_components(
     a copy kept elsewhere, and it's recorded as the project the deck was
     updated in. What the files it shows were is recorded too, so a copy can
     be checked for staleness. Raises ``ValueError`` before writing anything
-    if a shape can't be filled.
+    if a shape can't be filled, or if the deck is from another project,
+    whose files can have the same paths, unless it's to ``relink`` it.
     """
-    from calkit.presentations import get_project_ref, get_sources
+    from calkit.presentations import (
+        get_project_ref,
+        get_sources,
+        is_from_project,
+        parse_project_uri,
+    )
 
     pres = Presentation(source)
+    recorded_project = parse_project_uri(pres.get_project())
+    recorded_sources = pres.get_sources()
+    here = get_project_ref(project_dir) if fetched is None else fetched[0]
+    is_own = fetched is not None or is_from_project(
+        recorded_project, recorded_sources, project_dir
+    )
+    if not is_own and not relink:
+        origin = pres.get_project() or (recorded_sources or {}).get(
+            "git_repo_url"
+        )
+        raise ValueError(
+            f"{source} is from {origin}, not "
+            f"{here.uri if here else os.path.abspath(project_dir)}; use "
+            "--relink to link it to this project instead"
+        )
     done = pres.fill(project_dir=project_dir, dpi=dpi)
-    here = get_project_ref(project_dir)
     relinked = False
     if here is not None:
         for linked, _ in done:
@@ -955,12 +982,78 @@ def update_components(
     recorded = here is not None and pres.set_project(here.uri)
     if done:
         paths = (s.component.path for s, _ in done)
-        recorded = (
-            pres.set_sources(get_sources(paths, project_dir)) or recorded
+        sources = get_sources(
+            paths,
+            project_dir,
+            recorded_sources if is_own and here == recorded_project else None,
         )
+        if fetched is not None:
+            sources = fetched[1] | {"files": sources["files"]}
+        recorded = pres.set_sources(sources) or recorded
     if output is not None or relinked or recorded or any(c for _, c in done):
         pres.save(output)
     return done
+
+
+def find_project(
+    source: str, tmp_dir: str
+) -> tuple[str, tuple[ProjectRef, dict] | None]:
+    """Where to fill a deck from, as ``update_components`` takes it: the
+    current project, or, outside of one, e.g., for a deck that was emailed,
+    the deck's own, from the folder it's in, elsewhere on this machine, or
+    its hub, with the files it shows fetched to ``tmp_dir``.
+
+    Raises ``ValueError`` if the deck says which project it's from, but that
+    can't be read.
+    """
+    import calkit.core
+    from calkit.presentations import (
+        fetch_files,
+        find_checkout,
+        get_names,
+        is_from_project,
+        parse_project_uri,
+    )
+
+    def get_dir(wdir: str) -> str | None:
+        found = calkit.core.find_project_dir(wdir)
+        has_info = os.path.isfile(os.path.join(found, "calkit.yaml"))
+        return found if has_info else None
+
+    here = get_dir(".")
+    if here is not None:
+        return "." if here == os.path.realpath(".") else here, None
+    pres = Presentation(source)
+    project = parse_project_uri(pres.get_project())
+    sources = pres.get_sources() or {}
+    holder = get_dir(os.path.dirname(source) or ".")
+    if holder is not None and is_from_project(project, sources, holder):
+        return holder, None
+    git_repo_url = sources.get("git_repo_url")
+    if project is None and not git_repo_url:
+        return ".", None
+    checkout = find_checkout(project, sources)
+    if checkout is not None:
+        return checkout, None
+    why = "not on this machine"
+    if project is not None:
+
+        def get_paths() -> list[str]:
+            linked = pres.get_linked_shapes(get_names(tmp_dir), [project])
+            return [s.component.path for s in linked]
+
+        try:
+            return tmp_dir, (
+                project,
+                fetch_files(project, get_paths, tmp_dir),
+            )
+        except ValueError as e:
+            why += f", and {e}"
+    raise ValueError(
+        f"Can't read {source}'s project, "
+        f"{git_repo_url if project is None else project.uri}: {why}"
+        + (f"; clone {git_repo_url} to update from it" if git_repo_url else "")
+    )
 
 
 def get_linked_components(

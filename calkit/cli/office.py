@@ -131,19 +131,30 @@ def update_pptx(
         ),
     ] = None,
     project_dir: Annotated[
-        str,
+        str | None,
         typer.Option(
             "--project-dir",
-            help="Project the linked files are in, by their paths from it.",
+            help=(
+                "Project the linked files are in (default: current one, or, "
+                "outside of one, the file's own, on this machine or its hub)."
+            ),
         ),
-    ] = ".",
+    ] = None,
     dpi: Annotated[
         int, typer.Option("--dpi", help="Resolution of a PDF figure.")
     ] = 300,
+    relink: Annotated[
+        bool,
+        typer.Option(
+            "--relink",
+            help="Link a file from another project to this one instead.",
+        ),
+    ] = False,
 ) -> None:
     import os
+    import tempfile
 
-    from calkit.pptx import update_components
+    from calkit.pptx import find_project, update_components
 
     # PowerPoint would save over the update with what it has open
     dest = source if output is None else output
@@ -154,12 +165,25 @@ def update_pptx(
             f"{dest} is open in PowerPoint, so close it first, or delete "
             f"{lock_path} if it isn't"
         )
-    try:
-        done = update_components(
-            source, output=output, project_dir=project_dir, dpi=dpi
-        )
-    except (OSError, ValueError) as e:
-        raise_error(str(e))
+    fetched = None
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        try:
+            if project_dir is None:
+                project_dir, fetched = find_project(source, tmp_dir)
+                if fetched is not None:
+                    typer.echo(f"Using files last pushed to {fetched[0].uri}")
+                elif project_dir != ".":
+                    typer.echo(f"Using project in {project_dir}")
+            done = update_components(
+                source,
+                output=output,
+                project_dir=project_dir,
+                dpi=dpi,
+                relink=relink,
+                fetched=fetched,
+            )
+        except (OSError, ValueError) as e:
+            raise_error(str(e))
     if not done:
         typer.echo(
             f"Nothing in {source} is linked to the project; link a shape by "

@@ -106,9 +106,12 @@ The same links work in [Google Slides](google-workspace.md).
 <!-- TODO: needs human review -->
 
 A deck also records what each file it shows was when it was last updated,
-by its SHA-256, and the commit it was updated at,
-so a copy sent out of the project can be checked for what's gone stale.
+by its SHA-256, the commit it was updated at,
+and the project's Git repo, if it has a web URL, without any credentials,
+so a copy sent out of the project can be checked for what's gone stale,
+and leads back to the project even without a hub.
 It's kept in the deck's `calkit-sources` property,
+which anyone who has the deck can read,
 and only changes when a file it shows does,
 so updating a deck after an unrelated commit leaves it as it is.
 
@@ -125,6 +128,23 @@ and leaves the file alone if everything is already up to date.
 Linked files that don't exist yet,
 e.g., because the stage making them hasn't run,
 are reported by name and slide.
+
+<!-- TODO: needs human review -->
+
+A deck kept outside its project, e.g., one that was emailed,
+is updated the same way, from any folder that isn't in a project.
+It's filled from its project on your machine, if it's there,
+or else with what was last pushed to its hub,
+if that's the hub you use, logging in if the project isn't public.
+If neither has it, clone the project's Git repo and run it again.
+
+A deck from another project isn't filled from the one you're in,
+since their files can have the same paths.
+A fork, or a project that's been renamed, counts as the same one,
+as long as the deck was last updated from a commit it has
+or it's in the same Git repo.
+To link a deck to the current project anyway,
+e.g., one started from a template, use `--relink`.
 
 ## Exporting a deck in the pipeline
 

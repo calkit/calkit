@@ -37,7 +37,7 @@ from __future__ import annotations
 import dataclasses
 import os
 import posixpath
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Literal, cast, get_args
 
 TAG_PREFIX = "calkit:"
@@ -383,14 +383,197 @@ def get_names(
     return names
 
 
+def get_repo_info(
+    project_dir: str = ".", recorded: Mapping | None = None
+) -> dict[str, str]:
+    """The Git repo a project is in, so a copy kept anywhere leads back to it
+    without a hub: its ``git_repo_url``, if it's on the web, and the
+    project's ``path`` in it, unless it's at the top, as the hub names them.
+
+    A URL already ``recorded`` for the project is only replaced by one in its
+    calkit.yaml, since clones' remotes differ, e.g., a fork on one machine.
+    """
+    import calkit
+    import calkit.git
+
+    info: dict[str, str] = {}
+    try:
+        ck_info = calkit.load_calkit_info(wdir=project_dir, read_only=True)
+    except Exception:
+        ck_info = {}
+    url = ck_info.get("git_repo_url") or (recorded or {}).get("git_repo_url")
+    try:
+        repo = calkit.git.get_repo(project_dir)
+        path = os.path.relpath(
+            os.path.realpath(project_dir),
+            os.path.realpath(str(repo.working_tree_dir)),
+        )
+        if not url and repo.remotes:
+            url = next(
+                (r.url for r in repo.remotes if r.name == "origin"),
+                repo.remotes[0].url,
+            )
+    except Exception:
+        path = "."
+    web_url = calkit.git.get_web_url(str(url or ""))
+    if web_url is not None:
+        info["git_repo_url"] = web_url
+    if path != ".":
+        info["path"] = path.replace(os.sep, "/")
+    return info
+
+
+def is_from_project(
+    project: ProjectRef | None, sources: Mapping | None, project_dir: str
+) -> bool:
+    """Whether a copy that says it's from ``project``, filled from
+    ``sources``, is from the one in ``project_dir``, including if that's since
+    been renamed or forked, i.e., it's in the same repo, or one that has the
+    commit the copy was filled at.
+
+    One that doesn't say where it's from could be from any.
+    """
+    import calkit.git
+
+    sources = sources or {}
+    if project is None and not sources.get("git_repo_url"):
+        return True
+    if project is not None and project == get_project_ref(project_dir):
+        return True
+    here = get_repo_info(project_dir)
+    if sources.get("path") != here.get("path"):
+        return False
+    url = here.get("git_repo_url")
+    if url and str(sources.get("git_repo_url")).lower() == url.lower():
+        return True
+    try:
+        calkit.git.get_repo(project_dir).commit(str(sources["commit"]))
+    except Exception:
+        return False
+    return bool(sources["commit"])
+
+
+def find_checkout(
+    project: ProjectRef | None, sources: Mapping | None
+) -> str | None:
+    """Where the project a copy says it's from is on this machine, by its
+    owner and name or its Git repo, or None if it isn't.
+    """
+    import calkit
+
+    named = []
+    same_repo = []
+    sources = sources or {}
+    url = str(sources.get("git_repo_url") or "").lower()
+    for path in calkit.core.find_project_dirs():
+        path = os.path.realpath(path)
+        if project is not None and get_project_ref(path) == project:
+            named.append(path)
+        elif url:
+            info = get_repo_info(path)
+            if info.get("git_repo_url", "").lower() == url and info.get(
+                "path"
+            ) == sources.get("path"):
+                same_repo.append(path)
+    found = sorted(set(named or same_repo))
+    if project is not None and found:
+        from calkit.browser_link import sort_checkouts
+
+        found = sort_checkouts(project.owner, project.name, found)
+    return found[0] if found else None
+
+
+def fetch_files(
+    project: ProjectRef,
+    get_paths: Callable[[], Iterable[str]],
+    dest_dir: str,
+) -> dict[str, Any]:
+    """Get a project's calkit.yaml, then the files ``get_paths`` gives once
+    that's there to look up names in, from the project's hub, as last pushed,
+    and return the repo and commit they're from, as ``get_sources`` does.
+
+    Raises ``ValueError`` if one can't be fetched, or the hub isn't the one
+    in use, since a copy can name any, which shouldn't be asked for files, or
+    given a token, just because of that.
+    """
+    import base64
+    from urllib.parse import quote, urlsplit
+
+    import requests
+
+    import calkit.git
+    import calkit.hub
+    from calkit.provenance import fetch
+
+    hub = urlsplit(calkit.hub.get_hub_url()).netloc.lower()
+    if project.hub != hub:
+        raise ValueError(f"its hub isn't the one in use, {hub}")
+    base = f"/projects/{quote(project.owner)}/{quote(project.name)}"
+    # A public project needs no login
+    auth = False
+    try:
+        info = calkit.hub.get(base, auth=False, max_retries=2)
+    except requests.HTTPError:
+        auth = True
+        try:
+            info = calkit.hub.get(base, max_retries=2)
+        except (requests.RequestException, ValueError) as e:
+            raise ValueError(f"{hub} says {e}") from None
+    except requests.RequestException:
+        raise ValueError(f"{hub} can't be reached") from None
+    commit_sha = None
+
+    def fetch_file(path: str) -> str | None:
+        item = calkit.hub.get(
+            f"{base}/contents/{quote(path)}",
+            # All from the same commit, if one's pushed meanwhile
+            params={"ref": commit_sha} if commit_sha else None,
+            auth=auth,
+            max_retries=2,
+        )
+        dest_path = os.path.join(dest_dir, *path.split("/"))
+        os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+        if item.get("content") is not None:
+            with open(dest_path, "wb") as f:
+                f.write(base64.b64decode(item["content"]))
+        elif item.get("url"):
+            fetch({"url": item["url"]}, dest_path=dest_path)
+        else:
+            raise ValueError("it isn't in the project's storage; push it")
+        sha = item.get("commit_sha")
+        return str(sha) if sha else None
+
+    path = "calkit.yaml"
+    try:
+        commit_sha = fetch_file(path)
+        for path in sorted(set(get_paths()) - {path}):
+            fetch_file(path)
+    except requests.RequestException as e:
+        raise ValueError(f"failed to get {path} from {hub}: {e}") from None
+    repo_info = {
+        "git_repo_url": calkit.git.get_web_url(
+            str(info.get("git_repo_url") or "")
+        ),
+        "path": info.get("path"),
+    }
+    return {k: v for k, v in repo_info.items() if v} | {
+        "commit": commit_sha,
+        "dirty": False,
+    }
+
+
 def get_sources(
-    paths: Iterable[str], project_dir: str = "."
+    paths: Iterable[str],
+    project_dir: str = ".",
+    recorded: Mapping | None = None,
 ) -> dict[str, Any]:
     """What the files a copy shows were when it was filled: each one's
     SHA-256, so a copy kept anywhere can be checked for staleness against
-    the project, and the commit they were filled at, for the context, which
-    is ``dirty`` if any of them differed from it, e.g., uncommitted.
+    the project, the repo they're in, as ``get_repo_info`` gives it, and the
+    commit they were filled at, for the context, which is ``dirty`` if any
+    of them differed from it, e.g., uncommitted.
 
+    ``recorded`` is what the copy says already, if it's from this project.
     The commit is None outside a Git repo.
     """
     import hashlib
@@ -414,7 +597,11 @@ def get_sources(
         )
     except Exception:
         pass
-    return {"commit": commit_sha, "dirty": dirty, "files": files}
+    return get_repo_info(project_dir, recorded) | {
+        "commit": commit_sha,
+        "dirty": dirty,
+        "files": files,
+    }
 
 
 def _get_text(value: Any, fmt: str | None = None) -> str:

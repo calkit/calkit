@@ -292,6 +292,23 @@ def test_sync_google_docs_conflict(hub):
     assert "One dos three." in git("show", f"HEAD:{PATH}")
 
 
+def test_sync_google_docs_line_breaks(hub):
+    """A paragraph split with line breaks in Google Docs is exported as
+    several, so taking one out is refused, saying why.
+    """
+    hub.doc = FakeDoc(
+        ["# Methods", "One two.\x0b\x0bThree four.\x0b", "The end."]
+    )
+    run("new", "google-docs-sync", URL, PATH)
+    assert "One two.\n\nThree four.\n" in read()
+    before = hub.doc.to_markdown()
+    write(read().replace("Three four.\n", ""))
+    out = " ".join(run("sync", exit_code=1).split())
+    assert "(Three four.): it's part of a paragraph split with" in out, out
+    assert "(Shift+Enter)" in out
+    assert hub.doc.to_markdown() == before
+
+
 def test_sync_google_docs_refused(hub):
     """What stops a sync changes nothing on either side."""
     run("new", "google-docs-sync", URL, PATH)

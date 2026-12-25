@@ -1,3 +1,4 @@
+import { ExternalLinkIcon } from "@chakra-ui/icons"
 import {
   Avatar,
   Box,
@@ -19,13 +20,12 @@ import {
   VStack,
   useColorModeValue,
 } from "@chakra-ui/react"
-import { ExternalLinkIcon } from "@chakra-ui/icons"
-import { type ReactNode, useState } from "react"
+import { type ReactNode, useEffect, useRef, useState } from "react"
 import { FaCheck, FaGithub, FaReply, FaUndo } from "react-icons/fa"
 
 import type { ProjectComment } from "../../client"
-import LoadingSpinner from "./LoadingSpinner"
 import { safeHref } from "../../lib/strings"
+import LoadingSpinner from "./LoadingSpinner"
 
 // Normalized comment shape the panel renders, independent of which backend
 // (ProjectComment vs ReleaseComment) produced it. Callers map their SDK type
@@ -65,6 +65,8 @@ export function projectCommentToPanelComment(c: ProjectComment): PanelComment {
 
 interface CommentsPanelProps {
   comments: PanelComment[]
+  // One to scroll to and mark, e.g., opened from its to-do
+  focusedId?: string | null
   isLoading?: boolean
   // Capabilities.
   canComment: boolean
@@ -96,7 +98,8 @@ interface CommentsPanelProps {
     opts: { authorName: string | null },
   ) => void | Promise<unknown>
   postingReplyForId?: string | null
-  onResolve?: (id: string, resolved: boolean) => void
+  // Shown as resolving until a promise it returns settles
+  onResolve?: (id: string, resolved: boolean) => void | Promise<unknown>
   resolvingId?: string | null
   // Copy.
   heading?: string
@@ -138,8 +141,15 @@ export default function CommentsPanel({
   postLabel = "Post comment",
   viewOnlyText = "This is view-only.",
   fillHeight,
+  focusedId,
 }: CommentsPanelProps) {
   const borderColor = useColorModeValue("gray.200", "gray.600")
+  const focusedRef = useRef<HTMLDivElement | null>(null)
+  const hasFocused = comments.some((c) => c.id === focusedId)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once it's listed
+  useEffect(() => {
+    focusedRef.current?.scrollIntoView({ block: "center" })
+  }, [focusedId, hasFocused])
   const [replyingToId, setReplyingToId] = useState<string | null>(null)
   const [replyDraft, setReplyDraft] = useState("")
   const [addingComment, setAddingComment] = useState(false)
@@ -152,8 +162,13 @@ export default function CommentsPanel({
   const repliesFor = (parentId: string) =>
     comments.filter((c) => c.parentId === parentId)
   const visible = showResolved ? topLevel : topLevel.filter((c) => !c.resolved)
+  // Pending while what's awaited is, for callers that pass no flag
+  const [posting, setPosting] = useState(false)
+  const [replyingId, setReplyingId] = useState<string | null>(null)
+  const [resolvingHere, setResolvingHere] = useState<string | null>(null)
   const submitNew = async () => {
-    if (!newDraft.trim()) return
+    if (!newDraft.trim() || posting) return
+    setPosting(true)
     try {
       await onPostComment(newDraft.trim(), {
         authorName: authorName.trim() || null,
@@ -164,10 +179,13 @@ export default function CommentsPanel({
     } catch {
       // Keep the draft so the user can retry; the error toast is shown by the
       // caller's mutation.
+    } finally {
+      setPosting(false)
     }
   }
   const submitReply = async (parentId: string) => {
-    if (!replyDraft.trim()) return
+    if (!replyDraft.trim() || replyingId) return
+    setReplyingId(parentId)
     try {
       await onPostReply(parentId, replyDraft.trim(), {
         authorName: authorName.trim() || null,
@@ -176,6 +194,19 @@ export default function CommentsPanel({
       setReplyingToId(null)
     } catch {
       // Keep the draft for retry.
+    } finally {
+      setReplyingId(null)
+    }
+  }
+  const resolve = async (id: string, resolved: boolean) => {
+    if (!onResolve) return
+    setResolvingHere(id)
+    try {
+      await onResolve(id, resolved)
+    } catch {
+      // The caller's mutation shows the error
+    } finally {
+      setResolvingHere(null)
     }
   }
   const renderCard = (c: PanelComment, isReply: boolean) => {
@@ -190,9 +221,16 @@ export default function CommentsPanel({
           flexShrink={0}
         />
         <Box
+          ref={c.id === focusedId ? focusedRef : undefined}
           flex={1}
-          borderWidth={1}
-          borderColor={isResolved ? "green.200" : borderColor}
+          borderWidth={c.id === focusedId ? 2 : 1}
+          borderColor={
+            c.id === focusedId
+              ? "blue.400"
+              : isResolved
+                ? "green.200"
+                : borderColor
+          }
           borderRadius="md"
           p={isReply ? 2 : 3}
           opacity={isResolved ? 0.7 : 1}
@@ -223,7 +261,7 @@ export default function CommentsPanel({
             {canResolve &&
               onResolve &&
               !isReply &&
-              (resolvingId === c.id ? (
+              (resolvingId === c.id || resolvingHere === c.id ? (
                 <Spinner size="xs" color="ui.main" />
               ) : (
                 <IconButton
@@ -234,7 +272,7 @@ export default function CommentsPanel({
                   colorScheme={isResolved ? "gray" : "green"}
                   onClick={(e) => {
                     e.stopPropagation()
-                    onResolve(c.id, !isResolved)
+                    void resolve(c.id, !isResolved)
                   }}
                 />
               ))}
@@ -297,15 +335,6 @@ export default function CommentsPanel({
                 <Flex align="center" gap={3} mb={2}>
                   <Button
                     size="xs"
-                    variant="primary"
-                    isDisabled={!replyDraft.trim()}
-                    isLoading={postingReplyForId === c.id}
-                    onClick={() => submitReply(c.id)}
-                  >
-                    Post
-                  </Button>
-                  <Button
-                    size="xs"
                     variant="ghost"
                     onClick={() => {
                       setReplyingToId(null)
@@ -313,6 +342,17 @@ export default function CommentsPanel({
                     }}
                   >
                     Cancel
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="primary"
+                    isDisabled={!replyDraft.trim()}
+                    isLoading={
+                      postingReplyForId === c.id || replyingId === c.id
+                    }
+                    onClick={() => submitReply(c.id)}
+                  >
+                    Post
                   </Button>
                 </Flex>
               </Box>
@@ -360,7 +400,7 @@ export default function CommentsPanel({
         mb={3}
       >
         {isLoading ? (
-          <LoadingSpinner height="80px" />
+          <LoadingSpinner height="80px" size="sm" />
         ) : visible.length === 0 ? (
           <Text fontSize="sm" color="gray.500">
             {comments.length === 0 ? emptyText : "No open comments."}
@@ -430,15 +470,6 @@ export default function CommentsPanel({
               <Flex align="center" gap={2} mb={2}>
                 <Button
                   size="sm"
-                  variant="primary"
-                  isDisabled={!newDraft.trim()}
-                  isLoading={postingComment}
-                  onClick={submitNew}
-                >
-                  {postLabel}
-                </Button>
-                <Button
-                  size="sm"
                   variant="ghost"
                   onClick={() => {
                     setAddingComment(false)
@@ -447,14 +478,25 @@ export default function CommentsPanel({
                 >
                   Cancel
                 </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  isDisabled={!newDraft.trim()}
+                  isLoading={postingComment || posting}
+                  onClick={submitNew}
+                >
+                  {postLabel}
+                </Button>
               </Flex>
             </Box>
           )}
         </Box>
       ) : (
-        <Text fontSize="sm" color="gray.500">
-          {viewOnlyText}
-        </Text>
+        viewOnlyText && (
+          <Text fontSize="sm" color="gray.500">
+            {viewOnlyText}
+          </Text>
+        )
       )}
     </Flex>
   )

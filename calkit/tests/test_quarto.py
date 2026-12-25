@@ -7,12 +7,14 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
 import calkit.dvc
 import calkit.quarto
+from calkit.core import stamp_version
 from calkit.markdown import MarkdownParseError
 
 
@@ -56,6 +58,27 @@ def test_values(tmp_path, monkeypatch):
         ("results.json", "rms", ".2r", 4),
         ("results.json", "rms", ".2m", 5),
     ]
+    # Spaces around arguments are left out, and text that would make a regex
+    # backtrack, e.g., a long run of spaces in an unclosed shortcode, is read
+    # in time linear in its length
+    (value,) = calkit.quarto.extract_values(
+        "{{<  ckvalue  results.json  rms  .2f  >}}", "doc.qmd"
+    )
+    assert (value.path, value.key, value.format) == (
+        "results.json",
+        "rms",
+        ".2f",
+    )
+    start = time.perf_counter()
+    for slow in [
+        "{{< ckvalue " + " " * 100_000,
+        "{{< ckrefval " + " \t" * 50_000,
+        "{{< ckvalue a " * 10_000,
+        "::: {" + "1" * 100_000 + "}\n",
+    ]:
+        assert calkit.quarto.extract_values(slow, "doc.qmd") == []
+        calkit.quarto.extract_components(slow)
+    assert time.perf_counter() - start < 2
     # Each is shown as Python formats it
     assert calkit.quarto.check_values(values, "doc.qmd") == [
         "0.12",
@@ -69,6 +92,16 @@ def test_values(tmp_path, monkeypatch):
     assert calkit.quarto.check_values(
         values[-1:], "doc.qmd", math_style="marked"
     ) == ["\x021.23 \\times 10^{-1}\x03"]
+    # Or read some other way, e.g., at a Git ref, with None for missing
+    assert calkit.quarto.check_values(
+        values[:1],
+        "doc.qmd",
+        read_bytes=lambda p: b'{"rms": 0.5}' if p == "results.json" else None,
+    ) == ["0.50"]
+    with pytest.raises(MarkdownParseError, match="doesn't exist"):
+        calkit.quarto.check_values(
+            values[:1], "doc.qmd", read_bytes=lambda p: None
+        )
     # A notebook stands for the values its cells save
     fit_values = calkit.quarto.extract_values(
         "{{< ckvalue nbs/fit.ipynb k_25 .3f >}}", "doc.qmd"
@@ -103,6 +136,7 @@ def test_values(tmp_path, monkeypatch):
     (tmp_path / "text.yaml").write_text(
         "version: '1.50'\nemphasis: a *b*\npath: 'C:\\data'\nname: run_a\n"
     )
+    (tmp_path / "broken.yaml").write_text("a: [1, 2\n")
     assert calkit.quarto.check_values(
         calkit.quarto.extract_values(
             "{{< ckvalue text.yaml name >}}", "doc.qmd"
@@ -118,6 +152,7 @@ def test_values(tmp_path, monkeypatch):
         ("{{< ckvalue text.yaml version >}}", "looks like a number"),
         ("{{< ckvalue text.yaml emphasis >}}", "reads as Markdown"),
         ("{{< ckvalue text.yaml path >}}", "reads as Markdown"),
+        ("{{< ckvalue broken.yaml a >}}", "doc.qmd:1: "),
     ]:
         with pytest.raises(MarkdownParseError, match=match):
             calkit.quarto.check_values(
@@ -140,14 +175,47 @@ def test_values(tmp_path, monkeypatch):
     (tmp_path / "pub").mkdir()
     calkit.quarto.write_components("pub/index.ipynb")
     ext = tmp_path / "pub" / "_extensions" / "calkit"
-    assert (ext / "calkit.lua").read_text(
-        encoding="utf-8"
-    ) == calkit.quarto.SHORTCODE_LUA
+    lua = (ext / "calkit.lua").read_text(encoding="utf-8")
+    assert lua == stamp_version(calkit.quarto.SHORTCODE_LUA)
+    assert "-- Written by Calkit 0." in lua
     assert "calkit.lua" in (ext / "_extension.yml").read_text(encoding="utf-8")
     assert not (tmp_path / "pub" / "_calkit").exists()
     mtime = (ext / "calkit.lua").stat().st_mtime_ns
     calkit.quarto.write_components("pub/index.ipynb")
     assert (ext / "calkit.lua").stat().st_mtime_ns == mtime
+    # Even when only the version that wrote it differs, and one a newer
+    # Calkit wrote is kept, with a warning, though an older one's is replaced
+    newer = re.sub("Calkit [^;]+", "Calkit 99.0.0", lua, count=1)
+    (ext / "calkit.lua").write_text(newer, encoding="utf-8")
+    with pytest.warns(UserWarning, match="newer Calkit"):
+        calkit.quarto.write_components("pub/index.ipynb")
+    assert (ext / "calkit.lua").read_text(encoding="utf-8") == newer
+    (ext / "calkit.lua").write_text(
+        newer.replace("99.0.0", "0.0.1").replace("Shows", "Showed"),
+        encoding="utf-8",
+    )
+    calkit.quarto.write_components("pub/index.ipynb")
+    assert (ext / "calkit.lua").read_text(encoding="utf-8") == lua
+    (ext / "calkit.lua").write_text(
+        re.sub("Calkit [^;]+", "Calkit 0.0.1", lua, count=1),
+        encoding="utf-8",
+    )
+    mtime = (ext / "calkit.lua").stat().st_mtime_ns
+    calkit.quarto.write_components("pub/index.ipynb")
+    assert (ext / "calkit.lua").stat().st_mtime_ns == mtime
+    # Nothing is written through a link, which could point at someone's
+    # own file, or a folder outside the project
+    outside = tmp_path.parent / f"{tmp_path.name}-outside"
+    outside.mkdir()
+    (outside / "victim.txt").write_text("mine")
+    (ext / "calkit.lua").unlink()
+    (ext / "calkit.lua").symlink_to(outside / "victim.txt")
+    (tmp_path / "linked").mkdir()
+    (tmp_path / "linked" / "_extensions").symlink_to(outside)
+    calkit.quarto.write_components("pub/index.ipynb")
+    calkit.quarto.write_components("linked/index.qmd")
+    assert (outside / "victim.txt").read_text() == "mine"
+    assert sorted(p.name for p in outside.iterdir()) == ["victim.txt"]
     # In one, at its root, relative to wdir
     (tmp_path / "site" / "pages").mkdir(parents=True)
     (tmp_path / "site" / "_quarto.yml").write_text(
@@ -218,7 +286,19 @@ def test_shortcode_matches_python(tmp_path, monkeypatch):
     )
     cases = [
         ("results/r.json", "rms", f)
-        for f in ["", ".2f", ".3e", ".1%", "+.2f", "g", ".3g", "E", "%", ".2r"]
+        for f in [
+            "",
+            ".2f",
+            ".2F",
+            ".3e",
+            ".1%",
+            "+.2f",
+            "g",
+            ".3g",
+            "E",
+            "%",
+            ".2r",
+        ]
     ]
     cases += [
         ("results/r.json", "n", f)
@@ -453,7 +533,7 @@ def test_provenance_records(tmp_path: Path) -> None:
         "```markdown\n::: {.ckfigure src=in-code.png}\n```\n"
         "::: {#tbl-data .cktable src='/data/clean.csv' rows=2} :::\n:::\n"
         "::: {.ckinclude src=notes.md provenance=false}\n:::\n"
-        "> ::: {.ckfigure src=quoted.png}\n> :::\n"
+        "> ::: {.ckfigure src=quoted.png rows=all}\n> :::\n"
         "::: {.callout-note src=other.png}\n:::\n"
         "::: {.ckfigure}\n:::\n"
         "````\n~~~~\n::: {.ckfigure src=in-code.png}\n````\n"
@@ -469,12 +549,13 @@ def test_provenance_records(tmp_path: Path) -> None:
             "figures/plot.svg",
             "fig-plot",
             1,
-            25,
+            100,
             True,
         ),
         ("table", "/data/clean.csv", "data/clean.csv", "tbl-data", 7, 2, True),
-        ("include", "notes.md", "notes.md", "", 9, 25, False),
-        ("figure", "quoted.png", "quoted.png", "", 11, 25, True),
+        ("include", "notes.md", "notes.md", "", 9, 100, False),
+        # All rows, though only a table uses them
+        ("figure", "quoted.png", "quoted.png", "", 11, None, True),
     ]
     assert calkit.quarto.has_components(text)
     assert not calkit.quarto.has_components("No components.")
@@ -899,6 +980,25 @@ def test_provenance_records(tmp_path: Path) -> None:
     assert get_text(records["ref:liu2025:other"]["provenance"]["summary"]) == (
         "⛔ Not recorded for its reference"
     )
+    # An iterated stage's item is shown by its name, however it compiles,
+    # with its stage's kind, environment, and script
+    stage_defs = ck_info["pipeline"]["stages"]
+    stage_defs["clean"]["iterate_over"] = [{"arg_name": "n", "values": ["a"]}]
+    lock_stages["clean[a]"] = lock_stages.pop("clean")
+    dvc_stages["clean[a]"] = dvc_stages.pop("clean")
+    records = get_records(text, statuses={"clean[a]": stale})["components"]
+    for path in ["figures/plot.svg", "data/clean.csv"]:
+        view = get_text(records[path]["provenance"]["view"])
+        assert "Stage clean@a (python-script), environment py" in view
+        assert "Runs scripts/clean.py" in view
+        assert '[["clean@a"]]' in get_graph(records[path]["provenance"])
+        assert "clean[a]" not in json.dumps(records[path])
+    assert "stage clean@a" in get_text(
+        records["figures/plot.svg"]["provenance"]["view"]
+    )
+    assert get_text(records["data/clean.csv"]["provenance"]["summary"]) == (
+        "⚠️ Out of date: scripts/clean.py modified"
+    )
     # Written where what renders it reads it
     assert calkit.quarto.get_provenance_path("pub/report.qmd") == (
         ".calkit/local/provenance/pub/report.qmd.json"
@@ -1101,7 +1201,7 @@ def test_provenance_filter(tmp_path: Path) -> None:
 
     def get_summaries(html: str) -> list[tuple[str, str]]:
         found = re.findall(
-            r'<details class="ck-provenance ([^"]*)"><summary[^>]*>(.*?)'
+            r'<details class="ck-provenance ([^"]*)"[^>]*><summary[^>]*>(.*?)'
             r"</summary>",
             html,
             re.S,
@@ -1125,6 +1225,9 @@ def test_provenance_filter(tmp_path: Path) -> None:
     (tmp_path / "data" / "raw.csv").write_text("x,y\n1,2\n3,4\n")
     # With a byte order mark and something that isn't UTF-8
     (tmp_path / "data" / "bom.csv").write_bytes(b"\xef\xbb\xbfp,q\n\xff,2\n")
+    (tmp_path / "data" / "long.csv").write_text(
+        "n\n" + "".join(f"{i}\n" for i in range(150))
+    )
     (tmp_path / "scripts" / "clean.py").write_text(
         "import json, shutil\n"
         "shutil.copy('data/raw.csv', 'data/clean.csv')\n"
@@ -1217,6 +1320,10 @@ def test_provenance_filter(tmp_path: Path) -> None:
         "## Slope {{< ckvalue results/fit.json fit.slope .2f >}}\n\n"
         "::: {.cktable src=data/bom.csv #tbl-bom provenance=false} :::\n"
         "BOM.\n:::\n\n"
+        "::: {.cktable src=data/long.csv rows=all provenance=false}\n"
+        "All.\n:::\n\n"
+        "::: {.cktable src=data/long.csv provenance=false}\n"
+        "First 100.\n:::\n\n"
         "::: {.ckprovenance}\n:::\n"
     )
     # Without the filter listed, it fails before rendering, saying what to
@@ -1270,6 +1377,9 @@ def test_provenance_filter(tmp_path: Path) -> None:
     assert html.count('id="tbl-data"') == 1
     # A table's rows are read as it renders, as far as it says
     assert "First row of data/clean.csv" in html
+    # 100 by default, or all of them
+    assert html.count("First 100 rows of data/long.csv") == 1
+    assert html.count("<td>149</td>") == 1
     # Mermaid is only loaded when a view opens
     assert "mermaid.min.js" not in html
     libs = tmp_path / "report_files" / "libs" / "quarto-contrib"
@@ -1281,7 +1391,7 @@ def test_provenance_filter(tmp_path: Path) -> None:
     assert get_summaries(html) == [("ck-ok", "Provenance")] * 3
     # Expanded, it's how it came to be, with a graph of only what it's
     # made from, and links to the repo's host and the document
-    figure_view = html.split('<details class="ck-provenance ck-ok">')[1]
+    figure_view = html.split('<details class="ck-provenance ck-ok"')[1]
     figure_view = figure_view.split("</details>")[0]
     assert '<pre class="ck-mermaid">' in figure_view
     assert '[["clean"]]' in figure_view
@@ -1291,6 +1401,14 @@ def test_provenance_filter(tmp_path: Path) -> None:
         and "/scripts/plot.py" in figure_view
     )
     assert '<a href="#tbl-data"><code>data/clean.csv</code></a>' in figure_view
+    # Each file and stage, and the component itself, is named for a viewer
+    # that knows the project, e.g., the hub's editor, to open
+    assert 'data-ck-path="scripts/plot.py"' in figure_view
+    assert '<code data-ck-stage="clean">clean</code>' in figure_view
+    assert (
+        'data-ck-path="figures/plot.svg"'
+        in html.split('<details class="ck-provenance ck-ok"')[0]
+    )
     # Values read as text, opening where they came from, except one with
     # it turned off, and one from a reference says what it's recorded as
     values = get_values(html)
@@ -1313,8 +1431,8 @@ def test_provenance_filter(tmp_path: Path) -> None:
         )
     assert "saved from a cell of" in popovers[values[2][1]]
     assert (
-        "<strong>Stage</strong> <code>fit</code> (jupyter-notebook)"
-        in popovers[values[2][1]]
+        '<strong>Stage</strong> <code data-ck-stage="fit">fit</code> '
+        "(jupyter-notebook)" in popovers[values[2][1]]
     )
     assert (
         "quoted from reference <code>liu2025</code>" in popovers[values[3][1]]
@@ -1392,3 +1510,403 @@ def test_provenance_filter(tmp_path: Path) -> None:
     assert "Table 1: The data." in html
     # With its rows, which are read from the file
     assert "<td>7</td>" in html
+
+
+def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from calkit.quarto import (
+        FILTER_CONFIG,
+        CommentEntry,
+        QuartoComment,
+        add_comment,
+        add_filter,
+        comment_documents,
+        delete_comment,
+        find_comment,
+        find_comment_path,
+        list_comments,
+        parse_comments,
+        write_comment,
+    )
+
+    thread = (
+        '[!! recovers quickly][>> How \\[quickly\\]?]{#c-3f9a2c1b author="A B" '
+        'email="a@b.org" date="2025-01-01 01:00" origin="x"}[>> Within 3D.]'
+        '{reply-to="c-3f9a2c1b" author="C" extra="y"}'
+    )
+    text = (
+        "---\ntitle: '[>> not a comment]'\n---\n\n"
+        f"The wake {thread}.\n\n"
+        'Bare [>> just a note] and [>> done]{#c-00000001 resolved="true"}.\n'
+        '[a note]{.quarto-edit-comment author="X"} and [kept]{.quarto-highlight}\n'
+        "Not [a link](x), `[>> code]`, or [!! a lone highlight].\n"
+        "```\n[>> in a fence]{#c-x}\n```\n"
+        '[>> stray]{reply-to="c-gone"}\n'
+    )
+    threads = parse_comments(text)
+    # Marks outside code and front matter, with replies and highlights,
+    # and what's not known kept
+    assert [
+        (c.line, c.id, c.highlight, c.resolved, c.attrs, len(c.entries))
+        for c in threads
+    ] == [
+        (5, "c-3f9a2c1b", "recovers quickly", False, {"origin": "x"}, 2),
+        (7, None, None, False, {}, 1),
+        (7, "c-00000001", None, True, {}, 1),
+        (8, None, None, False, {}, 1),
+        (13, None, None, False, {"reply-to": "c-gone"}, 1),
+    ]
+    first = threads[0]
+    assert [
+        (e.author, e.email, e.date, e.text, e.attrs) for e in first.entries
+    ] == [
+        ("A B", "a@b.org", "2025-01-01 01:00", "How [quickly]?", {}),
+        ("C", None, None, "Within 3D.", {"extra": "y"}),
+    ]
+    assert text.split("\n")[4][first.start : first.end] == thread
+    # Rewriting an unchanged thread changes nothing, and found either way
+    assert find_comment(text, id="3f9a2c1b") == first
+    assert find_comment(text, line=7) == threads[1]
+    assert find_comment(text, id="nope") is None
+    assert write_comment(text, first) == text
+    first = parse_comments(text)[0]
+    first.resolved = True
+    first.entries.append(CommentEntry("D", "OK."))
+    changed = parse_comments(write_comment(text, first))[0]
+    assert changed.resolved and [e.text for e in changed.entries][-1] == "OK."
+    # Deleting keeps the highlighted text, and no doubled space
+    assert delete_comment(text, threads[0]).split("\n")[4] == (
+        "The wake recovers quickly."
+    )
+    assert (
+        delete_comment(text, threads[1]).split("\n")[6].startswith("Bare and")
+    )
+    # Added at a paragraph's end, before a heading's attributes, or after
+    # its highlight, the first prose line at or after the line given
+    doc = "# Intro {#sec-a}\n\n:::: {.note}\nSome text here,\nand more text.\n"
+    new = QuartoComment([CommentEntry("Me", "Why?")], id="c-0000beef")
+    out, added = add_comment(doc, 1, new)
+    assert out.startswith('# Intro[>> Why?]{#c-0000beef author="Me"} {#sec-a}')
+    assert (added.line, added.start) == (1, 7)
+    # A name can't start a line or run a shortcode, which Quarto runs even
+    # in attributes
+    rendered = QuartoComment(
+        [CommentEntry("Eve\n{{< include ../x >}}", "Hi.", "{{< env HOME >}}")]
+    ).render()
+    assert "\n" not in rendered and "{{" not in rendered
+    assert parse_comments(f"A {rendered}.\n")[0].entries[0].author == (
+        "Eve {\u200b{< include ../x >}}"
+    )
+    # Nor can a comment's text run inline code, which knitr and Jupyter
+    # run even with its backticks escaped, or a shortcode
+    rendered = QuartoComment(
+        [CommentEntry("Eve", "See `r system('x')` and {{< env HOME >}}")]
+    ).render()
+    assert "`" not in rendered and "{{" not in rendered
+    out, added = add_comment(
+        doc, 2, QuartoComment([CommentEntry("Me", "Hm.")])
+    )
+    assert out.split("\n")[4:6] == ["and more text.", '[>> Hm.]{author="Me"}']
+    out, added = add_comment(
+        doc,
+        3,
+        QuartoComment([CommentEntry("Me", "Which?")], highlight="text"),
+        occ=1,
+    )
+    assert out.split("\n")[4] == 'and more [!! text][>> Which?]{author="Me"}.'
+    assert parse_comments(out)[0].highlight == "text"
+    # Never inside code, links' targets, shortcodes, tables, or math, a
+    # list item being a paragraph, and text with a backtick kept whole
+    for doc_, line, highlight, msg, expected in [
+        (
+            "Use `alpha` and alpha.",
+            1,
+            "alpha",
+            "x",
+            'Use `alpha` and [!! alpha][>> x]{author="Me"}.',
+        ),
+        (
+            "See [it](https://x.org/alpha) alpha.",
+            1,
+            "alpha",
+            "x",
+            'See [it](https://x.org/alpha) [!! alpha][>> x]{author="Me"}.',
+        ),
+        (
+            "Got {{< ckvalue r/fit.json a >}} from the fit.",
+            1,
+            "fit",
+            "x",
+            'Got {{< ckvalue r/fit.json a >}} from the [!! fit][>> x]{author="Me"}.',
+        ),
+        (
+            "| 1 | 2 |\n\nText.",
+            1,
+            None,
+            "x",
+            '| 1 | 2 |\n\nText.\n[>> x]{author="Me"}',
+        ),
+        (
+            "$$\nE = mc^2\n$$\n\nText.",
+            2,
+            None,
+            "x",
+            '$$\nE = mc^2\n$$\n\nText.\n[>> x]{author="Me"}',
+        ),
+        ("- one\n- two", 1, None, "x", '- one\n  [>> x]{author="Me"}\n- two'),
+        (
+            "Run `ls` now.",
+            1,
+            None,
+            "Not ` here",
+            'Run `ls` now.\n[>> Not \u02cb here]{author="Me"}',
+        ),
+        # Markup in the text is escaped, so it can't break the document
+        (
+            "Text.",
+            1,
+            None,
+            'Is $x$ {a} **b** "c" <i> @fig-a ~d~ ^e^ | f_g?',
+            'Text.\n[>> Is \\$x\\$ \\{a\\} \\*\\*b\\*\\* \\"c\\" \\<i\\> '
+            '\\@fig-a \\~d\\~ \\^e\\^ \\| f\\_g?]{author="Me"}',
+        ),
+        # A figure stays one, with the thread in a paragraph of its own
+        (
+            "![A fit.](fit.png){#fig-a}\n\nNext.",
+            1,
+            None,
+            "x",
+            '![A fit.](fit.png){#fig-a}\n\n[>> x]{author="Me"}\n\nNext.',
+        ),
+        (
+            "Intro.\n\n![A fit.](fit.png)",
+            3,
+            None,
+            "x",
+            'Intro.\n\n![A fit.](fit.png)\n\n[>> x]{author="Me"}',
+        ),
+    ]:
+        out, _ = add_comment(
+            doc_,
+            line,
+            QuartoComment([CommentEntry("Me", msg)], highlight=highlight),
+        )
+        assert out == expected
+        # As written, but for backticks
+        text = parse_comments(out)[0].entries[0].text
+        assert text == msg.replace("`", "\u02cb")
+    for line, highlight in [(99, None), (3, "absent"), (3, "a [b]")]:
+        with pytest.raises(ValueError):
+            add_comment(
+                doc,
+                line,
+                QuartoComment([CommentEntry("Me", "x")], highlight=highlight),
+            )
+    # Never in front matter, which is YAML, but in the paragraph after it
+    fm_doc = "---\ntitle: T\n---\nText.\n"
+    for line in (1, 2, 3):
+        with pytest.raises(ValueError, match="Front matter"):
+            add_comment(fm_doc, line, QuartoComment([CommentEntry("Me", "x")]))
+    out, _ = add_comment(fm_doc, 4, QuartoComment([CommentEntry("Me", "x")]))
+    assert out == '---\ntitle: T\n---\nText.\n[>> x]{author="Me"}\n'
+    # One on nothing goes at the top, in a paragraph of its own under any
+    # front matter
+    for doc_, expected in [
+        (fm_doc, '---\ntitle: T\n---\n\n[>> x]{author="Me"}\n\nText.\n'),
+        (
+            "---\ntitle: T\n---\n\nText.\n",
+            '---\ntitle: T\n---\n\n[>> x]{author="Me"}\n\nText.\n',
+        ),
+        ("Text.\n", '[>> x]{author="Me"}\n\nText.\n'),
+        # Front matter that ends in dots, or has Windows line endings
+        (
+            "---\ntitle: T\n...\nText.\n",
+            '---\ntitle: T\n...\n\n[>> x]{author="Me"}\n\nText.\n',
+        ),
+        (
+            "---\r\ntitle: T\r\n---\r\nText.\r\n",
+            '---\r\ntitle: T\r\n---\r\n\n[>> x]{author="Me"}\n\nText.\r\n',
+        ),
+    ]:
+        out, added = add_comment(
+            doc_, 0, QuartoComment([CommentEntry("Me", "x")])
+        )
+        assert out == expected
+        assert out.split("\n")[added.line - 1] == '[>> x]{author="Me"}'
+    # A name can't run code either, by a backtick or a shortcode, however
+    # many braces it's given
+    named = QuartoComment(
+        [CommentEntry("`r 1` {{{< env HOME >}} {{{{x", "x")]
+    ).render()
+    assert "`" not in named and "{{" not in named
+    # A reply stays on its thread's line where a new one would break a
+    # block: a table's row, or a heading that's underlined
+    for doc_ in (
+        'a | b [>> Why?]{#c-1 author="A"}\n--|--\n1 | 2\n',
+        'Head [>> Why?]{#c-1 author="A"}\n====\n\nText.\n',
+    ):
+        found = find_comment(doc_, id="c-1")
+        assert found is not None
+        found.entries.append(CommentEntry("B", "Yes."))
+        assert (
+            write_comment(doc_, found)
+            .split("\n")[0]
+            .endswith(
+                '[>> Why?]{#c-1 author="A"}[>> Yes.]{reply-to="c-1" author="B"}'
+            )
+        )
+    # Replies each go on a line of their own where the thread ends its
+    # line, indented to stay in a list item, and are read back with it
+    doc = (
+        'Text.\n[>> Why?]{#c-1 author="A"}\n\n'
+        '- one [>> Hm.]{#c-2 author="A"}\n- two\n\n'
+        '# Head [>> No.]{#c-3 author="A"}\n\n'
+        'A [>> mid]{#c-4 author="A"} line.\n'
+    )
+    for id in ("c-1", "c-2", "c-3", "c-4"):
+        found = find_comment(doc, id=id)
+        assert found is not None
+        found.entries += [CommentEntry("B", "Yes."), CommentEntry("C", "OK.")]
+        doc = write_comment(doc, found)
+        assert (found.end_line - found.line) == (
+            2 if found.id in ("c-1", "c-2") else 0
+        )
+    assert doc == (
+        'Text.\n[>> Why?]{#c-1 author="A"}\n'
+        '[>> Yes.]{reply-to="c-1" author="B"}\n'
+        '[>> OK.]{reply-to="c-1" author="C"}\n\n'
+        '- one [>> Hm.]{#c-2 author="A"}\n'
+        '  [>> Yes.]{reply-to="c-2" author="B"}\n'
+        '  [>> OK.]{reply-to="c-2" author="C"}\n- two\n\n'
+        '# Head [>> No.]{#c-3 author="A"}[>> Yes.]{reply-to="c-3" author="B"}'
+        '[>> OK.]{reply-to="c-3" author="C"}\n\n'
+        'A [>> mid]{#c-4 author="A"}[>> Yes.]{reply-to="c-4" author="B"}'
+        '[>> OK.]{reply-to="c-4" author="C"} line.\n'
+    )
+    threads = parse_comments(doc)
+    assert [(c.id, c.line, c.end_line, len(c.entries)) for c in threads] == [
+        ("c-1", 2, 4, 3),
+        ("c-2", 6, 8, 3),
+        ("c-3", 11, 11, 3),
+        ("c-4", 13, 13, 3),
+    ]
+    # Written again unchanged, resolved in place, and deleted whole
+    assert write_comment(doc, threads[0]) == doc
+    threads[1].resolved = True
+    resolved = write_comment(doc, threads[1])
+    assert resolved.count("\n") == doc.count("\n")
+    assert [len(c.entries) for c in parse_comments(resolved)] == [3, 3, 3, 3]
+    assert delete_comment(doc, threads[1]).split("\n")[5:7] == [
+        "- one",
+        "- two",
+    ]
+    assert delete_comment(doc, threads[0]).startswith("Text.\n\n\n- one")
+    # Calkit's filter is listed as the hub's editor lists it, unless it's
+    # listed already, or the filters are written where it can't go
+    for text, expected, problem in [
+        ("Text.\n", f"---\n{FILTER_CONFIG}---\n\nText.\n", False),
+        (
+            "---\ntitle: T\n---\n",
+            f"---\n{FILTER_CONFIG}title: T\n---\n",
+            False,
+        ),
+        (
+            "---\nfilters:\n  - other\n---\n",
+            "---\nfilters:\n  - at: pre-ast\n    path: calkit\n  - other\n---\n",
+            False,
+        ),
+        (
+            "---\nfilters:\n- other\ntitle: T\n---\n",
+            "---\nfilters:\n- at: pre-ast\n  path: calkit\n- other\ntitle: T\n---\n",
+            False,
+        ),
+        ("---\nfilters: [calkit]\n---\n", None, False),
+        ("---\nfilters: [other]\n---\n", None, True),
+        (
+            "---\nformat:\n  html:\n    filters:\n      - path: calkit\n---\n",
+            None,
+            False,
+        ),
+    ]:
+        out, why = add_filter(text, "doc.qmd", wdir=str(tmp_path))
+        assert out == (text if expected is None else expected)
+        assert (why is not None) == problem
+    (tmp_path / "proj").mkdir()
+    (tmp_path / "proj" / "_quarto.yml").write_text(
+        "project:\n  type: default\nfilters:\n  - calkit\n"
+    )
+    assert add_filter("Text.\n", "proj/doc.qmd", wdir=str(tmp_path)) == (
+        "Text.\n",
+        None,
+    )
+    # Listed through includes, in order, and found by ID in the project
+    (tmp_path / "doc.qmd").write_text(
+        "One [>> a]{#c-00000001}.\n\n{{< include parts/b.qmd >}}\n\n"
+        "```\n{{< include parts/c.qmd >}}\n```\n"
+    )
+    (tmp_path / "parts").mkdir()
+    (tmp_path / "parts" / "b.qmd").write_text("Two [>> b]{#c-00000002}.\n")
+    monkeypatch.chdir(tmp_path)
+    listed = list_comments("doc.qmd")
+    assert [(c["path"], c["id"], c["anchor"]["text"]) for c in listed] == [
+        ("doc.qmd", "c-00000001", "One ."),
+        ("parts/b.qmd", "c-00000002", "Two ."),
+    ]
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                "doc": {"kind": "quarto", "target_path": "doc.qmd"},
+                "nb": {"kind": "quarto", "target_path": "nb.ipynb"},
+            }
+        }
+    }
+    assert comment_documents(ck_info) == ["doc.qmd"]
+    # And those in a docs folder
+    os.makedirs("docs/_drafts")
+    for path in ["docs/a.qmd", "docs/b.md", "docs/_drafts/c.qmd"]:
+        with open(path, "w") as f:
+            f.write("")
+    assert comment_documents(ck_info) == ["doc.qmd", "docs/a.qmd"]
+    shutil.rmtree(tmp_path / "docs")
+    # And those declared, which may have no stage yet
+    declared = ck_info | {
+        "documents": [{"path": "notes/n.qmd"}, {"path": "notes/n.tex"}],
+        "presentations": [{"path": "./talk.qmd"}, {"path": "doc.qmd"}],
+    }
+    assert comment_documents(declared) == [
+        "doc.qmd",
+        "notes/n.qmd",
+        "talk.qmd",
+    ]
+    assert find_comment_path(ck_info, "00000002") == "parts/b.qmd"
+    assert find_comment_path(ck_info, "00000003") is None
+
+
+@pytest.mark.skipif(shutil.which("quarto") is None, reason="needs Quarto")
+def test_comment_marks_render(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Quarto 1 shows marks as written, so the filter removes comments and
+    # keeps highlighted text, leaving other brackets alone
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "calkit.yaml").write_text("name: t\n")
+    (tmp_path / "doc.qmd").write_text(
+        "---\ntitle: T\nfilters:\n  - at: pre-ast\n    path: calkit\n---\n\n"
+        'The wake [!! recovers quickly][>> How?]{#c-3f9a2c1b author="A"}'
+        '[>> Fast.]{reply-to="c-3f9a2c1b"}.\n\n'
+        "Bare [>> note] here, [x]{.quarto-edit-comment} and "
+        "[kept]{.quarto-highlight}.\n\n"
+        "A [link](https://x.org), `[>> code]`, and *em [>> n *x*] after*.\n\n"
+        "Unclosed [>> stays.\n"
+    )
+    calkit.quarto.write_components("doc.qmd", wdir=str(tmp_path))
+    subprocess.check_call(
+        ["quarto", "render", "doc.qmd", "--to", "plain"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    out = " ".join((tmp_path / "doc.txt").read_text(encoding="utf-8").split())
+    assert "The wake recovers quickly." in out
+    assert "Bare here, and kept." in out
+    assert "A link, [>> code], and em after." in out
+    assert "Unclosed [>> stays." in out
+    assert "How?" not in out and "Fast." not in out

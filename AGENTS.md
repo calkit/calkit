@@ -77,6 +77,14 @@ Say "current" rather than "this", which has nothing to point to in a title,
 e.g., "when current platform has no lock", not "when this platform has no
 lock".
 
+<!-- TODO: needs human review -->
+
+Keep a title to about ten words: stack nouns rather than chaining
+possessives and prepositions, and leave out what the change replaces, e.g.,
+"Open Overleaf figure card links in editor on local machine", not
+"Open files linked from figure's card on Overleaf in editor on this machine
+rather than hub".
+
 Tests belong in the test module named after the module the exercised code
 lives in, e.g., tests for `calkit/cli/new.py` go in
 `calkit/tests/cli/test_new.py`. Don't create a new test module for a feature.

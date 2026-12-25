@@ -5,6 +5,7 @@ import re
 import threading
 import time
 from datetime import datetime
+from typing import Any
 
 import jwt
 import requests
@@ -302,3 +303,48 @@ def resolve_email(access_token: str) -> tuple[str, bool]:
     if not email:
         raise HTTPException(400, "Your GitHub account has no email address")
     return email, bool(chosen.get("verified"))
+
+
+API_URL = "https://api.github.com"
+
+
+def call_api(
+    method: str, path: str, token: str, **kwargs: Any
+) -> requests.Response:
+    """Call GitHub's REST API, raising a 502 if it can't be reached."""
+    try:
+        return requests.request(
+            method,
+            f"{API_URL}{path}",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json",
+            },
+            timeout=20,
+            **kwargs,
+        )
+    except requests.RequestException as e:
+        raise HTTPException(502, f"Couldn't reach GitHub: {e}")
+
+
+def get_app_write_token(repo: str) -> str:
+    """A token from Calkit's GitHub App that can write only contents and
+    pull requests to a repo, e.g., for someone without a GitHub account
+    sent a link, or a 409 saying why there isn't one."""
+    owner, name = repo.split("/", 1)
+    try:
+        return get_app_installation_token(
+            owner,
+            name,
+            permissions={"contents": "write", "pull_requests": "write"},
+        )
+    except GitHubAppNotConfigured:
+        raise HTTPException(409, "Saving isn't set up on this hub")
+    except HTTPException as e:
+        if "returned 404" in str(e.detail):
+            raise HTTPException(
+                409, f"Calkit's GitHub App isn't installed on {repo}"
+            )
+        raise HTTPException(
+            409, f"Calkit's GitHub App can't write pull requests to {repo}"
+        )

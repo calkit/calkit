@@ -198,6 +198,9 @@ const BrowseDatasets = ({
                           placeholder="Save as (path in this project)"
                           autoComplete="off"
                         />
+                        <Button size="sm" onClick={() => setChosen(null)}>
+                          Cancel
+                        </Button>
                         <Button
                           size="sm"
                           variant="primary"
@@ -206,9 +209,6 @@ const BrowseDatasets = ({
                           isDisabled={!destPath.trim()}
                         >
                           Import here
-                        </Button>
-                        <Button size="sm" onClick={() => setChosen(null)}>
-                          Cancel
                         </Button>
                       </HStack>
                     ) : null}

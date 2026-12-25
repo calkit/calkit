@@ -1245,11 +1245,21 @@ def default_dest_path(imported_from: dict) -> str:
     return ""
 
 
+# File extensions, which read as a top-level domain in a bare file name
+_FILE_EXTENSIONS = frozenset(
+    "bib bz2 cls csv dat doc docx gif gz h5 hdf5 html ipynb jl jpeg jpg "
+    "json log mat md nc npy npz parquet pdf pkl png ppt pptx py qmd rds "
+    "sh sty svg tar tex tif tiff toml tsv txt typ xls xlsx xml yaml yml "
+    "zip".split()
+)
+
+
 def get_import_info(value: object) -> dict | None:
     """Where an ``imported_from`` says something came from, structured, read
     from a bare string the way the calkit.yaml schema does, e.g., a DOI
     link, with any link that isn't safe to show as one dropped, e.g.,
-    ``javascript:``, but SSH clone URLs kept.
+    ``javascript:``, but SSH clone URLs kept, and a bare domain read as a
+    website.
     """
     from urllib.parse import urlparse
 
@@ -1271,6 +1281,18 @@ def get_import_info(value: object) -> dict | None:
             return {"description": value}
     else:
         return None
+    # A bare domain, e.g., example.com/data, is a website, as people write
+    # one, but not a file name, e.g., data.csv
+    url = info.get("url")
+    host = url.split("/", 1)[0] if isinstance(url, str) else ""
+    m = re.fullmatch(r"(?:[\w-]+\.)+(?P<tld>[a-zA-Z]{2,24})", host)
+    if (
+        isinstance(url, str)
+        and m is not None
+        and m.group("tld").lower() not in _FILE_EXTENSIONS
+        and re.fullmatch(r"\S*", url)
+    ):
+        info["url"] = f"https://{url}"
     if "url" in info and not is_web_url(info["url"]):
         del info["url"]
     repo_url = info.get("git_repo_url")

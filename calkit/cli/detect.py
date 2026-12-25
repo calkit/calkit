@@ -9,7 +9,7 @@ from typing import Annotated
 
 import typer
 
-from calkit.cli.core import raise_error
+from calkit.cli.core import raise_error, warn
 
 detect_app = typer.Typer(no_args_is_help=True)
 
@@ -105,20 +105,23 @@ def detect_stage_inputs(
         except RuntimeError as e:
             raise_error(f"Can't find inputs of stage '{stage_name}': {e}")
         for path in found:
-            rel = Path(os.path.relpath(path) if os.path.isabs(path) else path)
+            local = os.path.expanduser(path)
+            rel = Path(
+                os.path.relpath(local) if os.path.isabs(local) else local
+            )
             posix = rel.as_posix()
             project_path = posixpath.normpath(
                 posixpath.join(stage_wdir, posix)
             )
+            if project_path.startswith("../"):
+                if path not in outside:
+                    outside.append(path)
+                continue
             # One that isn't there yet may be made by a stage that hasn't
             # run, which this then runs after
-            if (
-                project_path.startswith("../")
-                or posix in skip
-                or not (
-                    rel.exists()
-                    or calkit.pipeline.made_by_stage(project_path, made)
-                )
+            if posix in skip or not (
+                rel.exists()
+                or calkit.pipeline.made_by_stage(project_path, made)
             ):
                 continue
             inputs.add(posix)
@@ -169,6 +172,7 @@ def detect_stage_inputs(
     except RuntimeError as e:
         raise_error(f"Can't find inputs of stage '{stage_name}': {e}")
     n_found = 0
+    outside: list[str] = []
     for json_path, unit in units.items():
         inputs = find(
             unit,
@@ -181,4 +185,11 @@ def detect_stage_inputs(
         with open(json_path, "w", encoding="utf-8", newline="\n") as f:
             json.dump({"inputs": inputs}, f, indent=2)
             f.write("\n")
+    # DVC can't depend on these, so nothing else says the stage reads them
+    for path in outside:
+        warn(
+            f"Stage '{stage_name}' reads {path}, which is outside the project, "
+            "so it won't rerun when that changes, and will fail on other "
+            "machines; move it into the project and read it from there"
+        )
     typer.echo(f"Found {n_found} input(s) of stage '{stage_name}'")

@@ -86,7 +86,7 @@ def test_system_lock_properties_are_documented(
         SYSTEM_LOCK_PROPERTIES,
         SYSTEM_LOCK_PROPERTY_DESCRIPTIONS,
     )
-    from calkit.models.core import SystemLockProperty
+    from calkit.models.environments import SystemLockProperty
 
     # Someone deciding what to lock needs to know what's on offer, and
     # 'list[Literal[...]]' crammed into a type column is not that
@@ -118,7 +118,7 @@ def test_every_environment_kind_is_documented(
 ) -> None:
     from typing import get_args
 
-    from calkit.models.core import Environment
+    from calkit.models.environments import Environment
 
     # The reference used to be a hand-kept list of model classes, which is
     # how 'pbs' ended up a supported kind with no section at all

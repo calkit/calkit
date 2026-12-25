@@ -202,8 +202,8 @@ let closeCard: (() => void) | null = null;
 let cards = 0;
 
 /**
- * Edit a figure or table from its button in the visual editor. A figure's
- * script opens beside it, over Overleaf. Anything else opens its card
+ * Edit a figure or table from its button in the visual editor. Its script
+ * opens beside it, over Overleaf. Anything else opens its card
  * beside the button, as hovering over it shows, but staying until something
  * else is clicked, with what it's exported from opened in its app.
  */
@@ -272,8 +272,8 @@ export function showCard(id: string, citation: Citation): void {
   );
   watching.signal.addEventListener("abort", close, { signal: open.signal });
   void fillTooltip(host.id, editorCitations.version, index, true);
-  // Only a figure, since the script's editor can't show a table beside it
-  if (citation.kind !== "figure") {
+  // What the script's editor can show beside it
+  if (citation.kind !== "figure" && citation.kind !== "table") {
     return;
   }
   const link = currentLink;
@@ -281,7 +281,11 @@ export function showCard(id: string, citation: Citation): void {
     (provenance) => {
       if (!signal.aborted && getEditKind(link, provenance) === "script") {
         close();
-        openScriptEditor(link, citation, provenance);
+        openScriptEditor(link, {
+          stage: provenance.stage ?? "",
+          source: provenance.source ?? "",
+          path: provenance.copied_from ?? provenance.path,
+        });
       }
     },
     // The card says what went wrong

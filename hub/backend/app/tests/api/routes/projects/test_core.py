@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import ANY, MagicMock, patch
+from urllib.parse import urlsplit
 
 import git
 import pytest
@@ -23,6 +24,7 @@ from app.api.routes.projects.core import (
     _normalize_artifact_file_path,
     get_project_comments,
     get_project_issues,
+    make_comment_issue_footer,
 )
 from app.config import settings
 from app.core import ryaml
@@ -1101,15 +1103,38 @@ class _EmptyTree:
         return []
 
 
+def _ls_tree(tracked: list[str], *args: str) -> str:
+    """List ``tracked`` files like ``git ls-tree`` at ``some-branch``."""
+    from git.exc import GitCommandError
+
+    opts = [a for a in args if a.startswith("-")]
+    ref, *paths = [a for a in args if not a.startswith("-")]
+    if "" in paths:
+        raise GitCommandError("ls-tree", 128, "empty string is not valid")
+    if ref != "some-branch":
+        return ""
+    if not paths:
+        return "\n".join(f for f in tracked if "-r" in opts or "/" not in f)
+    return "\n".join(
+        f
+        for f in tracked
+        for p in paths
+        if f == p.rstrip("/") or f.startswith(p.rstrip("/") + "/")
+    )
+
+
 def _get_declared_at_ref(
     client: TestClient,
     endpoint: str,
     ck_key: str,
     declared: list,
     extra: dict | None = None,
+    tracked: list[str] | None = None,
+    contents: dict[str, str] | None = None,
 ):
     """GET an artifact listing at a ref with ``declared`` in calkit.yaml,
-    along with anything else in ``extra``.
+    along with anything else in ``extra``, and ``tracked`` files in Git,
+    with their ``contents``.
     """
     fake_project = SimpleNamespace(
         path=None,
@@ -1123,6 +1148,11 @@ def _get_declared_at_ref(
         working_dir="/tmp/nonexistent",
         commit=lambda _ref: SimpleNamespace(tree=_EmptyTree()),
         head=SimpleNamespace(commit=SimpleNamespace(tree=_EmptyTree())),
+        # Listed at the ref, which the test reads at
+        git=SimpleNamespace(
+            ls_tree=lambda *args: _ls_tree(tracked or [], *args),
+            show=lambda spec: (contents or {})[spec.split(":", 1)[1]],
+        ),
     )
     with (
         patch(
@@ -1228,6 +1258,226 @@ def test_get_project_presentations_reads_declared_at_ref(
     _ref_aware_endpoint_reads_declared_at_ref(
         client, "presentations", "presentations"
     )
+
+
+def test_get_project_documents(client: TestClient) -> None:
+    # Read at the ref, forgiving about hand-written entries
+    doc_url = "https://docs.google.com/document/d/abc/edit"
+    response, mock_get_repo, mock_ck_for_ref, _ = _get_declared_at_ref(
+        client,
+        "documents",
+        "documents",
+        [
+            {"path": "drafts/main.tex", "title": "Draft", "description": "D"},
+            {"path": "notes/field-notes.md"},
+            {"path": "talk.qmd", "kind": "slides", "stage": "build-talk"},
+            {"path": "bad.md", "description": 5},
+            "not-a-mapping",
+            {"title": "No path"},
+            {"path": "guide", "title": "Guide"},
+            {"path": "docs/some-thing.md", "title": "Some thing"},
+            # Declared by what its stage builds, as it'd be exported
+            {"path": "built/b.pdf", "title": "Built"},
+            # In the MyST project a stage builds
+            {"path": "site/index.md", "title": "Site"},
+        ],
+        extra={
+            "pipeline": {
+                "stages": {
+                    "paper": {
+                        "kind": "typst",
+                        "target_path": "paper/paper.typ",
+                    },
+                    "draft": {"kind": "latex", "target_path": "draft/d.tex"},
+                    "built": {"kind": "latex", "target_path": "built/b.tex"},
+                    "talk": {
+                        "kind": "quarto",
+                        "wdir": "talks",
+                        "target_path": "t.qmd",
+                    },
+                    "setup": {
+                        "kind": "myst",
+                        "target_path": "guide/setup.qmd",
+                    },
+                    "docs": {
+                        "kind": "markdown",
+                        "target_path": "docs/index.md",
+                    },
+                    "plot": {
+                        "kind": "python-script",
+                        "target_path": "plot.py",
+                    },
+                    "up": {"kind": "latex", "target_path": "../x.tex"},
+                    "site": {"kind": "myst", "target_path": "site"},
+                }
+            },
+            "presentations": [{"path": "talks/t.pdf", "kind": "slides"}],
+            "syncs": [
+                {"kind": "google-docs", "path": p, "url": doc_url}
+                for p in [
+                    # Listed on its own, not only in its folder
+                    "docs/synced.md",
+                    # Declared, so not listed again
+                    "notes/field-notes.md",
+                    # Not at this ref
+                    "gone.md",
+                ]
+            ]
+            + ["odd", {"path": "docs/index.md", "url": "https://x.org"}],
+        },
+        contents={
+            "docs/synced.md": "Intro\n\n# In two places\n",
+            "paper/paper.typ": '#set document(title: "A \\"Typst\\" paper")\n',
+        },
+        tracked=[
+            "guide/index.md",
+            "guide/setup.qmd",
+            "guide/logo.png",
+            "guide/_build/index.md",
+            "docs/index.md",
+            "docs/api/core.md",
+            "docs/.hidden/x.md",
+            "docs/some-thing.md",
+            "docs/synced.md",
+            "notes/field-notes.md",
+            "README.md",
+        ],
+    )
+    assert response.status_code == 200, response.text
+    no_files = {
+        "files": None,
+        "detected": False,
+        "source_path": None,
+        "stage_kind": None,
+        "google_doc_url": None,
+    }
+    assert response.json() == [
+        {
+            "path": "drafts/main.tex",
+            "title": "Draft",
+            "description": "D",
+            "stage": None,
+        }
+        | no_files,
+        {
+            "path": "notes/field-notes.md",
+            "title": "Field notes",
+            "description": None,
+            "stage": None,
+        }
+        | no_files
+        | {"google_doc_url": doc_url},
+        {
+            "path": "talk.qmd",
+            "title": "Talk",
+            "description": None,
+            "stage": "build-talk",
+        }
+        | no_files,
+        # A declared folder lists the documents in it
+        {
+            "path": "guide",
+            "title": "Guide",
+            "description": None,
+            "stage": None,
+            "files": ["guide/index.md", "guide/setup.qmd"],
+            "detected": False,
+            "source_path": None,
+            "stage_kind": None,
+            "google_doc_url": None,
+        },
+        {
+            "path": "docs/some-thing.md",
+            "title": "Some thing",
+            "description": None,
+            "stage": None,
+        }
+        | no_files,
+        # With its stage and source, which isn't listed again
+        {
+            "path": "built/b.pdf",
+            "title": "Built",
+            "description": None,
+            "stage": "built",
+            "files": None,
+            "detected": False,
+            "source_path": "built/b.tex",
+            "stage_kind": "latex",
+            "google_doc_url": None,
+        },
+        # Itself, with the stage building the folder it's in
+        {
+            "path": "site/index.md",
+            "title": "Site",
+            "description": None,
+            "stage": "site",
+            "files": None,
+            "detected": False,
+            "source_path": "site/index.md",
+            "stage_kind": "myst",
+            "google_doc_url": None,
+        },
+        {
+            "path": "docs/synced.md",
+            "title": "In two places",
+            "description": None,
+            "stage": None,
+        }
+        | no_files
+        | {"detected": True, "google_doc_url": doc_url},
+        # A document a stage builds, titled as it titles itself, or else by
+        # its path, unless it's listed otherwise, e.g., labeled a
+        # presentation, in a folder, or not a document
+        {
+            "path": "paper/paper.typ",
+            "title": 'A "Typst" paper',
+            "description": None,
+            "stage": "paper",
+            "files": None,
+            "detected": True,
+            "source_path": "paper/paper.typ",
+            "stage_kind": "typst",
+            "google_doc_url": None,
+        },
+        {
+            "path": "draft/d.tex",
+            "title": "D",
+            "description": None,
+            "stage": "draft",
+            "files": None,
+            "detected": True,
+            "source_path": "draft/d.tex",
+            "stage_kind": "latex",
+            "google_doc_url": None,
+        },
+        # A docs folder shows without being declared, though a document in
+        # it is, without that document, and notes/ has no other documents
+        {
+            "path": "docs",
+            "title": "Docs",
+            "description": None,
+            "stage": None,
+            "files": ["docs/api/core.md", "docs/index.md"],
+            "detected": True,
+            "source_path": None,
+            "stage_kind": None,
+            "google_doc_url": None,
+        },
+        # The README of a project at the repo root
+        {
+            "path": "README.md",
+            "title": "README",
+            "description": None,
+            "stage": None,
+            "files": None,
+            "detected": True,
+            "source_path": None,
+            "stage_kind": None,
+            "google_doc_url": None,
+        },
+    ]
+    assert mock_get_repo.call_args.kwargs["ref"] == "some-branch"
+    assert mock_ck_for_ref.call_args.kwargs["ref"] == "some-branch"
 
 
 def test_get_project_publications_tolerates_odd_declarations(
@@ -1486,6 +1736,12 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
             self.calls.append(("export", file_id))
             return b"%PDF"
 
+        def get_document(self, file_id):
+            return {"revision_id": "r1", "n_tabs": 1, "body": {}}
+
+        def edit_document(self, file_id, requests, revision_id, image_urls):
+            return self.get_file_info(file_id)
+
         def get_slides(self, file_id):
             return {"page_size": [720.0, 405.0], "slides": []}
 
@@ -1558,6 +1814,31 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
         )
         assert r.status_code == 200, r.text
         assert r.content == b"%PDF"
+        # Including to edit a document, which only reading a public project
+        # isn't enough for
+        reader = create_verified_user()
+        reader_headers = authentication_token_from_email(
+            client=client, email=reader.email, db=db
+        )
+        was_public = project.is_public
+        project.is_public = True
+        db.add(project)
+        db.commit()
+        for headers, status_code in [
+            (collab_headers, 200),
+            (reader_headers, 403),
+        ]:
+            r = client.get(f"{base}/google/docs/{pid}", headers=headers)
+            assert r.status_code == status_code, r.text
+            r = client.post(
+                f"{base}/google/docs/{pid}/edits",
+                headers=headers,
+                json={"requests": [], "revision_id": "r1"},
+            )
+            assert r.status_code == status_code, r.text
+        project.is_public = was_public
+        db.add(project)
+        db.commit()
         # A presentation nobody linked is reached through their own, which
         # they need to connect
         r = client.get(f"{base}/google/files/other", headers=collab_headers)
@@ -1924,100 +2205,6 @@ def _make_owner_with_project(
         client=client, email=owner.email, db=db
     )
     return project, headers
-
-
-def test_invitation_create_and_redeem_grants_access(
-    client: TestClient, db: Session
-) -> None:
-    project, owner_headers = _make_owner_with_project(db, client)
-    owner_name = project.owner_account.name
-    base = f"/projects/{owner_name}/{project.name}"
-    # A GitHub-less user has no access to the private project yet.
-    ghless = create_random_user(db)
-    assert ghless.account.github_name is None
-    ghless_headers = authentication_token_from_email(
-        client=client, email=ghless.email, db=db
-    )
-    r = client.get(base, headers=ghless_headers)
-    assert r.status_code == 403
-    # Owner creates an invite link.
-    r = client.post(
-        f"{base}/invitations",
-        headers=owner_headers,
-        json={"role": "write", "max_uses": 5},
-    )
-    assert r.status_code == 200, r.text
-    invite = r.json()
-    assert invite["role_name"] == "write"
-    assert invite["token"]
-    assert f"/join/{invite['token']}" in invite["url"]
-    token = invite["token"]
-    # The GitHub-less user redeems it and gains write membership.
-    r = client.post(
-        f"/project-invitations/{token}",
-        headers=ghless_headers,
-    )
-    assert r.status_code == 200, r.text
-    redeemed = r.json()
-    assert redeemed["owner_name"] == owner_name
-    assert redeemed["project_name"] == project.name
-    assert redeemed["role_name"] == "write"
-    # Access row exists with a native role and the user can now read the
-    # project.
-    access = db.exec(
-        select(UserProjectAccess)
-        .where(UserProjectAccess.project_id == project.id)
-        .where(UserProjectAccess.user_id == ghless.id)
-    ).first()
-    assert access is not None and access.role_name == "write"
-    r = client.get(base, headers=ghless_headers)
-    assert r.status_code == 200
-
-
-def test_invitation_create_requires_admin(
-    client: TestClient, db: Session
-) -> None:
-    project, _ = _make_owner_with_project(db, client)
-    owner_name = project.owner_account.name
-    # A random non-member cannot create invitations.
-    other = create_random_user(db)
-    other_headers = authentication_token_from_email(
-        client=client, email=other.email, db=db
-    )
-    r = client.post(
-        f"/projects/{owner_name}/{project.name}/invitations",
-        headers=other_headers,
-        json={"role": "write"},
-    )
-    assert r.status_code == 403
-
-
-def test_redeem_revoked_invitation_fails(
-    client: TestClient, db: Session
-) -> None:
-    project, owner_headers = _make_owner_with_project(db, client)
-    owner_name = project.owner_account.name
-    base = f"/projects/{owner_name}/{project.name}"
-    r = client.post(
-        f"{base}/invitations", headers=owner_headers, json={"role": "read"}
-    )
-    assert r.status_code == 200
-    invite = r.json()
-    # Revoke it.
-    r = client.delete(
-        f"{base}/invitations/{invite['id']}", headers=owner_headers
-    )
-    assert r.status_code == 200
-    # Redeeming a revoked invite is rejected.
-    redeemer = create_random_user(db)
-    redeemer_headers = authentication_token_from_email(
-        client=client, email=redeemer.email, db=db
-    )
-    r = client.post(
-        f"/project-invitations/{invite['token']}",
-        headers=redeemer_headers,
-    )
-    assert r.status_code == 410
 
 
 def test_get_project_results_autodetects_and_reads_ref(
@@ -4263,13 +4450,14 @@ def test_resolve_project_template(client: TestClient, db: Session) -> None:
     owner = project.owner_account.user
     # A template this hub hosts is preferred: being a project here is what
     # lets its outputs be copied into the new project's storage
-    found, url = _resolve_project_template(
+    found, url, subdir = _resolve_project_template(
         session=db,
         current_user=owner,
         template=f"{project.owner_account.name}/{project.name}",
     )
     assert found is not None and found.id == project.id
     assert url == project.git_repo_url
+    assert subdir is None
     # One this hub has never heard of still works if the package knows it:
     # it lives on its own hub and its repo is readable from anywhere, which
     # is what makes the built-in templates usable from a dev instance
@@ -4282,11 +4470,21 @@ def test_resolve_project_template(client: TestClient, db: Session) -> None:
         ).first()
         is None
     ), "this test means nothing if the hub happens to host the template"
-    found, url = _resolve_project_template(
+    found, url, subdir = _resolve_project_template(
         session=db, current_user=owner, template="calkit/example-r"
     )
     assert found is None
     assert url == "https://github.com/calkit/example-r"
+    assert subdir is None
+    # One kept in a folder of its repo, among others, says which
+    found, url, subdir = _resolve_project_template(
+        session=db, current_user=owner, template="calkit/example-quarto"
+    )
+    assert (found, url, subdir) == (
+        None,
+        "https://github.com/calkit/calkit",
+        "examples/quarto",
+    )
     # Neither hosted nor known is a 404 that names the template, since it
     # came off a list this hub offered
     with pytest.raises(HTTPException) as exc:
@@ -6187,10 +6385,14 @@ def test_post_project_in_repo_subfolder(
     resp = post("root", None)
     assert resp.status_code == 200, resp.text
     assert resp.json()["path"] is None
-    resp = post("demo", "./examples/demo")
+    # Named by its calkit.yaml, which the CLI addresses it by, over the
+    # form's guess from the repo
+    resp = post("repo", "./examples/demo")
     assert resp.status_code == 200, resp.text
     assert resp.json()["path"] == "examples/demo"
-    assert resp.json()["title"] == "Project demo"
+    assert resp.json()["name"] == "demo"
+    # Keeping the form's title, since its calkit.yaml has none
+    assert resp.json()["title"] == "Project repo"
     assert resp.json()["description"] == "A repo of projects"
     # But only one per folder
     for name, path in [("root-again", "."), ("demo-again", "examples/demo")]:
@@ -6211,6 +6413,20 @@ def test_post_project_in_repo_subfolder(
         resp = post(name, path, git_repo_exists=exists)
         assert resp.status_code == 400, resp.text
         assert detail in resp.json()["detail"]
+    # A name sent rather than guessed is kept over its calkit.yaml's, and one
+    # from its calkit.yaml is checked like one sent
+    ck_files["typed/"] = "name: from-yaml\n"
+    ck_files["tilde/"] = "name: a~b\n"
+    ck_files["taken/"] = "name: demo\n"
+    resp = post("chosen", "typed", repo_name="other")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["name"] == "chosen"
+    resp = post("tilde", "tilde", repo_name="other")
+    assert resp.status_code == 400, resp.text
+    assert "tilde/calkit.yaml can't contain '~'" in resp.json()["detail"]
+    resp = post("other", "taken", repo_name="other")
+    assert resp.status_code == 409, resp.text
+    assert "rename it in taken/calkit.yaml" in resp.json()["detail"]
     # The paper was added before the root that lists it, and is nested once
     # another folder's project reads the root's calkit.yaml, which frees its
     # name; the example is a neighbor in the same repo, not a part
@@ -6323,7 +6539,6 @@ def test_post_project_in_repo_subfolder(
     assert "root~notes" in {p["name"] for p in found}
     # Its collaborators are its top-level project's
     for route, body in [
-        ("invitations", {"role": "read"}),
         ("collaborators/by-email", {"email": user.email}),
     ]:
         resp = client.post(
@@ -7135,6 +7350,403 @@ def test_post_reference_item_creates_missing_collection(
     assert ck_info["references"] == [{"path": "references.bib"}]
 
 
+def test_post_project_document_and_label(
+    client: TestClient, db: Session, tmp_path
+) -> None:
+    project, headers = _make_owner_with_project(db, client)
+    repo_dir = tmp_path / uuid.uuid4().hex[:8]
+    os.makedirs(repo_dir)
+    repo = git.Repo.init(path=repo_dir)
+    _set_identity(repo)
+    with open(repo_dir / "calkit.yaml", "w") as f:
+        f.write(
+            "# Kept\nname: p\npublications:\n"
+            "  - path: paper/paper.pdf\n    kind: report\n"
+        )
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Initial commit"])
+    remote_dir = tmp_path / f"{uuid.uuid4().hex[:8]}-remote"
+    remote = git.Repo.init(path=remote_dir, bare=True)
+    repo.git.remote(["add", "origin", str(remote_dir)])
+    repo.git.push(["-u", "origin", repo.active_branch.name])
+    url = f"/projects/{project.owner_account_name}/{project.name}/documents"
+    with patch("app.api.routes.projects.core.get_repo", return_value=repo):
+        # Each format gets its starter, committed and pushed
+        for body in [
+            {"path": "./drafts/main.tex", "title": "R&D", "description": "D"},
+            {"path": "talk/talk.qmd", "title": "Talk"},
+            {"path": "paper/doc.typ", "title": "Typst"},
+            {
+                "path": "jfm/main.tex",
+                "title": "Flows",
+                "kind": "journal-article",
+                "template": "latex/jfm",
+            },
+            {"path": "notes/notes.md", "title": "Notes", "myst": True},
+        ]:
+            resp = client.post(url, json=body, headers=headers)
+            assert resp.status_code == 200, resp.text
+        assert resp.json()["path"] == "notes/notes.md"
+        assert "\\title{R\\&D}" in (repo_dir / "drafts/main.tex").read_text()
+        assert (repo_dir / "talk/talk.qmd").read_text().startswith("---\n")
+        # Typst's comes with Calkit's library beside it, and a template's with
+        # its files
+        assert (repo_dir / "paper/calkit.typ").is_file()
+        assert (repo_dir / "jfm/jfm.cls").is_file()
+        assert (
+            repo.head.commit.message.strip() == "Add document notes/notes.md"
+        )
+        assert remote.head.commit.hexsha == repo.head.commit.hexsha
+        assert not repo.is_dirty(untracked_files=True)
+        # The CLI's refusals come back as 400s with its message
+        for body, message in [
+            (
+                {"path": "notes/x.docx", "title": "T"},
+                "Unknown document format",
+            ),
+            ({"path": "drafts/main.tex", "title": "T"}, "already declared"),
+            (
+                {"path": "paper/paper.tex", "title": "T", "myst": True},
+                "--myst",
+            ),
+            (
+                {"path": "x/x.qmd", "title": "T", "template": "latex/jfm"},
+                "No .qmd template",
+            ),
+        ]:
+            resp = client.post(url, json=body, headers=headers)
+            assert resp.status_code == 400, resp.text
+            assert message in resp.json()["detail"]
+        assert not repo.is_dirty(untracked_files=True)
+        # Labeling moves an entry, keeping its fields, and validates the kind
+        for body, status in [
+            (
+                {
+                    "path": "nope.tex",
+                    "category": "publication",
+                    "kind": "report",
+                },
+                404,
+            ),
+            (
+                {
+                    "path": "drafts/main.tex",
+                    "category": "publication",
+                    "kind": "slides",
+                },
+                422,
+            ),
+            (
+                {
+                    "path": "drafts/main.tex",
+                    "category": "publication",
+                    "kind": "journal-article",
+                },
+                200,
+            ),
+            (
+                {
+                    "path": "talk/talk.qmd",
+                    "category": "presentation",
+                    "kind": "slides",
+                },
+                200,
+            ),
+        ]:
+            resp = client.post(f"{url}/label", json=body, headers=headers)
+            assert resp.status_code == status, resp.text
+    ck_text = (repo_dir / "calkit.yaml").read_text()
+    assert ck_text.startswith("# Kept\n")
+    ck_info = ryaml.load(ck_text)
+    # Each with a stage that builds it, but MyST without a myst.yml, so
+    # none declared, being found by stage or, in notes/, folder, apart from
+    # those labeled, which are declared by what their stage builds, e.g.,
+    # a PDF, as they'd be exported, or Quarto's source, which builds no one
+    # file
+    assert "documents" not in ck_info
+    assert ck_info["publications"][1] == {
+        "path": "jfm/main.pdf",
+        "title": "Flows",
+        "kind": "journal-article",
+        "stage": "jfm",
+    }
+    assert ck_info["publications"][2] == {
+        "path": "drafts/main.pdf",
+        "title": "R&D",
+        "kind": "journal-article",
+        "description": "D",
+        "stage": "drafts",
+    }
+    assert ck_info["presentations"] == [
+        {
+            "path": "talk/talk.qmd",
+            "title": "Talk",
+            "kind": "slides",
+            "stage": "talk",
+        }
+    ]
+    assert sorted(ck_info["pipeline"]["stages"]) == [
+        "drafts",
+        "jfm",
+        "paper",
+        "talk",
+    ]
+    assert repo.head.commit.message.strip() == (
+        "Label talk/talk.qmd as presentation (slides)"
+    )
+    assert remote.head.commit.hexsha == repo.head.commit.hexsha
+    # A Markdown document's PDF export builds in a TeX Live environment
+    # with pandoc, not on the machine
+    (repo_dir / "README.md").write_text("# P\n\nText.\n")
+    (repo_dir / "drafts" / "notes.md").write_text("# Notes\n")
+    repo.git.add(["README.md", "drafts/notes.md"])
+    repo.git.commit(["-m", "Add README"])
+    with patch("app.api.routes.projects.core.get_repo", return_value=repo):
+        for body, status, message in [
+            ({"path": "README.md"}, 200, None),
+            ({"path": "README.md"}, 400, "already exists"),
+            # Beside a document whose stage is named for the folder
+            ({"path": "drafts/notes.md"}, 200, None),
+            ({"path": "drafts/main.tex"}, 422, "Markdown"),
+            ({"path": "nope.md"}, 404, "not found"),
+        ]:
+            resp = client.post(f"{url}/pdf-export", json=body, headers=headers)
+            assert resp.status_code == status, resp.text
+            if message:
+                assert message in resp.json()["detail"]
+            elif status == 200:
+                assert resp.json() == {
+                    "stage": "drafts-2"
+                    if "drafts" in body["path"]
+                    else "readme"
+                }
+    ck_info = ryaml.load((repo_dir / "calkit.yaml").read_text())
+    stage = ck_info["pipeline"]["stages"]["readme"]
+    assert stage == {
+        "kind": "markdown",
+        "target_path": "README.md",
+        "pdf": {"environment": stage["pdf"]["environment"]},
+    }
+    env = ck_info["environments"][stage["pdf"]["environment"]]
+    assert env["kind"] == "texlive" and env["pandoc"]
+    assert ck_info["pipeline"]["stages"]["drafts-2"]["target_path"] == (
+        "drafts/notes.md"
+    )
+    assert repo.head.commit.message.strip() == (
+        "Add PDF export for drafts/notes.md"
+    )
+    assert remote.head.commit.hexsha == repo.head.commit.hexsha
+    assert not repo.is_dirty(untracked_files=True)
+    # Quarto documents are found wherever they are, e.g., in a repo that was
+    # just imported, apart from partials, hidden ones, and those listed
+    # already, e.g., by what they're rendered to
+    os.makedirs(repo_dir / "site" / "_drafts")
+    for path, text in [
+        ("manuscript.qmd", '---\ntitle: "My paper"\n---\n\nText.\n'),
+        ("_partial.qmd", "Part\n"),
+        ("site/about.qmd", "# About us\n"),
+        ("site/_drafts/x.qmd", "X\n"),
+        ("paper/paper.qmd", "Text\n"),
+    ]:
+        (repo_dir / path).write_text(text)
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Add Quarto documents"])
+    with patch("app.api.routes.projects.core.get_repo", return_value=repo):
+        for ref in [None, repo.head.commit.hexsha]:
+            listed = client.get(
+                url, params={"ref": ref} if ref else None, headers=headers
+            ).json()
+            assert [
+                (d["path"], d["title"], d["detected"])
+                for d in listed
+                if d["path"].endswith(".qmd")
+            ] == [
+                ("manuscript.qmd", "My paper", True),
+                ("site/about.qmd", "About us", True),
+            ]
+        # Labeling one declares it
+        resp = client.post(
+            f"{url}/label",
+            json={
+                "path": "manuscript.qmd",
+                "category": "publication",
+                "kind": "report",
+            },
+            headers=headers,
+        )
+        assert resp.status_code == 200, resp.text
+        resp = client.post(
+            f"{url}/label",
+            json={
+                "path": "_partial.qmd",
+                "category": "publication",
+                "kind": "report",
+            },
+            headers=headers,
+        )
+        assert resp.status_code == 404, resp.text
+        listed = client.get(url, headers=headers).json()
+        assert [d["path"] for d in listed if d["path"].endswith(".qmd")] == [
+            "site/about.qmd"
+        ]
+    ck_info = ryaml.load((repo_dir / "calkit.yaml").read_text())
+    assert ck_info["publications"][-1]["path"] == "manuscript.qmd"
+    assert ck_info["publications"][-1]["title"] == "My paper"
+
+
+def test_project_documents_access_and_repo_folder(
+    client: TestClient, db: Session, tmp_path: Path
+) -> None:
+    project, headers = _make_owner_with_project(db, client)
+    base = f"/projects/{project.owner_account_name}/{project.name}"
+    stranger = create_random_user(db)
+    stranger_headers = authentication_token_from_email(
+        client=client, email=stranger.email, db=db
+    )
+    reader = create_random_user(db)
+    reader_headers = authentication_token_from_email(
+        client=client, email=reader.email, db=db
+    )
+    db.add(
+        UserProjectAccess(
+            user_id=reader.id, project_id=project.id, role_id=ROLE_IDS["read"]
+        )
+    )
+    # The project is a folder of its repo
+    project.path = "sub"
+    db.add(project)
+    db.commit()
+    repo_dir = tmp_path / uuid.uuid4().hex[:8]
+    os.makedirs(repo_dir / "sub")
+    repo = git.Repo.init(path=repo_dir)
+    _set_identity(repo)
+    (repo_dir / "README.md").write_text("Repo\n")
+    (repo_dir / "sub" / "calkit.yaml").write_text("name: p\n")
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Initial commit"])
+    remote_dir = tmp_path / f"{uuid.uuid4().hex[:8]}-remote"
+    remote = git.Repo.init(path=remote_dir, bare=True)
+    repo.git.remote(["add", "origin", str(remote_dir)])
+    repo.git.push(["-u", "origin", repo.active_branch.name])
+    outside = tmp_path / f"{uuid.uuid4().hex[:8]}-outside"
+    outside.mkdir()
+    (repo_dir / "sub" / "linked").symlink_to(outside)
+    doc = {"path": "drafts/doc.typ", "title": "Doc"}
+    label = {
+        "path": "drafts/doc.typ",
+        "category": "publication",
+        "kind": "report",
+    }
+    with patch("app.api.routes.projects.core.get_repo", return_value=repo):
+        # Reading a document's components takes read access, and creating
+        # or labeling one, write access
+        for kind in ["quarto", "typst", "myst"]:
+            ext = {"quarto": "qmd", "typst": "typ", "myst": "md"}[kind]
+            url = f"{base}/{kind}-components"
+            body = {"path": f"a.{ext}", "sources": {f"a.{ext}": "Hi\n"}}
+            assert client.post(url, json=body).status_code == 403
+            resp = client.post(url, json=body, headers=stranger_headers)
+            assert resp.status_code == 403
+            resp = client.post(url, json=body, headers=reader_headers)
+            assert resp.status_code == 200, resp.text
+        for url, req in [
+            (f"{base}/documents", doc),
+            (f"{base}/documents/label", label),
+        ]:
+            assert client.post(url, json=req).status_code in (401, 403)
+            for other in [stranger_headers, reader_headers]:
+                resp = client.post(url, json=req, headers=other)
+                assert resp.status_code == 403, resp.text
+        # Documents are created and labeled in the project's folder
+        resp = client.post(f"{base}/documents", json=doc, headers=headers)
+        assert resp.status_code == 200, resp.text
+        assert (repo_dir / "sub/drafts/doc.typ").is_file()
+        assert (repo_dir / "sub/drafts/calkit.typ").is_file()
+        assert not (repo_dir / "drafts").exists()
+        # Found by its stage rather than declared, titled as it titles
+        # itself, which labeling it declares
+        ck_info = ryaml.load((repo_dir / "sub/calkit.yaml").read_text())
+        assert "documents" not in ck_info
+        listed = client.get(f"{base}/documents", headers=headers).json()
+        assert [
+            (d["path"], d["title"], d["stage"], d["detected"]) for d in listed
+        ] == [("drafts/doc.typ", "Doc", "drafts", True)]
+        resp = client.post(
+            f"{base}/documents/label",
+            json=label | {"path": "drafts/calkit.typ"},
+            headers=headers,
+        )
+        assert resp.status_code == 404, resp.text
+        resp = client.post(
+            f"{base}/documents/label", json=label, headers=headers
+        )
+        assert resp.status_code == 200, resp.text
+        ck_info = ryaml.load((repo_dir / "sub/calkit.yaml").read_text())
+        assert ck_info["publications"] == [
+            {
+                "path": "drafts/doc.pdf",
+                "title": "Doc",
+                "kind": "report",
+                "stage": "drafts",
+            }
+        ]
+        # As are files saved from the editor
+        resp = client.put(
+            f"{base}/contents/notes/a.md",
+            files={"file": ("a.md", b"Hi\n", "text/markdown")},
+            headers=headers,
+        )
+        assert resp.status_code == 200, resp.text
+        assert (repo_dir / "sub/notes/a.md").read_text() == "Hi\n"
+        assert "sub/notes/a.md" in repo.git.show(
+            ["--name-only", "--format=", "HEAD"]
+        )
+        assert remote.head.commit.hexsha == repo.head.commit.hexsha
+        # But nothing is written through a symlink out of the project, or
+        # into Git's folder
+        for refused in [
+            {"path": "linked/doc.md", "title": "T"},
+            {"path": ".git/doc.md", "title": "T"},
+        ]:
+            resp = client.post(
+                f"{base}/documents", json=refused, headers=headers
+            )
+            assert resp.status_code == 400, resp.text
+        resp = client.put(
+            f"{base}/contents/linked/a.md",
+            files={"file": ("a.md", b"Hi\n", "text/markdown")},
+            headers=headers,
+        )
+        assert resp.status_code == 400, resp.text
+        # The project's README is listed, not the repo's, with the stage
+        # that exports it
+        url = f"{base}/documents"
+        listed = client.get(url, headers=reader_headers).json()
+        assert "README.md" not in [d["path"] for d in listed]
+        (repo_dir / "sub/README.md").write_text("# P\n")
+        ck_info = ryaml.load((repo_dir / "sub/calkit.yaml").read_text())
+        ck_info["pipeline"] = {
+            "stages": {
+                "readme": {
+                    "kind": "markdown",
+                    "target_path": "README.md",
+                    "pdf": {"environment": "_system"},
+                }
+            }
+        }
+        with open(repo_dir / "sub/calkit.yaml", "w") as f:
+            ryaml.dump(ck_info, f)
+        repo.git.add(["-A"])
+        repo.git.commit(["-m", "Export README"])
+        listed = client.get(url, headers=reader_headers).json()
+        readme = [d for d in listed if d["path"] == "README.md"]
+        assert [(d["title"], d["stage"], d["detected"]) for d in readme] == [
+            ("README", "readme", True)
+        ]
+    assert list(outside.iterdir()) == []
+    assert not repo.is_dirty()
+
+
 def test_get_user_overleaf_sync_scans_lazily(
     client: TestClient, db: Session, tmp_path
 ) -> None:
@@ -7256,6 +7868,13 @@ def test_patch_project_commits_title_and_description(
             json={"title": "New", "description": "Keep me"},
         )
         assert resp.status_code == 200, resp.text
+        assert repo.head.commit.hexsha == head
+        # Opening it to the public is kept on the hub, not committed
+        resp = client.patch(
+            base, headers=headers, json={"public_collab": "suggest"}
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["public_collab"] == "suggest"
         assert repo.head.commit.hexsha == head
         # An empty description removes it
         resp = client.patch(base, headers=headers, json={"description": ""})
@@ -7469,3 +8088,55 @@ def test_project_storage_follows_project(
         )
         assert response.status_code == 200
         delete_objects.assert_not_called()
+
+
+def test_make_comment_issue_footer() -> None:
+    project = SimpleNamespace(
+        github_repo="someone/repo",
+        path="paper-project",
+        owner_account_name="someone",
+        name="paper",
+    )
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    # A thread in a LaTeX source links to its line at the commit
+    footer = make_comment_issue_footer(
+        project,  # type: ignore[arg-type]
+        "paper/main.pdf",
+        sha,
+        source_path="paper/main.tex",
+        line=42,
+        comment_id="abc",
+    )
+    assert (
+        "At [`paper/main.tex` line 42](https://github.com/someone/repo/blob/"
+        f"{sha}/paper-project/paper/main.tex#L42) in `0123456`." in footer
+    )
+    assert "<!-- calkit-comment\n" in footer
+    # Named with its hub, as calkit.yaml names one
+    hub = urlsplit(settings.frontend_host).netloc
+    assert f"project: {hub}/someone/paper\n" in footer
+    assert "path: paper/main.pdf\n" in footer
+    assert f"rev: {sha}\n" in footer
+    assert "source: paper/main.tex\nline: 42\n" in footer
+    assert "comment_id: abc\n-->" in footer
+    # A comment on a PDF page, in a project at the root of its repo
+    project.path = None
+    footer = make_comment_issue_footer(
+        project,  # type: ignore[arg-type]
+        "paper/main.pdf",
+        sha,
+        page=3,
+    )
+    assert f"/blob/{sha}/paper/main.pdf) in" in footer
+    assert "`paper/main.pdf`, page 3" in footer
+    assert "page: 3\n" in footer
+    assert "source:" not in footer
+    # Without GitHub or a commit, only the fields
+    project.github_repo = None
+    footer = make_comment_issue_footer(
+        project,  # type: ignore[arg-type]
+        "paper/main.pdf",
+        None,
+    )
+    assert footer.startswith("<!-- calkit-comment\n")
+    assert "rev:" not in footer

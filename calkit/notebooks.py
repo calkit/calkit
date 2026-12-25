@@ -249,12 +249,15 @@ def _calkit_save_cell_outputs(where, outputs, values_path, tables_dir):
     user = globals()
     for i, out in outputs:
         name = out.get("variable_name")
-        if name is not None and name not in user:
+        expression = out.get("expression")
+        if expression is None and name is not None and name not in user:
             raise NameError(
                 f"Calkit: there's no variable '{name}' after {where} to "
                 f"save as {out.get('output_path') or 'a value'}"
             )
         what = f"'{name}'"
+        if expression is not None:
+            what = f"'{name}' ({expression.strip()})"
         # A table can be the result the cell shows, e.g., df.head(), which
         # IPython keeps by the cell's number, the one before this cell's in
         # its history of inputs
@@ -294,7 +297,17 @@ def _calkit_save_cell_outputs(where, outputs, values_path, tables_dir):
             if os.path.isfile(values_path):
                 with open(values_path, encoding="utf-8") as f:
                     values = json.load(f)
-            values[name] = to_data(user[name], what)
+            if expression is None:
+                value = user[name]
+            else:
+                try:
+                    value = eval(expression.strip(), user)
+                except Exception as e:
+                    raise ValueError(
+                        f"Calkit: can't evaluate {what} after {where}: "
+                        f"{type(e).__name__}: {e}"
+                    ) from None
+            values[name] = to_data(value, what)
             # The values file is kept in Git, so a big array belongs in a
             # file of its own
             n_kb = len(json.dumps(values[name])) // 1000
@@ -719,6 +732,7 @@ def describe_cell_outputs(
             "cell_id": cell_id,
             "cell_index": ids.index(cell_id) if cell_id in ids else None,
             "variable_name": name,
+            "expression": output.get("expression"),
             "output_path": output.get("output_path"),
             "format": output.get("format"),
             "citation": get_cell_output_citation(output, stage, ck_info),

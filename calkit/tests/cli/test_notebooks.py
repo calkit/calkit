@@ -621,6 +621,20 @@ def test_cell_outputs(tmp_dir):
     assert (
         "\\cktable{tables/rates.tex}" in add(*table, "tables/rates.tex").stdout
     )
+    # A value can be what an expression gives after the cell, e.g., a
+    # NumPy scalar, saved as a number
+    out = add(
+        "value",
+        "--cell-id",
+        ids[0],
+        "--expression",
+        "k_pct=100 * (1 - k_25 / k_35)",
+        "--expression",
+        "k_max = np.max([k_25, k_35])",
+    )
+    assert out.returncode == 0, out.stderr
+    assert "Saving k_pct, k_max from fit.ipynb" in out.stdout
+    assert add("value", "--expression", "tmp=1").returncode == 0
     # What can't be saved
     first = ["--cell-id", ids[0]]
     for args, message in [
@@ -644,6 +658,12 @@ def test_cell_outputs(tmp_dir):
         (
             ["figure", *first, "-v", "a", "-v", "b", "--output-path", "f.pdf"],
             "saved from one variable",
+        ),
+        (["value", *first, "--expression", "k_25 * 2"], "name=expression"),
+        (["value", *first, "--expression", "x=k_25 *"], "isn't a Python"),
+        (
+            ["table", *first, "--expression", "x=k_25", "-o", "t.csv"],
+            "Only values",
         ),
         (["figure", *first, "--output-path", "fit.pdf"], "can't be in"),
     ]:
@@ -682,14 +702,30 @@ def test_cell_outputs(tmp_dir):
             "rates.csv",
         ]
     )
+    subprocess.check_call(
+        [
+            "calkit",
+            "nb",
+            "remove-output",
+            "fit.ipynb",
+            "--variable-name",
+            "tmp",
+        ]
+    )
     # Each value is its own output, even if added with others
     ck_info = calkit.load_calkit_info()
     saved = ck_info["pipeline"]["stages"]["fit"]["cell_outputs"]
-    assert len(saved) == 7
+    assert len(saved) == 9
     assert saved[2] == {
         "kind": "value",
         "cell_id": ids[0],
         "variable_name": "k_35",
+    }
+    assert saved[7] == {
+        "kind": "value",
+        "cell_id": ids[0],
+        "variable_name": "k_pct",
+        "expression": "100 * (1 - k_25 / k_35)",
     }
     # Running saves each, the value as it was right after its cell, and
     # leaves no sign of the cells that saved them
@@ -701,6 +737,8 @@ def test_cell_outputs(tmp_dir):
             "rates": {"25C": 0.0309, "35C": 0.0616},
             "k_35": 0.0616,
             "last": "done",
+            "k_pct": 100 * (1 - 0.0309 / 0.0616),
+            "k_max": 0.0616,
         }
     with open("figures/fit.pdf", "rb") as f:
         assert f.read(4) == b"%PDF"
@@ -736,8 +774,15 @@ def test_cell_outputs(tmp_dir):
         ("figure", 2),
         ("figure", 3),
         ("table", 4),
+        ("value", 0),
+        ("value", 0),
     ]
     assert listed[0]["saved_value"] == 0.0309
+    assert listed[8]["expression"] == "np.max([k_25, k_35])"
+    listed_text = subprocess.check_output(
+        ["calkit", "nb", "outputs", "fit.ipynb"], text=True
+    )
+    assert "value k_max from 'np.max([k_25, k_35])' = 0.0616" in listed_text
     # A document cites the value by the notebook, wherever it's built
     os.makedirs("paper")
     with open("paper/main.tex", "w") as f:
@@ -765,6 +810,12 @@ def test_cell_outputs(tmp_dir):
             f"Cell {ids[0]} shows no image/png",
         ),
         ("kind=value,cell_id=gone,variable_name=k_25", "no cell gone"),
+        (
+            f"kind=value,cell_id={ids[0]},variable_name=x,expression_base64="
+            + base64.b64encode(b"k_25 / 0").decode(),
+            f"can't evaluate 'x' (k_25 / 0) after cell {ids[0]}: "
+            "ZeroDivisionError",
+        ),
     ]:
         out = subprocess.run(
             ["calkit", "nb", "execute", "fit.ipynb", "-e", "py", "-o", arg],
@@ -773,4 +824,41 @@ def test_cell_outputs(tmp_dir):
         )
         assert out.returncode != 0
         assert message in out.stdout + out.stderr
+        assert not os.path.isdir(".calkit/notebooks/outputs/fit.ipynb/_saving")
+    # A stage can leave the notebook as it is, still saving the executed
+    # copy and cell outputs
+    nbformat.write(nb, "fit.ipynb")
+    with open("fit.ipynb", "rb") as f:
+        source = f.read()
+    ck_info = calkit.load_calkit_info()
+    ck_info["pipeline"]["stages"]["fit"]["no_replace"] = True
+    calkit.save_calkit_info(ck_info)
+    os.remove(values_path)
+    subprocess.check_call(["calkit", "run"])
+    with open("fit.ipynb", "rb") as f:
+        assert f.read() == source
+    with open(".calkit/notebooks/executed/fit.ipynb") as f:
+        executed = json.load(f)
+    assert executed["metadata"]["kernelspec"]["language"] == "python"
+    assert any(c.get("outputs") for c in executed["cells"])
+    with open(values_path) as f:
+        assert json.load(f)["k_max"] == 0.0616
+    for args in [
+        ["-o", f"kind=value,cell_id={ids[0]},variable_name=k_25"],
+        [],
+    ]:
+        subprocess.check_call(
+            [
+                "calkit",
+                "nb",
+                "execute",
+                "fit.ipynb",
+                "-e",
+                "py",
+                "--no-replace",
+            ]
+            + args
+        )
+        with open("fit.ipynb", "rb") as f:
+            assert f.read() == source
         assert not os.path.isdir(".calkit/notebooks/outputs/fit.ipynb/_saving")

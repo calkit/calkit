@@ -263,6 +263,14 @@ def test_capture_cells():
                 [2, {"kind": "table", "variable_name": "rows"}],
                 [3, {"kind": "table", "variable_name": "cols"}],
                 [4, {"kind": "table", "variable_name": "grid"}],
+                [
+                    5,
+                    {
+                        "kind": "value",
+                        "variable_name": "k_pct",
+                        "expression": " 100 * k",
+                    },
+                ],
             ],
             values,
             tables,
@@ -271,6 +279,7 @@ def test_capture_cells():
             assert json.load(f) == {
                 "k": 0.25,
                 "rates": {"25C": 0.031, "35": [1, 2], "45C": None},
+                "k_pct": 25.0,
             }
         expected = {
             "columns": ["T", "k"],
@@ -307,6 +316,16 @@ def test_capture_cells():
             ),
             ({"kind": "table", "variable_name": "k"}, TypeError, "as a table"),
             ({"kind": "value", "variable_name": "big"}, ValueError, "kB"),
+            (
+                {"kind": "value", "variable_name": "x", "expression": "k / 0"},
+                ValueError,
+                r"can't evaluate 'x' \(k / 0\) after cell a: ZeroDivision",
+            ),
+            (
+                {"kind": "value", "variable_name": "x", "expression": "bad"},
+                TypeError,
+                r"'x' \(bad\) after cell a, since it's a object",
+            ),
             (
                 {
                     "kind": "figure",
@@ -423,6 +442,7 @@ def test_cell_output_marks():
         "cell_id": "a",
         "cell_index": 0,
         "variable_name": "k",
+        "expression": None,
         "output_path": None,
         "format": None,
         "citation": r"\ckvalue{fit.ipynb}{k}",

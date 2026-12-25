@@ -133,6 +133,11 @@ so there's nothing to run for each one:
   In Google Docs, that includes figures from the pipeline.
 - **Figures, values, and tables in Google Slides** are replaced by the stage
   that exports the presentation, so by `calkit run`.
+- **Figures, values, tables, and results in PowerPoint** are put in place
+  by the stage that exports the presentation, so `calkit run` keeps its PDF
+  current.
+  The PowerPoint file itself is left as it is until
+  `calkit office update-pptx <path>`.
 
 ### Syncs
 

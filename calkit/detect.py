@@ -128,7 +128,7 @@ def detect_julia_script_io(
             if os.path.exists(full_path):
                 inputs.append(Path(os.path.relpath(full_path)).as_posix())
             elif _is_valid_project_path(match):
-                inputs.append(match)
+                inputs.append(Path(os.path.normpath(full_path)).as_posix())
     read_patterns = [
         r'open\s*\(\s*(?:["\']([^"\']+)["\']|([A-Za-z_][A-Za-z0-9_]*))\s*,\s*["\']r["\']',
         r'open\s*\(\s*(?:["\']([^"\']+)["\']|([A-Za-z_][A-Za-z0-9_]*))\s*\)',
@@ -1176,7 +1176,7 @@ def _detect_julia_code_io(
             if os.path.exists(full_path):
                 inputs.append(Path(os.path.relpath(full_path)).as_posix())
             elif _is_valid_project_path(match):
-                inputs.append(match)
+                inputs.append(Path(os.path.normpath(full_path)).as_posix())
     read_patterns = [
         r'open\s*\(\s*(?:["\']([^"\']+)["\']|([A-Za-z_][A-Za-z0-9_]*))\s*,\s*["\']r["\']',
         r'open\s*\(\s*(?:["\']([^"\']+)["\']|([A-Za-z_][A-Za-z0-9_]*))\s*\)',
@@ -1282,7 +1282,7 @@ def _detect_r_code_io(
         if os.path.exists(fs_path):
             inputs.append(Path(os.path.relpath(fs_path)).as_posix())
         elif _is_valid_project_path(resolved):
-            inputs.append(resolved)
+            inputs.append(Path(os.path.normpath(fs_path)).as_posix())
         # Recurse into the sourced script if we can read it
         abs_path = os.path.abspath(fs_path)
         if os.path.exists(fs_path) and abs_path not in _seen:
@@ -1752,8 +1752,9 @@ def detect_io(
                 fallback=matlab_fallback,
             )
     elif stage_kind == "shell-command":
-        command = stage.get("command", "")
-        return detect_shell_command_io(command)
+        return _detect_command_scripts_io(
+            stage.get("command", ""), wdir=wdir, project_dir=project_dir
+        )
     # Return empty results for unsupported or unrecognized stage kinds
     if io is None:
         return {"inputs": [], "outputs": []}
@@ -1772,6 +1773,53 @@ def detect_io(
     return io
 
 
+def _detect_command_scripts_io(
+    command: str, wdir: str | None = None, project_dir: str = "."
+) -> dict[str, list[str]]:
+    """Detect inputs and outputs of a shell command and the scripts it runs,
+    e.g., ``bash run.sh`` or ``uv run python fit.py``, which are inputs too.
+    """
+    io = detect_shell_command_io(command)
+    kinds = {
+        ".jl": "julia-script",
+        ".py": "python-script",
+        ".r": "r-script",
+        ".sh": "shell-script",
+    }
+    try:
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        words = list(lexer)
+    except ValueError:
+        words = command.split()
+    missing = []
+    for word in dict.fromkeys(words):
+        kind = kinds.get(os.path.splitext(word)[1].lower())
+        path = Path(os.path.normpath(word)).as_posix()
+        if (
+            kind is None
+            or word.startswith("-")
+            or not _is_valid_project_path(word)
+            or path in map(posixpath.normpath, io["outputs"])
+        ):
+            continue
+        if not os.path.isfile(path):
+            missing.append(path)
+            continue
+        io["inputs"] = [
+            p for p in io["inputs"] if posixpath.normpath(p) != path
+        ] + [path]
+        found = detect_io(
+            {"kind": kind, "script_path": path, "wdir": wdir},
+            project_dir=project_dir,
+        )
+        for key, paths in found.items():
+            io[key] = list(dict.fromkeys(io.get(key, []) + paths))
+    if missing:
+        io["missing_inputs"] = io.get("missing_inputs", []) + missing
+    return io
+
+
 def _detect_followed_io(
     kind: str,
     script_path: str,
@@ -1782,7 +1830,8 @@ def _detect_followed_io(
     """Detect the project's code a script or notebook imports, includes, or
     sources, following that code's in turn, and what it reads and writes.
 
-    ``io`` is what was detected from the script itself.
+    ``io`` is what was detected from the script itself. Sourced shell scripts
+    that aren't there are in ``missing_inputs``.
     """
 
     def find_sourced(path: str) -> list[str]:
@@ -1802,7 +1851,7 @@ def _detect_followed_io(
                     flags=re.MULTILINE,
                 )
             )
-            if "$" not in p and os.path.isfile(p)
+            if "$" not in p
         ]
 
     root = os.path.realpath(project_dir)
@@ -1858,16 +1907,17 @@ def _detect_followed_io(
     seen = {os.path.realpath(script_path)}
     inputs: list[str] = []
     outputs: list[str] = []
+    missing: list[str] = []
     while queue:
         path = queue.pop(0)
         real = os.path.realpath(path)
-        if (
-            real in seen
-            or not real.startswith(root + os.sep)
-            or not os.path.isfile(path)
-        ):
+        if real in seen or not real.startswith(root + os.sep):
             continue
         seen.add(real)
+        if not os.path.isfile(path):
+            if language == "shell" and _is_valid_project_path(path):
+                missing.append(path)
+            continue
         inputs.append(path)
         detected = detector(path, wdir=wdir)
         inputs += detected["inputs"]
@@ -1876,7 +1926,8 @@ def _detect_followed_io(
             queue += [p for p in detected["inputs"] if p.endswith(".jl")]
         else:
             queue += find_sourced(path)
-    return {"inputs": inputs, "outputs": outputs}
+    followed = {"inputs": inputs, "outputs": outputs}
+    return followed | ({"missing_inputs": missing} if missing else {})
 
 
 def _detect_python_imported_io(

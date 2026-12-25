@@ -343,6 +343,8 @@ test("stages compiling made are folded into the stage they're for", () => {
     "run[a",
     "/detect-inputs",
     "sub:/detect-inputs",
+    "run@T[K]",
+    "run@a/detect-inputs",
   ]) {
     assert.equal(parseGeneratedStageName(name), undefined);
   }

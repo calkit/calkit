@@ -366,14 +366,9 @@ def _detect_matlab_io_static(
     run_pattern = r"run\s*\(\s*['\"]([^'\"]+\.m)['\"]\s*\)"
     run_matches = re.findall(run_pattern, content)
     for match in run_matches:
-        if not os.path.isabs(match):
-            full_path = os.path.join(script_dir, match)
-            if os.path.exists(full_path):
-                rel_path = os.path.relpath(full_path)
-                # Convert to POSIX format for cross-platform compatibility
-                inputs.append(Path(rel_path).as_posix())
-            elif _is_valid_project_path(match):
-                inputs.append(match)
+        # Relative to the script's folder, which it's joined to below
+        if not os.path.isabs(match) and _is_valid_project_path(match):
+            inputs.append(match)
     # Detect input file operations - now supporting variables and fullfile()
     # These patterns capture literals, variables, or fullfile() expressions
     read_patterns = [

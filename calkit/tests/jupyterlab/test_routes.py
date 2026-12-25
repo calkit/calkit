@@ -230,7 +230,8 @@ async def test_pipeline_status(
     import calkit
 
     monkeypatch.chdir(tmp_path)
-    subprocess.check_call(["calkit", "init"])
+    # The server's test fixtures leave Git without anyone to commit as
+    subprocess.check_call(["calkit", "init", "--no-commit"])
     for name in ["sim", "fit_a", "fit_b", "old_a"]:
         with open(f"{name}.py", "w") as f:
             f.write("print(1)\n")

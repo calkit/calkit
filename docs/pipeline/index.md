@@ -209,7 +209,8 @@ or the modules a Python script imports and the files it opens,
 and the stage depends on them as if they were listed under `inputs`.
 The project's own code is followed too,
 e.g., the modules those modules import,
-or the scripts an R, Julia, or shell script sources or includes.
+the scripts an R, Julia, or shell script sources or includes,
+or the ones a shell command runs.
 
 What it finds is written to `.calkit/detected-inputs/collect-data.json`,
 which is kept in Git,
@@ -217,7 +218,10 @@ so `calkit status` can tell whether the stage is out of date
 without detecting again.
 `calkit run` detects again when the stage's script, command,
 or environment changes,
-or one of the files it found changes or is gone.
+or one of the files it found changes or is gone,
+or one it couldn't find is added,
+and after the stage fails,
+since what fixes it may be a new file.
 Calling a new function means editing a file that's already an input,
 so the next `calkit run` finds it before running the stage.
 `calkit status` shows detection as part of the stage,

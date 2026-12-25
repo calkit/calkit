@@ -3,6 +3,7 @@
 import json
 import os
 import platform
+import re
 import shutil
 import socket
 import stat
@@ -2529,6 +2530,192 @@ def test_run_detects_inputs(tmp_dir):
     assert get_stale() == []
 
 
+def test_run_finding_paths_again(tmp_dir):
+    def calkit_run(*args: str, check: bool = True) -> list[str]:
+        # The stages it ran, in order
+        out = subprocess.run(
+            ["calkit", "run", *args], capture_output=True, text=True
+        )
+        assert (out.returncode == 0) == check, out.stdout + out.stderr
+        return re.findall(r"Running stage '(.+)':", out.stdout)
+
+    def get_stale() -> list[str]:
+        out = subprocess.check_output(
+            ["calkit", "status", "-c", "pipeline", "--json"]
+        )
+        return json.loads(out)["pipeline"]["stale_stage_names"]
+
+    def write(path: str, text: str) -> None:
+        with open(path, "w", newline="\n") as f:
+            f.write(text)
+
+    def set_stages(**stages: dict) -> None:
+        with open("calkit.yaml", "w") as f:
+            calkit.ryaml.dump({"pipeline": {"stages": stages}}, f)
+
+    subprocess.check_call(["calkit", "init"])
+    fit = {
+        "kind": "python-script",
+        "script_path": "fit.py",
+        "environment": "_system",
+        "detect_inputs": True,
+        "outputs": [{"path": "out.txt", "storage": "git"}],
+    }
+    write(
+        "fit.py",
+        "import os\n\ntext = 'none'\n"
+        "if os.path.exists('data.csv'):\n"
+        "    text = open('data.csv').read()\n"
+        "with open('out.txt', 'w') as f:\n    f.write(text)\n",
+    )
+    set_stages(fit=fit)
+    # An input that isn't there yet is one once it is
+    both = ["fit/detect-inputs", "fit"]
+    assert calkit_run() == both
+    assert get_stale() == []
+    write("data.csv", "1")
+    assert get_stale() == ["fit"]
+    assert calkit_run() == both
+    with open("out.txt") as f:
+        assert f.read() == "1"
+    assert get_stale() == []
+    write("data.csv", "2")
+    assert get_stale() == ["fit"]
+    calkit_run()
+    # After a failure, inputs are detected again, since what fixes it, e.g.,
+    # adding a module, may be one
+    write("fit.py", "import helper\nopen('out.txt', 'w').write(helper.X)\n")
+    assert calkit_run(check=False) == both
+    write("helper.py", "X = '1'\n")
+    assert calkit_run() == both
+    assert get_stale() == []
+    write("helper.py", "X = '2'\n")
+    assert get_stale() == ["fit"]
+    calkit_run()
+    assert calkit_run() == []
+    # A frozen stage's aren't, unless it's forced
+    write("fit.py", "open('out.txt', 'w').write('3')\n")
+    set_stages(fit=fit | {"frozen": True})
+    assert calkit_run() == []
+    assert get_stale() == []
+    assert calkit_run("--force", "fit") == both
+    # Listing fewer files doesn't fail the stage reading them, which ran
+    # with those listed before
+    set_stages(
+        make={
+            "kind": "shell-command",
+            "command": (
+                "rm -rf made; mkdir made; for i in $(cat cases.txt); do "
+                "echo $i > made/$i; echo made/$i; done > list.txt"
+            ),
+            "environment": "_system",
+            "inputs": ["cases.txt"],
+            "outputs": ["list.txt", "made"],
+        },
+        use={
+            "kind": "shell-command",
+            "command": "cat $(cat list.txt) > used.txt",
+            "environment": "_system",
+            "inputs": [{"kind": "list-file", "path": "list.txt"}],
+            "outputs": ["used.txt"],
+        },
+    )
+    write("cases.txt", "1 2")
+    calkit_run()
+    write("cases.txt", "1")
+    assert calkit_run() == ["make", "use"]
+    with open("used.txt") as f:
+        assert f.read() == "1\n"
+    assert get_stale() == []
+
+
+@pytest.mark.parametrize("detect_inputs", [False, True])
+def test_run_items_with_own_requirements(tmp_dir, detect_inputs):
+    # Whether items are DVC's or compile to stages of their own makes no
+    # difference to what they need or how they're named
+    def calkit_run(*args: str) -> set[str]:
+        out = subprocess.run(
+            ["calkit", "run", *args],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        ran = re.findall(r"Running stage '(.+)':", out)
+        return {
+            calkit.pipeline.get_shown_stage_name(name)
+            for name in ran
+            if not name.endswith("/detect-inputs")
+        }
+
+    def get_stale() -> list[str]:
+        out = subprocess.check_output(
+            ["calkit", "status", "-c", "pipeline", "--json"]
+        )
+        return json.loads(out)["pipeline"]["stale_stage_names"]
+
+    subprocess.check_call(["calkit", "init"])
+    with open("reqs.txt", "w") as f:
+        f.write("")
+    with open("prefix.py", "w") as f:
+        f.write(
+            "import sys\n\nwith open(sys.argv[1], 'w') as f:\n"
+            "    f.write(sys.prefix)\n"
+        )
+    no_app = "calkit-test-no-such-app"
+    ck_info = {
+        "environments": {
+            "py": {"kind": "uv-venv", "path": "reqs.txt", "prefix": ".venv"}
+        },
+        "pipeline": {
+            "stages": {
+                "need": {
+                    "kind": "shell-command",
+                    "command": "echo 1 > {app}.txt",
+                    "environment": "_system",
+                    "requirements": ["{app}>=0.0.1"],
+                    "iterate_over": [
+                        {"arg_name": "app", "values": ["git", no_app]}
+                    ],
+                    "outputs": [{"path": "{app}.txt", "storage": "git"}],
+                    "detect_inputs": detect_inputs,
+                },
+                "env": {
+                    "kind": "python-script",
+                    "script_path": "prefix.py",
+                    "args": ["env-{x}.txt"],
+                    "environment": "py",
+                    "iterate_over": [{"arg_name": "x", "values": ["a"]}],
+                    "outputs": [{"path": "env-{x}.txt", "storage": "git"}],
+                    "detect_inputs": detect_inputs,
+                },
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    # Compiled already, as a clone's is, without its environment made
+    calkit.pipeline.to_dvc(write=True)
+    # A target's environment is made first
+    assert calkit_run("env@a") == {"env@a"}
+    with open("env-a.txt") as f:
+        assert Path(f.read()).name == ".venv"
+    # An item that can't run here is skipped alone, and what the other's
+    # run found is recorded
+    assert calkit_run() == {"need@git"}
+    assert get_stale() == [f"need@{no_app}"]
+    with open(".calkit/stage-runs.json") as f:
+        records = {
+            calkit.pipeline.get_shown_stage_name(k): v
+            for k, v in json.load(f).items()
+            if not k.endswith("/detect-inputs")
+        }
+    assert "git" in records["need@git"]["requirements"]["apps"]
+    # Items are started from by the names they're shown as
+    if detect_inputs:
+        assert calkit_run("--force", "--downstream", "env") == {"env@a"}
+    assert calkit_run("--force", "--downstream", "need@git") == {"need@git"}
+
+
 def test_run_lists_paths_from_files(tmp_dir):
     def calkit_run(*args: str, check: bool = True) -> str:
         out = subprocess.run(
@@ -4095,7 +4282,10 @@ def test_run_writes_private_logs(tmp_dir):
     with open(os.path.join(local_runs, os.listdir(local_runs)[0])) as f:
         assert json.load(f)["system"]["os"] == platform.system()
     assert not os.path.exists(os.path.join(".calkit", "local", "systems"))
-    # How each stage's outputs were made is kept with the project, staged
+    # How each stage's outputs were made is kept with the project, staged,
+    # with the LF endings Calkit pins its files to, even on Windows
+    with open(STAGE_RUNS_FPATH, "rb") as f:
+        assert b"\r" not in f.read()
     with open(STAGE_RUNS_FPATH) as f:
         stage_runs = json.load(f)
     entry = stage_runs["s1"]

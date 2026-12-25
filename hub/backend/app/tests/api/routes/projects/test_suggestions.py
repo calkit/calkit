@@ -1097,7 +1097,7 @@ def test_monorepo_pull_requests(
         assert sorted(pr_rows) == sorted(
             [(root.name, 75), (subfolder.name, sub_pr)]
         )
-        # Rootless monorepo: neither subfolder imports unlinked repo PRs
+        # Rootless monorepo: only the oldest project imports unlinked repo PRs
         rootless_url = f"https://github.com/o/rootlesspr{suffix}"
         sub_a = Project(
             name=f"pa{suffix}",
@@ -1117,11 +1117,11 @@ def test_monorepo_pull_requests(
         )
         db.add_all([sub_a, sub_b])
         db.commit()
-        for proj in (sub_a, sub_b):
+        for proj, expected in ((sub_b, []), (sub_a, [75, sub_pr])):
             resp = client.get(
                 f"/projects/{owner.account.name}/{proj.name}/todos"
                 "?kind=suggestion",
                 headers=headers,
             )
             assert resp.status_code == 200, resp.text
-            assert resp.json() == []
+            assert sorted(t["pr_number"] for t in resp.json()) == expected

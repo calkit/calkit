@@ -68,6 +68,7 @@ from app.api.routes.projects.todos import (
     get_repo_projects,
     get_todo,
     get_trailer,
+    get_unlinked_owner,
     is_assignee,
     set_status,
     to_public,
@@ -499,15 +500,15 @@ def import_pull_requests(
     GitHub or by pushing a branch, as suggestions, so all its suggestions
     are listed together, its writers' own included.
 
-    In a monorepo, pull requests made outside the hub belong to the root
-    project (or the sole project), and pull requests already tied to one
-    project aren't imported into another.
+    In a monorepo, those made outside the hub go to the project from
+    ``get_unlinked_owner``, and those already tied to one project aren't
+    imported into another.
     """
     upstream = project.github_repo
     if not upstream:
         return
     repo_projects = get_repo_projects(session, project)
-    if project.path is not None and len(repo_projects) > 1:
+    if get_unlinked_owner(repo_projects).id != project.id:
         return
     try:
         token = _github_token_for_repo(session, user, upstream)

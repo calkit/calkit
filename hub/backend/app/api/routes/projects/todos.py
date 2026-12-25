@@ -63,6 +63,8 @@ from app.models import (
     ProjectAccessLink,
     ProjectComment,
     ProjectPartAccess,
+    Release,
+    ReleaseComment,
     Todo,
     TodoReply,
     User,
@@ -663,56 +665,35 @@ def get_repo_projects(session: Session, project: Project) -> list[Project]:
     )
 
 
+def get_unlinked_owner(projects: Sequence[Project]) -> Project:
+    """Which of a repo's projects its issues and pull requests go to when
+    they aren't tied to one: the project at its root, or else the oldest.
+    """
+    return min(
+        projects,
+        key=lambda p: (
+            p.path is not None,
+            p.superproject_id is not None,
+            p.created or datetime.min,
+            p.id,
+        ),
+    )
+
+
 def import_issues(session: Session, project: Project, user: User) -> None:
     """Record the project's open GitHub issues as todos for its writers, so
     everything to do is listed together, and catch up those closed or
     reopened there, unless checked lately.
 
-    In a monorepo, unlinked repo issues belong to the root project (or the
-    sole project), and issues already tied to one project aren't imported
-    into another.
+    In a monorepo, an issue made from a comment on a project, or from its
+    to-do, belongs to that project, and any other to the one from
+    ``get_unlinked_owner``.
     """
     upstream = project.github_repo
     if not upstream:
         return
     now = time.monotonic()
     if now - _ISSUES_CHECKED.get(project.id, -1e9) < ISSUES_TTL_SECONDS:
-        return
-    repo_projects = get_repo_projects(session, project)
-    repo_ids = [p.id for p in repo_projects]
-    owns_unlinked = project.path is None or len(repo_projects) == 1
-    known_rows = session.exec(
-        select(Todo).where(
-            col(Todo.project_id).in_(repo_ids),
-            col(Todo.issue_number).is_not(None),
-        )
-    ).all()
-    known = {
-        t.issue_number: t for t in known_rows if t.project_id == project.id
-    }
-    other_issues = {
-        t.issue_number for t in known_rows if t.project_id != project.id
-    }
-    # Those made from comments on something, e.g., a figure, belong to that
-    # comment's project
-    comment_rows = session.exec(
-        select(ProjectComment).where(
-            col(ProjectComment.project_id).in_(repo_ids),
-            col(ProjectComment.external_url).is_not(None),
-        )
-    ).all()
-    commented = {
-        c.external_url: c
-        for c in comment_rows
-        if c.project_id == project.id and c.external_url
-    }
-    other_comment_urls = {
-        c.external_url
-        for c in comment_rows
-        if c.project_id != project.id and c.external_url
-    }
-    # A subfolder project in a monorepo only syncs its own issues and comments
-    if not owns_unlinked and not known and not commented:
         return
     _ISSUES_CHECKED[project.id] = now
     try:
@@ -733,6 +714,21 @@ def import_issues(session: Session, project: Project, user: User) -> None:
     issues = {
         int(i["number"]): i for i in resp.json() if "pull_request" not in i
     }
+    repo_projects = get_repo_projects(session, project)
+    repo_ids = [p.id for p in repo_projects]
+    repo_paths = {p.path for p in repo_projects}
+    owns_unlinked = get_unlinked_owner(repo_projects).id == project.id
+    # Read after GitHub's response, so any made meanwhile are known
+    known: dict[int | None, Todo] = {}
+    others: dict[int | None, Todo] = {}
+    for todo in session.exec(
+        select(Todo).where(
+            col(Todo.project_id).in_(repo_ids),
+            col(Todo.issue_number).is_not(None),
+        )
+    ).all():
+        rows = known if todo.project_id == project.id else others
+        rows[todo.issue_number] = todo
     # One missing from a full page may only be further down the list
     complete = len(resp.json()) < 100
     for number, todo in known.items():
@@ -750,6 +746,32 @@ def import_issues(session: Session, project: Project, user: User) -> None:
             continue
         session.add(todo)
     session.commit()
+    # Those made from comments on something, e.g., a figure or a release,
+    # belong to that comment's project
+    commented: dict[str | None, ProjectComment] = {}
+    own_urls: set[str | None] = set()
+    other_urls: set[str | None] = set()
+    for c in session.exec(
+        select(ProjectComment).where(
+            col(ProjectComment.project_id).in_(repo_ids),
+            col(ProjectComment.external_url).is_not(None),
+        )
+    ).all():
+        if c.project_id == project.id:
+            commented[c.external_url] = c
+            own_urls.add(c.external_url)
+        else:
+            other_urls.add(c.external_url)
+    for url, release_project_id in session.exec(
+        select(ReleaseComment.external_url, Release.project_id)
+        .join(Release, col(Release.id) == col(ReleaseComment.release_id))
+        .where(
+            col(Release.project_id).in_(repo_ids),
+            col(ReleaseComment.external_url).is_not(None),
+            col(ReleaseComment.parent_id).is_(None),
+        )
+    ).all():
+        (own_urls if release_project_id == project.id else other_urls).add(url)
     # Oldest first, so they're numbered and dated in the order they were made
     for number, issue in sorted(issues.items()):
         html_url = issue.get("html_url")
@@ -776,18 +798,56 @@ def import_issues(session: Session, project: Project, user: User) -> None:
                 session.add(todo)
                 session.commit()
             continue
-        # Already owned by another project in this repo
-        if number in other_issues or (
-            html_url and html_url in other_comment_urls
-        ):
-            continue
-        # Only import issues belonging to this project
-        issue_path = details.get("path")
-        if issue_path is not None:
-            if issue_path != project.path:
+        if number in others:
+            # Imported elsewhere before its comment was known to be here, so
+            # take it over, unless access or other to-dos hang off it there
+            todo = others[number]
+            if html_url not in own_urls or html_url in other_urls or todo.kind:
                 continue
-        elif not owns_unlinked and comment is None:
+            held = [
+                session.exec(
+                    select(ProjectAccessLink.id).where(
+                        ProjectAccessLink.todo_id == todo.id
+                    )
+                ).first(),
+                session.exec(
+                    select(ProjectPartAccess.id).where(
+                        ProjectPartAccess.todo_id == todo.id
+                    )
+                ).first(),
+                session.exec(
+                    select(Todo.id).where(Todo.parent_id == todo.id)
+                ).first(),
+            ]
+            if any(held):
+                continue
+            last = session.exec(
+                select(func.max(Todo.number)).where(
+                    Todo.project_id == project.id
+                )
+            ).one()
+            todo.project_id, todo.number = project.id, (last or 0) + 1
+            if comment is not None and todo.target_path is None:
+                todo.target_kind = comment.artifact_type
+                todo.target_path = comment.artifact_path
+            session.add(todo)
+            try:
+                session.commit()
+            except IntegrityError:
+                # Numbered by another listing at once; it's moved next time
+                session.rollback()
+                return
             continue
+        if html_url not in own_urls:
+            if html_url in other_urls:
+                continue
+            # One whose folder has no project now is like any other
+            issue_path = details.get("path")
+            if isinstance(issue_path, str) and issue_path in repo_paths:
+                if issue_path != project.path:
+                    continue
+            elif not owns_unlinked:
+                continue
         login = (issue.get("user") or {}).get("login") or ""
         times = {}
         for field, key in (

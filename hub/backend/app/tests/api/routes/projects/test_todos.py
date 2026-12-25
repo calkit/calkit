@@ -20,7 +20,10 @@ from app.models import (
     ProjectAccessLink,
     ProjectComment,
     ProjectPartAccess,
+    Release,
+    ReleaseComment,
     Todo,
+    TodoReply,
     UserCreate,
     UserProjectAccess,
 )
@@ -944,11 +947,10 @@ def test_monorepo_todos(
         patch(f"{routes}.todos.ISSUES_TTL_SECONDS", 0),
         patch(f"{routes}.todos.ISSUE_LAG_SECONDS", -1),
     ):
-        # Nested subproject with no issues or comments skips GitHub entirely
+        # Nested subproject with no issues or comments gets none of the repo's
         resp = client.get(nested_url, headers=headers)
         assert resp.status_code == 200, resp.text
         assert resp.json() == []
-        assert not [c for c in github_calls if c[1].endswith("/issues")]
         # Root lists first: takes repo issue 10, skips neighbor's comment
         # issue 11
         resp = client.get(root_url, headers=headers)
@@ -981,22 +983,22 @@ def test_monorepo_todos(
         by_issue = {t["issue_number"]: t for t in resp.json()}
         assert sorted(by_issue) == [11, 12]
         assert by_issue[12]["title"] == "Update report v2"
-        # Rootless monorepo: neither subfolder imports unlinked repo issues,
+        # Rootless monorepo: the oldest project imports unlinked repo issues,
         # and a plain todo made on one is not duplicated on the other
-        assert client.get(sub_a_url, headers=headers).json() == []
         assert client.get(sub_b_url, headers=headers).json() == []
+        resp = client.get(sub_a_url, headers=headers)
+        assert {t["issue_number"] for t in resp.json()} == {10, 11, 12}
         resp = client.post(
             sub_a_url, json={"title": "Only A"}, headers=headers
         )
         assert resp.status_code == 200, resp.text
-        assert [
-            t["title"] for t in client.get(sub_a_url, headers=headers).json()
-        ] == ["Only A"]
+        resp = client.get(sub_a_url, headers=headers)
+        assert [t["title"] for t in resp.json()].count("Only A") == 1
         assert client.get(sub_b_url, headers=headers).json() == []
-        # Single subfolder project still imports its repo's unlinked issues
-        # (issues 12 and 13 carry another folder's path in their body)
+        # Single subfolder project still imports its repo's unlinked issues,
+        # and those with the path of a folder with no project (12 and 13)
         resp = client.get(sole_url_api, headers=headers)
-        assert {t["issue_number"] for t in resp.json()} == {10, 11}
+        assert {t["issue_number"] for t in resp.json()} == {10, 11, 12, 13}
         # Global /user/todos lists each monorepo issue once, on its own project
         resp = client.get("/user/todos", headers=headers)
         mono_todos = [
@@ -1007,6 +1009,77 @@ def test_monorepo_todos(
         assert sorted(mono_todos) == sorted(
             [(root.name, 10), (neighbor.name, 11), (neighbor.name, 12)]
         )
+        # Issues 14 and 15 are from the neighbor's comments, but the root
+        # imported them first, and 15 has a to-do under it there; 16 is from a
+        # comment on the neighbor's release; 17's folder has no project; and
+        # 18's folder is the neighbor's, which has no to-do for it yet
+        github_issues[:] = [i for i in github_issues if i["number"] != 13]
+        for number, body in (
+            (14, "Fix ticks"),
+            (15, "Fix units"),
+            (16, "Clarify methods"),
+            (17, 'Old\n\n<!-- calkit-todo {"path": "gone"} -->'),
+            (18, 'New\n\n<!-- calkit-todo {"path": "examples/quarto"} -->'),
+        ):
+            github_issues.append(
+                {
+                    "number": number,
+                    "title": f"Issue {number}",
+                    "body": body,
+                    "html_url": f"{repo_url}/issues/{number}",
+                    "user": {},
+                }
+            )
+        taken = Todo(
+            project_id=root.id, number=30, title="Issue 14", issue_number=14
+        )
+        kept = Todo(
+            project_id=root.id, number=31, title="Issue 15", issue_number=15
+        )
+        release = Release(
+            project_id=neighbor.id, created_by_user_id=owner.id, name="v1"
+        )
+        db.add_all([taken, kept, release])
+        db.flush()
+        db.add(TodoReply(todo_id=taken.id, user_id=owner.id, body="On it"))
+        db.add(
+            Todo(
+                project_id=root.id,
+                number=32,
+                title="Under 15",
+                parent_id=kept.id,
+            )
+        )
+        for number in (14, 15):
+            db.add(
+                ProjectComment(
+                    project_id=neighbor.id,
+                    user_id=owner.id,
+                    comment="Fix",
+                    artifact_type="figure",
+                    artifact_path=f"fig{number}.png",
+                    external_url=f"{repo_url}/issues/{number}",
+                )
+            )
+        db.add(
+            ReleaseComment(
+                release_id=release.id,
+                comment="Clarify methods",
+                external_url=f"{repo_url}/issues/16",
+            )
+        )
+        db.commit()
+        for _ in range(2):
+            resp = client.get(root_url, headers=headers)
+            root_issues = {t["issue_number"] for t in resp.json()}
+            resp = client.get(neighbor_url, headers=headers)
+            by_issue = {t["issue_number"]: t for t in resp.json()}
+        assert root_issues == {10, 15, 17, None}
+        assert set(by_issue) == {11, 12, 14, 16, 18}
+        assert by_issue[14]["target_path"] == "fig14.png"
+        db.refresh(taken)
+        assert taken.project_id == neighbor.id
+        assert [r.body for r in taken.replies] == ["On it"]
     # Verify the deduplication migration cleans up duplicate issues/PRs and
     # mis-imported subfolder PRs while keeping hub-created suggestions and
     # comment-linked issues on their owning subfolder projects
@@ -1028,6 +1101,8 @@ def test_monorepo_todos(
         branch="matlab-deps",
         repo=upstream,
         pr_number=75,
+        # An imported one gets its commits when it's opened
+        commit_shas=["def456"],
         suggestion_state="submitted",
     )
     orphan_sub_pr = Todo(
@@ -1038,6 +1113,7 @@ def test_monorepo_todos(
         branch="other-branch",
         repo=upstream,
         pr_number=76,
+        commit_shas=["def457"],
         suggestion_state="submitted",
     )
     hub_sub_pr = Todo(
@@ -1059,13 +1135,44 @@ def test_monorepo_todos(
         branch="calkit/changes/52-abcdef0",
         repo=upstream,
         pr_number=77,
+        commit_shas=["abc123"],
         suggestion_state="submitted",
+    )
+    rootless_prs = [
+        Todo(
+            project_id=project.id,
+            number=50 + pr_number,
+            kind="suggestion",
+            title="Made on GitHub",
+            branch=f"branch-{pr_number}",
+            repo="o/rootless",
+            pr_number=pr_number,
+            suggestion_state="submitted",
+        )
+        for project, pr_number in ((sub_b, 5), (sub_a, 5), (sub_a, 6))
+    ]
+    # GitHub's times, which imported issues have, are whole seconds
+    imported = utcnow().replace(microsecond=0)
+    hub_sub_issue = Todo(
+        project_id=neighbor.id,
+        number=54,
+        title="Made on hub for subfolder",
+        issue_number=19,
+        created=imported + timedelta(microseconds=900_000),
+    )
+    dup_root_for_hub_sub_issue = Todo(
+        project_id=root.id,
+        number=54,
+        title="Made on hub for subfolder",
+        issue_number=19,
+        created=imported,
     )
     dup_sub_issue = Todo(
         project_id=neighbor.id,
         number=53,
         title="Repo issue",
         issue_number=10,
+        created=imported,
     )
     dup_root_comment_issue = Todo(
         project_id=root.id,
@@ -1080,11 +1187,23 @@ def test_monorepo_todos(
             orphan_sub_pr,
             hub_sub_pr,
             dup_root_for_hub_sub_pr,
+            *rootless_prs,
+            hub_sub_issue,
+            dup_root_for_hub_sub_issue,
             dup_sub_issue,
             dup_root_comment_issue,
         ]
     )
+    db.flush()
+    db.add(
+        TodoReply(
+            todo_id=dup_root_for_hub_sub_issue.id,
+            user_id=owner.id,
+            body="Reply on copy",
+        )
+    )
     db.commit()
+    hub_sub_issue_id = hub_sub_issue.id
     mig_path = (
         Path(__file__).resolve().parents[4]
         / "alembic"
@@ -1110,6 +1229,13 @@ def test_monorepo_todos(
         ).all()
     }
     assert remaining_prs == {(root.id, 75), (neighbor.id, 77)}
+    rootless_left = db.exec(
+        select(Todo.project_id, Todo.pr_number).where(
+            col(Todo.project_id).in_([sub_a.id, sub_b.id]),
+            col(Todo.pr_number).is_not(None),
+        )
+    ).all()
+    assert {tuple(r) for r in rootless_left} == {(sub_a.id, 5), (sub_a.id, 6)}
     remaining_issues = [
         (t.project_id, t.issue_number)
         for t in db.exec(
@@ -1120,5 +1246,10 @@ def test_monorepo_todos(
         ).all()
     ]
     assert sorted(remaining_issues) == sorted(
-        [(root.id, 10), (neighbor.id, 11), (neighbor.id, 12)]
+        [(root.id, n) for n in (10, 15, 17)]
+        + [(neighbor.id, n) for n in (11, 12, 14, 16, 18, 19)]
     )
+    # The one made on the hub is kept, with the reply to its copy
+    hub_kept = db.get(Todo, hub_sub_issue_id)
+    assert hub_kept is not None
+    assert [r.body for r in hub_kept.replies] == ["Reply on copy"]

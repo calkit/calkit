@@ -15,67 +15,90 @@ down_revision = "8d4f2b6a9c31"
 branch_labels = None
 depends_on = None
 
-REPO_KEY = r"regexp_replace(lower(p.git_repo_url), '\.git$', '')"
+
+def get_repo_key(table: str) -> str:
+    return rf"regexp_replace(lower({table}.git_repo_url), '\.git$', '')"
 
 
-def upgrade() -> None:
-    # Remove duplicate GitHub PR todos across projects sharing a repo, keeping
-    # the one created on the hub (or with hub activity), else the repo root's
+def get_owner_rank(table: str) -> str:
+    # The project a repo's issues and pull requests go to sorts first: the
+    # one at its root, or else the oldest
+    return (
+        f"({table}.path IS NOT NULL), ({table}.superproject_id IS NOT NULL), "
+        f"coalesce({table}.created, '-infinity'::timestamp), {table}.id"
+    )
+
+
+# Whether anything was done with a todo on the hub since it was made
+HAS_ACTIVITY = """(
+    EXISTS (SELECT 1 FROM todoreply r WHERE r.todo_id = t.id)
+    OR EXISTS (SELECT 1 FROM projectaccesslink l WHERE l.todo_id = t.id)
+    OR EXISTS (SELECT 1 FROM projectpartaccess a WHERE a.todo_id = t.id)
+    OR EXISTS (SELECT 1 FROM todo c WHERE c.parent_id = t.id)
+)"""
+
+
+def remove_duplicates(number_column: str, order_by: str) -> None:
+    """Keep the first todo in ``order_by`` for each number in a repo, with
+    the replies to the others.
+    """
     op.execute(
         sa.text(
             f"""
-            DELETE FROM todo
-            WHERE id IN (
-                SELECT id FROM (
-                    SELECT
-                        t.id,
-                        ROW_NUMBER() OVER (
-                            PARTITION BY {REPO_KEY}, t.pr_number
-                            ORDER BY
-                                CASE
-                                    WHEN t.doc_path IS NOT NULL
-                                        OR t.target_path IS NOT NULL
-                                        OR t.parent_id IS NOT NULL
-                                        OR t.link_id IS NOT NULL
-                                        OR t.secret_hash IS NOT NULL
-                                        OR json_array_length(t.commit_shas) > 0
-                                    THEN 0 ELSE 1
-                                END,
-                                CASE
-                                    WHEN EXISTS (
-                                        SELECT 1 FROM todoreply r
-                                        WHERE r.todo_id = t.id
-                                    ) OR EXISTS (
-                                        SELECT 1 FROM projectaccesslink l
-                                        WHERE l.todo_id = t.id
-                                    ) OR EXISTS (
-                                        SELECT 1 FROM projectpartaccess a
-                                        WHERE a.todo_id = t.id
-                                    ) OR EXISTS (
-                                        SELECT 1 FROM todo c
-                                        WHERE c.parent_id = t.id
-                                    )
-                                    THEN 0 ELSE 1
-                                END,
-                                CASE WHEN p.path IS NULL THEN 0 ELSE 1 END,
-                                length(coalesce(p.path, '')),
-                                coalesce(p.path, ''),
-                                t.created,
-                                t.id
-                        ) AS rn
-                    FROM todo t
-                    JOIN project p ON p.id = t.project_id
-                    WHERE t.pr_number IS NOT NULL
-                        AND (p.superproject_id IS NULL OR p.path IS NOT NULL)
-                ) ranked
-                WHERE rn > 1
-            )
+            CREATE TEMPORARY TABLE duplicate_todo ON COMMIT DROP AS
+            SELECT id, keep_id FROM (
+                SELECT
+                    t.id,
+                    first_value(t.id) OVER (
+                        PARTITION BY {get_repo_key("p")}, t.{number_column}
+                        ORDER BY {order_by}
+                    ) AS keep_id
+                FROM todo t
+                JOIN project p ON p.id = t.project_id
+                WHERE t.{number_column} IS NOT NULL
+                    AND (p.superproject_id IS NULL OR p.path IS NOT NULL)
+            ) ranked
+            WHERE id <> keep_id
             """
         )
     )
-    # Remove GitHub PRs imported into a subfolder project of a multi-project
-    # repo when the root hasn't imported them yet; suggestions made on the hub
-    # have a 'calkit/changes/' branch and stay on their project
+    op.execute(
+        sa.text(
+            """
+            UPDATE todoreply r SET todo_id = d.keep_id
+            FROM duplicate_todo d WHERE r.todo_id = d.id
+            """
+        )
+    )
+    op.execute(
+        sa.text("DELETE FROM todo WHERE id IN (SELECT id FROM duplicate_todo)")
+    )
+    op.execute(sa.text("DROP TABLE duplicate_todo"))
+
+
+def upgrade() -> None:
+    # A suggestion made on the hub has a 'calkit/changes/' branch, and is
+    # older than any copy imported from its pull request. Commits don't tell
+    # them apart, since an imported one gets them when it's opened.
+    remove_duplicates(
+        "pr_number",
+        f"""
+        CASE WHEN t.branch LIKE 'calkit/changes/%' THEN t.created END,
+        (
+            t.doc_path IS NULL
+            AND t.target_path IS NULL
+            AND t.parent_id IS NULL
+            AND t.link_id IS NULL
+            AND t.secret_hash IS NULL
+        ),
+        (NOT {HAS_ACTIVITY}),
+        {get_owner_rank("p")},
+        t.created,
+        t.id
+        """,
+    )
+    # Remove pull requests made outside the hub from projects they don't go
+    # to, unless something was done with them, so the one they do imports them
     op.execute(
         sa.text(
             f"""
@@ -95,98 +118,56 @@ def upgrade() -> None:
                     AND t.target_path IS NULL
                     AND t.parent_id IS NULL
                     AND t.link_id IS NULL
-                    AND json_array_length(t.commit_shas) = 0
-                    AND NOT EXISTS (
-                        SELECT 1 FROM todoreply r WHERE r.todo_id = t.id
-                    )
-                    AND NOT EXISTS (
-                        SELECT 1 FROM projectaccesslink l
-                        WHERE l.todo_id = t.id
-                    )
-                    AND NOT EXISTS (
-                        SELECT 1 FROM projectpartaccess a
-                        WHERE a.todo_id = t.id
-                    )
-                    AND NOT EXISTS (
-                        SELECT 1 FROM todo c WHERE c.parent_id = t.id
-                    )
+                    AND NOT {HAS_ACTIVITY}
                     AND EXISTS (
                         SELECT 1
                         FROM project other
-                        WHERE other.id <> p.id
+                        WHERE {get_repo_key("other")} = {get_repo_key("p")}
                             AND (
                                 other.superproject_id IS NULL
                                 OR other.path IS NOT NULL
                             )
-                            AND regexp_replace(
-                                lower(other.git_repo_url), '\\.git$', ''
-                            ) = {REPO_KEY}
+                            AND ({get_owner_rank("other")})
+                                < ({get_owner_rank("p")})
                     )
             )
             """
         )
     )
-    # Remove duplicate GitHub issue todos across projects sharing a repo,
-    # keeping one linked to a comment on its project, a comment todo, one with
-    # hub activity, or else the repo root's
-    op.execute(
-        sa.text(
-            f"""
-            DELETE FROM todo
-            WHERE id IN (
-                SELECT id FROM (
-                    SELECT
-                        t.id,
-                        ROW_NUMBER() OVER (
-                            PARTITION BY {REPO_KEY}, t.issue_number
-                            ORDER BY
-                                CASE
-                                    WHEN EXISTS (
-                                        SELECT 1
-                                        FROM projectcomment pc
-                                        WHERE pc.project_id = t.project_id
-                                            AND rtrim(pc.external_url, '/')
-                                                LIKE '%/issues/'
-                                                || t.issue_number::text
-                                    )
-                                    THEN 0 ELSE 1
-                                END,
-                                CASE WHEN t.kind IS NOT NULL THEN 0 ELSE 1 END,
-                                CASE
-                                    WHEN t.assignee_user_id IS NOT NULL
-                                        OR t.assignee_email IS NOT NULL
-                                        OR t.due IS NOT NULL
-                                        OR t.target_path IS NOT NULL
-                                        OR EXISTS (
-                                            SELECT 1 FROM todoreply r
-                                            WHERE r.todo_id = t.id
-                                        ) OR EXISTS (
-                                            SELECT 1 FROM projectaccesslink l
-                                            WHERE l.todo_id = t.id
-                                        ) OR EXISTS (
-                                            SELECT 1 FROM projectpartaccess a
-                                            WHERE a.todo_id = t.id
-                                        ) OR EXISTS (
-                                            SELECT 1 FROM todo c
-                                            WHERE c.parent_id = t.id
-                                        )
-                                    THEN 0 ELSE 1
-                                END,
-                                CASE WHEN p.path IS NULL THEN 0 ELSE 1 END,
-                                length(coalesce(p.path, '')),
-                                coalesce(p.path, ''),
-                                t.created,
-                                t.id
-                        ) AS rn
-                    FROM todo t
-                    JOIN project p ON p.id = t.project_id
-                    WHERE t.issue_number IS NOT NULL
-                        AND (p.superproject_id IS NULL OR p.path IS NOT NULL)
-                ) ranked
-                WHERE rn > 1
+    # Keep an issue's todo on the project whose comment it was made from, or
+    # else the one made on the hub: GitHub's times, which imported ones have,
+    # are whole seconds
+    remove_duplicates(
+        "issue_number",
+        f"""
+        (NOT (
+            EXISTS (
+                SELECT 1 FROM projectcomment pc
+                WHERE pc.project_id = t.project_id
+                    AND rtrim(pc.external_url, '/')
+                        LIKE '%/issues/' || t.issue_number::text
             )
-            """
-        )
+            OR EXISTS (
+                SELECT 1 FROM releasecomment rc
+                JOIN release rel ON rel.id = rc.release_id
+                WHERE rel.project_id = t.project_id
+                    AND rtrim(rc.external_url, '/')
+                        LIKE '%/issues/' || t.issue_number::text
+            )
+        )),
+        (t.kind IS NULL),
+        (date_trunc('second', t.created) = t.created),
+        (NOT (
+            t.assignee_user_id IS NOT NULL
+            OR t.assignee_email IS NOT NULL
+            OR t.due IS NOT NULL
+            OR t.target_path IS NOT NULL
+            OR {HAS_ACTIVITY}
+        )),
+        {get_owner_rank("p")},
+        t.created,
+        t.id
+        """,
     )
 
 

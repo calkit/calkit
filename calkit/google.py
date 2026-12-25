@@ -1231,17 +1231,30 @@ def add_docx_comments(markdown: str, docx: bytes) -> str:
         # Google says who it's assigned to in the text too, and who reacted
         # to it, e.g., "1 total reaction Ann reacted with 👍 at 12/25/2026,
         # 12:16 AM UTC", which a sync would otherwise send back as text
-        texts = []
-        for comment in thread:
-            said = re.sub(
-                r"\s*\b\d+ total reactions?\b.*\breacted with\b.*\Z",
+        without_reactions = [
+            re.sub(
+                r"\s*\b\d+ total reactions?\b.*\breacted with\b.*?"
+                r"\bat \d{1,2}/\d{1,2}/\d{4}, \d{1,2}:\d{2} [AP]M [A-Z]+"
+                r"(?=(?:\s+Assigned to \S+)?\Z)",
                 "",
                 comment.text,
-                flags=re.S,
             )
-            said = said.removesuffix(f"Assigned to {root.assignee}").rstrip()
-            texts.append(said or comment.text)
-        key = tuple((c.author, c.date, c.text) for c in thread)
+            or comment.text
+            for comment in thread
+        ]
+        texts = [
+            (
+                text.removesuffix(f"Assigned to {root.assignee}").rstrip()
+                if root.assignee
+                else text.rstrip()
+            )
+            or comment.text
+            for comment, text in zip(thread, without_reactions)
+        ]
+        key = tuple(
+            (c.author, c.date, text)
+            for c, text in zip(thread, without_reactions)
+        )
         threads.setdefault(key, []).append(
             (
                 i,

@@ -293,9 +293,8 @@ def test_sync_google_docs_conflict(hub):
 
 
 def test_sync_google_docs_line_breaks(hub):
-    """A paragraph split with line breaks in Google Docs is exported as
-    several, so taking one out is refused, saying why.
-    """
+    # A paragraph split with line breaks in Google Docs is exported as
+    # several, so taking one out is refused, saying why
     hub.doc = FakeDoc(
         ["# Methods", "One two.\x0b\x0bThree four.\x0b", "The end."]
     )

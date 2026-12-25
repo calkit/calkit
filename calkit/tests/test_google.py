@@ -2050,7 +2050,13 @@ def make_docx(paragraphs: list[str], comments: list[dict]) -> bytes:
             + "".join(
                 f'<w:p w14:paraId="{pid}"><w:r><w:t>{t}</w:t></w:r></w:p>'
                 for pid, t in zip(
-                    [f"x{i}", str(i)][-len(c["text"].split("|")) :],
+                    [
+                        *(
+                            f"x{i}_{n}"
+                            for n in range(len(c["text"].split("|")) - 1)
+                        ),
+                        str(i),
+                    ],
                     c["text"].split("|"),
                 )
             )
@@ -2258,17 +2264,38 @@ def test_add_docx_comments_assigned():
 
 
 def test_add_docx_comments_reactions():
-    """Google puts reactions in a comment's text, which isn't the comment."""
+    # Google puts reactions in a comment's text, which isn't the comment
     at = "at 12/25/2026, 12:16 AM UTC"
-    docx = make_docx(
-        [get_run("One", 0), get_run("Two", 1)],
+    prose = "Note: 2 total reactions where A reacted with B"
+    paragraphs = [get_run("One", 0), get_run("Two", 2), get_run("Three", 3)]
+    plain_docx = make_docx(
+        paragraphs,
+        [
+            {"author": "Ann", "minute": 1, "text": "Check this"},
+            {"author": "Bo", "minute": 2, "text": "Yes", "parent": 0},
+            {
+                "author": "Ann",
+                "minute": 3,
+                "text": "Who?|Assigned to a@b.edu",
+                "assigned": ["a@b.edu"],
+            },
+            {"author": "Ann", "minute": 4, "text": prose},
+        ],
+    )
+    reacted_docx = make_docx(
+        paragraphs,
         [
             {
                 "author": "Ann",
                 "minute": 1,
                 "text": f"Check this|1 total reaction Bo reacted with 👍 {at}",
             },
-            {"author": "Bo", "minute": 2, "text": "Yes", "parent": 0},
+            {
+                "author": "Bo",
+                "minute": 2,
+                "text": f"Yes|1 total reaction Ann reacted with 👍 {at}",
+                "parent": 0,
+            },
             {
                 "author": "Ann",
                 "minute": 3,
@@ -2276,15 +2303,23 @@ def test_add_docx_comments_reactions():
                 f" Cy reacted with ❤ {at}|Assigned to a@b.edu",
                 "assigned": ["a@b.edu"],
             },
+            {"author": "Ann", "minute": 4, "text": prose},
         ],
     )
-    out = gs.add_docx_comments("One\n\nTwo\n", docx)
+    md = "One\n\nTwo\n\nThree\n"
+    plain_out = gs.add_docx_comments(md, plain_docx)
+    out = gs.add_docx_comments(md, reacted_docx)
+    plain_threads = calkit.latex.parse_comments(plain_out.split("\n"), "x.md")
     threads = calkit.latex.parse_comments(out.split("\n"), "x.md")
     assert [t.messages() for t in threads] == [
         [("Ann", "Check this"), ("Bo", "Yes")],
         [("Ann", "Who?")],
+        [("Ann", prose)],
     ]
-    assert "reacted" not in out
+    # Adding reactions keeps each thread's ID the same
+    assert [t.id for t in threads] == [t.id for t in plain_threads]
+    assert "total reaction Bo" not in out
+    assert "Cy reacted" not in out
 
 
 def test_import_docs(tmp_dir, monkeypatch):

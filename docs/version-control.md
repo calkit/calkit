@@ -295,6 +295,13 @@ e.g., you both edited its script,
 the merged inputs match neither run,
 so it will rerun either way.
 
+<!-- TODO: needs human review -->
+
+For a stage that [detects its inputs](pipeline/index.md#detecting-inputs),
+what it found isn't asked about or left in conflict:
+if it changed on both sides,
+the next `calkit run` detects again from the merged files.
+
 Choices can also be given up front:
 
 ```sh

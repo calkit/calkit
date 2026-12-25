@@ -1830,6 +1830,27 @@ def get_requests(
 
     def get_place(i: int) -> _Item:
         if i not in places:
+            # Google exports a paragraph split with line breaks (Shift+Enter)
+            # as several, which aren't each one of the document's
+            key = _to_key(theirs.units[i].text)
+            placed = {id(it) for it in places.values()}
+            for item in items:
+                if id(item) in placed:
+                    continue
+                for p in item.paragraphs:
+                    text = "".join(c for c, _ in p.chars)
+                    if not (key and "\x0b" in text):
+                        continue
+                    parts = (
+                        *re.split(r"\x0b\s*\x0b+", text),
+                        *re.split(r"\x0b+", text),
+                    )
+                    if any(_to_key(part) == key for part in parts):
+                        raise ValueError(
+                            "it's part of a paragraph split with line breaks "
+                            "(Shift+Enter) in Google Docs; replace them with "
+                            "paragraph breaks (Enter) there first"
+                        )
             raise ValueError("it couldn't be found in the document")
         if places[i].has_suggestions:
             raise ValueError(

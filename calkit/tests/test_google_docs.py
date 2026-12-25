@@ -451,6 +451,14 @@ def test_get_requests_unsupported():
     for new in ["", f"{row}| New | 1 | 2 |\n"]:
         with pytest.raises(UnsupportedEdit, match="merged"):
             get_requests(doc.to_json(), base, base.replace(row, new))
+    # A matched paragraph with a single line break doesn't blame Shift+Enter
+    # for an unrelated missing paragraph
+    doc = FakeDoc(["Note:\x0bSee section 2 for results.", "End."])
+    remote = doc.to_markdown() + "\nresults.\n"
+    with pytest.raises(UnsupportedEdit, match="couldn't be found"):
+        get_requests(
+            doc.to_json(), remote, remote.replace("\nresults.\n", "\n")
+        )
 
 
 @pytest.mark.parametrize("seed", range(6))

@@ -151,6 +151,18 @@ Everything that's synced should normally match,
 so `calkit status` says when something doesn't,
 and `calkit status -c syncs` checks each system for new edits first.
 
+A sync can be started from wherever you're working:
+
+|                 | Command line  | VS Code | Hub | On the site itself                                 |
+| --------------- | ------------- | ------- | --- | -------------------------------------------------- |
+| **Overleaf**    | `calkit sync` | Yes     | Yes | With the [browser extension](browser-ext/index.md) |
+| **Google Docs** | `calkit sync` | No      | Yes | No                                                 |
+
+Starting one takes write access to the project, since it changes both copies.
+For Overleaf, your own account also needs to be connected to Calkit.
+A Google Docs document is reached through the account of whoever linked it
+to the project, so collaborators don't need to connect theirs.
+
 - For a Google Docs document,
   `calkit new google-docs-sync <url> <path>` sets one up with a Markdown
   file.

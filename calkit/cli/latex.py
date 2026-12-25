@@ -345,6 +345,10 @@ def from_markdown(
             subprocess.check_call(cmd)
         except subprocess.CalledProcessError:
             raise_error(f"Pandoc failed to convert {md_path}")
+        with open(tex_path, encoding="utf-8") as f:
+            tex = f.read()
+        with open(tex_path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(calkit.markdown.declare_unicode(tex))
 
     for output in outputs:
         if not output.endswith((".pdf", ".tex")):

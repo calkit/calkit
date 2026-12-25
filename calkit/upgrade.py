@@ -230,6 +230,10 @@ def get_dev_upgrade_cmds(branch: str | None = None) -> list[list[str]]:
                 "uv",
                 "tool",
                 "install",
+                # Its own executables, which uv can otherwise refuse to
+                # replace, failing after it has removed the environment
+                # they run, so that 'calkit' no longer starts
+                "--force",
                 "--python",
                 python,
                 "--reinstall-package",

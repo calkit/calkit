@@ -2734,6 +2734,39 @@
       "title": "GoogleDocsExportStage",
       "type": "object"
     },
+    "GoogleDocsSync": {
+      "description": "A Markdown file kept the same as a Google Docs document, so it can be\nedited in either place.",
+      "properties": {
+        "comments": {
+          "default": true,
+          "description": "Whether to keep the document's comments in the file.",
+          "title": "Comments",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "google-docs",
+          "title": "Kind",
+          "type": "string"
+        },
+        "path": {
+          "description": "Path to the Markdown file.",
+          "title": "Path",
+          "type": "string"
+        },
+        "url": {
+          "description": "URL of the Google Docs document.",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "path",
+        "url"
+      ],
+      "title": "GoogleDocsSync",
+      "type": "object"
+    },
     "GoogleDrawingsExportStage": {
       "additionalProperties": false,
       "description": "A Google Drawings file exported to the project as a figure, e.g., a\nPNG, SVG, or PDF.",
@@ -17669,6 +17702,15 @@
         "$ref": "#/$defs/Subproject"
       },
       "title": "Subprojects",
+      "type": "array"
+    },
+    "syncs": {
+      "default": [],
+      "description": "Files that can also be edited somewhere else, which 'calkit sync' keeps the same in both places.",
+      "items": {
+        "$ref": "#/$defs/GoogleDocsSync"
+      },
+      "title": "Syncs",
       "type": "array"
     },
     "tables": {

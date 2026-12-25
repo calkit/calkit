@@ -10,6 +10,7 @@ import type {
 } from "../client"
 import type { DocumentEngine } from "./documentEngine"
 import { getLatexSourcePath } from "./latexProject"
+import { markdownEngine } from "./markdownProject"
 import { getMystSourcePath, mystEngine } from "./mystProject"
 import { getQuartoSourcePath, quartoEngine } from "./quartoProject"
 import { getTypstSourcePath, typstEngine } from "./typstProject"
@@ -65,6 +66,8 @@ export interface ListedDoc {
   files?: string[] | null
   // Found in the repo rather than declared
   detected?: boolean
+  // The Google Docs document it's synced with
+  googleDocUrl?: string | null
   publication?: Publication
   presentation?: Presentation
 }
@@ -81,12 +84,16 @@ export function getEditorKind(path: string): EditorKind | null {
   return null
 }
 
-// What renders a document's source as a draft in the browser, if anything
-export function getDraftEngine(path: string): DocumentEngine | null {
+// What renders a document's source as a draft in the browser, if anything:
+// Markdown with MyST only when a MyST stage builds it, else as it reads
+export function getDraftEngine(
+  path: string,
+  stageKind?: string | null,
+): DocumentEngine | null {
   const kind = getEditorKind(path)
   if (kind === "quarto") return quartoEngine
   if (kind === "typst") return typstEngine
-  if (kind === "myst") return mystEngine
+  if (kind === "myst") return stageKind === "myst" ? mystEngine : markdownEngine
   return null
 }
 
@@ -192,17 +199,19 @@ export function listDocuments(
         category: null,
         sourcePath: d.source_path ?? (getEditorKind(d.path) ? d.path : null),
         stage: d.stage,
-        // Declared by what its stage builds, e.g., a LaTeX document's PDF
         stageKind:
-          d.source_path && d.source_path !== d.path
+          d.stage_kind ??
+          // Declared by what its stage builds, e.g., a LaTeX document's PDF
+          (d.source_path && d.source_path !== d.path
             ? { tex: "latex", typ: "typst" }[
                 d.source_path.split(".").pop()?.toLowerCase() ?? ""
               ] ?? null
-            : null,
+            : null),
         stale: false,
         built: null,
         files: d.files,
         detected: d.detected,
+        googleDocUrl: d.google_doc_url,
       }),
     ),
     ...publications.map(

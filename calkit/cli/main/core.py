@@ -740,9 +740,11 @@ def get_status(
             "-c",
             help=(
                 "Status categories to show: project, questions, git, dvc, "
-                "pipeline, or imports. By default, all but imports are "
-                "shown, since checking imports asks each one's source. Can "
-                "be specified multiple times."
+                "pipeline, syncs, or imports. By default, all but imports are "
+                "shown, since checking imports asks each one's source. "
+                "Naming syncs asks each system for new edits, which is "
+                "otherwise done at most every few minutes. Can be specified "
+                "multiple times."
             ),
         ),
     ] = None,
@@ -761,7 +763,8 @@ def get_status(
         bool, typer.Option("--json", help="Output status as JSON.")
     ] = False,
 ) -> None:
-    """View status (project, version control, and/or pipeline)."""
+    """View status (project, version control, syncs, and/or pipeline)."""
+    from concurrent.futures import ThreadPoolExecutor
     from contextlib import AbstractContextManager, nullcontext
 
     import git
@@ -902,8 +905,17 @@ def get_status(
             raise_error(
                 f"Failed to open DVC repo: {e.__class__.__name__}: {e}"
             )
-    default_categories = ["project", "questions", "git", "dvc", "pipeline"]
+    default_categories = [
+        "project",
+        "questions",
+        "git",
+        "dvc",
+        "syncs",
+        "pipeline",
+    ]
     valid_categories = default_categories + ["imports"]
+    # Asked for by name, it's worth waiting for
+    quick_syncs = categories is None
     if categories is not None:
         for category in categories:
             if category not in valid_categories:
@@ -914,7 +926,9 @@ def get_status(
     else:
         categories = default_categories
     # Without calkit.yaml, these would read as an empty project
-    if {"project", "questions", "pipeline", "imports"} & set(categories):
+    if {"project", "questions", "pipeline", "syncs", "imports"} & set(
+        categories
+    ):
         # Stop at the Git top level, since a nested repo is its own project,
         # and before home, where a calkit.yaml is likely stray
         home_path = os.path.realpath(os.path.expanduser("~"))
@@ -970,7 +984,39 @@ def get_status(
         # Importing DVC sets up its logging and colorama on the streams it
         # finds, which would otherwise be the spinner's stand-ins for them
         import dvc  # noqa: F401
-    with spinner:
+    with spinner, ThreadPoolExecutor(max_workers=8) as pool:
+        # Asked for while everything else is worked out, so it adds no time
+        # unless it's slower than all of that
+        sync_futures = []
+        overleaf_futures = {}
+        sync_problems: list[str] = []
+        if "syncs" in categories:
+            from calkit.syncs import (
+                get_google_doc_status,
+                get_overleaf_project_ids,
+                get_syncs,
+                pull_from_overleaf_quickly,
+            )
+
+            try:
+                sync_futures = [
+                    pool.submit(get_google_doc_status, s, quick=quick_syncs)
+                    for s in get_syncs(ck_info)
+                ]
+            except Exception as e:
+                sync_problems.append(str(e))
+            # One that can't be read mustn't keep the rest from being shown
+            try:
+                if quick_syncs:
+                    overleaf_futures = {
+                        project_id: pool.submit(
+                            pull_from_overleaf_quickly, project_id
+                        )
+                        for project_id in get_overleaf_project_ids()
+                    }
+            except Exception:
+                # Said below, where it happens again
+                pass
         pipeline_status = None
         running_status = None
         import_statuses = None
@@ -1083,6 +1129,20 @@ def get_status(
                     storage_problems = calkit.dvc.get_storage_problems()
                 except Exception:
                     pass
+        sync_statuses: list[dict] = []
+        if "syncs" in categories:
+            from calkit.syncs import get_overleaf_statuses
+
+            step("Checking syncs")
+            sync_statuses = [f.result() for f in sync_futures]
+            try:
+                sync_statuses += get_overleaf_statuses(
+                    {k: f.result() for k, f in overleaf_futures.items()}
+                    if quick_syncs
+                    else None
+                )
+            except Exception as e:
+                sync_problems.append(f"Couldn't check Overleaf: {e}")
     if as_json:
         status_dict: dict[str, Any] = {}
         if "project" in categories:
@@ -1158,6 +1218,10 @@ def get_status(
                 status_dict["pipeline"] = pipeline_status.model_dump(
                     mode="json"
                 )
+        if "syncs" in categories:
+            status_dict["syncs"] = sync_statuses
+            if sync_problems:
+                status_dict["sync_problems"] = sync_problems
         if import_statuses is not None:
             status_dict["imports"] = import_statuses
         print(json.dumps(status_dict, indent=2, default=str))
@@ -1223,6 +1287,23 @@ def get_status(
             for s in import_statuses
         ):
             typer.echo("Run 'calkit sync import <path>' to bring one in.")
+        typer.echo()
+    if sync_statuses or sync_problems or categories == ["syncs"]:
+        from calkit.syncs import APPS, describe_status
+
+        print_sep("Syncs")
+        for problem in sync_problems:
+            warn(problem)
+        if not sync_statuses and not sync_problems:
+            typer.echo("No files are synced")
+        for s in sync_statuses:
+            text, color = describe_status(s)
+            typer.echo(
+                f"{s['path']} ({APPS[s['kind']]}): "
+                + typer.style(text, fg=color)
+            )
+        if any(s["edited_here"] or s["edited_there"] for s in sync_statuses):
+            typer.echo("Run 'calkit sync' to sync them.")
         typer.echo()
     if "git" in categories:
         print_sep("Git")
@@ -6122,8 +6203,10 @@ def run(
             if not runs and not os.path.exists(fpath):
                 continue
             os.makedirs(os.path.dirname(fpath), exist_ok=True)
-            # Sorted so runs on different machines merge cleanly
-            with open(fpath, "w") as f:
+            # Sorted so runs on different machines merge cleanly, and with
+            # LF endings, as Calkit pins its own files to, since on Windows
+            # open() writes CRLF
+            with open(fpath, "w", encoding="utf-8", newline="\n") as f:
                 json.dump(dict(sorted(runs.items())), f, indent=2)
                 f.write("\n")
             written.append(fpath)

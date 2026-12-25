@@ -132,31 +132,52 @@ def update_pptx(
         ),
     ] = None,
     project_dir: Annotated[
-        str,
+        str | None,
         typer.Option(
             "--project-dir",
-            help="Project the linked files are in, by their paths from it.",
+            help=(
+                "Project the linked files are in (default: current one, or, "
+                "outside of one, the file's own, on this machine or its hub)."
+            ),
         ),
-    ] = ".",
+    ] = None,
     dpi: Annotated[
         int, typer.Option("--dpi", help="Resolution of a PDF figure.")
     ] = 300,
+    relink: Annotated[
+        bool,
+        typer.Option(
+            "--relink",
+            help="Link a file from another project to this one instead.",
+        ),
+    ] = False,
 ) -> None:
+    import tempfile
 
-    from calkit.pptx import update_components
+    from calkit.pptx import find_project, update_components
 
     _check_not_open(source if output is None else output)
     unmatched: list = []
-    try:
-        done = update_components(
-            source,
-            output=output,
-            project_dir=project_dir,
-            dpi=dpi,
-            unmatched=unmatched,
-        )
-    except (OSError, ValueError) as e:
-        raise_error(str(e))
+    fetched = None
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        try:
+            if project_dir is None:
+                project_dir, fetched = find_project(source, tmp_dir)
+                if fetched is not None:
+                    typer.echo(f"Using files last pushed to {fetched[0].uri}")
+                elif project_dir != ".":
+                    typer.echo(f"Using project in {project_dir}")
+            done = update_components(
+                source,
+                output=output,
+                project_dir=project_dir,
+                dpi=dpi,
+                relink=relink,
+                fetched=fetched,
+                unmatched=unmatched,
+            )
+        except (OSError, ValueError) as e:
+            raise_error(str(e))
     for where, value in unmatched:
         warn(
             f"{where} no longer shows '{value.text}' where {value.tag} was, "

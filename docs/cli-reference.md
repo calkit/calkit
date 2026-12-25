@@ -3860,11 +3860,12 @@ Arguments:
 
 Options:
 
-| Option           | Type | Required | Default | Description                                              |
-| ---------------- | ---- | -------- | ------- | -------------------------------------------------------- |
-| `--output`, `-o` | str  | no       |         | File to write (default: update in place).                |
-| `--project-dir`  | str  | no       | .       | Project the linked files are in, by their paths from it. |
-| `--dpi`          | int  | no       | 300     | Resolution of a PDF figure.                              |
+| Option           | Type    | Required | Default | Description                                                                                                             |
+| ---------------- | ------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `--output`, `-o` | str     | no       |         | File to write (default: update in place).                                                                               |
+| `--project-dir`  | str     | no       |         | Project the linked files are in (default: current one, or, outside of one, the file's own, on this machine or its hub). |
+| `--dpi`          | int     | no       | 300     | Resolution of a PDF figure.                                                                                             |
+| `--relink`       | boolean | no       | False   | Link a file from another project to this one instead.                                                                   |
 
 <a id="subcommand-office-link-pptx"></a>
 

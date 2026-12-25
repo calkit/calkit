@@ -65,6 +65,7 @@ from app.api.routes.projects.todos import (
     get_creator_name,
     get_parent,
     get_project,
+    get_repo_projects,
     get_todo,
     get_trailer,
     is_assignee,
@@ -497,9 +498,16 @@ def import_pull_requests(
     """Record the project's open pull requests made elsewhere, e.g., on
     GitHub or by pushing a branch, as suggestions, so all its suggestions
     are listed together, its writers' own included.
+
+    In a monorepo, pull requests made outside the hub belong to the root
+    project (or the sole project), and pull requests already tied to one
+    project aren't imported into another.
     """
     upstream = project.github_repo
     if not upstream:
+        return
+    repo_projects = get_repo_projects(session, project)
+    if project.path is not None and len(repo_projects) > 1:
         return
     try:
         token = _github_token_for_repo(session, user, upstream)
@@ -515,10 +523,11 @@ def import_pull_requests(
         return
     if not resp.ok or not isinstance(resp.json(), list):
         return
+    repo_ids = [p.id for p in repo_projects]
     known = set(
         session.exec(
             select(Todo.pr_number).where(
-                Todo.project_id == project.id,
+                col(Todo.project_id).in_(repo_ids),
                 col(Todo.pr_number).is_not(None),
             )
         ).all()

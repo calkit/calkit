@@ -797,3 +797,328 @@ def test_todos(track: MagicMock, client: TestClient, db: Session) -> None:
         "Replied to to-do",
         "Updated to-do",
     }
+
+
+@patch("app.mixpanel.track")
+def test_monorepo_todos(
+    _track: MagicMock, client: TestClient, db: Session
+) -> None:
+    import importlib.util
+    from pathlib import Path
+
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+
+    def call_github(method: str, path: str, token: str, **kwargs: Any) -> Any:
+        github_calls.append((method, path, kwargs.get("json")))
+        if method == "POST" and path.endswith("/issues"):
+            body = kwargs.get("json") or {}
+            next_num = max((i["number"] for i in github_issues), default=0) + 1
+            created = {
+                "number": next_num,
+                "title": body["title"],
+                "body": body.get("body"),
+                "html_url": f"https://github.com/{upstream}/issues/{next_num}",
+                "user": {},
+            }
+            github_issues.append(created)
+            return MagicMock(ok=True, json=lambda: created)
+        if path.endswith("/pulls"):
+            return MagicMock(ok=True, json=lambda: [])
+        return MagicMock(ok=True, json=lambda: list(github_issues))
+
+    suffix = uuid.uuid4().hex[:8]
+    owner = users.create_user(
+        session=db,
+        user_create=UserCreate(
+            email=f"mono-{suffix}@example.com",
+            password="ownerpassword123",
+            account_name=f"mono{suffix}",
+        ),
+    )
+    upstream = f"o/mono{suffix}"
+    repo_url = f"https://github.com/{upstream}"
+    root = Project(
+        name=f"root{suffix}",
+        title="Root",
+        git_repo_url=repo_url,
+        owner_account_id=owner.account.id,
+        is_public=False,
+    )
+    neighbor = Project(
+        name=f"sub{suffix}",
+        title="Example",
+        git_repo_url=repo_url,
+        path="examples/quarto",
+        owner_account_id=owner.account.id,
+        is_public=False,
+    )
+    db.add(root)
+    db.add(neighbor)
+    db.flush()
+    nested = Project(
+        subproject_name="decisions",
+        superproject_id=root.id,
+        title="Decisions",
+        git_repo_url=repo_url,
+        path="decisions",
+        owner_account_id=owner.account.id,
+        is_public=False,
+    )
+    # A rootless monorepo with two subfolder projects
+    rootless_url = f"https://github.com/o/rootless{suffix}"
+    sub_a = Project(
+        name=f"a{suffix}",
+        title="Sub A",
+        git_repo_url=rootless_url,
+        path="a",
+        owner_account_id=owner.account.id,
+        is_public=False,
+    )
+    sub_b = Project(
+        name=f"b{suffix}",
+        title="Sub B",
+        git_repo_url=rootless_url,
+        path="b",
+        owner_account_id=owner.account.id,
+        is_public=False,
+    )
+    # A single project living in a subfolder of its own repo
+    sole_url = f"https://github.com/o/sole{suffix}"
+    sole = Project(
+        name=f"sole{suffix}",
+        title="Sole",
+        git_repo_url=sole_url,
+        path="sub",
+        owner_account_id=owner.account.id,
+        is_public=False,
+    )
+    db.add_all([nested, sub_a, sub_b, sole])
+    db.commit()
+    headers = authentication_token_from_email(
+        client=client, email=owner.email, db=db
+    )
+    github_calls: list[tuple[str, str, Any]] = []
+    github_issues: list[dict[str, Any]] = [
+        {
+            "number": 10,
+            "title": "Repo issue",
+            "body": "Affects root",
+            "html_url": f"https://github.com/{upstream}/issues/10",
+            "user": {},
+        },
+        {
+            "number": 11,
+            "title": "Figure comment on example",
+            "body": "Fix legend",
+            "html_url": f"https://github.com/{upstream}/issues/11",
+            "user": {},
+        },
+    ]
+    # Issue 11 came from a comment on the neighbor subfolder project
+    db.add(
+        ProjectComment(
+            project_id=neighbor.id,
+            user_id=owner.id,
+            comment="Fix legend",
+            artifact_type="figure",
+            artifact_path="fig.png",
+            external_url=f"https://github.com/{upstream}/issues/11",
+        )
+    )
+    db.commit()
+    root_url = f"/projects/{owner.account.name}/{root.name}/todos"
+    neighbor_url = f"/projects/{owner.account.name}/{neighbor.name}/todos"
+    nested_url = f"/projects/{owner.account.name}/{nested.address}/todos"
+    sub_a_url = f"/projects/{owner.account.name}/{sub_a.name}/todos"
+    sub_b_url = f"/projects/{owner.account.name}/{sub_b.name}/todos"
+    sole_url_api = f"/projects/{owner.account.name}/{sole.name}/todos"
+    routes = "app.api.routes.projects"
+    with (
+        patch("app.projects._resolve_github_collaborator_access"),
+        patch(f"{routes}.todos._github_token_for_repo", return_value="t"),
+        patch(
+            f"{routes}.suggestions._github_token_for_repo", return_value="t"
+        ),
+        patch("app.github.call_api", call_github),
+        patch(f"{routes}.todos.ISSUES_TTL_SECONDS", 0),
+        patch(f"{routes}.todos.ISSUE_LAG_SECONDS", -1),
+    ):
+        # Nested subproject with no issues or comments skips GitHub entirely
+        resp = client.get(nested_url, headers=headers)
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == []
+        assert not [c for c in github_calls if c[1].endswith("/issues")]
+        # Root lists first: takes repo issue 10, skips neighbor's comment
+        # issue 11
+        resp = client.get(root_url, headers=headers)
+        assert resp.status_code == 200, resp.text
+        assert [t["issue_number"] for t in resp.json()] == [10]
+        # Neighbor lists: imports only its own comment issue 11, not repo
+        # issue 10
+        resp = client.get(neighbor_url, headers=headers)
+        assert resp.status_code == 200, resp.text
+        assert [
+            (t["issue_number"], t["target_path"]) for t in resp.json()
+        ] == [(11, "fig.png")]
+        # Plain todo created on neighbor mirrors to GitHub with its folder
+        # path, stays on neighbor, and is not duplicated on root
+        resp = client.post(
+            neighbor_url,
+            json={"title": "Update report", "body": "New section"},
+            headers=headers,
+        )
+        assert resp.status_code == 200, resp.text
+        sub_todo = resp.json()
+        assert sub_todo["issue_number"] == 12
+        _, details = split_issue_body(github_issues[-1]["body"])
+        assert details["path"] == "examples/quarto"
+        resp = client.get(root_url, headers=headers)
+        assert [t["issue_number"] for t in resp.json()] == [10]
+        # Edits to neighbor's issue sync on neighbor
+        github_issues[-1]["title"] = "Update report v2"
+        resp = client.get(neighbor_url, headers=headers)
+        by_issue = {t["issue_number"]: t for t in resp.json()}
+        assert sorted(by_issue) == [11, 12]
+        assert by_issue[12]["title"] == "Update report v2"
+        # Rootless monorepo: neither subfolder imports unlinked repo issues,
+        # and a plain todo made on one is not duplicated on the other
+        assert client.get(sub_a_url, headers=headers).json() == []
+        assert client.get(sub_b_url, headers=headers).json() == []
+        resp = client.post(
+            sub_a_url, json={"title": "Only A"}, headers=headers
+        )
+        assert resp.status_code == 200, resp.text
+        assert [
+            t["title"] for t in client.get(sub_a_url, headers=headers).json()
+        ] == ["Only A"]
+        assert client.get(sub_b_url, headers=headers).json() == []
+        # Single subfolder project still imports its repo's unlinked issues
+        # (issues 12 and 13 carry another folder's path in their body)
+        resp = client.get(sole_url_api, headers=headers)
+        assert {t["issue_number"] for t in resp.json()} == {10, 11}
+        # Global /user/todos lists each monorepo issue once, on its own project
+        resp = client.get("/user/todos", headers=headers)
+        mono_todos = [
+            (t["project_name"], t["issue_number"])
+            for t in resp.json()
+            if t["project_name"] in (root.name, neighbor.name, nested.address)
+        ]
+        assert sorted(mono_todos) == sorted(
+            [(root.name, 10), (neighbor.name, 11), (neighbor.name, 12)]
+        )
+    # Verify the deduplication migration cleans up duplicate issues/PRs and
+    # mis-imported subfolder PRs while keeping hub-created suggestions and
+    # comment-linked issues on their owning subfolder projects
+    dup_root_pr = Todo(
+        project_id=root.id,
+        number=50,
+        kind="suggestion",
+        title="Matlab auto dependencies",
+        branch="matlab-deps",
+        repo=upstream,
+        pr_number=75,
+        suggestion_state="submitted",
+    )
+    dup_sub_pr = Todo(
+        project_id=neighbor.id,
+        number=50,
+        kind="suggestion",
+        title="Matlab auto dependencies",
+        branch="matlab-deps",
+        repo=upstream,
+        pr_number=75,
+        suggestion_state="submitted",
+    )
+    orphan_sub_pr = Todo(
+        project_id=neighbor.id,
+        number=51,
+        kind="suggestion",
+        title="Only imported on subfolder",
+        branch="other-branch",
+        repo=upstream,
+        pr_number=76,
+        suggestion_state="submitted",
+    )
+    hub_sub_pr = Todo(
+        project_id=neighbor.id,
+        number=52,
+        kind="suggestion",
+        title="Made on hub for subfolder",
+        branch="calkit/changes/52-abcdef0",
+        repo=upstream,
+        pr_number=77,
+        commit_shas=["abc123"],
+        suggestion_state="submitted",
+    )
+    dup_root_for_hub_sub_pr = Todo(
+        project_id=root.id,
+        number=52,
+        kind="suggestion",
+        title="Made on hub for subfolder",
+        branch="calkit/changes/52-abcdef0",
+        repo=upstream,
+        pr_number=77,
+        suggestion_state="submitted",
+    )
+    dup_sub_issue = Todo(
+        project_id=neighbor.id,
+        number=53,
+        title="Repo issue",
+        issue_number=10,
+    )
+    dup_root_comment_issue = Todo(
+        project_id=root.id,
+        number=53,
+        title="Figure comment on example",
+        issue_number=11,
+    )
+    db.add_all(
+        [
+            dup_root_pr,
+            dup_sub_pr,
+            orphan_sub_pr,
+            hub_sub_pr,
+            dup_root_for_hub_sub_pr,
+            dup_sub_issue,
+            dup_root_comment_issue,
+        ]
+    )
+    db.commit()
+    mig_path = (
+        Path(__file__).resolve().parents[4]
+        / "alembic"
+        / "versions"
+        / "9f3e7c1b4d82_deduplicate_monorepo_github_todos.py"
+    )
+    spec = importlib.util.spec_from_file_location("dedup_mig", mig_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    ctx = MigrationContext.configure(db.connection())
+    with Operations.context(ctx):
+        mod.upgrade()
+    db.commit()
+    db.expire_all()
+    remaining_prs = {
+        (t.project_id, t.pr_number)
+        for t in db.exec(
+            select(Todo).where(
+                col(Todo.project_id).in_([root.id, neighbor.id]),
+                col(Todo.pr_number).is_not(None),
+            )
+        ).all()
+    }
+    assert remaining_prs == {(root.id, 75), (neighbor.id, 77)}
+    remaining_issues = [
+        (t.project_id, t.issue_number)
+        for t in db.exec(
+            select(Todo).where(
+                col(Todo.project_id).in_([root.id, neighbor.id]),
+                col(Todo.issue_number).is_not(None),
+            )
+        ).all()
+    ]
+    assert sorted(remaining_issues) == sorted(
+        [(root.id, 10), (neighbor.id, 11), (neighbor.id, 12)]
+    )

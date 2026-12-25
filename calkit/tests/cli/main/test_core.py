@@ -4282,7 +4282,10 @@ def test_run_writes_private_logs(tmp_dir):
     with open(os.path.join(local_runs, os.listdir(local_runs)[0])) as f:
         assert json.load(f)["system"]["os"] == platform.system()
     assert not os.path.exists(os.path.join(".calkit", "local", "systems"))
-    # How each stage's outputs were made is kept with the project, staged
+    # How each stage's outputs were made is kept with the project, staged,
+    # with the LF endings Calkit pins its files to, even on Windows
+    with open(STAGE_RUNS_FPATH, "rb") as f:
+        assert b"\r" not in f.read()
     with open(STAGE_RUNS_FPATH) as f:
         stage_runs = json.load(f)
     entry = stage_runs["s1"]

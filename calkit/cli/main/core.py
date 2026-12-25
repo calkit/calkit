@@ -6552,8 +6552,10 @@ def run(
             if not runs and not os.path.exists(fpath):
                 continue
             os.makedirs(os.path.dirname(fpath), exist_ok=True)
-            # Sorted so runs on different machines merge cleanly
-            with open(fpath, "w") as f:
+            # Sorted so runs on different machines merge cleanly, and with
+            # LF endings, as Calkit pins its own files to, since on Windows
+            # open() writes CRLF
+            with open(fpath, "w", encoding="utf-8", newline="\n") as f:
                 json.dump(dict(sorted(runs.items())), f, indent=2)
                 f.write("\n")
             written.append(fpath)

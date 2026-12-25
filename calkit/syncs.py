@@ -1822,7 +1822,6 @@ def new_google_docs_sync(
     import typer
 
     from calkit.cli import raise_error, warn
-    from calkit.core import ryaml
     from calkit.google import (
         get_file_id,
         get_file_kind,
@@ -1888,8 +1887,7 @@ def new_google_docs_sync(
                 "committed"
             )
             commit = False
-    with open("calkit.yaml", "w") as f:
-        ryaml.dump(ck_info, f)
+    calkit.save_calkit_info(ck_info)
     _write_images(path, images.to_write)
     _write(path, markdown)
     known = _with_hashes(images.known, images.to_write)

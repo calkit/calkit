@@ -11,6 +11,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
+from contextvars import ContextVar
 from copy import deepcopy
 from typing import Any, Literal, NamedTuple, cast
 
@@ -71,6 +72,7 @@ from app.models import (
     Org,
     OverleafLink,
     Project,
+    ProjectAccessLink,
     ProjectDvcPush,
     ProjectGoogleFile,
     ProjectGoogleFileGrant,
@@ -96,6 +98,39 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 RETURN_CONTENT_SIZE_LIMIT = 1_000_000
+
+# The access link's token a request came with, from its header, so whoever
+# has a personal link, e.g., a PI asked to review a draft, can read a private
+# project without an account
+link_token: ContextVar[str | None] = ContextVar("link_token", default=None)
+
+
+def has_link_read_access(session: Session, project: Project) -> bool:
+    """Whether the request's access link lets whoever has it read a project:
+    a usable one for anyone, which only admins make on a private project,
+    on it or a project it's in, giving access to some part of it.
+    """
+    from app.security import hash_refresh_token
+
+    token = link_token.get()
+    if not token:
+        return False
+    link = session.exec(
+        select(ProjectAccessLink).where(
+            ProjectAccessLink.token_hash == hash_refresh_token(token)
+        )
+    ).first()
+    return (
+        link is not None
+        and not link.revoked
+        and (link.expires is None or link.expires > utcnow())
+        and link.identity == "anyone"
+        and bool(link.part_access)
+        and link.project.root.id == project.root.id
+        # Not a submodule's link, or a submodule, which is its own repo's
+        and link.project.git_repo_url.lower().removesuffix(".git")
+        == project.git_repo_url.lower().removesuffix(".git")
+    )
 
 
 class CkInfoAndOuts(NamedTuple):
@@ -313,10 +348,19 @@ def get_project(
             raise HTTPException(403)
         return project
     is_public = project.is_public
-    if min_access_level is not None and current_user is None and not is_public:
+    # Reading by a personal link, without an account
+    link_read = not is_public and has_link_read_access(session, project)
+    if (
+        min_access_level is not None
+        and current_user is None
+        and not is_public
+        and not (link_read and min_access_level == "read")
+    ):
         raise HTTPException(403, "User is not authenticated")
     if current_user is None:
-        project.current_user_access = "read" if is_public else None
+        project.current_user_access = (
+            "read" if is_public or link_read else None
+        )
     elif current_user is not None:
         # Compute access, not keeping one worked out for whoever this
         # instance was last fetched for in the same session
@@ -351,7 +395,7 @@ def get_project(
                 _resolve_github_collaborator_access(
                     session, project, current_user
                 )
-        if is_public and project.current_user_access is None:
+        if (is_public or link_read) and project.current_user_access is None:
             project.current_user_access = "read"
         if project.current_user_access is None:
             raise HTTPException(403)
@@ -715,22 +759,28 @@ def get_repo_projects(session: Session, git_repo_url: str) -> list[Project]:
     another owner's, rather than the repo's.
     """
     url = git_repo_url.lower().removesuffix(".git")
-    return list(
-        session.exec(
-            select(Project)
-            .where(
-                sqlalchemy.func.lower(Project.git_repo_url).in_(
-                    [url, f"{url}.git"]
-                )
+    repo = app.github.parse_github_repo(git_repo_url)
+    stored = sqlalchemy.func.lower(Project.git_repo_url)
+    projects = session.exec(
+        select(Project)
+        .where(
+            stored.contains(repo, autoescape=True)
+            if repo
+            else stored.in_([url, f"{url}.git"])
+        )
+        .where(
+            or_(
+                col(Project.superproject_id).is_(None),
+                col(Project.path).is_not(None),
             )
-            .where(
-                or_(
-                    col(Project.superproject_id).is_(None),
-                    col(Project.path).is_not(None),
-                )
-            )
-        ).all()
-    )
+        )
+    ).all()
+    # A GitHub URL is saved in many forms, and SQL can't parse them
+    return [
+        p
+        for p in projects
+        if not repo or app.github.parse_github_repo(p.git_repo_url) == repo
+    ]
 
 
 def top_level_clause() -> Any:

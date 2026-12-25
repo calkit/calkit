@@ -103,6 +103,14 @@ dev-reset-user: dotenv ## Delete the dev user and their projects (DEV_USER_EMAIL
 	@test -n "$(or $(EMAIL),$(DEV_USER_EMAIL))" || (echo "Set DEV_USER_EMAIL in .env or pass EMAIL=you@example.com"; exit 1)
 	${DOCKER_COMPOSE_DEV} run --rm --no-deps -T backend python scripts/delete-user.py $(or $(EMAIL),$(DEV_USER_EMAIL))
 
+# For a migration amended in place, as a PR's one is. A database behind head
+# only catches up, so a migration from main is never rolled back.
+.PHONY: redo-db-migration
+redo-db-migration: dotenv ## Roll back latest DB migration and apply it again (loses what it added).
+	${DOCKER_COMPOSE_DEV} run --rm --no-deps -T prestart bash -c \
+		'if alembic current | grep -q "(head)"; then alembic downgrade -1; fi \
+		&& alembic upgrade head'
+
 .PHONY: format
 format: ## Format all code (runs every pre-commit hook over all files).
 	@uvx prek run --all-files

@@ -477,6 +477,10 @@ interface PdfAnnotatorProps {
   toolbarAction?: ReactNode
   // Built from LaTeX, so comments live in its source rather than here
   latex?: boolean
+  // How comments are made, if not as usual, e.g., held on the hub for
+  // review, and those to show too
+  onComment?: (text: string, highlight: CommentHighlight) => Promise<unknown>
+  extraHighlights?: AnnotationHighlight[]
   // Where to show the PDF's outline rather than in its toolbar
   contentsContainer?: HTMLElement | null
   // The outline's section shown, by title, and when another is picked
@@ -500,6 +504,8 @@ export default function PdfAnnotator({
   contentsContainer,
   section,
   onSectionChange,
+  onComment,
+  extraHighlights,
 }: PdfAnnotatorProps) {
   const { user } = useAuth()
   const queryClient = useQueryClient()
@@ -634,8 +640,9 @@ export default function PdfAnnotator({
         ...comments
           .filter((c) => showResolved || !c.resolved)
           .map(commentToHighlight),
+        ...(extraHighlights ?? []),
       ].filter((h): h is AnnotationHighlight => h !== null),
-    [latex, latexThreads, comments, showResolved],
+    [latex, latexThreads, comments, showResolved, extraHighlights],
   )
 
   const handleAddHighlight = useCallback(
@@ -644,6 +651,7 @@ export default function PdfAnnotator({
         position: newHighlight.position as unknown as Record<string, unknown>,
         content: newHighlight.content as unknown as Record<string, unknown>,
       } as CommentHighlight
+      if (onComment) return onComment(commentText, highlight)
       if (latex) {
         return latexComments.post.mutateAsync({
           comment: commentText,
@@ -657,7 +665,7 @@ export default function PdfAnnotator({
         create_github_issue: createIssue,
       })
     },
-    [latex, latexComments.post, postMutation],
+    [latex, latexComments.post, postMutation, onComment],
   )
 
   const onSelectionFinished: OnSelectionFinished = useCallback(
@@ -672,13 +680,16 @@ export default function PdfAnnotator({
           ? selection.getRangeAt(0).getBoundingClientRect()
           : null
       transformSelection()
-      const canComment = latex
-        ? !!latexComments.query.data?.can_comment
-        : !!user
+      const canComment = onComment
+        ? true
+        : latex
+          ? !!latexComments.query.data?.can_comment
+          : !!user
       return canComment ? (
         <AddCommentTip
           anchor={anchor}
           defaultCreateIssue={!latex}
+          hideIssueCheckbox={!!onComment}
           onConfirm={async (text, createIssue) => {
             await handleAddHighlight(
               { position, content, comment: { text, emoji: "" } },
@@ -691,7 +702,7 @@ export default function PdfAnnotator({
         />
       ) : null
     },
-    [user, latex, latexComments.query.data, handleAddHighlight],
+    [user, latex, latexComments.query.data, handleAddHighlight, onComment],
   )
 
   const highlightTransform: HighlightTransform = useCallback(

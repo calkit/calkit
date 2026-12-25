@@ -118,13 +118,16 @@ def clone(project_id: str, token: str) -> git.Repo:
 
 @contextmanager
 def lock(
-    project_id: str, print_info: Callable[[str], None] = print
+    project_id: str,
+    print_info: Callable[[str], None] = print,
+    wait: bool = True,
 ) -> Iterator[None]:
     """Hold an exclusive lock on the local clone of an Overleaf project.
 
     Syncs reset the clone and copy files into it, so two at once could wipe
     each other's files or record Overleaf edits as synced without pulling
     them. The OS releases the lock if its process dies, so it can't go stale.
+    Without ``wait``, one that's held raises ``filelock.Timeout``.
     """
     from filelock import FileLock, Timeout
 
@@ -134,6 +137,8 @@ def lock(
     try:
         file_lock.acquire(timeout=0)
     except Timeout:
+        if not wait:
+            raise
         print_info("Waiting for another Overleaf sync of this project")
         file_lock.acquire()
     try:
@@ -173,7 +178,32 @@ def get_repo(project_id: str, token: str) -> git.Repo:
     return repo
 
 
-def pull(repo: git.Repo) -> None:
+def _fetch(repo: git.Repo, timeout: float) -> None:
+    """Fetch from Overleaf, giving up after ``timeout`` seconds, which
+    GitPython can't do on Windows.
+    """
+    import subprocess
+
+    cmd = ["git", "fetch", "origin"]
+    # Not a pipe, which would be waited on until what Git started exits too
+    with tempfile.TemporaryFile() as stderr:
+        res = subprocess.run(
+            cmd,
+            cwd=repo.working_dir,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=stderr,
+            timeout=timeout,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"},
+        )
+        if res.returncode:
+            stderr.seek(0)
+            raise git.GitCommandError(
+                cmd, res.returncode, stderr.read().decode(errors="replace")
+            )
+
+
+def pull(repo: git.Repo, timeout: float | None = None) -> None:
     """Update the local clone of an Overleaf project to match Overleaf.
 
     The clone is only a cache, so anything left in it by an interrupted or
@@ -181,7 +211,10 @@ def pull(repo: git.Repo) -> None:
     than merged, since merging can fail and block every later pull.
     """
     try:
-        repo.git.fetch("origin")
+        if timeout is None:
+            repo.git.fetch("origin")
+        else:
+            _fetch(repo, timeout)
     except git.GitCommandError as e:
         raise _git_error(e, "pull")
     repo.git.reset("--hard", "@{upstream}")
@@ -263,18 +296,30 @@ class WebClient:
             )
         return match.group(1)
 
-    def download(self, project_id: str) -> bytes:
-        """Download a project's files as a zip archive."""
+    def download(self, project_id: str, timeout: float = 300) -> bytes:
+        """Download a project's files as a zip archive, giving up after
+        about ``timeout`` seconds.
+        """
+        import time
+
+        start = time.monotonic()
         resp = self.http.get(
-            f"{self.url}/project/{project_id}/download/zip", timeout=300
+            f"{self.url}/project/{project_id}/download/zip",
+            timeout=timeout,
+            stream=True,
         )
         self._check(resp, "download the project")
-        if not resp.content.startswith(b"PK"):
+        content = b""
+        for chunk in resp.iter_content(1 << 20):
+            content += chunk
+            if time.monotonic() - start > timeout:
+                resp.close()
+                raise TimeoutError("Downloading from Overleaf took too long")
+        if not content.startswith(b"PK"):
             raise AuthError(
                 "Overleaf didn't send the project's files.\n"
                 + SESSION_REJECTED_ADVICE
             )
-        content: bytes = resp.content
         return content
 
     def create_project(self, name: str) -> str:
@@ -415,6 +460,7 @@ def pull_mirror(
     client: WebClient | None,
     project_id: str,
     files: dict[str, bytes] | None = None,
+    timeout: float = 300,
 ) -> None:
     """Commit Overleaf's current files to the mirror if they've changed.
 
@@ -429,7 +475,9 @@ def pull_mirror(
     if files is None:
         if client is None:
             raise ValueError("Either a client or files are needed")
-        archive = zipfile.ZipFile(io.BytesIO(client.download(project_id)))
+        archive = zipfile.ZipFile(
+            io.BytesIO(client.download(project_id, timeout))
+        )
         files = {
             entry.filename: archive.read(entry)
             for entry in archive.infolist()
@@ -858,9 +906,9 @@ def get_sync_info(
     overleaf_info = {}
     # If we have any publications synced with Overleaf, get those and remove
     # from calkit.yaml if desired, since that's legacy behavior
-    pubs = ck_info.get("publications", [])
+    pubs = ck_info.get("publications") or []
     for pub in pubs:
-        if "overleaf" in pub:
+        if isinstance(pub, dict) and pub.get("overleaf"):
             pub_overleaf = pub.pop("overleaf")
             pub_wdir = pub_overleaf.get("wdir")
             if not pub_wdir:
@@ -873,23 +921,29 @@ def get_sync_info(
     info_path = get_sync_info_fpath(wdir=wdir)
     if os.path.isfile(info_path):
         with open(info_path) as f:
-            ol_info_private = json.load(f)
+            try:
+                ol_info_private = json.load(f)
+            except ValueError as e:
+                raise ValueError(
+                    f"{info_path} can't be read, e.g., since it has Git "
+                    f"merge conflicts: {e}"
+                )
         for k, v in ol_info_private.items():
             if k not in overleaf_info:
                 overleaf_info[k] = {}
             for k1, v1 in v.items():
                 overleaf_info[k][k1] = v1
     # Override with any values defined in calkit.yaml
-    if "overleaf_sync" in ck_info:
+    if ck_info.get("overleaf_sync"):
         ol_info_ck = deepcopy(ck_info["overleaf_sync"])
         for k, v in ol_info_ck.items():
             if k not in overleaf_info:
                 overleaf_info[k] = {}
-            for k1, v1 in v.items():
+            for k1, v1 in (v or {}).items():
                 overleaf_info[k][k1] = v1
     # Iterate through and fix data if necessary
     for synced_dir, dirinfo in overleaf_info.items():
-        if "url" in dirinfo:
+        if dirinfo.get("url"):
             dirinfo["project_id"] = project_id_from_url(dirinfo["url"])
     if fix_legacy:
         overleaf_sync_for_ck_info = ck_info.get("overleaf_sync", {})

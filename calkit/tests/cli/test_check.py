@@ -2625,6 +2625,27 @@ def test_check_stage_runs(tmp_dir):
     assert "f" in calkit.read_stage_runs()
     assert calkit.read_stage_runs()["a"] == a_run
     subprocess.check_call(check)
+    # An iterated one whose items compile to stages of their own is skipped
+    # the same way
+    for name in ["x", "y"]:
+        with open(f"f-{name}.txt", "w") as f:
+            f.write("trained elsewhere\n")
+        with open(f"f-{name}-outputs.txt", "w") as f:
+            f.write(f"f-{name}.txt\n")
+    ck_info["pipeline"]["stages"]["f"] = {
+        "kind": "shell-command",
+        "command": "echo f > f-{n}.txt",
+        "environment": "_system",
+        "iterate_over": [{"arg_name": "n", "values": ["x", "y"]}],
+        "outputs": [{"kind": "list-file", "path": "f-{n}-outputs.txt"}],
+        "frozen": True,
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    subprocess.check_call(["calkit", "run"])
+    assert "f[x]" in calkit.dvc.read_lock_stages()
+    assert "f[x]" not in calkit.read_stage_runs()
+    subprocess.check_call(check)
     del ck_info["pipeline"]["stages"]["f"]
     with open("calkit.yaml", "w") as f:
         calkit.ryaml.dump(ck_info, f)

@@ -8,6 +8,7 @@ import { load as yamlLoad } from "js-yaml"
 
 import { ProjectsService, type Publication } from "../client"
 import {
+  type CommentPlace,
   type ComponentRef,
   type DocumentEngine,
   type SetupChange,
@@ -71,6 +72,25 @@ export function getMystSourcePath(publication: Publication): string | null {
     (p) => p.startsWith(prefix) && p.endsWith(".md"),
   )
   return docs.find((p) => p === `${prefix}index.md`) ?? docs[0] ?? null
+}
+
+// On what's selected, if it can be highlighted, in the block it's in
+function placeComment(text: string, from: number, to: number): CommentPlace {
+  const lines = text.split("\n")
+  const line = text.slice(0, from).split("\n").length
+  const selected = text.slice(from, to).replace(/\s+/g, " ").trim()
+  const highlight =
+    selected && !/[*_`[\]{}<>$\\]/.test(selected) ? selected : null
+  // Which time the highlight appears in its block
+  const start = markdownBlockStart(lines, line) ?? line
+  const blockFrom = lines
+    .slice(0, start - 1)
+    .reduce((n, l) => n + l.length + 1, 0)
+  const occ = highlight
+    ? text.slice(blockFrom, from).replace(/\s+/g, " ").split(highlight).length -
+      1
+    : 0
+  return { line, highlight, occ }
 }
 
 const getKeys = (threads: TexThread[]) =>
@@ -268,21 +288,10 @@ export const mystEngine: DocumentEngine = {
     },
     // Above the block the cursor is in, on what's selected when it reads
     // the same rendered, i.e., has no Markdown in it
+    place: placeComment,
     add(text, from, to, entry) {
       const lines = text.split("\n")
-      const line = text.slice(0, from).split("\n").length
-      const selected = text.slice(from, to).replace(/\s+/g, " ").trim()
-      const highlight =
-        selected && !/[*_`[\]{}<>$\\]/.test(selected) ? selected : null
-      // Which time the highlight appears in its block
-      const start = markdownBlockStart(lines, line) ?? line
-      const blockFrom = lines
-        .slice(0, start - 1)
-        .reduce((n, l) => n + l.length + 1, 0)
-      const occ = highlight
-        ? text.slice(blockFrom, from).replace(/\s+/g, " ").split(highlight)
-            .length - 1
-        : 0
+      const { line, highlight, occ } = placeComment(text, from, to)
       return addComment(lines, line, {
         entries: [entry],
         highlight,

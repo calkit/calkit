@@ -980,6 +980,25 @@ def test_provenance_records(tmp_path: Path) -> None:
     assert get_text(records["ref:liu2025:other"]["provenance"]["summary"]) == (
         "⛔ Not recorded for its reference"
     )
+    # An iterated stage's item is shown by its name, however it compiles,
+    # with its stage's kind, environment, and script
+    stage_defs = ck_info["pipeline"]["stages"]
+    stage_defs["clean"]["iterate_over"] = [{"arg_name": "n", "values": ["a"]}]
+    lock_stages["clean[a]"] = lock_stages.pop("clean")
+    dvc_stages["clean[a]"] = dvc_stages.pop("clean")
+    records = get_records(text, statuses={"clean[a]": stale})["components"]
+    for path in ["figures/plot.svg", "data/clean.csv"]:
+        view = get_text(records[path]["provenance"]["view"])
+        assert "Stage clean@a (python-script), environment py" in view
+        assert "Runs scripts/clean.py" in view
+        assert '[["clean@a"]]' in get_graph(records[path]["provenance"])
+        assert "clean[a]" not in json.dumps(records[path])
+    assert "stage clean@a" in get_text(
+        records["figures/plot.svg"]["provenance"]["view"]
+    )
+    assert get_text(records["data/clean.csv"]["provenance"]["summary"]) == (
+        "⚠️ Out of date: scripts/clean.py modified"
+    )
     # Written where what renders it reads it
     assert calkit.quarto.get_provenance_path("pub/report.qmd") == (
         ".calkit/local/provenance/pub/report.qmd.json"
@@ -1577,6 +1596,12 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert parse_comments(f"A {rendered}.\n")[0].entries[0].author == (
         "Eve {\u200b{< include ../x >}}"
     )
+    # Nor can a comment's text run inline code, which knitr and Jupyter
+    # run even with its backticks escaped, or a shortcode
+    rendered = QuartoComment(
+        [CommentEntry("Eve", "See `r system('x')` and {{< env HOME >}}")]
+    ).render()
+    assert "`" not in rendered and "{{" not in rendered
     out, added = add_comment(
         doc, 2, QuartoComment([CommentEntry("Me", "Hm.")])
     )
@@ -1633,7 +1658,7 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             1,
             None,
             "Not ` here",
-            'Run `ls` now.\n[>> Not \\` here]{author="Me"}',
+            'Run `ls` now.\n[>> Not \u02cb here]{author="Me"}',
         ),
         # Markup in the text is escaped, so it can't break the document
         (
@@ -1666,7 +1691,9 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             QuartoComment([CommentEntry("Me", msg)], highlight=highlight),
         )
         assert out == expected
-        assert parse_comments(out)[0].entries[0].text == msg
+        # As written, but for backticks
+        text = parse_comments(out)[0].entries[0].text
+        assert text == msg.replace("`", "\u02cb")
     for line, highlight in [(99, None), (3, "absent"), (3, "a [b]")]:
         with pytest.raises(ValueError):
             add_comment(
@@ -1681,6 +1708,98 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             add_comment(fm_doc, line, QuartoComment([CommentEntry("Me", "x")]))
     out, _ = add_comment(fm_doc, 4, QuartoComment([CommentEntry("Me", "x")]))
     assert out == '---\ntitle: T\n---\nText.\n[>> x]{author="Me"}\n'
+    # One on nothing goes at the top, in a paragraph of its own under any
+    # front matter
+    for doc_, expected in [
+        (fm_doc, '---\ntitle: T\n---\n\n[>> x]{author="Me"}\n\nText.\n'),
+        (
+            "---\ntitle: T\n---\n\nText.\n",
+            '---\ntitle: T\n---\n\n[>> x]{author="Me"}\n\nText.\n',
+        ),
+        ("Text.\n", '[>> x]{author="Me"}\n\nText.\n'),
+        # Front matter that ends in dots, or has Windows line endings
+        (
+            "---\ntitle: T\n...\nText.\n",
+            '---\ntitle: T\n...\n\n[>> x]{author="Me"}\n\nText.\n',
+        ),
+        (
+            "---\r\ntitle: T\r\n---\r\nText.\r\n",
+            '---\r\ntitle: T\r\n---\r\n\n[>> x]{author="Me"}\n\nText.\r\n',
+        ),
+    ]:
+        out, added = add_comment(
+            doc_, 0, QuartoComment([CommentEntry("Me", "x")])
+        )
+        assert out == expected
+        assert out.split("\n")[added.line - 1] == '[>> x]{author="Me"}'
+    # A name can't run code either, by a backtick or a shortcode, however
+    # many braces it's given
+    named = QuartoComment(
+        [CommentEntry("`r 1` {{{< env HOME >}} {{{{x", "x")]
+    ).render()
+    assert "`" not in named and "{{" not in named
+    # A reply stays on its thread's line where a new one would break a
+    # block: a table's row, or a heading that's underlined
+    for doc_ in (
+        'a | b [>> Why?]{#c-1 author="A"}\n--|--\n1 | 2\n',
+        'Head [>> Why?]{#c-1 author="A"}\n====\n\nText.\n',
+    ):
+        found = find_comment(doc_, id="c-1")
+        assert found is not None
+        found.entries.append(CommentEntry("B", "Yes."))
+        assert (
+            write_comment(doc_, found)
+            .split("\n")[0]
+            .endswith(
+                '[>> Why?]{#c-1 author="A"}[>> Yes.]{reply-to="c-1" author="B"}'
+            )
+        )
+    # Replies each go on a line of their own where the thread ends its
+    # line, indented to stay in a list item, and are read back with it
+    doc = (
+        'Text.\n[>> Why?]{#c-1 author="A"}\n\n'
+        '- one [>> Hm.]{#c-2 author="A"}\n- two\n\n'
+        '# Head [>> No.]{#c-3 author="A"}\n\n'
+        'A [>> mid]{#c-4 author="A"} line.\n'
+    )
+    for id in ("c-1", "c-2", "c-3", "c-4"):
+        found = find_comment(doc, id=id)
+        assert found is not None
+        found.entries += [CommentEntry("B", "Yes."), CommentEntry("C", "OK.")]
+        doc = write_comment(doc, found)
+        assert (found.end_line - found.line) == (
+            2 if found.id in ("c-1", "c-2") else 0
+        )
+    assert doc == (
+        'Text.\n[>> Why?]{#c-1 author="A"}\n'
+        '[>> Yes.]{reply-to="c-1" author="B"}\n'
+        '[>> OK.]{reply-to="c-1" author="C"}\n\n'
+        '- one [>> Hm.]{#c-2 author="A"}\n'
+        '  [>> Yes.]{reply-to="c-2" author="B"}\n'
+        '  [>> OK.]{reply-to="c-2" author="C"}\n- two\n\n'
+        '# Head [>> No.]{#c-3 author="A"}[>> Yes.]{reply-to="c-3" author="B"}'
+        '[>> OK.]{reply-to="c-3" author="C"}\n\n'
+        'A [>> mid]{#c-4 author="A"}[>> Yes.]{reply-to="c-4" author="B"}'
+        '[>> OK.]{reply-to="c-4" author="C"} line.\n'
+    )
+    threads = parse_comments(doc)
+    assert [(c.id, c.line, c.end_line, len(c.entries)) for c in threads] == [
+        ("c-1", 2, 4, 3),
+        ("c-2", 6, 8, 3),
+        ("c-3", 11, 11, 3),
+        ("c-4", 13, 13, 3),
+    ]
+    # Written again unchanged, resolved in place, and deleted whole
+    assert write_comment(doc, threads[0]) == doc
+    threads[1].resolved = True
+    resolved = write_comment(doc, threads[1])
+    assert resolved.count("\n") == doc.count("\n")
+    assert [len(c.entries) for c in parse_comments(resolved)] == [3, 3, 3, 3]
+    assert delete_comment(doc, threads[1]).split("\n")[5:7] == [
+        "- one",
+        "- two",
+    ]
+    assert delete_comment(doc, threads[0]).startswith("Text.\n\n\n- one")
     # Calkit's filter is listed as the hub's editor lists it, unless it's
     # listed already, or the filters are written where it can't go
     for text, expected, problem in [

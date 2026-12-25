@@ -13,6 +13,7 @@ import app.dvc
 import app.github
 import app.projects
 import app.storage
+from app.config import settings
 from app.models import Account, Project, StorageResource
 from app.storage import ProjectStorage
 
@@ -1946,3 +1947,43 @@ def test_dvc_dir_out_resolves_after_being_pushed(
     )
     assert res.ck_info == {}
     assert res.dvc_lock_outs["app/index.html"]["md5"] == file_md5
+
+
+def test_get_repo_projects_url_forms(db: Session) -> None:
+    repo = f"o{uuid.uuid4().hex[:8]}/my_repo"
+    forms = [
+        f"https://github.com/{repo}",
+        f"http://github.com/{repo}.git",
+        f"https://www.github.com/{repo.upper()}",
+        f"https://github.com/{repo}/",
+        f"git@github.com:{repo}.git",
+        f"ssh://git@github.com/{repo}",
+    ]
+    # Same prefix, or "_" read as a wildcard, is another repo
+    others = [
+        f"https://github.com/{repo}-2",
+        f"https://github.com/{repo.replace('_', 'x')}",
+        f"https://gitlab.com/{repo}",
+    ]
+    user = app.users.get_user_by_email(
+        session=db, email=settings.FIRST_SUPERUSER
+    )
+    assert user is not None
+    account = user.account
+    ids = {}
+    for n, url in enumerate(forms + others):
+        project = Project(
+            id=uuid.uuid4(),
+            name=f"url-form-{repo[:9]}-{n}",
+            title="url form",
+            git_repo_url=url,
+            owner_account_id=account.id,
+            owner_account=account,
+        )
+        db.add(project)
+        ids[url] = project.id
+    db.commit()
+    for url in forms:
+        assert {p.id for p in app.projects.get_repo_projects(db, url)} == {
+            ids[u] for u in forms
+        }

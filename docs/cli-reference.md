@@ -4696,7 +4696,7 @@ Options:
 
 Move paths between Git and DVC storage without rerunning anything.
 
-A pipeline output's storage is changed where the pipeline declares it, e.g., an output's 'storage' or a LaTeX stage's 'pdf_storage', and a file added on its own is added again with the other system. Either way it's untracked from where it was, so it isn't left in both. The tracking changes are staged, and calkit.yaml and dvc.yaml are left to commit.
+A pipeline output's storage is changed where the pipeline declares it, e.g., an output's 'storage' or a LaTeX stage's 'pdf_storage', and a file added on its own is added again with the other system. Either way it's untracked from where it was, so it isn't left in both. The changes are committed, leaving out anything else already staged. With --no-commit, the tracking changes are staged, and calkit.yaml and dvc.yaml are left to commit.
 
 Usage:
 
@@ -4712,9 +4712,10 @@ Arguments:
 
 Options:
 
-| Option       | Type | Required | Default | Description                      |
-| ------------ | ---- | -------- | ------- | -------------------------------- |
-| `--to`, `-t` | str  | yes      |         | Where to store them: git or dvc. |
+| Option        | Type    | Required | Default | Description                      |
+| ------------- | ------- | -------- | ------- | -------------------------------- |
+| `--to`, `-t`  | str     | yes      |         | Where to store them: git or dvc. |
+| `--no-commit` | boolean | no       | False   | Do not commit changes to repo.   |
 
 <a id="subcommand-update-dataset"></a>
 

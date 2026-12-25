@@ -1019,7 +1019,8 @@ def post_project(
     # Detect owner and repo name from Git repo URL
     # TODO: This should be generalized to not depend on GitHub?
     repo_match = re.fullmatch(
-        r"/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/?", parsed_git_url.path
+        r"/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?",
+        parsed_git_url.path,
     )
     if repo_match is None or parsed_git_url.query or parsed_git_url.fragment:
         raise HTTPException(

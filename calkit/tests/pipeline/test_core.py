@@ -3587,6 +3587,72 @@ def test_translate_run_targets(tmp_dir):
     assert parent == ["fit[a]", "fit[b c]", "fit[b c]", "sweep@a"]
 
 
+def test_get_gated_stages_finding_paths(tmp_dir):
+    def get_gated(**stages: dict) -> set[str]:
+        gated, errors = calkit.pipeline.get_gated_stages(
+            {
+                "pipeline": {
+                    "stages": {
+                        name: {
+                            "kind": "shell-command",
+                            "environment": "_system",
+                        }
+                        | stage
+                        for name, stage in stages.items()
+                    }
+                }
+            },
+            interactive=False,
+        )
+        assert not errors
+        return set(gated)
+
+    iterate_over = [
+        {"arg_name": "app", "values": ["git", "calkit-test-no-such-app"]}
+    ]
+    up = {
+        "command": "up",
+        "requirements": ["calkit-test-no-such-app"],
+        "outputs": ["up.txt"],
+    }
+    each_up = {
+        "command": "up {app}",
+        "requirements": ["{app}"],
+        "iterate_over": iterate_over,
+        "outputs": ["up-{app}.txt"],
+    }
+    # A stage detecting what a skipped one makes, or reading a file listing
+    # it, can't run either, nor can what comes after
+    os.makedirs(".calkit/detected-inputs")
+    with open(".calkit/detected-inputs/down.json", "w") as f:
+        json.dump({"inputs": ["up.txt"]}, f)
+    with open("list.txt", "w") as f:
+        f.write("up.txt\n")
+    last = {"command": "last", "inputs": ["down.txt"]}
+    for down in [
+        {"detect_inputs": True},
+        {"inputs": [{"kind": "list-file", "path": "list.txt"}]},
+    ]:
+        down |= {"command": "down", "outputs": ["down.txt"]}
+        assert get_gated(up=up, down=down, last=last) == {"up", "down", "last"}
+    # Only the items taking a skipped item's outputs are, however it's
+    # compiled, or all of them if the whole stage is skipped
+    down = {
+        "command": "down {app}",
+        "iterate_over": iterate_over,
+        "inputs": [{"from_stage_outputs": "up@{app}"}],
+    }
+    for detects in (False, True):
+        each_up["detect_inputs"] = detects
+        assert get_gated(up=each_up, down=down) == {
+            "up@calkit-test-no-such-app",
+            "down@calkit-test-no-such-app",
+        }
+        assert get_gated(
+            up=each_up | {"requirements": up["requirements"]}, down=down
+        ) == {"up", "down@git", "down@calkit-test-no-such-app"}
+
+
 def test_get_upstream_stages_by_project(tmp_dir):
     subprocess.check_call(["git", "init", "-q"])
     subprocess.check_call(["dvc", "init", "-q"])
@@ -3664,6 +3730,28 @@ def test_get_upstream_stages_by_project(tmp_dir):
         ck_info=ck_info, targets=sorted(upstream["."] or [])
     )[0]
     assert names == ["py-b"]
+    # As is one that compiles to a stage of its own. Detecting inputs takes
+    # no environment, except for MATLAB code, which takes every item's.
+    ck_info["pipeline"]["stages"]["found"] = ck_info["pipeline"]["stages"][
+        "fit"
+    ] | {"kind": "shell-command", "detect_inputs": True}
+    calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    upstream = calkit.pipeline.get_upstream_stages_by_project(
+        ["found@py-b"], ck_info=ck_info
+    )
+    assert upstream == {".": {"found[py-b]", "found/detect-inputs", "prep"}}
+    for detect_inputs, targets, env_names in [
+        (True, upstream["."], ["py-b"]),
+        (True, ["found/detect-inputs"], []),
+        (["post.m"], ["found/detect-inputs"], ["py-a", "py-b"]),
+    ]:
+        ck_info["pipeline"]["stages"]["found"]["detect_inputs"] = detect_inputs
+        names = calkit.environments.get_pipeline_env_names(
+            ck_info=ck_info, targets=sorted(targets or [])
+        )[0]
+        assert names == env_names
+    del ck_info["pipeline"]["stages"]["found"]
+    calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
     # A stage working in an isolated subproject's folder doesn't run its
     # pipeline, but its wrapper does
     upstream = calkit.pipeline.get_upstream_stages_by_project(
@@ -7537,6 +7625,27 @@ def test_get_unmet_run_requirements():
     assert calkit.pipeline.get_unmet_run_requirements(ck_info, stage_runs) == {
         "sim-matlab": ["MATLAB R2025b (needs R2024a or >=R2026a)"]
     }
+    # An item is judged by its own values, however its stage compiles, and
+    # detecting inputs isn't by what running the stage needs
+    for detect_inputs, run_name in [
+        (False, "each@pandoc"),
+        (True, "each[pandoc]"),
+    ]:
+        each = {
+            "kind": "shell-command",
+            "command": "echo",
+            "environment": "_system",
+            "requirements": ["{app}>=3.8"],
+            "iterate_over": [{"arg_name": "app", "values": ["pandoc", "git"]}],
+            "detect_inputs": detect_inputs,
+        }
+        assert calkit.pipeline.get_unmet_run_requirements(
+            {"pipeline": {"stages": {"each": each}}},
+            {
+                run_name: {"requirements": {"apps": {"pandoc": "3.1"}}},
+                "each/detect-inputs": {"calkit_version": "0.40.0"},
+            },
+        ) == {run_name: ["pandoc 3.1 (needs >=3.8)"]}
     # Status shows them as a reason, making the outputs stale
     stale = calkit.pipeline.StaleStage.from_status_data(
         [{"unmet requirements": ["pandoc 3.1 (needs >=3.8)"]}],
@@ -7574,12 +7683,28 @@ def test_fold_generated_stale_stages(tmp_dir):
         ("/detect-inputs", None, "/detect-inputs"),
         ("[a]", None, "[a]"),
         ("fit[]", None, "fit[]"),
+        # Items of DVC's own iterated stages, whatever their values end with
+        ("fit@T[K]", None, "fit@T[K]"),
+        ("sub:fit@T[K]", None, "sub:fit@T[K]"),
+        ("fit@a/detect-inputs", None, "fit@a/detect-inputs"),
     ]:
         assert parse(name) == parsed, name
         assert shown(name) == shown_name, name
     assert calkit.pipeline.get_calkit_stage_name("fit[a]") == "fit"
     assert calkit.pipeline.get_calkit_stage_name("fit/detect-inputs") == "fit"
     assert calkit.pipeline.get_item_stage_name("fit", "a b") == "fit[a b]"
+    # DVC's stages are found from the names they're shown as
+    dvc_names = ["fit/detect-inputs", "fit[a]", "fit[b]", "m@a", "s:fit[a]"]
+    for name, found in [
+        ("fit", ["fit[a]", "fit[b]"]),
+        ("fit@a", ["fit[a]"]),
+        ("fit[a]", ["fit[a]"]),
+        ("fit@c", []),
+        ("m@a", ["m@a"]),
+        ("m", []),
+        ("s:fit", ["s:fit[a]"]),
+    ]:
+        assert calkit.pipeline.find_dvc_stage_names(name, dvc_names) == found
     stage = {
         "kind": "python-script",
         "script_path": "run.py",
@@ -7648,6 +7773,14 @@ def test_fold_generated_stale_stages(tmp_dir):
     assert fold(
         {"sub:fit/detect-inputs": {"modified_inputs": ["sub/mod_a.py"]}}
     ) == {"sub:fit@a b": {"modified_inputs": ["sub/mod_a.py"]}}
+    # Or to the item that was missing one that's there now
+    with open(".calkit/detected-inputs/fit/c.json", "w") as f:
+        json.dump({"inputs": [], "missing": ["new.csv"]}, f)
+    changed = {"fit/detect-inputs": {"modified_command": True}}
+    assert set(fold(changed)) == {"fit@a b", "fit@c"}
+    with open("new.csv", "w") as f:
+        f.write("")
+    assert set(fold(changed)) == {"fit@c"}
 
 
 def test_expand_found_paths(tmp_dir):
@@ -7733,6 +7866,40 @@ def test_expand_found_paths(tmp_dir):
     assert made_stages["sim/detect-inputs"]["inputs"][-1] == "src/gone.m"
     assert made_stages["sim/detect-inputs"]["command"] == detect["command"]
     assert made_stages["sim"]["inputs"][-1] == "src/gone.m"
+    # Or a subproject's does, or it's kept with DVC and only needs pulling
+    with open("src/gone.m.dvc", "w") as f:
+        f.write("outs:\n- path: gone.m\n")
+    assert expand(ck_info)["pipeline"]["stages"]["sim"]["inputs"][-1] == (
+        "src/gone.m"
+    )
+    os.remove("src/gone.m.dvc")
+    os.makedirs("src/calkit-sub")
+    with open("src/calkit-sub/calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {"pipeline": {"stages": {"gen": {"outputs": ["../gone.m"]}}}}, f
+        )
+    in_sub = ck_info | {"subprojects": [{"path": "src/calkit-sub"}]}
+    assert expand(in_sub)["pipeline"]["stages"]["sim"]["inputs"][-1] == (
+        "src/gone.m"
+    )
+    shutil.rmtree("src/calkit-sub")
+    # One missing when detection ran detects again once it's there
+    with open(".calkit/detected-inputs/sim.json", "w") as f:
+        json.dump({"inputs": [], "missing": ["src/gone.m"]}, f)
+    missing = expand(ck_info)["pipeline"]["stages"]
+    assert missing["sim/detect-inputs"]["command"] == detect["command"]
+    assert "src/gone.m" not in missing["sim"]["inputs"]
+    with open("src/gone.m", "w") as f:
+        f.write("")
+    appeared = expand(ck_info)["pipeline"]["stages"]
+    assert appeared["sim/detect-inputs"]["command"] != detect["command"]
+    os.remove("src/gone.m")
+    # A frozen stage's detection is frozen too, or left out if it never ran
+    frozen = json.loads(json.dumps(ck_info))
+    frozen["pipeline"]["stages"]["sim"]["frozen"] = True
+    assert expand(frozen)["pipeline"]["stages"]["sim/detect-inputs"]["frozen"]
+    os.remove(".calkit/detected-inputs/sim.json")
+    assert list(expand(frozen)["pipeline"]["stages"]) == ["sim"]
     # Detection reruns when what it runs changes, or the paths it runs with
     for change in [
         {"command": "run_sim(2)"},
@@ -7854,6 +8021,25 @@ def test_expand_found_paths(tmp_dir):
         "data.csv",
         ".calkit/detected-inputs/fit/b-1.json",
     ]
+    # Each item has its own file, though its values start or are spelled
+    # alike
+    for values, names in [
+        (
+            [{"site": "A", "n": 1}, {"site": "A", "n": 2}],
+            ["_arg00", "_arg01"],
+        ),
+        (["B", "b", "c"], ["B-df7e70e5", "b-3e23e816", "c"]),
+    ]:
+        units = calkit.pipeline.get_detect_units(
+            "fit",
+            {
+                "command": "run {row}",
+                "iterate_over": [{"arg_name": "row", "values": values}],
+            },
+        )
+        assert list(units) == [
+            f".calkit/detected-inputs/fit/{name}.json" for name in names
+        ]
     # Inputs and outputs listed in files are the stage's own, with the
     # files, written as they would be in the stage
     os.makedirs("cases/a")

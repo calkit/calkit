@@ -313,9 +313,13 @@ def skip_stages(
             return None
         if os.path.normpath(os.path.relpath(dvcfile.path)) != "dvc.yaml":
             return None
-        reason = reasons.get(
-            name, reasons.get(calkit.pipeline.get_calkit_stage_name(name))
-        )
+        reason = None
+        for reason_name in (
+            name,
+            calkit.pipeline.get_shown_stage_name(name),
+            calkit.pipeline.get_calkit_stage_name(name),
+        ):
+            reason = reason or reasons.get(reason_name)
         if reason is None:
             # A stage Calkit generated from another says which one
             match = re.match(
@@ -462,10 +466,10 @@ def force_stages(names: Collection[str]) -> Iterator[None]:
     """Run these stages in ``dvc repro`` while active, as ``--force`` would,
     without forcing the rest.
 
-    Keyed by the names DVC runs them under, e.g., ``stage@item``, in the
-    root ``dvc.yaml``. That's how a stage out of date for a reason DVC
-    can't see, e.g., a run with an app version its requirements no longer
-    allow, runs. Forced, its command runs rather than DVC restoring its
+    Keyed by the names DVC runs them under, e.g., ``stage@item``, or for a
+    subproject's, ``sub/dvc.yaml:stage``. That's how a stage out of date for
+    a reason DVC can't see, e.g., a run with an app version its requirements
+    no longer allow, runs. Forced, its command runs rather than DVC restoring its
     outputs from the run cache, since inputs and command are unchanged.
     """
     from dvc.stage import Stage
@@ -473,12 +477,7 @@ def force_stages(names: Collection[str]) -> Iterator[None]:
     original_reproduce = Stage.reproduce
 
     def reproduce(self: Any, *args: Any, **kwargs: Any) -> Any:
-        dvcfile = getattr(self, "dvcfile", None)
-        if (
-            getattr(self, "name", None) in names
-            and dvcfile is not None
-            and os.path.normpath(os.path.relpath(dvcfile.path)) == "dvc.yaml"
-        ):
+        if getattr(self, "name", None) and self.addressing in names:
             kwargs["force"] = True
         return original_reproduce(self, *args, **kwargs)
 

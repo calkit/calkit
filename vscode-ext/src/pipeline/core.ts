@@ -366,6 +366,10 @@ export function parseGeneratedStageName(
 ): [string, string | undefined] | undefined {
   const prefix = name.slice(0, name.lastIndexOf(":") + 1);
   const bare = name.slice(prefix.length);
+  // An item of DVC's own iterated stages, whatever its value ends with
+  if (bare.includes("@")) {
+    return undefined;
+  }
   if (bare.endsWith(DETECT_INPUTS_SUFFIX) && bare !== DETECT_INPUTS_SUFFIX) {
     return [prefix + bare.slice(0, -DETECT_INPUTS_SUFFIX.length), undefined];
   }

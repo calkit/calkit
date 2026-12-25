@@ -3986,6 +3986,18 @@ def _stage_run_info_from_log_content(
                     )
                     .replace("'", "")
                 )
+                # One that failed without its command running, e.g., for a
+                # missing input, did after the one before it finished
+                if (
+                    current_stage_name not in (None, stage_name)
+                    and current_stage_status == "running"
+                ):
+                    add_stage_info(
+                        str(current_stage_name), "end_time", errored_timestamp
+                    )
+                    add_stage_info(
+                        str(current_stage_name), "status", "completed"
+                    )
                 add_stage_info(stage_name, "end_time", errored_timestamp)
                 add_stage_info(stage_name, "status", "failed")
                 break
@@ -5565,6 +5577,16 @@ def run(
         args, isolated_sp_targets = calkit.pipeline.translate_run_targets(
             deepcopy(targets), ck_info=ck_info
         )
+        # One in an isolated subproject is left for DVC to say it can't find
+        if downstream:
+            downstream = [
+                name
+                for target in downstream
+                for name in calkit.pipeline.translate_run_targets(
+                    [target], ck_info=ck_info
+                )[0]
+                or [target]
+            ]
     except ValueError as e:
         os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
         raise_error(str(e))
@@ -5656,32 +5678,45 @@ def run(
                 shown_as[f"{sp}/dvc.yaml:{sp_stage}"] = (
                     calkit.qualify_with_project(sp, sp_stage)
                 )
-    if on_clusters and not dry and not _mock_enabled():
-        # Only those the run reaches, as its targets and selectors, e.g.,
-        # --downstream, decide
-        parent_targets = [a for a in args if not a.startswith("--")]
+    # The stages named to DVC, without the arguments added to them below
+    parent_targets = [a for a in args if not a.startswith("--")]
+
+    def get_reached_names() -> set[str] | None:
+        """The stages this run reaches, as its targets and selectors, e.g.,
+        ``--downstream``, decide, by the names DVC has them under, those
+        they're shown as, and those in ``calkit.yaml``, or None if that
+        can't be known."""
+        # Targets only in isolated subprojects are run from their own DVC
+        # repos, and nothing here is
+        if isolated_sp_targets and not parent_targets:
+            return set()
         try:
-            # Targets only in isolated subprojects are run from their own DVC
-            # repos, and nothing here is
-            in_run = (
-                set()
-                if isolated_sp_targets and not parent_targets
-                else calkit.pipeline.get_stages_in_repro(
-                    parent_targets
-                    + ([pipeline] if pipeline is not None else [])
-                    + (downstream or []),
-                    recursive=recursive,
-                    pipeline=pipeline is not None,
-                    all_pipelines="--all-pipelines" in args,
-                    downstream=downstream is not None,
-                    single_item=single_item,
-                    glob=glob,
-                )
+            in_run = calkit.pipeline.get_stages_in_repro(
+                parent_targets
+                + ([pipeline] if pipeline is not None else [])
+                + (downstream or []),
+                recursive=recursive,
+                pipeline=pipeline is not None,
+                all_pipelines="--all-pipelines" in args,
+                downstream=downstream is not None,
+                single_item=single_item,
+                glob=glob,
             )
-            on_clusters = {n: m for n, m in on_clusters.items() if n in in_run}
         except Exception:
-            # Without knowing, assume it reaches them all
-            pass
+            return None
+        return (
+            in_run
+            | set(map(calkit.pipeline.get_shown_stage_name, in_run))
+            | set(map(calkit.pipeline.get_calkit_stage_name, in_run))
+        )
+
+    if on_clusters and not dry and not _mock_enabled():
+        # Without knowing which the run reaches, assume it's them all
+        reached = get_reached_names()
+        if reached is not None:
+            on_clusters = {
+                n: m for n, m in on_clusters.items() if n in reached
+            }
         try:
             would_run = calkit.pipeline.get_stages_that_would_run(
                 list(on_clusters), force=force, single_item=single_item
@@ -5908,6 +5943,18 @@ def run(
     unmet_run_requirements = calkit.pipeline.get_unmet_run_requirements(
         markdown.ck_info
     )
+    # A stage that failed last time may need a file added since that
+    # detection couldn't find, e.g., a function it calls, so its inputs are
+    # detected again
+    detect_again_path = os.path.join(
+        calkit.ensure_local_dir(), "detect-again.json"
+    )
+    try:
+        with open(detect_again_path, encoding="utf-8") as f:
+            to_detect_again = {str(name) for name in json.load(f)}
+    except (OSError, ValueError, TypeError):
+        to_detect_again = set()
+    to_force = set(unmet_run_requirements) | to_detect_again
     # What a stage can say about this run while it's going, e.g., a
     # document showing when the stages it's made from last ran, before
     # their runs are recorded at the end
@@ -5939,29 +5986,33 @@ def run(
             )
         return compiled
 
-    def get_stages_run_since(log_pos: int) -> tuple[set[str], int]:
-        # The stages that completed after a place in the log, and its end
+    def get_stages_run_since(log_pos: int) -> tuple[set[str], int, bool]:
+        # The stages that completed after a place in the log, its end, and
+        # whether a stage's command failed, rather than, e.g., an input of
+        # one being gone
         with open(log_fpath, encoding="utf-8", errors="replace") as f:
             log_text = f.read()
         info = _stage_run_info_from_log_content(
             log_text[log_pos:], run_finished=True
         )
+        completed = {
+            n for n, i in info.items() if i.get("status") == "completed"
+        }
+        # Forcing was for one run of each
+        to_force.difference_update(completed)
         return (
-            {n for n, i in info.items() if i.get("status") == "completed"},
+            completed,
             len(log_text),
+            "failed to run: " in log_text[log_pos:],
         )
 
     def get_find_targets() -> list[str]:
-        # This project's stages finding inputs that this run can reach,
-        # whose own inputs are all there, so they can run alone. A
+        # This project's stages finding the inputs of those this run
+        # reaches, whose own inputs are all there, so they can run alone. A
         # subproject's run in the pipeline's order instead, since DVC can't
         # be given one in another folder by a name with a slash in it.
         suffix = calkit.pipeline.DETECT_INPUTS_SUFFIX
-        reached = (
-            calkit.pipeline.get_stages_to_gate(list(targets))
-            if targets and not single_item
-            else None
-        )
+        reached = get_reached_names()
         find_targets = []
         try:
             with open("dvc.yaml", encoding="utf-8") as f:
@@ -5969,22 +6020,15 @@ def run(
         except OSError:
             return []
         for name, stage in stages.items():
-            # One whose stage is skipped is skipped with it
+            # One whose stage is skipped or frozen is too
             if (
                 not name.endswith(suffix)
+                or stage.get("frozen")
                 or name.removesuffix(suffix) in gated_stages
-            ):
-                continue
-            if targets and (
-                (
-                    single_item
-                    and name.removesuffix(suffix)
-                    not in {
-                        calkit.pipeline.get_calkit_stage_name(t)
-                        for t in targets
-                    }
+                or (
+                    reached is not None
+                    and name.removesuffix(suffix) not in reached
                 )
-                or (reached is not None and name not in reached)
             ):
                 continue
             if all(
@@ -6019,7 +6063,7 @@ def run(
             calkit.dvc.dvc_lock_timeout(calkit.dvc.DEFAULT_RUN_LOCK_TIMEOUT),
             calkit.dvc.skip_stages(gated_stages, skipped=skipped_stale),
             calkit.dvc.thaw_stages(thawed, force_only=force_only_thawed),
-            calkit.dvc.force_stages(set(unmet_run_requirements)),
+            calkit.dvc.force_stages(to_force),
         ):
             # Stages finding inputs that can run now do so first, alone, so
             # everything else runs in a pipeline compiled with what they
@@ -6038,7 +6082,7 @@ def run(
                     + (["--keep-going"] if keep_going else [])
                     + find_targets
                 )
-                ran_now, pass_start = get_stages_run_since(pass_start)
+                ran_now, pass_start, _ = get_stages_run_since(pass_start)
                 # Stages that don't wait on one that failed still run
                 if keep_going and res not in (0, None):
                     failed = True
@@ -6072,9 +6116,14 @@ def run(
             # finding inputs after another makes what it reads, so it's
             # compiled and run again until it doesn't
             n_passes = 1
-            while finds_paths and not dry and res in (0, None):
-                ran_now, pass_start = get_stages_run_since(pass_start)
-                if not ran_now:
+            while finds_paths and not dry:
+                ran_now, pass_start, command_failed = get_stages_run_since(
+                    pass_start
+                )
+                # An input can be gone because the pipeline changed, e.g.,
+                # one a file no longer lists, but a command that failed
+                # would again
+                if not ran_now or (res not in (0, None) and command_failed):
                     break
                 try:
                     dvc_stages = compile_pipeline()
@@ -6115,6 +6164,28 @@ def run(
         )
     else:
         failed = failed or res != 0
+    # Those whose inputs are detected again next time
+    if not dry:
+
+        def is_compiled(name: str) -> bool:
+            project, bare = calkit.dvc.split_lock_stage_name(name)
+            compiled = calkit.dvc.read_pipeline(project or ".") or {}
+            return bare in (compiled.get("stages") or {})
+
+        detect_again = {
+            name
+            for name in to_detect_again
+            if stage_run_info.get(name, {}).get("status") != "completed"
+        } | {
+            calkit.pipeline.get_calkit_stage_name(name)
+            + calkit.pipeline.DETECT_INPUTS_SUFFIX
+            for name, info in stage_run_info.items()
+            if info.get("status") == "failed"
+        }
+        detect_again = set(filter(is_compiled, detect_again))
+        if detect_again != to_detect_again:
+            with open(detect_again_path, "w", encoding="utf-8") as f:
+                json.dump(sorted(detect_again), f)
     # A skip is only fine when the project says the stage can't run here and
     # nobody asked for it by name, or for every stage with --strict
     targeted = {t.split("@")[0] for t in targets or []}
@@ -6396,10 +6467,14 @@ def run(
             # What it found for each requirement, and the versions of apps it
             # runs without declaring them, read here, so only for a run on
             # this machine
+            # Detecting a stage's inputs doesn't need what running it does.
             base_name = calkit.pipeline.get_calkit_stage_name(lock_name)
             ck_stage = (
                 run_stages.get(base_name)
-                if lock_dir is None and machine_info[outer] is None
+                if lock_dir is None
+                and machine_info[outer] is None
+                and lock_name
+                != base_name + calkit.pipeline.DETECT_INPUTS_SUFFIX
                 else None
             )
             if isinstance(ck_stage, dict):
@@ -6412,9 +6487,9 @@ def run(
                     items = calkit.pipeline.get_stage_items(
                         base_name, ck_stage, params=ck_info.get("parameters")
                     )
-                    item = items.get(lock_name) or items.get(
-                        base_name, ck_stage
-                    )
+                    item = items.get(
+                        calkit.pipeline.get_shown_stage_name(lock_name)
+                    ) or items.get(base_name, ck_stage)
                     reqs = calkit.pipeline.get_stage_requirements(
                         item, run_envs, picks
                     )

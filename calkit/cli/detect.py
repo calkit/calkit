@@ -59,7 +59,7 @@ def detect_stage_inputs(
 
     def find(
         stage: dict, json_path: str, matlab_deps: dict[str, list[str]]
-    ) -> list[str]:
+    ) -> dict[str, list[str]]:
         # What it runs is already accounted for
         skip = {json_path}
         for field in ("script_path", "notebook_path"):
@@ -84,6 +84,7 @@ def detect_stage_inputs(
         # of what the stage runs
         detect_from = calkit.pipeline.get_detect_from_paths(stage)
         inputs = {Path(p).as_posix() for p in detect_from}
+        missing: set[str] = set()
         to_detect = [
             stage | {"kind": kind, "script_path": path}
             for kind, path in get_scripts(stage)
@@ -102,6 +103,7 @@ def detect_stage_inputs(
                 )
                 found += detected["inputs"]
                 found += detected.get("external_inputs") or []
+                found += detected.get("missing_inputs") or []
         except RuntimeError as e:
             raise_error(f"Can't find inputs of stage '{stage_name}': {e}")
         for path in found:
@@ -118,22 +120,30 @@ def detect_stage_inputs(
                     outside.append(path)
                 continue
             # One that isn't there yet may be made by a stage that hasn't
-            # run, which this then runs after
-            if posix in skip or not (
+            # run, which this then runs after, or only need pulling. Any
+            # other can't be an input, but is noted, so detection reruns if
+            # it's added.
+            there = (
                 rel.exists()
                 or calkit.pipeline.made_by_stage(project_path, made)
-            ):
-                continue
-            inputs.add(posix)
-        return sorted(
-            p
-            for p in inputs - skip
-            if not any(
-                posixpath.normpath(p) == out
-                or posixpath.normpath(p).startswith(out + "/")
-                for out in own_outputs
+                or calkit.pipeline.path_not_pulled(
+                    project_path, wdir=project_dir
+                )
             )
-        )
+            (inputs if there else missing).add(posix)
+        detected_paths = {"inputs": inputs, "missing": missing}
+        return {
+            field: sorted(
+                p
+                for p in paths - skip
+                if not any(
+                    posixpath.normpath(p) == out
+                    or posixpath.normpath(p).startswith(out + "/")
+                    for out in own_outputs
+                )
+            )
+            for field, paths in detected_paths.items()
+        }
 
     project_dir = calkit.find_project_dir()
     ck_info = calkit.load_calkit_info(wdir=project_dir)
@@ -174,16 +184,20 @@ def detect_stage_inputs(
     n_found = 0
     outside: list[str] = []
     for json_path, unit in units.items():
-        inputs = find(
+        found_paths = find(
             unit,
             json_path,
             matlab_deps.get(calkit.detect.get_matlab_options(unit), {}),
         )
-        n_found += len(inputs)
+        n_found += len(found_paths["inputs"])
         os.makedirs(os.path.dirname(json_path), exist_ok=True)
         # LF as Git checks it out, so a checkout doesn't change its hash
         with open(json_path, "w", encoding="utf-8", newline="\n") as f:
-            json.dump({"inputs": inputs}, f, indent=2)
+            json.dump(
+                {k: v for k, v in found_paths.items() if v or k == "inputs"},
+                f,
+                indent=2,
+            )
             f.write("\n")
     # DVC can't depend on these, so nothing else says the stage reads them
     for path in outside:
@@ -192,4 +206,8 @@ def detect_stage_inputs(
             "so it won't rerun when that changes, and will fail on other "
             "machines; move it into the project and read it from there"
         )
-    typer.echo(f"Found {n_found} input(s) of stage '{stage_name}'")
+    typer.echo(
+        f"Found {n_found} input(s) of stage '{stage_name}'"
+        if n_found
+        else f"Found no inputs of stage '{stage_name}' other than what it runs"
+    )

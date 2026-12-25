@@ -859,6 +859,53 @@ writedlm("result.csv", data)
     assert "output.csv" in result["outputs"]
 
 
+def test_detect_io_follows_command_scripts(tmp_dir):
+    def detect(command: str) -> dict[str, list[str]]:
+        return detect_io({"kind": "shell-command", "command": command})
+
+    os.makedirs("scripts")
+    for path, text in [
+        ("scripts/run.sh", "source scripts/lib.sh\nsource scripts/no.sh\n"),
+        ("scripts/lib.sh", "cat lib.txt\n"),
+        ("fit.py", "import helper\nopen('fit.csv')\n"),
+        ("helper.py", ""),
+        ("plot.R", "read.csv('plot.csv')\nsource('gone.R')\n"),
+    ]:
+        with open(path, "w") as f:
+            f.write(text)
+    # Scripts it runs are inputs, as is what they read
+    for command, inputs in [
+        (
+            "bash scripts/run.sh",
+            ["lib.txt", "scripts/lib.sh", "scripts/run.sh"],
+        ),
+        ("./scripts/lib.sh > out.txt", ["lib.txt", "scripts/lib.sh"]),
+        (
+            "cd . && uv run python fit.py; echo",
+            ["fit.csv", "fit.py", "helper.py"],
+        ),
+        ("Rscript plot.R", ["gone.R", "plot.R", "plot.csv"]),
+        ("echo hi > made.py", []),
+        ("echo fit", []),
+    ]:
+        assert sorted(detect(command)["inputs"]) == inputs, command
+    # Those that aren't there are said apart
+    assert detect("bash scripts/run.sh && python new.py")[
+        "missing_inputs"
+    ] == ["scripts/no.sh", "new.py"]
+    # A script includes others from its own folder, there or not
+    with open("scripts/plot.R", "w") as f:
+        f.write("source('gone.R')\n")
+    with open("scripts/fit.jl", "w") as f:
+        f.write('include("gone.jl")\n')
+    for kind, path, missing in [
+        ("r-script", "scripts/plot.R", "scripts/gone.R"),
+        ("julia-script", "scripts/fit.jl", "scripts/gone.jl"),
+    ]:
+        io = detect_io({"kind": kind, "script_path": path})
+        assert io["inputs"] == [missing]
+
+
 def test_detect_io_follows_imports(tmp_path, monkeypatch):
     def write(path: str, text: str) -> None:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)

@@ -2279,13 +2279,15 @@ def test_run_detects_inputs(tmp_dir):
         assert f.read() == "xxxxx"
     assert get_stale() == []
     # Detected from a file named, which is an input too, in place of what
-    # the stage runs
+    # the stage runs, with one outside the project warned about, since it
+    # can't be an input
     with open("post.py", "w") as f:
-        f.write("import helper\n")
+        f.write("import helper\nopen('../outside.csv')\n")
     ck_info["pipeline"]["stages"]["use"]["detect_inputs"] = ["post.py"]
     with open("calkit.yaml", "w") as f:
         calkit.ryaml.dump(ck_info, f)
-    calkit_run()
+    out = calkit_run()
+    assert "Stage 'use' reads ../outside.csv, which is outside" in out
     with open(".calkit/detected-inputs/use.json") as f:
         assert json.load(f) == {"inputs": ["helper.py", "post.py"]}
     assert "other.py" not in get_deps("use")

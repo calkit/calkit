@@ -13,7 +13,9 @@ class InputsFromStageOutputs(Model):
         description=(
             "Name of a stage whose outputs are inputs to this one, "
             "including those listed in files. One item of an iterated stage "
-            "can be named like 'stage@item', as for 'calkit run'."
+            "can be named like 'stage@item', as for 'calkit run', and an "
+            "iterated stage can name one by its values, like "
+            "'stage@{case}', so each of its items takes its own."
         )
     )
 

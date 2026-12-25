@@ -4051,12 +4051,21 @@ def get_own_paths(stage: dict, field: str) -> list[str]:
 
 def stage_finds_paths(stage: Any) -> bool:
     """Whether a stage's inputs or outputs include what it finds for itself:
-    inputs it detects, or paths listed in files.
+    inputs it detects, paths listed in files, or for an iterated one, the
+    outputs of another stage's item named by its values.
     """
     return isinstance(stage, dict) and bool(
         stage.get("detect_inputs")
         or get_list_files(stage, "inputs")
         or get_list_files(stage, "outputs")
+        or (
+            stage.get("iterate_over")
+            and any(
+                isinstance(entry, dict)
+                and "{" in str(entry.get("from_stage_outputs") or "")
+                for entry in stage.get("inputs") or []
+            )
+        )
     )
 
 
@@ -4182,7 +4191,8 @@ def get_made_paths(ck_info: dict, wdir: str | None = None) -> set[str]:
 
 def expand_found_paths(ck_info: dict, wdir: str | None = None) -> dict:
     """Return project info with the paths stages find for themselves filled
-    in: inputs they detect, and inputs and outputs listed in files.
+    in: inputs they detect, inputs and outputs listed in files, and which
+    item's outputs each item of an iterated stage takes.
 
     Detecting a stage's inputs is a stage of its own that runs first, which
     the stage then depends on, with what it found. An iterated stage that
@@ -5682,13 +5692,27 @@ def get_upstream_stages(target: str, wdir: str | None = None) -> set[str]:
     """
     import calkit.dvc
 
+    dvc_yaml = calkit.dvc.read_pipeline(wdir or ".") or {}
+    dvc_stages = dvc_yaml.get("stages") or {}
+    dvc_targets = [target]
+    if target not in dvc_stages:
+        # An iterated stage finding paths, or an item of one, isn't in there
+        # by its own name
+        dvc_targets = [
+            name
+            for name in dvc_stages
+            if (parsed := parse_generated_stage_name(name)) is not None
+            and parsed[1] is not None
+            and target in (parsed[0], get_shown_stage_name(name))
+        ] or dvc_targets
     repo = calkit.dvc.get_dvc_repo(wdir)
     names = set()
-    for stage in repo.stage.collect(target, with_deps=True):
-        name = getattr(stage, "name", None)
-        if name:
-            names.add(name)
-            names.add(get_calkit_stage_name(name))
+    for dvc_target in dvc_targets:
+        for stage in repo.stage.collect(dvc_target, with_deps=True):
+            name = getattr(stage, "name", None)
+            if name:
+                names.add(name)
+                names.add(get_calkit_stage_name(name))
     return names
 
 

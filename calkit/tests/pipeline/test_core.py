@@ -8007,6 +8007,46 @@ def test_expand_found_paths(tmp_dir):
             calkit.pipeline.to_dvc(
                 ck_info={"pipeline": {"stages": {"each": run_each} | takers}}
             )
+    # An iterated stage's items can each take the one with their own values,
+    # which a matrix can't, whether or not they find anything else, and be
+    # taken from the same way
+    chain: dict[str, dict] = {
+        "first": {
+            "kind": "command",
+            "command": "first {case}",
+            "environment": "_system",
+            "iterate_over": each["iterate_over"],
+            "outputs": ["first/{case}.txt"],
+        },
+        "each": run_each,
+    }
+    for name, inputs in [
+        ("next", ["first@{case}", "each@{case}"]),
+        ("last", ["next@{case}"]),
+    ]:
+        chain[name] = {
+            "kind": "command",
+            "command": name + " {case}",
+            "environment": "_system",
+            "iterate_over": each["iterate_over"],
+            "inputs": [{"from_stage_outputs": i} for i in inputs],
+            "outputs": [name + "/{case}.txt"],
+        }
+    chained = calkit.pipeline.to_dvc(ck_info={"pipeline": {"stages": chain}})
+    assert "matrix" in chained["first"]
+    assert chained["next[a]"]["deps"] == [
+        "first/a.txt",
+        "results/a.json",
+        "figs/a.png",
+        "tables/a.csv",
+    ]
+    assert chained["next[b]"]["deps"] == ["first/b.txt", "results/b.json"]
+    assert chained["last[a]"]["deps"] == ["next/a.txt"]
+    assert chained["last[b]"]["deps"] == ["next/b.txt"]
+    chain["last"]["inputs"] = [{"from_stage_outputs": "next"}]
+    chained = calkit.pipeline.to_dvc(ck_info={"pipeline": {"stages": chain}})
+    assert "matrix" in chained["last"]
+    assert chained["last"]["deps"] == ["next/a.txt", "next/b.txt"]
     # An item of a matrix is only taken by a name no other has
     same = {
         "kind": "command",

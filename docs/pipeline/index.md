@@ -165,6 +165,24 @@ inputs:
   - from_stage_outputs: postprocess@Baseline
 ```
 
+An iterated stage can name the item with its own values,
+so each of its items depends only on the matching one:
+
+```yaml
+plot:
+  kind: python-script
+  script_path: scripts/plot.py
+  args: ["{case}"]
+  environment: py
+  iterate_over:
+    - arg_name: case
+      values: [Baseline, Sensitivity]
+  inputs:
+    - from_stage_outputs: postprocess@{case}
+  outputs:
+    - figures/{case}.png
+```
+
 The full set of properties for each of these objects is listed under
 [nested parameter types](#nested-parameter-types).
 
@@ -207,6 +225,8 @@ not as a stage of its own.
 
 Anything detection misses, e.g., a file whose name is built at run time,
 can still be listed under `inputs`.
+Files outside the project can't be inputs,
+so detection warns about any the stage reads.
 
 <!-- TODO: needs human review -->
 
@@ -1488,9 +1508,9 @@ since a stage rewritten back to calkit.yaml (see
 
 #### `InputsFromStageOutputs`
 
-| Parameter            | Type | Required | Default | Description                                                                                                                                                               |
-| -------------------- | ---- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `from_stage_outputs` | str  | yes      |         | Name of a stage whose outputs are inputs to this one, including those listed in files. One item of an iterated stage can be named like 'stage@item', as for 'calkit run'. |
+| Parameter            | Type | Required | Default | Description                                                                                                                                                                                                                                                                          |
+| -------------------- | ---- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `from_stage_outputs` | str  | yes      |         | Name of a stage whose outputs are inputs to this one, including those listed in files. One item of an iterated stage can be named like 'stage@item', as for 'calkit run', and an iterated stage can name one by its values, like 'stage@{case}', so each of its items takes its own. |
 
 #### `PathOutput`
 

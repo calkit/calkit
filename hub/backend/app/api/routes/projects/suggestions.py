@@ -65,8 +65,10 @@ from app.api.routes.projects.todos import (
     get_creator_name,
     get_parent,
     get_project,
+    get_repo_projects,
     get_todo,
     get_trailer,
+    get_unlinked_owner,
     is_assignee,
     set_status,
     to_public,
@@ -497,9 +499,16 @@ def import_pull_requests(
     """Record the project's open pull requests made elsewhere, e.g., on
     GitHub or by pushing a branch, as suggestions, so all its suggestions
     are listed together, its writers' own included.
+
+    In a monorepo, those made outside the hub go to the project from
+    ``get_unlinked_owner``, and those already tied to one project aren't
+    imported into another.
     """
     upstream = project.github_repo
     if not upstream:
+        return
+    repo_projects = get_repo_projects(session, project)
+    if get_unlinked_owner(repo_projects).id != project.id:
         return
     try:
         token = _github_token_for_repo(session, user, upstream)
@@ -515,10 +524,11 @@ def import_pull_requests(
         return
     if not resp.ok or not isinstance(resp.json(), list):
         return
+    repo_ids = [p.id for p in repo_projects]
     known = set(
         session.exec(
             select(Todo.pr_number).where(
-                Todo.project_id == project.id,
+                col(Todo.project_id).in_(repo_ids),
                 col(Todo.pr_number).is_not(None),
             )
         ).all()

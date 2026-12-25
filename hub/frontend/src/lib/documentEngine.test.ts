@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import {
   findSelection,
   flattenValues,
+  getComponentUrls,
   getLabel,
   getThreadKeys,
   getValueArgs,
@@ -99,5 +100,26 @@ describe("findSelection", () => {
       ["fit.slope", 2.5],
       ["fit.ok", true],
     ])
+  })
+})
+
+describe("getComponentUrls", () => {
+  it("says where the hub found what a document names", () => {
+    // By name or by path, relative to the document, leaving out values
+    // and anything the hub gave no place for
+    expect(
+      getComponentUrls({
+        components: {
+          fit: { kind: "figure", url: "../../figures/fit.png" },
+          "figures/sine.png": { url: "../../figures/sine.png" },
+          missing: { kind: "table" },
+        },
+        values: { "results/fit.json:rmse": {} },
+      }),
+    ).toEqual({
+      fit: "../../figures/fit.png",
+      "figures/sine.png": "../../figures/sine.png",
+    })
+    expect(getComponentUrls(null)).toEqual({})
   })
 })

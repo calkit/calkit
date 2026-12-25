@@ -195,6 +195,13 @@ def get_n_unpushed_commits(repo: git.Repo | None = None) -> int:
     return int(repo.git.rev_list("--count", f"{upstream.name}..HEAD"))
 
 
+def get_git(wdir: str | None = None) -> git.Git:
+    """Git as run from a folder, so paths are relative to it, rather than
+    the top of its repo, e.g., for a project in a folder of one.
+    """
+    return git.Git(wdir or os.getcwd())
+
+
 def check_branch_is_current(
     repo: git.Repo, branch: str | None = None, fetch: bool = True
 ) -> str | None:

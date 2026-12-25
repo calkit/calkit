@@ -81,6 +81,21 @@ const FILES: Record<string, any> = {
     ],
   },
   "paper/paper.tex": { type: "file", content: b64(PAPER_TEX) },
+  "paper/sub": {
+    name: "sub",
+    path: "paper/sub",
+    type: "dir",
+    dir_items: [{ name: "doc.qmd", path: "paper/sub/doc.qmd", type: "file" }],
+  },
+  "paper/sub/doc.qmd": {
+    type: "file",
+    content: b64(
+      "---\nbibliography: ../references.bib\n---\n\n" +
+        "![Fit](../../figures/x-vs-y.png), ../../figures, ../paper.pdf, " +
+        "../data.csv, and ../../../outside.bib\n",
+    ),
+  },
+  "paper/data.csv": { type: "file", content: b64("x,y\n1,2\n") },
   "paper/references.bib": { type: "file", content: b64("@article{a}\n") },
   "paper/results.tex": { type: "file", content: b64("\\newcommand{\\r}{1}\n") },
   "paper/paper.pdf": { type: "file", content: b64("%PDF-1.4") },
@@ -177,6 +192,31 @@ describe("loadLatexProject with a map-paths stage (issue #1084)", () => {
     expect(paths).toContain("figures/x-vs-y.png")
     expect(paths).not.toContain("paper/paper.tex")
     expect(paths).not.toContain("paper/references.bib")
+  })
+
+  // A bibliography or figure a document names outside its folder
+  it("loads files a document names outside its folder", async () => {
+    const files = await loadLatexProject(
+      "calkit",
+      "example-basic",
+      "paper/sub/doc.qmd",
+      null,
+      {
+        kinds: {
+          text: new Set(["qmd", "bib", "tex", "csv"]),
+          binary: new Set(["png"]),
+        },
+      },
+    )
+    const paths = files.map((f) => f.path)
+    expect(paths).toContain("paper/sub/doc.qmd")
+    expect(paths).toContain("paper/references.bib")
+    expect(paths).toContain("figures/x-vs-y.png")
+    // Not what it doesn't name, a folder, data, which only code reads, or
+    // anything out of the project
+    expect(paths).not.toContain("paper/paper.tex")
+    expect(paths).not.toContain("paper/data.csv")
+    expect(paths).toHaveLength(3)
   })
 
   it("still loads the project when there is no pipeline", async () => {

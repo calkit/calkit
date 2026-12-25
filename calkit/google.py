@@ -27,6 +27,21 @@ DRIVE_API_URL = "https://www.googleapis.com/drive/v3/files"
 # Without this, Drive says a file in a shared drive doesn't exist
 SHARED_DRIVE_PARAMS = {"supportsAllDrives": "true"}
 SLIDES_API_URL = "https://slides.googleapis.com/v1/presentations"
+DOCS_API_URL = "https://docs.googleapis.com/v1/documents"
+# The kinds of edits syncing a document makes, and so the only ones the hub
+# makes for someone through another collaborator's Google account
+DOCUMENT_EDITS = {
+    "insertText",
+    "deleteContentRange",
+    "updateTextStyle",
+    "updateParagraphStyle",
+    "createParagraphBullets",
+    "deleteParagraphBullets",
+    "insertTableRow",
+    "deleteTableRow",
+    "insertInlineImage",
+    "replaceImage",
+}
 
 
 class FileKind(NamedTuple):
@@ -117,7 +132,7 @@ NAME_OPTION = "stage-name"
 # How long an export waits for Google to say when Calkit's own edits to a
 # presentation happened
 EDIT_WAIT_SECONDS = 10
-# What Slides can show
+# What Slides and Docs can show
 FIGURE_MIME_TYPES = {
     ".png": "image/png",
     ".jpg": "image/jpeg",
@@ -210,6 +225,13 @@ def get_export_mime_type(kind: str, path: str) -> str:
             + ", ".join(file_kind.export_mime_types)
         )
     return file_kind.export_mime_types[ext]
+
+
+def get_sync_path(file_id: str) -> str:
+    """Where what a synced file and its copy in Google last had in common is
+    recorded.
+    """
+    return f".calkit/google/syncs/{file_id}.json"
 
 
 def get_edit_time_path(file_id: str) -> str:
@@ -461,11 +483,11 @@ def get_table_rows(path: str) -> list[list[str]]:
     return rows
 
 
-def get_figure_mime_type(path: str) -> str:
+def get_figure_mime_type(path: str, kind: str = "presentation") -> str:
     ext = posixpath.splitext(path)[1].lower()
     if ext not in FIGURE_MIME_TYPES:
         raise ValueError(
-            f"Google Slides can't show {path}; figures in a presentation "
+            f"{FILE_KINDS[kind].app} can't show {path}; figures in a {kind} "
             "must be PNG, JPEG, or GIF"
         )
     return FIGURE_MIME_TYPES[ext]
@@ -1139,6 +1161,13 @@ def add_docx_comments(markdown: str, docx: bytes) -> str:
         starts.append(starts[-1] + len(c))
     paragraphs = doc.paragraph_texts
     paragraph_chars = [get_chars(p) for p in paragraphs]
+    with_images = doc.paragraphs_with_images
+    # Those with only an image
+    image_blocks = [
+        k
+        for k, b in enumerate(blocks)
+        if not block_chars[k] and any("![" in ln.text for ln in b.lines)
+    ]
     n_chars = sum(map(len, paragraph_chars))
     # Google repeats a thread for each table row it covers
     threads: dict[tuple, list[tuple[int, calkit.latex.TexComment]]] = {}
@@ -1159,6 +1188,21 @@ def add_docx_comments(markdown: str, docx: bytes) -> str:
         )
         # An empty block has the same start as the next, which has the text
         i = bisect.bisect_right(starts, near if at < 0 else at) - 1
+        # Except one on an image, which has none
+        if at < 0:
+            closest = min(
+                (abs(starts[k] - near) for k in image_blocks), default=0
+            )
+            beside = [
+                k for k in image_blocks if abs(starts[k] - near) == closest
+            ]
+            # Several with no text between them are in the same order in both
+            n_before = 0
+            while n - n_before > 0 and not paragraph_chars[n - n_before - 1]:
+                n_before += 1
+            rank = len(with_images & set(range(n - n_before, n)))
+            if beside:
+                i = beside[min(rank, len(beside) - 1)]
         end = starts[i] + len(block_chars[i])
         # Without one, it's about the whole paragraph, which may be only
         # part of the block, e.g., a table's cell
@@ -1184,13 +1228,33 @@ def add_docx_comments(markdown: str, docx: bytes) -> str:
                     )
                 ),
             )
-        # Google says who it's assigned to in the text too
-        texts = [
-            c.text.removesuffix(f"Assigned to {root.assignee}").rstrip()
-            or c.text
-            for c in thread
+        # Google says who it's assigned to in the text too, and who reacted
+        # to it, e.g., "1 total reaction Ann reacted with 👍 at 12/25/2026,
+        # 12:16 AM UTC", which a sync would otherwise send back as text
+        without_reactions = [
+            re.sub(
+                r"\s*\b\d+ total reactions?\b.*\breacted with\b.*?"
+                r"\bat \d{1,2}/\d{1,2}/\d{4}, \d{1,2}:\d{2} [AP]M [A-Z]+"
+                r"(?=(?:\s+Assigned to \S+)?\Z)",
+                "",
+                comment.text,
+            )
+            or comment.text
+            for comment in thread
         ]
-        key = tuple((c.author, c.date, c.text) for c in thread)
+        texts = [
+            (
+                text.removesuffix(f"Assigned to {root.assignee}").rstrip()
+                if root.assignee
+                else text.rstrip()
+            )
+            or comment.text
+            for comment, text in zip(thread, without_reactions)
+        ]
+        key = tuple(
+            (c.author, c.date, text)
+            for c, text in zip(thread, without_reactions)
+        )
         threads.setdefault(key, []).append(
             (
                 i,
@@ -1261,7 +1325,7 @@ def get_info(file: dict) -> dict:
 
 
 class Client:
-    """Google Drive and Slides, with a user's OAuth token, which needs
+    """Google Drive, Docs, and Slides, with a user's OAuth token, which needs
     only the ``drive.file`` scope.
     """
 
@@ -1367,6 +1431,111 @@ class Client:
         self._check(resp, "export the file")
         content: bytes = resp.content
         return content
+
+    def get_document(self, document_id: str) -> dict:
+        """What's in a Google Docs document's first tab, with where it is,
+        including suggestions, how many tabs it has, and its revision, for
+        editing it.
+
+        Also how wide its text is, and each image's width and height, by ID,
+        in points.
+        """
+
+        def get_points(dim: dict | None) -> float:
+            # The Docs API only has the one unit
+            return float((dim or {}).get("magnitude", 0))
+
+        resp = self.http.get(
+            f"{DOCS_API_URL}/{document_id}",
+            params={
+                "includeTabsContent": "true",
+                # The only view whose positions can be edited at
+                "suggestionsViewMode": "SUGGESTIONS_INLINE",
+                "fields": "revisionId,tabs(childTabs(tabProperties(tabId)),"
+                "documentTab(body,documentStyle,inlineObjects))",
+            },
+            timeout=60,
+        )
+        self._check(resp, "read the document")
+        document = resp.json()
+        tabs = document.get("tabs", [])
+        tab = tabs[0]["documentTab"] if tabs else {}
+        style = tab.get("documentStyle", {})
+        # Not the images' URLs, which anyone could open them with
+        image_sizes = {}
+        for image_id, image in tab.get("inlineObjects", {}).items():
+            size = (
+                image.get("inlineObjectProperties", {})
+                .get("embeddedObject", {})
+                .get("size", {})
+            )
+            image_sizes[image_id] = [
+                get_points(size.get("width")),
+                get_points(size.get("height")),
+            ]
+        return {
+            "revision_id": document.get("revisionId"),
+            "n_tabs": sum(1 + len(t.get("childTabs", [])) for t in tabs),
+            "body": tab.get("body", {}),
+            # Zero if it has no pages
+            "text_width": max(
+                0,
+                get_points(style.get("pageSize", {}).get("width"))
+                - get_points(style.get("marginLeft"))
+                - get_points(style.get("marginRight")),
+            ),
+            "image_sizes": image_sizes,
+        }
+
+    def edit_document(
+        self,
+        document_id: str,
+        requests: list[dict],
+        revision_id: str,
+        image_urls: dict[str, str] | None = None,
+    ) -> dict:
+        """Edit a Google Docs document, all or nothing, returning what
+        ``get_file_info`` does.
+
+        It's refused, as a conflict, if someone has edited the document
+        since ``revision_id``, since the edits' positions may be off.
+
+        Edits name images by the keys of ``image_urls``, which Google copies
+        them from.
+        """
+        checked = []
+        for request in requests:
+            if len(request) != 1 or not set(request) <= DOCUMENT_EDITS:
+                raise GoogleError(
+                    "Only a document's text, styles, lists, table rows, and "
+                    "images can be edited",
+                    422,
+                )
+            [(kind, args)] = request.items()
+            if kind in ("insertInlineImage", "replaceImage"):
+                name = args.get("uri") if isinstance(args, dict) else None
+                url = (image_urls or {}).get(str(name))
+                if url is None:
+                    raise GoogleError(f"No image was sent for {name}", 422)
+                request = {kind: {**args, "uri": url}}
+            checked.append(request)
+        resp = self.http.post(
+            f"{DOCS_API_URL}/{document_id}:batchUpdate",
+            json={
+                "requests": checked,
+                "writeControl": {"requiredRevisionId": revision_id},
+            },
+            timeout=120,
+        )
+        if resp.status_code == 400:
+            # Google doesn't say which it is
+            now = self.get_document(document_id)["revision_id"]
+            if now != revision_id:
+                raise GoogleError(
+                    "The document was edited in Google Docs meanwhile", 409
+                )
+        self._check(resp, "edit the document")
+        return self.get_file_info(document_id)
 
     def put_figure(
         self, presentation_id: str, figure_path: str, image_url: str
@@ -1957,10 +2126,12 @@ def get_file_response(
     wdir: str | None = None,
     connect: bool = True,
     link: bool = False,
+    service: str = "files",
     **kwargs: Any,
 ) -> Any:
     """Return the hub's response to a request about a Google Workspace
-    file, e.g., ``suffix="/export"``, made of the project's route, which
+    file, e.g., ``suffix="/export"``, or ``service="docs"`` for what only a
+    Google Docs document has, made of the project's route, which
     reaches it through the Google account of whoever linked it to the
     project, or otherwise of the user's own.
 
@@ -1996,13 +2167,13 @@ def get_file_response(
     if project is not None:
         try:
             return request(
-                f"/projects/{project}/google/files/{file_id}{suffix}",
+                f"/projects/{project}/google/{service}/{file_id}{suffix}",
                 **kwargs,
             )
         except requests.HTTPError as e:
             if e.response is None or e.response.status_code not in (403, 404):
                 raise
-    path = f"/user/google/files/{file_id}{suffix}"
+    path = f"/user/google/{service}/{file_id}{suffix}"
     if not connect:
         return link_to_project(request(path, **kwargs))
     try:

@@ -46,10 +46,10 @@ theme:
 nav:
   - Home: index.md
   # Ordered: the path a new user follows, starting with the two MVP tests
-  # TODO: put the Overleaf paper tutorial (#1863) right after installation,
-  # then the collaboration guide (collaboration/index.md) once #2451 merges
+  # TODO: put the Overleaf paper tutorial (#1863) right after installation
   - Get started:
       - Installation: installation.md
+      - Get feedback from collaborators: collaboration/index.md
       - Quickstart: quickstart.md
       - Convert an existing project: tutorials/existing-project.md
       - Let the paper drive the project: tutorials/writing-first.md

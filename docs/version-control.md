@@ -201,7 +201,8 @@ It:
 What isn't set up is skipped.
 It doesn't update results,
 so a document that shows out-of-date ones isn't sent.
-A paper changed on Overleaf is rebuilt, though, so its PDF matches.
+A paper changed on Overleaf or in the project is rebuilt, though,
+so its PDF matches.
 [Imports](provenance.md) aren't updated either;
 they only change when asked to, with `calkit sync import`.
 

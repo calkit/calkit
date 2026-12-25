@@ -743,7 +743,7 @@ def build(
         with open(".dvc/config") as dvc_config_file:
             overrides[".dvc/config"] = scrub_dvc_config(dvc_config_file.read())
     # Keep the stage run records for the calkit's stages, without the ID of
-    # the machine they ran on
+    # the machine they ran on, or the email of who marked one up to date
     runs_path = ".calkit/stage-runs.json"
     if os.path.isfile(runs_path):
         with open(runs_path) as runs_file:
@@ -752,8 +752,15 @@ def build(
             k: v for k, v in runs.items() if k in (lock.get("stages") or {})
         }
         for run in runs.values():
-            if isinstance(run.get("system"), dict):
-                run["system"].pop("machine_id", None)
+            for ran in [run, run.get("last_run") or {}]:
+                if isinstance(ran.get("system"), dict):
+                    ran["system"].pop("machine_id", None)
+            for attestation in [
+                run.get("attestation") or {},
+                *(run.get("earlier_attestations") or []),
+            ]:
+                if isinstance(attestation.get("by"), dict):
+                    attestation["by"].pop("email", None)
         overrides[runs_path] = json.dumps(runs, indent=2) + "\n"
     # Leave out the DVC cache, besides directory listings, since files come
     # in the workspace; what describes this machine; and anything in .calkit

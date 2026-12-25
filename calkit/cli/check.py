@@ -2544,7 +2544,8 @@ def check_stage_runs() -> None:
     edit or merge of dvc.lock, or running it outside Calkit. This catches
     mistakes and shortcuts, not forgery, since a matching entry can be
     written by anyone. Like DVC, it ignores the entries of stages no longer
-    in the pipeline.
+    in the pipeline. Stages marked up to date with 'calkit update stage
+    --mark-repro' are listed, with who vouched for them and why.
     """
     from dvc.parsing import DataResolver
 
@@ -2614,6 +2615,7 @@ def check_stage_runs() -> None:
     if dvc_repo is not None:
         dvc_repo.close()
     problems = []
+    attested = []
     for lock_dir in lock_dirs:
         lock_stages = calkit.dvc.read_lock_stages(lock_dir)
         # DVC writes a frozen stage's entry whenever it verifies the stage's
@@ -2641,22 +2643,38 @@ def check_stage_runs() -> None:
                 candidates.append(parent_runs.get(name))
             records = [r for r in candidates if isinstance(r, dict)]
             lock_hash = calkit.dvc.stage_lock_hash(locked)
+            matching = [
+                r for r in records if r.get("dvc_lock_hash") == lock_hash
+            ]
             if not records:
                 problems.append(f"Stage '{name}' has no recorded run")
-            elif all(r.get("dvc_lock_hash") != lock_hash for r in records):
+            elif not matching:
                 problems.append(
                     f"Stage '{name}' has changed in dvc.lock since its last "
                     "recorded run"
                 )
+            elif note := calkit.pipeline.describe_attestation(matching[0]):
+                attested.append(f"Stage '{name}': {note}")
+    for note in attested:
+        typer.echo(note)
     for problem in problems:
         typer.echo(problem)
     if problems:
         raise_error(
             f"{len(problems)} stage(s) in dvc.lock don't match a recorded "
             f"run in {calkit.STAGE_RUNS_FPATH}; rerunning them with "
-            "'calkit run --force <stage>' records them"
+            "'calkit run --force <stage>' records them, or if that would "
+            "change nothing, 'calkit update stage <stage> --mark-repro "
+            "<reason>' does, from its own project's folder"
         )
-    typer.echo("Every stage in dvc.lock matches its recorded run")
+    typer.echo(
+        "Every stage in dvc.lock matches its recorded run"
+        + (
+            f", besides {len(attested)} marked up to date without one"
+            if attested
+            else ""
+        )
+    )
 
 
 @check_app.command(name="env-vars")

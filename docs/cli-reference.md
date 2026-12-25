@@ -4217,7 +4217,7 @@ Update objects.
 | [`slurm-env`](#subcommand-update-slurm-env)           | Update a SLURM environment.                                                          |
 | [`env`](#subcommand-update-env)                       | Update an environment.                                                               |
 | [`environment`](#subcommand-update-environment)       | Update an environment.                                                               |
-| [`stage`](#subcommand-update-stage)                   | Update a pipeline stage in calkit.yaml.                                              |
+| [`stage`](#subcommand-update-stage)                   | Update a pipeline stage in calkit.yaml, or mark it up to date.                       |
 | [`figure`](#subcommand-update-figure)                 | Update a figure entry in calkit.yaml.                                                |
 | [`question`](#subcommand-update-question)             | Update a question in calkit.yaml, or verify or validate it.                          |
 | [`path-storage`](#subcommand-update-path-storage)     | Move paths between Git and DVC storage without rerunning anything.                   |
@@ -4601,32 +4601,35 @@ Options:
 
 #### `calkit update stage`
 
-Update a pipeline stage in calkit.yaml.
+Update a pipeline stage in calkit.yaml, or mark it up to date.
+
+Marking a stage up to date is recorded with your Git name and email, the time, and what was out of date, in .calkit/stage-runs.json, until the stage is next run. Use it for outputs made before the stage was added to the pipeline, or for a change that can't affect them.
 
 Usage:
 
 ```text
-calkit update stage [OPTIONS] NAME
+calkit update stage [OPTIONS] NAMES...
 ```
 
 Arguments:
 
-| Argument | Type | Required | Default | Description |
-| -------- | ---- | -------- | ------- | ----------- |
-| `name`   | str  | yes      |         | Stage name. |
+| Argument | Type      | Required | Default | Description                                                                                       |
+| -------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------- |
+| `names`  | list[str] | yes      |         | Stage name. With --mark-repro, can be several, or items of an iterated stage, e.g., 'stage@item'. |
 
 Options:
 
-| Option                | Type      | Required | Default | Description                                         |
-| --------------------- | --------- | -------- | ------- | --------------------------------------------------- |
-| `--environment`, `-e` | str       | no       |         | Set environment.                                    |
-| `--add-input`         | list[str] | no       |         | Add an input path.                                  |
-| `--rm-input`          | list[str] | no       |         | Remove an input path.                               |
-| `--set-inputs`        | list[str] | no       |         | Replace the inputs list.                            |
-| `--set-outputs`       | list[str] | no       |         | Replace DVC outputs list (paths only, storage=dvc). |
-| `--set-outputs-git`   | list[str] | no       |         | Replace Git-tracked outputs list.                   |
-| `--add-output`        | list[str] | no       |         | Add a DVC-tracked output path.                      |
-| `--rm-output`         | list[str] | no       |         | Remove an output path.                              |
+| Option                | Type      | Required | Default | Description                                                                                                                                                 |
+| --------------------- | --------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--environment`, `-e` | str       | no       |         | Set environment.                                                                                                                                            |
+| `--add-input`         | list[str] | no       |         | Add an input path.                                                                                                                                          |
+| `--rm-input`          | list[str] | no       |         | Remove an input path.                                                                                                                                       |
+| `--set-inputs`        | list[str] | no       |         | Replace the inputs list.                                                                                                                                    |
+| `--set-outputs`       | list[str] | no       |         | Replace DVC outputs list (paths only, storage=dvc).                                                                                                         |
+| `--set-outputs-git`   | list[str] | no       |         | Replace Git-tracked outputs list.                                                                                                                           |
+| `--add-output`        | list[str] | no       |         | Add a DVC-tracked output path.                                                                                                                              |
+| `--rm-output`         | list[str] | no       |         | Remove an output path.                                                                                                                                      |
+| `--mark-repro`        | str       | no       |         | Vouch that running the stage now would reproduce the outputs that are here, so it's up to date without a run, and say why, e.g., 'Only renamed a variable.' |
 
 <a id="subcommand-update-figure"></a>
 
@@ -5129,7 +5132,7 @@ Options:
 
 Check each stage in dvc.lock matches the recorded run that made it.
 
-A stage's entry in .calkit/stage-runs.json records a checksum of its dvc.lock entry after it ran, so one that disagrees got its dvc.lock entry some other way, e.g., 'dvc commit' after an output was edited, an edit or merge of dvc.lock, or running it outside Calkit. This catches mistakes and shortcuts, not forgery, since a matching entry can be written by anyone. Like DVC, it ignores the entries of stages no longer in the pipeline.
+A stage's entry in .calkit/stage-runs.json records a checksum of its dvc.lock entry after it ran, so one that disagrees got its dvc.lock entry some other way, e.g., 'dvc commit' after an output was edited, an edit or merge of dvc.lock, or running it outside Calkit. This catches mistakes and shortcuts, not forgery, since a matching entry can be written by anyone. Like DVC, it ignores the entries of stages no longer in the pipeline. Stages marked up to date with 'calkit update stage --mark-repro' are listed, with who vouched for them and why.
 
 Usage:
 

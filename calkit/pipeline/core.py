@@ -1257,6 +1257,275 @@ def get_stage_requirements(
     return list(reqs.values())
 
 
+def get_recorded_run(
+    stage_name: str, lock_stages: dict, stage_runs: dict
+) -> dict | None:
+    """The record of what made what ``dvc.lock`` has for a stage, or ``None``
+    if it got there some other way."""
+    import calkit.dvc
+
+    run = stage_runs.get(stage_name)
+    if (
+        isinstance(run, dict)
+        and isinstance(lock_stages.get(stage_name), dict)
+        and run.get("dvc_lock_hash")
+        == calkit.dvc.stage_lock_hash(lock_stages[stage_name])
+    ):
+        return run
+    return None
+
+
+def mark_stages_reproduced(
+    names: list[str], attestation: dict, ck_info: dict | None = None
+) -> tuple[dict[str, dict], dict[str, list[str]], list[str]]:
+    """Record stages' outputs as what their current definitions and inputs
+    make, on someone's word rather than by running them.
+
+    A name can be one item of an iterated stage, e.g., ``stage@item``, and
+    otherwise covers all of its items. ``attestation`` says who vouches for
+    them, when, and why. It's recorded where each stage's run would be, with
+    what was out of date when they did, any earlier ones since the stage last
+    ran, and the last recorded run. Running a stage again replaces it all.
+
+    Returns the record for each stage or item marked, the outputs missing
+    for each one left out, since there's nothing to vouch for, and those
+    already up to date. Raises ``ValueError``, marking nothing, if one isn't
+    there or is missing inputs, if none could be marked, or if recording any
+    of them fails.
+    """
+    import json
+
+    import calkit.dvc
+    import calkit.notebooks
+    from calkit.cli import warn
+
+    if ck_info is None:
+        ck_info = calkit.load_calkit_info()
+    stages = ck_info.get("pipeline", {}).get("stages", {})
+    base_names = list(dict.fromkeys(n.split("@")[0] for n in names))
+    for base_name in base_names:
+        if base_name not in stages:
+            raise ValueError(f"Stage '{base_name}' not found in calkit.yaml")
+        for field, why in [
+            ("always_run", "always runs"),
+            ("frozen", "is frozen, so is never out of date"),
+        ]:
+            if stages[base_name].get(field):
+                raise ValueError(f"Stage '{base_name}' {why}")
+    # Compiles the pipeline and checks environments, whose locks stages
+    # depend on, as a run would
+    status = get_status(ck_info=ck_info, targets=base_names)
+    if status.errors:
+        raise ValueError("; ".join(status.errors))
+    if status.failed_environment_checks:
+        raise ValueError(
+            "Failed to check environments, which stages depend on: "
+            + ", ".join(status.failed_environment_checks)
+        )
+
+    def get_path(dvc_path: str) -> str:
+        return Path(os.path.relpath(dvc_path)).as_posix()
+
+    def exists(path: str) -> bool:
+        # An empty folder holds nothing to vouch for
+        return os.path.isfile(path) or (
+            os.path.isdir(path) and any(files for _, _, files in os.walk(path))
+        )
+
+    lock_path = "dvc.lock"
+    with calkit.dvc.get_dvc_repo() as dvc_repo:
+        dvc_stages = {
+            stage.name: stage
+            for stage in dvc_repo.index.stages
+            if (getattr(stage, "name", None) or "").split("@")[0] in base_names
+            # Not a subproject's
+            and get_path(stage.dvcfile.path) == "dvc.yaml"
+        }
+        selected = []
+        for name in names:
+            found = [n for n in dvc_stages if name in (n, n.split("@")[0])]
+            if not found:
+                base_name, _, item_name = name.partition("@")
+                raise ValueError(
+                    f"Stage '{base_name}' has no item '{item_name}'"
+                    if item_name
+                    else f"Stage '{base_name}' has nothing to run"
+                )
+            selected += [n for n in found if n not in selected]
+        locked = calkit.dvc.read_lock_stages()
+        runs = calkit.read_stage_runs()
+        recorded = {n: get_recorded_run(n, locked, runs) for n in selected}
+        current = [
+            n
+            for n in selected
+            if n not in status.stale_stages and recorded[n] is not None
+        ]
+        to_mark = [n for n in selected if n not in current]
+        if not to_mark:
+            raise ValueError(f"{', '.join(names)} already up to date")
+        # A notebook saved with its outputs from running all of it has what
+        # the copies a run keeps would
+        copies: dict[str, list[str]] = {}
+        missing: dict[str, list[str]] = {}
+        for stage_name in to_mark:
+            stage = stages[stage_name.split("@")[0]]
+            out_paths = [
+                get_path(o.fs_path) for o in dvc_stages[stage_name].outs
+            ]
+            if stage.get("kind") == "jupyter-notebook":
+                copies[stage_name] = calkit.notebooks.get_outdated_copies(
+                    stage["notebook_path"], out_paths
+                )
+            gone = [
+                p
+                for p in out_paths
+                if not exists(p) and p not in copies.get(stage_name, [])
+            ]
+            if gone:
+                missing[stage_name] = gone
+        to_mark = [n for n in to_mark if n not in missing]
+        if not to_mark:
+            raise ValueError(
+                f"No outputs here to vouch for from {', '.join(names)}; "
+                "missing "
+                + ", ".join(p for gone in missing.values() for p in gone)
+            )
+        missing_inputs = []
+        for stage_name in to_mark:
+            gone = [
+                path
+                for dep in dvc_stages[stage_name].deps
+                if not os.path.exists(path := get_path(dep.fs_path))
+            ]
+            if gone:
+                missing_inputs.append(
+                    f"{stage_name} is missing "
+                    + ", ".join(calkit.file_parts.describe(gone))
+                )
+        if missing_inputs:
+            raise ValueError("; ".join(missing_inputs))
+        git_rev, git_dirty = None, None
+        try:
+            repo = calkit.git.get_repo()
+            git_rev = repo.head.commit.hexsha
+            git_dirty = repo.is_dirty(untracked_files=True)
+        except Exception:
+            pass
+        # All are recorded or none are
+        before: dict[str, bytes | None] = {}
+        for path in [lock_path, calkit.STAGE_RUNS_FPATH]:
+            before[path] = None
+            if os.path.isfile(path):
+                with open(path, "rb") as f:
+                    before[path] = f.read()
+        try:
+            for stage_name, copy_paths in copies.items():
+                if stage_name in to_mark and copy_paths:
+                    calkit.notebooks.save_executed_copies(
+                        stages[stage_name.split("@")[0]]["notebook_path"],
+                        copy_paths,
+                    )
+            # DVC won't save an output Git tracks
+            for found in calkit.dvc.untrack_cached_stage_outputs(
+                {
+                    n: {
+                        "outs": [
+                            {get_path(o.fs_path): {"cache": o.use_cache}}
+                            for o in dvc_stages[n].outs
+                        ]
+                    }
+                    for n in to_mark
+                }
+            ):
+                warn(
+                    f"Stopped tracking {found['path']} with Git, since stage "
+                    f"'{found['stage']}' stores it with DVC"
+                )
+            # Kept out of the run cache, or DVC would later bring these
+            # outputs back as if a run had made them
+            with dvc_repo.scm_context(quiet=True):
+                for stage_name in to_mark:
+                    calkit.dvc.commit_path(
+                        dvc_repo, stage_name, allow_missing=False
+                    )
+            marked = {}
+            new_locked = calkit.dvc.read_lock_stages()
+            for stage_name in to_mark:
+                stale = status.stale_stages.get(stage_name)
+                overrode: dict[str, Any] = {}
+                previous = runs.get(stage_name)
+                if not isinstance(previous, dict):
+                    previous = {}
+                if stage_name not in locked:
+                    overrode["never_run"] = True
+                elif recorded[stage_name] is None:
+                    # What dvc.lock had got there with no run or word
+                    overrode["unrecorded_changes"] = True
+                if stale is not None and stage_name in locked:
+                    if stale.modified_command:
+                        overrode["modified_command"] = True
+                    for field in ["modified_inputs", "modified_outputs"]:
+                        if values := getattr(stale, field):
+                            overrode[field] = values
+                if stale is not None and stale.unmet_requirements:
+                    overrode["unmet_requirements"] = stale.unmet_requirements
+                record: dict[str, Any] = {"attestation": dict(attestation)}
+                if overrode:
+                    record["attestation"]["overrode"] = overrode
+                record |= {
+                    "git_rev": git_rev,
+                    "git_dirty": git_dirty,
+                    "dvc_lock_hash": calkit.dvc.stage_lock_hash(
+                        new_locked[stage_name]
+                    ),
+                    "calkit_version": calkit.__version__,
+                }
+                last_run = previous
+                if previous.get("attestation"):
+                    record["earlier_attestations"] = [
+                        *(previous.get("earlier_attestations") or []),
+                        previous["attestation"],
+                    ]
+                    last_run = previous.get("last_run")
+                if last_run:
+                    record["last_run"] = last_run
+                runs[stage_name] = marked[stage_name] = record
+            os.makedirs(
+                os.path.dirname(calkit.STAGE_RUNS_FPATH), exist_ok=True
+            )
+            with open(calkit.STAGE_RUNS_FPATH, "w") as f:
+                json.dump(dict(sorted(runs.items())), f, indent=2)
+                f.write("\n")
+        except Exception as e:
+            for path, content in before.items():
+                if content is not None:
+                    with open(path, "wb") as f:
+                        f.write(content)
+                elif os.path.isfile(path):
+                    os.remove(path)
+            raise ValueError(f"Couldn't record the stages: {e}")
+    calkit.environments.stage_calkit_files(extra_paths=[lock_path])
+    return marked, missing, current
+
+
+def describe_attestation(run: dict) -> str | None:
+    """Who marked a stage up to date without running it, when, and why, from
+    the record kept where its run would be, or ``None`` if it was run."""
+    attestation = run.get("attestation")
+    if not isinstance(attestation, dict):
+        return None
+    by = attestation.get("by") or {}
+    text = "Marked up to date without being run, by "
+    text += str(by.get("name") or by.get("email") or "someone")
+    if attestation.get("date"):
+        text += f" on {str(attestation['date'])[:10]}"
+    if attestation.get("notes"):
+        text += f": {attestation['notes']}"
+    if n_earlier := len(run.get("earlier_attestations") or []):
+        text += f" (marked {n_earlier + 1} times since it last ran)"
+    return text
+
+
 def get_unmet_run_requirements(
     ck_info: dict, stage_runs: dict | None = None
 ) -> dict[str, list[str]]:
@@ -1285,6 +1554,18 @@ def get_unmet_run_requirements(
             continue
         if not isinstance(run, dict):
             continue
+        # One marked up to date is judged by its last run, besides what was
+        # overridden
+        overridden: list[str] = []
+        if isinstance(run.get("attestation"), dict):
+            for attestation in [
+                *(run.get("earlier_attestations") or []),
+                run["attestation"],
+            ]:
+                overridden += (attestation.get("overrode") or {}).get(
+                    "unmet_requirements"
+                ) or []
+            run = run.get("last_run") or {}
         found = run.get("requirements")
         if not isinstance(found, dict):
             found = {}
@@ -1343,6 +1624,7 @@ def get_unmet_run_requirements(
                 continue
             if meets is False:
                 problems.append(f"{req['name']} {version} (needs {spec})")
+        problems = [p for p in problems if p not in overridden]
         if problems:
             unmet[run_name] = problems
     return unmet

@@ -6,6 +6,10 @@ import hashlib
 import json
 import os
 import posixpath
+import shutil
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -62,6 +66,111 @@ def get_executed_notebook_path(
     if as_posix:
         p = Path(p).as_posix()
     return p
+
+
+def export_executed_notebook(path: str, output_path: str, to: str) -> bool:
+    """Export a notebook that has been run, without running it again or
+    checking its environment."""
+    folder = os.path.dirname(output_path)
+    os.makedirs(folder, exist_ok=True)
+    cmd = [
+        sys.executable,
+        "-m",
+        "jupyter",
+        "nbconvert",
+        path,
+        "--to",
+        to,
+        "--output-dir",
+        Path(folder).as_posix(),
+        "--output",
+        os.path.basename(output_path),
+    ]
+    return subprocess.run(cmd).returncode == 0
+
+
+def was_run_in_full(nb: dict) -> bool:
+    """Whether a notebook was saved with the outputs of running all of its
+    cells in order without an error."""
+    counts = []
+    for cell in nb.get("cells", []):
+        if cell.get("cell_type") != "code":
+            continue
+        if any(o.get("output_type") == "error" for o in cell["outputs"]):
+            return False
+        if "".join(cell["source"]).strip():
+            counts.append(cell.get("execution_count"))
+    return None not in counts and all(
+        a < b for a, b in zip(counts, counts[1:])
+    )
+
+
+def get_outdated_copies(path: str, output_paths: list[str]) -> list[str]:
+    """Which of the executed copies a stage keeps of its notebook don't
+    match it, and can be made from the outputs saved in the notebook itself,
+    e.g., from running it in Jupyter.
+
+    There are none for a notebook that wasn't run in full, or that's run
+    with parameters, since it doesn't say which it was run with.
+    """
+
+    def get_cells(nb: dict) -> list[tuple]:
+        return [
+            (
+                cell.get("cell_type"),
+                "".join(cell["source"]),
+                cell.get("outputs"),
+            )
+            for cell in nb.get("cells", [])
+        ]
+
+    copies = [
+        p
+        for p in [
+            get_executed_notebook_path(path, to="notebook"),
+            get_executed_notebook_path(path, to="html"),
+        ]
+        if p in output_paths
+    ]
+    try:
+        with open(path, encoding="utf-8") as f:
+            nb = json.load(f)
+        if not was_run_in_full(nb):
+            return []
+    except (OSError, ValueError, KeyError):
+        return []
+    if all(os.path.isfile(p) for p in copies):
+        try:
+            with open(
+                get_executed_notebook_path(path, to="notebook"),
+                encoding="utf-8",
+            ) as f:
+                if get_cells(json.load(f)) == get_cells(nb):
+                    return []
+        except (OSError, ValueError, KeyError):
+            pass
+    return copies
+
+
+def save_executed_copies(path: str, copy_paths: list[str]) -> None:
+    """Make executed copies of a notebook, from ``get_outdated_copies``,
+    raising ``ValueError`` and changing none if it can't be exported."""
+    with tempfile.TemporaryDirectory() as tmp:
+        sources = {}
+        for copy_path in copy_paths:
+            sources[copy_path] = path
+            if copy_path.endswith(".html"):
+                sources[copy_path] = os.path.join(tmp, "notebook.html")
+                if not export_executed_notebook(
+                    path, sources[copy_path], to="html"
+                ):
+                    raise ValueError(f"nbconvert failed to export {path}")
+        for copy_path, source in sources.items():
+            os.makedirs(os.path.dirname(copy_path), exist_ok=True)
+            # It may be a link to DVC's cache
+            if os.path.isfile(copy_path):
+                os.remove(copy_path)
+            shutil.copyfile(source, copy_path)
 
 
 CELL_OUTPUT_FIGURE_EXTS = (".png", ".pdf", ".svg", ".jpg", ".jpeg")

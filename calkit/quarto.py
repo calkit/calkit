@@ -2726,7 +2726,10 @@ def get_provenance_records(
                     make_text("Runs "), make_code(ck_stage["command"])
                 )
             )
-        if run is not None:
+        attested = calkit.pipeline.describe_attestation(run or {})
+        if attested is not None:
+            blocks.append(make_paragraph(make_text(attested)))
+        elif run is not None:
             system = run.get("system") or {}
             parts = [str(run.get("start_time") or "")[:10]] + [
                 " ".join(

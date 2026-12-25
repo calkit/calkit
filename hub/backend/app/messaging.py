@@ -2,6 +2,7 @@
 
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -235,21 +236,33 @@ def generate_release_share_email(
     return EmailData(html_content=html_content, subject=subject)
 
 
-def generate_project_invitation_email(
-    email_to: str,
+def generate_todo_email(
     project_name: str,
+    requester: str,
+    title: str,
+    message: str | None,
+    due: datetime | None,
     link: str,
-    inviter: str,
-    role: str,
+    invitation: bool = False,
+    reminder: bool = False,
 ) -> EmailData:
-    subject = f"{inviter} invited you to collaborate on {project_name}"
+    if invitation:
+        subject = f"{requester} invited you to collaborate on {project_name}"
+    else:
+        subject = f"{requester} asked you to: {title}"
+    if reminder:
+        subject = f"Reminder: {subject}"
     html_content = render_email_template(
-        template_name="project_invitation.html",
+        template_name="todo.html",
         context={
             "project_name": settings.PROJECT_NAME,
             "shared_project": project_name,
-            "inviter": inviter,
-            "role": role,
+            "requester": requester,
+            "title": title,
+            "invitation": invitation,
+            "reminder": reminder,
+            "message": message,
+            "due": f"{due:%B} {due.day}" if due else None,
             "link": link,
         },
     )

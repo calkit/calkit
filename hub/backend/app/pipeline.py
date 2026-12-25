@@ -780,6 +780,7 @@ def compute_stage_statuses(
             modified_outputs=modified_outputs,
             missing_outputs=missing_outputs,
         )
+    result = fold_generated_stage_statuses(result)
     if cache_key is not None:
         _stage_status_cache_put(cache_key, (result, sorted(missing_md5s)))
     log_timing(
@@ -809,8 +810,8 @@ def find_frozen_tainted_stages(
     still match ``dvc.lock`` is left out, since it's as current as if it
     weren't frozen, matching the CLI's ``frozen_tainted_stage_names``.
 
-    Returns stage names as they appear in ``dvc.lock``, matching the keys of
-    ``compute_stage_statuses``.
+    Returns stage names as they're shown, e.g., an item's own stage as the
+    item, matching the keys of ``compute_stage_statuses``.
     """
     lock_stages = dvc_lock.get("stages") or {}
     yaml_stages = dvc_yaml.get("stages") or {}
@@ -851,7 +852,9 @@ def find_frozen_tainted_stages(
     def _changed(stage_name: str) -> bool:
         if stage_statuses is None:
             return True
-        status = stage_statuses.get(stage_name)
+        status = stage_statuses.get(
+            calkit.pipeline.get_shown_stage_name(stage_name)
+        )
         # Outputs missing from storage aren't counted: that says they weren't
         # pushed, not that the stage's inputs moved.
         return status is None or bool(
@@ -874,7 +877,68 @@ def find_frozen_tainted_stages(
             if consumer not in tainted:
                 tainted.add(consumer)
                 queue.append(consumer)
-    return tainted
+    return {calkit.pipeline.get_shown_stage_name(n) for n in tainted}
+
+
+# How far from up to date each status is
+_STATUS_RANK = {
+    "up-to-date": 0,
+    "frozen": 1,
+    "always-run": 1,
+    "unknown": 2,
+    "not-run": 3,
+    "stale": 4,
+}
+
+
+def fold_generated_stage_statuses(
+    statuses: dict[str, StageStatus],
+) -> dict[str, StageStatus]:
+    """Return stage statuses keyed as stages are shown, with an item's own
+    stage as the item, and the one detecting a stage's inputs folded into
+    it, so it's as out of date as the worst of them, for all their reasons.
+    """
+    folded: dict[str, StageStatus] = {}
+    detected: list[tuple[str, StageStatus]] = []
+    for name, status in statuses.items():
+        parsed = calkit.pipeline.parse_generated_stage_name(name)
+        if parsed is not None and parsed[1] is None:
+            detected.append((parsed[0], status))
+        else:
+            folded[calkit.pipeline.get_shown_stage_name(name)] = status
+    for stage_name, status in detected:
+        # One detecting an iterated stage's inputs is for all its items
+        targets = (
+            [stage_name]
+            if stage_name in folded
+            else [n for n in folded if n.split("@")[0] == stage_name]
+            or [stage_name]
+        )
+        for target in targets:
+            own = folded.get(target)
+            if own is None:
+                folded[target] = status.model_copy(deep=True)
+                continue
+            # A frozen stage won't run however out of date the others are
+            worse = own.status != "frozen" and _STATUS_RANK.get(
+                status.status, 0
+            ) > _STATUS_RANK.get(own.status, 0)
+            folded[target] = StageStatus(
+                status=status.status if worse else own.status,
+                modified_command=own.modified_command
+                or status.modified_command,
+                **{
+                    key: list(
+                        dict.fromkeys(getattr(own, key) + getattr(status, key))
+                    )
+                    for key in (
+                        "modified_inputs",
+                        "modified_outputs",
+                        "missing_outputs",
+                    )
+                },
+            )
+    return folded
 
 
 def calc_overall_pipeline_status(
@@ -913,20 +977,14 @@ def color_mermaid_by_status(
     """
     if not mermaid or not stage_statuses:
         return mermaid
-    rank = {
-        "up-to-date": 0,
-        "frozen": 1,
-        "always-run": 1,
-        "unknown": 2,
-        "not-run": 3,
-        "stale": 4,
-    }
     # Collapse @-expanded matrix stages to their base, worst-status wins
     base_status: dict[str, str] = {}
     for name, info in stage_statuses.items():
         base = name.split("@")[0]
         prev = base_status.get(base)
-        if prev is None or rank.get(info.status, 0) > rank.get(prev, 0):
+        if prev is None or _STATUS_RANK.get(info.status, 0) > (
+            _STATUS_RANK.get(prev, 0)
+        ):
             base_status[base] = info.status
     buckets: dict[str, list[str]] = {
         "stale": [],
@@ -956,9 +1014,28 @@ def color_mermaid_by_status(
     return mermaid.rstrip() + "\n" + "\n".join(extra) + "\n"
 
 
-# The stage in dvc.lock that produces a path, shared with Calkit on a
-# user's machine
-find_stage_for_path = calkit.pipeline.get_lock_stage_for_output
+def find_stage_for_path(
+    path: str, dvc_lock: dict[str, Any], valid_stages: set[str] | None = None
+) -> str | None:
+    """Return the stage in ``dvc.lock`` that produces a path, as Calkit
+    finds it on a user's machine, named as it's shown, e.g., an item's own
+    stage as the item, as ``valid_stages`` are.
+    """
+    stage = calkit.pipeline.get_lock_stage_for_output(
+        path,
+        dvc_lock,
+        valid_stages=None
+        if valid_stages is None
+        else {
+            name
+            for name in dvc_lock.get("stages") or {}
+            if calkit.pipeline.get_shown_stage_name(name) in valid_stages
+        },
+    )
+    if stage is None:
+        return None
+    shown_name: str = calkit.pipeline.get_shown_stage_name(str(stage))
+    return shown_name
 
 
 class PipelineAtRef(NamedTuple):

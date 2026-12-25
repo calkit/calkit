@@ -67,7 +67,7 @@ interface SandboxedHtmlProps {
 }
 
 // A project file as base64, from wherever the hub keeps it
-async function readProjectFile(
+export async function readProjectFile(
   ownerName: string,
   projectName: string,
   path: string,

@@ -972,7 +972,7 @@ def test_new_google_docs_sync(hub):
     }
 
     def save():
-        with open("calkit.yaml", "w") as f:
+        with open("calkit.yaml", "w", newline="\n") as f:
             calkit.ryaml.dump(ck_info, f)
         git("add", ".")
         git("commit", "-qm", "Add stage")
@@ -989,6 +989,9 @@ def test_new_google_docs_sync(hub):
     out = run("new", "google-docs-sync", URL, PATH, "--overwrite")
     assert "Took docs/methods.md out of stage 'export'" in out
     assert "One two" in read()
+    # calkit.yaml keeps its LF endings, which on Windows it lost
+    with open("calkit.yaml", "rb") as f:
+        assert b"\r" not in f.read()
     info = calkit.load_calkit_info()
     assert info["pipeline"]["stages"]["export"]["outputs"] == [
         "docs/methods.pdf"

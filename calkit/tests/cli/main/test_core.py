@@ -1406,7 +1406,10 @@ def test_save_moves_large_figure(tmp_dir, monkeypatch, capsys):
     run()
     with open("notes.md", "a") as f:
         f.write("More\n")
+    n_commits = int(git("rev-list", "--count", "HEAD"))
     save(paths=["notes.md", "make.py"], message="Move", no_push=True)
+    # In the one commit, not one of its own
+    assert int(git("rev-list", "--count", "HEAD")) == n_commits + 1
     committed = git("ls-tree", "-r", "--name-only", "HEAD").split()
     assert "proj/fig.png" not in committed
     assert "/fig.png" in git("show", "HEAD:proj/.gitignore")

@@ -1912,14 +1912,15 @@ def update_path_storage(
     A pipeline output's storage is changed where the pipeline declares it,
     e.g., an output's 'storage' or a LaTeX stage's 'pdf_storage', and a file
     added on its own is added again with the other system. Either way it's
-    untracked from where it was, so it isn't left in both. The tracking
-    changes are committed, with calkit.yaml and dvc.yaml, unless --no-commit
-    is given, which leaves them staged.
+    untracked from where it was, so it isn't left in both. The changes are
+    committed, leaving out anything else already staged. With --no-commit,
+    the tracking changes are staged, and calkit.yaml and dvc.yaml are left to
+    commit.
     """
-    import subprocess
-    import tempfile
+    import posixpath
     from pathlib import Path
 
+    from git.exc import GitCommandError
     from ruamel.yaml.comments import CommentedMap
 
     import calkit.dvc
@@ -2131,67 +2132,70 @@ def update_path_storage(
     system = "Git" if to == "git" else "DVC"
     for path in [*outputs, *others]:
         typer.echo(f"{path} is now stored in {system}")
-    if not no_commit:
-        # Only what this command changed belongs in the commit, which rules
-        # out anything else already staged, and anything DVC's autostage
-        # added on its own. A file moved to DVC is committed as its removal,
-        # which a pathspec commit would undo by re-adding it from the
-        # working tree, so the commit is built from a copy of the index with
-        # the other paths reset.
-        root = repo.working_dir
+    moved = [*outputs, *others]
+    # Git refuses to commit only some paths mid-merge, and committing them
+    # alone would end the merge without the rest
+    merging = any(
+        os.path.exists(os.path.join(repo.git_dir, head))
+        for head in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]
+    )
+    if merging and not no_commit:
+        warn("Not committing since a merge is in progress")
+    if no_commit or merging:
+        if outputs:
+            typer.echo(
+                "Commit calkit.yaml and dvc.yaml along with the staged changes"
+            )
+    else:
+        repo_root = Path(str(repo.working_dir)).resolve()
 
-        def at_root(path: str) -> str:
-            # Git's paths are relative to the repo root, which may be above
-            # the project
-            rel = os.path.relpath(os.path.abspath(path), root)
-            return rel.replace(os.sep, "/")
+        def from_root(path: str) -> str:
+            return Path(
+                os.path.relpath(Path(path).resolve(), repo_root)
+            ).as_posix()
 
-        written = [
-            name
-            for name in ("calkit.yaml", "dvc.yaml")
-            if outputs and os.path.exists(name)
+        own = {from_root(path) for path in moved}
+        own |= {from_root(f"{path}.dvc") for path in others}
+        if outputs:
+            written = ["calkit.yaml", "dvc.yaml"]
+            # Recording an output in DVC writes its hash
+            if to == "dvc":
+                written.append("dvc.lock")
+            written = [from_root(p) for p in written if os.path.isfile(p)]
+            repo.git.add("--", *written)
+            own.update(written)
+        # Anything else staged isn't part of the move, including a
+        # .gitignore that already had changes. A removal is listed even if
+        # Git sees it as a rename to something else that's staged.
+        staged: str = repo.git.diff(
+            "--staged", "--name-only", "--no-renames", "-z"
+        )
+        to_commit = [
+            path
+            for path in staged.split("\0")
+            if path in own
+            or any(path.startswith(f"{p}/") for p in own)
+            or (
+                posixpath.basename(path) == ".gitignore"
+                and path not in gitignores
+            )
         ]
-        if written:
-            repo.git.add("--", *[at_root(name) for name in written])
-        to_commit = {at_root(path) for path in [*outputs, *others]}
-        to_commit |= {f"{path}.dvc" for path in to_commit}
-        to_commit |= {at_root(name) for name in written}
-        staged = repo.git.diff(["--cached", "--name-only"]).split()
-        ours = [path for path in staged if path in to_commit]
-        if not ours:
-            typer.echo("Nothing to commit")
-        elif not [path for path in staged if path not in to_commit]:
-            repo.git.commit("-m", f"Move to {system} storage")
-            typer.echo("Committed the change")
-        else:
-            stray = [path for path in staged if path not in to_commit]
-            with tempfile.NamedTemporaryFile(delete=False) as f:
-                index_copy = f.name
-            shutil.copyfile(repo.index.path, index_copy)
-            env = {**os.environ, "GIT_INDEX_FILE": index_copy}
+        if to_commit:
+            what = moved[0] if len(moved) == 1 else f"{len(moved)} paths"
             try:
-                subprocess.run(
-                    ["git", "reset", "-q", "HEAD", "--", *stray],
-                    env=env,
-                    check=True,
+                calkit.git.commit_staged(
+                    repo, to_commit, f"Move {what} to {system}"
                 )
-                proc = subprocess.run(
-                    ["git", "commit", "-m", f"Move to {system} storage"],
-                    env=env,
-                    capture_output=True,
-                    text=True,
+            except GitCommandError as e:
+                raise_error(
+                    f"Git commit failed: {(e.stderr or str(e)).strip()}"
                 )
-                if proc.returncode != 0:
-                    raise_error(
-                        "couldn't commit the change: "
-                        + (proc.stderr or proc.stdout or "").strip()
-                    )
-            finally:
-                os.remove(index_copy)
-            typer.echo("Committed the change")
+            typer.echo("Committed changes")
+        else:
+            typer.echo("No changes to commit")
     if to == "dvc":
         typer.echo(
-            "Then 'calkit push' to send them to the project's DVC remote"
+            "Run 'calkit push' to send them to the project's DVC remote"
         )
 
 

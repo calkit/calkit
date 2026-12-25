@@ -2475,47 +2475,9 @@ def commit(
     ]
     try:
         if kept_removals or whole_project:
-            import shutil
-            import tempfile
-
             if modified:
                 repo.git.add("--", *modified)
-            others = set(get_all_staged()) - set(commit_paths)
-
-            def reset(to_reset: list[str]) -> None:
-                # In chunks to stay under command line length limits
-                for i in range(0, len(to_reset), 100):
-                    repo.git.reset(
-                        "-q",
-                        "--",
-                        *[f":(top,literal){p}" for p in to_reset[i : i + 100]],
-                    )
-
-            git_index_path = os.path.join(
-                repo.working_dir, repo.git.rev_parse("--git-path", "index")
-            )
-            with tempfile.TemporaryDirectory() as tmp_dir:
-                index_path = os.path.join(tmp_dir, "index")
-                shutil.copy(git_index_path, index_path)
-                with repo.git.custom_environment(GIT_INDEX_FILE=index_path):
-                    reset(sorted(others))
-                    # Cleaning up after the commit would take what's only
-                    # staged in the other index to be unused
-                    output = repo.git(
-                        c=["maintenance.auto=false", "gc.auto=0"]
-                    ).commit(cmd)
-            # Hooks can change what's committed, which this index would undo
-            committed = repo.git.diff_tree(
-                "--root",
-                "--no-commit-id",
-                "--name-only",
-                "--no-renames",
-                "-r",
-                "-z",
-                "HEAD",
-            ).split("\0")
-            own = set(commit_paths) | (set(committed) - others)
-            reset([p for p in get_all_staged() if p in own])
+            output = calkit.git.commit_staged(repo, commit_paths, message)
         else:
             if restrict:
                 cmd += ["--"] + commit_paths
@@ -2777,7 +2739,7 @@ def _offer_dvc_for_large_figures() -> list[str]:
             # that's out of date, says why and is saved in Git as it is,
             # without stopping the save. Nothing changes before it fails.
             try:
-                update_path_storage([path], to="dvc")
+                update_path_storage([path], to="dvc", no_commit=True)
             except typer.Exit as e:
                 if e.exit_code == 0:
                     raise

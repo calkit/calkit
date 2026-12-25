@@ -88,7 +88,9 @@ def test_record_and_send(
     assert len(get_events()) == n_events
     # Sending starts with the first, and not again the same day
     assert [cmd[1:] for cmd in spawned] == [["-m", "calkit.usage"]]
-    # Kinds of stages are sent only if Calkit has them
+    # Kinds of stages are sent only if Calkit has them, and not ones an
+    # earlier test's run noted in this process
+    usage._stage_kinds.clear()
     usage.note_stage_kinds(
         {
             "pipeline": {

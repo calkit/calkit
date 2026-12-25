@@ -728,7 +728,7 @@ def test_projects(tmp_path: Path) -> None:
     (tmp_path / "results").mkdir()
     Image.new("RGB", (600, 200), "orange").save(tmp_path / "figures/plot.png")
     (tmp_path / "results/stats.json").write_text('{"gain": 1.5}')
-    (tmp_path / "results/cases.csv").write_text("a,b\n1,2\n")
+    (tmp_path / "results/cases.csv").write_bytes(b"a,b\n1,2\n")
     update_components(str(deck), project_dir=str(tmp_path))
     assert Presentation(str(deck)).get_project() is None
     assert all(

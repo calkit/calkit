@@ -35,6 +35,89 @@ def _make_project() -> Project:
     )
 
 
+def test_normalize_git_repo_urls_migration(db: Session) -> None:
+    import importlib.util
+
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+
+    from app import users
+    from app.models import UserCreate
+
+    suffix = uuid.uuid4().hex[:8]
+    owner = users.create_user(
+        session=db,
+        user_create=UserCreate(
+            email=f"urls-{suffix}@example.com",
+            password="testpassword123",
+            account_name=f"urls{suffix}",
+        ),
+    )
+    base = f"https://github.com/Owner{suffix}"
+    ssh = f"git@github.com:Owner{suffix}"
+    www = f"https://www.github.com/Owner{suffix}"
+    # Each as the URL saved, folder, and URL expected
+    cases = [
+        (f"{base}/plain", None, f"{base}/plain"),
+        (f"{base}/My.Repo.git", None, f"{base}/My.Repo"),
+        (f"{base}/slash/", None, f"{base}/slash"),
+        (f"http://github.com/Owner{suffix}/http", None, f"{base}/http"),
+        (f"{www}/www", None, f"{base}/www"),
+        (f"{ssh}/scp.git", None, f"{base}/scp"),
+        (f"ssh://{ssh.replace(':', '/')}/ssh", None, f"{base}/ssh"),
+        (f"https://u:t@github.com/Owner{suffix}/auth", None, f"{base}/auth"),
+        (f"https://gitlab.com/o{suffix}/p.git", None, None),
+        # Another folder of a repo isn't a duplicate, but the same one is,
+        # whatever its case, and is left for someone to sort out
+        (f"{www}/plain", "sub", f"{base}/plain"),
+        (f"{base}/dup", None, f"{base}/dup"),
+        (f"{www}/DUP", None, None),
+    ]
+    expected = {}
+    for n, (url, path, want) in enumerate(cases):
+        project = Project(
+            name=f"url-{suffix}-{n}",
+            title="URL form",
+            git_repo_url=url,
+            path=path,
+            owner_account_id=owner.account.id,
+        )
+        db.add(project)
+        db.flush()
+        expected[project.id] = want or url
+    # A submodule's project can be of the same repo as another
+    nested = Project(
+        subproject_name="nested",
+        title="Nested",
+        git_repo_url=f"{www}/plain",
+        superproject_id=next(iter(expected)),
+        owner_account_id=owner.account.id,
+    )
+    db.add(nested)
+    db.commit()
+    expected[nested.id] = f"{base}/plain"
+    fpath = (
+        Path(__file__).resolve().parents[1]
+        / "alembic"
+        / "versions"
+        / "c1d7a4e80b36_normalize_project_git_repo_urls.py"
+    )
+    spec = importlib.util.spec_from_file_location("urls_migration", fpath)
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    with Operations.context(MigrationContext.configure(db.connection())):
+        migration.upgrade()
+    db.commit()
+    db.expire_all()
+    saved = db.exec(
+        select(Project.id, Project.git_repo_url).where(
+            Project.owner_account_id == owner.account.id
+        )
+    ).all()
+    assert {id_: url for id_, url in saved} == expected
+
+
 def _init_repo(repo_dir: Path) -> tuple[git.Repo, str]:
     repo = git.Repo.init(repo_dir)
     repo.git.config(["user.name", "CI Test"])

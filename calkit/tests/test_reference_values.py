@@ -835,6 +835,10 @@ def test_new_ref_value_and_markdown_check(tmp_dir):
     assert changed
     assert "-->0.001<!--" in out
     assert not os.path.exists(path)
+    # References in a shape calkit.yaml doesn't allow, written by hand, have
+    # no values
+    for references in [5, "refs.bib", {"path": "refs.bib"}]:
+        assert rv.get_values_data({"references": references}) == {}
 
 
 def test_cited_by_sentence():

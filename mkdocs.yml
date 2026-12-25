@@ -38,6 +38,7 @@ nav:
   - Installation: installation.md
   - Quickstart: quickstart.md
   - Sharing and collaboration:
+      - Collaboration: collaboration/index.md
       - Calkit hub: hub/index.md
       - Running your own hub: hub/self-hosting.md
       - Kits: kits.md
@@ -70,6 +71,7 @@ nav:
           - Collaborating through Word: tutorials/latex-word.md
       - quarto.md
       - myst.md
+      - typst.md
       - Office (Word and Excel): tutorials/office.md
       - Google Workspace: google-workspace.md
   - Browser extension: browser-ext/index.md

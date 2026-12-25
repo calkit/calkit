@@ -225,17 +225,6 @@ function TwoFactor() {
             />
             <Button
               size="sm"
-              variant="primary"
-              isDisabled={verifyCode.length !== 6}
-              isLoading={
-                confirmVerifyMutation.isPending || startMutation.isPending
-              }
-              onClick={() => confirmVerifyMutation.mutate()}
-            >
-              Verify
-            </Button>
-            <Button
-              size="sm"
               variant="ghost"
               isLoading={sendVerifyMutation.isPending}
               onClick={() => sendVerifyMutation.mutate()}
@@ -248,6 +237,17 @@ function TwoFactor() {
               onClick={() => setVerifying(false)}
             >
               Cancel
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              isDisabled={verifyCode.length !== 6}
+              isLoading={
+                confirmVerifyMutation.isPending || startMutation.isPending
+              }
+              onClick={() => confirmVerifyMutation.mutate()}
+            >
+              Verify
             </Button>
           </Flex>
         </>

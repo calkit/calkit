@@ -118,13 +118,16 @@ def clone(project_id: str, token: str) -> git.Repo:
 
 @contextmanager
 def lock(
-    project_id: str, print_info: Callable[[str], None] = print
+    project_id: str,
+    print_info: Callable[[str], None] = print,
+    wait: bool = True,
 ) -> Iterator[None]:
     """Hold an exclusive lock on the local clone of an Overleaf project.
 
     Syncs reset the clone and copy files into it, so two at once could wipe
     each other's files or record Overleaf edits as synced without pulling
     them. The OS releases the lock if its process dies, so it can't go stale.
+    Without ``wait``, one that's held raises ``filelock.Timeout``.
     """
     from filelock import FileLock, Timeout
 
@@ -134,6 +137,8 @@ def lock(
     try:
         file_lock.acquire(timeout=0)
     except Timeout:
+        if not wait:
+            raise
         print_info("Waiting for another Overleaf sync of this project")
         file_lock.acquire()
     try:
@@ -173,7 +178,32 @@ def get_repo(project_id: str, token: str) -> git.Repo:
     return repo
 
 
-def pull(repo: git.Repo) -> None:
+def _fetch(repo: git.Repo, timeout: float) -> None:
+    """Fetch from Overleaf, giving up after ``timeout`` seconds, which
+    GitPython can't do on Windows.
+    """
+    import subprocess
+
+    cmd = ["git", "fetch", "origin"]
+    # Not a pipe, which would be waited on until what Git started exits too
+    with tempfile.TemporaryFile() as stderr:
+        res = subprocess.run(
+            cmd,
+            cwd=repo.working_dir,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=stderr,
+            timeout=timeout,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"},
+        )
+        if res.returncode:
+            stderr.seek(0)
+            raise git.GitCommandError(
+                cmd, res.returncode, stderr.read().decode(errors="replace")
+            )
+
+
+def pull(repo: git.Repo, timeout: float | None = None) -> None:
     """Update the local clone of an Overleaf project to match Overleaf.
 
     The clone is only a cache, so anything left in it by an interrupted or
@@ -181,7 +211,10 @@ def pull(repo: git.Repo) -> None:
     than merged, since merging can fail and block every later pull.
     """
     try:
-        repo.git.fetch("origin")
+        if timeout is None:
+            repo.git.fetch("origin")
+        else:
+            _fetch(repo, timeout)
     except git.GitCommandError as e:
         raise _git_error(e, "pull")
     repo.git.reset("--hard", "@{upstream}")
@@ -263,18 +296,30 @@ class WebClient:
             )
         return match.group(1)
 
-    def download(self, project_id: str) -> bytes:
-        """Download a project's files as a zip archive."""
+    def download(self, project_id: str, timeout: float = 300) -> bytes:
+        """Download a project's files as a zip archive, giving up after
+        about ``timeout`` seconds.
+        """
+        import time
+
+        start = time.monotonic()
         resp = self.http.get(
-            f"{self.url}/project/{project_id}/download/zip", timeout=300
+            f"{self.url}/project/{project_id}/download/zip",
+            timeout=timeout,
+            stream=True,
         )
         self._check(resp, "download the project")
-        if not resp.content.startswith(b"PK"):
+        content = b""
+        for chunk in resp.iter_content(1 << 20):
+            content += chunk
+            if time.monotonic() - start > timeout:
+                resp.close()
+                raise TimeoutError("Downloading from Overleaf took too long")
+        if not content.startswith(b"PK"):
             raise AuthError(
                 "Overleaf didn't send the project's files.\n"
                 + SESSION_REJECTED_ADVICE
             )
-        content: bytes = resp.content
         return content
 
     def create_project(self, name: str) -> str:
@@ -415,6 +460,7 @@ def pull_mirror(
     client: WebClient | None,
     project_id: str,
     files: dict[str, bytes] | None = None,
+    timeout: float = 300,
 ) -> None:
     """Commit Overleaf's current files to the mirror if they've changed.
 
@@ -429,7 +475,9 @@ def pull_mirror(
     if files is None:
         if client is None:
             raise ValueError("Either a client or files are needed")
-        archive = zipfile.ZipFile(io.BytesIO(client.download(project_id)))
+        archive = zipfile.ZipFile(
+            io.BytesIO(client.download(project_id, timeout))
+        )
         files = {
             entry.filename: archive.read(entry)
             for entry in archive.infolist()
@@ -858,9 +906,9 @@ def get_sync_info(
     overleaf_info = {}
     # If we have any publications synced with Overleaf, get those and remove
     # from calkit.yaml if desired, since that's legacy behavior
-    pubs = ck_info.get("publications", [])
+    pubs = ck_info.get("publications") or []
     for pub in pubs:
-        if "overleaf" in pub:
+        if isinstance(pub, dict) and pub.get("overleaf"):
             pub_overleaf = pub.pop("overleaf")
             pub_wdir = pub_overleaf.get("wdir")
             if not pub_wdir:
@@ -873,23 +921,29 @@ def get_sync_info(
     info_path = get_sync_info_fpath(wdir=wdir)
     if os.path.isfile(info_path):
         with open(info_path) as f:
-            ol_info_private = json.load(f)
+            try:
+                ol_info_private = json.load(f)
+            except ValueError as e:
+                raise ValueError(
+                    f"{info_path} can't be read, e.g., since it has Git "
+                    f"merge conflicts: {e}"
+                )
         for k, v in ol_info_private.items():
             if k not in overleaf_info:
                 overleaf_info[k] = {}
             for k1, v1 in v.items():
                 overleaf_info[k][k1] = v1
     # Override with any values defined in calkit.yaml
-    if "overleaf_sync" in ck_info:
+    if ck_info.get("overleaf_sync"):
         ol_info_ck = deepcopy(ck_info["overleaf_sync"])
         for k, v in ol_info_ck.items():
             if k not in overleaf_info:
                 overleaf_info[k] = {}
-            for k1, v1 in v.items():
+            for k1, v1 in (v or {}).items():
                 overleaf_info[k][k1] = v1
     # Iterate through and fix data if necessary
     for synced_dir, dirinfo in overleaf_info.items():
-        if "url" in dirinfo:
+        if dirinfo.get("url"):
             dirinfo["project_id"] = project_id_from_url(dirinfo["url"])
     if fix_legacy:
         overleaf_sync_for_ck_info = ck_info.get("overleaf_sync", {})
@@ -955,6 +1009,117 @@ def write_sync_info(
     with open(fpath, "w") as f:
         json.dump(existing, f, indent=2)
     return fpath
+
+
+def get_homes(overleaf_dir: str | PathLike) -> list[dict]:
+    """The Calkit projects an Overleaf project says it's in, each with its
+    ``project_url`` on a hub, e.g., 'https://calkit.io/alice/wake', its
+    ``git_repo_url``, or both, and the ``path`` of the folder there that syncs
+    with it.
+    """
+    import yaml
+
+    from calkit.latex import COMPONENTS_DIR, INFO_FNAME
+
+    fpath = os.path.join(overleaf_dir, COMPONENTS_DIR, INFO_FNAME)
+    try:
+        with open(fpath, encoding="utf-8") as f:
+            info = yaml.safe_load(f)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return []
+    homes = info.get("homes") if isinstance(info, dict) else None
+    if not isinstance(homes, list):
+        return []
+    return [
+        h
+        for h in homes
+        if isinstance(h, dict)
+        and (h.get("project_url") or h.get("git_repo_url"))
+    ]
+
+
+def record_home(
+    overleaf_dir: str | PathLike,
+    ck_info: dict,
+    path_in_project: str,
+    git_remote_url: str | None = None,
+) -> None:
+    """Write which project an Overleaf project is in among its own files, so
+    someone with only the Overleaf project can find it.
+
+    It's named by its URL on its hub, if ``calkit.yaml`` gives an owner and
+    name, and by its Git repo's URL, from ``calkit.yaml`` or else
+    ``git_remote_url``, if that's a web URL. Only this project's entry is
+    changed, and anything else in the file is kept as it is, e.g., others'
+    entries or keys a newer Calkit writes.
+    """
+    from urllib.parse import urlsplit, urlunsplit
+
+    import yaml
+
+    from calkit.config import normalize_hub_url
+    from calkit.latex import COMPONENTS_DIR, INFO_FNAME
+
+    home: dict[str, str] = {}
+    owner, name = ck_info.get("owner"), ck_info.get("name")
+    if owner and name:
+        hub_url = normalize_hub_url(str(ck_info.get("hub") or "calkit.io"))
+        home["project_url"] = f"{hub_url}/{owner}/{name}"
+    # Only a web URL, without any credentials or local path a remote has
+    declared_repo_url = ck_info.get("git_repo_url")
+    git_repo_url = calkit.normalize_git_url(
+        str(declared_repo_url or git_remote_url or "")
+    ).removesuffix(".git")
+    parts = urlsplit(git_repo_url)
+    if parts.scheme in ("http", "https") and parts.hostname:
+        netloc = parts.hostname + (f":{parts.port}" if parts.port else "")
+        home["git_repo_url"] = urlunsplit(
+            (parts.scheme, netloc, parts.path.rstrip("/"), "", "")
+        )
+    if not home:
+        return
+    home["path"] = Path(path_in_project).as_posix()
+    # Read what's there as is, starting over only if it isn't a mapping
+    fpath = os.path.join(overleaf_dir, COMPONENTS_DIR, INFO_FNAME)
+    try:
+        with open(fpath, encoding="utf-8") as f:
+            info = yaml.safe_load(f)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        info = None
+    if not isinstance(info, dict):
+        info = {}
+    homes = info.get("homes")
+    if not isinstance(homes, list):
+        homes = []
+    # An entry that shares either URL is this project's, e.g., from before
+    # it moved hubs or was given a name
+    same = [
+        i
+        for i, h in enumerate(homes)
+        if isinstance(h, dict)
+        and any(
+            home.get(key) and h.get(key) == home[key]
+            for key in ("project_url", "git_repo_url")
+        )
+    ]
+    if same:
+        entry = homes[same[0]]
+        # A remote only fills in a missing repo URL, since clones' remotes
+        # differ, e.g., SSH on one machine or a fork on another
+        if declared_repo_url is None and entry.get("git_repo_url"):
+            home.pop("git_repo_url", None)
+        merged = entry | home
+        if merged == entry and len(same) == 1:
+            return
+        homes = [h for i, h in enumerate(homes) if i not in same[1:]]
+        homes[same[0]] = merged
+    else:
+        homes.append(home)
+    info["homes"] = homes
+    os.makedirs(os.path.dirname(fpath), exist_ok=True)
+    with open(fpath, "w", encoding="utf-8", newline="\n") as f:
+        f.write("# Calkit projects this is in, written by Calkit on sync\n")
+        yaml.safe_dump(info, f, sort_keys=False)
 
 
 def get_conflict_fpath(wdir: str | PathLike | None = None) -> str:
@@ -1490,6 +1655,10 @@ class OverleafSyncPaths:
         keep = set()
         prefix = calkit.latex.COMPONENTS_DIR + "/"
         for f in self.files_in_overleaf_last_sync:
+            # Only on Overleaf, and other projects may be in it
+            if f == prefix + calkit.latex.INFO_FNAME:
+                keep.add(f)
+                continue
             if f.startswith(prefix) and f not in self.mapped_files:
                 # Still included but not copied this time, e.g., a figure DVC
                 # stores that isn't pulled here, as on the hub, so Overleaf
@@ -2133,6 +2302,17 @@ def sync(
         file_path = os.path.join(overleaf_project_dir_abs, stale_path)
         if os.path.isfile(file_path):
             os.remove(file_path)
+    # The project pushes to its one remote, whatever it's called
+    remotes = {r.name: r for r in main_repo.remotes}
+    remote = remotes.get("origin") or (
+        next(iter(remotes.values())) if len(remotes) == 1 else None
+    )
+    record_home(
+        overleaf_project_dir_abs,
+        ck_info=calkit.load_calkit_info(wdir=str(main_repo.working_dir)),
+        path_in_project=path_in_project,
+        git_remote_url=remote.url if remote is not None else None,
+    )
     # Stage the changes in the Overleaf project
     res["committed_overleaf"] = False
     overleaf_repo.git.add(".")

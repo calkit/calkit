@@ -195,6 +195,13 @@ def get_n_unpushed_commits(repo: git.Repo | None = None) -> int:
     return int(repo.git.rev_list("--count", f"{upstream.name}..HEAD"))
 
 
+def get_git(wdir: str | None = None) -> git.Git:
+    """Git as run from a folder, so paths are relative to it, rather than
+    the top of its repo, e.g., for a project in a folder of one.
+    """
+    return git.Git(wdir or os.getcwd())
+
+
 def check_branch_is_current(
     repo: git.Repo, branch: str | None = None, fetch: bool = True
 ) -> str | None:
@@ -410,6 +417,24 @@ def _get_matching_gitignore_details(
     except ValueError:
         return None, pattern
     return gitignore_path, pattern
+
+
+def ignore_dir_from_inside(dir_path: str | PathLike) -> None:
+    """Ignore everything in ``dir_path`` with a ``.gitignore`` inside it.
+
+    This keeps the folder out of Git without adding a line to the project's
+    own ``.gitignore``. A ``.gitignore`` that is already there is kept, and
+    gets a line that ignores everything if it doesn't have one.
+    """
+    gitignore_path = Path(dir_path) / ".gitignore"
+    content = ""
+    if gitignore_path.is_file():
+        content = gitignore_path.read_text()
+        if any(line.strip() in ("*", "/*") for line in content.splitlines()):
+            return
+    if content and not content.endswith("\n"):
+        content += "\n"
+    gitignore_path.write_text(content + "*\n")
 
 
 def ensure_path_is_ignored(

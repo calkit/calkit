@@ -30,6 +30,8 @@ from calkit.models.pipeline import (
     ShellCommandStage,
     Stage,
     StageIteration,
+    StageOutput,
+    TypstStage,
     compile_output_template,
     is_flag_and_value,
 )
@@ -113,13 +115,13 @@ def get_downstream_stage_names(
     producers: dict[str, set[str]] = {}
     for name, stage in stages.items():
         for path in _paths(stage, "outs"):
-            producers.setdefault(path, set()).add(name.split("@")[0])
+            producers.setdefault(path, set()).add(get_calkit_stage_name(name))
     # A dep matches an out either way around the directory: a stage writing
     # ``figures`` feeds one reading ``figures/x.png``, and one writing
     # ``figures/x.png`` feeds one reading the whole ``figures`` directory.
     consumers: dict[str, set[str]] = {}
     for name, stage in stages.items():
-        base = name.split("@")[0]
+        base = get_calkit_stage_name(name)
         for dep in _paths(stage, "deps"):
             for out, producer_names in producers.items():
                 if (
@@ -174,7 +176,7 @@ def frozen_tainted_stage_names(
             changed: set[str] = set()
             with dvc.repo.lock_repo(dvc_repo):
                 for stage in dvc_repo.stage.load_all(path=dvc_yaml):
-                    base = stage.name.split("@")[0]
+                    base = get_calkit_stage_name(stage.name)
                     if base not in tainted or not stage.frozen:
                         continue
                     stage.frozen = False
@@ -551,8 +553,8 @@ def stages_are_similar(stage1: dict, stage2: dict) -> bool:
     elif kind == "jupyter-notebook":
         if stage1.get("notebook_path") != stage2.get("notebook_path"):
             return False
-    # For latex, quarto, and myst
-    elif kind in ["latex", "quarto", "myst"]:
+    # For documents
+    elif kind in ["latex", "quarto", "myst", "typst"]:
         if stage1.get("target_path") != stage2.get("target_path"):
             return False
     # For command stages, check the command
@@ -1183,7 +1185,7 @@ def _status_target_matches(
     selects every iteration, consistent with how ``calkit run`` expands matrix
     targets.
     """
-    base_name = bare_name.split("@")[0]
+    base_name = get_calkit_stage_name(bare_name)
     # Stage-name matching is done against the raw target so it covers all of
     # calkit's stage-target forms as well as DVC's native ``dvc.yaml:stage``
     # and ``<subproject>/dvc.yaml:stage`` forms (the latter is what
@@ -1278,7 +1280,11 @@ def get_unmet_run_requirements(
     items: dict[str, dict[str, dict]] = {}
     unmet: dict[str, list[str]] = {}
     for run_name, run in stage_runs.items():
-        base_name = run_name.split("@")[0]
+        # Detecting a stage's inputs doesn't need what running it does
+        parsed = parse_generated_stage_name(run_name)
+        if parsed is not None and parsed[1] is None:
+            continue
+        base_name = get_calkit_stage_name(run_name)
         stage = stages.get(base_name)
         if not isinstance(stage, dict) or stage.get("frozen"):
             continue
@@ -1291,9 +1297,9 @@ def get_unmet_run_requirements(
             items[base_name] = get_stage_items(
                 base_name, stage, params=ck_info.get("parameters")
             )
-        item = items[base_name].get(run_name) or items[base_name].get(
-            base_name, stage
-        )
+        item = items[base_name].get(get_shown_stage_name(run_name)) or items[
+            base_name
+        ].get(base_name, stage)
         # The options its switches picked, as its record names them
         recorded_env = run.get("environment")
         picks: dict[str, str] = {}
@@ -1598,7 +1604,7 @@ def get_gated_stages(
     # with its stage, which is otherwise what these name
     requested = set(stage_names) if stage_names is not None else set()
     if stage_names is not None:
-        stage_names = {name.split("@")[0] for name in stage_names}
+        stage_names = {get_calkit_stage_name(name) for name in stage_names}
     gated: dict[str, str] = {}
     errors: dict[str, str] = {}
     cache: dict[str, tuple[str | None, bool]] = {}
@@ -1662,7 +1668,7 @@ def get_gated_stages(
             requirements.append(_BINARIES[kind]["submit"])
         return requirements
 
-    def requirements_problem(
+    def find_requirements_problem(
         requirements: list, machine_name: str | None, machine: dict
     ) -> tuple[str | None, bool]:
         """Why these requirements can't be met where the stage runs."""
@@ -1751,17 +1757,31 @@ def get_gated_stages(
                 out.append(Path(path).as_posix().rstrip("/"))
         return out
 
+    # What stages finding paths need and make isn't all in their definitions,
+    # and each item of an iterated one can differ, by the names those have
+    # compiled, which are gated as shown
+    compiled = stages
+    try:
+        compiled = expand_found_paths(ck_info)["pipeline"]["stages"]
+    except (KeyError, ValueError):
+        # Said when it's compiled
+        pass
+
     def get_skipped_outputs(skipped: str) -> list[str]:
         """The literal paths a skipped stage, or item of one, would make."""
+        names = find_dvc_stage_names(skipped, compiled)
         stage_name, _, item_name = skipped.partition("@")
-        outputs = stages[stage_name].get("outputs") or []
-        if item_name:
-            values = get_iteration_items(
-                stages[stage_name], params=ck_info.get("parameters")
-            ).get(item_name)
-            if values is not None:
-                outputs = fill_item_values(outputs, values)
-        return paths(outputs)
+        found = []
+        for name in names or [stage_name]:
+            outputs = compiled[name].get("outputs") or []
+            items = get_iteration_items(
+                compiled[name], params=ck_info.get("parameters")
+            )
+            if not names and item_name in items:
+                items = {item_name: items[item_name]}
+            for values in list(items.values()) or [{}]:
+                found += paths(fill_item_values(outputs, values))
+        return found
 
     def get_missing_outputs(stage: dict) -> list[tuple[str, str]]:
         """Skipped stages, and their outputs this stage needs but lacks."""
@@ -1783,8 +1803,12 @@ def get_gated_stages(
                 if isinstance(item, dict)
                 else ""
             )
+            # One item's outputs can be named, like 'stage@item'
+            source_stage, _, source_item = source.partition("@")
             for upstream in skipped:
-                if upstream.split("@")[0] != source:
+                if upstream.split("@")[0] != source_stage:
+                    continue
+                if source_item and "@" in upstream and upstream != source:
                     continue
                 for output in get_skipped_outputs(upstream):
                     if not os.path.exists(output):
@@ -1853,7 +1877,7 @@ def get_gated_stages(
                 )
             reason, is_error = check(
                 ["requirements", machine_name, requirements],
-                lambda: requirements_problem(
+                lambda: find_requirements_problem(
                     requirements, machine_name, machine
                 ),
             )
@@ -1883,7 +1907,7 @@ def get_gated_stages(
                 and local_machines
                 and check(
                     ["requirements", None, dict(resolved)[local_machines[0]]],
-                    lambda: requirements_problem(
+                    lambda: find_requirements_problem(
                         machine_requirements(
                             dict(resolved)[local_machines[0]]
                         ),
@@ -1918,7 +1942,7 @@ def get_gated_stages(
             if implied_apps and (
                 check(
                     ["requirements", None, implied_apps],
-                    lambda: requirements_problem(implied_apps, None, {}),
+                    lambda: find_requirements_problem(implied_apps, None, {}),
                 )[0]
                 is not None
             ):
@@ -1970,11 +1994,12 @@ def get_gated_stages(
     added = True
     while added:
         added = False
-        for name, stage in stages.items():
+        for compiled_name, stage in compiled.items():
+            name = get_shown_stage_name(compiled_name)
+            base_name = get_calkit_stage_name(compiled_name)
             if (
-                (stage_names is not None and name not in stage_names)
-                or name in gated
-                or name in errors
+                (stage_names is not None and base_name not in stage_names)
+                or {name, base_name} & (set(gated) | set(errors))
                 or stage.get("frozen")
             ):
                 continue
@@ -1995,11 +2020,13 @@ def get_gated_stages(
         offered = {
             n for n in requirements_by_stage or {} if n in gated or n in errors
         }
+        # Detecting a stage's inputs shows as the stage, which comes after
+        needing = {get_shown_stage_name(n): s for n, s in compiled.items()}
         for name in waiting | offered:
             upstream_names = {
                 u
                 for u, _ in get_missing_outputs(
-                    targets.get(name) or stages[name]
+                    needing.get(name) or targets.get(name) or stages[name]
                 )
                 if u != name
             }
@@ -2280,16 +2307,37 @@ def get_status(
             # long-running `dvc pull`/`push` or a concurrent `calkit run`. We
             # genuinely cannot compute status until it releases, so state what
             # is running plainly rather than surfacing an alarming error (e.g.
-            # to the VS Code extension's status poller). The holder PID is
-            # reliable here because we just failed to acquire the lock. We've
-            # already chdir'd into wdir above, so read the lock from the cwd
-            # rather than re-joining the (possibly relative) wdir.
+            # to the VS Code extension's status poller). The recorded PID is
+            # the holder's if the repo lock is what we failed on, but DVC
+            # releases that lock while a stage's command runs, so the failure
+            # may be on the stage's own paths instead, with this process's
+            # PID left in the file. We've already chdir'd into wdir above, so
+            # read the lock from the cwd rather than re-joining the (possibly
+            # relative) wdir.
             holder = calkit.dvc.get_dvc_lock_holder()
+            # While a stage's command runs, DVC holds only the stage's paths
+            runs = (
+                [] if holder else calkit.dvc.get_running_pipeline_processes()
+            )
             if holder is not None and holder.get("cmd"):
                 result["errors"].append(
                     f"A DVC process is in progress (PID {holder['pid']}: "
                     f"{holder['cmd']}). Status will be available once it "
                     "finishes."
+                )
+            elif runs:
+                described = "; ".join(
+                    f"PID {run['pid']}: {run['cmd']}" for run in runs
+                )
+                what = (
+                    "A pipeline run is"
+                    if len(runs) == 1
+                    else f"{len(runs)} pipeline runs are"
+                )
+                result["errors"].append(
+                    f"{what} in progress ({described}). Status will be "
+                    "available once "
+                    + ("it finishes." if len(runs) == 1 else "they finish.")
                 )
             else:
                 result["errors"].append(
@@ -2405,12 +2453,14 @@ def get_status(
         root_stages_config = ck_info.get("pipeline", {}).get("stages", {})
         # Lazily load subproject ck_info for configured_outputs lookup
         sp_stages_config: dict[str, dict] = {}
+        ck_infos: dict[str | None, dict] = {None: ck_info}
         for subproject in ck_info.get("subprojects", []):
             if not isinstance(subproject, dict) or not subproject.get("path"):
                 continue
             sp = Path(subproject["path"]).as_posix()
             try:
                 sp_ck = calkit.load_calkit_info(wdir=sp)
+                ck_infos[sp] = sp_ck
                 sp_stages_config[sp] = sp_ck.get("pipeline", {}).get(
                     "stages", {}
                 )
@@ -2450,7 +2500,7 @@ def get_status(
             # Frozen stages are intentionally pinned: never report them as
             # stale (and they are never reproduced). Iterated stages have a
             # "name@param" bare name, so look up config by the base name too.
-            base_name = bare_name.split("@")[0]
+            base_name = get_calkit_stage_name(bare_name)
             if subproject is None:
                 frozen_cfg = root_stages_config.get(
                     bare_name, root_stages_config.get(base_name, {})
@@ -2464,8 +2514,13 @@ def get_status(
                 continue
             if subproject is None:
                 stage_cfg = root_stages_config.get(bare_name, {})
-                if not stage_cfg and bare_name in dvc_stage_outs:
-                    stage_cfg = {"outputs": dvc_stage_outs[bare_name]}
+                # One finding paths has outputs calkit.yaml doesn't give too
+                if bare_name in dvc_stage_outs and (
+                    not stage_cfg or get_list_files(stage_cfg, "outputs")
+                ):
+                    stage_cfg = stage_cfg | {
+                        "outputs": dvc_stage_outs[bare_name]
+                    }
             else:
                 stage_cfg = sp_stages_config.get(subproject, {}).get(
                     bare_name, {}
@@ -2479,6 +2534,7 @@ def get_status(
                 if isinstance(output, dict)
                 else str(output)
                 for output in stage_cfg.get("outputs", [])
+                if not is_list_file(output)
             ]
             if subproject:
                 # Use posix separators so these match DVC's reported paths
@@ -2510,6 +2566,19 @@ def get_status(
                 if isinstance(stage_cfg, dict)
                 else False,
             )
+        # Stages generated for a stage, e.g., detecting its inputs, show as
+        # the stage
+        ordered_stale_stages = fold_generated_stale_stages(
+            ordered_stale_stages, ck_infos
+        )
+        for display_name in ordered_stale_stages:
+            if display_name not in raw_stale_stages:
+                sp_name, sep, bare = display_name.rpartition(":")
+                raw_stale_stages[display_name] = (
+                    bare,
+                    sp_name if sep else None,
+                    [],
+                )
         if targets:
             ordered_stale_stages = {
                 display_name: stale_stage
@@ -2546,9 +2615,9 @@ def get_status(
             # Only root stages are scanned; iterated stages are keyed
             # "name@param" in DVC status, so match on the base name
             if subproject is None:
-                stale_by_base.setdefault(bare_name.split("@")[0], []).append(
-                    stale_stage
-                )
+                stale_by_base.setdefault(
+                    get_calkit_stage_name(bare_name), []
+                ).append(stale_stage)
         ignored_files_in_inputs: dict[str, dict[str, list[str]]] = {}
         # Directories are shared between stages, so list each one only once.
         # The Git repo and DVC index are only resolved once a directory
@@ -2632,7 +2701,9 @@ def get_status(
             # that input on the stale stage; otherwise it goes in the
             # status-wide list as something that will bite elsewhere
             annotated = False
-            for stale_stage in stale_by_base.get(name, []):
+            for stale_stage in stale_by_base.get(
+                get_calkit_stage_name(name), []
+            ):
                 for modified_input in stale_stage.modified_inputs:
                     inside = [
                         p
@@ -2986,8 +3057,8 @@ def find_document_stages(
     """Find the project a document is in and the stages that build it.
 
     A stage builds a document if it's the stage's source, e.g., a latex
-    stage's ``target_path``, under its ``wdir``, or for a latex stage, the
-    PDF it writes. With ``inside``, ``path`` is a folder, and a stage builds
+    stage's ``target_path``, under its ``wdir``, or for a latex or typst
+    stage, the PDF it writes. With ``inside``, ``path`` is a folder, and a stage builds
     it if its source is in it. Paths are compared as real paths, so ``path``
     can be relative to anywhere in the project, and the project is the
     nearest folder at or above it with a ``calkit.yaml``.
@@ -3001,6 +3072,7 @@ def find_document_stages(
         "latex": (LatexStage, "target_path"),
         "quarto": (QuartoStage, "target_path"),
         "jupyter-notebook": (JupyterNotebookStage, "notebook_path"),
+        "typst": (TypstStage, "target_path"),
     }
     real_path = os.path.realpath(path)
     target = os.path.normcase(real_path)
@@ -3025,6 +3097,8 @@ def find_document_stages(
         paths = [getattr(s, field)]
         if isinstance(s, LatexStage) and not inside:
             paths.append(s.pdf_path)
+        elif isinstance(s, TypstStage) and not inside:
+            paths.append(s.resolved_output_path)
         for p in paths:
             built = os.path.normcase(
                 os.path.realpath(os.path.join(project_dir, s.wdir or "", p))
@@ -3793,6 +3867,669 @@ def _warn_on_system_env(stage_name: str, stage) -> None:
     )
 
 
+# Where a stage's detected inputs are written, by its name
+DETECTED_INPUTS_DIR = calkit.core.DETECTED_INPUTS_DIR
+# What the stage detecting a stage's inputs is named after it
+DETECT_INPUTS_SUFFIX = "/detect-inputs"
+# How a file listing a stage's inputs or outputs is read, by extension
+LIST_FILE_EXTENSIONS = (".json", ".yaml", ".yml", ".txt")
+# The kind a file named by 'detect_inputs' is detected as, by its extension
+DETECT_FROM_KINDS = {
+    ".ipynb": "jupyter-notebook",
+    ".jl": "julia-script",
+    ".m": "matlab-script",
+    ".py": "python-script",
+    ".r": "r-script",
+    ".sh": "shell-script",
+}
+
+
+def get_item_stage_name(stage_name: str, item_name: str) -> str:
+    """Return the name of the stage an iterated stage's item compiles to
+    when its stage finds paths, e.g., ``fit[a]`` for ``fit@a``, since DVC
+    keeps '@' for the items of its own iterated stages.
+    """
+    return f"{stage_name}[{item_name}]"
+
+
+def parse_generated_stage_name(name: str) -> tuple[str, str | None] | None:
+    """Return the stage a stage compiling made was made for, with its item,
+    or None for the one detecting its inputs, or None if it isn't one.
+
+    A prefix, e.g., a subproject's ``sub:``, is kept on the stage's name.
+    """
+    prefix, sep, bare = name.rpartition(":")
+    # An item of DVC's own iterated stages, whatever its value ends with
+    if "@" in bare:
+        return None
+    if bare.endswith(DETECT_INPUTS_SUFFIX) and bare != DETECT_INPUTS_SUFFIX:
+        return prefix + sep + bare.removesuffix(DETECT_INPUTS_SUFFIX), None
+    # Stage names have no '[', and items can have one
+    start = bare.find("[")
+    if start > 0 and bare.endswith("]") and start < len(bare) - 2:
+        return prefix + sep + bare[:start], bare[start + 1 : -1]
+    return None
+
+
+def get_shown_stage_name(name: str) -> str:
+    """Return the name a DVC stage is shown as: ``S@item`` for the stage an
+    item compiled to, ``S`` for the one detecting S's inputs, and any
+    other's own name.
+    """
+    parsed = parse_generated_stage_name(name)
+    if parsed is None:
+        return name
+    stage_name, item_name = parsed
+    return stage_name if item_name is None else f"{stage_name}@{item_name}"
+
+
+def get_calkit_stage_name(name: str) -> str:
+    """Return the name in ``calkit.yaml`` of the stage a DVC stage is
+    compiled from, e.g., ``fit`` for ``fit@a``, ``fit[a]``, or
+    ``fit/detect-inputs``.
+    """
+    return get_shown_stage_name(name).split("@")[0]
+
+
+def find_dvc_stage_names(name: str, dvc_names: Iterable[str]) -> list[str]:
+    """Return those of DVC's stages a name is for: its own, or if there's
+    none, the ones its items compiled to, e.g., ``fit[a]`` and ``fit[b]``
+    for ``fit``, or ``fit[a]`` for ``fit@a``.
+    """
+    dvc_names = list(dvc_names)
+    if name in dvc_names:
+        return [name]
+    return [
+        dvc_name
+        for dvc_name in dvc_names
+        if (parsed := parse_generated_stage_name(dvc_name)) is not None
+        and parsed[1] is not None
+        and name in (parsed[0], get_shown_stage_name(dvc_name))
+    ]
+
+
+def fold_generated_stale_stages(
+    stale_stages: dict[str, "StaleStage"],
+    ck_infos: dict[str | None, dict],
+    wdir: str | None = None,
+) -> dict[str, "StaleStage"]:
+    """Return stale stages as they're shown, with an item's own stage as
+    the item, and the one detecting a stage's inputs folded into it, or
+    into those of its items that read what changed.
+
+    ``stale_stages`` is keyed as ``get_status`` shows them, i.e., with a
+    subproject's prefixed like ``sub:stage``, and ``ck_infos`` holds each
+    project's info by its subproject path, None for this one.
+    """
+    import json
+
+    def get_shown_names(display_name: str) -> list[str] | None:
+        # The stages or items a generated stage's state belongs to
+        parsed = parse_generated_stage_name(display_name)
+        if parsed is None or display_name.endswith(" (subproject)"):
+            return None
+        shown_name, item_name = parsed
+        if item_name is not None:
+            return [f"{shown_name}@{item_name}"]
+        prefix, sep, stage_name = shown_name.rpartition(":")
+        subproject = prefix if sep else None
+        info = ck_infos.get(subproject) or {}
+        stage = ((info.get("pipeline") or {}).get("stages") or {}).get(
+            stage_name
+        )
+        if not isinstance(stage, dict) or not stage.get("iterate_over"):
+            return [shown_name]
+        # Detection covers every item, so only those reading a modified
+        # input, or one that was missing, are stale, or all of them if none
+        # does, e.g., its command changed
+        modified = set(stale_stages[display_name].modified_inputs)
+        stage_wdir = stage.get("wdir") or "."
+        items = get_iteration_items(stage, params=info.get("parameters"))
+        units = get_detect_units(
+            stage_name, stage, params=info.get("parameters")
+        )
+        hit = []
+        for item_name, json_path in zip(items, units, strict=True):
+            path = os.path.join(
+                wdir or ".", subproject or ".", stage_wdir, json_path
+            )
+            try:
+                with open(path, encoding="utf-8") as f:
+                    detected = dict(json.load(f))
+            except (OSError, ValueError, TypeError):
+                detected = {}
+            in_project, missing = (
+                {
+                    posixpath.normpath(
+                        posixpath.join(subproject or ".", stage_wdir, p)
+                    )
+                    for p in detected.get(field) or []
+                    if isinstance(p, str)
+                }
+                for field in ("inputs", "missing")
+            )
+            if modified & in_project or any(
+                os.path.exists(os.path.join(wdir or ".", p)) for p in missing
+            ):
+                hit.append(item_name)
+        return [f"{shown_name}@{n}" for n in (hit or list(items))]
+
+    path_fields = (
+        "modified_inputs",
+        "modified_outputs",
+        "stale_outputs",
+        "unmet_requirements",
+    )
+
+    def drop_detected(paths: list[str]) -> list[str]:
+        return [p for p in paths if f"/{DETECTED_INPUTS_DIR}/" not in f"/{p}"]
+
+    # An item's own stage is the item, and the one detecting inputs adds
+    # to the stages or items it's for, without the files it writes
+    folded: dict[str, StaleStage] = {}
+    detected: list[tuple[list[str], StaleStage]] = []
+    for display_name, stale_stage in stale_stages.items():
+        shown_names = get_shown_names(display_name)
+        if shown_names is None:
+            folded[display_name] = stale_stage
+        elif "@" in get_shown_stage_name(display_name):
+            folded[shown_names[0]] = stale_stage.model_copy(
+                update={
+                    f: drop_detected(getattr(stale_stage, f))
+                    for f in path_fields
+                }
+            )
+        else:
+            detected.append((shown_names, stale_stage))
+    for shown_names, stale_stage in detected:
+        for shown_name in shown_names:
+            target = folded.setdefault(shown_name, StaleStage())
+            for field in path_fields:
+                values = getattr(target, field)
+                values += [
+                    p
+                    for p in drop_detected(getattr(stale_stage, field))
+                    if p not in values
+                ]
+            for path, files in stale_stage.ignored_files_in_inputs.items():
+                target.ignored_files_in_inputs.setdefault(path, files)
+            target.is_subproject = target.is_subproject or (
+                stale_stage.is_subproject
+            )
+            target.cannot_run_here = (
+                target.cannot_run_here or stale_stage.cannot_run_here
+            )
+    return folded
+
+
+def get_detected_inputs_path(stage_name: str) -> str:
+    """Return where a stage's detected inputs are written."""
+    return posixpath.join(DETECTED_INPUTS_DIR, stage_name + ".json")
+
+
+def get_detect_from_paths(stage: dict) -> list[str]:
+    """Return the files a stage's inputs are detected from in place of what
+    it runs, if any.
+    """
+    detect_from = stage.get("detect_inputs")
+    return (
+        [str(p) for p in detect_from] if isinstance(detect_from, list) else []
+    )
+
+
+def is_list_file(entry: Any) -> bool:
+    """Whether one of a stage's inputs or outputs is a file listing more."""
+    return isinstance(entry, dict) and entry.get("kind") == "list-file"
+
+
+def get_list_files(stage: dict, field: str) -> list[dict]:
+    """Return the files listing more of a stage's ``inputs`` or
+    ``outputs``.
+    """
+    return [e for e in stage.get(field) or [] if is_list_file(e)]
+
+
+def get_own_paths(stage: dict, field: str) -> list[str]:
+    """Return the paths among a stage's ``inputs`` or ``outputs``, apart
+    from the files listing more.
+    """
+    paths = []
+    for entry in stage.get(field) or []:
+        path = entry if isinstance(entry, str) else (entry or {}).get("path")
+        if isinstance(path, str) and not is_list_file(entry):
+            paths.append(path)
+    return paths
+
+
+def stage_finds_paths(stage: Any) -> bool:
+    """Whether a stage's inputs or outputs include what it finds for itself:
+    inputs it detects, paths listed in files, or for an iterated one, the
+    outputs of another stage's item named by its values.
+    """
+    return isinstance(stage, dict) and bool(
+        stage.get("detect_inputs")
+        or get_list_files(stage, "inputs")
+        or get_list_files(stage, "outputs")
+        or (
+            stage.get("iterate_over")
+            and any(
+                isinstance(entry, dict)
+                and "{" in str(entry.get("from_stage_outputs") or "")
+                for entry in stage.get("inputs") or []
+            )
+        )
+    )
+
+
+def read_listed_paths(path: str, wdir: str | None = None) -> list | None:
+    """Return the inputs or outputs a file lists, written as they would be
+    in the stage, or None if it isn't there.
+
+    A ``.txt`` file has a path per line, and any other a list.
+    """
+    ext = posixpath.splitext(path)[1].lower()
+    if ext not in LIST_FILE_EXTENSIONS:
+        raise ValueError(
+            f"Can't read the paths '{path}' lists, since its extension isn't "
+            f"one of {', '.join(LIST_FILE_EXTENSIONS)}"
+        )
+    try:
+        with open(os.path.join(wdir or ".", path), encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return None
+    listed: Any
+    try:
+        if ext == ".txt":
+            listed = [ln.strip() for ln in text.splitlines() if ln.strip()]
+        else:
+            listed = calkit.ryaml.load(text)
+    except Exception as e:
+        raise ValueError(f"Failed to read the paths '{path}' lists: {e}")
+    if listed is None:
+        return []
+    if not isinstance(listed, list) or not all(
+        isinstance(entry, str)
+        or (isinstance(entry, dict) and isinstance(entry.get("path"), str))
+        for entry in listed
+    ):
+        raise ValueError(
+            f"'{path}' must hold a list of paths, each written as it would "
+            "be in a stage"
+        )
+    return [e if isinstance(e, str) else dict(e) for e in listed]
+
+
+def get_detect_units(
+    stage_name: str, stage: dict, params: dict | None = None
+) -> dict[str, dict]:
+    """Return what detecting a stage's inputs covers, by the file they're
+    written to: the stage, or each of an iterated stage's items, with its
+    values filled in, in the items' order.
+    """
+    import hashlib
+
+    if not stage.get("iterate_over"):
+        return {get_detected_inputs_path(stage_name): stage}
+    body = {k: v for k, v in stage.items() if k != "iterate_over"}
+    items = get_iteration_items(stage, params=params)
+    folded_names = [name.casefold() for name in items]
+    units = {}
+    for name, values in items.items():
+        # Names differing only by case are one file on some machines
+        file_name = name
+        if folded_names.count(name.casefold()) > 1:
+            digest = hashlib.sha256(name.encode()).hexdigest()[:8]
+            file_name = f"{name}-{digest}"
+        json_path = get_detected_inputs_path(f"{stage_name}/{file_name}")
+        units[json_path] = fill_item_values(body, values)
+    return units
+
+
+def made_by_stage(path: str, made: set[str]) -> bool:
+    """Whether a stage makes a path, or something in it, e.g., a folder
+    stages write files to, given the paths a project's stages make.
+    """
+    path = path.rstrip("/")
+    for made_path in made:
+        made_path = made_path.rstrip("/")
+        if (
+            path == made_path
+            or path.startswith(made_path + "/")
+            or made_path.startswith(path + "/")
+        ):
+            return True
+    return False
+
+
+def path_not_pulled(path: str, wdir: str | None = None) -> bool:
+    """Whether a path is kept with DVC but isn't here, e.g., in a fresh
+    clone, as itself or in a folder that is.
+    """
+    import calkit.dvc.zip
+
+    zipped = calkit.dvc.zip.get_zip_path_map(wdir=wdir)
+    parts = posixpath.normpath(path).split("/")
+    for i in range(1, len(parts) + 1):
+        tracked = "/".join(parts[:i])
+        full = os.path.join(wdir or ".", tracked)
+        if not os.path.exists(full) and (
+            tracked in zipped or os.path.isfile(full + ".dvc")
+        ):
+            return True
+    return False
+
+
+def get_made_paths(ck_info: dict, wdir: str | None = None) -> set[str]:
+    """Return the paths a project's stages make, relative to it, including
+    those listed in files and those its subprojects' make, so one that isn't
+    there yet can be told from one that never will be.
+    """
+    made = set()
+    for subproject in ck_info.get("subprojects") or []:
+        if not isinstance(subproject, dict) or not subproject.get("path"):
+            continue
+        sp_dir = os.path.join(wdir or ".", subproject["path"])
+        made |= {
+            posixpath.normpath(
+                posixpath.join(Path(subproject["path"]).as_posix(), path)
+            )
+            for path in get_made_paths(
+                calkit.load_calkit_info(wdir=sp_dir), wdir=sp_dir
+            )
+        }
+    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    for stage in stages.values() if isinstance(stages, dict) else []:
+        if not isinstance(stage, dict):
+            continue
+        all_values = list(
+            get_iteration_items(
+                stage, params=ck_info.get("parameters")
+            ).values()
+        ) or [{}]
+        stage_wdir = stage.get("wdir") or "."
+        for values in all_values:
+            item = fill_item_values(
+                {"outputs": stage.get("outputs") or []}, values
+            )
+            for list_file in get_list_files(item, "outputs"):
+                item["outputs"] += (
+                    read_listed_paths(
+                        posixpath.normpath(
+                            posixpath.join(stage_wdir, list_file["path"])
+                        ),
+                        wdir=wdir,
+                    )
+                    or []
+                )
+            for path in get_own_paths(item, "outputs"):
+                made.add(posixpath.normpath(posixpath.join(stage_wdir, path)))
+    return made
+
+
+def expand_found_paths(ck_info: dict, wdir: str | None = None) -> dict:
+    """Return project info with the paths stages find for themselves filled
+    in: inputs they detect, inputs and outputs listed in files, and which
+    item's outputs each item of an iterated stage takes.
+
+    Detecting a stage's inputs is a stage of its own that runs first, which
+    the stage then depends on, with what it found. An iterated stage that
+    finds paths compiles to a stage per item, e.g., ``fit[a]`` for
+    ``fit@a``, since a DVC matrix can't give its items different inputs or
+    outputs.
+
+    What was found is read from the files it was last written to, which are
+    kept in Git, so this needs nothing to run. The input isn't modified.
+    """
+    import hashlib
+    import json
+    import shlex
+    from copy import deepcopy
+
+    from calkit.environments import get_env, get_env_lock_fpath
+
+    stages = (ck_info.get("pipeline") or {}).get("stages")
+    if not isinstance(stages, dict) or not any(
+        stage_finds_paths(stage) for stage in stages.values()
+    ):
+        return ck_info
+    out = deepcopy(ck_info)
+    out_stages: dict = out["pipeline"]["stages"]
+    params = out.get("parameters")
+    envs = out.get("environments") or {}
+    made = get_made_paths(out, wdir=wdir)
+
+    def is_there(path: str, stage_wdir: str | None) -> bool:
+        # A path that's gone is left out, since DVC can't run with a
+        # missing input, unless a stage makes it, which may not have run
+        # yet, or it's kept with DVC and only needs pulling
+        rel = posixpath.normpath(posixpath.join(stage_wdir or ".", path))
+        return (
+            os.path.exists(os.path.join(wdir or ".", rel))
+            or made_by_stage(rel, made)
+            or path_not_pulled(rel, wdir=wdir)
+        )
+
+    def read_listed(stage: dict, field: str, name: str) -> list:
+        listed: list = []
+        for list_file in get_list_files(stage, field):
+            path = list_file["path"]
+            entries = read_listed_paths(
+                posixpath.normpath(
+                    posixpath.join(stage.get("wdir") or ".", path)
+                ),
+                wdir=wdir,
+            )
+            if entries is None and not is_there(path, stage.get("wdir")):
+                raise ValueError(
+                    f"Stage '{name}' lists paths in '{path}', which doesn't "
+                    "exist"
+                )
+            listed += [e for e in entries or [] if e not in listed]
+        return listed
+
+    def read_found(
+        json_path: str, stage_wdir: str | None, field: str = "inputs"
+    ) -> list[str]:
+        try:
+            with open(
+                os.path.join(wdir or ".", stage_wdir or ".", json_path),
+                encoding="utf-8",
+            ) as f:
+                found = json.load(f).get(field) or []
+        except (OSError, ValueError, AttributeError):
+            return []
+        return [p for p in found if isinstance(p, str)]
+
+    def get_detect_stage(name: str, stage: dict, units: dict) -> dict:
+        # Detection reads what it found last time, so a change to any of
+        # it, e.g., calling another function, detects again, as does a
+        # change to what's run or the paths it runs with, or one it found
+        # being gone, or one that was missing being there, which DVC
+        # wouldn't run it again for
+        stage_wdir = stage.get("wdir")
+        for path in get_detect_from_paths(stage):
+            if posixpath.splitext(path)[1].lower() not in DETECT_FROM_KINDS:
+                raise ValueError(
+                    f"Stage '{name}' can't detect its inputs from '{path}', "
+                    "since its extension isn't one of "
+                    f"{', '.join(DETECT_FROM_KINDS)}"
+                )
+        found_inputs: list[str] = []
+        gone: list[str] = []
+        appeared: list[str] = []
+        for json_path in units:
+            appeared += [
+                path
+                for path in read_found(json_path, stage_wdir, "missing")
+                if is_there(path, stage_wdir)
+            ]
+            for path in read_found(json_path, stage_wdir):
+                if not is_there(path, stage_wdir):
+                    gone.append(path)
+                elif path not in found_inputs:
+                    found_inputs.append(path)
+        key_fields = (
+            "kind",
+            "script_path",
+            "notebook_path",
+            "command",
+            "environment",
+            "wdir",
+            "detect_inputs",
+            "iterate_over",
+            "matlab_path",
+            "env_add_path",
+        )
+        key = hashlib.sha256(
+            json.dumps(
+                {k: stage.get(k) for k in key_fields}
+                | ({"gone": sorted(set(gone))} if gone else {})
+                | ({"appeared": sorted(set(appeared))} if appeared else {})
+            ).encode()
+        ).hexdigest()[:12]
+        inputs: list[str] = []
+        for unit in units.values():
+            # Files named are detected from, or else what it runs
+            inputs += get_detect_from_paths(unit) or [
+                unit.get("script_path") or unit.get("notebook_path")
+            ]
+            env_name = unit.get("environment")
+            env = get_env(env_name, envs) if env_name else None
+            if isinstance(env, dict) and env.get("kind") in (
+                "matlab",
+                "octave",
+            ):
+                # Relative to the stage's folder, as its paths are
+                lock_path = get_env_lock_fpath(env, str(env_name))
+                if lock_path:
+                    inputs.append(
+                        Path(
+                            os.path.relpath(str(lock_path), stage_wdir or ".")
+                        ).as_posix()
+                    )
+        # What other stages make isn't waited on, since detection reads
+        # code, which it then runs before
+        inputs += [
+            p
+            for p in found_inputs
+            if posixpath.splitext(p)[1].lower() in DETECT_FROM_KINDS
+            or not made_by_stage(
+                posixpath.normpath(posixpath.join(stage_wdir or ".", p)), made
+            )
+        ]
+        inputs = [p for p in dict.fromkeys(inputs) if p]
+        detect_stage = {
+            "kind": "command",
+            "command": (
+                f"calkit detect stage-inputs {shlex.quote(name)} --key {key}"
+            ),
+            "environment": "_system",
+            "inputs": inputs,
+            "outputs": [{"path": p, "storage": "git"} for p in units],
+            "description": f"Detects the inputs of stage '{name}'.",
+        }
+        if stage_wdir:
+            detect_stage["wdir"] = stage_wdir
+        if stage.get("frozen"):
+            detect_stage["frozen"] = stage["frozen"]
+        return detect_stage
+
+    def add_found(stage: dict, name: str, json_path: str | None) -> dict:
+        # A stage with its listed paths and detected inputs its own, apart
+        # from what it makes, with one written by hand not added again
+        stage_wdir = stage.get("wdir")
+        outputs = list(stage.get("outputs") or [])
+        outputs += [
+            e for e in read_listed(stage, "outputs", name) if e not in outputs
+        ]
+        own_outputs = [
+            posixpath.normpath(p)
+            for p in get_own_paths({"outputs": outputs}, "outputs")
+        ]
+        new_inputs = [f["path"] for f in get_list_files(stage, "inputs")]
+        new_inputs += [f["path"] for f in get_list_files(stage, "outputs")]
+        new_inputs += [
+            e if isinstance(e, str) else e["path"]
+            for e in read_listed(stage, "inputs", name)
+        ]
+        if json_path is not None:
+            new_inputs.append(json_path)
+            new_inputs += [
+                p
+                for p in read_found(json_path, stage_wdir)
+                if is_there(p, stage_wdir)
+                and not any(
+                    posixpath.normpath(p) == o
+                    or posixpath.normpath(p).startswith(o + "/")
+                    for o in own_outputs
+                )
+            ]
+        declared = {
+            posixpath.normpath(p) for p in get_own_paths(stage, "inputs")
+        }
+        return stage | {
+            "inputs": list(stage.get("inputs") or [])
+            + [
+                p
+                for p in dict.fromkeys(new_inputs)
+                if posixpath.normpath(p) not in declared
+            ],
+            "outputs": outputs,
+        }
+
+    expanded: dict = {}
+    for name, stage in out_stages.items():
+        if not stage_finds_paths(stage):
+            expanded[name] = stage
+            continue
+        units = get_detect_units(name, stage, params=params)
+        # A frozen stage's aren't detected, so one whose never were has none
+        detects = bool(stage.get("detect_inputs")) and not (
+            stage.get("frozen")
+            and any(
+                not os.path.isfile(
+                    os.path.join(wdir or ".", stage.get("wdir") or ".", p)
+                )
+                for p in units
+            )
+        )
+        if detects:
+            detect_name = name + DETECT_INPUTS_SUFFIX
+            if detect_name in out_stages:
+                raise ValueError(
+                    f"Stage '{name}' detects its inputs in a stage named "
+                    f"'{detect_name}', which already exists; rename it"
+                )
+            expanded[detect_name] = get_detect_stage(name, stage, units)
+        json_paths: list[str | None] = (
+            list(units) if detects else [None] * len(units)
+        )
+        if not stage.get("iterate_over"):
+            expanded[name] = add_found(stage, name, json_paths[0])
+            continue
+        # Each item compiles to a stage of its own
+        items = get_iteration_items(stage, params=params)
+        for (item_name, values), unit, json_path in zip(
+            items.items(), units.values(), json_paths, strict=True
+        ):
+            if ":" in item_name or "@" in item_name:
+                raise ValueError(
+                    f"Item '{item_name}' of stage '{name}' can't have a "
+                    "stage of its own, since its name has ':' or '@'"
+                )
+            item_stage_name = get_item_stage_name(name, item_name)
+            if item_stage_name in out_stages:
+                raise ValueError(
+                    f"Item '{item_name}' of stage '{name}' compiles to a "
+                    f"stage named '{item_stage_name}', which already exists; "
+                    "rename it"
+                )
+            expanded[item_stage_name] = add_found(unit, name, json_path)
+    out["pipeline"]["stages"] = expanded
+    return out
+
+
 def to_dvc(
     ck_info: dict | None = None,
     wdir: str | None = None,
@@ -3861,6 +4598,87 @@ def to_dvc(
                 ]
         return list(dict.fromkeys(names))
 
+    def get_stage_output_paths(source: str, reader: str) -> list[str]:
+        """Return the outputs of a stage, or of one item of an iterated
+        stage, named like ``stage@item``, including those listed in files.
+        """
+
+        def get_dvc_out_paths(dvc_stage: dict) -> list[str]:
+            # An output kept in Git is a dict keyed by its path
+            return [
+                list(out)[0] if isinstance(out, dict) else out
+                for out in dvc_stage.get("outs") or []
+            ]
+
+        name, _, item_name = source.partition("@")
+        # Each item of one finding paths compiled to a stage of its own
+        item_stages = {
+            parsed[1]: dvc_stage
+            for dvc_name, dvc_stage in dvc_stages.items()
+            if (parsed := parse_generated_stage_name(dvc_name)) is not None
+            and parsed[0] == name
+            and parsed[1] is not None
+        }
+        dvc_stage = dvc_stages.get(name)
+        if dvc_stage is None and not item_stages:
+            raise ValueError(
+                f"Stage '{reader}' takes inputs from the outputs of "
+                f"'{name}', which isn't a stage"
+            )
+        items = list(item_stages) or list(
+            get_iteration_items(
+                ((ck_info or {}).get("pipeline") or {})
+                .get("stages", {})
+                .get(name)
+                or {},
+                params=(ck_info or {}).get("parameters"),
+            )
+        )
+        if item_name and item_name not in items:
+            raise ValueError(
+                f"Stage '{reader}' takes inputs from the outputs of "
+                f"'{source}', but stage '{name}' has no item '{item_name}'"
+            )
+        if item_stages:
+            return list(
+                dict.fromkeys(
+                    path
+                    for this_name, item_stage in item_stages.items()
+                    if not item_name or this_name == item_name
+                    for path in get_dvc_out_paths(item_stage)
+                )
+            )
+        outs = get_dvc_out_paths(dvc_stage or {})
+        matrix = (dvc_stage or {}).get("matrix")
+        if not matrix:
+            return outs
+        # Items are named in the order their values are combined
+        replacements = _expand_matrix(matrix)
+        if item_name and len(items) != len(replacements):
+            raise ValueError(
+                f"Stage '{reader}' takes inputs from the outputs of "
+                f"'{source}', but more than one item of stage '{name}' "
+                "has the same name"
+            )
+        taken = (
+            [
+                replacement
+                for this_name, replacement in zip(items, replacements)
+                if this_name == item_name
+            ]
+            if item_name
+            else replacements
+        )
+        # Each output for every item, then the next
+        paths = []
+        for out in outs:
+            for replacement in taken:
+                path = out
+                for var_name, var_val in replacement.items():
+                    path = path.replace(f"${{item.{var_name}}}", str(var_val))
+                paths.append(path)
+        return list(dict.fromkeys(paths))
+
     if ck_info is None:
         ck_info = calkit.load_calkit_info(wdir=wdir)
     if "pipeline" not in ck_info and "subprojects" not in ck_info:
@@ -3869,16 +4687,18 @@ def to_dvc(
     # declare, before anything else reads this, so env locks, scheduler
     # options and iteration need no knowledge of Markdown.
     markdown = calkit.markdown.expand_ck_info(ck_info, wdir=wdir)
-    ck_info = markdown.ck_info
+    # Then stages finding paths, including those Markdown declares, are
+    # ordinary stages to everything after this
+    ck_info = expand_found_paths(markdown.ck_info, wdir=wdir)
     # Likewise give questions-to-latex stages the evidence they read
     ck_info = calkit.questions.expand_questions_stages(ck_info)
     # The project model isn't validated on every load, so this rule is
     # enforced where stages are compiled
-    from calkit.models.core import env_requirements_problem
+    from calkit.models.environments import get_requirements_problem
 
     for env_name, env in (ck_info.get("environments") or {}).items():
         if isinstance(env, dict) and (
-            problem := env_requirements_problem(env)
+            problem := get_requirements_problem(env)
         ):
             raise ValueError(f"Environment '{env_name}': {problem}")
     if write and markdown.environments:
@@ -4080,6 +4900,7 @@ def to_dvc(
     guest_names = {name: get_guest_names(name) for name in sorted(used_envs)}
     for names in guest_names.values():
         used_envs.update(names)
+    env_dvcignores: list[str] = []
     for env_name, env in environments.items():
         if env_name not in used_envs:
             continue
@@ -4135,6 +4956,11 @@ def to_dvc(
             ):
                 if source_path not in env_lock_fpaths[env_name]:
                     env_lock_fpaths[env_name].append(source_path)
+                # Running a stage writes bytecode here, which would make
+                # every stage in the environment stale as soon as it ran
+                pattern = f"/{source_path}/**/__pycache__/"
+                if language == "python" and pattern not in env_dvcignores:
+                    env_dvcignores.append(pattern)
     for host_name, names in guest_names.items():
         for name in names:
             for lock_path in env_lock_fpaths.get(name, []):
@@ -4322,8 +5148,13 @@ def to_dvc(
     # Now convert Calkit stages into DVC stages
     output_dvcignores: list[str] = []
     output_gitignores: list[str] = []
+    warned_on = set()
     for stage_name, stage in pipeline.stages.items():
-        _warn_on_system_env(stage_name, stage)
+        # Once for all the stages an iterated one's items compiled to
+        ck_stage_name = get_calkit_stage_name(stage_name)
+        if stage.environment == "_system" and ck_stage_name not in warned_on:
+            warned_on.add(ck_stage_name)
+            _warn_on_system_env(ck_stage_name, stage)
         # MATLAB code runs with 'calkit matlab' in a MATLAB environment, or
         # else with the MATLAB found by name, which has no folders of its own
         if isinstance(stage, MatlabStage) and not stage.runs_in_shell:
@@ -4500,7 +5331,7 @@ def to_dvc(
                 return f"{wdir_rel_posix}/{p}" if wdir_rel_posix != "." else p
 
             # Ensure we catch any Jupyter Notebook outputs
-            outputs: list[str | PathOutput] = list(stage.outputs or [])
+            outputs: list[StageOutput] = list(stage.outputs or [])
             if stage.kind == "jupyter-notebook":
                 outputs += stage.notebook_outputs
             elif stage.kind == "marimo-html-wasm":
@@ -4591,47 +5422,33 @@ def to_dvc(
             if manage_gitignore:
                 _ensure_latex_aux_gitignore(stage, wdir=wdir)
     # Written whenever compiling writes, even for a status check, since what
-    # .dvcignore excludes changes the outputs' hashes
+    # .dvcignore excludes changes the hashes of outputs and package source
     if write:
-        for fname, lines in [
-            (".dvcignore", output_dvcignores),
-            (".gitignore", output_gitignores),
+        for fname, marker, lines in [
+            (".dvcignore", "calkit output ignores", output_dvcignores),
+            (".gitignore", "calkit output ignores", output_gitignores),
+            (
+                ".dvcignore",
+                "calkit environment source ignores",
+                env_dvcignores,
+            ),
         ]:
             _write_managed_gitignore_block(
-                os.path.join(wdir or ".", fname),
-                marker="calkit output ignores",
-                lines=lines,
+                os.path.join(wdir or ".", fname), marker=marker, lines=lines
             )
     # Now process any inputs from stage outputs
     for stage_name, stage in pipeline.stages.items():
         stage_output_paths: list[str] = []
         for i in stage.inputs:
             if isinstance(i, InputsFromStageOutputs):
-                dvc_outs = dvc_stages[i.from_stage_outputs]["outs"]
-                for out in dvc_outs:
-                    # An output kept in Git is a dict keyed by its path,
-                    # which is what's compared with the deps
-                    if isinstance(out, dict):
-                        out = list(out.keys())[0]
+                for out in get_stage_output_paths(
+                    i.from_stage_outputs, reader=stage_name
+                ):
                     if out not in dvc_stages[stage_name]["deps"]:
-                        # Handle cases where outs are from a matrix,
-                        # in which case this output could become a list of
-                        # outputs
-                        if "${item." in out:
-                            extra_outs = _expand_matrix_path(
-                                out, dvc_stages[i.from_stage_outputs]["matrix"]
-                            )
-                            for out_i in extra_outs:
-                                stage_output_paths.append(out_i)
-                                if out_i not in dvc_stages[stage_name]["deps"]:
-                                    dvc_stages[stage_name]["deps"].append(
-                                        out_i
-                                    )
-                        else:
-                            stage_output_paths.append(out)
-                            dvc_stages[stage_name]["deps"].append(out)
+                        stage_output_paths.append(out)
+                        dvc_stages[stage_name]["deps"].append(out)
         # What a document reads from a folder those stages make is covered
-        if stage_output_paths and isinstance(stage, LatexStage):
+        if stage_output_paths and isinstance(stage, (LatexStage, TypstStage)):
             folders = tuple(p.rstrip("/") + "/" for p in stage_output_paths)
             found = set(stage.found_paths)
             dvc_stages[stage_name]["deps"] = [
@@ -4827,6 +5644,9 @@ def translate_run_targets(
       ``(sp_path, stage)`` in the second return value (isolated; must be run
       directly inside the subproject directory)
     - ``stage.diffs`` → every diff stage a latex stage generates
+    - ``stage@item`` → ``stage[item]``, and ``stage`` → every item's, for an
+      iterated stage finding paths, whose items compile to stages of their
+      own
 
     A subproject is named by its path; a declared one, and a nested one
     whose directory name is unambiguous, by its directory name too.
@@ -4855,6 +5675,18 @@ def translate_run_targets(
                 target,
                 pdf=bool(stages[target].get("pdf")),
             )
+        # An iterated stage finding paths compiled to a stage per item
+        stage_name, at, item_name = target.partition("@")
+        stage = stages.get(stage_name)
+        if stage_finds_paths(stage) and stage.get("iterate_over"):
+            if at:
+                return [get_item_stage_name(stage_name, item_name)]
+            return [
+                get_item_stage_name(stage_name, n)
+                for n in get_iteration_items(
+                    stage, params=info.get("parameters")
+                )
+            ]
         # A latex stage's diffs are separate DVC stages
         stage_name = target.removesuffix(calkit.latex.DIFFS_TARGET_SUFFIX)
         if stage_name == target or stage_name not in stages:
@@ -4968,13 +5800,17 @@ def get_upstream_stages(target: str, wdir: str | None = None) -> set[str]:
     """
     import calkit.dvc
 
+    dvc_yaml = calkit.dvc.read_pipeline(wdir or ".") or {}
+    dvc_stages = dvc_yaml.get("stages") or {}
+    dvc_targets = find_dvc_stage_names(target, dvc_stages) or [target]
     repo = calkit.dvc.get_dvc_repo(wdir)
     names = set()
-    for stage in repo.stage.collect(target, with_deps=True):
-        name = getattr(stage, "name", None)
-        if name:
-            names.add(name)
-            names.add(name.split("@")[0])
+    for dvc_target in dvc_targets:
+        for stage in repo.stage.collect(dvc_target, with_deps=True):
+            name = getattr(stage, "name", None)
+            if name:
+                names.add(name)
+                names.add(get_calkit_stage_name(name))
     return names
 
 
@@ -5066,7 +5902,8 @@ def get_stages_that_would_run(
 
     That's every one with ``force``, or else those out of date, or after
     one that is, since a stage that runs may change what they read, unless
-    ``single_item`` says the stages before them won't run.
+    ``single_item`` says the stages before them won't run. An item can be
+    named as it's shown, e.g., ``fit@a``, whatever it compiled to.
     """
     from dvc.exceptions import DvcException
 
@@ -5078,15 +5915,23 @@ def get_stages_that_would_run(
     repo = calkit.dvc.get_dvc_repo()
     # A stage DVC doesn't have, e.g., one not compiled, can't run
     upstream = {}
+    dvc_targets = []
+    addresses = [s.addressing for s in repo.index.stages]
     for name in stage_names:
-        try:
-            stages = repo.stage.collect(name, with_deps=not single_item)
-        except DvcException:
-            continue
-        upstream[name] = {s.addressing for s in stages}
+        for dvc_name in find_dvc_stage_names(name, addresses) or [name]:
+            try:
+                stages = repo.stage.collect(
+                    dvc_name, with_deps=not single_item
+                )
+            except DvcException:
+                continue
+            upstream.setdefault(name, set()).update(
+                s.addressing for s in stages
+            )
+            dvc_targets.append(dvc_name)
     if not upstream:
         return set()
-    stale = set(repo.status(targets=list(upstream), with_deps=not single_item))
+    stale = set(repo.status(targets=dvc_targets, with_deps=not single_item))
     return {name for name, found in upstream.items() if found & stale}
 
 

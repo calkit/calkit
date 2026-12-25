@@ -52,6 +52,37 @@ def test_detect_stage(tmp_path, monkeypatch):
     for name, kind in [("other.r", "r-script"), ("Other.PY", "python-script")]:
         (tmp_path / name).write_text("x = 1\n")
         assert detect_stage([name], ck_info).stage.stage["kind"] == kind
+    # A document is built in this machine's environment, by a stage named
+    # for its folder, or with none, for itself
+    (tmp_path / "rep").mkdir()
+    (tmp_path / "rep" / "main.qmd").write_text("Hi\n")
+    (tmp_path / "paper.typ").write_text("Hi\n")
+    for cmd, name, kind in [
+        ("rep/main.qmd", "rep", "quarto"),
+        ("paper.typ", "paper", "typst"),
+    ]:
+        detection = detect_stage([cmd], ck_info, detect_paths=False)
+        assert (detection.stage.name, detection.environment.name) == (
+            name,
+            "_system",
+        )
+        assert detection.stage.stage["kind"] == kind
+        assert detection.stage.stage["target_path"] == cmd
+    # Again, it keeps the environment of the stage already building it
+    existing = {
+        "environments": {"typ": {"kind": "pixi", "path": "pixi.toml"}},
+        "pipeline": {
+            "stages": {
+                "paper": {
+                    "kind": "typst",
+                    "target_path": "paper.typ",
+                    "environment": "typ",
+                }
+            }
+        },
+    }
+    detection = detect_stage(["paper.typ"], existing, detect_paths=False)
+    assert detection.environment.name == "typ"
     # Declared paths are kept, and none found without looking
     detection = detect_stage(
         ["plot.py"], ck_info, inputs=["data"], detect_paths=False

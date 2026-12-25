@@ -11,7 +11,7 @@ import posixpath
 import re
 import sys
 import threading
-from collections.abc import Collection, Container, Iterator
+from collections.abc import Callable, Collection, Container, Iterator
 from itertools import groupby
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -291,7 +291,8 @@ def skip_stages(
 
     Keyed by Calkit stage name, which also covers the ``<name>@<item>``
     stages DVC makes from an iterated one and the stages generated from
-    one, e.g., a LaTeX stage's diffs. Only stages in the root ``dvc.yaml``
+    one, e.g., a LaTeX stage's diffs, or the one finding its inputs. Only
+    stages in the root ``dvc.yaml``
     match, so a subproject's stage of the same name isn't skipped. A
     skipped stage is frozen, so its own inputs aren't reproduced on its
     account, and isn't run or recorded in ``dvc.lock``, so it stays out of
@@ -303,6 +304,8 @@ def skip_stages(
     from dvc.stage import Stage
     from dvc.stage.loader import StageLoader
 
+    import calkit.pipeline
+
     def reason_for(stage: Any) -> str | None:
         name = getattr(stage, "name", None)
         dvcfile = getattr(stage, "dvcfile", None)
@@ -310,7 +313,13 @@ def skip_stages(
             return None
         if os.path.normpath(os.path.relpath(dvcfile.path)) != "dvc.yaml":
             return None
-        reason = reasons.get(name, reasons.get(name.split("@")[0]))
+        reason = None
+        for reason_name in (
+            name,
+            calkit.pipeline.get_shown_stage_name(name),
+            calkit.pipeline.get_calkit_stage_name(name),
+        ):
+            reason = reason or reasons.get(reason_name)
         if reason is None:
             # A stage Calkit generated from another says which one
             match = re.match(
@@ -408,6 +417,8 @@ def thaw_stages(names: set[str], force_only: bool = False) -> Iterator[None]:
     import dvc.repo.reproduce
     from dvc.stage.loader import StageLoader
 
+    import calkit.pipeline
+
     original_load = StageLoader.__dict__["load_stage"]
 
     def load_stage(cls: Any, *args: Any, **kwargs: Any) -> Any:
@@ -415,7 +426,7 @@ def thaw_stages(names: set[str], force_only: bool = False) -> Iterator[None]:
         name = getattr(stage, "name", None) or ""
         dvcfile = getattr(stage, "dvcfile", None)
         if (
-            name.split("@")[0] in names
+            calkit.pipeline.get_calkit_stage_name(name) in names
             and dvcfile is not None
             and os.path.normpath(os.path.relpath(dvcfile.path)) == "dvc.yaml"
         ):
@@ -429,7 +440,7 @@ def thaw_stages(names: set[str], force_only: bool = False) -> Iterator[None]:
 
         def repro_thawed_only(stage: Any, **stage_kwargs: Any) -> Any:
             name = getattr(stage, "name", None) or ""
-            if name.split("@")[0] not in names:
+            if calkit.pipeline.get_calkit_stage_name(name) not in names:
                 stage_kwargs["force"] = False
             return repro_fn(stage, **stage_kwargs)
 
@@ -455,10 +466,10 @@ def force_stages(names: Collection[str]) -> Iterator[None]:
     """Run these stages in ``dvc repro`` while active, as ``--force`` would,
     without forcing the rest.
 
-    Keyed by the names DVC runs them under, e.g., ``stage@item``, in the
-    root ``dvc.yaml``. That's how a stage out of date for a reason DVC
-    can't see, e.g., a run with an app version its requirements no longer
-    allow, runs. Forced, its command runs rather than DVC restoring its
+    Keyed by the names DVC runs them under, e.g., ``stage@item``, or for a
+    subproject's, ``sub/dvc.yaml:stage``. That's how a stage out of date for
+    a reason DVC can't see, e.g., a run with an app version its requirements
+    no longer allow, runs. Forced, its command runs rather than DVC restoring its
     outputs from the run cache, since inputs and command are unchanged.
     """
     from dvc.stage import Stage
@@ -466,12 +477,7 @@ def force_stages(names: Collection[str]) -> Iterator[None]:
     original_reproduce = Stage.reproduce
 
     def reproduce(self: Any, *args: Any, **kwargs: Any) -> Any:
-        dvcfile = getattr(self, "dvcfile", None)
-        if (
-            getattr(self, "name", None) in names
-            and dvcfile is not None
-            and os.path.normpath(os.path.relpath(dvcfile.path)) == "dvc.yaml"
-        ):
+        if getattr(self, "name", None) and self.addressing in names:
             kwargs["force"] = True
         return original_reproduce(self, *args, **kwargs)
 
@@ -1078,9 +1084,13 @@ def get_dvc_lock_holder(wdir: str | None = None) -> dict | None:
 
     Only meaningful right after a ``LockError``: the lock file persists with a
     stale PID after release, so the recorded PID is the genuine holder only when
-    the lock is actually held (i.e. we just failed to acquire it). Returns
-    ``{"pid": int, "cmd": str}`` or ``None`` if it can't be determined (no lock
-    file, an unparseable/hardlink-lock file, or the process is gone).
+    the lock is actually held. Even then the ``LockError`` may have come from a
+    stage's own paths rather than the repo lock, since DVC releases the repo
+    lock while a stage's command runs, leaving the caller's PID in the file, so
+    that PID is never reported. Returns ``{"pid": int, "cmd": str}`` or
+    ``None`` if it can't be determined (no lock file, an
+    unparseable/hardlink-lock file, the caller's own PID, or the process is
+    gone).
     """
     import psutil  # Always available as a DVC dependency
 
@@ -1094,6 +1104,10 @@ def get_dvc_lock_holder(wdir: str | None = None) -> dict | None:
         # zc.lockfile writes " <pid>\n"; hardlink locks use another format.
         pid = int(content.split()[0])
     except (ValueError, IndexError):
+        return None
+    # DVC releases the repo lock while a stage's command runs, so the caller
+    # may have taken it and failed on the stage's rwlock instead
+    if pid == os.getpid():
         return None
     try:
         proc = psutil.Process(pid)
@@ -2026,6 +2040,7 @@ def get_git_output_paths(  # type: ignore[no-any-unimported]
     """
     import calkit.latex
     import calkit.markdown
+    import calkit.pipeline
     from calkit.models.pipeline import (
         JsonToLatexStage,
         JupyterNotebookStage,
@@ -2040,9 +2055,13 @@ def get_git_output_paths(  # type: ignore[no-any-unimported]
     base = Path(wdir or ".").resolve()
     if ck_info is None:
         ck_info = calkit.load_calkit_info(wdir=wdir)
-    # Markdown stages stand for the stages their blocks declare
+    # Markdown stages stand for the stages their blocks declare, and an
+    # iterated one finding paths for a stage per item
     try:
-        expanded = calkit.markdown.expand_ck_info(ck_info, wdir=wdir).ck_info
+        expanded = calkit.pipeline.expand_found_paths(
+            calkit.markdown.expand_ck_info(ck_info, wdir=wdir).ck_info,
+            wdir=wdir,
+        )
         stages = Pipeline.model_validate(expanded["pipeline"]).stages
     except Exception:
         stages = {}
@@ -2943,26 +2962,62 @@ def hash_file(path: str) -> dict:
     }
 
 
+def get_dvc_ignore_filter(
+    path: str,
+) -> Callable[..., tuple[list[str], list[str]]] | None:
+    """Get DVC's ``.dvcignore`` filter for the DVC repo holding a path.
+
+    The filter takes a folder's absolute path and the names of its folders
+    and files, and returns the names DVC doesn't ignore.
+
+    The repo is the nearest folder at or above the path with a ``.dvc``
+    folder. Returns ``None`` if there's no such repo, or DVC can't read its
+    ignore files, in which case nothing is left out.
+    """
+    from dvc.fs import LocalFileSystem
+    from dvc.ignore import DvcIgnoreFilter
+
+    current = os.path.abspath(path)
+    while not os.path.isdir(os.path.join(current, ".dvc")):
+        parent = os.path.dirname(current)
+        if parent == current:
+            return None
+        current = parent
+    try:
+        ignore_filter: Callable[..., tuple[list[str], list[str]]] = (
+            DvcIgnoreFilter(LocalFileSystem(), current)
+        )
+        return ignore_filter
+    except Exception as e:
+        logger.debug(f"Couldn't read .dvcignore files under {current}: {e}")
+        return None
+
+
 def hash_directory(path: str) -> dict:
     """Compute MD5 hash, total size, and file count of directory.
 
     Returns a dictionary formatted like a DVC lock file entry.
     Uses DVC's approach: hash each file and combine into directory hash.
-    Files ``.dvcignore`` excludes are still hashed, so the result differs
-    from DVC's for a directory with any.
+    Files the DVC repo's ``.dvcignore`` files exclude are left out, as DVC
+    leaves them out, so the hash matches the one DVC records.
     """
     entries = []
     total_size = 0
     num_files = 0
+    ignore_filter = get_dvc_ignore_filter(path)
     # Walk directory in sorted order for deterministic results
-    for root, dirs, files in os.walk(path):
+    for root, dirs, files in os.walk(os.path.abspath(path)):
+        if ignore_filter is not None:
+            dirs[:], files[:] = ignore_filter(root, dirs, files)
         # Sort directories to ensure consistent walk order
         dirs.sort()
         # Sort files within each directory
         for name in sorted(files):
             file_path = os.path.join(root, name)
             try:
-                rel_path = Path(os.path.relpath(file_path, path)).as_posix()
+                rel_path = Path(
+                    os.path.relpath(file_path, os.path.abspath(path))
+                ).as_posix()
                 file_info = hash_file(file_path)
                 # DVC format: entry with "md5" and "relpath" keys
                 entries.append({"md5": file_info["md5"], "relpath": rel_path})

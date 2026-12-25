@@ -20,6 +20,33 @@ skipif_windows_gitignore = pytest.mark.skipif(
 )
 
 
+def test_ignore_dir_from_inside(tmp_dir):
+    repo = git.Repo.init(tmp_dir)
+    (tmp_dir / "README.md").write_text("x")
+    repo.index.add(["README.md"])
+    repo.index.commit("Initial commit")
+    some_dir = tmp_dir / "some_dir"
+    some_dir.mkdir()
+    (some_dir / "file.txt").write_text("x")
+    calkit.git.ignore_dir_from_inside(str(some_dir))
+    assert (some_dir / ".gitignore").read_text() == "*\n"
+    # The folder is ignored from inside, so nothing in it is untracked and the
+    # project's own .gitignore is left alone
+    assert repo.untracked_files == []
+    assert not (tmp_dir / ".gitignore").exists()
+    # A .gitignore that ignores nothing gets a line added to it
+    (some_dir / ".gitignore").write_text("custom\n")
+    calkit.git.ignore_dir_from_inside(str(some_dir))
+    assert (some_dir / ".gitignore").read_text() == "custom\n*\n"
+    assert repo.untracked_files == []
+    # One that already ignores everything is left alone, with or without a
+    # trailing newline
+    for content in ("# keep this\n*\n", "/*", "*"):
+        (some_dir / ".gitignore").write_text(content)
+        calkit.git.ignore_dir_from_inside(str(some_dir))
+        assert (some_dir / ".gitignore").read_text() == content
+
+
 def test_ensure_path_is_ignored(tmp_dir):
     repo = git.Repo.init()
     with open("test.txt", "w") as f:

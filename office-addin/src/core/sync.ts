@@ -6,7 +6,9 @@ import { load as loadYaml } from "js-yaml";
 
 import { getPicture, type Picture } from "./figures";
 import type { LinkedShape, PresentationHost } from "./host";
+import type { RepoInfo } from "./hub";
 import { getNames, type ProjectInfo } from "./project";
+import type { ProjectSource } from "./source";
 import { getTableRows, padRows } from "./tables";
 import {
   getLabel,
@@ -145,12 +147,14 @@ function where(shape: { slideNumber: number; name: string }): string {
 
 /**
  * Bring every linked shape up to date, carrying on past ones that fail,
- * with links to the projects in `local` read as the presentation's own.
+ * with links to the projects in `local` read as the presentation's own, and
+ * record what it shows, with the repo it's from, as `getRepoInfo` gives it.
  */
 export async function updateAll(
   host: PresentationHost,
   files: ProjectFiles,
   local: LinkProject[],
+  getRepoInfo: ProjectSource["getRepoInfo"] = async () => null,
 ): Promise<SyncReport> {
   const { linked, bad } = await host.findLinkedShapes(local);
   const report: SyncReport = {
@@ -177,7 +181,10 @@ export async function updateAll(
       const { path } = await files.resolve(shape.component);
       hashes[path] ??= await getHash(await files.getBytes(path));
     }
-    const sources = getSources(await host.getSources(), hashes);
+    const recorded = await host.getSources();
+    // Not knowing the repo is no reason to fail, or to drop a known one
+    const repo = await getRepoInfo(readRepoInfo(recorded)).catch(() => null);
+    const sources = getSources(recorded, hashes, repo);
     if (sources !== null) {
       await host.setSources(sources);
     }
@@ -195,27 +202,59 @@ async function getHash(bytes: Uint8Array): Promise<string> {
     .join("");
 }
 
+/** What a sources record says as an object, or an empty one if unreadable. */
+function readSources(recorded: string | null): Record<string, unknown> {
+  try {
+    const sources = JSON.parse(recorded ?? "null");
+    return sources && typeof sources === "object" ? sources : {};
+  } catch {
+    return {};
+  }
+}
+
+/** The repo a sources record names, or null if it names none. */
+export function readRepoInfo(recorded: string | null): RepoInfo | null {
+  const { git_repo_url: url, path } = readSources(recorded);
+  if (typeof url !== "string" || !url) {
+    return null;
+  }
+  return {
+    git_repo_url: url,
+    ...(typeof path === "string" && path ? { path } : {}),
+  };
+}
+
 /**
- * The sources record to write for files with these hashes, or null if the
- * recorded one already has them, so its commit, which the add-in can't
- * know, is kept until a file changes.
+ * The sources record to write for files with these hashes from a repo, or
+ * from the recorded one if that's null, or null if the recorded one already
+ * says that, so its commit, which the add-in can't know, is kept until a
+ * file changes.
  */
 export function getSources(
   recorded: string | null,
   hashes: Record<string, string>,
+  repo: RepoInfo | null = null,
 ): string | null {
-  const sorted = Object.fromEntries(
+  const files = Object.fromEntries(
     Object.entries(hashes).sort(([a], [b]) => (a < b ? -1 : 1)),
   );
-  try {
-    const files = JSON.parse(recorded ?? "null")?.files;
-    if (JSON.stringify(files) === JSON.stringify(sorted)) {
-      return null;
-    }
-  } catch {
-    // An unreadable record is replaced
+  const before = readSources(recorded);
+  const known = repo ?? readRepoInfo(recorded) ?? {};
+  const sameFiles = JSON.stringify(before.files) === JSON.stringify(files);
+  if (
+    sameFiles &&
+    before.git_repo_url === known.git_repo_url &&
+    before.path === known.path
+  ) {
+    return null;
   }
-  return JSON.stringify({ commit: null, dirty: null, files: sorted });
+  // The commit still holds if only the repo is new
+  return JSON.stringify({
+    ...known,
+    commit: (sameFiles && before.commit) || null,
+    dirty: sameFiles ? before.dirty ?? null : null,
+    files,
+  });
 }
 
 function updateShape(

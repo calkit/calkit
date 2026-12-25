@@ -3,7 +3,7 @@
  * serves on localhost, so a deck can work with the project it's saved in:
  * its files as they are here, its status, and running, opening, and saving.
  */
-import { decodeBase64, type ProjectRef } from "./hub";
+import { decodeBase64, type ProjectRef, type RepoInfo } from "./hub";
 import type { Component, ComponentKind } from "./tags";
 
 export const LOCAL_LINK_URL = "https://localhost:43117/";
@@ -200,6 +200,17 @@ export class LocalLink {
       path,
     });
     return decodeBase64(result.content);
+  }
+
+  /** The repo the project is in, keeping one already recorded for it. */
+  getRepoInfo(
+    project: ProjectRef,
+    recorded: RepoInfo | null,
+  ): Promise<RepoInfo> {
+    return this.request("office.repoInfo", {
+      project: getProjectName(project),
+      recorded,
+    });
   }
 
   /** Open the project in its editor, e.g., VS Code, at a file if given. */

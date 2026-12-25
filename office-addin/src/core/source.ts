@@ -2,7 +2,14 @@
  * Where the add-in reads a project from: its checkout on this machine,
  * through the local link, so what isn't pushed yet shows, or else the hub.
  */
-import type { Figure, HubClient, ProjectRef, Result, Table } from "./hub";
+import type {
+  Figure,
+  HubClient,
+  ProjectRef,
+  RepoInfo,
+  Result,
+  Table,
+} from "./hub";
 import type { LocalLink } from "./local";
 
 export interface ProjectSource {
@@ -15,6 +22,11 @@ export interface ProjectSource {
   listTables(): Promise<Table[]>;
   listPaths(): Promise<string[]>;
   getFile(path: string): Promise<Uint8Array>;
+  /**
+   * The project's Git repo, or null if the source can't say, given the one
+   * the presentation already records for it, if it does.
+   */
+  getRepoInfo(recorded: RepoInfo | null): Promise<RepoInfo | null>;
 }
 
 export class HubSource implements ProjectSource {
@@ -43,6 +55,10 @@ export class HubSource implements ProjectSource {
 
   getFile(path: string): Promise<Uint8Array> {
     return this.client.getFile(this.project, path);
+  }
+
+  getRepoInfo(): Promise<RepoInfo | null> {
+    return this.client.getRepoInfo(this.project);
   }
 }
 
@@ -76,5 +92,9 @@ export class LocalSource implements ProjectSource {
 
   getFile(path: string): Promise<Uint8Array> {
     return this.link.getFile(this.project, path);
+  }
+
+  getRepoInfo(recorded: RepoInfo | null): Promise<RepoInfo | null> {
+    return this.link.getRepoInfo(this.project, recorded);
   }
 }

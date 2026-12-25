@@ -4,6 +4,7 @@ import {
   decodeBase64,
   encodePath,
   getServingHub,
+  getWebUrl,
   HubClient,
   NotSignedInError,
 } from "./hub";
@@ -87,6 +88,17 @@ describe("hub", () => {
   it("encodes paths and content", () => {
     expect(encodePath("a b/c#d.png")).toBe("a%20b/c%23d.png");
     expect(Array.from(decodeBase64(btoa("\x00\xff")))).toEqual([0, 255]);
+  });
+
+  it("gives a repo's web URL without credentials", () => {
+    for (const [url, webUrl] of [
+      ["https://github.com/a/w.git", "https://github.com/a/w"],
+      ["https://a:secret@git.x.edu:8443/a/w/", "https://git.x.edu:8443/a/w"],
+      ["git@github.com:a/w.git", null],
+      ["", null],
+    ] as const) {
+      expect(getWebUrl(url)).toBe(webUrl);
+    }
   });
 
   it("lists the values in results", () => {

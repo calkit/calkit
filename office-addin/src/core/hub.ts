@@ -34,6 +34,15 @@ export interface Project {
   title: string;
 }
 
+/**
+ * The Git repo a project is in, as a presentation records it: its web URL,
+ * and the project's folder in it, unless it's at the top.
+ */
+export interface RepoInfo {
+  git_repo_url?: string;
+  path?: string;
+}
+
 export interface Figure {
   path: string;
   title: string;
@@ -360,6 +369,18 @@ export class HubClient {
     });
   }
 
+  async getRepoInfo(project: ProjectRef): Promise<RepoInfo> {
+    const info = await this.request<{
+      git_repo_url?: string | null;
+      path?: string | null;
+    }>(this.projectPath(project));
+    const url = getWebUrl(info.git_repo_url ?? "");
+    return {
+      ...(url ? { git_repo_url: url } : {}),
+      ...(info.path ? { path: info.path } : {}),
+    };
+  }
+
   /** Every file path in the project, for files nothing declares. */
   listPaths(project: ProjectRef): Promise<string[]> {
     return this.request(`${this.projectPath(project)}/contents-paths`);
@@ -395,6 +416,23 @@ export class HubClient {
     return new TextDecoder("utf-8", { ignoreBOM: true }).decode(
       await this.getFile(project, path),
     );
+  }
+}
+
+/**
+ * A repo's web URL without any credentials, as `calkit.git.get_web_url`
+ * gives it, or null if it isn't on the web.
+ */
+export function getWebUrl(url: string): string | null {
+  try {
+    const { protocol, host, pathname } = new URL(url);
+    return ["http:", "https:"].includes(protocol)
+      ? `${protocol}//${host}${pathname
+          .replace(/\/+$/, "")
+          .replace(/\.git$/, "")}`
+      : null;
+  } catch {
+    return null;
   }
 }
 

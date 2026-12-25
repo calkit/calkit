@@ -33,6 +33,7 @@ import {
   insertInlineValue,
   ProjectFiles,
   updateAll,
+  type SyncReport,
 } from "../core/sync";
 import { isContentPath } from "../core/paths";
 import {
@@ -211,11 +212,7 @@ function render(): void {
     "Update all",
     () =>
       act("Updating", async () => {
-        const report = await updateAll(
-          state.host,
-          getFiles(),
-          getLocalProjects(),
-        );
+        const report = await updateDeck();
         setStatus(
           `Updated ${report.nUpdated} of ${report.nLinked}`,
           report.errors,
@@ -362,7 +359,18 @@ function renderProjectPicker(): HTMLElement {
             async () => {
               state.project = getProjectRef(p);
               state.picking = false;
-              state.recorded = getLinkProject(state.project);
+              const picked = getLinkProject(state.project);
+              // What it shows isn't from the project picked until updated
+              if (
+                (!state.recorded ||
+                  getProjectUri(state.recorded) !== getProjectUri(picked)) &&
+                (await state.host.getSources()) !== null
+              ) {
+                await state.host.setSources(
+                  JSON.stringify({ commit: null, dirty: null, files: {} }),
+                );
+              }
+              state.recorded = picked;
               await state.host.setProject(state.recorded);
               await findCheckout();
               render();
@@ -877,6 +885,17 @@ async function runJob(
   );
 }
 
+/** Bring everything the deck shows up to date with its project. */
+function updateDeck(): Promise<SyncReport> {
+  const source = state.project ? getSource(state.project) : null;
+  return updateAll(
+    state.host,
+    getFiles(source),
+    getLocalProjects(),
+    async (recorded) => (source ? source.getRepoInfo(recorded) : null),
+  );
+}
+
 async function runAndUpdate(
   project: ProjectRef,
   stages: string[] | null = null,
@@ -886,7 +905,7 @@ async function runAndUpdate(
       sync: false,
       ...(stages ? { stages } : {}),
     });
-    const report = await updateAll(state.host, getFiles(), getLocalProjects());
+    const report = await updateDeck();
     setStatus(
       `Ran, and updated ${report.nUpdated} of ${report.nLinked}`,
       report.errors,
@@ -1247,11 +1266,7 @@ function renderSelection(): void {
     "Update",
     () =>
       act("Updating", async () => {
-        const report = await updateAll(
-          state.host,
-          getFiles(),
-          getLocalProjects(),
-        );
+        const report = await updateDeck();
         setStatus(
           `Updated ${report.nUpdated} of ${report.nLinked}`,
           report.errors,

@@ -491,6 +491,16 @@ def test_read_file(tmp_path, monkeypatch):
         }
     )
     assert base64.b64decode(reply["result"]["content"]).startswith(b"owner")
+    # The repo a deck already records is kept, since clones' remotes differ
+    repo_info = {"git_repo_url": "https://github.com/me/proj"}
+    reply = get_reply(
+        {
+            "type": "office.repoInfo",
+            "project": "me/proj",
+            "recorded": repo_info,
+        }
+    )
+    assert reply["result"] == repo_info
     for path, error in [
         ("../secret.txt", "isn't in the project"),
         (str(tmp_path / "secret.txt"), "isn't in the project"),

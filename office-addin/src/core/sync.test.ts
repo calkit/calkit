@@ -21,6 +21,24 @@ describe("getSources", () => {
       '{"commit":null,"dirty":null,"files":{"a.png":"1","b.json":"3"}}',
     );
     expect(getSources("not json", { "a.png": "1" })).toContain('"a.png"');
+    // The repo is added without losing the commit, and kept when the source
+    // can't say what it is
+    const files = { "a.png": "1", "b.json": "2" };
+    const repo = { git_repo_url: "https://github.com/a/w", path: "sub" };
+    const withRepo = getSources(recorded, files, repo);
+    expect(withRepo).toBe(
+      JSON.stringify({ ...repo, commit: "abc", dirty: false, files }),
+    );
+    expect(getSources(withRepo, files, repo)).toBeNull();
+    expect(getSources(withRepo, files)).toBeNull();
+    expect(getSources(withRepo, { "a.png": "3" })).toBe(
+      JSON.stringify({
+        ...repo,
+        commit: null,
+        dirty: null,
+        files: { "a.png": "3" },
+      }),
+    );
   });
 });
 
@@ -65,7 +83,9 @@ describe("results", () => {
       ["slope", "2.034"],
       ["n", "3"],
     ];
-    const report = await updateAll(host, files, []);
+    const report = await updateAll(host, files, [], async () => {
+      throw new Error("offline");
+    });
     expect(report).toEqual({ nLinked: 2, nUpdated: 2, errors: [] });
     expect(shown.splice(0)).toEqual(["2.03", rows]);
     // One in the wrong kind of shape says so

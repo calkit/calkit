@@ -44,6 +44,7 @@ DISCARD_BYTES = 64 * 1024
 REQUEST_TYPES = (
     "office.deck",
     "office.readFile",
+    "office.repoInfo",
     "office.addExportStage",
     "office.addPresentation",
     "office.findComponents",
@@ -66,6 +67,7 @@ JOB_KINDS = ("run", "save")
 CONCURRENT_REQUEST_TYPES = (
     "office.deck",
     "office.readFile",
+    "office.repoInfo",
     "office.findComponents",
 )
 # How long a connection may sit idle, or take to start TLS
@@ -418,6 +420,9 @@ def get_reply(msg: dict) -> dict:
       ``get_deck`` says.
     - ``office.readFile``: a file at ``path`` in a ``project``'s checkout,
       as ``content``, base64-encoded, and ``size``.
+    - ``office.repoInfo``: the Git repo a ``project`` is in, as
+      ``calkit.presentations.get_repo_info`` gives it, keeping the one
+      ``recorded`` for it already.
     - ``office.addExportStage``: add a stage exporting the deck at ``path``
       to a PDF beside it.
     - ``office.addPresentation``: list the deck at ``path`` in the
@@ -449,6 +454,14 @@ def get_reply(msg: dict) -> dict:
         elif kind == "office.readFile":
             result = read_file(
                 get_checkout_path(msg.get("project")), msg.get("path")
+            )
+        elif kind == "office.repoInfo":
+            from calkit.presentations import get_repo_info
+
+            recorded = msg.get("recorded")
+            result = get_repo_info(
+                get_checkout_path(msg.get("project")),
+                recorded if isinstance(recorded, dict) else None,
             )
         elif kind == "office.findComponents":
             result = find_deck_links(

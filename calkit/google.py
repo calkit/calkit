@@ -1232,15 +1232,15 @@ def add_docx_comments(markdown: str, docx: bytes) -> str:
         # to it, e.g., "1 total reaction Ann reacted with 👍 at 12/25/2026,
         # 12:16 AM UTC", which a sync would otherwise send back as text
         texts = []
-        for c in thread:
-            text = re.sub(
+        for comment in thread:
+            said = re.sub(
                 r"\s*\b\d+ total reactions?\b.*\breacted with\b.*\Z",
                 "",
-                c.text,
+                comment.text,
                 flags=re.S,
             )
-            text = text.removesuffix(f"Assigned to {root.assignee}").rstrip()
-            texts.append(text or c.text)
+            said = said.removesuffix(f"Assigned to {root.assignee}").rstrip()
+            texts.append(said or comment.text)
         key = tuple((c.author, c.date, c.text) for c in thread)
         threads.setdefault(key, []).append(
             (

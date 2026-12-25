@@ -2257,6 +2257,36 @@ def test_add_docx_comments_assigned():
     assert lines == before
 
 
+def test_add_docx_comments_reactions():
+    """Google puts reactions in a comment's text, which isn't the comment."""
+    at = "at 12/25/2026, 12:16 AM UTC"
+    docx = make_docx(
+        [get_run("One", 0), get_run("Two", 1)],
+        [
+            {
+                "author": "Ann",
+                "minute": 1,
+                "text": f"Check this|1 total reaction Bo reacted with 👍 {at}",
+            },
+            {"author": "Bo", "minute": 2, "text": "Yes", "parent": 0},
+            {
+                "author": "Ann",
+                "minute": 3,
+                "text": f"Who?|2 total reactions Bo reacted with 👍 {at},"
+                f" Cy reacted with ❤ {at}|Assigned to a@b.edu",
+                "assigned": ["a@b.edu"],
+            },
+        ],
+    )
+    out = gs.add_docx_comments("One\n\nTwo\n", docx)
+    threads = calkit.latex.parse_comments(out.split("\n"), "x.md")
+    assert [t.messages() for t in threads] == [
+        [("Ann", "Check this"), ("Bo", "Yes")],
+        [("Ann", "Who?")],
+    ]
+    assert "reacted" not in out
+
+
 def test_import_docs(tmp_dir, monkeypatch):
     subprocess.run(["calkit", "init"], check=True)
     did = "4DoCuMeNtDdDdDdDdDdDdD"

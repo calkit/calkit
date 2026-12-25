@@ -1117,7 +1117,7 @@ def test_monorepo_pull_requests(
         )
         db.add_all([sub_a, sub_b])
         db.commit()
-        for proj, expected in ((sub_b, []), (sub_a, [75, sub_pr])):
+        for proj, expected in ((sub_b, []), (sub_a, sorted([75, sub_pr]))):
             resp = client.get(
                 f"/projects/{owner.account.name}/{proj.name}/todos"
                 "?kind=suggestion",

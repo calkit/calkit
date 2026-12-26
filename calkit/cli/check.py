@@ -3337,7 +3337,9 @@ def check_document_values(
     calkit.echo(
         "Read each from its origin, i.e., with \\ckvalue from a pipeline "
         "output or a file with a setting, or \\ckrefval from a reference, "
-        "or end its line with '% calkit: ignore'. To go through them, run "
+        "or end its line with '% calkit: ignore'. If it's a result that "
+        "matches none, have a script or notebook in the pipeline save it "
+        "first. To go through them, run "
         "'calkit fix document-values'."
     )
     raise typer.Exit(1)

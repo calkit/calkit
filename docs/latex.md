@@ -388,6 +388,8 @@ and the values notebook stages save from their cells:
   It's likely a typo, a value truncated rather than rounded,
   or one copied before the pipeline last ran.
 - **No match**: nothing the pipeline saves comes close.
+  If it's a result, have a script or notebook in the pipeline save it,
+  so `\ckvalue` can read it.
   If a notebook printed it, its cell is shown.
   Thresholds, e.g., "under 1\%", aren't matched,
   since a value near one says nothing about it.

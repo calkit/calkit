@@ -87,9 +87,12 @@ Open a new terminal afterwards, so it finds `calkit`.
 Then, in the browser extension's options, click **Connect** under
 **This machine**, and allow it in the browser's prompt.
 
-TODO: Enable the browser link in Chrome?
+<!-- TODO: Enable the browser link in Chrome? -->
 
 ## Get the starter files
+
+<!-- TODO: create the workshop/caltech-2026 release with both ZIP files from
+training/caltech-2026; until then these links and Open in Overleaf fail -->
 
 The tutorial starts from a small paper and its analysis in two
 separate ZIP files:
@@ -160,8 +163,8 @@ run, etc.
 -->
 
 On Overleaf, open the starter paper and click the Calkit button in the
-corner, then **Connect to Calkit**.
-Click **Select project folder** and select the `dye-fading` folder,
+corner, then **Make this paper reproducible**.
+Click **Select analysis folder** and select the `dye-fading` folder,
 check the title, and click **Create project**.
 If Calkit doesn't have access to Overleaf yet, it asks you to connect it
 first: without Overleaf Premium, click **Connect with Overleaf login**.
@@ -177,13 +180,14 @@ both directions.
 After the project is connected,
 you'll see lots of warnings on Overleaf for components
 with no defined origin.
-Hover over the first figure and you'll see a popup offering to
+Hover over the spectra plot and you'll see a popup offering to
 define its origin.
 Calkit scans through the files and sees that the
-TODO
+`plot_spectra.py`
 script
 saves that file, so it offers to define that as its pipeline stage.
-After confirmation, a virtual Python environment is detected and created,
+After you click **Confirm**, then **Add to pipeline**,
+a virtual Python environment is detected and created,
 the script is run, and the two halves of the project are synced.
 From that point forward, if the script, its environment, or any of
 its input data change,
@@ -200,6 +204,9 @@ in the sidebar.
 The Calkit sidebar listing the figures and numbers, with the spectra plot
 and the diagram marked red. -->
 
+<!-- TODO: the spectra plot now gets a suggestion, so nothing is left red
+for this route; show it for a figure with no suggestion, or drop it.
+
 The spectra plot is still red. Hover over its `\includegraphics` line and,
 under **Define origin**, click **Script**, then select `plot_spectra.py`
 from your project's scripts and notebooks, and click **Add to pipeline**.
@@ -207,8 +214,9 @@ Calkit on your laptop does the rest: it records the script the same way
 `xr` did, runs it, saves the project, and syncs the paper, while the card
 on Overleaf shows how it's going.
 
-<!-- Screenshot: img/overleaf-paper/define-origin-script.png
-Defining the spectra plot's origin by picking plot_spectra.py. -->
+Screenshot: img/overleaf-paper/define-origin-script.png
+Defining the spectra plot's origin by picking plot_spectra.py.
+-->
 
 ### The diagram: drawn in PowerPoint
 
@@ -223,8 +231,12 @@ On Overleaf, hover over the diagram's `\includegraphics` line. Under
 `figures/setup-diagram.pptx`, since it has the same name, so click
 **Confirm**, then **Add export step**. Calkit on your
 laptop adds a step to the pipeline that exports the slide to PDF, with
-PowerPoint, or with LibreOffice if you don't have PowerPoint, and syncs it
+PowerPoint, or with LibreOffice if you don't have PowerPoint.
+Click **Run locally and sync** in the Calkit sidebar to run it and sync it
 to the paper.
+
+<!-- TODO: once the browser extension is released with Add export step
+running and syncing by itself, drop the Run locally and sync click -->
 
 <!-- Screenshot: img/overleaf-paper/define-origin-exported.png
 Defining the diagram's origin as exported from setup-diagram.pptx. -->
@@ -238,8 +250,8 @@ it's backed up and every version of it is kept.
 
 Open `figures/setup-diagram.pptx` in
 PowerPoint, change the slide, and save it. Then, on Overleaf, click
-**Run and sync** in the Calkit sidebar. Calkit on your laptop exports the
-slide, saves the project, and syncs the paper, and the new diagram is in
+**Run locally and sync** in the Calkit sidebar. Calkit on your laptop exports
+the slide, saves the project, and syncs the paper, and the new diagram is in
 the PDF the next time Overleaf compiles it.
 
 ## Add something new
@@ -247,16 +259,21 @@ the PDF the next time Overleaf compiles it.
 Let's say we want to expand the analysis a little and
 calculate one more number to cite in the paper.
 Let's open up the existing analysis script directly in Overleaf,
+by hovering over the spectra plot and clicking **Edit here**,
 compute another variable, save it in the result JSON file,
-and add it to the paper by clicking the add new value button
-from the Calkit badge menu in the lower right corner.
-You'll see the new key we added to the result is already there to
+and add it to the paper by right-clicking in the editor and clicking
+**Insert from Calkit…**.
+Open `results/spectra.json` and
+you'll see the new key we added to the result is already there to
 select, and when we click it the `\ckvalue` command is inserted
 in the Overleaf editor.
 
+<!-- TODO: an add value button in the Calkit badge menu, as first written
+here, isn't built -->
+
 ## Do some work locally in VS Code
 
-From the Calkit badge or sidebar, click the "open locally" button.
+From the Calkit sidebar, click **Open in VS Code**.
 This will open the project in VS Code.
 Let's go ahead and change the color of one of the plot lines
 in the notebook.
@@ -277,9 +294,19 @@ on the PDF, the ones we made locally are visible in both places.
 Open a terminal in either VS Code or Overleaf and launch a coding agent,
 e.g., `claude`.
 Ask them to do some work and sync to Overleaf when done.
+
+<!-- TODO: an example prompt
+
 For example:
 
 > Create a table of TODO and run/sync Overleaf
+-->
+
+<!-- TODO: put this section back once it's built: a new release button in
+the sidebar, connecting CaltechDATA and Figshare accounts through calkit.io,
+inserting the compendium statement from the badge, `\ckarchive`, and deleting
+a draft release from the sidebar. Today, `calkit new release --to caltechdata`
+and `calkit rm release` work from a terminal, with a token made by hand.
 
 ## Create a project release to submit with the paper
 
@@ -305,6 +332,7 @@ For each paper revision, you'll want to create a new release as well.
 On acceptance, you can create v1.0.
 Since this is an exercise, delete the draft release from the sidebar,
 which will delete from both the Calkit project and the archival service.
+-->
 
 ## Wrapping up
 

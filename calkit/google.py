@@ -2387,7 +2387,7 @@ def export_file(
     import time
 
     from calkit.cli import raise_error, warn
-    from calkit.presentations import get_names, get_rows, get_text
+    from calkit.presentations import get_names, get_rows, get_text, is_local
 
     exports: dict[str, bytes] = {}
     n_requests = 0
@@ -2527,6 +2527,9 @@ def export_file(
             continue
         if component.rev is not None:
             typer.echo(f"Left {where} as it is: locked to {component.rev}")
+            continue
+        if not is_local(component, local):
+            warn(f"Left {where} as it is: it's from another project")
             continue
         components.append(dict(c, path=component.path, key=component.key))
         if c["kind"] == "figure" or c["tag"] in (

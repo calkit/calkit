@@ -22,12 +22,14 @@ and the pipeline exports it to PDF with everything current.
 
 <!-- TODO: needs human review -->
 
-A shape includes a figure, table, value, or result by linking to it in its
-alt text title,
-leaving its description for people,
-though PowerPoint on a Mac shows the title where there's no description.
+A shape includes a figure, table, value, or result by a Calkit link in a
+hidden tag on it, `CALKIT_COMPONENT`,
+which PowerPoint keeps but doesn't show,
+so its alt text stays for people.
 Links are written by tools, e.g., an AI agent or the Calkit add-in for
 PowerPoint, not typed.
+One in a shape's alt text title, as an agent or Google Slides writes it,
+is read too, and moved into the tag when Calkit next saves the deck.
 Each is a URI naming the project,
 what it shows by its file's path from the project's root or by its name,
 never both,
@@ -98,8 +100,9 @@ so a named result isn't found as a value.
 Settings are encoded as in any URI, e.g., a format of `+.2f` is
 `format=%2B.2f`, and ones Calkit doesn't know are kept.
 Updating a deck rewrites its links to name its project as it is then.
-Links to other projects, e.g., from a slide copied out of another
-project's deck, aren't supported yet.
+A deck can show things from several projects,
+e.g., on a slide copied from another project's deck,
+and each is updated from its own.
 The same links work in [Google Slides](google-workspace.md).
 
 <!-- TODO: needs human review -->
@@ -120,6 +123,12 @@ calkit office update-pptx slides/deck.pptx
 
 which lists each linked shape it updated,
 and leaves the file alone if everything is already up to date.
+Each shape also records which version of its file it shows,
+i.e., the commit and Git repo it's from,
+so a deck, or one slide copied from it, can be traced from anywhere.
+Files with uncommitted changes are listed,
+since no commit has what the deck shows;
+save the project and update again to record one that does.
 Linked files that don't exist yet,
 e.g., because the stage making them hasn't run,
 are reported by name and slide.
@@ -127,17 +136,107 @@ are reported by name and slide.
 <!-- TODO: needs human review -->
 
 A deck kept outside its project, e.g., one that was emailed,
-is updated the same way, from any folder that isn't in a project.
-It's filled from its project on your machine, if it's there,
+is updated the same way, from any folder.
+Each shape is filled from its own project on your machine, if it's there,
 or else with what was last pushed to its hub,
 if that's the hub you use, logging in if the project isn't public.
-If neither has it, clone the project and run it again.
+Shapes from a project that neither has are left as they are, and listed;
+clone the project and run it again.
 
 A deck from another project isn't filled from the one you're in,
 since their files can have the same paths.
 To link a deck to the current project instead,
 e.g., in a fork, after renaming the project,
 or for a deck started from a template, use `--relink`.
+
+## Checking a deck
+
+<!-- TODO: needs human review -->
+
+To see where everything in a deck is from without changing it, run:
+
+```sh
+calkit office check-pptx slides/deck.pptx
+```
+
+For each linked shape, it shows the project and version it's from and:
+
+- **Newer version available**, if its file has changed since,
+  so updating the deck would change it.
+- **Out of date in its project**, with the stages to run,
+  if the file itself is behind what it's made from,
+  so its project's pipeline should run before the deck is updated.
+
+`--json` prints the same as JSON.
+
+## Linking what a deck already shows
+
+<!-- TODO: needs human review -->
+
+A deck made the usual way,
+with plots pasted in, tables typed out, and numbers copied into sentences,
+can be linked without putting anything in again:
+
+```sh
+calkit office link-pptx slides/deck.pptx
+```
+
+It finds:
+
+- Pictures with the same image as one of the project's figures,
+  including ones PowerPoint compressed.
+- Tables with the same cells as a CSV or TSV file.
+- Numbers matching a value in a results file as it's formatted,
+  e.g., 0.4537 shown as 0.45, which is linked with the format `.2f`.
+  A text box showing only the number is linked whole,
+  and one in a sentence becomes a field.
+
+It lists what it found and links it once you confirm,
+or right away with `--yes`.
+Anything matching more than one file,
+e.g., two figures with the same image, is listed but not linked.
+`--json` prints what matched without linking anything.
+The project's figures, tables, and results files are those it declares,
+those detected in it, and those its stages write.
+
+## Putting results in from PowerPoint
+
+<!-- TODO: needs human review -->
+
+In the Calkit add-in's task pane:
+
+- **Insert** puts a figure, value, or table on the current slide,
+  or in place of an empty placeholder that's selected,
+  with a figure as big as fits inside it.
+- **In text** puts a value at the cursor in a sentence, showing it right
+  away.
+  Since an add-in can't make or read the field that shows a value in a
+  sentence,
+  it's recorded in the text box's hidden tags, by its text and where it is.
+  **Update** updates it from there,
+  and the next `calkit office update-pptx` or export turns it into a field.
+  Updating also records each field in those tags,
+  so the add-in sees values linked any other way too.
+  <!-- TODO: needs human review -->
+  If its text is edited, Update says so rather than write over the edit;
+  insert it again to link it.
+- **Update all** updates each shape from its own project,
+  as `calkit office update-pptx` does.
+  It first checks whether anything shown is out of date in its project,
+  e.g., "3 of 8 out of date in alice/wake".
+  **Run & update** runs only the stages behind those shapes,
+  in each project on this machine, and then updates the deck,
+  and **Update anyway** uses the files as they are.
+  Nothing runs without asking.
+  If what's shown isn't committed afterwards, **Save** saves its project
+  and records the commit.
+- Selecting a linked shape shows its project, version, and the stage that
+  makes it, whether there's a newer version,
+  and whether it's out of date in its project.
+- **Find components**, with a project on this machine, finds what the deck
+  shows from the project as `calkit office link-pptx` does,
+  for the deck as it's open, unsaved changes included,
+  with each match to check before linking it.
 
 ## Exporting a deck in the pipeline
 
@@ -161,6 +260,7 @@ so the PDF is exported again after any of them change,
 and they're put in place before it's exported,
 so it always shows the latest,
 even if the deck itself wasn't updated.
+Shapes from other projects are exported as the deck shows them.
 
 <!-- TODO: needs human review -->
 
@@ -176,15 +276,60 @@ as missing.
 A deck no stage exports is shown too, as edited in PowerPoint,
 if it's listed in `calkit.yaml`'s `presentations`,
 or kept in Git or DVC with at least one link.
-Whether such a deck's values are current isn't shown,
-since nothing records when it was last updated.
+Whether such a deck's values are current isn't shown;
+`calkit office check-pptx` says.
+
+<!-- TODO: needs human review -->
+
+## Working with projects on this machine
+
+Calkit's PowerPoint add-in reads projects from the hub,
+and can also work with ones checked out on your machine,
+through a small link Calkit runs there.
+Set it up once with:
+
+```sh
+calkit office install
+```
+
+or by passing `--office` to the
+[installation scripts](installation.md).
+
+This:
+
+- Makes a certificate for `localhost` and asks your machine to trust it,
+  since the add-in can only reach the link over HTTPS.
+  If the add-in's dev setup already made one,
+  in `~/.office-addin-dev-certs`, that's used instead.
+  On Linux, it prints how to trust it.
+- Installs the add-in in PowerPoint from the hub, or from the manifest
+  given with `--manifest`, which can be a path or URL.
+- Starts the link, and starts it again at each login,
+  and whenever Calkit is upgraded.
+
+Restart PowerPoint afterwards.
+`calkit office status` says whether it's all set up
+and the link is running the Calkit installed.
+Running `calkit office install` again restarts the link,
+without asking to trust the certificate again.
+`calkit office uninstall` undoes all of it.
+To run the link yourself instead, run `calkit office link`.
+
+The link listens on https://localhost:43117 and only answers the add-in,
+i.e., HTTPS pages from calkit.io, the hub you use, or the add-in's
+dev server, plus any origins listed, comma-separated,
+in the `CALKIT_OFFICE_ORIGINS` environment variable,
+and only the requests the add-in sends.
+For a deck open in PowerPoint that's in a project here, it lets the add-in
+see which project and stages it belongs to, read the project's files,
+add a stage exporting the deck to PDF, list it as a presentation,
+run the pipeline, and save, as the browser extension does for Overleaf.
 
 ## Editing in other apps
 
 PowerPoint keeps links, including values in sentences,
 when it saves a deck.
-LibreOffice keeps a text box's link,
-but drops pictures', tables', and values in sentences' when it saves,
+LibreOffice drops the hidden tags they're kept in when it saves,
 so edit linked decks in PowerPoint.
 
 ## Asking an agent to build a deck

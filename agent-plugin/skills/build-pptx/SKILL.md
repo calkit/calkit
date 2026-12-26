@@ -59,6 +59,14 @@ update-pptx` puts the latest of each in place, keeping each shape's
 position, width, and style, and a `pptx-export` stage does the same before
 exporting, with the linked files as its inputs.
 
+<!-- TODO: needs human review -->
+
+If the person already has a deck with figures pasted in and numbers typed,
+link it rather than rebuilding it: close it in PowerPoint, run
+`calkit office link-pptx <deck>`, and check what it lists. It links pictures,
+tables, and numbers matching the project's files with `--yes`, and lists, but
+never links, any matching more than one file; ask the person which is meant.
+
 ## 1. Find what to show
 
 Read `calkit.yaml`: its `figures`, `results`, `questions` and their answers,
@@ -186,8 +194,9 @@ its slide, or a table running off the bottom all need fixing in the deck.
 Commit the deck and `calkit.yaml`. Tell the person:
 
 - the deck is theirs to edit in PowerPoint, which keeps its links,
-- links are kept in shapes' alt text titles, so they shouldn't be edited,
-  and the Calkit add-in shows what each shape is linked to and adds more,
+- updating the deck moves the links from alt text titles into hidden shape
+  tags, leaving alt text for people, and the Calkit add-in shows what each
+  shape is linked to and adds more,
 - `calkit office update-pptx <deck>` updates it, with the deck closed, and
   `calkit run` exports the PDF with the latest results.
 

@@ -8,13 +8,18 @@
 #   --no-shell-completion  Skip installing shell completion
 #   --no-browser           Skip letting the browser extension work with
 #                          projects on this machine
+#   --office               Also let the PowerPoint add-in work with projects
+#                          on this machine, which trusts a certificate for
+#                          localhost (or set CALKIT_INSTALL_OFFICE=1)
 
 LINK="${CALKIT_INSTALL_LINK:-0}"
+OFFICE="${CALKIT_INSTALL_OFFICE:-0}"
 COMPLETION=1
 BROWSER=1
 for arg in "$@"; do
     case "$arg" in
         --link) LINK=1 ;;
+        --office) OFFICE=1 ;;
         --no-shell-completion) COMPLETION=0 ;;
         --no-browser) BROWSER=0 ;;
         *) echo "⚠️ Ignoring unknown option '$arg'" ;;
@@ -96,6 +101,20 @@ fi
 if [ "$BROWSER" = 1 ] && calkit --help 2>/dev/null | grep -q browser-link; then
     if ! calkit browser-link install; then
         echo "⚠️ Failed to set up Calkit for the browser extension; run 'calkit browser-link install' to try again"
+    fi
+fi
+
+if [ "$OFFICE" = 1 ]; then
+    echo "Setting up Calkit for the PowerPoint add-in"
+    # Trusting the certificate can ask for a password, which needs the
+    # terminal's input when this script is piped into sh
+    if (exec </dev/tty) 2>/dev/null; then
+        calkit office install </dev/tty
+    else
+        calkit office install
+    fi
+    if [ $? -ne 0 ]; then
+        echo "⚠️ Failed to set up Calkit for the PowerPoint add-in; run 'calkit office install' to try again"
     fi
 fi
 

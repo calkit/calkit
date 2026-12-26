@@ -1980,6 +1980,82 @@ def get_path_provenance(
         ck_stage = stages.get(stage.split("@")[0].split("/")[0])
         return ck_stage if isinstance(ck_stage, dict) else None
 
+    def get_stale_stages(stage: str) -> list[str]:
+        # DVC only calls a stage out of date when its own inputs changed, so
+        # one that depends on an out-of-date one is too, back to any that's
+        # frozen, which a run leaves alone
+        makers: dict[str, set[str]] = {}
+        reads: dict[str, list[str]] = {}
+        for name in dict.fromkeys(list(lock_stages) + list(yaml_stages)):
+            yaml_stage = yaml_stages.get(name.split("@")[0]) or {}
+            dvc_wdir = yaml_stage.get("wdir") or ""
+            as_run = lock_stages.get(name) or yaml_stages.get(name) or {}
+            for field in ("outs", "deps"):
+                for item in as_run.get(field) or []:
+                    # In dvc.yaml, one can be a path with its settings
+                    if isinstance(item, dict):
+                        item = item.get("path") or next(iter(item), None)
+                    if not isinstance(item, str) or "${" in item:
+                        continue
+                    item = posixpath.normpath(posixpath.join(dvc_wdir, item))
+                    if field == "outs":
+                        makers.setdefault(item, set()).add(name)
+                    else:
+                        reads.setdefault(name, []).append(item)
+        ck_stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+        # Whether each is, in the order they'd run
+        checked: dict[str, bool] = {}
+
+        def is_stale(name: str) -> bool:
+            base = calkit.pipeline.get_calkit_stage_name(name)
+            if (get_ck_stage(base) or {}).get("frozen"):
+                return False
+            if name in checked:
+                return checked[name]
+            # Until it's known, in case one reads a folder it writes in
+            checked[name] = False
+            needed = {
+                maker
+                for dep in reads.get(name, [])
+                for made, names in makers.items()
+                if made == dep
+                or dep.startswith(made + "/")
+                or made.startswith(dep + "/")
+                for maker in names
+            }
+            stale_needed = [n for n in sorted(needed) if is_stale(n)]
+            status = stage_statuses.get(
+                calkit.pipeline.get_shown_stage_name(name)
+            )
+            stale = bool(stale_needed) or (status or {}).get("status") in (
+                "stale",
+                "not-run",
+            )
+            del checked[name]
+            checked[name] = stale
+            return stale
+
+        for name in dict.fromkeys(list(lock_stages) + list(yaml_stages)):
+            if stage in (
+                calkit.pipeline.get_shown_stage_name(name),
+                calkit.pipeline.get_calkit_stage_name(name),
+            ):
+                is_stale(name)
+        if not checked:
+            is_stale(stage)
+        # By the names they're run with, e.g., the Markdown stage for its
+        # PDF's
+        bases = [
+            calkit.pipeline.get_calkit_stage_name(name)
+            for name, stale in checked.items()
+            if stale
+        ]
+        return list(
+            dict.fromkeys(
+                b if b in ck_stages else b.split("/")[0] for b in bases
+            )
+        )
+
     def get_value() -> tuple[object, str | None]:
         try:
             data = read_bytes(path)
@@ -2041,6 +2117,9 @@ def get_path_provenance(
         "used_in": [],
         "stage_status": None,
         "stale_reason": None,
+        # Those to run for it to be up to date, first to last, including ones
+        # it's made from
+        "stale_stages": [],
         "copied_from": None,
         "copy_stage": None,
         "origin": None,
@@ -2055,6 +2134,8 @@ def get_path_provenance(
             else (None, f"{path} isn't in the project at this version")
         )
     stage = get_stage(path)
+    if stage is not None:
+        out["stale_stages"] = get_stale_stages(stage)
     # A copy, e.g., a figure a map-paths stage put in the paper's folder, is
     # described by what made the original, and is stale if the copy is
     traced = path

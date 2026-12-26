@@ -121,6 +121,8 @@ CONCURRENT_REQUEST_TYPES = (
     "shell.close",
     "shells.list",
 )
+# The longest commit message a save job takes
+MAX_SAVE_MESSAGE_CHARS = 500
 # How many of a project's finished jobs are kept
 MAX_JOBS_KEPT = 20
 # How much of a PDF goes in each message, which base64 makes a third
@@ -574,7 +576,9 @@ def get_result(msg: dict) -> Any:
         key = msg.get("key")
         if key is not None and not isinstance(key, str):
             raise ValueError("A key must be a string")
-        result = get_provenance(paths[0], msg.get("path"), key)
+        result = get_provenance(
+            paths[0], msg.get("path"), key, fresh=bool(msg.get("fresh"))
+        )
     elif kind == "project.originSuggestions":
         from calkit.provenance import get_origin_suggestions
 
@@ -2480,6 +2484,9 @@ def start_job(msg: dict) -> dict:
     ``hub`` from a folder here at ``location``, with an Overleaf project
     imported into it, returning its record.
 
+    A run can be limited to ``stages``, with what they depend on, and a
+    save given its commit ``message``.
+
     A job runs ``cmd``, then each of ``then`` in turn, stopping at the
     first that fails.
     """
@@ -2491,6 +2498,7 @@ def start_job(msg: dict) -> dict:
         raise ValueError(f"Unknown kind of job {kind!r}")
     owner, name = split_project(msg.get("project"))
     calkit_cmd = get_calkit_cmd()
+    run_stages = None
     if kind == "install-editor":
         # VS Code, the only editor Calkit installs, for opening the project
         wdir = calkit.get_user_home()
@@ -2601,10 +2609,32 @@ def start_job(msg: dict) -> dict:
             cmd = calkit_cmd + ["run"]
             if msg.get("sync", True):
                 cmd += ["--save", "--overleaf"]
+            stages = msg.get("stages")
+            if stages is not None:
+                ck_stages = (
+                    calkit.load_calkit_info(wdir=wdir, read_only=True).get(
+                        "pipeline"
+                    )
+                    or {}
+                ).get("stages") or {}
+                if not isinstance(stages, list) or not stages:
+                    raise ValueError("Stages must be a list of names")
+                for stage in stages:
+                    if not isinstance(stage, str) or stage not in ck_stages:
+                        raise ValueError(f"No stage {stage!r} in the pipeline")
+                run_stages = list(dict.fromkeys(stages))
+                cmd += run_stages
         elif kind == "save":
             # Everything, as 'calkit save -a' sorts it: big files to DVC,
             # junk ignored
-            cmd = calkit_cmd + ["save", "-a", "-m", "Save from Overleaf"]
+            message = msg.get("message", "Save from Overleaf")
+            if (
+                not isinstance(message, str)
+                or not message.strip()
+                or len(message) > MAX_SAVE_MESSAGE_CHARS
+            ):
+                raise ValueError("A save message must be a short string")
+            cmd = calkit_cmd + ["save", "-a", "-m", message.strip()]
         elif kind == "detect":
             # What a stage made from a script would be, which can take a
             # while to read, e.g., a notebook
@@ -2664,6 +2694,8 @@ def start_job(msg: dict) -> dict:
         "output": None,
         "error": None,
         "result": None,
+        # Those a run is limited to, if any
+        "stages": run_stages,
     } | repo_info
     os.makedirs(get_jobs_dir(), exist_ok=True)
     with open(get_job_path(job_id), "w") as f:
@@ -2741,12 +2773,16 @@ def run_job(job_id: str) -> None:
     before = {}
     if job["kind"] == "sync":
         before = {"project": get_head(job["wdir"]), **get_overleaf_heads()}
+    # How many stages a run goes through, unknown for one limited to some,
+    # which runs what they depend on too
+    n_stages = (
+        get_n_pipeline_stages(job["wdir"])
+        if job["kind"] == "run" and not job.get("stages")
+        else None
+    )
     # What it prints, read as it goes: the end of it, and the lines that say
     # how far it's got, are kept in its record, since a run's whole log is
     # in the project
-    n_stages = (
-        get_n_pipeline_stages(job["wdir"]) if job["kind"] == "run" else None
-    )
     tail: collections.deque[str] = collections.deque(maxlen=OUTPUT_LINES_KEPT)
     progress_lines: list[str] = []
     # A detect's result is all it prints
@@ -3401,10 +3437,12 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
     the hub does, committed here.
 
     An app that can do it as the pipeline runs does, unless another is
-    named; otherwise it's a manual step. Without ``save`` set false, it's
-    added; with it, only shown. A file the stage needs that isn't in Git
-    yet, e.g., a Photoshop file, is committed with it, or stored with DVC
-    if it's too big for Git or a kind DVC stores, e.g., a slide deck.
+    named; otherwise it's a manual step. A slide deck's stage exports its
+    first slide, or every one with ``all_slides``. Without ``save`` set
+    false, it's added; with it, only shown. A file the stage needs that
+    isn't in Git yet, e.g., a Photoshop file, is committed with it, or
+    stored with DVC if it's too big for Git or a kind DVC stores, e.g., a
+    slide deck.
     """
     import subprocess
 
@@ -3419,6 +3457,9 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
     app = msg.get("app") or None
     exporter = calkit.export.exporter_for(source, output, app=app)
     stage = calkit.export.export_stage(source, output, app=app)
+    # A deck's own PDF, rather than a figure on one of its slides
+    if msg.get("all_slides") and stage.get("kind") == "pptx-export":
+        stage["outputs"] = [output]
     name = calkit.export.export_stage_name(output)
     out = {
         "name": name,
@@ -3679,10 +3720,12 @@ def get_recent_pipeline(wdir: str) -> dict:
     return pipeline
 
 
-def get_provenance(wdir: str, path: Any, key: str | None = None) -> dict:
+def get_provenance(
+    wdir: str, path: Any, key: str | None = None, fresh: bool = False
+) -> dict:
     """Where a path in a checkout, or one value in a results file, came
     from, as the hub's provenance says it, from the checkout as it is,
-    including what isn't saved yet.
+    including what isn't saved yet, checking the pipeline again if ``fresh``.
     """
     import posixpath
 
@@ -3753,6 +3796,8 @@ def get_provenance(wdir: str, path: Any, key: str | None = None) -> dict:
     ):
         raise ValueError(f"{path} isn't a path in the project")
     root = os.path.realpath(wdir)
+    if fresh:
+        _recent_pipelines.pop(wdir, None)
     pipeline = get_recent_pipeline(wdir)
     dvc_lock = {"stages": calkit.dvc.read_lock_stages(wdir=wdir)}
     lock_outs = [

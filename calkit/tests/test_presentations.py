@@ -1,5 +1,7 @@
+import hashlib
 import json
 
+import git
 import pytest
 
 import calkit.presentations as pr
@@ -113,12 +115,16 @@ def test_tags(tmp_path, monkeypatch):
         )
         == c
     )
-    with pytest.raises(ValueError, match="another project"):
-        pr.get_component(absolute)
-    with pytest.raises(ValueError, match="another project"):
-        pr.get_component(
-            absolute, local=[pr.ProjectRef("calkit.io", "bob", "wake")]
-        )
+    assert pr.is_local(c, [here])
+    # Another project's is as its link has it, its name not looked up here
+    bob = pr.ProjectRef("calkit.io", "bob", "wake")
+    for tag in [absolute, "calkit://calkit.io/alice/wake?kind=value&name=u"]:
+        c = pr.get_component(tag, names, [bob])
+        assert (c.project, c.tag) == (here, tag)
+        assert not pr.is_local(c, [bob])
+    assert c.path == ""
+    # Nor is one locked to a version, even here
+    assert not pr.is_local(pr.get_component(absolute + "&rev=v1"), [here])
     named = "calkit://calkit.io/alice/wake?kind=result&name=wake"
     c = pr.get_component(named, names, [here])
     assert (c.path, c.name, c.project, c.tag) == (
@@ -273,3 +279,120 @@ def test_tags(tmp_path, monkeypatch):
     }
     (tmp_path / "calkit.yaml").write_text("results: [\n")
     assert pr.get_names(str(tmp_path)) == {}
+
+
+def test_alt_text_and_inline_values():
+    a = pr.get_figure_tag("a.png")
+    # Only the title holds a link, so the description stays for people
+    assert pr.read_tag(f" {a} ") == a
+    assert pr.read_tag("A plot") is None
+    assert pr.read_tag(None) is None
+    tag = pr.get_value_tag("a.json", "k")
+    assert pr.get_marker(tag) == "{{" + tag + "}}"
+    # Values in sentences are found where they were, nearest first
+    value = pr.InlineValue(tag, "0.45", 9)
+    assert pr.read_inline_values(pr.write_inline_values([value])) == [value]
+    assert (
+        pr.read_inline_values('[{"tag": "x", "text": "1", "start": 0}]') == []
+    )
+    assert pr.read_inline_values("not json") == []
+    assert pr.locate_inline_value("0.45 and 0.45", value) == 9
+    assert pr.locate_inline_value("xx 0.45 and", value) == 3
+    assert pr.locate_inline_value("0.46", value) is None
+
+
+def test_file_sources(tmp_path):
+    def write(path, content):
+        full_path = tmp_path / "repo" / path
+        full_path.parent.mkdir(parents=True, exist_ok=True)
+        full_path.write_bytes(content)
+        return hashlib.md5(content).hexdigest()
+
+    def get(path, project_dir="proj"):
+        return pr.get_file_source(path, str(tmp_path / "repo" / project_dir))
+
+    # Outside a repo, a file's content is all there is to go by
+    write("proj/calkit.yaml", b"name: proj\n")
+    write("proj/a.png", b"a")
+    sha256 = hashlib.sha256(b"a").hexdigest()
+    assert get("a.png") == {"sha256": sha256, "commit": None, "dirty": None}
+    # In one, each file is compared with what's committed: in Git, by a .dvc
+    # file, in dvc.lock, whose paths are from their stage's folder, or in a
+    # folder DVC tracks
+    repo = git.Repo.init(tmp_path / "repo")
+    with repo.config_writer() as config:
+        config.set_value("user", "name", "Test")
+        config.set_value("user", "email", "test@test.com")
+    repo.create_remote("origin", "git@github.com:me/mono.git")
+    data_md5 = write("proj/data.png", b"data")
+    plot_md5 = write("proj/figs/plot.png", b"plot")
+    item_md5 = write("proj/out/sub/item.png", b"item")
+    write("proj/lost/item.png", b"item")
+    write("proj/ignored.png", b"ignored")
+    write(
+        "proj/data.png.dvc",
+        f"outs: [{{md5: {data_md5}, path: data.png}}]".encode(),
+    )
+    write("proj/dvc.yaml", b"stages: {plot: {cmd: x, wdir: figs}}")
+    write(
+        "proj/dvc.lock",
+        (
+            "stages: {"
+            f"plot@1: {{outs: [{{md5: {plot_md5}, path: plot.png}}]}}, "
+            "out: {outs: [{md5: abc.dir, path: out}, "
+            "{md5: def.dir, path: lost}]}}"
+        ).encode(),
+    )
+    write(
+        "proj/.dvc/cache/files/md5/ab/c.dir",
+        json.dumps([{"md5": item_md5, "relpath": "sub/item.png"}]).encode(),
+    )
+    write(
+        ".gitignore",
+        b"data.png\nplot.png\nitem.png\nignored.png\ncache/\n",
+    )
+    repo.git.add(A=True)
+    repo.git.commit("-m", "Add")
+    tracked = ["a.png", "data.png", "figs/plot.png", "out/sub/item.png"]
+    for path in tracked:
+        assert get(path) == {
+            "sha256": get(path)["sha256"],
+            "commit": repo.head.commit.hexsha,
+            "dirty": False,
+            "git_repo_url": "https://github.com/me/mono",
+            "project_path": "proj",
+        }
+    # One that isn't tracked isn't in the commit, and one in a folder whose
+    # list of files isn't here can't be told
+    assert get("ignored.png")["dirty"] is True
+    assert get("lost/item.png")["dirty"] is None
+    for path in tracked:
+        write(f"proj/{path}", b"changed")
+        assert get(path)["dirty"] is True, path
+    # Which repo it's in comes from calkit.yaml first
+    write("proj/calkit.yaml", b"git_repo_url: https://u:p@example.com/x.git\n")
+    assert get("a.png")["git_repo_url"] == "https://example.com/x"
+
+
+def test_get_updated_source():
+    committed = {"sha256": "1", "commit": "abc", "dirty": False}
+    dirty = {"sha256": "1", "commit": "abc", "dirty": True}
+    # Kept through unrelated commits, and until what it shows is committed
+    later = committed | {"commit": "def"}
+    assert pr.get_updated_source(None, dirty) == dirty
+    assert pr.get_updated_source(committed, later) is None
+    assert pr.get_updated_source(committed, later | {"dirty": True}) is None
+    assert pr.get_updated_source(dirty, dirty | {"commit": "def"}) is None
+    assert pr.get_updated_source(dirty, later) == later
+    # New content is recorded, as is a repo that wasn't known, for the commit
+    # already there
+    changed = dirty | {"sha256": "2"}
+    assert pr.get_updated_source(committed, changed) == changed
+    repo = {"git_repo_url": "https://github.com/a/b", "project_path": "sub"}
+    assert pr.get_updated_source(committed, later | repo) == committed | repo
+    assert pr.get_updated_source(committed | repo, later) is None
+    # What a tag holds is read back, skipping what isn't a source
+    text = pr.write_sources({"calkit:a.png?kind=figure": committed})
+    assert pr.read_sources(text) == {"calkit:a.png?kind=figure": committed}
+    for bad in [None, "", "[]", "{", '{"a": 1, "b": {"commit": "abc"}}']:
+        assert pr.read_sources(bad) == {}

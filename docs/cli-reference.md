@@ -3758,6 +3758,12 @@ Work with Microsoft Office.
 | [`word-to-pdf`](#subcommand-office-word-to-pdf)                   | Convert a Word document to PDF.                                                                                                                                      |
 | [`update-pptx-figures`](#subcommand-office-update-pptx-figures)   | Put figures in place of pictures in a PowerPoint file.                                                                                                               |
 | [`update-pptx`](#subcommand-office-update-pptx)                   | Put the figures, values, and tables a PowerPoint file's shapes are linked to in them, e.g., a picture whose alt text title is 'calkit:figures/plot.png?kind=figure'. |
+| [`check-pptx`](#subcommand-office-check-pptx)                     | Show which project and version each figure, value, and table in a PowerPoint file is from, and whether there's a newer one.                                          |
+| [`link-pptx`](#subcommand-office-link-pptx)                       | Link the pictures, tables, and numbers a deck already shows to the project's figures, tables, and results with the same content.                                     |
+| [`link`](#subcommand-office-link)                                 | Let the PowerPoint add-in work with projects on this machine until stopped.                                                                                          |
+| [`install`](#subcommand-office-install)                           | Set up the PowerPoint add-in to work with projects on this machine, starting its link now and at login.                                                              |
+| [`status`](#subcommand-office-status)                             | Check whether the PowerPoint add-in can work with projects on this machine.                                                                                          |
+| [`uninstall`](#subcommand-office-uninstall)                       | Undo 'calkit office install'.                                                                                                                                        |
 
 <a id="subcommand-office-excel-chart-to-image"></a>
 
@@ -3855,12 +3861,126 @@ Arguments:
 
 Options:
 
-| Option           | Type    | Required | Default | Description                                                                                                             |
-| ---------------- | ------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `--output`, `-o` | str     | no       |         | File to write (default: update in place).                                                                               |
-| `--project-dir`  | str     | no       |         | Project the linked files are in (default: current one, or, outside of one, the file's own, on this machine or its hub). |
-| `--dpi`          | int     | no       | 300     | Resolution of a PDF figure.                                                                                             |
-| `--relink`       | boolean | no       | False   | Link a file from another project to this one instead.                                                                   |
+| Option           | Type    | Required | Default | Description                                                                            |
+| ---------------- | ------- | -------- | ------- | -------------------------------------------------------------------------------------- |
+| `--output`, `-o` | str     | no       |         | File to write (default: update in place).                                              |
+| `--project-dir`  | str     | no       |         | Project the linked files are in (default: each one's own, on this machine or its hub). |
+| `--dpi`          | int     | no       | 300     | Resolution of a PDF figure.                                                            |
+| `--relink`       | boolean | no       | False   | Link a file from another project to this one instead.                                  |
+
+<a id="subcommand-office-check-pptx"></a>
+
+#### `calkit office check-pptx`
+
+Show which project and version each figure, value, and table in a PowerPoint file is from, and whether there's a newer one.
+
+Usage:
+
+```text
+calkit office check-pptx [OPTIONS] SOURCE
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description               |
+| -------- | ---- | -------- | ------- | ------------------------- |
+| `source` | str  | yes      |         | PowerPoint file to check. |
+
+Options:
+
+| Option          | Type    | Required | Default | Description                                                                            |
+| --------------- | ------- | -------- | ------- | -------------------------------------------------------------------------------------- |
+| `--project-dir` | str     | no       |         | Project the linked files are in (default: each one's own, on this machine or its hub). |
+| `--json`        | boolean | no       | False   | Print as JSON.                                                                         |
+
+<a id="subcommand-office-link-pptx"></a>
+
+#### `calkit office link-pptx`
+
+Link the pictures, tables, and numbers a deck already shows to the project's figures, tables, and results with the same content.
+
+What matches more than one file is listed, not linked.
+
+Usage:
+
+```text
+calkit office link-pptx [OPTIONS] SOURCE
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description              |
+| -------- | ---- | -------- | ------- | ------------------------ |
+| `source` | str  | yes      |         | PowerPoint file to link. |
+
+Options:
+
+| Option           | Type    | Required | Default | Description                                                 |
+| ---------------- | ------- | -------- | ------- | ----------------------------------------------------------- |
+| `--output`, `-o` | str     | no       |         | File to write (default: link in place).                     |
+| `--project-dir`  | str     | no       | .       | Project whose files the deck shows, by their paths from it. |
+| `--yes`, `-y`    | boolean | no       | False   | Link without asking.                                        |
+| `--json`         | boolean | no       | False   | Print what matches as JSON, linking nothing.                |
+
+<a id="subcommand-office-link"></a>
+
+#### `calkit office link`
+
+Let the PowerPoint add-in work with projects on this machine until stopped.
+
+Usage:
+
+```text
+calkit office link [OPTIONS]
+```
+
+Options:
+
+| Option   | Type | Required | Default | Description        |
+| -------- | ---- | -------- | ------- | ------------------ |
+| `--port` | int  | no       | 43117   | Port to listen on. |
+
+<a id="subcommand-office-install"></a>
+
+#### `calkit office install`
+
+Set up the PowerPoint add-in to work with projects on this machine, starting its link now and at login.
+
+Usage:
+
+```text
+calkit office install [OPTIONS]
+```
+
+Options:
+
+| Option       | Type | Required | Default | Description                                       |
+| ------------ | ---- | -------- | ------- | ------------------------------------------------- |
+| `--manifest` | str  | no       |         | Add-in manifest path or URL (default: the hub's). |
+
+<a id="subcommand-office-status"></a>
+
+#### `calkit office status`
+
+Check whether the PowerPoint add-in can work with projects on this machine.
+
+Usage:
+
+```text
+calkit office status
+```
+
+<a id="subcommand-office-uninstall"></a>
+
+#### `calkit office uninstall`
+
+Undo 'calkit office install'.
+
+Usage:
+
+```text
+calkit office uninstall
+```
 
 <a id="command-group-open"></a>
 

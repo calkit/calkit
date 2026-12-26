@@ -818,9 +818,44 @@ def test_start_job(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="already saving"):
         start_job({"kind": "save", "project": "me/proj"})
     os.remove(calkit.browser_link.get_job_path(saving["id"]))
+    # Or with a message of its own, e.g., from PowerPoint
+    saving = start_job(
+        {"kind": "save", "project": "me/proj", "message": "Save deck "}
+    )
+    assert saving["cmd"][-2:] == ["-m", "Save deck"]
+    os.remove(calkit.browser_link.get_job_path(saving["id"]))
+    for message in ["", 5, "x" * 501]:
+        with pytest.raises(ValueError, match="save message"):
+            start_job(
+                {"kind": "save", "project": "me/proj", "message": message}
+            )
     run_only = start_job({"kind": "run", "project": "me/proj", "sync": False})
     assert run_only["cmd"] == calkit_cmd + ["run"]
+    assert run_only["stages"] is None
     os.remove(calkit.browser_link.get_job_path(run_only["id"]))
+    # A run limited to some of the pipeline's stages
+    (project / "calkit.yaml").write_text(
+        "owner: me\nname: proj\npipeline:\n  stages:\n"
+        "    a: {kind: command, command: echo a}\n"
+        "    b: {kind: command, command: echo b}\n"
+    )
+    some = start_job(
+        {"kind": "run", "project": "me/proj", "stages": ["b", "a", "b"]}
+    )
+    assert some["cmd"] == calkit_cmd + ["run", "--save", "--overleaf"] + [
+        "b",
+        "a",
+    ]
+    assert some["stages"] == ["b", "a"]
+    os.remove(calkit.browser_link.get_job_path(some["id"]))
+    for stages, error in [
+        (["c"], "No stage 'c'"),
+        (["--force"], "No stage '--force'"),
+        ([], "list of names"),
+        ("a", "list of names"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            start_job({"kind": "run", "project": "me/proj", "stages": stages})
     # A project made from a folder here, signing in first, then importing
     # the paper and saving everything
     analysis = home / "calkit" / "analysis"
@@ -1387,6 +1422,20 @@ def test_get_provenance(tmp_path, monkeypatch):
     for path in ["results.png", "results.pdf"]:
         assert not get_provenance(str(project), path)["exists"]
     assert len(checks) == 1
+    # Unless it's asked to be checked again, e.g., since an input changed
+    # moments ago
+    request = {
+        "type": "project.provenance",
+        "project": "me/proj",
+        "path": "results.json",
+    }
+    (project / "data.csv").write_text("x\n2\n")
+    for fresh, stale_stages in [(False, []), (True, ["summarize"])]:
+        reply = get_reply(request | {"fresh": fresh})
+        assert reply["result"]["stale_stages"] == stale_stages
+    assert len(checks) == 2
+    (project / "data.csv").write_text("x\n1\n")
+    get_provenance(str(project), "results.json", fresh=True)
     # The stage that makes it here, its value, how fresh it is, and the
     # data nothing records the origin of, as the hub says them
     res = get_provenance(str(project), "results.json", key="n")
@@ -1798,6 +1847,19 @@ def test_record_origin_and_add_export_stage(tmp_path, monkeypatch):
     committed = repo.git.show("--name-only", "--format=", "HEAD").split()
     assert "drawings/setup.pptx.dvc" in committed
     assert "drawings/setup.pptx" not in committed
+    # A figure is its first slide, unless the whole deck is asked for
+    assert res["stage"]["outputs"] == [
+        {"path": "figures/setup.pdf", "slide": 1}
+    ]
+    res = add_export_stage(
+        str(project),
+        {
+            "source": "drawings/setup.pptx",
+            "output": "drawings/setup.pdf",
+            "all_slides": True,
+        },
+    )
+    assert res["stage"]["outputs"] == ["drawings/setup.pdf"]
     # One too big for Git is stored with DVC
     (project / "drawings" / "big.psd").write_bytes(b"0" * 1_000_001)
     res = add_export_stage(

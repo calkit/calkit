@@ -223,9 +223,14 @@ curl -LsSf install.calkit.org | sh -s -- --link
 powershell -ExecutionPolicy ByPass -c "& ([scriptblock]::Create((irm install-ps1.calkit.org))) --link"
 ```
 
+<!-- TODO: needs human review -->
+
 Pass `--no-shell-completion` to skip installing shell completion.
 The scripts also let the [browser extension](https://docs.calkit.org/browser-ext) work
 with projects on this machine; pass `--no-browser` to skip that.
+To let the [PowerPoint add-in](https://docs.calkit.org/powerpoint) work with them too,
+pass `--office`, which asks your machine to trust a certificate for
+`localhost`.
 
 If you already have uv installed, install Calkit with:
 

@@ -1,9 +1,10 @@
 # Privacy policy
 
-Last updated: 2026-12-04
+Last updated: 2026-12-12
 
 This covers the Calkit hub at [calkit.io](https://calkit.io), the Calkit
-command line tool and Python package, and the Calkit browser extension.
+command line tool and Python package, the Calkit browser extension, and the
+Calkit add-in for PowerPoint.
 Self-hosted hubs are run by whoever hosts them, and their own policies
 apply.
 
@@ -296,6 +297,70 @@ from the extension's own background script.
 - Clearing the active project stops reference lookups, which need a project
   to check against.
 - Uninstalling removes everything the extension stored.
+
+## PowerPoint add-in
+
+<!-- TODO: needs human review -->
+
+The [Calkit add-in for PowerPoint](powerpoint.md) puts a project's figures,
+values, and tables in slides and keeps them up to date.
+It collects no usage information and has no advertising.
+Nothing is sent anywhere for Calkit's own purposes.
+
+### What is kept on your device
+
+- **Credentials**: the access and refresh tokens for the hub you signed in
+  to, in the add-in's storage in PowerPoint.
+  Signing out deletes them.
+- **In the deck itself**, saved with it and sent with it to anyone you share
+  it with: which project the deck was last updated in, as a document
+  property, e.g., `calkit://calkit.io/owner/name`, and on each linked
+  shape, hidden tags naming the project and file it shows, e.g.,
+  `calkit://calkit.io/owner/name/figures/gain.png?kind=figure`, and for a
+  picture,
+  a hash of its contents, so an update can skip it if it's current.
+  They also record which version of the file it shows:
+  a hash of the file, and the commit and URL of the Git repo it's from,
+  without any credentials.
+
+### What is sent, and where
+
+Everything below goes to the Calkit hub you signed in to,
+which is calkit.io unless you chose another instance.
+
+- **When you sign in**: a request for a sign-in code, which you approve on
+  the hub, signed in there.
+- **When you browse or update**: which projects you have, and the
+  project's figures, values, and tables, asked for by project and path.
+  Updating also asks whether what the deck shows is out of date in its
+  project.
+  Files are downloaded from the object storage your hub uses (Amazon S3 or
+  Google Cloud Storage), using a short-lived signed link the hub issued.
+
+The add-in doesn't send your slides to the hub.
+PowerPoint loads Microsoft's Office.js library from Microsoft, as it does
+for every add-in, and Microsoft's own policies cover PowerPoint.
+
+### Calkit on your computer
+
+If you install Calkit's link for the add-in, with `calkit office install`,
+or start it with `calkit office link`, Calkit on your computer answers the
+add-in over an encrypted connection to `localhost`,
+without going through a hub.
+It answers only pages from the hosts that can serve the add-in,
+i.e., calkit.io, the hub you use, and those you list,
+and only what the add-in asks for:
+
+- where the deck is saved, to find which project it's in, and that
+  project's files and whether its pipeline is up to date;
+- with **Find components**, the deck as it's open, to match what it shows
+  against the project's files, which is deleted once it's been read;
+- when you ask, running the pipeline, saving the project, or adding a stage
+  that exports the deck, which reach GitHub and your hub as the same
+  commands do from a terminal.
+
+It keeps its certificates and a log of errors in `~/.calkit/office-link`.
+`calkit office uninstall` removes it.
 
 ## Your choices and rights
 

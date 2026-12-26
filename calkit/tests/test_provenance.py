@@ -1419,6 +1419,7 @@ def test_get_path_provenance():
     each = get("figures/each/a.png")
     assert each["stage"] == "each@a"
     assert each["stage_status"] == {"status": "stale"}
+    assert each["stale_stages"] == ["each"]
     assert each["inputs"] == ["scripts/each.py"]
     # Nor the environment a script declares
     assert get("results/plot.json")["inputs"] == ["data/raw.csv"]
@@ -1450,6 +1451,24 @@ def test_get_path_provenance():
         },
     )
     assert not_run["stale_reason"] == "pipeline"
+    # One out of date further back makes those after it so too, though DVC
+    # calls them up to date until it runs, unless it's frozen
+    statuses = {
+        "analyze": {"status": "stale"},
+        "copy-figs": {"status": "up-to-date"},
+        "notes/pdf": {"status": "stale"},
+    }
+    copy = get("paper/figures/plot.png", statuses=statuses)
+    assert copy["stale_stages"] == ["analyze", "copy-figs"]
+    assert get("docs/notes.pdf", statuses=statuses)["stale_stages"] == [
+        "notes"
+    ]
+    assert get("data/raw.csv", statuses=statuses)["stale_stages"] == []
+    assert get("paper/figures/plot.png")["stale_stages"] == []
+    ck_info["pipeline"]["stages"]["analyze"]["frozen"] = True
+    copy = get("paper/figures/plot.png", statuses=statuses)
+    assert copy["stale_stages"] == []
+    del ck_info["pipeline"]["stages"]["analyze"]["frozen"]
     # What calkit.yaml says it came from, including for a folder it's in
     drawn = get("paper/drawn.svg")
     assert drawn["origin"] == "Created by Ada with Claude"

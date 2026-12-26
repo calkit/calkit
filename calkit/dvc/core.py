@@ -1277,6 +1277,87 @@ def read_lock_stages_at_ref(ref: str, wdir: str | None = None) -> dict:
     return stages if isinstance(stages, dict) else {}
 
 
+def matches_tracked_at_ref(
+    repo: git.Repo, ref: str, path: str, content: bytes
+) -> bool | None:
+    """Whether a file has the content DVC tracked for it at a Git ref, by
+    the hash in the ``.dvc`` file or ``dvc.lock`` committed there, with
+    ``path`` from the top of the repo.
+
+    None if that isn't known, e.g., it's in a folder whose list of files
+    isn't in the cache, and False if DVC didn't track it.
+    """
+    import calkit.git
+
+    def read_yaml(file_path: str) -> dict:
+        blob = calkit.git.read_at_ref(repo, ref, file_path)
+        if blob is None:
+            return {}
+        try:
+            data = calkit.core._load_yaml_readonly(blob.decode())
+        except Exception:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    root = str(repo.working_dir)
+    # Older versions of DVC hashed text with LF line endings
+    hashes = {
+        hashlib.md5(c).hexdigest()
+        for c in (content, content.replace(b"\r\n", b"\n"))
+    }
+    unknown = False
+    # Tracked by itself or in a folder, by a file at any level above it
+    folder = path
+    while folder:
+        tracked = folder
+        folder = posixpath.dirname(folder)
+        outs = [
+            (posixpath.join(folder, str(out.get("path"))), out)
+            for out in read_yaml(tracked + ".dvc").get("outs") or []
+            if isinstance(out, dict)
+        ]
+        stages = read_yaml(posixpath.join(folder, "dvc.lock")).get("stages")
+        if isinstance(stages, dict):
+            # A lock's paths are from its stage's wdir, which only dvc.yaml
+            # says
+            defined = read_yaml(posixpath.join(folder, "dvc.yaml")).get(
+                "stages"
+            )
+            for name, stage in stages.items():
+                stage_def = (defined or {}).get(str(name).split("@")[0]) or {}
+                wdir = str(stage_def.get("wdir") or "")
+                outs += [
+                    (posixpath.join(folder, wdir, str(out.get("path"))), out)
+                    for out in (stage or {}).get("outs") or []
+                    if isinstance(out, dict)
+                ]
+        for out_path, out in outs:
+            out_path = posixpath.normpath(out_path)
+            md5 = str(out.get("md5") or "")
+            if out_path == path:
+                return md5 in hashes
+            if not path.startswith(out_path + "/"):
+                continue
+            manifest_path = next(
+                (
+                    p
+                    for p in (
+                        cache_path(md5, os.path.join(root, d))
+                        for d in {folder, ""}
+                    )
+                    if p is not None
+                ),
+                None,
+            )
+            if manifest_path is None:
+                unknown = True
+                continue
+            with open(manifest_path, encoding="utf-8") as f:
+                entries = {e["relpath"]: e["md5"] for e in json.load(f)}
+            return entries.get(path[len(out_path) + 1 :]) in hashes
+    return None if unknown else False
+
+
 def cache_path(md5: str, wdir: str | None = None) -> str | None:
     """Where a hash's contents sit in the local cache, if they're there."""
     root = wdir or "."

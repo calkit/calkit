@@ -313,29 +313,46 @@ so a deck in a fork, a renamed project,
 or a project started from a template still shows its own files,
 and updating it rewrites them,
 along with any relative ones, to name the project as it is now.
-Exporting always reads the project the stage is in,
-but updating the deck itself first checks that it's from that project,
+A project is taken for the one a link names if it has that name,
+is in the same repo, or has a commit the shape is from,
 since paths like `figures/plot.png` are common to many projects.
 
-A deck updated outside its project is filled from a checkout of it,
-or else from its hub, but only if that's the one in use,
+A deck can show things from several projects, each updated from its own:
+the project the deck is in or updated from, if that's the one,
+or else a checkout on this machine,
+or else its hub, but only if that's the one in use,
 since anyone can make a deck that names any hub.
-
-Links to other projects are refused until they're built.
-In a project, they'd be read through an `imported_from` entry pinning the
-other project at a commit, made when the component is inserted,
-so the pin shows in `calkit.yaml` rather than inside the deck,
-and staleness shows across projects as it does for any import.
-A deck in no project would read the latest from a local checkout
-or the hub, as one kept outside its project does.
+One that can't be reached is left as it is and named,
+without stopping the rest.
+An export fills in only what's from the stage's own project,
+and leaves the rest as the deck shows it,
+so a `calkit run` never depends on another project being at hand;
+the deck itself, committed, is the pinned copy.
 
 ### Where a PowerPoint link is kept
 
-A shape's link is its alt text title,
-where Google Slides keeps one too,
-leaving the description for the alt text people read.
-PowerPoint on a Mac shows the title where there's no description,
-and LibreOffice drops picture and table titles when it saves,
+A shape's link is kept in a hidden shape tag, `CALKIT_COMPONENT`,
+which PowerPoint keeps, Office.js and python-pptx can both read and write,
+and no pane shows.
+It was first kept in the alt text, but that's the wrong slot for
+something only tools read:
+the description is read aloud by screen readers,
+and the title, which Google Slides uses,
+is what PowerPoint on a Mac shows in its one Alt Text box
+where there's no description,
+inviting people to type over it.
+The cost is that a shape's link can't be seen from its alt text,
+only in the add-in, which shows where each shape comes from,
+or with `calkit list components`.
+
+A link in an alt text title is still read,
+e.g., from a deck built by an agent with python-pptx,
+or exported from Google Slides, which has no hidden per-shape storage,
+and Calkit moves it into the tag whenever it saves the deck,
+clearing the title.
+A title link wins over the tag,
+since it can only have been written since that save.
+LibreOffice drops shape tags when it saves,
 so linked decks are edited in PowerPoint.
 
 ### Values inside sentences
@@ -348,6 +365,54 @@ which the next update turns into a field in the style it was typed in.
 LibreOffice drops fields of types it doesn't know,
 so decks with them are edited in PowerPoint.
 
+Office.js can neither make nor read fields,
+so each shape with values in its sentences also lists them in a
+`CALKIT_VALUES` tag,
+as JSON entries with the link, the text shown,
+and where it starts in the shape's text,
+counting each paragraph and line break as one character.
+Calkit writes an entry for every field whenever it saves the deck,
+so the add-in sees values however they were linked,
+and the add-in writes one when it puts a value in a sentence,
+with its text rather than a field,
+which Calkit turns into a field on its next update.
+Entries are paired with fields by link and nearest start,
+not by text, so an entry still matches its field after an update changes
+the number.
+An entry whose text can't be found, e.g., edited away,
+is kept and reported rather than dropped.
+
+### Each shape records its version
+
+<!-- TODO: needs human review -->
+
+What each file was when a shape showed it is recorded on the shape,
+in a hidden `CALKIT_SOURCES` tag, a JSON object keyed by link, with:
+
+- `sha256`, the file's hash,
+  which is what says whether there's a newer version.
+  It isn't DVC's MD5, since the add-in's WebCrypto has no MD5.
+- `commit`, and `dirty`, whether the file differed from it,
+  by Git, or for a file DVC tracks,
+  by the hash in that commit's `dvc.lock` or `.dvc` file.
+- `git_repo_url` and `project_path`, the project's folder in the repo,
+  so it's found without a hub.
+
+It's on the shape, not the deck,
+since slides get copied between decks,
+and one deck can show several projects at different versions.
+It's rewritten only when the content changes,
+or a commit first has that content,
+so an unrelated commit doesn't change the deck.
+
+A newer version and an out-of-date file are different things:
+the first is fixed by updating the deck,
+and the second by running the project's pipeline,
+so they're shown apart.
+DVC calls a stage out of date only when its own inputs changed,
+so provenance's `stale_stages` lists every stage from the first
+out-of-date one to the file, which is what has to run.
+
 ### Updating doesn't happen behind the person's back
 
 The deck is a source, often open in PowerPoint while the pipeline runs,
@@ -357,9 +422,13 @@ a `pptx-export` stage fills a copy before exporting,
 so its PDF is always current,
 and depends on the linked files, read from the deck and cached by its
 size and time, as a LaTeX stage reads its document.
+Nor does updating a deck run a pipeline without asking.
 Updating the deck itself is asked for:
 `calkit office update-pptx`, with the deck closed,
 or the add-in's update, with it open.
+The two agree because the add-in's core ports Calkit's link parsing
+and value formatting,
+checked against cases written by Python's own `format()`.
 Updating a figure keeps its position and width,
 a value keeps its first run's style,
 and a table keeps its width and copies its last row's or column's
@@ -376,25 +445,158 @@ so one listed in `presentations`,
 or kept in Git or DVC with at least one link,
 is a component of its own, `deck:<path>`, with no stage,
 read through the same cache as the pipeline.
-It has no staleness, since nothing records when it was last filled;
-telling would mean filling a copy, as `update-pptx` does,
-which is too slow for the graph.
+It has no staleness in the graph,
+since telling means reading every file it shows,
+which `calkit office check-pptx` does.
+
+### Components and links
+
+What a composite, e.g., a deck, shows from the project is a component:
+a figure, value, or table.
+"Link" is kept for the connection the local server makes between the
+add-in and Calkit on this machine, `calkit office link`,
+so the add-in's search for what a deck already shows is
+**Find components**, and the tag is `CALKIT_COMPONENT`, not
+`CALKIT_LINK`.
+The `calkit:` URI a component is recorded with is still called its link
+in the code, e.g., `calkit office link-pptx`.
+
+### Inserting and updating while editing
+
+The PowerPoint add-in lets someone insert a project's figures, values,
+and tables while editing, and update them in place,
+since asking people to type links,
+or to drag files in and link them,
+isn't easier than replacing figures by hand.
+It's a web page in PowerPoint's task pane, using Office.js.
+
+- **One core, one small host interface.**
+  `office-addin/src/core/` holds what doesn't depend on PowerPoint,
+  i.e., links, value formats, CSV tables, PDF rendering with pdf.js,
+  and the hub and local clients,
+  and imports nothing from Office.js,
+  so a Google Slides host can reuse it.
+  `src/powerpoint/` implements the host:
+  find linked shapes, insert each kind, and update one.
+- **Where the project comes from.**
+  A deck saved in a project's folder belongs to that project,
+  with nothing to choose and no sign-in.
+  Otherwise it's the deck's `calkit-project` property,
+  and otherwise the person picks one,
+  which is then recorded there,
+  so a copy that's emailed still says where it came from.
+  Files are read from the checkout on this machine when there is one,
+  so what isn't pushed yet shows,
+  and otherwise from the hub, signing in with the device flow.
+- **Inserting.**
+  Insert puts a component on the current slide,
+  or in an empty placeholder that's selected, already linked.
+  **In text** puts a value in a sentence and shows it right away,
+  recorded in `CALKIT_VALUES` as above.
+- **Updating.**
+  Update all refreshes every linked shape from its own project,
+  keeping each figure's position and width.
+  It first asks each project whether what's shown is out of date there,
+  and offers to run only the stages behind it,
+  one project at a time, so one failing leaves only its shapes as they are.
+  Projects not on this machine are checked on the hub, but not run.
+  A figure's content hash is kept in a `CALKIT_FIGURE_SHA256` tag,
+  so unchanged figures are skipped.
+- **Finding components.**
+  A deck often already shows the project's results, pasted or typed,
+  so Find components sends the deck as it's open, unsaved changes
+  included, to the local link,
+  which matches its pictures and numbers against the project's files,
+  as `calkit office link-pptx` does,
+  and each match is linked only once confirmed.
+- **Working on the project from the deck.**
+  Editing a figure means leaving the deck for its source,
+  e.g., a notebook, or another deck it's exported from,
+  and coming back to it updated, as with Overleaf.
+  Selecting a linked shape shows its version, whether there's a newer
+  one, the stage that makes it, and whether that's out of date,
+  with Edit source, Run & update, and Update;
+  a Project tab shows stale stages and unsaved files,
+  with Save, which commits and pushes,
+  and Add to pipeline, which adds a `pptx-export` stage for the deck.
+  Office.js can't save the deck, so Save asks for it to be saved first.
+
+### Reaching the project on this machine
+
+The add-in's page runs in a browser sandbox,
+so it can't read files or run programs,
+and Office add-ins can't use the native messaging the browser extension
+uses.
+So `calkit office link` serves the browser extension's request handlers,
+plus the add-in's, over HTTPS on `localhost:43117`:
+
+- **HTTPS with a local certificate.**
+  A page served over HTTPS can't reach plain HTTP,
+  so the link makes its own certificate authority and a localhost
+  certificate, which `calkit office install` trusts.
+  The certificate is reissued before it expires,
+  and is valid for at most 397 days, the longest Apple accepts.
+  Until it has its own, it uses the one the add-in's dev setup trusts,
+  if there is one.
+- **Only the add-in's origins.**
+  It listens on loopback only,
+  and answers only pages from Calkit's hubs, the dev server,
+  and any in `CALKIT_OFFICE_ORIGINS`, by the `Origin` header,
+  which a page can't forge.
+  Anything else gets a 403 without CORS headers,
+  so other sites can't drive this machine through it.
+  A refused request's body is read first, if it's small,
+  so the refusal isn't lost to a connection reset.
+- **Started at login.**
+  `calkit office install` trusts the certificate, sideloads the manifest,
+  and starts the link at each login,
+  with a launchd agent on macOS, which restarts it if it stops,
+  or a Startup script on Windows.
+  It runs as `python -m calkit.office_link`, skipping the CLI,
+  and keeps its certificates and an error log in `~/.calkit/office-link`.
+  `calkit office uninstall` undoes it all.
+- **Optional.**
+  Without it, the add-in works from the hub alone,
+  which is what Microsoft's review needs,
+  since an add-in may not require software its listing doesn't name.
+
+### Hosting and publishing
+
+The hub serves the add-in at `/office/`, with its manifest at
+`/office/manifest.xml`,
+so the task pane shares the web app's origin,
+which the API already allows,
+and a fix reaches everyone with the next hub deploy,
+with no review by Microsoft unless the manifest changes.
+Each hub's manifest has its own ID,
+a name-based UUID from the hub's URL,
+so a self-hosted hub's add-in can be installed beside calkit.io's.
+It's installed with `calkit office install`,
+deployed by an organization's Microsoft 365 admin from the manifest's URL,
+or listed in Microsoft Marketplace;
+`office-addin/README.md` has the steps.
+It needs PowerPointApi 1.10,
+i.e., Microsoft 365, PowerPoint 2024, or PowerPoint on the web.
 
 ### Expanding to Google Slides
 
 A `google-slides-export` stage already fills a presentation's linked
 images, text boxes, and tables through the hub before exporting it,
-reading the same links from alt text titles.
+reading the same links from alt text titles,
+since Slides has no hidden storage on a shape.
 What's missing is inserting and updating while editing,
-which would be another implementation of the PowerPoint add-in's host
-interface,
+which would be another implementation of the add-in's host interface,
 with the hub as the proxy to the Slides API,
 from a Google Workspace add-on or the browser extension.
+A Slides deck's project would be kept in its Drive file's app properties.
 Slides has no fields,
 so a value in a sentence needs another way to carry its link,
 which is still open.
 
 Not yet built:
-telling which shapes in a deck are out of date without updating it,
-which needs the version each shows recorded on the shape,
+serving the add-in from the hub,
+which changes how the frontend image is built;
+running another machine's projects, e.g., on GitHub Actions,
+to bring a deck up to date;
+locking a shape to a version from the add-in;
 and SVG figures, which need a PNG beside them for PowerPoint.

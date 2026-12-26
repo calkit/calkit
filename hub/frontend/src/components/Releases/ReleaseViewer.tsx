@@ -786,7 +786,11 @@ function CalkitReleaseView({
   const gitRev =
     release.git_rev ?? release.git_rev_abbrev ?? release.git_ref ?? undefined
   const refLabel = release.git_ref ?? release.git_rev_abbrev ?? ""
-  const isWholeProject = !release.path || release.path === "."
+  // Of several released paths, the first is the one shown here
+  const releasePath = Array.isArray(release.path)
+    ? release.path[0]
+    : release.path
+  const isWholeProject = !releasePath || releasePath === "."
   // For a single-artifact release, fetch the file at the pinned commit via the
   // project's contents API (no hub row, so no release-content endpoint).
   const contentQuery = useQuery({
@@ -795,17 +799,17 @@ function CalkitReleaseView({
       loc.ownerName,
       loc.projectName,
       "contents",
-      release.path,
+      releasePath,
       gitRev,
     ],
     queryFn: () =>
       ProjectsService.getProjectContents({
         owner_name: loc.ownerName,
         project_name: loc.projectName,
-        path: release.path,
+        path: releasePath,
         ref: gitRev,
       }).then((response) => response.data),
-    enabled: !isWholeProject && Boolean(release.path),
+    enabled: !isWholeProject && Boolean(releasePath),
     retry: false,
   })
   const item = contentQuery.data
@@ -815,14 +819,14 @@ function CalkitReleaseView({
         ? `data:application/octet-stream;base64,${item.content}`
         : undefined)
     : undefined
-  const downloadName = release.path
-    ? releaseDownloadName(loc.projectName, release.name, release.path)
+  const downloadName = releasePath
+    ? releaseDownloadName(loc.projectName, release.name, releasePath)
     : undefined
   const [showResolved, setShowResolved] = useState(false)
   // A PDF takes comments on what's selected in it, pinned to this version,
   // kept with the release's other comments
   const pdfSrc =
-    item && (release.path ?? "").toLowerCase().endsWith(".pdf")
+    item && (releasePath ?? "").toLowerCase().endsWith(".pdf")
       ? dataUri(item, "application/pdf")
       : null
   const isSlides = release.kind === "presentation"
@@ -845,7 +849,9 @@ function CalkitReleaseView({
           </Heading>
           <Text fontSize="xs" color="gray.500" noOfLines={1}>
             {loc.ownerName} / {loc.projectName}
-            {isWholeProject ? " · whole project" : ` · ${release.path}`}
+            {isWholeProject
+              ? " · whole project"
+              : ` · ${[release.path].flat().join(", ")}`}
           </Text>
         </Box>
         <HStack spacing={3} flexShrink={0}>
@@ -915,7 +921,7 @@ function CalkitReleaseView({
             />
           ) : item ? (
             <ArtifactView
-              path={release.path ?? ""}
+              path={releasePath ?? ""}
               item={item}
               kind={release.kind}
             />

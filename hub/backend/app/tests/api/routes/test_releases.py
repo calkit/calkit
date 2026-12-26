@@ -5,12 +5,16 @@ auth) against the migrated database. The authenticated create/view/comment
 happy path requires a fully seeded project + repo and is covered separately.
 """
 
+import base64
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from typing import Any
+from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.api.routes.projects.releases import (
@@ -23,7 +27,8 @@ from app.api.routes.projects.releases import (
     _parse_release_url,
 )
 from app.config import settings
-from app.models import ReleaseStaleness, ReleaseUrlMetadata
+from app.core import ryaml
+from app.models import ContentsItem, ReleaseStaleness, ReleaseUrlMetadata
 from app.pipeline import StageStatus
 
 
@@ -609,3 +614,256 @@ def test_post_project_release_blocks_non_reproducible(
         )
     assert resp.status_code == 409
     assert "reproducible" in resp.json()["detail"].lower()
+
+
+def test_post_github_release(
+    client: TestClient,
+    normal_user_token_headers: dict[str, str],
+    tmp_path: Path,
+) -> None:
+    def get_contents(path: str, **kwargs: Any) -> ContentsItem:
+        return contents[path]
+
+    def get_staleness(
+        repo: Any, git_rev: str, path: str, *args: Any, **kwargs: Any
+    ) -> ReleaseStaleness:
+        return ReleaseStaleness(
+            path=path, up_to_date=path != "figures/stale.png"
+        )
+
+    def get_response(
+        payload: dict[str, Any] | None = None,
+        ok: bool = True,
+        content: bytes = b"",
+    ) -> SimpleNamespace:
+        def raise_for_status() -> None:
+            if not ok:
+                raise requests.HTTPError("failed")
+
+        return SimpleNamespace(
+            ok=ok,
+            status_code=200 if ok else 422,
+            text="",
+            content=content,
+            json=lambda: payload or {},
+            raise_for_status=raise_for_status,
+        )
+
+    def get_from_github(url: str, **kwargs: Any) -> SimpleNamespace:
+        if "/git/ref/tags/" in url:
+            return get_response(ok=url.endswith("/tagged"))
+        return get_response(content=b"a,b")
+
+    def post_to_github(url: str, **kwargs: Any) -> SimpleNamespace:
+        if url == upload_url:
+            return get_response(ok=uploads_work)
+        return get_response(
+            {"id": 7, "upload_url": upload_url + "{?name,label}"}
+        )
+
+    def post(json: dict[str, Any]) -> Any:
+        with (
+            patch(f"{routes}.app.projects.get_project", return_value=project),
+            patch(f"{routes}.get_repo", return_value=repo),
+            patch(f"{routes}.resolve_commit_sha", return_value="a" * 40),
+            patch(f"{routes}.get_repo_tree_for_ref"),
+            patch(
+                f"{routes}.app.projects.get_ck_info_and_dvc_outs_from_tree",
+                return_value=({}, {}, {}, None),
+            ),
+            patch(
+                f"{routes}.app.projects.get_contents_from_tree",
+                side_effect=get_contents,
+            ),
+            patch(
+                f"{routes}.app.projects.get_storage_locations_for_project",
+                return_value=[],
+            ),
+            patch(
+                f"{routes}._get_pipeline_output_staleness",
+                side_effect=get_staleness,
+            ),
+            patch(f"{routes}.users.get_github_token", return_value="token"),
+            patch(f"{routes}.requests", github),
+            patch(f"{routes}._commit_calkit_change", commit),
+            patch(f"{routes}.mixpanel.track"),
+        ):
+            return client.post(
+                "/projects/test-owner/test-project/releases/github",
+                json=json,
+                headers=normal_user_token_headers,
+            )
+
+    routes = "app.api.routes.projects.releases"
+    upload_url = "https://uploads.github.com/assets"
+    release_url = "https://github.com/test-owner/test-project/releases/tag/ws"
+    project = SimpleNamespace(
+        path=None,
+        id=uuid.uuid4(),
+        owner_account_name="test-owner",
+        address="test-project",
+        name="test-project",
+        github_repo="test-owner/test-project",
+    )
+    repo = SimpleNamespace(working_dir=str(tmp_path))
+    contents = {
+        "paper.pdf": ContentsItem(
+            name="paper.pdf",
+            path="paper.pdf",
+            type="file",
+            size=6,
+            in_repo=True,
+            content=base64.b64encode(b"%PDF").decode(),
+        ),
+        "data/big.csv": ContentsItem(
+            name="big.csv",
+            path="data/big.csv",
+            type="file",
+            size=3,
+            in_repo=False,
+            url="https://storage.example.com/big.csv",
+        ),
+        "figures/stale.png": ContentsItem(
+            name="stale.png",
+            path="figures/stale.png",
+            type="file",
+            size=1,
+            in_repo=True,
+            content="",
+        ),
+        "data/unpushed.csv": ContentsItem(
+            name="unpushed.csv",
+            path="data/unpushed.csv",
+            type="file",
+            size=None,
+            in_repo=False,
+        ),
+        "data": ContentsItem(
+            name="data", path="data", type="dir", size=3, in_repo=True
+        ),
+    }
+    uploads_work = True
+    commit = MagicMock()
+    github = MagicMock()
+    github.post.side_effect = post_to_github
+    github.get.side_effect = get_from_github
+    github.patch.return_value = get_response({"html_url": release_url})
+    # Only files the hub has, and only up-to-date ones unless that's
+    # acknowledged, under a name no tag on GitHub has, and not for a
+    # project in a repo subfolder
+    resp = post({"name": "ws", "paths": ["data"]})
+    assert resp.status_code == 400
+    assert "folder" in resp.json()["detail"]
+    resp = post({"name": "ws", "paths": ["data/unpushed.csv"]})
+    assert resp.status_code == 404
+    resp = post({"name": "ws", "paths": ["figures/stale.png"]})
+    assert resp.status_code == 409
+    resp = post({"name": "tagged", "paths": ["paper.pdf"]})
+    assert resp.status_code == 409
+    assert "tag" in resp.json()["detail"]
+    project.path = "sub"
+    resp = post({"name": "ws", "paths": ["paper.pdf"]})
+    assert resp.status_code == 400
+    assert "subfolder" in resp.json()["detail"]
+    project.path = None
+    assert not github.post.called
+    # If a file fails to upload, the draft is deleted and nothing recorded
+    uploads_work = False
+    resp = post({"name": "ws", "paths": ["paper.pdf"]})
+    assert resp.status_code == 502
+    assert github.delete.call_args.args[0].endswith("/releases/7")
+    assert not github.patch.called
+    assert not commit.called
+    assert not (tmp_path / "calkit.yaml").exists()
+    # If the record can't be pushed, the draft is deleted, not published
+    uploads_work = True
+    github.reset_mock()
+    commit.side_effect = HTTPException(502, "Couldn't record")
+    resp = post({"name": "ws", "paths": ["paper.pdf"]})
+    assert resp.status_code == 502
+    assert github.delete.call_args.args[0].endswith("/releases/7")
+    assert not github.patch.called
+    (tmp_path / "calkit.yaml").unlink()
+    # Whatever stops it, e.g., a clone another request has locked
+    github.reset_mock()
+    commit.side_effect = RuntimeError("Locked")
+    resp = post({"name": "ws", "paths": ["paper.pdf"]})
+    assert resp.status_code == 502
+    assert github.delete.call_args.args[0].endswith("/releases/7")
+    assert not github.patch.called
+    commit.side_effect = None
+    commit.reset_mock()
+    (tmp_path / "calkit.yaml").unlink()
+    # Each file goes up to a draft at the commit, published once all are
+    # there and it's recorded, from Git or the project's storage
+    github.reset_mock()
+    resp = post(
+        {
+            "name": "ws",
+            "paths": ["paper.pdf", "data/big.csv"],
+            "description": "For review.",
+        }
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {"url": release_url, "created": True}
+    created, *uploads = github.post.call_args_list
+    assert created.kwargs["json"] == {
+        "tag_name": "ws",
+        "target_commitish": "a" * 40,
+        "name": "ws",
+        "body": "For review.",
+        "draft": True,
+    }
+    assert [(u.kwargs["params"], u.kwargs["data"]) for u in uploads] == [
+        ({"name": "paper.pdf"}, b"%PDF"),
+        ({"name": "big.csv"}, b"a,b"),
+    ]
+    assert github.patch.call_args.kwargs["json"] == {
+        "draft": False,
+        "make_latest": "false",
+    }
+    assert not github.delete.called
+    assert commit.called
+    with open(tmp_path / "calkit.yaml") as f:
+        release = ryaml.load(f)["releases"]["ws"]
+    assert "kind" not in release
+    assert release["publisher"] == "github"
+    assert release["url"] == release_url
+    assert release["path"] == ["paper.pdf", "data/big.csv"]
+    assert "title" not in release
+    assert release["description"] == "For review."
+    # A name is used once, and an unknown kind is refused
+    resp = post({"name": "ws", "paths": ["paper.pdf"]})
+    assert resp.status_code == 409
+    resp = post({"name": "v2", "paths": ["paper.pdf"], "kind": "nope"})
+    assert resp.status_code == 422
+    # One can be given a kind and marked as the repo's latest
+    resp = post(
+        {
+            "name": "v2",
+            "paths": ["paper.pdf"],
+            "kind": "publication",
+            "title": "Paper draft",
+            "make_latest": True,
+        }
+    )
+    assert resp.status_code == 200
+    assert github.patch.call_args.kwargs["json"]["make_latest"] == "true"
+    # It's titled with its name on GitHub unless given a title
+    assert github.post.call_args_list[-2].kwargs["json"]["name"] == (
+        "Paper draft"
+    )
+    with open(tmp_path / "calkit.yaml") as f:
+        release = ryaml.load(f)["releases"]["v2"]
+    assert release["title"] == "Paper draft"
+    assert release["kind"] == "publication"
+    assert release["path"] == "paper.pdf"
+    # A stale file is released once that's acknowledged
+    resp = post(
+        {
+            "name": "v3",
+            "paths": ["figures/stale.png"],
+            "acknowledge_non_reproducible": True,
+        }
+    )
+    assert resp.status_code == 200

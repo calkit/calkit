@@ -405,7 +405,8 @@ class ReleaseListItem(BaseModel):
     source: Literal["hub", "calkit"]
     name: str
     kind: str | None = None
-    path: str | None = None
+    # A list if more than one path was released.
+    path: str | list[str] | None = None
     description: str | None = None
     git_ref: str | None = None
     git_rev: str | None = None
@@ -463,6 +464,33 @@ class ExternalReleasePost(SQLModel):
     date: str | None = None
     description: str | None = None
     public: bool = True
+
+    @field_validator("name")
+    @classmethod
+    def _validate_name(cls, v: str) -> str:
+        return validate_release_name(v)
+
+
+class GithubReleasePost(SQLModel):
+    """A release of files to the project's GitHub repo, with no archive.
+
+    GitHub hosts the files, attached to a release named for its tag, and
+    ``calkit.yaml`` records it, as ``calkit new release --to github`` does.
+    """
+
+    name: str = Field(min_length=1, max_length=255)
+    # None if the files are of no one kind.
+    kind: str | None = None
+    paths: list[str] = Field(min_length=1, max_length=20)
+    # If None, GitHub shows the title calkit.yaml gives the one path and the
+    # name, or the name alone.
+    title: str | None = Field(default=None, max_length=255)
+    description: str | None = None
+    # If None, defaults to the project's default branch HEAD.
+    git_ref: str | None = None
+    # Whether GitHub marks it as the repo's latest release.
+    make_latest: bool = False
+    acknowledge_non_reproducible: bool = False
 
     @field_validator("name")
     @classmethod

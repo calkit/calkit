@@ -47,6 +47,14 @@ inputs:
       setup commands.
     required: false
     default: "false"
+  publish_releases:
+    description: >-
+      Whether releases drafted for GitHub ('calkit new release --to github
+      --draft') are published once their records reach the default branch,
+      after the pipeline runs. Requires the workflow to grant the
+      "contents: write" permission.
+    required: false
+    default: "true"
 outputs:
   calkit_token:
     description: >-
@@ -654,3 +662,27 @@ runs:
         path: ${{ steps.cache-names.outputs.path }}
         key: >-
           ${{ runner.os }}-dvc-cache-${{ steps.cache-names.outputs.prefix }}${{ github.head_ref || github.ref_name }}-${{ github.sha }}
+
+    # A release drafted for GitHub is published from the commit that brings
+    # its record to the default branch, with the pipeline above current
+    - name: Publish draft releases
+      if: ${{ inputs.publish_releases == 'true' && github.event_name == 'push'
+        && github.ref_name == github.event.repository.default_branch }}
+      shell: bash
+      working-directory: ${{ inputs.working_directory }}
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        CALKIT_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
+        CALKIT_DVC_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
+      run: |
+        set -euo pipefail
+        # A Calkit from before drafts has none to publish
+        if ! calkit update release --help | grep -q -- --drafts; then
+          exit 0
+        fi
+        # A release's tag is annotated, which needs an identity
+        if ! git config user.name >/dev/null; then
+          export GIT_COMMITTER_NAME="github-actions[bot]"
+          export GIT_COMMITTER_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
+        fi
+        calkit update release --publish --drafts

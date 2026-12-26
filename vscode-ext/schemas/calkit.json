@@ -12735,6 +12735,11 @@
           "description": "Deprecated; recorded in .calkit/imports.json instead, with the other things a fetch resolves to.",
           "title": "Git Rev"
         },
+        "includes_kit": {
+          "default": false,
+          "title": "Includes Kit",
+          "type": "boolean"
+        },
         "includes_pipeline": {
           "default": false,
           "title": "Includes Pipeline",

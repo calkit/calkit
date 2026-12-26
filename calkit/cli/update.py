@@ -142,16 +142,112 @@ def update_release(
             "--no-push-tags", help="Do not push Git tags to remote repository."
         ),
     ] = False,
+    drafts: Annotated[
+        bool,
+        typer.Option(
+            "--drafts",
+            help=(
+                "Publish every release drafted for GitHub, e.g., after "
+                "merging their records."
+            ),
+        ),
+    ] = False,
+    github_latest: Annotated[
+        bool | None,
+        typer.Option(
+            "--github-latest/--no-github-latest",
+            help=(
+                "Whether GitHub draft is published as repo's latest "
+                "release. Only project release is by default."
+            ),
+        ),
+    ] = None,
+    verbose: Annotated[
+        bool,
+        typer.Option(
+            "--verbose", "-v", help="Print verbose output when publishing."
+        ),
+    ] = False,
 ):
     """Update a release."""
     import calkit.pipeline
+    import calkit.releases
 
+    def check_pipeline(targets: list[str] | None = None) -> None:
+        status = calkit.pipeline.get_status(
+            ck_info=ck_info,
+            targets=targets,
+            check_environments=True,
+            clean_notebooks=True,
+            compile_to_dvc=True,
+        )
+        if status.errors:
+            raise_error("Pipeline checks failed: " + "; ".join(status.errors))
+        if status.failed_environment_checks:
+            raise_error(
+                "Pipeline environment checks failed for: "
+                + ", ".join(status.failed_environment_checks)
+            )
+        if status.is_stale:
+            raise_error(
+                "Pipeline is not up-to-date; out-of-date stages: "
+                + ", ".join(status.stale_stage_names)
+            )
+
+    def publish_github_draft(draft_name: str) -> None:
+        draft = releases[draft_name]
+        paths = [draft.get("path") or "."]
+        if isinstance(paths[0], list):
+            paths = paths[0]
+        # As when it's released without drafting, the whole pipeline is
+        # checked if no stage makes what's released
+        targets = None
+        if paths != ["."]:
+            stage_names = [
+                calkit.pipeline.get_stage_for_output(p, ck_info) for p in paths
+            ]
+            targets = sorted({s for s in stage_names if s is not None}) or None
+        # What's released is what's recorded for the commit it's tagged at
+        try:
+            calkit.releases.fetch_missing_paths(paths, targets)
+        except Exception as e:
+            raise_error(str(e))
+        typer.echo(f"Checking pipeline is up-to-date for release {draft_name}")
+        check_pipeline(targets)
+        try:
+            url = calkit.releases.publish_to_github(
+                draft_name,
+                paths,
+                ck_info,
+                kind=draft.get("kind"),
+                title=draft.get("title"),
+                description=draft.get("description"),
+                embed_kit=bool(draft.get("includes_kit")),
+                include_pipeline=bool(draft.get("includes_pipeline")),
+                make_latest=github_latest,
+                verbose=verbose,
+            )
+        except Exception as e:
+            raise_error(str(e))
+        typer.echo(f"Published GitHub release at: {url}")
+
+    ck_info = calkit.load_calkit_info()
+    releases = ck_info.get("releases", {})
+    if drafts:
+        if not publish or name is not None or use_latest or delete or reupload:
+            raise_error("--drafts takes --publish, and nothing else")
+        draft_names = calkit.releases.get_github_draft_names(ck_info)
+        if not draft_names:
+            typer.echo("No draft releases to publish")
+        for draft_name in draft_names:
+            publish_github_draft(draft_name)
+        return
+    if github_latest is not None and not publish:
+        raise_error("--github-latest only applies with --publish")
     if name is None and not use_latest:
         raise_error("Release name or --latest must be specified")
     if delete and (publish or reupload):
         raise_error("Cannot delete release if reuploading or publishing")
-    ck_info = calkit.load_calkit_info()
-    releases = ck_info.get("releases", {})
     if name is not None and name not in releases:
         raise_error(f"Release '{name}' does not exist")
     if use_latest:
@@ -175,33 +271,25 @@ def update_release(
     release = releases[name]
     publisher = release.get("publisher")
     release_description = release.get("description")
+    if publisher == "github" and not delete:
+        if not publish or reupload:
+            raise_error("A GitHub release can only be published or deleted")
+        if name not in calkit.releases.get_github_draft_names(ck_info):
+            raise_error(f"Release '{name}' is already published")
+        publish_github_draft(str(name))
+        return
+    if github_latest is not None:
+        raise_error("--github-latest only applies to a GitHub release")
     project_name = calkit.detect_project_name()
     repo = calkit.git.get_repo()
     if publisher is None:
         raise_error("Release does not have a publisher")
     record_id = release.get("record_id")
-    if record_id is None:
+    if record_id is None and not (delete and publisher == "github"):
         raise_error("Release has no record ID")
     if publish or reupload:
         typer.echo("Checking pipeline is up-to-date for release update")
-        status = calkit.pipeline.get_status(
-            ck_info=ck_info,
-            check_environments=True,
-            clean_notebooks=True,
-            compile_to_dvc=True,
-        )
-        if status.errors:
-            raise_error("Pipeline checks failed: " + "; ".join(status.errors))
-        if status.failed_environment_checks:
-            raise_error(
-                "Pipeline environment checks failed for: "
-                + ", ".join(status.failed_environment_checks)
-            )
-        if status.is_stale:
-            raise_error(
-                "Pipeline is not up-to-date; out-of-date stages: "
-                + ", ".join(status.stale_stage_names)
-            )
+        check_pipeline()
     if publish:
         try:
             calkit.invenio.post(

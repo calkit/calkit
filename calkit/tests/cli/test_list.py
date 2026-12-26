@@ -111,7 +111,13 @@ def test_list_releases(tmp_dir):
     releases = {
         "v1": {"kind": "project", "internal": True, "published": "bogus"},
         "v2": {"kind": "project", "internal": True, "path": "paper.pdf"},
-        "v3": {"kind": "dataset", "publisher": "github", "path": "a.zip"},
+        "v3": {
+            "kind": "dataset",
+            "publisher": "github",
+            "path": "a.zip",
+            "git_rev": "abc1234",
+        },
+        "v4": {"kind": "dataset", "publisher": "github", "path": "b.zip"},
     }
     with open("calkit.yaml", "w") as f:
         calkit.ryaml.dump({"releases": releases}, f)
@@ -122,8 +128,11 @@ def test_list_releases(tmp_dir):
     assert parsed["v1"]["published"] is None
     assert parsed["v2"]["published"] is None
     assert parsed["v2"]["path"] == "paper.pdf"
-    # Nor is one for a GitHub release, which is published when it's made
+    # Nor is one for a GitHub release that records the commit it was made
+    # from, but a draft is published once its tag exists, which can't be
+    # told with no repo to ask
     assert parsed["v3"]["published"] is True
+    assert parsed["v4"]["published"] is None
     out = subprocess.check_output(["calkit", "list", "releases"], text=True)
     assert "v1:" in out
     assert "    kind: project" in out

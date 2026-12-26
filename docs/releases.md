@@ -349,8 +349,8 @@ unless `--kind` gives one.
 
 The release's tag is pushed, then the commit recording it in `calkit.yaml`
 is pushed to the current branch.
-If that branch only takes pull requests,
-run the command from another branch and open one for the record.
+If that branch only takes pull requests, draft the release instead,
+as described below.
 
 Calkit uses the GitHub token from `calkit config set github_token`,
 the `GITHUB_TOKEN` environment variable,
@@ -358,3 +358,36 @@ or your connection to the hub.
 
 On the hub, the **GitHub** option in a project's new release dialog
 does the same for files up to 100 MB each.
+
+### Reviewing a release before it's published
+
+<!-- TODO: needs human review -->
+
+To have a release reviewed before anything goes to GitHub,
+e.g., in a pull request, draft it:
+
+```sh
+calkit new release --name paper-v1 --to github --draft paper/paper.pdf
+```
+
+A draft is only a record in `calkit.yaml`, committed to the current branch,
+saying what will be released and how it's described.
+Once that record is merged, publish the release from the branch it was
+merged into:
+
+```sh
+calkit update release --name paper-v1 --publish
+```
+
+This tags the commit it's run from and attaches the files as they are there,
+after checking that their pipeline stages are up to date,
+so what's released matches what was merged.
+`calkit update release --publish --drafts` publishes every draft at once.
+
+A project that runs its pipeline with the
+[Calkit GitHub Action](https://github.com/calkit/calkit/tree/main/actions/run)
+needs neither command:
+on a push to the default branch, the action publishes the drafts
+that arrived with it.
+
+`calkit delete release` removes a draft that won't be published.

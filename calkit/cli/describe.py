@@ -755,8 +755,11 @@ def describe_file(
             err=True,
         )
         stage_runs = {}
+    stage = calkit.pipeline.get_stage_for_output(rel_path, ck_info)
     try:
-        pipeline = calkit.pipeline.get_summary(root)
+        pipeline = calkit.pipeline.get_summary(
+            root, env_targets=[stage] if stage is not None else None
+        )
     except Exception as e:
         raise_error(f"Pipeline checks failed: {e}")
     args = calkit.provenance.get_checkout_args(root, pipeline)
@@ -776,7 +779,6 @@ def describe_file(
         frozen_changes=frozen_changes,
         **args,
     )
-    stage = calkit.pipeline.get_stage_for_output(rel_path, ck_info)
     if chain["stage"] is None and stage is None and not chain["origin"]:
         if os.path.isdir(os.path.join(root, rel_path)) or not chain["exists"]:
             raise_error(missing)

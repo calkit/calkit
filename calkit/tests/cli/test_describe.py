@@ -618,3 +618,52 @@ def test_describe_file_stages(tmp_dir):
     res = describe("typo.json")
     assert res.returncode != 0
     assert "doesn't exist" in res.stderr
+
+
+def test_describe_file_environment(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    os.makedirs("env")
+    spec = (
+        '[project]\nname = "e"\nversion = "0"\n'
+        'requires-python = ">=3.10"\ndependencies = []\n'
+    )
+    with open("env/pyproject.toml", "w") as f:
+        f.write(spec)
+    ck_info: dict = {
+        "environments": {"main": {"kind": "uv", "path": "env/pyproject.toml"}},
+        "pipeline": {
+            "stages": {
+                "make": {
+                    "kind": "shell-command",
+                    "command": "echo 1 > a.txt",
+                    "environment": "main",
+                    "outputs": [{"path": "a.txt", "storage": "git"}],
+                }
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    subprocess.check_call(["calkit", "run"])
+
+    def describe() -> dict:
+        res = subprocess.run(
+            ["calkit", "describe", "file", "a.txt", "--json"],
+            capture_output=True,
+            text=True,
+        )
+        assert res.returncode == 0, res.stderr
+        return json.loads(res.stdout)
+
+    assert describe()["up_to_date"]
+    # Editing the environment's spec puts what's made in it out of date,
+    # though its lock file hasn't been updated yet
+    with open("env/pyproject.toml", "w") as f:
+        f.write(spec.replace(">=3.10", ">=3.11"))
+    assert describe()["up_to_date"] is False
+    # One that can't be created leaves whether it's up to date unknown
+    with open("env/pyproject.toml", "w") as f:
+        f.write("not toml")
+    described = describe()
+    assert described["up_to_date"] is None
+    assert "'main' failed its check" in described["status_error"]

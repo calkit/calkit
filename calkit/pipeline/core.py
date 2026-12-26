@@ -3136,16 +3136,19 @@ def get_stage_status(stale: list, has_run: bool) -> dict:
     }
 
 
-def get_summary(wdir: str) -> dict:
+def get_summary(wdir: str, env_targets: list[str] | None = None) -> dict:
     """A checkout's pipeline as the hub summarizes one: the stages in
     calkit.yaml's order, each one's status here, and the compiled DVC
     stages, with what each runs, reads, and makes, plus what changed since
     each out-of-date frozen stage's outputs were made.
 
     Environments aren't checked, since that can build them, which a look
-    at the pipeline shouldn't do.
+    at the pipeline shouldn't do, except for those of the stages in
+    ``env_targets``, whose edited specs only count as changes once checked.
+    One that fails is part of the ``error``.
     """
     import calkit.dvc
+    import calkit.environments
 
     def detects_inputs(name: str) -> bool:
         # The stage compiling made to detect a stage's inputs
@@ -3157,6 +3160,19 @@ def get_summary(wdir: str) -> dict:
     prev_wdir = os.getcwd()
     try:
         os.chdir(wdir)
+        env_errors = []
+        if env_targets:
+            try:
+                env_checks = calkit.environments.check_all_in_pipeline(
+                    targets=env_targets, quiet=True, docker_required=False
+                )
+                env_errors = [
+                    f"environment '{name}' failed its check"
+                    for name, check in env_checks.items()
+                    if not check.get("success", False)
+                ]
+            except Exception as e:
+                env_errors = [f"couldn't check environments: {e}"]
         status = get_status(
             ck_info=ck_info,
             check_environments=False,
@@ -3235,7 +3251,7 @@ def get_summary(wdir: str) -> dict:
             if c is not None
         },
         "status": "stale" if status.is_stale else "up-to-date",
-        "error": "; ".join(status.errors) or None,
+        "error": "; ".join(env_errors + status.errors) or None,
         "dvc_stages": {
             name: stage
             for name, stage in dvc_stages.items()

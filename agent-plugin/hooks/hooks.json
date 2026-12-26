@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f calkit.yaml ] && echo 'This is a Calkit project. Run `calkit describe project` first: it gives the questions, answers, and what backs them, and what is out of date and why, faster than reading calkit.yaml or the code. Load the calkit:conventions skill before changing the project.' || true"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -10,6 +10,7 @@ One set of skills in `skills/` serves three agents:
 agent-plugin/
 ├── .claude-plugin/plugin.json      # Claude Code manifest
 ├── .codex-plugin/plugin.json       # Codex manifest
+├── hooks/hooks.json                # Claude Code: point agents at describe
 ├── package.json, index.js          # OpenCode plugin (registers the skills)
 └── skills/<skill-name>/SKILL.md
 ```

@@ -5801,6 +5801,7 @@ def new_release(
     # "." path is always a project release; otherwise prefer a declared
     # artifact in calkit.yaml, falling back to auto-detection from the path
     # (e.g. a PDF under slides/ is a presentation).
+    kind_given = release_kind is not None
     if path == ".":
         if release_kind is None:
             release_kind = "project"
@@ -5876,6 +5877,21 @@ def new_release(
         # A project release carries the whole pipeline already
         typer.echo("Project releases already include the pipeline")
         include_pipeline = False
+    # A path released as a kind of thing the project doesn't yet declare
+    # it as gets declared, so it's known as one from here on. With several
+    # paths, which one is of that kind can't be told. Software is left
+    # out, since its entry needs a title and description.
+    if (
+        kind_given
+        and artifact is None
+        and len(paths or []) == 1
+        and release_kind
+        in ["publication", "dataset", "figure", "presentation"]
+    ):
+        ck_info.setdefault(f"{release_kind}s", []).append(
+            {"path": pathlib.Path(path).as_posix()}
+            | ({"stage": pipeline_stage} if pipeline_stage else {})
+        )
     # With several paths, each one's stage is checked
     for other_path in (paths or [])[1:]:
         other_stage = calkit.pipeline.get_stage_for_output(other_path, ck_info)
@@ -6248,14 +6264,7 @@ def new_release(
                 shutil.copy2(path, release_files_dir)
             title = None
             artifact = None
-            if release_kind is None:
-                # Not an artifact calkit.yaml gives a title, so the record
-                # is titled for the project and the path
-                project_title = ck_info.get(
-                    "title"
-                ) or calkit.detect_project_name(prepend_owner=False)
-                title = f"{project_title}: {path}"
-            else:
+            if release_kind is not None:
                 # Check that this artifact actually exists
                 artifact_key = (
                     "software"
@@ -6271,8 +6280,13 @@ def new_release(
                     raise_error(
                         f"{release_kind} at {path} not defined in calkit.yaml"
                     )
-                if title is None:
-                    raise_error(f"{release_kind} at {path} has no title")
+            if title is None:
+                # Nothing in calkit.yaml titles it, so the record is titled
+                # for the project and the path
+                project_title = ck_info.get(
+                    "title"
+                ) or calkit.detect_project_name(prepend_owner=False)
+                title = f"{project_title}: {path}"
             release_readme = calkit.releases.create_release_readme(
                 release_kind=release_kind,
                 name=name,

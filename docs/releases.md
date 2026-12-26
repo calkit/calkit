@@ -225,6 +225,13 @@ calkit new release \
     path/to/the/publication.pdf
 ```
 
+<!-- TODO: needs human review -->
+
+If `calkit.yaml` doesn't declare the path as that kind of artifact yet,
+e.g., under `publications`, the release adds it.
+Without `--kind`, Calkit works the kind out from `calkit.yaml` or the path,
+and a file it can't tell the kind of is released with none.
+
 ### Including what reproduces the artifact
 
 By default this releases the artifact on its own.

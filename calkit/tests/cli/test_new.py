@@ -2358,6 +2358,32 @@ def test_new_release(tmp_dir, monkeypatch, httpserver):
     ]
     assert metadata_sent[0]["resource_type"] == {"id": "other"}
     assert metadata_sent[0]["title"].endswith(": notes.txt")
+    # Given a kind, it's declared as one in calkit.yaml and archived as one
+    httpserver.clear_log()
+    subprocess.check_call(
+        [
+            "calkit",
+            "new",
+            "release",
+            "notes.txt",
+            "--kind",
+            "dataset",
+            "--name",
+            "notes-v2",
+            "--draft",
+            "--no-github",
+        ]
+    )
+    ck_info = calkit.load_calkit_info()
+    assert ck_info["releases"]["notes-v2"]["kind"] == "dataset"
+    assert {"path": "notes.txt"} in ck_info["datasets"]
+    metadata_sent = [
+        body["metadata"]
+        for request, _ in httpserver.log
+        if (body := request.get_json(silent=True)) and "metadata" in body
+    ]
+    assert metadata_sent[0]["resource_type"] == {"id": "dataset"}
+    assert metadata_sent[0]["title"].endswith(": notes.txt")
 
 
 def test_new_internal_release(tmp_dir):
@@ -2515,8 +2541,11 @@ def test_new_internal_release(tmp_dir):
             "--no-push",
         ]
     )
-    release = calkit.load_calkit_info()["releases"]["v5"]
+    ck_info = calkit.load_calkit_info()
+    release = ck_info["releases"]["v5"]
     assert release["kind"] == "dataset"
+    # Given a kind the project didn't declare it as, the path is declared
+    assert {"path": "notes.txt"} in ck_info["datasets"]
     assert release["stored_path"] == ".calkit/releases/v5/test-project-v5.txt"
     # Listing releases must not warn about publication status for internal
     # releases, which have no publisher or record ID
@@ -2674,17 +2703,26 @@ def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
     with zipfile.ZipFile(io.BytesIO(uploads[1].data)) as zipf:
         assert zipf.namelist() == checked[0]
     assert calkit.load_calkit_info()["releases"]["v3"]["includes_pipeline"]
+    # Several paths can be given a kind, but which one is of that kind
+    # can't be told, so none is declared as one
+    res = release(
+        "-n", "v4", "--kind", "dataset", "scripts/make.py", "figures"
+    )
+    assert res.exit_code == 0, res.stdout
+    ck_info = calkit.load_calkit_info()
+    assert ck_info["releases"]["v4"]["kind"] == "dataset"
+    assert "datasets" not in ck_info
     # If a file fails to upload, the draft, the tag, and the record all go
     httpserver.clear_log()
     upload.respond_with_json({"message": "Too big"}, status=422)
-    res = release("-n", "v4", "scripts/make.py")
+    res = release("-n", "v5", "scripts/make.py")
     assert res.exit_code != 0
     assert "Failed to upload make.py" in res.stdout + res.stderr
     assert len(get_requests("DELETE")) == 1
     assert not get_requests("PATCH")
-    assert "v4" not in [t.name for t in git.Repo().tags]
-    assert "v4" not in get_remote_refs()
-    assert "v4" not in calkit.load_calkit_info()["releases"]
+    assert "v5" not in [t.name for t in git.Repo().tags]
+    assert "v5" not in get_remote_refs()
+    assert "v5" not in calkit.load_calkit_info()["releases"]
 
 
 def test_new_release_publish_empty_pids(tmp_dir, monkeypatch, httpserver):

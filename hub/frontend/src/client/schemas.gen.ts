@@ -889,6 +889,11 @@ export const AnalyticsStatsSchema = {
       description:
         "Human visits as above that included a project page, leaving out projects owned by excluded accounts",
     },
+    active_cli_installs: {
+      $ref: "#/components/schemas/ActiveCounts",
+      description:
+        "Installs of the CLI that shared usage of a command run in the window, so last_30_days is the CLI's monthly active installs. Only installs with sharing usage turned on are counted, and they aren't linked to accounts, so none are excluded.",
+    },
     projects_viewed: {
       $ref: "#/components/schemas/ActiveCounts",
       description:
@@ -901,6 +906,7 @@ export const AnalyticsStatsSchema = {
     "active_visitors",
     "human_visits",
     "human_project_visits",
+    "active_cli_installs",
     "projects_viewed",
   ],
   title: "AnalyticsStats",

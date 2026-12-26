@@ -291,6 +291,14 @@ class AnalyticsStats(BaseModel):
             "projects owned by excluded accounts"
         )
     )
+    active_cli_installs: ActiveCounts = Field(
+        description=(
+            "Installs of the CLI that shared usage of a command run in the "
+            "window, so last_30_days is the CLI's monthly active installs. "
+            "Only installs with sharing usage turned on are counted, and "
+            "they aren't linked to accounts, so none are excluded."
+        )
+    )
     projects_viewed: ActiveCounts = Field(
         description=(
             "Distinct projects, not owned by excluded accounts, with human "
@@ -489,6 +497,7 @@ def get_hub_stats(
             human_visits=count_active(visits),
             human_project_visits=count_active(project_visits),
             projects_viewed=count_active(projects_viewed),
+            active_cli_installs=count_active(usage.cli_installs),
         )
     return HubStats(
         users=UserStats(

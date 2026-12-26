@@ -99,6 +99,11 @@ results = {
     "hub_projects_viewed_last_30_days": analytics.get(
         "projects_viewed", {}
     ).get("last_30_days"),
+    # Installs of the CLI used in the last 30 days, among those that share
+    # usage, which is off unless turned on, so a lower bound
+    "cli_monthly_active_installs": analytics.get(
+        "active_cli_installs", {}
+    ).get("last_30_days"),
     "github_stars": repo["stargazers_count"],
     "github_forks": repo["forks_count"],
     "pypi_downloads_last_month": pypi["data"]["last_month"],

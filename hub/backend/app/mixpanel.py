@@ -28,6 +28,9 @@ class Usage(NamedTuple):
     # Anonymous visitors' human page views, as (UTC day, visitor ID, owner
     # name, project name, latest time), one per page owner and project
     visits: list[tuple[str, str, str, str, float]]
+    # By install ID: when the CLI was last used on an install that shares
+    # usage, as a Unix time, going by the day used rather than when sent
+    cli_installs: dict[str, float] = {}
 
 
 def get_usage(days: int = 30) -> Usage | None:
@@ -57,6 +60,8 @@ def get_usage(days: int = 30) -> Usage | None:
                 k: (v[0], v[1], v[2]) for k, v in cached["people"].items()
             },
             visits=[(v[0], v[1], v[2], v[3], v[4]) for v in cached["visits"]],
+            # Not in one cached before these were counted
+            cli_installs=cached.get("cli_installs") or {},
         )
     since = time.time() - days * 86400
     # Export dates are UTC for projects created since 2023
@@ -67,6 +72,7 @@ def get_usage(days: int = 30) -> Usage | None:
     days_seen: dict[tuple[str, str], tuple[int, bool, float]] = {}
     device_accounts: dict[str, str] = {}
     visits: dict[tuple[str, str, str, str], float] = {}
+    cli_installs: dict[str, float] = {}
     try:
         resp = requests.get(
             f"https://{settings.MIXPANEL_EXPORT_HOST}/api/2.0/export",
@@ -103,12 +109,24 @@ def get_usage(days: int = 30) -> Usage | None:
                     )
                     visits[visit] = max(t, visits.get(visit, 0.0))
                 continue
-            # Installs of Calkit's clients aren't people using the hub
-            if (
-                props.get("bot")
-                or props.get("webdriver")
-                or props.get("client")
-            ):
+            # Installs of Calkit's clients aren't people using the hub,
+            # and the CLI's are counted apart, by the day it was used,
+            # since what it shares can be sent days later
+            client = props.get("client")
+            if client == "cli":
+                used = t
+                try:
+                    used_day = datetime.fromisoformat(str(props.get("day")))
+                    used = min(
+                        t, used_day.replace(tzinfo=UTC).timestamp() + 86399
+                    )
+                except ValueError:
+                    pass
+                install_id = str(props.get("distinct_id") or "")
+                cli_installs[install_id] = max(
+                    used, cli_installs.get(install_id, 0.0)
+                )
+            if props.get("bot") or props.get("webdriver") or client:
                 continue
             user_id = props.get("$user_id")
             distinct_id = str(props.get("distinct_id") or "")
@@ -158,6 +176,7 @@ def get_usage(days: int = 30) -> Usage | None:
             for person, t in last_seen.items()
         },
         visits=[(*visit, t) for visit, t in visits.items()],
+        cli_installs=cli_installs,
     )
     cache.set_json(key, usage._asdict(), ttl=3600)
     return usage

@@ -1,5 +1,8 @@
-import { Box, Flex, Link, Text, Code, Heading } from "@chakra-ui/react"
+import { Box, Code, Flex, Heading, Link, Text } from "@chakra-ui/react"
 import { Link as RouterLink, getRouteApi } from "@tanstack/react-router"
+import useProject from "../../hooks/useProject"
+import CommandBlock from "../Onboarding/CommandBlock"
+import { getCloneCommands } from "./CloneProject"
 
 // Stage status colors -- must match _MERMAID_STYLES (backend app/pipeline.py)
 // so the legend matches the diagram.
@@ -53,6 +56,7 @@ function ReleasesHelp({ mb }: { mb: number }) {
 function HelpContent({ userHasWriteAccess }: HelpContentProps) {
   const routeApi = getRouteApi("/_layout/$accountName/$projectName")
   const { accountName, projectName } = routeApi.useParams()
+  const { projectRequest } = useProject(accountName, projectName)
   const page = location.pathname.split("/").at(-1)
   const mb = 4
   if (page === "files") {
@@ -309,13 +313,18 @@ function HelpContent({ userHasWriteAccess }: HelpContentProps) {
         ""
       )}
       <Text mb={mb}>
-        To clone this project to your local machine, navigate into a folder in
-        which you'd like to store Calkit projects, e.g., <Code>~/calkit</Code>{" "}
-        and execute:
+        To clone this project to your machine, navigate into a folder in which
+        you'd like to store Calkit projects, e.g., <Code>~/calkit</Code> and
+        execute:
       </Text>
-      <Code whiteSpace="pre" overflow="auto" mb={mb} width="100%" p={2}>
-        calkit clone {accountName}/{projectName}
-      </Code>
+      <Box mb={mb}>
+        <CommandBlock
+          command={(projectRequest.data
+            ? getCloneCommands(projectRequest.data)
+            : [`calkit clone ${accountName}/${projectName}`]
+          ).join("\n")}
+        />
+      </Box>
       {/* Questions help */}
       <Heading size="md" mb={mb / 2}>
         Questions

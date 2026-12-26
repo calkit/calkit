@@ -960,16 +960,25 @@ class PipelineStatusRouteHandler(APIHandler):
             frozen_stages = calkit.pipeline.frozen_stage_base_names(
                 ck_info=ck_info
             )
-            pipeline_status = {
-                k.split("dvc.yaml:")[-1]: v
-                for k, v in raw_status.items()
-                if not k.endswith(".dvc")
-                and k.split("dvc.yaml:")[-1].split("@")[0] not in frozen_stages
-            }
+            # An item's own stage is shown as the item, and one detecting a
+            # stage's inputs as that stage
+            pipeline_status: dict[str, list] = {}
+            for k, v in raw_status.items():
+                name = k.split("dvc.yaml:")[-1]
+                if (
+                    k.endswith(".dvc")
+                    or calkit.pipeline.get_calkit_stage_name(name)
+                    in frozen_stages
+                ):
+                    continue
+                shown_name = calkit.pipeline.get_shown_stage_name(name)
+                pipeline_status.setdefault(shown_name, []).extend(v)
             # Always-run-only stages are surfaced in pipeline_status but do
             # not count toward is_outdated, matching the CLI's is_stale logic.
             is_outdated = any(
-                v != ["always changed"] for v in pipeline_status.values()
+                change != "always changed"
+                for changes in pipeline_status.values()
+                for change in changes
             )
             self.finish(
                 json.dumps(

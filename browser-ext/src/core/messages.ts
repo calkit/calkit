@@ -176,6 +176,8 @@ export type Request =
       project: string;
       /** Whether to save and sync with Overleaf after, when run here. */
       sync?: boolean;
+      /** Where, or else here when it's checked out here. */
+      location?: "local" | "github-actions";
     }
   | {
       type: "project.updateImport";
@@ -225,6 +227,8 @@ export type Request =
   | { type: "overleaf.sync"; owner: string; project: string; path: string }
   | { type: "overleaf.setToken"; token: string }
   | { type: "overleaf.connectSession" }
+  | { type: "overleaf.connected" }
+  | { type: "overleaf.giveLocalSession" }
   | { type: "overleaf.openTokenSettings" }
   | { type: "overleaf.tokenTab" }
   | { type: "overleaf.returnFromTokenTab" }
@@ -278,7 +282,23 @@ export type Request =
       path?: string;
     }
   | {
+      /**
+       * Open a file an export stage reads, e.g., a slide deck, in its app
+       * on this machine to edit it.
+       */
+      type: "local.openInApp";
+      /** As "owner/name". */
+      project: string;
+      path: string;
+    }
+  | {
       type: "local.projectStatus";
+      /** As "owner/name". */
+      project: string;
+    }
+  | {
+      /** A project's shells still running here, to show in terminals again. */
+      type: "local.shells";
       /** As "owner/name". */
       project: string;
     }
@@ -322,6 +342,12 @@ export type Request =
       hubUrl: string;
     }
   | {
+      /** What creating a project on this machine is doing. */
+      type: "local.createProgress";
+      owner: string;
+      name: string;
+    }
+  | {
       /** Everything in a project's checkout here saved, as 'calkit save -a'. */
       type: "local.save";
       /** As "owner/name". */
@@ -363,7 +389,15 @@ export type Request =
       cell_id: string;
       variable_name: string;
     }
-  | { type: "local.openOptions" }
+  | {
+      /** Write a script that isn't in the project yet, never over one. */
+      type: "local.newScript";
+      /** As "owner/name". */
+      project: string;
+      path: string;
+      text: string;
+    }
+  | { type: "local.openConnect" }
   /** Install the editor projects open in, i.e., VS Code. */
   | { type: "local.installEditor"; project: string }
   | {
@@ -420,6 +454,9 @@ export interface ResponseMap {
   "overleaf.sync": OverleafSyncResponse;
   "overleaf.setToken": { message: string };
   "overleaf.connectSession": { message: string };
+  /** Where Overleaf credentials are; this machine's only checked without the hub's. */
+  "overleaf.connected": { hub: boolean; local: boolean };
+  "overleaf.giveLocalSession": { saved: boolean };
   "overleaf.openTokenSettings": null;
   "overleaf.tokenTab": { requested: boolean };
   "overleaf.returnFromTokenTab": { returned: boolean };
@@ -431,7 +468,10 @@ export interface ResponseMap {
   "references.notes.put": { notes: ReferenceNote[] };
   "local.status": LocalStatus;
   "local.openProject": Record<string, never>;
+  /** The app it opened in, if known, e.g., PowerPoint. */
+  "local.openInApp": { app: string | null };
   "local.projectStatus": { checkouts: CheckoutStatus[] };
+  "local.shells": { id: string; name: string; created: string | null }[];
   "local.publicationSource": { path: string; text: string };
   "local.publicationSynctex": string | null;
   "local.chooseFolder": { path: string | null; empty: boolean };
@@ -451,7 +491,9 @@ export interface ResponseMap {
     warning: string | null;
   };
   "local.createProject": { path: string; project: string };
-  "local.openOptions": null;
+  "local.createProgress": string | null;
+  "local.newScript": Record<string, never>;
+  "local.openConnect": null;
   "local.installEditor": null;
   /**
    * The checkout used for a project here, and the others, or none when the

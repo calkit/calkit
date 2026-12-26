@@ -3,22 +3,22 @@
 Based on
 [carteakey/tinytex-docker](https://github.com/carteakey/tinytex-docker),
 the purpose of this image is to provide most of the packages scientific
-articles need without the <!-- ckvalue images/latex/sizes.json texlive_full.unpacked_gb .1f -->6.4<!-- /ckvalue --> GB
-of `texlive/texlive:latest-full`, a <!-- ckvalue images/latex/sizes.json texlive_full.download_gb .1f -->2.8<!-- /ckvalue --> GB
+articles need without the <!-- ckvalue images/latex/sizes.json texlive_full.unpacked_gb .1f -->6.5<!-- /ckvalue --> GB
+of `texlive/texlive:latest-full`, a <!-- ckvalue images/latex/sizes.json texlive_full.download_gb .1f -->2.9<!-- /ckvalue --> GB
 download.
 Instead, this one is <!-- ckvalue images/latex/sizes.json calkit.unpacked_mb .0f -->900<!-- /ckvalue --> MB
 unpacked and <!-- ckvalue images/latex/sizes.json calkit.download_mb .0f -->430<!-- /ckvalue --> MB
 to download, which speeds up downloads.
 These are measured for amd64, as described [below](#measuring-its-size).
-When run through `calkit doc build`,
+When run through `calkit latex build`,
 missing packages are installed into the project's `.calkit/local/texmf`
 directory the first time they're needed.
 It also includes `latexmk`, `latexdiff`, and other useful utilities,
 plus TeX4ht's `make4ht` with Ghostscript and zip, which
-`calkit doc to-docx --engine libreoffice` uses to convert a document
+`calkit latex to-docx --engine libreoffice` uses to convert a document
 without Word.
 
-This image is used by default for Calkit's LaTeX commands,
+This image is used by default for `calkit latex` commands,
 new LaTeX environments,
 and Calkit's dev container and VS Code settings.
 
@@ -109,7 +109,7 @@ since it changes rarely.
 
 The sizes above are measured by this block,
 which runs in the pipeline at the root of this repo,
-against the image Calkit's LaTeX commands use by default:
+against the image `calkit latex` uses by default:
 
 <!-- calkit stage name=sizes environment=pipeline
      inputs=[calkit/latex.py]

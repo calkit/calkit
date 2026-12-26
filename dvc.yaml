@@ -162,11 +162,13 @@ stages:
     deps:
       - docs/one-pager/main.md
       - docs/one-pager/one-pager.lua
+      - .calkit/local/file-parts/calkit.yaml/owner.json
+      - .calkit/local/file-parts/calkit.yaml/name.json
+      - .calkit/local/file-parts/calkit.yaml/hub.json
       - results/traction.json
       - results/2027-budget.json
       - docs/img/pipeline.png
       - docs/img/2027-budget.png
-      - calkit.yaml
       - .calkit/env-locks/tex
       - docs/one-pager/template.tex
     outs:

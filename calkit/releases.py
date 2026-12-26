@@ -6,6 +6,7 @@ https://github.com/citation-file-format/citation-file-format
 
 import gzip
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -168,6 +169,23 @@ def _find_bibtex_entry_span(
     return None
 
 
+def remove_bibtex_entries(text: str, entry_ids: list[str]) -> str:
+    """Remove BibTeX entries by citation key, leaving the rest as written."""
+    # Last-to-first so earlier spans stay valid as we splice. De-duplicate
+    # spans in case a key matched more than once.
+    spans = set()
+    for entry_id in entry_ids:
+        span = _find_bibtex_entry_span(text, entry_id)
+        if span is not None:
+            spans.add(span)
+    for start, end in sorted(spans, reverse=True):
+        # Consume any trailing newlines so we don't leave a gap behind
+        while end < len(text) and text[end] in "\r\n":
+            end += 1
+        text = text[:start] + text[end:]
+    return text
+
+
 def add_bibtex_entry(
     existing_text: str, new_entry: str, replace_ids: list[str] | None = None
 ) -> str:
@@ -177,20 +195,7 @@ def add_bibtex_entry(
     (so a re-released version replaces its prior entry); all other existing
     content is preserved byte-for-byte. ``new_entry`` is appended at the end.
     """
-    text = existing_text
-    # Remove replaced entries from the raw text, last-to-first so earlier spans
-    # stay valid as we splice. De-duplicate spans in case a key matched more
-    # than once.
-    spans = set()
-    for entry_id in replace_ids or []:
-        span = _find_bibtex_entry_span(text, entry_id)
-        if span is not None:
-            spans.add(span)
-    for start, end in sorted(spans, reverse=True):
-        # Consume any trailing newlines so we don't leave a gap behind
-        while end < len(text) and text[end] in "\r\n":
-            end += 1
-        text = text[:start] + text[end:]
+    text = remove_bibtex_entries(existing_text, replace_ids or [])
     # Append the new entry, leaving the existing content untouched and adding
     # only the separator newlines needed for exactly one blank line between the
     # last existing entry and the new one
@@ -203,6 +208,14 @@ def add_bibtex_entry(
     else:
         separator = "\n\n"
     return text + separator + new_entry.strip() + "\n"
+
+
+def create_doi_badge(doi: str, service: str) -> str:
+    """Create the Markdown for a README's DOI badge."""
+    return (
+        f"[![DOI]({SERVICES[service]['url']}/badge/DOI/{doi}.svg)]"
+        f"(https://doi.org/{doi})"
+    )
 
 
 def add_doi_badge_to_readme(
@@ -401,6 +414,145 @@ def read_authors_from_cff(path: str = "CITATION.cff") -> list[dict]:
             author["orcid"] = re.sub(r"^https?://orcid\.org/", "", str(orcid))
         authors.append(author)
     return authors
+
+
+def remove_draft(name: str) -> list[str]:
+    """Delete a release that was never published, from its archival service
+    and from the project, returning the paths changed.
+
+    The service is asked whether the record was published, since a draft
+    can be published from its website, and a published record is kept for
+    good.
+    """
+    import shutil
+
+    from requests.exceptions import HTTPError
+
+    import calkit.invenio
+
+    def is_missing(e: HTTPError) -> bool:
+        return e.response is not None and e.response.status_code == 404
+
+    ck_info = calkit.load_calkit_info()
+    releases = ck_info.get("releases") or {}
+    if name not in releases:
+        raise ValueError(f"Release '{name}' does not exist")
+    release = releases[name]
+    publisher = release.get("publisher")
+    record_id = release.get("record_id")
+    if release.get("internal") or publisher is None or record_id is None:
+        raise ValueError(
+            f"Release '{name}' is not a draft on an archival service"
+        )
+    # Only a published record is served without /draft
+    try:
+        calkit.invenio.get(f"/records/{record_id}", service=publisher)
+        is_published = True
+    except HTTPError as e:
+        if not is_missing(e):
+            raise
+        is_published = False
+    if is_published:
+        publisher_name = SERVICES.get(publisher, {}).get("name", publisher)
+        raise ValueError(
+            f"Release '{name}' is published on {publisher_name}, "
+            "which keeps published records"
+        )
+    try:
+        calkit.invenio.delete(
+            f"/records/{record_id}/draft", service=publisher, as_json=False
+        )
+    except HTTPError as e:
+        # Already deleted, e.g., from the service's website
+        if not is_missing(e):
+            raise
+    releases.pop(name)
+    calkit.save_calkit_info(ck_info)
+    paths = ["calkit.yaml"]
+    doi = release.get("doi")
+    # The latest project release left is what the README and CITATION.cff
+    # go back to citing
+    project_releases = [
+        (n, r)
+        for n, r in releases.items()
+        if r.get("kind") == "project"
+        and r.get("doi")
+        and r.get("publisher") in SERVICES
+    ]
+    latest_name, latest = (
+        project_releases[-1] if project_releases else ("", {})
+    )
+    for collection in ck_info.get("references") or []:
+        ref_path = collection.get("path")
+        if not doi or not ref_path or not os.path.isfile(ref_path):
+            continue
+        with open(ref_path) as f:
+            text = f.read()
+        try:
+            entry_ids = [
+                e["ID"] for e in parse_bibtex(text) if e.get("doi") == doi
+            ]
+        except Exception:
+            entry_ids = []
+        if entry_ids:
+            new_text = remove_bibtex_entries(text, entry_ids)
+            # An entry at the end leaves the blank line that was before it
+            if new_text.endswith("\n\n") and not text.endswith("\n\n"):
+                new_text = new_text[:-1]
+            with open(ref_path, "w") as f:
+                f.write(new_text)
+            paths.append(ref_path)
+    if doi and os.path.isfile("README.md"):
+        with open("README.md") as f:
+            lines = f.read().split("\n")
+        badge_lines = [
+            i
+            for i, line in enumerate(lines)
+            if line.startswith("[![DOI") and doi in line
+        ]
+        if badge_lines:
+            i = badge_lines[0]
+            if latest:
+                lines[i] = create_doi_badge(latest["doi"], latest["publisher"])
+            else:
+                lines.pop(i)
+                # One of the blank lines that surrounded the badge
+                if 0 < i < len(lines) and not (
+                    lines[i].strip() or lines[i - 1].strip()
+                ):
+                    lines.pop(i)
+            with open("README.md", "w") as f:
+                f.write("\n".join(lines))
+            paths.append("README.md")
+    if release.get("kind") == "project" and os.path.isfile("CITATION.cff"):
+        with open("CITATION.cff") as f:
+            cff = calkit.ryaml.load(f)
+        if isinstance(cff, dict):
+            ids = [
+                i
+                for i in cff.get("identifiers") or []
+                if i.get("value") != doi
+            ]
+            if ids:
+                cff["identifiers"] = ids
+            else:
+                cff.pop("identifiers", None)
+            if cff.get("version") == name:
+                cff.pop("version")
+                cff.pop("date-released", None)
+                if latest:
+                    cff["version"] = latest_name
+                if latest.get("date"):
+                    cff["date-released"] = str(latest["date"])
+            with open("CITATION.cff", "w") as f:
+                calkit.ryaml.dump(cff, f)
+            paths.append("CITATION.cff")
+    release_dir = get_release_dir(name)
+    if os.path.isdir(release_dir):
+        shutil.rmtree(release_dir)
+        # Paths in a project are written with forward slashes everywhere
+        paths.append(release_dir.replace(os.sep, "/"))
+    return paths
 
 
 def ls_files() -> list[str]:
@@ -790,8 +942,12 @@ def prune_for_stage(
 
     def is_required(name: str) -> bool:
         # Foreach/matrix stages are keyed by base name in calkit.yaml but
-        # generated as "stage@item" in dvc.yaml and dvc.lock
-        return name in required_stages or name.split("@")[0] in required_stages
+        # generated as "stage@item" in dvc.yaml and dvc.lock, or "stage[item]"
+        # when they find paths
+        return (
+            name in required_stages
+            or calkit.pipeline.get_calkit_stage_name(name) in required_stages
+        )
 
     # Drop the stages we don't need, along with any environment that only
     # those stages used
@@ -868,6 +1024,15 @@ def prune_for_stage(
             except ValueError:
                 # Outside the repo, so it can't go in the archive anyway
                 pass
+    # Pointer files for what was added with DVC, and the .gitignore files
+    # that keep DVC-tracked files out of Git, or a copy would commit them
+    for n in list(needed):
+        needed.add(n + ".dvc")
+        parent = posixpath.dirname(n)
+        while parent:
+            needed.add(parent + ".dvc")
+            needed.add(posixpath.join(parent, ".gitignore"))
+            parent = posixpath.dirname(parent)
     # The cache is shared across the whole project, so keep only the objects
     # backing the files we're shipping; without them DVC can't restore the
     # outputs on the other end

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import sys
 import threading
 import time
@@ -45,6 +46,12 @@ def test_hub_urls(monkeypatch):
     assert hub.env_for_hub("https://calkit.io/") == "production"
     assert hub.env_for_hub("https://staging.calkit.io") == "staging"
     assert hub.env_for_hub("http://localhost:5173") == "local"
+    assert hub.env_for_hub("localhost") == "local"
+    assert hub.env_for_hub("http://localhost/") == "local"
+    assert hub.env_for_hub("localhost:8080") is None
+    monkeypatch.setenv("CALKIT_HUB", "localhost")
+    assert hub.get_hub_url() == "http://localhost:5173"
+    assert hub.get_base_url() == "http://api.localhost"
     assert hub.env_for_hub("https://other-calkit.io") is None
 
 
@@ -194,8 +201,145 @@ def test_get_token_raises_when_no_credentials(monkeypatch):
             pass
 
     monkeypatch.setattr(hub.config, "read", lambda: DummyCfg())
+    # The suite also runs in GitHub Actions, where the advice differs
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.delenv("ACTIONS_ID_TOKEN_REQUEST_URL", raising=False)
     with pytest.raises(ValueError, match="calkit hub login"):
         hub.get_token()
+
+
+def test_get_token_from_github_oidc(monkeypatch, caplog):
+    base_url = hub.get_base_url()
+    hub._tokens.pop(base_url, None)
+    monkeypatch.setattr(hub, "_github_oidc_failures", {})
+
+    class DummyCfg:
+        token: str | None = None
+        access_token: str | None = None
+        refresh_token = None
+
+        def write(self):
+            pass
+
+    class DummyResp:
+        def __init__(self, status_code: int, data: dict):
+            self.status_code = status_code
+            self.ok = status_code < 400
+            self.reason = "Refused"
+            self._data = data
+
+        def raise_for_status(self):
+            if not self.ok:
+                raise hub.HTTPError(f"{self.status_code}")
+
+        def json(self):
+            return self._data
+
+    calls = []
+    hub_resps: list[DummyResp] = []
+
+    def _get(url, **kwargs):
+        calls.append(("get", url, kwargs))
+        return DummyResp(200, {"value": "oidc-jwt"})
+
+    def _post(url, **kwargs):
+        calls.append(("post", url, kwargs))
+        return hub_resps.pop(0)
+
+    cfg = DummyCfg()
+    monkeypatch.setattr(hub.config, "read", lambda: cfg)
+    monkeypatch.setattr(hub.requests, "get", _get)
+    monkeypatch.setattr(hub.requests, "post", _post)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.delenv("ACTIONS_ID_TOKEN_REQUEST_URL", raising=False)
+    monkeypatch.delenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", raising=False)
+    # A workflow without the permission is told about it, and nothing is
+    # asked of GitHub or the hub
+    with pytest.raises(ValueError, match="No token found.*id-token: write"):
+        hub.get_token()
+    assert not calls
+    # With it, any step of the job is logged in, as GitHub says who runs it
+    request_url = "https://actions.example.com/idtoken?api-version=2.0"
+    monkeypatch.setenv("ACTIONS_ID_TOKEN_REQUEST_URL", request_url)
+    monkeypatch.setenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "request-token")
+    first = _make_jwt(time.time() + 3600)
+    hub_resps.append(DummyResp(200, {"access_token": first}))
+    assert hub.get_token() == first
+    assert calls[0][:2] == ("get", request_url)
+    assert calls[0][2]["params"] == {"audience": "localhost"}
+    assert calls[0][2]["headers"] == {"Authorization": "Bearer request-token"}
+    assert calls[1][1] == base_url + "/login/github-oidc"
+    assert calls[1][2]["headers"] == {"Authorization": "Bearer oidc-jwt"}
+    # It's kept for the rest of the process
+    assert hub.get_token() == first
+    assert len(calls) == 2
+    # Once it expires, e.g., in a long run, another replaces it
+    monkeypatch.setitem(hub._tokens, base_url, _make_jwt(time.time() + 10))
+    second = _make_jwt(time.time() + 3600)
+    hub_resps.append(DummyResp(200, {"access_token": second}))
+    assert hub.get_token() == second
+    # So is an expired token passed in, e.g., the run action's own
+    hub._tokens.pop(base_url)
+    cfg.token = _make_jwt(time.time() - 10)
+    third = _make_jwt(time.time() + 3600)
+    hub_resps.append(DummyResp(200, {"access_token": third}))
+    with caplog.at_level("WARNING", logger=hub.logger.name):
+        assert hub.get_token() == third
+    assert "Hub token has expired" in caplog.text
+    # A token that hasn't expired is used as is, even about to, since the
+    # login may be someone else's, as is anyone's login
+    hub._tokens.pop(base_url)
+    cfg.token = _make_jwt(time.time() + 10)
+    assert hub.get_token() == cfg.token
+    hub._tokens.pop(base_url)
+    cfg.token = "ckp_opaque"
+    assert hub.get_token() == "ckp_opaque"
+    hub._tokens.pop(base_url)
+    cfg.token = None
+    cfg.access_token = _make_jwt(time.time() + 3600)
+    assert hub.get_token() == cfg.access_token
+    assert len(calls) == 6
+    # The hub's refusal is reported, and not asked for again right away
+    hub._tokens.pop(base_url)
+    cfg.access_token = None
+    hub_resps.append(DummyResp(404, {"detail": "No user for octocat"}))
+    with pytest.raises(ValueError, match="OIDC login failed: 404: No user"):
+        hub.get_token()
+    assert len(calls) == 8
+    with pytest.raises(ValueError, match="OIDC login failed: 404: No user"):
+        hub.get_token()
+    assert len(calls) == 8
+    # An expired token is still used when it can't be replaced
+    cfg.token = _make_jwt(time.time() - 10)
+    assert hub.get_token() == cfg.token
+    # It's tried again later
+    hub._tokens.pop(base_url)
+    cfg.token = None
+    monkeypatch.setitem(hub._github_oidc_failures, base_url, (0.0, "old"))
+    hub_resps.append(DummyResp(200, {"access_token": first}))
+    assert hub.get_token() == first
+    assert base_url not in hub._github_oidc_failures
+    hub._tokens.pop(base_url)
+    # Nothing is sent to a URL that could be read as two hosts, one of them
+    # the audience's, nor in the clear
+    n_calls = len(calls)
+    for url in [
+        r"https://evil.example\@api.calkit.io",
+        "https://user:pw@api.calkit.io",
+        "https://api.calkit.io/path",
+        "http://api.calkit.io",
+    ]:
+        monkeypatch.setenv("CALKIT_HUB_API_BASE_URL", url)
+        with pytest.raises(ValueError, match="No token found"):
+            hub.get_token()
+    assert len(calls) == n_calls
+    # A hub is asked as itself
+    monkeypatch.setenv("CALKIT_HUB_API_BASE_URL", "https://api.calkit.io/")
+    hub_resps.append(DummyResp(200, {"access_token": first}))
+    assert hub.get_token() == first
+    assert calls[-2][2]["params"] == {"audience": "calkit.io"}
+    assert calls[-1][1] == "https://api.calkit.io/login/github-oidc"
+    hub._tokens.pop("https://api.calkit.io/")
 
 
 def test_do_refresh_returns_new_token(monkeypatch):
@@ -341,6 +485,92 @@ def test_request_invalid_credentials_403_triggers_refresh(monkeypatch):
     result = hub._request("get", "/test", base_url=base_url)
     assert result == {"ok": True}
     assert call_count["n"] == 2
+
+
+def test_request_replaces_expired_pat_through_github_oidc(monkeypatch, caplog):
+    base_url = hub.get_base_url()
+    fresh = _make_jwt(time.time() + 3600)
+    sent: list[str] = []
+    details = ["Token has expired"]
+    oidc_logins = []
+
+    class Resp:
+        def __init__(self, status_code: int, data: dict):
+            self.status_code = status_code
+            self._data = data
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise hub.HTTPError(str(self.status_code))
+
+        def json(self):
+            return self._data
+
+    def _fake_get(url, headers=None, **kwargs):
+        sent.append(headers["Authorization"])
+        if headers["Authorization"] == f"Bearer {fresh}":
+            return Resp(200, {"ok": True})
+        return Resp(403, {"detail": details[0]})
+
+    def _fake_oidc(url):
+        oidc_logins.append(url)
+        if not os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL"):
+            return None
+        hub._tokens[url] = fresh
+        return fresh
+
+    monkeypatch.setattr(hub._session, "get", _fake_get)
+    monkeypatch.setattr(hub, "_try_refresh", lambda: None)
+    monkeypatch.setattr(hub, "_token_from_github_oidc", _fake_oidc)
+    monkeypatch.setattr(hub, "is_interactive_login_allowed", lambda _: False)
+    # An expired PAT, e.g., an old CI secret, is replaced by the job's login
+    monkeypatch.setenv("ACTIONS_ID_TOKEN_REQUEST_URL", "https://gh.example")
+    monkeypatch.setitem(hub._tokens, base_url, "ckp_expired")
+    with caplog.at_level("WARNING", logger=hub.logger.name):
+        assert hub._request("get", "/test", base_url=base_url) == {"ok": True}
+    assert sent == ["Bearer ckp_expired", f"Bearer {fresh}"]
+    assert oidc_logins == [base_url]
+    assert "Hub token has expired" in caplog.text
+    # A token another thread already replaced is used without logging in
+    sent.clear()
+    oidc_logins.clear()
+    monkeypatch.setitem(hub._tokens, base_url, "ckp_expired")
+    real_get_headers = hub.get_headers
+
+    def _get_headers_then_replace(headers=None, auth=True):
+        result = real_get_headers(headers, auth=auth)
+        hub._tokens[base_url] = fresh
+        return result
+
+    monkeypatch.setattr(hub, "get_headers", _get_headers_then_replace)
+    assert hub._request("get", "/test", base_url=base_url) == {"ok": True}
+    assert oidc_logins == []
+    monkeypatch.setattr(hub, "get_headers", real_get_headers)
+    # Without GitHub to vouch for the run, the hub's refusal is raised, once
+    sent.clear()
+    monkeypatch.delenv("ACTIONS_ID_TOKEN_REQUEST_URL")
+    monkeypatch.setitem(hub._tokens, base_url, "ckp_expired")
+    with pytest.raises(hub.HTTPError, match="403: Token has expired"):
+        hub._request("get", "/test", base_url=base_url)
+    assert sent == ["Bearer ckp_expired"]
+    assert oidc_logins == [base_url]
+    # A token that's invalid rather than expired isn't replaced
+    oidc_logins.clear()
+    details[0] = "Invalid token"
+    monkeypatch.setenv("ACTIONS_ID_TOKEN_REQUEST_URL", "https://gh.example")
+    with pytest.raises(hub.HTTPError, match="403: Invalid token"):
+        hub._request("get", "/test", base_url=base_url)
+    assert oidc_logins == []
+    # Nor is one refused by another endpoint, which would be sent the hub's
+    # new token, or with no attempt left to use it
+    details[0] = "Token has expired"
+    for kwargs in [
+        {"base_url": "https://other.example"},
+        {"base_url": base_url, "max_retries": 0},
+    ]:
+        with pytest.raises(hub.HTTPError, match="403: Token has expired"):
+            hub._request("get", "/test", **kwargs)
+    assert oidc_logins == []
 
 
 def test_request_permission_403_does_not_trigger_refresh(monkeypatch):
@@ -680,3 +910,45 @@ def test_tokens_from_hub_link(monkeypatch, tmp_path):
     finally:
         server.close()
         shutil.rmtree(sock_dir, ignore_errors=True)
+
+
+def test_get_project_name(tmp_dir):
+    files = {
+        "calkit.yaml": "owner: o\nname: top\nsubprojects:\n  - path: paper\n",
+        "paper/calkit.yaml": "name: Paper\nsubprojects:\n  - path: ./figs/\n",
+        "paper/figs/calkit.yaml": "title: No name of its own\n",
+        "examples/demo/calkit.yaml": "owner: o\nname: demo\n",
+    }
+    for fpath, text in files.items():
+        os.makedirs(os.path.dirname(fpath) or ".", exist_ok=True)
+        with open(fpath, "w") as f:
+            f.write(text)
+    # A project nobody lists is on the hub by its own name, even in a
+    # folder of another project
+    assert hub.get_project_name() == "o/top"
+    assert hub.get_project_name("examples/demo") == "o/demo"
+    # Subprojects are named under their superprojects, by their own name,
+    # or their folder's without one
+    assert hub.get_project_name("paper") == "o/top~paper"
+    assert hub.get_project_name("paper/figs") == "o/top~paper~figs"
+    # Whichever project above lists it, not only the nearest
+    os.makedirs("mid/sub")
+    for fpath in ["mid/calkit.yaml", "mid/sub/calkit.yaml"]:
+        with open(fpath, "w") as f:
+            f.write(f"owner: o\nname: {os.path.dirname(fpath)[-3:]}\n")
+    with open("calkit.yaml", "a") as f:
+        f.write("  - path: mid/sub\n  - path:\n")
+    assert hub.get_project_name("mid/sub") == "o/top~sub"
+    # A Git submodule is a repo of its own, so it's never nested, even when
+    # listed as a subproject
+    import git
+
+    git.Repo.init(".")
+    os.makedirs("code")
+    with open("code/calkit.yaml", "w") as f:
+        f.write("owner: o2\nname: code\n")
+    git.Repo.init("code")
+    with open("calkit.yaml", "a") as f:
+        f.write("  - path: code\n")
+    assert hub.get_project_name("code") == "o2/code"
+    assert hub.get_project_name("paper") == "o/top~paper"

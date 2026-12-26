@@ -1,6 +1,7 @@
 """Tests for app.pipeline (pipeline staleness detection)."""
 
 import hashlib
+import json
 import uuid
 
 import git
@@ -14,6 +15,8 @@ from app.pipeline import (
     color_mermaid_by_status,
     compute_stage_statuses,
     find_frozen_tainted_stages,
+    find_stage_for_path,
+    fold_generated_stage_statuses,
 )
 from app.storage import ProjectStorage
 
@@ -117,6 +120,101 @@ def test_up_to_date_stage(tmp_path):
     )
     assert statuses["run"].status == "up-to-date"
     assert calc_overall_pipeline_status(statuses) == "up-to-date"
+
+
+def test_compile_time_inputs(tmp_path):
+    import calkit.file_parts as file_parts
+
+    def part_md5(ck_info: dict, section: str, item: str | None) -> str:
+        data = file_parts.get_calkit_yaml_data(ck_info, section, item)
+        return _md5(file_parts.dump(data))
+
+    repo = _init_repo(tmp_path / "repo")
+    ck_info = {
+        "description": "First",
+        "questions": [{"name": "q1", "question": "Q?"}],
+    }
+    sub_info = {"pipeline": {"stages": {"s": {"kind": "command"}}}}
+    question = file_parts.get_path("calkit.yaml", "questions", "q1")
+    pipeline = file_parts.get_path("sub/calkit.yaml", "pipeline")
+    period = ".calkit/local/current-periods/1-day-utc.txt"
+    _commit(
+        repo,
+        {
+            "calkit.yaml": json.dumps(ck_info),
+            "sub/calkit.yaml": json.dumps(sub_info),
+            "qa.tex": "qa\n",
+            "sub/out.txt": "out\n",
+        },
+        "init",
+    )
+    dvc_yaml = {
+        "stages": {
+            "qa": {"cmd": "q", "deps": [question, period], "outs": ["qa.tex"]},
+            "sub": {
+                "cmd": "s",
+                "wdir": "sub",
+                "deps": [f"../{pipeline}"],
+                "outs": ["out.txt"],
+            },
+        }
+    }
+    dvc_lock = {
+        "stages": {
+            "qa": {
+                "cmd": "q",
+                "deps": [
+                    {
+                        "path": question,
+                        "md5": part_md5(ck_info, "questions", "q1"),
+                    },
+                    # A schedule's period, which the hub can't check
+                    {"path": period, "md5": _md5("2026-11-28\n")},
+                ],
+                "outs": [{"path": "qa.tex", "md5": _md5("qa\n")}],
+            },
+            "sub": {
+                "cmd": "s",
+                "deps": [
+                    {
+                        "path": f"../{pipeline}",
+                        "md5": part_md5(sub_info, "pipeline", None),
+                    }
+                ],
+                "outs": [{"path": "out.txt", "md5": _md5("out\n")}],
+            },
+        }
+    }
+
+    def statuses() -> dict:
+        tree = get_repo_tree_for_ref(repo, None)
+        return compute_stage_statuses(
+            dvc_yaml,
+            dvc_lock,
+            tree,
+            "o",
+            "p",
+            _make_storage_locations(FakeFS()),
+        )
+
+    # Parts aren't committed, so they're worked out from the file they're
+    # part of, and anything else written at compile time isn't missing
+    got = statuses()
+    assert got["qa"].status == "up-to-date", got["qa"]
+    assert got["sub"].status == "up-to-date", got["sub"]
+    # Editing another part of calkit.yaml leaves it up to date
+    ck_info["description"] = "Second"
+    _commit(repo, {"calkit.yaml": json.dumps(ck_info)}, "describe")
+    assert statuses()["qa"].status == "up-to-date"
+    # Editing the part it reads doesn't
+    ck_info["questions"][0]["question"] = "Q again?"
+    _commit(repo, {"calkit.yaml": json.dumps(ck_info)}, "edit question")
+    got = statuses()
+    assert got["qa"].status == "stale"
+    assert got["qa"].modified_inputs == [question]
+    sub_info["pipeline"]["stages"]["s"]["command"] = "true"
+    _commit(repo, {"sub/calkit.yaml": json.dumps(sub_info)}, "edit sub")
+    assert statuses()["sub"].modified_inputs == [f"../{pipeline}"]
 
 
 def test_modified_command(tmp_path):
@@ -840,6 +938,12 @@ def test_declared_deps_and_outs_missing_from_lock(tmp_path):
             name: locked for name in ("added", "dropped", "frozen", "loop@a")
         }
     }
+    # A dep dropped from dvc.yaml since, which has changed, e.g., calkit.yaml
+    # once a stage stopped depending on it
+    dvc_lock["stages"]["dropped-dep"] = {
+        **locked,
+        "deps": locked["deps"] + [{"path": "new.csv", "md5": _md5("old\n")}],
+    }
     dvc_yaml = {
         "stages": {
             # A dep and an out declared since the last run, so with no hash
@@ -851,6 +955,11 @@ def test_declared_deps_and_outs_missing_from_lock(tmp_path):
             # Dropping a declaration leaves the locked hashes to compare,
             # which still match, so DVC doesn't call it changed
             "dropped": {"cmd": "python script.py", "outs": ["out.txt"]},
+            "dropped-dep": {
+                "cmd": "python script.py",
+                "deps": ["script.py"],
+                "outs": ["out.txt"],
+            },
             "frozen": {
                 "cmd": "python script.py",
                 "deps": ["script.py", "new.csv"],
@@ -876,6 +985,7 @@ def test_declared_deps_and_outs_missing_from_lock(tmp_path):
     assert statuses["added"].modified_inputs == ["new.csv"]
     assert statuses["added"].modified_outputs == ["extra.txt"]
     assert statuses["dropped"].status == "up-to-date"
+    assert statuses["dropped-dep"].status == "up-to-date"
     assert statuses["loop@a"].status == "up-to-date"
     # Frozen still reads as frozen, but its change keeps it tainted
     assert statuses["frozen"].status == "frozen"
@@ -1101,7 +1211,10 @@ def test_cleaned_notebook_dep_tracks_the_notebook(tmp_path):
                 "metadata": {},
                 "nbformat": 4,
             },
+            # As calkit run writes it, with keys sorted, which the editor's
+            # order in the notebook isn't
             indent=2,
+            sort_keys=True,
         ).encode()
     ).hexdigest()
     repo = _init_repo(tmp_path / "repo")
@@ -1250,3 +1363,84 @@ def test_color_mermaid_by_status() -> None:
     assert "\tclass node1 stale" in colored
     assert "\tclass node2 up-to-date" in colored
     assert "node3 " not in colored.split("classDef", 1)[1]
+
+
+def test_fold_generated_stage_statuses() -> None:
+    # An item's own stage is the item, and one detecting a stage's inputs is
+    # folded into it, which is as out of date as the worst of them, for all
+    # their reasons, or into every item of an iterated stage
+    folded = fold_generated_stage_statuses(
+        {
+            "run[a]": StageStatus(
+                status="up-to-date", modified_inputs=["x.csv"]
+            ),
+            "run[b]": StageStatus(status="up-to-date"),
+            "run/detect-inputs": StageStatus(
+                status="stale", modified_inputs=["src/helper.py", "x.csv"]
+            ),
+            "sim@x": StageStatus(status="up-to-date"),
+            "plot": StageStatus(status="frozen"),
+            "plot/detect-inputs": StageStatus(
+                status="stale", modified_command=True
+            ),
+            "gone/detect-inputs": StageStatus(status="not-run"),
+        }
+    )
+    assert folded == {
+        "run@a": StageStatus(
+            status="stale", modified_inputs=["x.csv", "src/helper.py"]
+        ),
+        "run@b": StageStatus(
+            status="stale", modified_inputs=["src/helper.py", "x.csv"]
+        ),
+        "sim@x": StageStatus(status="up-to-date"),
+        "plot": StageStatus(status="frozen", modified_command=True),
+        "gone": StageStatus(status="not-run"),
+    }
+    # What an item's own stage makes is the item's, as stages are shown
+    dvc_lock = {
+        "stages": {
+            "run[a]": {"outs": [{"path": "fig.png"}]},
+            "run/detect-inputs": {
+                "outs": [{"path": ".calkit/detected-inputs/run/a.json"}]
+            },
+        }
+    }
+    assert find_stage_for_path("fig.png", dvc_lock) == "run@a"
+    for valid_stages in [{"run@a"}, {"other"}]:
+        assert (
+            find_stage_for_path("fig.png", dvc_lock, valid_stages=valid_stages)
+            == "run@a"
+        )
+    assert (
+        find_stage_for_path(".calkit/detected-inputs/run/a.json", dvc_lock)
+        == "run"
+    )
+    assert find_stage_for_path("other.png", dvc_lock) is None
+    # A frozen item and what reads it are named as they're shown
+    dvc_yaml = {
+        "stages": {
+            "run[a]": {"cmd": "r", "frozen": True, "outs": ["fig.png"]},
+            "plot": {"cmd": "p", "deps": ["fig.png"]},
+        }
+    }
+    dvc_lock = {
+        "stages": {
+            "run[a]": {"cmd": "r", "outs": [{"path": "fig.png"}]},
+            "plot": {"cmd": "p", "deps": [{"path": "fig.png"}]},
+        }
+    }
+    for modified_inputs, expected in [
+        (["x.csv"], {"run@a", "plot"}),
+        ([], set()),
+    ]:
+        statuses = {
+            "run@a": StageStatus(
+                status="frozen", modified_inputs=modified_inputs
+            ),
+            "plot": StageStatus(status="up-to-date"),
+        }
+        assert (
+            find_frozen_tainted_stages(dvc_yaml, dvc_lock, statuses)
+            == expected
+        )

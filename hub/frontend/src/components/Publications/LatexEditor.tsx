@@ -31,6 +31,7 @@ import {
   type ViewUpdate,
 } from "@codemirror/view"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useBlocker } from "@tanstack/react-router"
 import { EditorView } from "codemirror"
 import mixpanel from "mixpanel-browser"
 import { merge as diff3Merge } from "node-diff3"
@@ -39,9 +40,19 @@ import { FaPlus, FaTimes } from "react-icons/fa"
 
 import type { AxiosError } from "axios"
 import { ProjectsService } from "../../client"
+import useAuth from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import { refreshProjectContents } from "../../lib/api"
 import { handleError } from "../../lib/errors"
+import {
+  type TexThread,
+  addComment,
+  commentDate,
+  editComment,
+  newCommentId,
+  paragraphStart,
+  parseComments,
+} from "../../lib/latexComments"
 import {
   LatexCompiler,
   type LatexFile,
@@ -59,21 +70,13 @@ import {
 } from "../../lib/latexProject"
 import { fetchTree, newBudget } from "../../lib/projectFiles"
 import { trimForSave } from "../../lib/strings"
-import useAuth from "../../hooks/useAuth"
-import {
-  type TexThread,
-  addComment,
-  commentDate,
-  editComment,
-  newCommentId,
-  paragraphStart,
-  parseComments,
-} from "../../lib/latexComments"
+import { ArtifactCompareModal } from "../Common/ArtifactCompareModal"
 import CodeEditorPane from "../Common/CodeEditorPane"
 import CommentsPanel, { type PanelComment } from "../Common/CommentsPanel"
 import DiscardChangesDialog from "../Common/DiscardChangesDialog"
 import PdfDocumentViewer from "../Common/PdfDocumentViewer"
 import PathPicker from "../Releases/PathPicker"
+import ComponentModal, { type ComponentTarget } from "./ComponentModal"
 
 interface LatexEditorProps {
   isOpen: boolean
@@ -165,6 +168,9 @@ const LatexEditor = ({
   // Files are keyed by their full repo path so relative refs (e.g.
   // \includegraphics{../figures/x.png}) resolve against the real layout.
   const viewRef = useRef<EditorView | null>(null)
+  const contentRef = useRef<HTMLElement | null>(null)
+  // Set when closing on purpose, so leaving isn't asked about again
+  const leavingRef = useRef(false)
   const paperDir = texPath.includes("/")
     ? texPath.slice(0, texPath.lastIndexOf("/"))
     : ""
@@ -193,6 +199,35 @@ const LatexEditor = ({
   const logPanel = useDisclosure()
   const commitModal = useDisclosure()
   const discardDialog = useDisclosure()
+  // A project figure, table, or result the preview links to, opened over
+  // the editor rather than in a new tab, as the viewer does
+  const [figurePath, setFigurePath] = useState<string | null>(null)
+  const [component, setComponent] = useState<ComponentTarget | null>(null)
+  const openProjectLink = (href: string) => {
+    let url: URL
+    try {
+      url = new URL(href, window.location.href)
+    } catch {
+      return false
+    }
+    const [, owner, project, page] = url.pathname.split("/")
+    const path = url.searchParams.get("path")
+    if (
+      !path ||
+      owner?.toLowerCase() !== ownerName.toLowerCase() ||
+      project?.toLowerCase() !== projectName.toLowerCase() ||
+      !["figures", "tables", "results"].includes(page)
+    )
+      return false
+    mixpanel.track("Opened component from PDF", {
+      project: `${ownerName}/${projectName}`,
+      doc_path: texPath,
+      kind: page,
+    })
+    if (page === "figures") setFigurePath(path)
+    else setComponent({ path })
+    return true
+  }
   const [textPaths, setTextPaths] = useState<string[]>([])
   const [activePath, setActivePath] = useState<string>(texPath)
   const [mainPath, setMainPath] = useState<string>(texPath)
@@ -561,7 +596,10 @@ const LatexEditor = ({
   const threads = useMemo(
     () =>
       activePath.endsWith(".tex")
-        ? parseComments((buffersRef.current.get(activePath) ?? "").split("\n"))
+        ? parseComments(
+            (buffersRef.current.get(activePath) ?? "").split("\n"),
+            activePath,
+          )
         : [],
     [activePath, ready, docVersion, mergeNonce],
   )
@@ -657,7 +695,9 @@ const LatexEditor = ({
     const view = viewRef.current
     if (!view) return
     const lines = view.state.doc.toString().split("\n")
-    const thread = parseComments(lines).find((t) => threadKey(t) === key)
+    const thread = parseComments(lines, activePath).find(
+      (t) => threadKey(t) === key,
+    )
     if (thread) applyLines(editComment(lines, thread, change))
   }
   // Show the paragraph a thread is about
@@ -942,27 +982,51 @@ const LatexEditor = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready])
 
+  // Cmd/Ctrl+S here, not in an editor opened over this one, which saves
+  // its own file
   useEffect(() => {
     if (!isOpen) {
       return
     }
+    leavingRef.current = false
     const handler = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
-        e.preventDefault()
-        requestSave()
+      if (!((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s")) return
+      const target = e.target as Node | null
+      if (target !== document.body && !contentRef.current?.contains(target)) {
+        return
       }
+      e.preventDefault()
+      requestSave()
     }
     document.addEventListener("keydown", handler, true)
     return () => document.removeEventListener("keydown", handler, true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen])
 
+  // Leaving by the browser's back button, or reloading the page, asks
+  // first too, unless the editor stays open, e.g., comments toggled
+  const blocker = useBlocker({
+    shouldBlockFn: ({ current, next }) =>
+      !leavingRef.current &&
+      dirtyRef.current.size > 0 &&
+      (next.pathname !== current.pathname ||
+        !(next.search as { editor_open?: boolean }).editor_open),
+    enableBeforeUnload: () => !leavingRef.current && dirtyRef.current.size > 0,
+    disabled: !isOpen,
+    withResolver: true,
+  })
+
+  const close = () => {
+    leavingRef.current = true
+    onClose()
+  }
+
   const handleClose = () => {
     if (dirty.size > 0) {
       discardDialog.onOpen()
       return
     }
-    onClose()
+    close()
   }
 
   const mainDir = mainPath.includes("/")
@@ -977,9 +1041,19 @@ const LatexEditor = ({
         onClose={handleClose}
         size="full"
         motionPreset="none"
+        // Esc closes it only when the source didn't use it, e.g., to close
+        // its search
+        closeOnEsc={false}
       >
         <ModalOverlay />
-        <ModalContent>
+        <ModalContent
+          ref={contentRef}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && !e.nativeEvent.defaultPrevented) {
+              handleClose()
+            }
+          }}
+        >
           <Flex align="center" gap={3} px={4} py={2} borderBottomWidth="1px">
             <Text fontWeight="bold">{displayPath(activePath || mainPath)}</Text>
             {dirty.size > 0 && (
@@ -1210,6 +1284,7 @@ const LatexEditor = ({
                     <PdfDocumentViewer
                       url={pdfUrl}
                       source="latex-editor-preview"
+                      onLinkClick={openProjectLink}
                       allowDownload={false}
                       downloadDisabledHint="This is a live preview and its figures may be stale. Run the pipeline to generate the official PDF with all figures up to date."
                     />
@@ -1364,6 +1439,7 @@ const LatexEditor = ({
             />
           </ModalBody>
           <ModalFooter gap={3}>
+            <Button onClick={commitModal.onClose}>Cancel</Button>
             <Button
               variant="primary"
               type="submit"
@@ -1371,16 +1447,40 @@ const LatexEditor = ({
             >
               Save
             </Button>
-            <Button onClick={commitModal.onClose}>Cancel</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>
+      {figurePath && (
+        <ArtifactCompareModal
+          isOpen
+          onClose={() => setFigurePath(null)}
+          ownerName={ownerName}
+          projectName={projectName}
+          path={figurePath}
+          kind="figure"
+        />
+      )}
+      {component && (
+        <ComponentModal
+          isOpen
+          onClose={() => setComponent(null)}
+          ownerName={ownerName}
+          projectName={projectName}
+          target={component}
+          onChanged={() => {}}
+        />
+      )}
       <DiscardChangesDialog
-        isOpen={discardDialog.isOpen}
-        onKeepEditing={discardDialog.onClose}
+        isOpen={discardDialog.isOpen || blocker.status === "blocked"}
+        onKeepEditing={() => {
+          discardDialog.onClose()
+          blocker.reset?.()
+        }}
         onDiscard={() => {
           discardDialog.onClose()
-          onClose()
+          leavingRef.current = true
+          if (blocker.status === "blocked") blocker.proceed()
+          else close()
         }}
       />
     </>

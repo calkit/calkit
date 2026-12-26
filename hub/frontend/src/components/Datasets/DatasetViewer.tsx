@@ -39,11 +39,14 @@ import {
   type Table,
   type TableText,
 } from "../../client"
+import { getCalkitStageName, getUsedInLinks } from "../../lib/provenance"
 import { decodeBase64Utf8, safeHref } from "../../lib/strings"
+import { parseSort } from "../../lib/tables"
+import InputsRow from "../Common/InputsRow"
 import LoadingSpinner from "../Common/LoadingSpinner"
 import Markdown from "../Common/Markdown"
 import { getLanguage } from "../Files/FileContent"
-import TableView from "../Tables/TableView"
+import TableView, { MAX_RENDERED_ROWS } from "../Tables/TableView"
 
 const TABLE_SUFFIXES = ["csv", "tsv", "parquet", "jsonl", "ndjson"]
 const HDF5_SUFFIXES = ["h5", "hdf5", "hdf", "he5"]
@@ -67,7 +70,8 @@ const TEXT_SUFFIXES = [
 
 const suffixOf = (path: string) => path.toLowerCase().split(".").pop() ?? ""
 
-const ROW_WINDOW = 1000
+// No more than the viewer shows at once, so every row on a page is shown
+const ROW_WINDOW = MAX_RENDERED_ROWS
 const COL_WINDOW = 100
 
 interface WindowParams {
@@ -75,6 +79,19 @@ interface WindowParams {
   row_limit: number
   col_offset: number
   col_limit: number
+  q?: string
+  sort_col?: number
+  descending?: boolean
+}
+
+/**
+ * What's searched for, the sort as a table link gives it, e.g., "2:desc",
+ * and the 1-based page of rows, which a page can keep in its URL.
+ */
+export interface TableWindowState {
+  q?: string
+  sort?: string
+  page?: number
 }
 
 /**
@@ -91,20 +108,47 @@ function TableWindow({
   fetchWindow,
   parserPath,
   title,
+  serverSearch = false,
+  state,
+  onStateChange,
 }: {
   queryKey: unknown[]
   fetchWindow: (params: WindowParams) => Promise<TableText>
   parserPath: string
   title: string
+  /** Search and sort the whole table on the server, not just the window. */
+  serverSearch?: boolean
+  /** Kept by the caller, e.g., in the URL, when given. */
+  state?: TableWindowState
+  onStateChange?: (patch: TableWindowState) => void
 }) {
   const subtle = useColorModeValue("gray.600", "gray.400")
-  const [rowOffset, setRowOffset] = useState(0)
+  const [localState, setLocalState] = useState<TableWindowState>({})
+  const current = onStateChange ? state ?? {} : localState
+  const changeState = (patch: TableWindowState) =>
+    onStateChange
+      ? onStateChange(patch)
+      : setLocalState((prev) => ({ ...prev, ...patch }))
+  const rowOffset = ((current.page ?? 1) - 1) * ROW_WINDOW
   const [colOffset, setColOffset] = useState(0)
+  const sort = parseSort(current.sort)
   const params: WindowParams = {
     row_offset: rowOffset,
     row_limit: ROW_WINDOW,
     col_offset: colOffset,
     col_limit: COL_WINDOW,
+    ...(serverSearch
+      ? {
+          q: current.q || undefined,
+          // The sort names a column in the window, the server all of them
+          sort_col: sort ? colOffset + sort.column - 1 : undefined,
+          descending: sort?.direction === "desc" || undefined,
+        }
+      : {}),
+  }
+  const setRowOffset = (offset: number) => {
+    const page = Math.floor(offset / ROW_WINDOW) + 1
+    changeState({ page: page > 1 ? page : undefined })
   }
   const query = useQuery({
     queryKey: [...queryKey, params],
@@ -193,35 +237,75 @@ function TableWindow({
         key={`${data.row_offset}:${data.col_offset}`}
         table={table}
         maxHeight="calc(92vh - 300px)"
+        firstRowNumber={data.row_offset + 1}
+        // A new search or sort starts again from the first page
+        search={current.q}
+        onSearchChange={(q) => changeState({ q, page: undefined })}
+        sort={current.sort}
+        onSortChange={(spec) => changeState({ sort: spec, page: undefined })}
       />
     </Box>
   )
 }
 
-/** A CSV, TSV, parquet, or JSON-lines dataset, windowed by the server. */
-function DatasetTable({
+/**
+ * Return the URL search params for a change to a table's state, under the
+ * names a page keeps them by, e.g., "tq" for what's searched.
+ */
+export function getTableSearchParams(
+  patch: TableWindowState,
+  names: { q: string; sort: string; page: string } = {
+    q: "tq",
+    sort: "tsort",
+    page: "tpage",
+  },
+): Record<string, string | number | undefined> {
+  const params: Record<string, string | number | undefined> = {}
+  if ("q" in patch) params[names.q] = patch.q || undefined
+  if ("sort" in patch) params[names.sort] = patch.sort || undefined
+  if ("page" in patch) params[names.page] = patch.page
+  return params
+}
+
+/** Data to view: a declared dataset, or any data file by its path. */
+export type ViewedData = Pick<DatasetPublic, "path"> &
+  Partial<Pick<DatasetPublic, "title" | "description" | "stage">>
+
+/** A CSV, TSV, parquet, or JSON-lines file, windowed by the server. */
+export function DatasetTable({
   ownerName,
   projectName,
   dataset,
+  gitRef,
+  state,
+  onStateChange,
 }: {
   ownerName: string
   projectName: string
-  dataset: DatasetPublic
+  dataset: ViewedData
+  gitRef?: string
+  state?: TableWindowState
+  onStateChange?: (patch: TableWindowState) => void
 }) {
   return (
     <TableWindow
+      serverSearch
+      state={state}
+      onStateChange={onStateChange}
       queryKey={[
         "projects",
         ownerName,
         projectName,
         "dataset-csv",
         dataset.path,
+        gitRef,
       ]}
       fetchWindow={(params) =>
         ProjectsService.getProjectDatasetCsv({
           owner_name: ownerName,
           project_name: projectName,
           path: dataset.path,
+          ref: gitRef,
           ...params,
         }).then((response) => response.data)
       }
@@ -237,11 +321,13 @@ function Hdf5DatasetTable({
   projectName,
   path,
   hkey,
+  gitRef,
 }: {
   ownerName: string
   projectName: string
   path: string
   hkey: string
+  gitRef?: string
 }) {
   return (
     <TableWindow
@@ -252,6 +338,7 @@ function Hdf5DatasetTable({
         "dataset-hdf5",
         path,
         hkey,
+        gitRef,
       ]}
       fetchWindow={(params) =>
         ProjectsService.getProjectDatasetHdf5({
@@ -259,6 +346,7 @@ function Hdf5DatasetTable({
           project_name: projectName,
           path,
           key: hkey,
+          ref: gitRef,
           ...params,
         }).then((response) => response.data as TableText)
       }
@@ -275,23 +363,33 @@ function Hdf5DatasetTable({
  * dataset with more than two dimensions is listed with its shape so the
  * reader knows it's there, even though a table can't show it.
  */
-function Hdf5Browser({
+export function Hdf5Browser({
   ownerName,
   projectName,
   path,
+  gitRef,
 }: {
   ownerName: string
   projectName: string
   path: string
+  gitRef?: string
 }) {
   const subtle = useColorModeValue("gray.600", "gray.400")
   const listing = useQuery({
-    queryKey: ["projects", ownerName, projectName, "dataset-hdf5", path],
+    queryKey: [
+      "projects",
+      ownerName,
+      projectName,
+      "dataset-hdf5",
+      path,
+      gitRef,
+    ],
     queryFn: () =>
       ProjectsService.getProjectDatasetHdf5({
         owner_name: ownerName,
         project_name: projectName,
         path,
+        ref: gitRef,
       }).then((response) => response.data as Hdf5Listing),
     retry: false,
     staleTime: 60_000,
@@ -345,6 +443,7 @@ function Hdf5Browser({
                   projectName={projectName}
                   path={path}
                   hkey={k.key}
+                  gitRef={gitRef}
                 />
               </TabPanel>
             ))}
@@ -472,12 +571,18 @@ interface DatasetViewerProps {
   onClose: () => void
   ownerName: string
   projectName: string
-  dataset: DatasetPublic
+  dataset: ViewedData
+  gitRef?: string
+  /** Search, sort, and page of a table, kept by the caller, e.g., in the
+   * URL. */
+  tableState?: TableWindowState
+  onTableStateChange?: (patch: TableWindowState) => void
 }
 
 /**
- * A dataset opened from its card: a paged table for tabular files, the
- * file itself for text, and the facts plus a download for anything else.
+ * Data opened from its card, or from a figure made from it: a paged table
+ * for tabular files, the file itself for text, and the facts plus a
+ * download for anything else, with what made it and what it's used in.
  */
 const DatasetViewer = ({
   isOpen,
@@ -485,6 +590,9 @@ const DatasetViewer = ({
   ownerName,
   projectName,
   dataset,
+  gitRef,
+  tableState,
+  onTableStateChange,
 }: DatasetViewerProps) => {
   const subtle = useColorModeValue("gray.600", "gray.400")
   const suffix = suffixOf(dataset.path)
@@ -504,6 +612,32 @@ const DatasetViewer = ({
     retry: false,
   })
   const item = contentsQuery.data as any
+  // What made it and what's made from it, e.g., figures
+  const provenanceQuery = useQuery({
+    queryKey: [
+      "projects",
+      ownerName,
+      projectName,
+      "provenance",
+      dataset.path,
+      gitRef,
+    ],
+    queryFn: () =>
+      ProjectsService.getProjectProvenance({
+        owner_name: ownerName,
+        project_name: projectName,
+        path: dataset.path,
+        ref: gitRef,
+      }).then((response) => response.data),
+    enabled: isOpen,
+    retry: false,
+  })
+  const stage = dataset.stage ?? provenanceQuery.data?.stage
+  const usedInLinks = getUsedInLinks(
+    provenanceQuery.data?.used_in,
+    `/${ownerName}/${projectName}`,
+    gitRef,
+  )
   return (
     <Modal
       isOpen={isOpen}
@@ -536,21 +670,27 @@ const DatasetViewer = ({
             <Link
               as={RouterLink}
               to={`/${ownerName}/${projectName}/files` as any}
-              search={{ path: dataset.path } as any}
+              search={{ path: dataset.path, ref: gitRef } as any}
+              onClick={onClose}
             >
               {dataset.path}
             </Link>
-            {dataset.stage ? (
+            {stage ? (
               <Text as="span">
-                Stage:{" "}
+                Made by stage{" "}
                 <Link
                   as={RouterLink}
                   to={`/${ownerName}/${projectName}/pipeline` as any}
-                  search={{ stage: dataset.stage } as any}
+                  search={
+                    { stage: getCalkitStageName(stage), ref: gitRef } as any
+                  }
+                  onClick={onClose}
                 >
-                  <Code fontSize="xs">{dataset.stage}</Code>
+                  <Code fontSize="xs">{getCalkitStageName(stage)}</Code>
                 </Link>
               </Text>
+            ) : provenanceQuery.data?.origin ? (
+              <Text as="span">{provenanceQuery.data.origin}</Text>
             ) : null}
             {item?.url ? (
               <Link href={safeHref(String(item.url))} isExternal download>
@@ -566,17 +706,28 @@ const DatasetViewer = ({
               <Markdown inline>{dataset.description}</Markdown>
             </Box>
           ) : null}
+          <Box mb={usedInLinks.length ? 2 : 0}>
+            <InputsRow
+              label="Used in"
+              items={usedInLinks}
+              onNavigate={onClose}
+            />
+          </Box>
           {isTable ? (
             <DatasetTable
               ownerName={ownerName}
               projectName={projectName}
               dataset={dataset}
+              gitRef={gitRef}
+              state={tableState}
+              onStateChange={onTableStateChange}
             />
           ) : isHdf5 ? (
             <Hdf5Browser
               ownerName={ownerName}
               projectName={projectName}
               path={dataset.path}
+              gitRef={gitRef}
             />
           ) : contentsQuery.isPending ? (
             <LoadingSpinner height="200px" />

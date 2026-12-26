@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 
 # Kinds a shell can be opened in, which are the ones kept on this machine as
 # a folder of programs
-SHELL_KINDS = ("conda", "uv", "uv-venv", "venv", "pixi")
+SHELL_KINDS = ("conda", "uv", "uv-venv", "venv", "pixi", "npm", "bun")
 
 
 @dataclass
@@ -82,6 +82,21 @@ def get_activation(env_name: str, env: dict, envs: dict) -> Activation:
             envs, env["path"], env_name
         )
         return get_venv_activation(os.path.abspath(prefix))
+    if kind in ("npm", "bun"):
+        from calkit.environments import javascript
+
+        if not os.path.isdir(javascript.get_modules_dir(env)):
+            raise ValueError(f"Environment '{env_name}' hasn't been created")
+        run_env_vars = javascript.get_run_env_vars(env)
+        return Activation(
+            name=env_name,
+            path=javascript.get_bin_dirs(env),
+            env_vars={
+                k: run_env_vars[k]
+                for k in ("NODE_PATH", "NODE_OPTIONS", "BUN_OPTIONS")
+                if k in run_env_vars
+            },
+        )
     if kind == "pixi":
         cmd = ["pixi", "shell-hook", "--json"]
         if os.path.dirname(env["path"]):

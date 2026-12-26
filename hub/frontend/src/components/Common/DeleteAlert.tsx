@@ -200,6 +200,7 @@ const Delete = ({
               Are you sure? You will not be able to undo this action.
               {type === "Project" && (
                 <>
+                  <Text mt={2}>Its subprojects are deleted too.</Text>
                   <Checkbox
                     mt={4}
                     isChecked={deleteHubStorage}
@@ -230,18 +231,18 @@ const Delete = ({
             </AlertDialogBody>
             <AlertDialogFooter gap={3}>
               <Button
-                variant="danger"
-                type="submit"
-                isLoading={isSubmitting || mutation.isPending}
-              >
-                Delete
-              </Button>
-              <Button
                 ref={cancelRef}
                 onClick={onClose}
                 isDisabled={isSubmitting}
               >
                 Cancel
+              </Button>
+              <Button
+                variant="danger"
+                type="submit"
+                isLoading={isSubmitting || mutation.isPending}
+              >
+                Delete
               </Button>
             </AlertDialogFooter>
           </AlertDialogContent>

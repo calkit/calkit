@@ -122,6 +122,41 @@
           "default": null,
           "title": "Notes"
         },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`, so they can be installed where they're missing. Without one, the font is found by its family 'name'.",
+          "title": "Path"
+        },
+        "products": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB products, e.g., toolboxes, a 'matlab' requirement needs, as MathWorks names them, e.g., 'Parallel Computing Toolbox'.",
+          "title": "Products"
+        },
         "profile": {
           "anyOf": [
             {
@@ -134,6 +169,39 @@
           "default": null,
           "description": "AWS profile 'aws-credentials' are checked with, if not the default.",
           "title": "Profile"
+        },
+        "record": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "hash",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.",
+          "title": "Record"
+        },
+        "release": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.",
+          "title": "Release"
         },
         "search_paths": {
           "anyOf": [
@@ -182,6 +250,71 @@
         }
       },
       "title": "AwsCredentialsRequirement",
+      "type": "object"
+    },
+    "BunEnvironment": {
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A description of the environment.",
+          "title": "Description"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/EnvVarInput"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it.",
+          "title": "Inputs"
+        },
+        "kind": {
+          "const": "bun",
+          "default": "bun",
+          "title": "Kind",
+          "type": "string"
+        },
+        "path": {
+          "description": "Path to the package.json. Packages are installed in node_modules beside it, and locked in bun.lock. Commands run JavaScript with Bun, including those written for Node.",
+          "title": "Path",
+          "type": "string"
+        },
+        "with": {
+          "default": [],
+          "description": "Names of TeX Live environments whose programs this one's commands also get, e.g., for Matplotlib's usetex. They come after this environment's own on PATH and before the system's.",
+          "items": {
+            "type": "string"
+          },
+          "title": "With",
+          "type": "array"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "BunEnvironment",
       "type": "object"
     },
     "CommandStage": {
@@ -248,6 +381,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -262,7 +398,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -310,6 +446,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -320,7 +459,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -341,7 +480,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -697,7 +842,7 @@
               "type": "string"
             }
           ],
-          "description": "When the range starts, either a day, e.g., '2024-03-22', or a period, e.g., '2024-03', '2024Q1', or 2024; the first item is the period containing it.",
+          "description": "When the range starts, either a day, e.g., '2024-03-22', or a period, e.g., '2024-03', '2024Q1', or 2024; the first item is the period containing it. It can be an earlier iteration's value, e.g., '{site.start}', for a range per item.",
           "title": "Start"
         },
         "state_storage": {
@@ -719,7 +864,7 @@
         },
         "step": {
           "default": "1 month",
-          "description": "The length of each period, e.g., '1 day', '1 week', '1 month', '1 quarter', or '1 year', which names it as it starts, e.g., '2026-11-10', '2026-W46', '2026-11', '2026Q4', or '2026'. Multiples are counted from 1970, so '2 months' always start in an odd month.",
+          "description": "The length of each period, e.g., '1 day', '1 week', 'half-month', '1 month', '1 quarter', or '1 year', which names it as it starts, e.g., '2026-11-10', '2026-W46', '2026-11-15', '2026-11', '2026Q4', or '2026'. Half-months start on the 1st and 15th. Multiples are counted from 1970, so '2 months' always start in an odd month.",
           "title": "Step",
           "type": "string"
         },
@@ -897,6 +1042,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -911,7 +1059,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -958,6 +1106,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -968,7 +1119,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -989,7 +1140,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -1347,6 +1504,60 @@
         }
       },
       "title": "DockerEnvironment",
+      "type": "object"
+    },
+    "Document": {
+      "description": "A document not yet labeled a publication or presentation, declared\nwhen it needs a description, or when nothing else would find it, since\none in a usual folder of them, e.g., ``docs``, or built by a stage is\nfound without being declared.\n\nIts format is read from its extension, e.g., ``.tex`` for LaTeX or\n``.qmd`` for Quarto. Labeling it moves its entry into ``publications``\nor ``presentations``.",
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A longer description.",
+          "title": "Description"
+        },
+        "path": {
+          "description": "Path to the file, relative to the project root.",
+          "title": "Path",
+          "type": "string"
+        },
+        "stage": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Name of the pipeline stage that builds it, e.g., a source file into a PDF, or that produces it.",
+          "title": "Stage"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A human-readable title.",
+          "title": "Title"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "Document",
       "type": "object"
     },
     "DocumentEvidence": {
@@ -1732,6 +1943,233 @@
       "title": "FileEvidence",
       "type": "object"
     },
+    "FontRequirement": {
+      "description": "A ``font`` requirement, whose ``name`` may be omitted if it has a\n``path``, in which case it's named after that.",
+      "properties": {
+        "account_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "AWS account ID that 'aws-credentials' must be for. Quote it so YAML keeps any leading zeros.",
+          "title": "Account Id"
+        },
+        "cache_ttl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cache Ttl"
+        },
+        "check_command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Check Command"
+        },
+        "default": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Default"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "kind": {
+          "const": "font",
+          "default": "font",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`, so they can be installed where they're missing. Without one, the font is found by its family 'name'.",
+          "title": "Path"
+        },
+        "products": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB products, e.g., toolboxes, a 'matlab' requirement needs, as MathWorks names them, e.g., 'Parallel Computing Toolbox'.",
+          "title": "Products"
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "AWS profile 'aws-credentials' are checked with, if not the default.",
+          "title": "Profile"
+        },
+        "record": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "hash",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.",
+          "title": "Record"
+        },
+        "release": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.",
+          "title": "Release"
+        },
+        "search_paths": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Glob patterns for where an 'env-var-path' is usually found, which may use `~` and environmental variables, e.g., `~/apps/MyApp_*/MyApp.exe`. Matches are suggested, and the version that sorts highest in a pattern comes first.",
+          "title": "Search Paths"
+        },
+        "setup_command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Command that sets the requirement up, offered on a terminal and printed as the fix otherwise. For an 'app', it installs it, e.g., 'brew install colima', in place of any installer Calkit has for it. For an 'env-var', it's run before the value is asked for, e.g., 'claude setup-token'. For an 'env-var-path', it's offered when the search finds nothing.",
+          "title": "Setup Command"
+        },
+        "version_spec": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Version specifier an 'app' must satisfy, e.g., '>=2.40'. A string requirement like 'git>=2.40' is shorthand for this.",
+          "title": "Version Spec"
+        }
+      },
+      "title": "FontRequirement",
+      "type": "object"
+    },
     "Formula": {
       "properties": {
         "description": {
@@ -1819,7 +2257,7 @@
     },
     "GimpExportStage": {
       "additionalProperties": false,
-      "description": "A figure GIMP exports, flattened, from an XCF file, e.g., a PNG.",
+      "description": "A figure GIMP exports, flattened, from an XCF file, e.g., a PNG.\n\nGIMP runs from the system, unless the stage is in an environment with\nit, e.g., a Docker one, which it then runs in.",
       "properties": {
         "always_run": {
           "default": false,
@@ -1877,6 +2315,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -1891,7 +2332,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -1930,27 +2371,21 @@
           "title": "Name"
         },
         "outputs": {
-          "anyOf": [
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "$ref": "#/$defs/PathOutput"
-                  }
-                ]
+          "description": "The file to export, whose extension says what format, e.g., 'figures/setup.png'.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
               },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": [],
-          "description": "Paths this stage produces.",
-          "title": "Outputs"
+              {
+                "$ref": "#/$defs/PathOutput"
+              }
+            ]
+          },
+          "maxItems": 1,
+          "minItems": 1,
+          "title": "Outputs",
+          "type": "array"
         },
         "requirements": {
           "default": [],
@@ -1970,7 +2405,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -2054,9 +2495,1098 @@
         }
       },
       "required": [
+        "outputs",
         "source_path"
       ],
       "title": "GimpExportStage",
+      "type": "object"
+    },
+    "GoogleDocsExportStage": {
+      "additionalProperties": false,
+      "description": "A Google Docs document exported to the project, e.g., as a PDF,\nWord, or Markdown file.",
+      "properties": {
+        "always_run": {
+          "default": false,
+          "description": "Run this stage every time the pipeline is run, even if nothing has changed.",
+          "title": "Always Run",
+          "type": "boolean"
+        },
+        "comments": {
+          "default": false,
+          "description": "Whether to keep the document's comments in its Markdown.",
+          "title": "Comments",
+          "type": "boolean"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A description of what this stage does.",
+          "title": "Description"
+        },
+        "env_default_setup": {
+          "default": "replace",
+          "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
+          "enum": [
+            "ignore",
+            "replace",
+            "merge"
+          ],
+          "title": "Env Default Setup",
+          "type": "string"
+        },
+        "environment": {
+          "default": "_system",
+          "title": "Environment",
+          "type": "string"
+        },
+        "frozen": {
+          "default": false,
+          "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
+          "title": "Frozen",
+          "type": "boolean"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/EnvVarInput"
+                  },
+                  {
+                    "$ref": "#/$defs/ScheduleInput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
+                    "$ref": "#/$defs/PathInput"
+                  },
+                  {
+                    "$ref": "#/$defs/InputsFromStageOutputs"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": [],
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "title": "Inputs"
+        },
+        "iterate_over": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/StageIteration"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Arguments over which to run this stage multiple times.",
+          "title": "Iterate Over"
+        },
+        "kind": {
+          "const": "google-docs-export",
+          "default": "google-docs-export",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The stage's name, which must match its key if set.",
+          "title": "Name"
+        },
+        "outputs": {
+          "description": "Files to export it to, by extension, e.g., a PDF.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/PathOutput"
+              }
+            ]
+          },
+          "minItems": 1,
+          "title": "Outputs",
+          "type": "array"
+        },
+        "requirements": {
+          "default": [],
+          "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/SystemNumberRequirement"
+              },
+              {
+                "$ref": "#/$defs/SystemValueRequirement"
+              },
+              {
+                "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
+                "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
+              },
+              {
+                "$ref": "#/$defs/Requirement"
+              },
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/RequirementAttrs"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              }
+            ]
+          },
+          "title": "Requirements",
+          "type": "array"
+        },
+        "scheduler": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StageSchedulerOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+        },
+        "setup": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "title": "Setup"
+        },
+        "slurm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StageSchedulerOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "deprecated": true,
+          "description": "Deprecated name for 'scheduler'; set 'scheduler' instead."
+        },
+        "url": {
+          "description": "URL of the document.",
+          "title": "Url",
+          "type": "string"
+        },
+        "wdir": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Working directory in which to run, relative to the project root. Note that all other paths in the stage are relative to this.",
+          "title": "Wdir"
+        }
+      },
+      "required": [
+        "outputs",
+        "url"
+      ],
+      "title": "GoogleDocsExportStage",
+      "type": "object"
+    },
+    "GoogleDocsSync": {
+      "description": "A Markdown file kept the same as a Google Docs document, so it can be\nedited in either place.",
+      "properties": {
+        "comments": {
+          "default": true,
+          "description": "Whether to keep the document's comments in the file.",
+          "title": "Comments",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "google-docs",
+          "title": "Kind",
+          "type": "string"
+        },
+        "path": {
+          "description": "Path to the Markdown file.",
+          "title": "Path",
+          "type": "string"
+        },
+        "url": {
+          "description": "URL of the Google Docs document.",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "path",
+        "url"
+      ],
+      "title": "GoogleDocsSync",
+      "type": "object"
+    },
+    "GoogleDrawingsExportStage": {
+      "additionalProperties": false,
+      "description": "A Google Drawings file exported to the project as a figure, e.g., a\nPNG, SVG, or PDF.",
+      "properties": {
+        "always_run": {
+          "default": false,
+          "description": "Run this stage every time the pipeline is run, even if nothing has changed.",
+          "title": "Always Run",
+          "type": "boolean"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A description of what this stage does.",
+          "title": "Description"
+        },
+        "env_default_setup": {
+          "default": "replace",
+          "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
+          "enum": [
+            "ignore",
+            "replace",
+            "merge"
+          ],
+          "title": "Env Default Setup",
+          "type": "string"
+        },
+        "environment": {
+          "default": "_system",
+          "title": "Environment",
+          "type": "string"
+        },
+        "frozen": {
+          "default": false,
+          "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
+          "title": "Frozen",
+          "type": "boolean"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/EnvVarInput"
+                  },
+                  {
+                    "$ref": "#/$defs/ScheduleInput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
+                    "$ref": "#/$defs/PathInput"
+                  },
+                  {
+                    "$ref": "#/$defs/InputsFromStageOutputs"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": [],
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "title": "Inputs"
+        },
+        "iterate_over": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/StageIteration"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Arguments over which to run this stage multiple times.",
+          "title": "Iterate Over"
+        },
+        "kind": {
+          "const": "google-drawings-export",
+          "default": "google-drawings-export",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The stage's name, which must match its key if set.",
+          "title": "Name"
+        },
+        "outputs": {
+          "description": "Files to export it to, by extension, e.g., a PDF.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/PathOutput"
+              }
+            ]
+          },
+          "minItems": 1,
+          "title": "Outputs",
+          "type": "array"
+        },
+        "requirements": {
+          "default": [],
+          "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/SystemNumberRequirement"
+              },
+              {
+                "$ref": "#/$defs/SystemValueRequirement"
+              },
+              {
+                "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
+                "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
+              },
+              {
+                "$ref": "#/$defs/Requirement"
+              },
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/RequirementAttrs"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              }
+            ]
+          },
+          "title": "Requirements",
+          "type": "array"
+        },
+        "scheduler": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StageSchedulerOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+        },
+        "setup": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "title": "Setup"
+        },
+        "slurm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StageSchedulerOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "deprecated": true,
+          "description": "Deprecated name for 'scheduler'; set 'scheduler' instead."
+        },
+        "url": {
+          "description": "URL of the drawing.",
+          "title": "Url",
+          "type": "string"
+        },
+        "wdir": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Working directory in which to run, relative to the project root. Note that all other paths in the stage are relative to this.",
+          "title": "Wdir"
+        }
+      },
+      "required": [
+        "outputs",
+        "url"
+      ],
+      "title": "GoogleDrawingsExportStage",
+      "type": "object"
+    },
+    "GoogleSheetsExportStage": {
+      "additionalProperties": false,
+      "description": "A Google Sheets spreadsheet exported to the project, e.g., as an\nExcel file, or its first sheet as a CSV.",
+      "properties": {
+        "always_run": {
+          "default": false,
+          "description": "Run this stage every time the pipeline is run, even if nothing has changed.",
+          "title": "Always Run",
+          "type": "boolean"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A description of what this stage does.",
+          "title": "Description"
+        },
+        "env_default_setup": {
+          "default": "replace",
+          "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
+          "enum": [
+            "ignore",
+            "replace",
+            "merge"
+          ],
+          "title": "Env Default Setup",
+          "type": "string"
+        },
+        "environment": {
+          "default": "_system",
+          "title": "Environment",
+          "type": "string"
+        },
+        "frozen": {
+          "default": false,
+          "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
+          "title": "Frozen",
+          "type": "boolean"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/EnvVarInput"
+                  },
+                  {
+                    "$ref": "#/$defs/ScheduleInput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
+                    "$ref": "#/$defs/PathInput"
+                  },
+                  {
+                    "$ref": "#/$defs/InputsFromStageOutputs"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": [],
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "title": "Inputs"
+        },
+        "iterate_over": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/StageIteration"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Arguments over which to run this stage multiple times.",
+          "title": "Iterate Over"
+        },
+        "kind": {
+          "const": "google-sheets-export",
+          "default": "google-sheets-export",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The stage's name, which must match its key if set.",
+          "title": "Name"
+        },
+        "outputs": {
+          "description": "Files to export it to, by extension, e.g., a PDF.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/PathOutput"
+              }
+            ]
+          },
+          "minItems": 1,
+          "title": "Outputs",
+          "type": "array"
+        },
+        "requirements": {
+          "default": [],
+          "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/SystemNumberRequirement"
+              },
+              {
+                "$ref": "#/$defs/SystemValueRequirement"
+              },
+              {
+                "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
+                "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
+              },
+              {
+                "$ref": "#/$defs/Requirement"
+              },
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/RequirementAttrs"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              }
+            ]
+          },
+          "title": "Requirements",
+          "type": "array"
+        },
+        "scheduler": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StageSchedulerOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+        },
+        "setup": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "title": "Setup"
+        },
+        "slurm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StageSchedulerOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "deprecated": true,
+          "description": "Deprecated name for 'scheduler'; set 'scheduler' instead."
+        },
+        "url": {
+          "description": "URL of the spreadsheet.",
+          "title": "Url",
+          "type": "string"
+        },
+        "wdir": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Working directory in which to run, relative to the project root. Note that all other paths in the stage are relative to this.",
+          "title": "Wdir"
+        }
+      },
+      "required": [
+        "outputs",
+        "url"
+      ],
+      "title": "GoogleSheetsExportStage",
+      "type": "object"
+    },
+    "GoogleSlideOutput": {
+      "additionalProperties": false,
+      "description": "A file exported from a Google Slides presentation, and which slide it\nshows, if only one.",
+      "properties": {
+        "delete_before_run": {
+          "default": true,
+          "description": "Delete this output before the stage runs.",
+          "title": "Delete Before Run",
+          "type": "boolean"
+        },
+        "ignore": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files to leave out of this output directory (neither stored nor hashed), as .gitignore patterns relative to it.",
+          "title": "Ignore"
+        },
+        "path": {
+          "description": "Path to the output file or directory.",
+          "title": "Path",
+          "type": "string"
+        },
+        "slide": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ID of the slide it shows, cropped to what's drawn on it, which is the end of the slide's URL after 'slide=id.'; every slide if not given.",
+          "title": "Slide"
+        },
+        "storage": {
+          "anyOf": [
+            {
+              "enum": [
+                "git",
+                "dvc",
+                "dvc-zip"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "dvc",
+          "description": "Where to store this output. Use null to leave it untracked.",
+          "title": "Storage"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "GoogleSlideOutput",
+      "type": "object"
+    },
+    "GoogleSlidesExportStage": {
+      "additionalProperties": false,
+      "description": "A Google Slides presentation exported to the project, e.g., as a PDF\nor PowerPoint file, or one slide of it as a figure, a PDF or PNG cropped\nto what's drawn on it.\n\nIts images among its inputs, i.e., PNG, JPEG, or GIF figures, are put\nin first: each replaces the images whose alt text title is 'calkit:'\nand its path, e.g., 'calkit:figures/rates.png', keeping their place and\nsize, or, if there are none, is added to the first slide with that\ntitle.\n\nIts text boxes and tables can show values and tables from its inputs\ntoo, tagged with what they show: a text box whose alt text title is,\ne.g., 'calkit:results/wake.json#mean_deficit:.2f' shows that value,\nwith the same path, key, and format as '\\ckvalue' in LaTeX, and a\ntable whose alt text title is, e.g., 'calkit:results/cases.csv' shows\nthat CSV's cells.",
+      "properties": {
+        "always_run": {
+          "default": false,
+          "description": "Run this stage every time the pipeline is run, even if nothing has changed.",
+          "title": "Always Run",
+          "type": "boolean"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A description of what this stage does.",
+          "title": "Description"
+        },
+        "env_default_setup": {
+          "default": "replace",
+          "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
+          "enum": [
+            "ignore",
+            "replace",
+            "merge"
+          ],
+          "title": "Env Default Setup",
+          "type": "string"
+        },
+        "environment": {
+          "default": "_system",
+          "title": "Environment",
+          "type": "string"
+        },
+        "frozen": {
+          "default": false,
+          "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
+          "title": "Frozen",
+          "type": "boolean"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/EnvVarInput"
+                  },
+                  {
+                    "$ref": "#/$defs/ScheduleInput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
+                    "$ref": "#/$defs/PathInput"
+                  },
+                  {
+                    "$ref": "#/$defs/InputsFromStageOutputs"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": [],
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "title": "Inputs"
+        },
+        "iterate_over": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/StageIteration"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Arguments over which to run this stage multiple times.",
+          "title": "Iterate Over"
+        },
+        "kind": {
+          "const": "google-slides-export",
+          "default": "google-slides-export",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The stage's name, which must match its key if set.",
+          "title": "Name"
+        },
+        "outputs": {
+          "description": "Files to export it to, by extension, e.g., a PDF, or a figure made from one slide, e.g., {path: figures/setup.pdf, slide: g2c3a1b9_0_12}.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/GoogleSlideOutput"
+              }
+            ]
+          },
+          "minItems": 1,
+          "title": "Outputs",
+          "type": "array"
+        },
+        "requirements": {
+          "default": [],
+          "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/SystemNumberRequirement"
+              },
+              {
+                "$ref": "#/$defs/SystemValueRequirement"
+              },
+              {
+                "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
+                "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
+              },
+              {
+                "$ref": "#/$defs/Requirement"
+              },
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/RequirementAttrs"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              }
+            ]
+          },
+          "title": "Requirements",
+          "type": "array"
+        },
+        "scheduler": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StageSchedulerOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+        },
+        "setup": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "title": "Setup"
+        },
+        "slurm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StageSchedulerOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "deprecated": true,
+          "description": "Deprecated name for 'scheduler'; set 'scheduler' instead."
+        },
+        "url": {
+          "description": "URL of the presentation.",
+          "title": "Url",
+          "type": "string"
+        },
+        "wdir": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Working directory in which to run, relative to the project root. Note that all other paths in the stage are relative to this.",
+          "title": "Wdir"
+        }
+      },
+      "required": [
+        "outputs",
+        "url"
+      ],
+      "title": "GoogleSlidesExportStage",
       "type": "object"
     },
     "GpuArchIsCondition": {
@@ -2171,7 +3701,7 @@
     },
     "InkscapeExportStage": {
       "additionalProperties": false,
-      "description": "A figure Inkscape exports from an SVG, e.g., a PNG or PDF.",
+      "description": "A figure Inkscape exports from an SVG, e.g., a PNG or PDF.\n\nInkscape runs from the system, unless the stage is in an environment\nwith it, e.g., a Docker one, which it then runs in.",
       "properties": {
         "always_run": {
           "default": false,
@@ -2242,6 +3772,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -2256,7 +3789,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -2295,27 +3828,21 @@
           "title": "Name"
         },
         "outputs": {
-          "anyOf": [
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "$ref": "#/$defs/PathOutput"
-                  }
-                ]
+          "description": "The file to export, whose extension says what format, e.g., 'figures/setup.png'.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
               },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": [],
-          "description": "Paths this stage produces.",
-          "title": "Outputs"
+              {
+                "$ref": "#/$defs/PathOutput"
+              }
+            ]
+          },
+          "maxItems": 1,
+          "minItems": 1,
+          "title": "Outputs",
+          "type": "array"
         },
         "requirements": {
           "default": [],
@@ -2335,7 +3862,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -2419,6 +3952,7 @@
         }
       },
       "required": [
+        "outputs",
         "source_path"
       ],
       "title": "InkscapeExportStage",
@@ -2492,7 +4026,7 @@
     "InputsFromStageOutputs": {
       "properties": {
         "from_stage_outputs": {
-          "description": "Name of a stage whose outputs are inputs to this one.",
+          "description": "Name of a stage whose outputs are inputs to this one, including those listed in files. One item of an iterated stage can be named like 'stage@item', as for 'calkit run', and an iterated stage can name one by its values, like 'stage@{case}', so each of its items takes its own.",
           "title": "From Stage Outputs",
           "type": "string"
         }
@@ -2591,6 +4125,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -2605,7 +4142,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -2693,7 +4230,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -2838,6 +4381,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -2852,7 +4398,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -2900,6 +4446,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -2910,7 +4459,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -2931,7 +4480,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -3118,6 +4673,22 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files the script reads, e.g., files it includes, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the script or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -3155,6 +4726,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -3169,7 +4743,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -3217,6 +4791,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -3227,7 +4804,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -3248,7 +4825,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -3387,6 +4970,22 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files the notebook reads, e.g., local modules it imports, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the notebook or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -3458,6 +5057,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -3472,7 +5074,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -3543,6 +5145,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -3553,7 +5158,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "parameters": {
@@ -3581,7 +5186,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -3792,6 +5403,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -3806,7 +5420,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -3904,6 +5518,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -3914,7 +5531,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "pdf_storage": {
@@ -3952,7 +5569,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -4146,6 +5769,29 @@
         "coeffs"
       ],
       "title": "LinearParams",
+      "type": "object"
+    },
+    "ListFile": {
+      "additionalProperties": false,
+      "description": "A file listing more of a stage's inputs or outputs, e.g., ones only\nthe code knows.\n\nA JSON or YAML file holds a list, each entry written as it would be in\nthe stage, and a ``.txt`` file holds a path per line. An iterated\nstage can name a file for each item, so its items can read and make\ndifferent files.",
+      "properties": {
+        "kind": {
+          "const": "list-file",
+          "description": "Always 'list-file'.",
+          "title": "Kind",
+          "type": "string"
+        },
+        "path": {
+          "description": "Path to the file, a JSON or YAML list, or a '.txt' file with a path per line. An iterated stage can name one for each item, e.g., 'analysis/{case}/inputs.json'.",
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "path"
+      ],
+      "title": "ListFile",
       "type": "object"
     },
     "LookupTable": {
@@ -4369,6 +6015,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -4383,7 +6032,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -4479,7 +6128,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -4622,6 +6277,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -4636,7 +6294,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -4684,6 +6342,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -4694,7 +6355,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "paths": {
@@ -4745,7 +6406,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -4898,6 +6565,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -4912,7 +6582,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -5010,6 +6680,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -5020,7 +6693,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -5041,7 +6714,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -5211,7 +6890,7 @@
     },
     "MarkdownStage": {
       "additionalProperties": false,
-      "description": "A stage sourced from a Markdown file's annotated code blocks.\n\nThis stands in for however many stages the file declares. It is\nreplaced by them at compile time (see\n``calkit.markdown.expand_ck_info``), so nothing downstream needs to\nknow Markdown was involved.\n\n``inputs``, ``always_run``, ``frozen``, and ``scheduler`` apply to\nevery stage the file declares. A file can't iterate or declare\noutputs as a whole, since those belong to the individual stages in\nit, and its stages always run in the project root, where the scripts\nextracted from it are written.",
+      "description": "A stage sourced from a Markdown file's annotated code blocks.\n\nThis stands in for however many stages the file declares. It is\nreplaced by them at compile time (see\n``calkit.markdown.expand_ck_info``), so nothing downstream needs to\nknow Markdown was involved.\n\n``inputs``, ``always_run``, ``frozen``, and ``scheduler`` apply to\nevery stage the file's code blocks declare, and ``always_run`` and\n``frozen`` to its images' exports too. A file can't iterate or declare\noutputs as a whole, since those belong to the individual stages in\nit, and its stages always run in the project root, where the scripts\nextracted from it are written.",
       "properties": {
         "always_run": {
           "default": false,
@@ -5268,6 +6947,9 @@
                   },
                   {
                     "$ref": "#/$defs/ScheduleInput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   },
                   {
                     "$ref": "#/$defs/PathInput"
@@ -5348,7 +7030,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -5457,6 +7145,33 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files the code reads, e.g., functions it calls, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the code or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
+        "env_add_path": {
+          "default": "merge",
+          "description": "How to combine 'matlab_path' with the environment's 'add_path'. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's.",
+          "enum": [
+            "ignore",
+            "replace",
+            "merge"
+          ],
+          "title": "Env Add Path",
+          "type": "string"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -5494,6 +7209,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -5508,7 +7226,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -5533,6 +7251,25 @@
           "title": "Kind",
           "type": "string"
         },
+        "matlab_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Folders to put on the MATLAB path, relative to the stage's wdir, each with its subfolders, the first listed winning, in addition to its environment's, as 'env_add_path' says.",
+          "title": "Matlab Path"
+        },
         "name": {
           "anyOf": [
             {
@@ -5556,6 +7293,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -5566,7 +7306,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -5587,7 +7327,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -5672,8 +7418,127 @@
       "title": "MatlabCommandStage",
       "type": "object"
     },
+    "MatlabDockerEnvironment": {
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A description of the environment.",
+          "title": "Description"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/EnvVarInput"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it.",
+          "title": "Inputs"
+        },
+        "kind": {
+          "const": "matlab-docker",
+          "default": "matlab-docker",
+          "title": "Kind",
+          "type": "string"
+        },
+        "products": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB products (toolboxes) required.",
+          "title": "Products"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB version to use.",
+          "title": "Version"
+        }
+      },
+      "title": "MatlabDockerEnvironment",
+      "type": "object"
+    },
     "MatlabEnvironment": {
       "properties": {
+        "add_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/MatlabPath"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The project's own directories to put on MATLAB's path, e.g., its code or a Git submodule, each with its subdirectories unless it says 'recursive: false'.",
+          "title": "Add Path"
+        },
+        "channels": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "mip channels to find packages in after mip-org/core, e.g., 'mip-org/labs'.",
+          "title": "Channels"
+        },
         "description": {
           "anyOf": [
             {
@@ -5716,6 +7581,22 @@
           "title": "Kind",
           "type": "string"
         },
+        "packages": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Packages to install, e.g., 'chebfun', 'cvx@2.2.2', 'owner/repo' for a GitHub repository's, or one pinned to a commit with '@' and its full hash. Calkit locks them, so stages rerun only when what's installed changes.",
+          "title": "Packages"
+        },
         "products": {
           "anyOf": [
             {
@@ -5729,10 +7610,72 @@
             }
           ],
           "default": null,
-          "description": "MATLAB products (toolboxes) required.",
+          "description": "MATLAB products, e.g., toolboxes, needed, as MathWorks names them, e.g., 'Optimization Toolbox'.",
           "title": "Products"
         },
-        "version": {
+        "release": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB release to run with, e.g., 'R2025b', or those allowed, e.g., '>=R2024b,<R2026a' or a list of either, which is locked to one: the one locked before while it's allowed, else the newest installed, else the newest. Defaults to the one on the PATH, which isn't locked.",
+          "title": "Release"
+        }
+      },
+      "title": "MatlabEnvironment",
+      "type": "object"
+    },
+    "MatlabPath": {
+      "properties": {
+        "exclude": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Subdirectories of a recursive one to leave off.",
+          "title": "Exclude"
+        },
+        "path": {
+          "description": "Directory, relative to the project.",
+          "title": "Path",
+          "type": "string"
+        },
+        "recursive": {
+          "default": true,
+          "description": "Whether its subdirectories go on the path too, as MATLAB's genpath adds them.",
+          "title": "Recursive",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "MatlabPath",
+      "type": "object"
+    },
+    "MatlabRequirement": {
+      "description": "A ``matlab`` requirement, whose ``name`` may be omitted.",
+      "properties": {
+        "account_id": {
           "anyOf": [
             {
               "type": "string"
@@ -5742,11 +7685,218 @@
             }
           ],
           "default": null,
-          "description": "MATLAB version to use.",
-          "title": "Version"
+          "description": "AWS account ID that 'aws-credentials' must be for. Quote it so YAML keeps any leading zeros.",
+          "title": "Account Id"
+        },
+        "cache_ttl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cache Ttl"
+        },
+        "check_command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Check Command"
+        },
+        "default": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Default"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "kind": {
+          "const": "matlab",
+          "default": "matlab",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`, so they can be installed where they're missing. Without one, the font is found by its family 'name'.",
+          "title": "Path"
+        },
+        "products": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB products, e.g., toolboxes, a 'matlab' requirement needs, as MathWorks names them, e.g., 'Parallel Computing Toolbox'.",
+          "title": "Products"
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "AWS profile 'aws-credentials' are checked with, if not the default.",
+          "title": "Profile"
+        },
+        "record": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "hash",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.",
+          "title": "Record"
+        },
+        "release": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.",
+          "title": "Release"
+        },
+        "search_paths": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Glob patterns for where an 'env-var-path' is usually found, which may use `~` and environmental variables, e.g., `~/apps/MyApp_*/MyApp.exe`. Matches are suggested, and the version that sorts highest in a pattern comes first.",
+          "title": "Search Paths"
+        },
+        "setup_command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Command that sets the requirement up, offered on a terminal and printed as the fix otherwise. For an 'app', it installs it, e.g., 'brew install colima', in place of any installer Calkit has for it. For an 'env-var', it's run before the value is asked for, e.g., 'claude setup-token'. For an 'env-var-path', it's offered when the search finds nothing.",
+          "title": "Setup Command"
+        },
+        "version_spec": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Version specifier an 'app' must satisfy, e.g., '>=2.40'. A string requirement like 'git>=2.40' is shorthand for this.",
+          "title": "Version Spec"
         }
       },
-      "title": "MatlabEnvironment",
+      "title": "MatlabRequirement",
       "type": "object"
     },
     "MatlabScriptStage": {
@@ -5770,6 +7920,33 @@
           "default": null,
           "description": "A description of what this stage does.",
           "title": "Description"
+        },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files the code reads, e.g., functions it calls, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the code or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
+        "env_add_path": {
+          "default": "merge",
+          "description": "How to combine 'matlab_path' with the environment's 'add_path'. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's.",
+          "enum": [
+            "ignore",
+            "replace",
+            "merge"
+          ],
+          "title": "Env Add Path",
+          "type": "string"
         },
         "env_default_setup": {
           "default": "replace",
@@ -5808,6 +7985,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -5822,7 +8002,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -5852,11 +8032,17 @@
               "type": "string"
             },
             {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
               "type": "null"
             }
           ],
           "default": null,
-          "description": "Directory added to the MATLAB path, recursively.",
+          "description": "Folders to put on the MATLAB path, relative to the stage's wdir, each with its subfolders, the first listed winning, in addition to its environment's, as 'env_add_path' says.",
           "title": "Matlab Path"
         },
         "name": {
@@ -5882,6 +8068,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -5892,7 +8081,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -5913,7 +8102,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -6002,6 +8197,266 @@
         "script_path"
       ],
       "title": "MatlabScriptStage",
+      "type": "object"
+    },
+    "MermaidExportStage": {
+      "additionalProperties": false,
+      "description": "A diagram the Mermaid CLI draws from its text, e.g., a PDF for a\npaper.\n\nThe CLI comes from its environment, an npm or Bun one with\n``@mermaid-js/mermaid-cli`` in its package.json, so its version is\nlocked with the project.",
+      "properties": {
+        "always_run": {
+          "default": false,
+          "description": "Run this stage every time the pipeline is run, even if nothing has changed.",
+          "title": "Always Run",
+          "type": "boolean"
+        },
+        "config_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Mermaid configuration JSON file, e.g., for its theme.",
+          "title": "Config Path"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A description of what this stage does.",
+          "title": "Description"
+        },
+        "env_default_setup": {
+          "default": "replace",
+          "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
+          "enum": [
+            "ignore",
+            "replace",
+            "merge"
+          ],
+          "title": "Env Default Setup",
+          "type": "string"
+        },
+        "environment": {
+          "description": "Name of the npm or Bun environment with the Mermaid CLI, i.e., '@mermaid-js/mermaid-cli'.",
+          "title": "Environment",
+          "type": "string"
+        },
+        "frozen": {
+          "default": false,
+          "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
+          "title": "Frozen",
+          "type": "boolean"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/EnvVarInput"
+                  },
+                  {
+                    "$ref": "#/$defs/ScheduleInput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
+                    "$ref": "#/$defs/PathInput"
+                  },
+                  {
+                    "$ref": "#/$defs/InputsFromStageOutputs"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": [],
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "title": "Inputs"
+        },
+        "iterate_over": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/StageIteration"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Arguments over which to run this stage multiple times.",
+          "title": "Iterate Over"
+        },
+        "kind": {
+          "const": "mermaid-export",
+          "default": "mermaid-export",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The stage's name, which must match its key if set.",
+          "title": "Name"
+        },
+        "outputs": {
+          "description": "The file to export, whose extension says what format, e.g., 'figures/setup.png'.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/PathOutput"
+              }
+            ]
+          },
+          "maxItems": 1,
+          "minItems": 1,
+          "title": "Outputs",
+          "type": "array"
+        },
+        "requirements": {
+          "default": [],
+          "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/SystemNumberRequirement"
+              },
+              {
+                "$ref": "#/$defs/SystemValueRequirement"
+              },
+              {
+                "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
+                "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
+              },
+              {
+                "$ref": "#/$defs/Requirement"
+              },
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/RequirementAttrs"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              }
+            ]
+          },
+          "title": "Requirements",
+          "type": "array"
+        },
+        "scheduler": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StageSchedulerOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+        },
+        "setup": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "title": "Setup"
+        },
+        "slurm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StageSchedulerOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "deprecated": true,
+          "description": "Deprecated name for 'scheduler'; set 'scheduler' instead."
+        },
+        "source_path": {
+          "description": "The Mermaid file to draw, e.g., 'figures/setup.mmd'.",
+          "title": "Source Path",
+          "type": "string"
+        },
+        "wdir": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Working directory in which to run, relative to the project root. Note that all other paths in the stage are relative to this.",
+          "title": "Wdir"
+        }
+      },
+      "required": [
+        "environment",
+        "outputs",
+        "source_path"
+      ],
+      "title": "MermaidExportStage",
       "type": "object"
     },
     "MiscArtifact": {
@@ -6117,6 +8572,287 @@
         "path"
       ],
       "title": "MiscArtifact",
+      "type": "object"
+    },
+    "MystStage": {
+      "additionalProperties": false,
+      "description": "A stage that builds a MyST project, or one document in it.\n\nIts target is the project's folder, i.e., where its ``myst.yml`` is,\nthe ``myst.yml`` itself, or a document in the project, which builds\nonly that document's exports, as ``myst build`` does given a file.\nIt builds with ``calkit myst build``, which checks MyST comes from the\nstage's environment, or is a declared requirement, and works out the\nvalues its documents show and where what they show came from first.\nIts documents, their ``myst.yml``, and the files they show or include\nare found when the pipeline compiles, so they're inputs without being\nlisted, and Calkit's MyST plugin is written then too.\n\nIts outputs are what ``myst build`` writes with its arguments, e.g.,\n``_build/site`` for a site, and its exports where ``myst.yml`` or a\ndocument's front matter puts them, or ``_build/exports``, stored as\n``output_storage`` says, unless ``outputs`` lists others.",
+      "properties": {
+        "always_run": {
+          "default": false,
+          "description": "Run this stage every time the pipeline is run, even if nothing has changed.",
+          "title": "Always Run",
+          "type": "boolean"
+        },
+        "args": {
+          "default": [],
+          "description": "Extra arguments passed to 'myst build', e.g., ['--site'].",
+          "items": {
+            "type": "string"
+          },
+          "title": "Args",
+          "type": "array"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A description of what this stage does.",
+          "title": "Description"
+        },
+        "env_default_setup": {
+          "default": "replace",
+          "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
+          "enum": [
+            "ignore",
+            "replace",
+            "merge"
+          ],
+          "title": "Env Default Setup",
+          "type": "string"
+        },
+        "environment": {
+          "description": "Name of the environment in which to run this stage.",
+          "title": "Environment",
+          "type": "string"
+        },
+        "frozen": {
+          "default": false,
+          "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
+          "title": "Frozen",
+          "type": "boolean"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/EnvVarInput"
+                  },
+                  {
+                    "$ref": "#/$defs/ScheduleInput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
+                    "$ref": "#/$defs/PathInput"
+                  },
+                  {
+                    "$ref": "#/$defs/InputsFromStageOutputs"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": [],
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "title": "Inputs"
+        },
+        "iterate_over": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/StageIteration"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Arguments over which to run this stage multiple times.",
+          "title": "Iterate Over"
+        },
+        "kind": {
+          "const": "myst",
+          "default": "myst",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The stage's name, which must match its key if set.",
+          "title": "Name"
+        },
+        "output_storage": {
+          "anyOf": [
+            {
+              "enum": [
+                "git",
+                "dvc"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "dvc",
+          "description": "Where to store what it builds, unless outputs lists what it builds, or nowhere, as no output, if null.",
+          "title": "Output Storage"
+        },
+        "outputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": [],
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
+          "title": "Outputs"
+        },
+        "requirements": {
+          "default": [],
+          "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/SystemNumberRequirement"
+              },
+              {
+                "$ref": "#/$defs/SystemValueRequirement"
+              },
+              {
+                "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
+                "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
+              },
+              {
+                "$ref": "#/$defs/Requirement"
+              },
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/RequirementAttrs"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              }
+            ]
+          },
+          "title": "Requirements",
+          "type": "array"
+        },
+        "scheduler": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StageSchedulerOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+        },
+        "setup": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "title": "Setup"
+        },
+        "slurm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StageSchedulerOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "deprecated": true,
+          "description": "Deprecated name for 'scheduler'; set 'scheduler' instead."
+        },
+        "target_path": {
+          "description": "Path to the MyST project's folder, its myst.yml, or a document in it to build alone.",
+          "title": "Target Path",
+          "type": "string"
+        },
+        "wdir": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Working directory in which to run, relative to the project root. Note that all other paths in the stage are relative to this.",
+          "title": "Wdir"
+        }
+      },
+      "required": [
+        "environment",
+        "target_path"
+      ],
+      "title": "MystStage",
       "type": "object"
     },
     "NixEnvironment": {
@@ -6364,6 +9100,174 @@
         "kind"
       ],
       "title": "NotebookCellOutput",
+      "type": "object"
+    },
+    "NpmEnvironment": {
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A description of the environment.",
+          "title": "Description"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/EnvVarInput"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it.",
+          "title": "Inputs"
+        },
+        "kind": {
+          "const": "npm",
+          "default": "npm",
+          "title": "Kind",
+          "type": "string"
+        },
+        "path": {
+          "description": "Path to the package.json. Packages are installed in node_modules beside it, and locked in package-lock.json.",
+          "title": "Path",
+          "type": "string"
+        },
+        "with": {
+          "default": [],
+          "description": "Names of TeX Live environments whose programs this one's commands also get, e.g., for Matplotlib's usetex. They come after this environment's own on PATH and before the system's.",
+          "items": {
+            "type": "string"
+          },
+          "title": "With",
+          "type": "array"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "NpmEnvironment",
+      "type": "object"
+    },
+    "OctaveEnvironment": {
+      "properties": {
+        "add_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/MatlabPath"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The project's own directories to put on Octave's path, each with its subdirectories unless it says 'recursive: false'.",
+          "title": "Add Path"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A description of the environment.",
+          "title": "Description"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/EnvVarInput"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it.",
+          "title": "Inputs"
+        },
+        "kind": {
+          "const": "octave",
+          "default": "octave",
+          "title": "Kind",
+          "type": "string"
+        },
+        "octave": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Octave version to run with, e.g., '10.3.0'. Defaults to the one on the PATH, which isn't locked.",
+          "title": "Octave"
+        },
+        "packages": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Packages from Octave's package index, e.g., 'signal' or 'signal@1.4.9'. Calkit locks them, so stages rerun only when what's installed changes.",
+          "title": "Packages"
+        }
+      },
+      "title": "OctaveEnvironment",
       "type": "object"
     },
     "OsIsCondition": {
@@ -6614,7 +9518,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -6737,6 +9647,10 @@
                 "command": "#/$defs/CommandStage",
                 "docker-command": "#/$defs/DockerCommandStage",
                 "gimp-export": "#/$defs/GimpExportStage",
+                "google-docs-export": "#/$defs/GoogleDocsExportStage",
+                "google-drawings-export": "#/$defs/GoogleDrawingsExportStage",
+                "google-sheets-export": "#/$defs/GoogleSheetsExportStage",
+                "google-slides-export": "#/$defs/GoogleSlidesExportStage",
                 "inkscape-export": "#/$defs/InkscapeExportStage",
                 "json-to-latex": "#/$defs/JsonToLatexStage",
                 "julia-command": "#/$defs/JuliaCommandStage",
@@ -6749,6 +9663,8 @@
                 "markdown": "#/$defs/MarkdownStage",
                 "matlab-command": "#/$defs/MatlabCommandStage",
                 "matlab-script": "#/$defs/MatlabScriptStage",
+                "mermaid-export": "#/$defs/MermaidExportStage",
+                "myst": "#/$defs/MystStage",
                 "pptx-export": "#/$defs/PptxExportStage",
                 "procedure": "#/$defs/ProcedureStage",
                 "python-script": "#/$defs/PythonScriptStage",
@@ -6759,6 +9675,7 @@
                 "sbatch": "#/$defs/SBatchStage",
                 "shell-command": "#/$defs/ShellCommandStage",
                 "shell-script": "#/$defs/ShellScriptStage",
+                "typst": "#/$defs/TypstStage",
                 "word-to-pdf": "#/$defs/WordToPdfStage"
               },
               "propertyName": "kind"
@@ -6772,6 +9689,12 @@
               },
               {
                 "$ref": "#/$defs/QuartoStage"
+              },
+              {
+                "$ref": "#/$defs/MystStage"
+              },
+              {
+                "$ref": "#/$defs/TypstStage"
               },
               {
                 "$ref": "#/$defs/JsonToLatexStage"
@@ -6817,6 +9740,21 @@
               },
               {
                 "$ref": "#/$defs/PptxExportStage"
+              },
+              {
+                "$ref": "#/$defs/MermaidExportStage"
+              },
+              {
+                "$ref": "#/$defs/GoogleSlidesExportStage"
+              },
+              {
+                "$ref": "#/$defs/GoogleDrawingsExportStage"
+              },
+              {
+                "$ref": "#/$defs/GoogleDocsExportStage"
+              },
+              {
+                "$ref": "#/$defs/GoogleSheetsExportStage"
               },
               {
                 "$ref": "#/$defs/JupyterNotebookStage"
@@ -7003,6 +9941,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -7017,7 +9958,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -7056,7 +9997,6 @@
           "title": "Name"
         },
         "outputs": {
-          "default": [],
           "description": "Files to export, each with the slide it shows, e.g., {path: figures/setup.png, slide: 3}. A PDF without one shows every slide.",
           "items": {
             "anyOf": [
@@ -7068,6 +10008,7 @@
               }
             ]
           },
+          "minItems": 1,
           "title": "Outputs",
           "type": "array"
         },
@@ -7089,7 +10030,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -7186,6 +10133,7 @@
         }
       },
       "required": [
+        "outputs",
         "source_path"
       ],
       "title": "PptxExportStage",
@@ -7442,6 +10390,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -7456,7 +10407,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -7510,6 +10461,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -7520,7 +10474,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "procedure_name": {
@@ -7546,7 +10500,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -7989,6 +10949,22 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files the script reads, e.g., local modules it imports, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the script or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -8033,6 +11009,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -8047,7 +11026,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -8095,6 +11074,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -8105,7 +11087,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -8126,7 +11108,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -8284,6 +11272,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -8298,7 +11289,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -8346,6 +11337,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -8356,7 +11350,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -8377,7 +11371,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -8635,7 +11635,7 @@
     },
     "QuestionsToLatexStage": {
       "additionalProperties": false,
-      "description": "The project's questions and answers, rendered for a LaTeX document.\n\nIts inputs are ``calkit.yaml`` and every file the questions cite as\nevidence, added when the pipeline is compiled, so the output reruns\nwhen an answer or a value it reads changes.",
+      "description": "The project's questions and answers, rendered for a LaTeX document.\n\nIts inputs are the questions from ``calkit.yaml`` and every file they\ncite as evidence, added when the pipeline is compiled, so the output\nreruns when an answer or a value it reads changes.",
       "properties": {
         "always_run": {
           "default": false,
@@ -8699,6 +11699,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -8713,7 +11716,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -8792,7 +11795,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -8928,6 +11937,19 @@
           "description": "Path at which to create the environment.",
           "title": "Prefix"
         },
+        "r": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "R version to use, e.g., '4.5'. Defaults to the one in the renv lock file.",
+          "title": "R"
+        },
         "with": {
           "default": [],
           "description": "Names of TeX Live environments whose programs this one's commands also get, e.g., for Matplotlib's usetex. They come after this environment's own on PATH and before the system's.",
@@ -8975,6 +11997,22 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files the script reads, e.g., files it sources, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the script or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -9012,6 +12050,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -9026,7 +12067,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -9073,6 +12114,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -9083,7 +12127,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -9104,7 +12148,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -9431,6 +12481,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -9445,7 +12498,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -9530,7 +12583,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -9770,7 +12829,7 @@
       "type": "object"
     },
     "Requirement": {
-      "description": "Something that must be true of a machine before the project runs.\n\nSix kinds are supported:\n\n- ``app``: an executable that must be on ``PATH``, optionally\n  satisfying a ``version_spec``. ``setup_command`` says how to install\n  it, and is offered in place of any installer Calkit has for it.\n- ``env-var``: an environmental variable that must be defined.\n  ``setup_command`` says how to get a value, e.g., a login flow that\n  prints a token, and is offered before the value is asked for.\n- ``env-var-path``: an environmental variable holding a path that must\n  exist, e.g., to a licensed app that can't be installed for the user.\n  ``search_paths`` lists where it's usually found, to suggest.\n  ``setup_command`` is offered when the search finds nothing.\n- ``setup``: a per-machine precondition that isn't a file---e.g.,\n  the user must have authenticated a CLI like ``gh auth login``.\n  A ``setup`` requirement declares ``check_command`` (a shell command\n  whose exit code determines whether it is satisfied) and\n  ``setup_command`` (run on a TTY when the user agrees, or printed\n  as a fix-it command otherwise). To run either inside a project\n  environment, prefix it with ``calkit xenv -n <env> --``.\n  ``cache_ttl`` skips re-probing slow checks.\n- ``aws-credentials``: valid AWS credentials, optionally for a given\n  ``account_id`` and ``profile``, checked with\n  ``aws sts get-caller-identity``.\n- ``calkit-config``: a value that must be set in the user's Calkit\n  configuration.\n\nThese name a thing that must be present, so each has a ``name``. The\nproperties of a machine that can't be installed, e.g., how many CPUs\nit has or what OS it runs, are constrained by giving the property as\nthe ``kind`` instead, e.g., ``kind: cpu-count`` with a ``min``.",
+      "description": "Something that must be true of a machine before the project runs.\n\nSeven kinds are supported:\n\n- ``app``: an executable that must be on ``PATH``, optionally\n  satisfying a ``version_spec``. ``setup_command`` says how to install\n  it, and is offered in place of any installer Calkit has for it.\n- ``env-var``: an environmental variable that must be defined.\n  ``setup_command`` says how to get a value, e.g., a login flow that\n  prints a token, and is offered before the value is asked for.\n- ``env-var-path``: an environmental variable holding a path that must\n  exist, e.g., to a licensed app that can't be installed for the user.\n  ``search_paths`` lists where it's usually found, to suggest.\n  ``setup_command`` is offered when the search finds nothing.\n- ``setup``: a per-machine precondition that isn't a file---e.g.,\n  the user must have authenticated a CLI like ``gh auth login``.\n  A ``setup`` requirement declares ``check_command`` (a shell command\n  whose exit code determines whether it is satisfied) and\n  ``setup_command`` (run on a TTY when the user agrees, or printed\n  as a fix-it command otherwise). To run either inside a project\n  environment, prefix it with ``calkit xenv -n <env> --``.\n  ``cache_ttl`` skips re-probing slow checks.\n- ``aws-credentials``: valid AWS credentials, optionally for a given\n  ``account_id`` and ``profile``, checked with\n  ``aws sts get-caller-identity``.\n- ``calkit-config``: a value that must be set in the user's Calkit\n  configuration.\n- ``matlab``: MATLAB, optionally of a ``release`` and with\n  ``products``, e.g., toolboxes, which are offered with ``mpm`` when\n  missing.\n- ``font``: a font that must be installed. With a ``path``, it's font\n  files in the project, found by file name in the machine's font\n  folders, and what's missing is offered to be installed for the\n  user. Without one, it's found by its family ``name``, e.g.,\n  'Charis SIL', and can't be installed.\n\nThese name a thing that must be present, so each has a ``name``. The\nproperties of a machine that can't be installed, e.g., how many CPUs\nit has or what OS it runs, are constrained by giving the property as\nthe ``kind`` instead, e.g., ``kind: cpu-count`` with a ``min``.",
       "properties": {
         "account_id": {
           "anyOf": [
@@ -9844,7 +12903,9 @@
             "env-var-path",
             "setup",
             "aws-credentials",
-            "calkit-config"
+            "calkit-config",
+            "matlab",
+            "font"
           ],
           "title": "Kind",
           "type": "string"
@@ -9865,6 +12926,41 @@
           "default": null,
           "title": "Notes"
         },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`, so they can be installed where they're missing. Without one, the font is found by its family 'name'.",
+          "title": "Path"
+        },
+        "products": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB products, e.g., toolboxes, a 'matlab' requirement needs, as MathWorks names them, e.g., 'Parallel Computing Toolbox'.",
+          "title": "Products"
+        },
         "profile": {
           "anyOf": [
             {
@@ -9877,6 +12973,39 @@
           "default": null,
           "description": "AWS profile 'aws-credentials' are checked with, if not the default.",
           "title": "Profile"
+        },
+        "record": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "hash",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.",
+          "title": "Record"
+        },
+        "release": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.",
+          "title": "Release"
         },
         "search_paths": {
           "anyOf": [
@@ -10004,7 +13133,9 @@
             "env-var-path",
             "setup",
             "aws-credentials",
-            "calkit-config"
+            "calkit-config",
+            "matlab",
+            "font"
           ],
           "title": "Kind",
           "type": "string"
@@ -10021,6 +13152,39 @@
           "default": null,
           "title": "Notes"
         },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path"
+        },
+        "products": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Products"
+        },
         "profile": {
           "anyOf": [
             {
@@ -10032,6 +13196,37 @@
           ],
           "default": null,
           "title": "Profile"
+        },
+        "record": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "hash",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "title": "Record"
+        },
+        "release": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Release"
         },
         "search_paths": {
           "anyOf": [
@@ -10308,6 +13503,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -10322,7 +13520,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -10400,6 +13598,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -10410,7 +13611,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -10431,7 +13632,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -10541,7 +13748,7 @@
           "type": "string"
         },
         "period": {
-          "description": "How often the stage runs, i.e., once per this period, e.g., '1 day', '1d', '6 hours', '2w', or 'monthly'. Units are minutes, hours, days, weeks (starting on Monday), months, quarters, and years; 'm' is a minute and 'mo' a month.",
+          "description": "How often the stage runs, i.e., once per this period, e.g., '1 day', '1d', '6 hours', '2w', or 'monthly'. Units are minutes, hours, days, weeks (starting on Monday), half-months (starting on the 1st and 15th), months, quarters, and years; 'm' is a minute and 'mo' a month.",
           "title": "Period",
           "type": "string"
         },
@@ -10656,6 +13863,41 @@
           "default": null,
           "title": "Notes"
         },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`, so they can be installed where they're missing. Without one, the font is found by its family 'name'.",
+          "title": "Path"
+        },
+        "products": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB products, e.g., toolboxes, a 'matlab' requirement needs, as MathWorks names them, e.g., 'Parallel Computing Toolbox'.",
+          "title": "Products"
+        },
         "profile": {
           "anyOf": [
             {
@@ -10668,6 +13910,39 @@
           "default": null,
           "description": "AWS profile 'aws-credentials' are checked with, if not the default.",
           "title": "Profile"
+        },
+        "record": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "hash",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.",
+          "title": "Record"
+        },
+        "release": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.",
+          "title": "Release"
         },
         "search_paths": {
           "anyOf": [
@@ -10745,6 +14020,22 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files the command reads, e.g., scripts it runs, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the command or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -10782,6 +14073,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -10796,7 +14090,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -10843,6 +14137,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -10853,7 +14150,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -10874,7 +14171,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -11002,6 +14305,22 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files the script reads, e.g., scripts it sources, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the script or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -11039,6 +14358,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -11053,7 +14375,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -11100,6 +14422,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -11110,7 +14435,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -11131,7 +14456,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -11582,7 +14913,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -11633,7 +14970,7 @@
       "type": "object"
     },
     "StageIteration": {
-      "description": "A model for the ``iterate_over`` key in a stage definition.\n\nIf ``arg_name`` is a list, ``values`` also must be a list of lists with\neach sublist the length of ``arg_name``.",
+      "description": "A model for the ``iterate_over`` key in a stage definition.\n\nIf ``arg_name`` is a list, ``values`` also must be a list of lists with\neach sublist the length of ``arg_name``, or, when it names two, date\nranges, whose periods' windows give its start and end.\n\nValues can also be rows of a table, e.g., a site's name and location,\neach with the same keys. A stage refers to a row's first value as,\ne.g., ``{site}``, which also names its items, and to the others by\nkey, e.g., ``{site.lat}``.",
       "properties": {
         "arg_name": {
           "anyOf": [
@@ -11649,6 +14986,48 @@
           ],
           "description": "Name(s) of the argument(s) to substitute into the stage's command and paths.",
           "title": "Arg Name"
+        },
+        "exclude": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "type": "object"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Items to leave out, each as the values an item has, by arg name, from this iteration or another of the stage's, e.g., {site: A, start: 2025-03-15}, or for a single 'arg_name', just its value. An item with all of an exclusion's values is left out.",
+          "title": "Exclude"
         },
         "values": {
           "description": "Values over which to iterate.",
@@ -11687,6 +15066,22 @@
                   ]
                 },
                 "type": "array"
+              },
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "type": "object"
               }
             ]
           },
@@ -12002,11 +15397,15 @@
             {
               "discriminator": {
                 "mapping": {
+                  "bun": "#/$defs/BunEnvironment",
                   "conda": "#/$defs/CondaEnvironment",
                   "docker": "#/$defs/DockerEnvironment",
                   "julia": "#/$defs/JuliaEnvironment",
                   "matlab": "#/$defs/MatlabEnvironment",
+                  "matlab-docker": "#/$defs/MatlabDockerEnvironment",
                   "nix": "#/$defs/NixEnvironment",
+                  "npm": "#/$defs/NpmEnvironment",
+                  "octave": "#/$defs/OctaveEnvironment",
                   "pbs": "#/$defs/PBSEnvironment",
                   "pixi": "#/$defs/PixiEnvironment",
                   "renv": "#/$defs/REnvironment",
@@ -12033,6 +15432,12 @@
                   "$ref": "#/$defs/MatlabEnvironment"
                 },
                 {
+                  "$ref": "#/$defs/MatlabDockerEnvironment"
+                },
+                {
+                  "$ref": "#/$defs/OctaveEnvironment"
+                },
+                {
                   "$ref": "#/$defs/PixiEnvironment"
                 },
                 {
@@ -12052,6 +15457,12 @@
                 },
                 {
                   "$ref": "#/$defs/UvVenvEnvironment"
+                },
+                {
+                  "$ref": "#/$defs/NpmEnvironment"
+                },
+                {
+                  "$ref": "#/$defs/BunEnvironment"
                 },
                 {
                   "$ref": "#/$defs/NixEnvironment"
@@ -12272,7 +15683,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -12650,6 +16067,22 @@
           "title": "Packages",
           "type": "array"
         },
+        "pandoc": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Pandoc to include, for Markdown built into PDFs: a version, e.g., '3.12', or true for Calkit's default. Downloaded from pandoc's releases and pinned in the lock.",
+          "title": "Pandoc"
+        },
         "platforms": {
           "anyOf": [
             {
@@ -12694,6 +16127,301 @@
         }
       },
       "title": "TexLiveEnvironment",
+      "type": "object"
+    },
+    "TypstStage": {
+      "additionalProperties": false,
+      "description": "A stage that compiles a Typst document to a PDF.\n\nIt compiles with the project's folder as Typst's root, so the document\nand Calkit's library, written where each of its Typst files imports it\nfrom when the pipeline compiles, read the project's files by their\npaths relative to the project. Its inputs, without being listed, are\nthe Typst files it imports or includes, the library, and the files\nthey read with ``ckvalue``, ``ckfigure``, ``cktable``, and\n``ckinclude``, or with Typst's own functions, e.g., ``image``, given\nthe path as written. A file Calkit's functions read that isn't there\nand nothing makes shows as ``??``, or a placeholder, rather than\nstopping the compile.\n\nTypst comes from the stage's environment, e.g., ``typst`` in a Pixi or\nConda one, or the machine's with ``_system``.",
+      "properties": {
+        "always_run": {
+          "default": false,
+          "description": "Run this stage every time the pipeline is run, even if nothing has changed.",
+          "title": "Always Run",
+          "type": "boolean"
+        },
+        "args": {
+          "default": [],
+          "description": "Extra arguments passed to 'typst compile', e.g., ['--input', 'draft=true'].",
+          "items": {
+            "type": "string"
+          },
+          "title": "Args",
+          "type": "array"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A description of what this stage does.",
+          "title": "Description"
+        },
+        "env_default_setup": {
+          "default": "replace",
+          "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
+          "enum": [
+            "ignore",
+            "replace",
+            "merge"
+          ],
+          "title": "Env Default Setup",
+          "type": "string"
+        },
+        "environment": {
+          "description": "Name of the environment in which to run this stage.",
+          "title": "Environment",
+          "type": "string"
+        },
+        "frozen": {
+          "default": false,
+          "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
+          "title": "Frozen",
+          "type": "boolean"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/EnvVarInput"
+                  },
+                  {
+                    "$ref": "#/$defs/ScheduleInput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
+                    "$ref": "#/$defs/PathInput"
+                  },
+                  {
+                    "$ref": "#/$defs/InputsFromStageOutputs"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": [],
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "title": "Inputs"
+        },
+        "iterate_over": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/StageIteration"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Arguments over which to run this stage multiple times.",
+          "title": "Iterate Over"
+        },
+        "kind": {
+          "const": "typst",
+          "default": "typst",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The stage's name, which must match its key if set.",
+          "title": "Name"
+        },
+        "output_path": {
+          "anyOf": [
+            {
+              "pattern": "(?i)\\.pdf$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to write the PDF to. Defaults to the target's, with a .pdf extension.",
+          "title": "Output Path"
+        },
+        "output_storage": {
+          "anyOf": [
+            {
+              "enum": [
+                "git",
+                "dvc"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "dvc",
+          "description": "Where to store the resulting PDF.",
+          "title": "Output Storage"
+        },
+        "outputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": [],
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
+          "title": "Outputs"
+        },
+        "requirements": {
+          "default": [],
+          "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/SystemNumberRequirement"
+              },
+              {
+                "$ref": "#/$defs/SystemValueRequirement"
+              },
+              {
+                "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
+                "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
+              },
+              {
+                "$ref": "#/$defs/Requirement"
+              },
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/RequirementAttrs"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              }
+            ]
+          },
+          "title": "Requirements",
+          "type": "array"
+        },
+        "scheduler": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StageSchedulerOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+        },
+        "setup": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "title": "Setup"
+        },
+        "slurm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StageSchedulerOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "deprecated": true,
+          "description": "Deprecated name for 'scheduler'; set 'scheduler' instead."
+        },
+        "target_path": {
+          "description": "Path to the .typ file to compile.",
+          "title": "Target Path",
+          "type": "string"
+        },
+        "wdir": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Working directory in which to run, relative to the project root. Note that all other paths in the stage are relative to this.",
+          "title": "Wdir"
+        }
+      },
+      "required": [
+        "environment",
+        "target_path"
+      ],
+      "title": "TypstStage",
       "type": "object"
     },
     "UvEnvironment": {
@@ -13139,6 +16867,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -13153,7 +16884,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -13201,6 +16932,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -13211,7 +16945,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -13232,7 +16966,13 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -13760,7 +17500,13 @@
             "$ref": "#/$defs/SetupRequirement"
           },
           {
+            "$ref": "#/$defs/FontRequirement"
+          },
+          {
             "$ref": "#/$defs/AwsCredentialsRequirement"
+          },
+          {
+            "$ref": "#/$defs/MatlabRequirement"
           },
           {
             "$ref": "#/$defs/Requirement"
@@ -13808,6 +17554,15 @@
       "description": "A short description of the project.",
       "title": "Description"
     },
+    "documents": {
+      "default": [],
+      "description": "The project's documents not yet labeled a publication or presentation.",
+      "items": {
+        "$ref": "#/$defs/Document"
+      },
+      "title": "Documents",
+      "type": "array"
+    },
     "env_vars": {
       "additionalProperties": {
         "type": "string"
@@ -13821,11 +17576,15 @@
       "additionalProperties": {
         "discriminator": {
           "mapping": {
+            "bun": "#/$defs/BunEnvironment",
             "conda": "#/$defs/CondaEnvironment",
             "docker": "#/$defs/DockerEnvironment",
             "julia": "#/$defs/JuliaEnvironment",
             "matlab": "#/$defs/MatlabEnvironment",
+            "matlab-docker": "#/$defs/MatlabDockerEnvironment",
             "nix": "#/$defs/NixEnvironment",
+            "npm": "#/$defs/NpmEnvironment",
+            "octave": "#/$defs/OctaveEnvironment",
             "pbs": "#/$defs/PBSEnvironment",
             "pixi": "#/$defs/PixiEnvironment",
             "renv": "#/$defs/REnvironment",
@@ -13853,6 +17612,12 @@
             "$ref": "#/$defs/MatlabEnvironment"
           },
           {
+            "$ref": "#/$defs/MatlabDockerEnvironment"
+          },
+          {
+            "$ref": "#/$defs/OctaveEnvironment"
+          },
+          {
             "$ref": "#/$defs/PixiEnvironment"
           },
           {
@@ -13872,6 +17637,12 @@
           },
           {
             "$ref": "#/$defs/UvVenvEnvironment"
+          },
+          {
+            "$ref": "#/$defs/NpmEnvironment"
+          },
+          {
+            "$ref": "#/$defs/BunEnvironment"
           },
           {
             "$ref": "#/$defs/NixEnvironment"
@@ -14008,6 +17779,22 @@
                     },
                     {
                       "$ref": "#/$defs/RangeIteration"
+                    },
+                    {
+                      "additionalProperties": {
+                        "anyOf": [
+                          {
+                            "type": "integer"
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "type": "object"
                     }
                   ]
                 },
@@ -14123,7 +17910,13 @@
             "$ref": "#/$defs/SetupRequirement"
           },
           {
+            "$ref": "#/$defs/FontRequirement"
+          },
+          {
             "$ref": "#/$defs/AwsCredentialsRequirement"
+          },
+          {
+            "$ref": "#/$defs/MatlabRequirement"
           },
           {
             "$ref": "#/$defs/Requirement"
@@ -14154,6 +17947,12 @@
       },
       "title": "Results",
       "type": "array"
+    },
+    "show_provenance": {
+      "default": true,
+      "description": "Show where each figure, table, file, and value a Quarto or MyST document shows from the project came from, collapsed under it. Each can turn it off for itself with 'provenance=false'.",
+      "title": "Show Provenance",
+      "type": "boolean"
     },
     "showcase": {
       "anyOf": [
@@ -14212,6 +18011,15 @@
         "$ref": "#/$defs/Subproject"
       },
       "title": "Subprojects",
+      "type": "array"
+    },
+    "syncs": {
+      "default": [],
+      "description": "Files that can also be edited somewhere else, which 'calkit sync' keeps the same in both places.",
+      "items": {
+        "$ref": "#/$defs/GoogleDocsSync"
+      },
+      "title": "Syncs",
       "type": "array"
     },
     "tables": {

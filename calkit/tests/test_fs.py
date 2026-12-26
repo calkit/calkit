@@ -1,12 +1,16 @@
 """Tests for the Calkit filesystem implementation."""
 
+import http.server
 import os
 import subprocess
+import threading
 import uuid
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 from requests.exceptions import HTTPError, Timeout
 
 import calkit
@@ -869,3 +873,36 @@ def test_box_transfers(tmp_path: Path) -> None:
             box_fs.get_file(
                 f"ck://owner/project/{d_path}", str(tmp_path / "out" / "d2")
             )
+
+
+def test_put_empty_file_is_not_chunked(tmp_path: Path) -> None:
+    sent = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_PUT(self) -> None:
+            sent.append(dict(self.headers))
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    local_file = tmp_path / "empty.js"
+    local_file.touch()
+    fs = ckfs.CalkitFileSystem.__new__(ckfs.CalkitFileSystem)
+    fs._session = requests.Session()
+    with http.server.HTTPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        access = {
+            "kind": "presigned-url",
+            "url": f"http://127.0.0.1:{server.server_port}/upload",
+        }
+        with open(local_file, "rb") as f:
+            resp = fs._execute_operation(
+                {"access": access}, "put", file_obj=f, file_size=0
+            )
+        server.shutdown()
+    assert resp.status_code == 200
+    assert sent[0]["Content-Length"] == "0"
+    assert "Transfer-Encoding" not in sent[0]

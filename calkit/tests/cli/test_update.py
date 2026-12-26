@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -233,7 +234,7 @@ def test_update_dataset(tmp_dir):
     assert info.datasets[0].imported_from.date == date(2026, 1, 2)
 
 
-def test_update_github_actions(tmp_dir):
+def test_update_github_actions(tmp_dir, monkeypatch):
     subprocess.check_call(["calkit", "init"])
     workflow_dir = os.path.join(".github", "workflows")
     ref = calkit.resources.get_action_ref()
@@ -321,6 +322,65 @@ def test_update_github_actions(tmp_dir):
         workflow = calkit.ryaml.load(f)
     assert workflow["on"] == {"push": None, "workflow_dispatch": None}
     assert workflow["jobs"]["main"]["steps"][-1] == {"run": "echo custom"}
+    # Every workflow that uses a Calkit action is repinned, not only the
+    # first by name, but triggers are only set on the one that runs the
+    # pipeline, which is the one Calkit writes
+    with open(out_fpath, "w") as f:
+        f.write(updated_txt.replace(ref, "calkit/calkit/actions/run@v0.1.0"))
+    pages_fpath = os.path.join(workflow_dir, "pages.yml")
+    pages_txt = custom_txt.replace("jobs:", "on: push\njobs:")
+    with open(pages_fpath, "w") as f:
+        f.write(pages_txt)
+    monkeypatch.setattr(calkit.resources, "ACTION_NAMES", ["run", "check"])
+    check_fpath = os.path.join(workflow_dir, "check.yml")
+    check_txt = (
+        "on: pull_request\n"
+        "jobs:\n"
+        "  check:\n"
+        "    steps:\n"
+        "      - uses: calkit/calkit/actions/check@v0.1.0\n"
+    )
+    with open(check_fpath, "w") as f:
+        f.write(check_txt)
+    assert (
+        runner.invoke(
+            update_app, ["github-actions", "--on", "workflow_dispatch"]
+        ).exit_code
+        == 0
+    )
+    with open(out_fpath) as f:
+        txt = f.read()
+    assert ref in txt
+    assert calkit.ryaml.load(txt)["on"] == {"workflow_dispatch": None}
+    with open(pages_fpath) as f:
+        assert f.read() == pages_txt.replace("calkit/run-action@v2", ref)
+    with open(check_fpath) as f:
+        assert f.read() == check_txt.replace(
+            "check@v0.1.0", "check@" + ref.partition("@")[2]
+        )
+    assert not repo.git.status(
+        "--porcelain", out_fpath, pages_fpath, check_fpath
+    )
+    # Without that one, which runs the pipeline is ambiguous, so triggers
+    # aren't set on either, but they're still repinned
+    os.rename(out_fpath, os.path.join(workflow_dir, "run.yml"))
+    result = runner.invoke(update_app, ["github-actions", "--on", "push"])
+    assert result.exit_code != 0
+    assert "(pages.yml, run.yml)" in result.output
+    assert runner.invoke(update_app, ["github-actions"]).exit_code == 0
+    assert not os.path.isfile(out_fpath)
+    # A run-calkit.yml that doesn't run the action isn't replaced by one
+    # that does
+    os.remove(os.path.join(workflow_dir, "run.yml"))
+    os.remove(pages_fpath)
+    with open(out_fpath, "w") as f:
+        f.write(check_txt)
+    result = runner.invoke(update_app, ["github-actions"])
+    assert result.exit_code != 0
+    assert "doesn't run the Calkit action" in result.output
+    assert "Writing" not in result.output
+    with open(out_fpath) as f:
+        assert f.read() == check_txt
 
 
 def test_update_uv_env(tmp_dir):
@@ -852,7 +912,7 @@ def test_update_hub_creates_repo(tmp_dir, tmp_path_factory, monkeypatch):
             }
         if path not in existing:
             raise RuntimeError("404: Not found")
-        return {}
+        return {"git_repo_url": remote["url"]}
 
     remote_names: list[str] = []
 
@@ -1113,6 +1173,11 @@ def test_update_path_storage(tmp_dir, tmp_path_factory):
     def update(*args: str):
         return runner.invoke(update_app, ["path-storage", *args])
 
+    def last_commit() -> tuple[str, list[str]]:
+        out = git("show", "--pretty=%s", "--name-only", "--no-renames")
+        subject, *paths = [line for line in out.splitlines() if line]
+        return subject, sorted(paths)
+
     def outputs() -> list:
         stage = calkit.load_calkit_info()["pipeline"]["stages"]["make"]
         return list(stage["outputs"])
@@ -1182,6 +1247,8 @@ def test_update_path_storage(tmp_dir, tmp_path_factory):
     assert not git("ls-files", "--", "figs").strip()
     # A Git-stored output moves to DVC without its stage rerunning, and its
     # storage goes back to the default rather than being spelled out
+    shutil.copy("out.txt", "my copy.txt")
+    git("add", "my copy.txt")
     result = update("out.txt", "--to", "dvc")
     assert result.exit_code == 0, result.output
     assert outputs() == ["out.txt", "other.txt"]
@@ -1190,16 +1257,22 @@ def test_update_path_storage(tmp_dir, tmp_path_factory):
     assert "up to date" in subprocess.check_output(
         ["dvc", "status", "make"], text=True
     )
-    git("add", "-A")
-    git("commit", "-qm", "To DVC")
+    # What it changed is committed, including the ignore rule, but nothing
+    # else that's staged, even a copy Git would call a rename
+    assert last_commit() == (
+        "Move out.txt to DVC",
+        [".gitignore", "calkit.yaml", "dvc.yaml", "out.txt"],
+    )
+    assert git("status", "--porcelain").splitlines() == ['A  "my copy.txt"']
+    git("commit", "-qm", "Copy")
     # A stage's outputs are relative to its working directory
     result = update("sub/out.txt", "--to", "dvc")
     assert result.exit_code == 0, result.output
     stage = calkit.load_calkit_info()["pipeline"]["stages"]["sub"]
     assert list(stage["outputs"]) == ["out.txt"]
     assert not git("ls-files", "--", "sub/out.txt").strip()
-    git("add", "-A")
-    git("commit", "-qm", "Sub to DVC")
+    assert last_commit()[0] == "Move sub/out.txt to DVC"
+    assert not git("status", "--porcelain").strip()
     # Back to Git, with outputs and a file added on its own, which leaves
     # none of them ignored or still tracked by DVC
     result = update("out.txt", "other.txt", "data.csv", "--to", "git")
@@ -1208,20 +1281,32 @@ def test_update_path_storage(tmp_dir, tmp_path_factory):
     for path in ["out.txt", "other.txt", "data.csv"]:
         assert git("ls-files", "--", path).strip() == path
     assert not os.path.isfile("data.csv.dvc")
-    git("commit", "-qam", "To Git")
+    subject, committed = last_commit()
+    assert subject == "Move 3 paths to Git"
+    assert {"out.txt", "other.txt", "data.csv", "data.csv.dvc"} <= set(
+        committed
+    )
+    assert not git("status", "--porcelain").strip()
     # And the file on its own back to DVC
     result = update("data.csv", "--to", "dvc")
     assert result.exit_code == 0, result.output
     assert os.path.isfile("data.csv.dvc")
     assert not git("ls-files", "--", "data.csv").strip()
-    git("commit", "-qam", "To DVC again")
+    assert last_commit() == (
+        "Move data.csv to DVC",
+        [".gitignore", "data.csv", "data.csv.dvc"],
+    )
     # A file tracked by both is repaired rather than skipped
     git("add", "-f", "data.csv")
     git("commit", "-qm", "Track it twice")
     result = update("data.csv", "--to", "dvc")
     assert result.exit_code == 0, result.output
     assert not git("ls-files", "--", "data.csv").strip()
-    git("commit", "-qm", "Repair")
+    assert last_commit() == ("Move data.csv to DVC", ["data.csv"])
+    # Which leaves nothing to commit the next time
+    result = update("data.csv", "--to", "dvc")
+    assert result.exit_code == 0, result.output
+    assert "No changes to commit" in result.output
     # A .gitignore with changes of its own isn't staged, since that would
     # commit them too, and when DVC's autostage, which 'calkit add' turned
     # on, stages it anyway, that's said
@@ -1231,6 +1316,30 @@ def test_update_path_storage(tmp_dir, tmp_path_factory):
     assert result.exit_code == 0, result.output
     assert "check them before committing" in result.output
     assert "/notes.txt" in open(".gitignore").read()
+    assert last_commit() == (
+        "Move notes.txt to DVC",
+        ["notes.txt", "notes.txt.dvc"],
+    )
+    assert "# Mine" not in git("show", "HEAD:.gitignore")
+    git("commit", "-qam", "Ignore")
+    # Left staged if asked, or during a merge, which a commit would end
+    head = git("rev-parse", "HEAD")
+    result = update("out.txt", "--to", "dvc", "--no-commit")
+    assert result.exit_code == 0, result.output
+    assert "Commit calkit.yaml and dvc.yaml" in result.output
+    assert git("rev-parse", "HEAD") == head
+    assert "D  out.txt" in git("status", "--porcelain").splitlines()
+    git("commit", "-qam", "To DVC by hand")
+    git("checkout", "-qb", "other")
+    git("commit", "-q", "--allow-empty", "-m", "Other")
+    git("checkout", "-q", "-")
+    git("merge", "-q", "--no-ff", "--no-commit", "other")
+    head = git("rev-parse", "HEAD")
+    result = update("data.csv", "--to", "git")
+    assert result.exit_code == 0, result.output
+    assert "merge is in progress" in result.output
+    assert git("rev-parse", "HEAD") == head
+    git("commit", "-qm", "Merge other")
     # A path a stage's kind implies, here a LaTeX PDF, is set where that
     # stage declares it; recording it in DVC is refused while the stage is
     # out of date, since that would pass it off as current
@@ -1295,8 +1404,17 @@ def test_update_path_storage(tmp_dir, tmp_path_factory):
     subprocess.check_call(["calkit", "run"])
     git("add", "-A")
     git("commit", "-qm", "Set up")
+    with open("../top.txt", "w") as f:
+        f.write("x")
+    git("add", "../top.txt")
     result = update("out.txt", "notes.txt", "--to", "dvc")
     assert result.exit_code == 0, result.output
+    subject, committed = last_commit()
+    assert subject == "Move 2 paths to DVC"
+    assert {"proj/out.txt", "proj/notes.txt.dvc", "proj/.gitignore"} <= set(
+        committed
+    )
+    assert git("diff", "--staged", "--name-only").split() == ["top.txt"]
     assert not git("ls-files", "--", "out.txt", "notes.txt").strip()
     assert git("ls-files", "--", "notes.txt.dvc").strip() == "notes.txt.dvc"
     result = update("out.txt", "notes.txt", "--to", "git")
@@ -1630,3 +1748,151 @@ def test_update_license(tmp_dir):
     )
     assert res.returncode != 0
     assert "--copyright-holder" in res.stderr
+
+
+def test_update_hub_in_a_repo_folder(tmp_dir, monkeypatch):
+    import calkit.dvc
+    import calkit.hub
+
+    def git(*args, cwd="."):
+        return subprocess.check_output(["git", *args], cwd=cwd, text=True)
+
+    posted: list[dict] = []
+    on_hub: list[dict] = []
+    taken: set[str] = set()
+
+    def post(path, json=None, **kwargs):
+        posted.append(json)
+        if json["name"] in taken:
+            raise RuntimeError(f"409: Name '{json['name']}' is already used")
+        return {"owner_account_name": "someone", "name": json["name"]}
+
+    def get(path, params=None, allow_login=True, **kwargs):
+        if path == "/user":
+            return {"github_username": "someone"}
+        if path == "/projects":
+            return {"data": list(on_hub), "count": len(on_hub)}
+        raise RuntimeError("404: Not found")
+
+    def get_late(path, params=None, allow_login=True, **kwargs):
+        if path == "/projects" and lookups_left[0] == 0:
+            lookups_left[0] += 1
+            return {"data": [], "count": 0}
+        return get(path, params=params, allow_login=allow_login, **kwargs)
+
+    def post_occupied(path, json=None, **kwargs):
+        posted.append(json)
+        raise RuntimeError(f"409: A project already exists at '{folder}'")
+
+    monkeypatch.setattr(calkit.hub, "post", post)
+    monkeypatch.setattr(calkit.hub, "get", get)
+    monkeypatch.setattr(calkit.hub, "get_hub_url", lambda: "https://hub.test")
+    monkeypatch.setattr(calkit.dvc, "configure_remote", lambda: "calkit")
+    monkeypatch.setattr(
+        calkit.dvc, "set_remote_auth", lambda remote_name: None
+    )
+    top = os.getcwd()
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "test@test.com")
+    git("config", "user.name", "Test")
+    with open("calkit.yaml", "w") as f:
+        f.write("name: root\ntitle: Root\n")
+    folder = os.path.join("examples", "demo")
+    os.makedirs(os.path.join(folder, ".dvc"))
+    with open(os.path.join(folder, ".dvc", "config"), "w") as f:
+        f.write("")
+    with open(os.path.join(folder, "calkit.yaml"), "w") as f:
+        f.write("name: demo\ntitle: Demo\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "Start")
+    os.chdir(folder)
+    # A folder of a repo with no remote isn't offered a repo of its own
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code != 0
+    assert "add one to the repo" in result.output
+    assert posted == []
+    # With one, the hub adopts it, and is told which folder the project is
+    # in, even though the repo's root project is already there
+    git("remote", "add", "origin", "git@github.com:someone/mono.git")
+    mono = "https://github.com/someone/mono"
+    on_hub.append(
+        {"owner_account_name": "someone", "name": "root", "git_repo_url": mono}
+    )
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code == 0, result.output
+    assert posted[-1]["path"] == "examples/demo"
+    assert posted[-1]["git_repo_exists"] is True
+    assert posted[-1]["git_repo_url"] == "https://github.com/someone/mono"
+    # What's committed is this folder's, not the repo root's
+    assert git("status", "--porcelain", cwd=top) == ""
+    committed = git("show", "--name-only", "--format=", "HEAD").split()
+    assert "examples/demo/calkit.yaml" in committed
+    assert "calkit.yaml" not in committed
+    assert calkit.load_calkit_info()["hub"] == "https://hub.test"
+    with open(os.path.join(top, "calkit.yaml")) as f:
+        assert f.read() == "name: root\ntitle: Root\n"
+    # Once the folder's project is on the hub it's connected to, not made
+    on_hub.append(
+        {
+            "owner_account_name": "someone",
+            "name": "demo",
+            # As the hub has it, whatever the separator here
+            "path": "examples/demo",
+            "git_repo_url": mono,
+        }
+    )
+    with open("calkit.yaml", "w") as f:
+        f.write("name: demo\ntitle: Demo\n")
+    n_posted = len(posted)
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code == 0, result.output
+    assert "already exists" in result.output
+    assert len(posted) == n_posted
+    # The repo root is still the root, with no path sent
+    os.chdir(top)
+    on_hub.clear()
+    result = runner.invoke(
+        update_app, ["hub", "https://hub.test", "--no-commit"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "path" not in posted[-1]
+    # A name its owner already uses elsewhere is another project's, so
+    # connecting fails rather than sharing that project's storage
+    os.chdir(folder)
+    taken.add("demo")
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code != 0
+    assert "is another project" in result.output
+    # Listed as a subproject of the repo's root, it's on the hub with that
+    taken.clear()
+    with open(os.path.join(top, "calkit.yaml"), "a") as f:
+        f.write("subprojects:\n  - path: examples/demo\n")
+    n_posted = len(posted)
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code != 0
+    assert "subproject" in result.output
+    assert len(posted) == n_posted
+    # Unless the hub has it as a project of its own, e.g., one made before
+    # subprojects were nested, which it's connected to
+    on_hub.append(
+        {
+            "owner_account_name": "someone",
+            "name": "demo",
+            "path": "examples/demo",
+            "git_repo_url": mono,
+        }
+    )
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code == 0, result.output
+    assert len(posted) == n_posted
+    # A folder the hub has a project for, e.g., one a push just added, which
+    # the first lookup missed, is connected to once creating it says so
+    with open(os.path.join(top, "calkit.yaml"), "w") as f:
+        f.write("name: root\ntitle: Root\n")
+    lookups_left = [0]
+    monkeypatch.setattr(calkit.hub, "get", get_late)
+    monkeypatch.setattr(calkit.hub, "post", post_occupied)
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code == 0, result.output
+    assert "already exists" in result.output
+    assert calkit.load_calkit_info()["name"] == "demo"

@@ -199,7 +199,7 @@ There are three kinds of outputs:
   so use `.pdf` if you want it sharp in a paper.
 - **Table:** A DataFrame, a list of rows,
   or whatever the cell displays, e.g., `df.head()` on its last line.
-  It can be saved as LaTeX (`.tex`, for `\cktable`), CSV, Markdown, or JSON.
+  It can be saved as LaTeX (`.tex`), CSV (both for `\cktable`), Markdown, or JSON.
 
 In VS Code or JupyterLab, click **Save as Calkit Output**
 in the cell's toolbar.

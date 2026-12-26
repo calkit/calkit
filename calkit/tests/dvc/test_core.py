@@ -134,7 +134,7 @@ def test_record_stage_output_dvc_file(tmp_dir):
     subprocess.check_call(["dvc", "remote", "add", "-d", "store", "../store"])
     subprocess.check_call(["dvc", "push", "-q"])
     shutil.rmtree("sub/data")
-    calkit.overleaf.rmtree(".dvc/cache")
+    calkit.git.rmtree(".dvc/cache")
     subprocess.check_call(["dvc", "pull", "-q"])
     with open("sub/data/y.txt") as f:
         assert f.read() == "y"
@@ -167,7 +167,7 @@ def test_record_stage_output_dvc_file(tmp_dir):
         os.remove("dvc.lock")
 
 
-def test_hash_directory():
+def test_hash_directory(tmp_path):
     this_dir = os.path.dirname(__file__)
     fpath = os.path.join(this_dir, "..", "..", "..", "test", "dvc-md5-dir")
     res = calkit.dvc.hash_directory(fpath)
@@ -175,6 +175,35 @@ def test_hash_directory():
     assert res["size"] == 1226
     assert res["hash"] == "md5"
     assert res["md5"] == "ca2ffab71e00d528b974e583d789ec97.dir"
+    # Files are listed by path, as DVC lists them, not in walk order, which
+    # puts b.txt before a/x.txt, with the hash DVC recorded for these, written
+    # as bytes so Windows doesn't turn their newlines into CRLF
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b.txt").write_bytes(b"1\n")
+    (tmp_path / "a" / "x.txt").write_bytes(b"2\n")
+    (tmp_path / "a.txt").write_bytes(b"3\n")
+    res = calkit.dvc.hash_directory(str(tmp_path))
+    assert res["nfiles"] == 3
+    assert res["md5"] == "c5563ca380e227bf514dd3f9ea5c9733.dir"
+
+
+def test_hash_directory_leaves_out_dvcignored_files(tmp_path, monkeypatch):
+    # A folder DVC tracks hashes the same once bytecode appears in it, if
+    # .dvcignore excludes the bytecode, as DVC leaves it out of its hash
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".dvc").mkdir()
+    pkg = tmp_path / "src" / "pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "mod.py").write_bytes(b"x = 1\n")
+    before = calkit.dvc.hash_directory("src/pkg")
+    (pkg / "__pycache__").mkdir()
+    (pkg / "__pycache__" / "mod.cpython-312.pyc").write_bytes(b"\0")
+    assert calkit.dvc.hash_directory("src/pkg")["nfiles"] == 2
+    (tmp_path / ".dvcignore").write_text("/src/pkg/**/__pycache__/\n")
+    after = calkit.dvc.hash_directory("src/pkg")
+    assert after["nfiles"] == 1
+    assert after["md5"] == before["md5"]
+    assert after["path"] == "src/pkg"
 
 
 def test_frozen_stage_reproduce_warning_is_suppressed(caplog):
@@ -688,6 +717,14 @@ def test_run_dvc_command_lock_timeout(monkeypatch):
     rc = calkit.dvc.run_dvc_command(["pull"])
     assert rc == 0
     assert seen["timeout"] == base
+
+
+def test_run_dvc_command_restores_wdir(tmp_dir: str) -> None:
+    os.makedirs("sub")
+    prev_wdir = os.getcwd()
+    assert calkit.dvc.run_dvc_command(["version"], cwd="sub") == 0
+    assert calkit.dvc.run_dvc_command(["--cd", "sub", "version"]) == 0
+    assert os.getcwd() == prev_wdir
 
 
 def test_init_detects_subdir(tmp_path, monkeypatch):
@@ -1219,6 +1256,23 @@ def test_get_git_output_paths(tmp_dir: str) -> None:
     # An iterated stage's are found in DVC's index, once compiled
     assert get_paths() == expected
     calkit.pipeline.to_dvc(write=True)
+    # Alongside a file added to DVC, whose stage has no name
+    with open("raw.bin", "w") as f:
+        f.write("raw")
+    with open("raw.bin.dvc", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "outs": [
+                    {
+                        "md5": calkit.get_md5("raw.bin"),
+                        "size": 3,
+                        "hash": "md5",
+                        "path": "raw.bin",
+                    }
+                ]
+            },
+            f,
+        )
     dvc_repo = calkit.dvc.get_dvc_repo()
     try:
         assert get_paths(dvc_repo) == expected | {
@@ -1546,3 +1600,193 @@ def test_running_processes_in_project_below_dvc_root(tmp_dir):
     finally:
         proc.terminate()
         proc.wait()
+
+
+def test_running_processes_leave_out_readers(tmp_dir):
+    import json
+    import time
+
+    from calkit.dvc.core import _rwlock_holder_is_live
+
+    with open("holder.py", "w") as f:
+        f.write("import time\ntime.sleep(120)\n")
+    # As DVC records them, from sys.argv: a status check, e.g., an editor's,
+    # and a run between stages, each holding only read locks
+    cmds = ["holder.py status --json", "holder.py run --force"]
+    procs = [subprocess.Popen([sys.executable, *cmd.split()]) for cmd in cmds]
+    try:
+        deadline = time.monotonic() + 10
+        for proc, cmd in zip(procs, cmds):
+            while not _rwlock_holder_is_live(proc.pid, cmd):
+                assert time.monotonic() < deadline, "Lock holder never started"
+                time.sleep(0.05)
+        os.makedirs(os.path.join(".dvc", "tmp"))
+        dep = os.path.abspath("dep.txt")
+        entries = [
+            {"pid": proc.pid, "cmd": cmd} for proc, cmd in zip(procs, cmds)
+        ]
+        with open(os.path.join(".dvc", "tmp", "rwlock"), "w") as f:
+            json.dump({"read": {dep: entries}}, f)
+        assert calkit.dvc.get_running_pipeline_processes() == [entries[1]]
+        # One that writes is reported whatever its command
+        out = os.path.abspath("out.txt")
+        with open(os.path.join(".dvc", "tmp", "rwlock"), "w") as f:
+            json.dump({"read": {dep: entries}, "write": {out: entries[0]}}, f)
+        assert calkit.dvc.get_running_pipeline_processes() == entries
+    finally:
+        for proc in procs:
+            proc.terminate()
+            proc.wait()
+
+
+def test_rwlock_holder_runs_stages() -> None:
+    from calkit.dvc.core import _rwlock_holder_runs_stages
+
+    for cmd, runs in [
+        ("/usr/bin/calkit run", True),
+        ("/usr/bin/calkit run --force a b", True),
+        ("/usr/bin/calkit xr script.py", True),
+        ("/usr/bin/calkit dvc repro", True),
+        ("/lib/dvc/__main__.py repro --single-item sweep@1", True),
+        ("/usr/bin/dvc -q --cd sub exp run", True),
+        ("/usr/bin/calkit -C sub run stage", True),
+        ("/usr/bin/calkit --directory sub -v xr script.py", True),
+        ("/usr/bin/calkit --directory=sub run", True),
+        ("/usr/bin/calkit --use-version 0.55.2 run", True),
+        ("/usr/bin/calkit -C run status", False),
+        ("/usr/bin/calkit status --json -c pipeline", False),
+        ("/usr/bin/calkit list datasets --json", False),
+        ("/usr/bin/calkit dvc status", False),
+        ("/usr/bin/calkit describe file run", False),
+        ("/usr/bin/calkit", False),
+        ("", False),
+    ]:
+        assert _rwlock_holder_runs_stages(cmd) is runs, cmd
+
+
+def test_implied_remotes(tmp_dir: str) -> None:
+    def write(path: str, text: str) -> None:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    def init(path: str) -> None:
+        subprocess.check_call(["dvc", "init", "-q", "--subdir"], cwd=path)
+
+    subprocess.check_call(["git", "init", "-q"])
+    write(
+        "calkit.yaml",
+        "owner: o\nname: top\nsubprojects:\n  - path: subs/isolated\n",
+    )
+    write("subs/isolated/calkit.yaml", "name: isolated\n")
+    write("examples/a/calkit.yaml", "owner: o\nname: a\nhub: calkit.io\n")
+    write("examples/b/calkit.yaml", "owner: o\nname: b\n")
+    subprocess.check_call(["dvc", "init", "-q"])
+    for path in ["subs/isolated", "examples/a", "examples/b"]:
+        init(path)
+    # Only a project naming a hub implies a remote, its own, and never the
+    # one of the project whose repo it's in
+    subprocess.check_call(
+        ["dvc", "remote", "add", "-q", "-d", "mine", "s3://bucket/path"]
+    )
+    assert calkit.dvc.get_remotes() == {"mine": "s3://bucket/path"}
+    assert calkit.dvc.get_remotes("examples/a") == {"calkit": "ck://o/a"}
+    assert calkit.dvc.get_remotes("examples/b") == {}
+    assert calkit.dvc.get_remotes("examples/a", include_implied=False) == {}
+    config = calkit.dvc.get_dvc_repo("examples/a").config
+    assert config["core"]["remote"] == "calkit"
+    with open("examples/a/.dvc/config") as f:
+        assert "ck://" not in f.read()
+    # A subproject shares its superproject's
+    assert calkit.dvc.get_remotes("subs/isolated") == {
+        "mine": "s3://bucket/path"
+    }
+    config = calkit.dvc.get_dvc_repo("subs/isolated").config
+    assert config["core"]["remote"] == "mine"
+    # Including one it implies
+    subprocess.check_call(["dvc", "remote", "remove", "-q", "mine"])
+    write(
+        "calkit.yaml",
+        "owner: o\nname: top\nhub: calkit.io\n"
+        "subprojects:\n  - path: subs/isolated\n",
+    )
+    assert calkit.dvc.get_remotes("subs/isolated") == {"calkit": "ck://o/top"}
+    # One added for imports is only for reading another project's data
+    subprocess.check_call(
+        ["dvc", "remote", "add", "-q", "x:y", "s3://other"], cwd="examples/a"
+    )
+    config = calkit.dvc.get_dvc_repo("examples/a").config
+    assert config["core"]["remote"] == "calkit"
+    assert set(config["remote"]) == {"calkit", "x:y"}
+    subprocess.check_call(
+        ["dvc", "remote", "remove", "-q", "x:y"], cwd="examples/a"
+    )
+    # Its own name is needed, since the Git remote names the project at the
+    # top of the repo
+    subprocess.check_call(
+        ["git", "remote", "add", "origin", "https://github.com/o/top"]
+    )
+    write("examples/b/calkit.yaml", "hub: calkit.io\n")
+    assert calkit.dvc.get_remotes("examples/b") == {}
+    # A neighbor's subproject has the neighbor's, not that of the DVC repo
+    # the neighbor is below
+    write(
+        "examples/c/calkit.yaml",
+        "owner: o\nname: c\nhub: calkit.io\nsubprojects:\n  - path: sub\n",
+    )
+    write("examples/c/sub/calkit.yaml", "name: sub\n")
+    init("examples/c/sub")
+    assert calkit.dvc.get_remotes("examples/c/sub") == {"calkit": "ck://o/c"}
+    # An HTTP remote a subproject shares isn't in its own config
+    assert calkit.dvc.get_remotes("subs/isolated", include_implied=False) == {}
+    # A configured remote wins
+    subprocess.check_call(
+        ["dvc", "remote", "add", "-q", "-d", "own", "s3://own/path"],
+        cwd="examples/a",
+    )
+    assert calkit.dvc.get_remotes("examples/a") == {"own": "s3://own/path"}
+    subprocess.check_call(
+        ["dvc", "remote", "remove", "-q", "own"], cwd="examples/a"
+    )
+    # As does keeping data on this machine
+    write(os.path.join("examples/a", calkit.dvc.DECLINED_STORAGE_PATH), "")
+    assert calkit.dvc.get_remotes("examples/a") == {}
+
+
+def test_find_project_needing_repo(tmp_dir: str) -> None:
+    def write(path: str, text: str) -> None:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    subprocess.check_call(["git", "init", "-q"])
+    subprocess.check_call(["dvc", "init", "-q"])
+    write("examples/a/calkit.yaml", "name: a\n")
+    # The folder above isn't a project
+    assert calkit.dvc.find_project_needing_repo("examples/a") is None
+    write("calkit.yaml", "name: top\nsubprojects:\n  - path: sub\n")
+    write("sub/calkit.yaml", "name: sub\n")
+    assert calkit.dvc.find_project_needing_repo(
+        "examples/a"
+    ) == os.path.realpath("examples/a")
+    assert calkit.dvc.find_project_needing_repo("sub") is None
+    assert calkit.dvc.find_project_needing_repo(".") is None
+    # Wherever in the project it's asked
+    os.makedirs("examples/a/scripts")
+    for path in ["examples/a/scripts", "examples/a/sub"]:
+        os.makedirs(path, exist_ok=True)
+        found = calkit.dvc.find_project_needing_repo(path)
+        assert found == os.path.realpath("examples/a")
+    write("examples/a/calkit.yaml", "name: a\nsubprojects: [{path: sub}]\n")
+    write("examples/a/sub/calkit.yaml", "name: sub\n")
+    found = calkit.dvc.find_project_needing_repo("examples/a/sub")
+    assert found == os.path.realpath("examples/a")
+    # One that already uses the repo keeps using it
+    write("examples/a/data/raw.csv.dvc", "outs: []\n")
+    assert calkit.dvc.find_project_needing_repo("examples/a") is None
+    os.remove("examples/a/data/raw.csv.dvc")
+    write("examples/a/dvc.lock", "schema: '2.0'\n")
+    assert calkit.dvc.find_project_needing_repo("examples/a") is None
+    os.remove("examples/a/dvc.lock")
+    subprocess.check_call(["dvc", "init", "-q", "--subdir"], cwd="examples/a")
+    assert calkit.dvc.find_project_needing_repo("examples/a") is None

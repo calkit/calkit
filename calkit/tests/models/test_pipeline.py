@@ -1,6 +1,7 @@
 """Tests for ``calkit.models.pipeline``."""
 
 import base64
+import datetime
 import json
 import os
 import re
@@ -13,6 +14,10 @@ from pydantic import ValidationError
 from calkit.models.io import PathOutput
 from calkit.models.pipeline import (
     GimpExportStage,
+    GoogleDocsExportStage,
+    GoogleDrawingsExportStage,
+    GoogleSheetsExportStage,
+    GoogleSlidesExportStage,
     InkscapeExportStage,
     JsonToLatexStage,
     JuliaCommandStage,
@@ -25,6 +30,8 @@ from calkit.models.pipeline import (
     MarkdownStage,
     MatlabCommandStage,
     MatlabScriptStage,
+    MermaidExportStage,
+    MystStage,
     NotebookCellOutput,
     Pipeline,
     PptxExportStage,
@@ -33,6 +40,7 @@ from calkit.models.pipeline import (
     ReferencesCheckStage,
     ShellScriptStage,
     StageIteration,
+    TypstStage,
     WordToPdfStage,
     quote_arg,
     quote_literal_arg,
@@ -196,6 +204,159 @@ def test_wordtopdfstage():
     )
 
 
+def test_google_export_stages():
+    url = "https://docs.google.com/presentation/d/1AbCdEfGhIjKlMnOpQrStUv/edit"
+    s = GoogleSlidesExportStage(
+        name="export-poster",
+        url=url,
+        inputs=["figures/rates.png", "data/rates.csv"],
+        outputs=["poster/poster.pdf", "poster/poster.pptx"],
+    )
+    sd = s.to_dvc()
+    # Only the images among its inputs are put in it, and the rest may hold
+    # values or tables it shows
+    assert sd["cmd"] == (
+        f"calkit export google-slides {url} -o poster/poster.pdf "
+        "-o poster/poster.pptx --figure figures/rates.png "
+        "--input data/rates.csv"
+    )
+    # Editing the presentation or an input puts it out of date
+    assert sd["deps"] == [
+        "figures/rates.png",
+        "data/rates.csv",
+        ".calkit/google/1AbCdEfGhIjKlMnOpQrStUv.json",
+    ]
+    # Outputs are kept while it runs, so an unchanged export can be kept,
+    # and what it shows is recorded in Git
+    components_path = ".calkit/google/1AbCdEfGhIjKlMnOpQrStUv-components.json"
+    assert sd["outs"] == [
+        {"poster/poster.pdf": {"persist": True}},
+        {"poster/poster.pptx": {"persist": True}},
+        {components_path: {"cache": False, "persist": True}},
+    ]
+    s2 = GoogleSlidesExportStage(
+        url=url, outputs=[{"path": "poster.pdf", "storage": "git"}]
+    )
+    assert s2.dvc_outs[0] == {"poster.pdf": {"cache": False, "persist": True}}
+    assert s.to_ck_dict() == {
+        "kind": "google-slides-export",
+        "name": "export-poster",
+        "url": url,
+        "inputs": ["figures/rates.png", "data/rates.csv"],
+        "outputs": ["poster/poster.pdf", "poster/poster.pptx"],
+    }
+    # Run from a wdir, it still records the edit under the project
+    s = GoogleSlidesExportStage(url=url, outputs=["poster.pdf"], wdir="poster")
+    edit_time_path = "../.calkit/google/1AbCdEfGhIjKlMnOpQrStUv.json"
+    assert s.dvc_deps == [edit_time_path]
+    assert s.dvc_cmd.endswith(
+        f"--edit-time-path {edit_time_path} --components-path "
+        "../.calkit/google/1AbCdEfGhIjKlMnOpQrStUv-components.json"
+    )
+    # Slides exported as figures are outputs with their slides
+    s = GoogleSlidesExportStage(
+        name="export-figures",
+        url=url,
+        inputs=["figures/rates.png"],
+        outputs=[
+            {"path": "figures/setup.pdf", "slide": "g2c3_0_12"},
+            {"path": "figures/setup.png", "slide": "p"},
+        ],
+    )
+    sd = s.to_dvc()
+    # Only exporting slides, it doesn't record what the presentation shows,
+    # so other stages exporting slides of it, or all of it, can
+    assert sd["outs"] == [
+        {"figures/setup.pdf": {"cache": True, "persist": True}},
+        {"figures/setup.png": {"cache": True, "persist": True}},
+    ]
+    assert sd["cmd"] == (
+        f"calkit export google-slides {url} --slide figures/setup.pdf=g2c3_0_12 "
+        "--slide figures/setup.png=p --figure figures/rates.png"
+    )
+    # A drawing, document, or spreadsheet is only exported, and records no
+    # components
+    drawing_url = (
+        "https://docs.google.com/drawings/d/1DrAwInGiDdDdDdDdDdDdD/edit"
+    )
+    s = GoogleDrawingsExportStage(
+        url=drawing_url,
+        inputs=["figures/rates.png"],
+        outputs=["docs/img/overview.png", "docs/img/overview.svg"],
+    )
+    assert s.dvc_cmd == (
+        f"calkit export google-drawings {drawing_url} -o docs/img/overview.png "
+        "-o docs/img/overview.svg"
+    )
+    assert s.dvc_deps == [
+        "figures/rates.png",
+        ".calkit/google/1DrAwInGiDdDdDdDdDdDdD.json",
+    ]
+    assert len(s.dvc_outs) == 2
+    sheet_url = (
+        "https://docs.google.com/spreadsheets/d/1ShEeTsSsSsSsSsSsSsSsS/edit"
+    )
+    assert GoogleSheetsExportStage(url=sheet_url, outputs=["data/cases.csv"])
+    doc_url = "https://docs.google.com/document/d/1DoCuMeNtTtTtTtTtTtTtT/edit"
+    assert GoogleDocsExportStage(url=doc_url, outputs=["notes.md"])
+    # Each kind takes only its own app's files, and only a presentation's
+    # outputs can be slides
+    for cls, kwargs, match in [
+        (GoogleDrawingsExportStage, dict(url=url), "'google-slides-export'"),
+        (
+            GoogleSlidesExportStage,
+            dict(url=drawing_url, outputs=["d.png"]),
+            "Google Drawings URL, so it's exported by a "
+            "'google-drawings-export'",
+        ),
+        (
+            GoogleDrawingsExportStage,
+            dict(url=drawing_url, outputs=[{"path": "f.png", "slide": "p"}]),
+            "valid string",
+        ),
+        (GoogleDocsExportStage, dict(url=doc_url, outputs=["d.png"]), "can't"),
+    ]:
+        with pytest.raises(ValidationError, match=match):
+            cls(**({"outputs": ["p.pdf"]} | kwargs))
+    for kwargs, match in [
+        (dict(url="https://example.com"), "Not a Google Slides"),
+        (dict(outputs=[{"path": "f.svg", "slide": "p"}]), ".pdf or .png"),
+        (
+            dict(inputs=["f.png"], outputs=[{"path": "f.png", "slide": "p"}]),
+            "both put in",
+        ),
+        (dict(outputs=[]), "needs an output"),
+        (dict(outputs=["p.docx"]), "outputs must be .pdf, .pptx"),
+    ]:
+        with pytest.raises(ValidationError, match=match):
+            GoogleSlidesExportStage(
+                **({"url": url, "outputs": ["p.pdf"]} | kwargs)
+            )
+    # The command names the file by its plain URL, however it was copied,
+    # and quotes paths so cmd.exe reads them too
+    s = GoogleSlidesExportStage(
+        url=f"{url}?usp=sharing", outputs=["my talk.pdf"]
+    )
+    assert s.dvc_cmd.startswith(
+        f'calkit export google-slides {url} -o "my talk.pdf"'
+    )
+    # Only one stage may export a presentation whole, since it records what
+    # the presentation shows, but others may export figures from its slides
+    slide = {"path": "f.png", "slide": "p"}
+    stages = {
+        "a": {
+            "kind": "google-slides-export",
+            "url": url,
+            "outputs": ["a.pdf"],
+        },
+        "b": {"kind": "google-slides-export", "url": url, "outputs": [slide]},
+    }
+    Pipeline.model_validate({"stages": stages})
+    stages["c"] = stages["a"] | {"outputs": ["c.pdf", slide]}
+    with pytest.raises(ValidationError, match="'a' and 'c' both export"):
+        Pipeline.model_validate({"stages": stages})
+
+
 def test_manualstage():
     s = ManualStepStage(
         message="In Photoshop, export figures/wake.png",
@@ -256,6 +417,18 @@ def test_appexportstage():
     assert s.to_dvc()["cmd"] == (
         "calkit export gimp figures/src/photo.xcf -o paper/photo.tif"
     )
+    # Quoted for cmd.exe too, which DVC runs commands with on Windows
+    gimp_stage = GimpExportStage(
+        source_path="my photo.xcf", outputs=["my photo.png"]
+    )
+    assert gimp_stage.dvc_cmd == (
+        'calkit export gimp "my photo.xcf" -o "my photo.png"'
+    )
+    s = InkscapeExportStage(source_path="a b.svg", outputs=["a b.pdf"])
+    assert s.dvc_cmd == 'calkit export inkscape "a b.svg" -o "a b.pdf"'
+    # One cmd.exe can't be given unchanged is still quoted for sh
+    s = InkscapeExportStage(source_path="cost-$5.svg", outputs=["c.pdf"])
+    assert s.dvc_cmd == "calkit export inkscape 'cost-$5.svg' -o c.pdf"
     slide = PptxExportStage.model_validate(
         dict(
             source_path="figures/src/lab setup.pptx",
@@ -263,7 +436,7 @@ def test_appexportstage():
         )
     )
     assert slide.to_dvc()["cmd"] == (
-        "calkit export pptx 'figures/src/lab setup.pptx' -o 2=paper/setup.pdf"
+        'calkit export pptx "figures/src/lab setup.pptx" -o 2=paper/setup.pdf'
     )
     # A file per slide, each its own output, a PDF of several, and the
     # environment that says which app exports them
@@ -282,7 +455,7 @@ def test_appexportstage():
     )
     sd = slides.to_dvc()
     assert sd["cmd"] == (
-        "calkit export pptx setup.pptx -o '5=figs/panel a.png' "
+        'calkit export pptx setup.pptx -o "5=figs/panel a.png" '
         "-o 3=figs/b.png -o 7,3=figs/both.pdf --dpi 150 --no-trim "
         "--env libreoffice"
     )
@@ -294,13 +467,109 @@ def test_appexportstage():
     # Every slide into one PDF
     deck = PptxExportStage(source_path="talk.pptx", outputs=["talk.pdf"])
     assert deck.to_dvc()["cmd"] == "calkit export pptx talk.pptx -o talk.pdf"
+    # The command reads a system environment itself, so it's only run
+    # through it when there's another machine to reach, setup to run, or a
+    # lock to check
+    import calkit.pipeline
+
+    envs = {
+        "libreoffice": {"kind": "system", "requirements": ["libreoffice"]},
+        "lab": {
+            "kind": "system",
+            "host": "lab",
+            "requirements": ["powerpoint"],
+        },
+        "prep": {
+            "kind": "system",
+            "requirements": ["libreoffice"],
+            "default_setup": ["echo hi"],
+        },
+        "pinned": {
+            "kind": "system",
+            "requirements": ["libreoffice"],
+            "lock": ["os"],
+        },
+    }
+    stages = {
+        name: {
+            "kind": "pptx-export",
+            "source_path": "setup.pptx",
+            "outputs": ["setup.pdf"],
+            "environment": name,
+        }
+        for name in envs
+    }
+    cmds = {
+        name: stage["cmd"]
+        for name, stage in calkit.pipeline.to_dvc(
+            ck_info={"environments": envs, "pipeline": {"stages": stages}}
+        ).items()
+    }
+    assert cmds["libreoffice"] == (
+        "calkit export pptx setup.pptx -o setup.pdf --env libreoffice"
+    )
+    for name in ["lab", "prep", "pinned"]:
+        assert cmds[name].startswith(f"calkit xenv -n {name} --no-check ")
+        assert cmds[name].endswith(
+            f"-- calkit export pptx setup.pptx -o setup.pdf --env {name}"
+        )
+    # A diagram is drawn in its environment, which with its config is an
+    # input
+    diagram = MermaidExportStage(
+        source_path="figs/flow.mmd",
+        outputs=["figs/flow.pdf"],
+        environment="mermaid",
+        config_path="figs/mermaid.json",
+    )
+    sd = diagram.to_dvc()
+    assert sd["cmd"] == (
+        "calkit export mermaid figs/flow.mmd -o figs/flow.pdf --env mermaid "
+        "--config figs/mermaid.json"
+    )
+    assert sd["deps"] == ["figs/flow.mmd", "figs/mermaid.json"]
+    # Quoted for cmd.exe too, and dispatched to another machine, where it
+    # draws in the inner environment
+    remote = Pipeline.model_validate(
+        {
+            "stages": {
+                "diagram": {
+                    "kind": "mermaid-export",
+                    "source_path": "figs/my flow.mmd",
+                    "outputs": ["figs/flow.png"],
+                    "environment": "cluster:mermaid",
+                }
+            }
+        }
+    )
+    remote.set_stage_scheduler_options(
+        {
+            "cluster": {"kind": "system", "host": "box.example.org"},
+            "mermaid": {"kind": "npm", "path": "package.json"},
+        }
+    )
+    assert remote.stages["diagram"].dvc_cmd == (
+        "calkit xenv -n cluster --no-check -- calkit export mermaid "
+        '"figs/my flow.mmd" -o figs/flow.png --env mermaid'
+    )
     # What an app doesn't export from, or to, is refused, as is a stage
     # with other than one output
     for model, bad, error in [
         (InkscapeExportStage, dict(source_path="a.psd"), "from an SVG"),
         (InkscapeExportStage, dict(outputs=["a.jpg"]), "not 'a.jpg'"),
-        (InkscapeExportStage, dict(outputs=[]), "exactly one output"),
+        (InkscapeExportStage, dict(outputs=[]), "needs an output"),
+        (InkscapeExportStage, dict(outputs=None), "needs an output"),
+        (InkscapeExportStage, dict(outputs=["a.png", "b.png"]), "at most 1"),
         (GimpExportStage, dict(source_path="a.svg"), "from an XCF"),
+        (
+            MermaidExportStage,
+            dict(source_path="a.svg", environment="m"),
+            "from a .mmd",
+        ),
+        (
+            MermaidExportStage,
+            dict(source_path="a.mmd", outputs=["a.jpg"], environment="m"),
+            "not 'a.jpg'",
+        ),
         (GimpExportStage, dict(source_path="a.xcf", dpi=72), "dpi"),
         (PptxExportStage, dict(source_path="a.key"), "PowerPoint file"),
         (
@@ -322,11 +591,27 @@ def test_appexportstage():
         (
             PptxExportStage,
             dict(source_path="a.pptx", outputs=[]),
-            "at least one output",
+            "needs an output",
         ),
     ]:
         with pytest.raises(ValidationError, match=error):
             model(**{"source_path": "a.svg", "outputs": ["a.png"], **bad})
+    # The output is never implied, since nothing else says what format,
+    # including for an iterated stage, whose paths are templates
+    iterated = dict(
+        kind="inkscape-export",
+        source_path="{name}.svg",
+        iterate_over=[dict(arg_name="name", values=["figs/a", "b"])],
+    )
+    with pytest.raises(ValidationError, match="needs an output"):
+        Pipeline.model_validate(dict(stages={"svg2pdf": iterated}))
+    pipeline = Pipeline.model_validate(
+        dict(stages={"svg2pdf": iterated | dict(outputs=["{name}.pdf"])})
+    )
+    assert pipeline.stages["svg2pdf"].dvc_outs == ["{name}.pdf"]
+    assert pipeline.stages["svg2pdf"].dvc_cmd == (
+        'calkit export inkscape "{name}.svg" -o "{name}.pdf"'
+    )
 
 
 def test_latexstage(tmp_path):
@@ -487,6 +772,115 @@ def test_latexstage(tmp_path):
     assert all_deps == [expected] * 3
 
 
+def test_typststage(tmp_path):
+    (tmp_path / "calkit.yaml").write_text(
+        "results:\n  - name: metrics\n    path: results/metrics.json\n"
+    )
+    (tmp_path / "paper" / "chapters").mkdir(parents=True)
+    (tmp_path / "paper" / "paper.typ").write_text(
+        '#import "calkit.typ": *\n'
+        '#include "chapters/intro.typ"\n'
+        '#ckvalue("metrics", "rms", format: ".3f")\n'
+        '#ckfigure("figures/fit.png") <fig-fit>\n'
+        '#cktable("results/missing.csv")\n'
+        '#ckfigure("sweeps/a.png")\n'
+        '#image("logo.png")\n'
+        '#bibliography("refs.bib")\n'
+    )
+    # A chapter importing the library from its own folder, with what it
+    # shows, and what it reads itself
+    (tmp_path / "paper" / "chapters" / "intro.typ").write_text(
+        '#import "calkit.typ": ckfigure\n'
+        '#ckfigure("figures/intro.png")\n'
+        '#let d = csv("/data/raw.csv")\n'
+    )
+    (tmp_path / "paper" / "logo.png").write_bytes(b"")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "raw.csv").write_text("a\n1\n")
+    (tmp_path / "data" / "raw.csv.dvc").write_text("")
+    (tmp_path / "results").mkdir()
+    (tmp_path / "results" / "metrics.json").write_text('{"rms": 1}')
+    # Someone's own calkit.typ is theirs, so it's read, not replaced
+    (tmp_path / "paper" / "chapters" / "calkit.typ").write_text("#let x = 1")
+    s = TypstStage(
+        name="paper",
+        environment="typst",
+        target_path="paper/paper.typ",
+        output_path="build/paper.pdf",
+    )
+    # A figure another stage makes, or in a folder it makes that isn't
+    # there yet, is read, but a file nothing makes is missing
+    s.preprocess(
+        str(tmp_path),
+        is_output=lambda p: (
+            p in ("figures/fit.png", "figures/intro.png") or p == "sweeps"
+        ),
+        write_files=True,
+    )
+    assert (tmp_path / "paper" / "calkit.typ").is_file()
+    assert (tmp_path / "paper" / "chapters" / "calkit.typ").read_text() == (
+        "#let x = 1"
+    )
+    # Typst doesn't make the PDF's folder
+    assert (tmp_path / "build").is_dir()
+    sd = s.to_dvc()
+    assert sd["cmd"] == (
+        "calkit xenv -n typst --no-check -- typst compile --root . "
+        "--input calkit-missing=results/missing.csv "
+        "paper/paper.typ build/paper.pdf"
+    )
+    assert sd["deps"] == [
+        "paper/paper.typ",
+        "results/metrics.json",
+        "figures/fit.png",
+        "sweeps",
+        "figures/intro.png",
+        "paper/logo.png",
+        "data/raw.csv",
+        "paper/chapters/intro.typ",
+        "paper/calkit.typ",
+        "paper/chapters/calkit.typ",
+    ]
+    assert sd["outs"] == ["build/paper.pdf"]
+    # The same on a clone without what's kept elsewhere, and without the
+    # library written
+    (tmp_path / "paper" / "calkit.typ").unlink()
+    (tmp_path / "data" / "raw.csv").unlink()
+    s.preprocess(
+        str(tmp_path),
+        is_output=lambda p: (
+            p in ("figures/fit.png", "figures/intro.png") or p == "sweeps"
+        ),
+    )
+    assert s.to_dvc() == sd
+    # From a working directory, the root is the project
+    s = TypstStage(
+        name="paper",
+        environment="_system",
+        target_path="paper.typ",
+        wdir="paper",
+        output_path="out/paper.pdf",
+        output_storage="git",
+        args=["--input", "draft=true"],
+    )
+    (tmp_path / "results" / "missing.csv").write_text("a\n")
+    s.preprocess(str(tmp_path), is_output=lambda p: p in ("figures", "sweeps"))
+    assert s.dvc_cmd.endswith(
+        "typst compile --root .. --input draft=true paper.typ out/paper.pdf"
+    )
+    assert "../results/metrics.json" in s.dvc_deps
+    assert "calkit.typ" in s.dvc_deps
+    assert s.dvc_outs == [{"out/paper.pdf": {"cache": False}}]
+    # A path with spaces is quoted, and one a shell would change is left out
+    s._missing_paths = ["a b.png", "c$d.png"]
+    assert '--input "calkit-missing=a b.png" paper.typ' in s.dvc_cmd
+    # Only PDF output for now, though the name leaves room for others
+    with pytest.raises(ValidationError):
+        TypstStage(
+            environment="_system", target_path="a.typ", output_path="a.png"
+        )
+
+
 def test_quartostage(tmp_path):
     s = QuartoStage(
         name="render-report",
@@ -619,13 +1013,60 @@ def test_quartostage(tmp_path):
     )
     assert s.dvc_deps[-2:] == ["../results/metrics.json", "../data/n.json"]
     assert (tmp_path / "_extensions/calkit/calkit.lua").is_file()
+    # The files its components show are inputs too, whether or not where
+    # they came from is shown, except what it makes itself, which can't be
+    # both
+    (tmp_path / "figures").mkdir()
+    (tmp_path / "figures" / "plot.svg").write_text("<svg/>")
+    (tmp_path / "report" / "report.qmd").write_text(
+        '::: {.ckfigure src="figures/plot.svg"}\n:::\n'
+        "::: {.ckfigure src=report/own/fig.svg}\n:::\n"
+        "::: {.cktable src=report/own.csv}\n:::\n"
+        "::: {.ckinclude src=data/n.json provenance=false}\n:::\n"
+        "::: {.ckfigure src=gone.png}\n:::\n"
+        "::: {.ckfigure}\n:::\n"
+    )
+    s.outputs = ["own", "own.csv"]
+    s.preprocess(
+        str(tmp_path),
+        lambda p: p in ("report/own/fig.svg", "report/own.csv", "data/n.json"),
+        write_files=True,
+    )
+    assert s.dvc_deps == [
+        "report.qmd",
+        "../figures/plot.svg",
+        "../data/n.json",
+    ]
+    s.outputs = []
     # One that shows nothing has nothing extra
     (tmp_path / "report" / "report.qmd").write_text("No values.\n")
     s.preprocess(str(tmp_path), lambda p: False, write_files=True)
     assert s.dvc_deps == ["report.qmd"]
+    # A notebook's components are in its Markdown cells, not its code
+    nb = {
+        "cells": [
+            {
+                "cell_type": "markdown",
+                "source": ['::: {.ckfigure src="figures/plot.svg"}\n', ":::"],
+            },
+            {
+                "cell_type": "code",
+                "source": '"::: {.ckfigure src=data/n.json}"',
+            },
+        ]
+    }
+    (tmp_path / "nb.ipynb").write_text(json.dumps(nb))
+    nb_stage = QuartoStage(
+        name="nb", environment="analysis", target_path="nb.ipynb"
+    )
+    nb_stage.preprocess(
+        str(tmp_path), lambda p: p == "data/n.json", write_files=True
+    )
+    assert nb_stage.dvc_deps == ["nb.ipynb", "figures/plot.svg"]
     # The notebooks it embeds cells' outputs from are inputs too, and one
     # another stage executes makes it wait for that stage through one of
-    # its outputs, since the notebook itself isn't one
+    # its outputs, since the notebook itself isn't one, and is depended on
+    # without its outputs, which Git can strip
     (tmp_path / "_quarto.yml").unlink()
     (tmp_path / "analysis.ipynb").write_text("{}")
     (tmp_path / "report" / "report.qmd").write_text(
@@ -653,7 +1094,7 @@ def test_quartostage(tmp_path):
     pipeline.preprocess_stages(str(tmp_path))
     assert pipeline.stages["report"].dvc_deps == [
         "report.qmd",
-        "../analysis.ipynb",
+        "../.calkit/notebooks/cleaned/analysis.ipynb",
         "../analysis.html",
     ]
     # One rendered without executing has nothing to wait for
@@ -663,6 +1104,144 @@ def test_quartostage(tmp_path):
         "report.qmd",
         "../analysis.ipynb",
     ]
+
+
+def test_myststage(tmp_path, monkeypatch):
+    from calkit.models.pipeline import Pipeline
+
+    # A project in a folder, showing a figure another stage makes, a
+    # results value, an included file, and a file it builds itself, plus a
+    # page showing nothing
+    site = tmp_path / "site"
+    (site / "_build").mkdir(parents=True)
+    (site / "myst.yml").write_text("version: 1\nproject: {}\nsite: {}\n")
+    (site / "index.md").write_text(
+        ":::{ckfigure} figures/plot.svg\nThe plot.\n:::\n\n"
+        ":::{ckfigure} site/_build/logo.png\n:::\n\n"
+        "The slope is {ckvalue}`results/fit.json slope .2f`.\n\n"
+        "```{include} parts/intro.md\n```\n"
+    )
+    (site / "page.md").write_text("A page.\n")
+    (site / "parts").mkdir()
+    (site / "parts" / "intro.md").write_text("Hi.\n")
+    (tmp_path / "results").mkdir()
+    (tmp_path / "results" / "fit.json").write_text('{"slope": 1}')
+    (tmp_path / "calkit.yaml").write_text("{}\n")
+    plot = {
+        "kind": "python-script",
+        "environment": "py",
+        "script_path": "plot.py",
+        "outputs": ["figures/plot.svg"],
+    }
+    # Its folder, its myst.yml, or with a wdir, a document in it alone,
+    # building what its arguments say, unless its outputs say otherwise
+    for stage, cmd, expected, outs in [
+        (
+            {"target_path": "site", "outputs": ["site/_build/site"]},
+            "calkit myst build -e py --no-check site -- --site --ci",
+            [
+                "site/myst.yml",
+                "site/index.md",
+                "site/page.md",
+                "site/parts/intro.md",
+                "figures/plot.svg",
+                "results/fit.json",
+            ],
+            ["site/_build/site"],
+        ),
+        (
+            {"target_path": "site/myst.yml"},
+            "calkit myst build -e py --no-check site/myst.yml -- --site --ci",
+            ["site/myst.yml", "site/index.md", "site/page.md"],
+            ["site/_build/site"],
+        ),
+        (
+            {"wdir": "site", "target_path": "index.md", "args": ["--md"]},
+            "calkit myst build -e py --no-check index.md -- --md",
+            ["myst.yml", "index.md", "../figures/plot.svg"],
+            ["_build/exports/index.md"],
+        ),
+    ]:
+        pipeline = Pipeline.model_validate(
+            {
+                "stages": {
+                    "plot": plot,
+                    "site": {
+                        "kind": "myst",
+                        "environment": "py",
+                        "args": ["--site", "--ci"],
+                        **stage,
+                    },
+                }
+            }
+        )
+        s = pipeline.stages["site"]
+        assert isinstance(s, MystStage)
+        assert s.dvc_cmd == cmd
+        # What it shows are inputs once compiled, except what it builds,
+        # and the plugin is written
+        pipeline.preprocess_stages(str(tmp_path), write_files=True)
+        deps = s.dvc_deps
+        for dep in expected:
+            assert dep in deps, (stage, dep)
+        assert not any("_build" in d for d in deps), stage
+        assert s.dvc_out_paths == outs, stage
+        assert ("site/page.md" in deps or "page.md" in deps) == (
+            "index.md" not in stage["target_path"]
+        )
+    assert (site / "_plugins" / "calkit.mjs").is_file()
+    # What it builds can be kept in Git instead, or not at all
+    s.output_storage = "git"
+    assert s.dvc_outs == [{"_build/exports/index.md": {"cache": False}}]
+    assert [(o.path, o.storage) for o in s.build_outputs] == [
+        ("site/_build/exports/index.md", "git")
+    ]
+    s.output_storage = None
+    assert s.dvc_outs == []
+    # Another stage sees what a MyST stage builds as an output when
+    # compiling, before the MyST stage itself is preprocessed
+    pipeline = Pipeline.model_validate(
+        {
+            "stages": {
+                "site": {
+                    "kind": "myst",
+                    "environment": "py",
+                    "target_path": "site",
+                    "args": ["--site"],
+                },
+                "zip": {
+                    "kind": "command",
+                    "environment": "_system",
+                    "command": "zip -r site.zip site/_build/site",
+                    "inputs": ["site/_build/site"],
+                    "outputs": ["site.zip"],
+                },
+            }
+        }
+    )
+    seen = []
+    zip_stage = pipeline.stages["zip"]
+    original = type(zip_stage).preprocess
+
+    def record(self, project_dir, is_output, **kwargs):
+        seen.append(is_output("site/_build/site"))
+        return original(self, project_dir, is_output, **kwargs)
+
+    monkeypatch.setattr(type(zip_stage), "preprocess", record)
+    pipeline.preprocess_stages(str(tmp_path))
+    assert seen == [True]
+    # Outside a MyST project it finds nothing, and MyST from this machine
+    # is allowed if the stage requires it
+    s = MystStage(
+        environment="_system",
+        target_path="results",
+        requirements=["myst"],
+    )
+    s.preprocess(str(tmp_path), lambda p: False)
+    assert s.dvc_deps == super(MystStage, s).dvc_deps
+    assert s.dvc_cmd == (
+        "calkit myst build -e _system --no-check --allow-machine-myst results"
+    )
 
 
 def test_jupyternotebookstage():
@@ -936,8 +1515,138 @@ def test_stageiteration(monkeypatch, tmp_path):
             march | {"step": "1 day"},
         ],
     )
+    # Days and half-months are named alike, so can't both have a period
+    # starting on the same day
+    days = march | {"step": "1 day"}
+    halves = march | {"step": "half-month"}
+    for values in [
+        [days, halves],
+        [halves, days | {"start": "2026-02-20"}],
+        [
+            halves | {"stop": "today"},
+            days | {"start": "2026-03-15", "stop": "2026-03-20"},
+        ],
+        [
+            days | {"stop": "today"},
+            halves | {"start": "2027-01-10", "stop": "2027-02"},
+        ],
+    ]:
+        with pytest.raises(ValidationError, match="overlap"):
+            StageIteration(arg_name="m", values=values)
+    for values in [
+        [halves, days | {"start": "2026-03-02", "stop": "2026-03-03"}],
+        [
+            halves | {"stop": "today"},
+            days | {"start": "2026-03-16", "stop": "2026-03-20"},
+        ],
+        [
+            march | {"step": "2 days", "stop": "2026-03-02"},
+            march | {"step": "3 days", "stop": "2026-03-02"},
+        ],
+    ]:
+        StageIteration(arg_name="m", values=values)
     with pytest.raises(ValidationError):
         StageIteration(arg_name=["q", "x"], values=[stateful])
+    # With two arg names, a date range gives each period's window, as can
+    # a list, and YAML's dates are read as their text
+    halves = {
+        "kind": "date-range",
+        "start": datetime.date(2025, 1, 1),
+        "stop": "2025-02-01",
+        "step": "half-month",
+    }
+    i = StageIteration(
+        arg_name=["start", "end"],
+        values=[halves, [datetime.date(2025, 4, 1), "2025-08-01"]],
+        exclude=[{"start": datetime.date(2025, 1, 15)}],
+    )
+    assert i.expand_values(params={}) == [
+        {"start": "2025-01-01", "end": "2025-01-15"},
+        {"start": "2025-01-15", "end": "2025-02-01"},
+        {"start": "2025-04-01", "end": "2025-08-01"},
+    ]
+    assert i.exclusions == [{"start": "2025-01-15"}]
+    # Windows are named by their bounds, so ranges can share a period
+    early = halves | {"start": "2025-01-01", "stop": "2025-01-10"}
+    late = halves | {"start": "2025-01-10", "stop": "2025-01-15"}
+    with pytest.raises(ValidationError, match="overlap"):
+        StageIteration(arg_name="start", values=[early, late])
+    i = StageIteration(arg_name=["start", "end"], values=[early, late])
+    assert i.expand_values(params={}) == [
+        {"start": "2025-01-01", "end": "2025-01-10"},
+        {"start": "2025-01-10", "end": "2025-01-15"},
+    ]
+    assert StageIteration(
+        arg_name="n", values=[1, 2], exclude=[2]
+    ).exclusions == [{"n": 2}]
+    for arg_name, values, exclude in [
+        (["start", "mid", "end"], [halves], None),
+        (["start", "end"], [quarters | {"state_storage": "git"}], None),
+        (["start", "end"], [halves], ["2025-01-15"]),
+    ]:
+        with pytest.raises(ValidationError):
+            StageIteration(arg_name=arg_name, values=values, exclude=exclude)
+    # Values can be rows, inline or from a project parameter, YAML's dates
+    # read as their text, while a range is still a range
+    sites = [
+        {"name": "A", "stop": datetime.date(2025, 2, 1)},
+        {"name": "B", "stop": "2025-01-15"},
+    ]
+    i = StageIteration(arg_name="site", values=sites)
+    rows = [{"name": "A", "stop": "2025-02-01"}, sites[1]]
+    assert i.expand_values(params={}) == rows
+    params = {"sites": sites + [{"kind": "range", "start": 0, "stop": 1}]}
+    i = StageIteration(arg_name="site", values=[{"parameter": "sites"}])
+    with pytest.raises(ValueError, match="must all be rows"):
+        i.expand_values(params=params)
+    assert i.expand_values(params={"sites": sites}) == rows
+    for values in [
+        [sites[0], {"stop": "2025-01-15", "name": "B"}],
+        [sites[0], {"name": "B"}],
+        [sites[0], "C"],
+    ]:
+        with pytest.raises(ValueError, match="must all be rows"):
+            StageIteration(arg_name="site", values=values).expand_values({})
+    with pytest.raises(ValidationError):
+        StageIteration(arg_name="site", values=[{"name": "A", "kind": "x"}])
+    with pytest.raises(ValidationError):
+        StageIteration(arg_name=["site", "x"], values=sites)
+    # A date range can use an earlier iteration's values, filled in per item
+    per_site = halves | {"stop": "{site.stop}"}
+    i = StageIteration(arg_name=["start", "end"], values=[per_site])
+    assert i.used_arg_names == {"site"}
+    assert i.expand_values(params={}, item={"site": rows[1]}) == [
+        {"start": "2025-01-01", "end": "2025-01-15"}
+    ]
+    for iterate_over in [
+        [{"arg_name": ["start", "end"], "values": [per_site]}],
+        [
+            {"arg_name": ["start", "end"], "values": [per_site]},
+            {"arg_name": "site", "values": sites},
+        ],
+    ]:
+        with pytest.raises(ValidationError, match="no iteration before"):
+            PythonScriptStage(
+                kind="python-script",
+                script_path="fetch.py",
+                environment="py",
+                iterate_over=iterate_over,
+            )
+    # An exclusion can name the stage's other args, but no others
+    with pytest.raises(ValidationError, match="doesn't iterate over"):
+        PythonScriptStage(
+            kind="python-script",
+            script_path="fetch.py",
+            environment="py",
+            iterate_over=[
+                {"arg_name": "site", "values": ["A", "B"]},
+                {
+                    "arg_name": ["start", "end"],
+                    "values": [halves],
+                    "exclude": [{"site": "B", "stat": "2025-01-15"}],
+                },
+            ],
+        )
     with pytest.raises(ValidationError, match="Only one iteration"):
         PythonScriptStage(
             kind="python-script",
@@ -1078,7 +1787,7 @@ def test_matlabcommandstage():
     sd = s.to_dvc()
     print(sd)
     assert sd["cmd"] == (
-        'calkit xenv -n m1 --no-check -- "disp(\\"Hello, MATLAB!\\");"'
+        'calkit matlab -e m1 -c "disp(\\"Hello, MATLAB!\\");"'
     )
     s = MatlabCommandStage(
         name="c", environment="_system", command='disp("Hello, MATLAB!");'
@@ -1100,8 +1809,7 @@ def test_matlabcommandstage():
     s = MatlabCommandStage(name="e", environment="lab:m1", command="disp(1);")
     s._system_env = "lab"
     assert s.to_dvc()["cmd"] == (
-        "calkit xenv -n lab --no-check -- calkit xenv -n m1 --no-check -- "
-        '"disp(1);"'
+        'calkit xenv -n lab --no-check -- calkit matlab -e m1 -c "disp(1);"'
     )
 
 
@@ -1118,6 +1826,42 @@ def test_matlabscriptstage():
     assert sd["cmd"] == (
         "matlab -noFigureWindows -batch \"addpath(genpath('scripts')); "
         "run('scripts/my_script.m');\""
+    )
+    # Several folders, each with its subfolders, added last first, since each
+    # goes on top, so the first listed wins, as in an environment
+    s.matlab_path = ["scripts", "lib"]
+    assert s.to_dvc()["cmd"] == (
+        "matlab -noFigureWindows -batch \"addpath(genpath('lib')); "
+        "addpath(genpath('scripts')); run('scripts/my_script.m');\""
+    )
+    # In an environment, with how they combine with its own only if not
+    # the default
+    s = MatlabScriptStage(
+        name="b",
+        kind="matlab-script",
+        environment="ml",
+        script_path="scripts/my_script.m",
+        matlab_path=["tests", "my lib"],
+        env_add_path="replace",
+    )
+    assert s.to_dvc()["cmd"] == (
+        'calkit matlab -e ml -p tests -p "my lib" '
+        "--env-add-path replace scripts/my_script.m"
+    )
+    s = MatlabScriptStage(
+        name="b", kind="matlab-script", environment="ml", script_path="a.m"
+    )
+    assert s.to_dvc()["cmd"] == "calkit matlab -e ml a.m"
+    # A path with a space or a quote is one argument, on every platform
+    s = MatlabScriptStage(
+        name="b",
+        kind="matlab-script",
+        environment="ml",
+        script_path="my scripts/it's.m",
+        matlab_path=["it's lib"],
+    )
+    assert s.to_dvc()["cmd"] == (
+        'calkit matlab -e ml -p "it\'s lib" "my scripts/it\'s.m"'
     )
     with pytest.raises(ValidationError):
         s = MatlabScriptStage(
@@ -1940,6 +2684,9 @@ def test_references_check_stage(tmp_path, monkeypatch):
         "paper/refs.bib",
         "paper/results.tex",
     ]
+    # So it reads nothing from calkit.yaml
+    declared = {"description": "A paper", "references": ["declared.bib"]}
+    assert stage.get_file_parts(declared) == []
     # A file \import brings in is read, so it's an input too
     (tmp_path / "paper" / "sections").mkdir()
     (tmp_path / "paper" / "sections" / "methods.tex").write_text("\\cite{b}\n")
@@ -1948,10 +2695,15 @@ def test_references_check_stage(tmp_path, monkeypatch):
     )
     stage.preprocess(str(tmp_path), is_output=lambda p: False)
     assert "paper/sections/methods.tex" in stage.dvc_deps
-    # A document naming no bibliography falls back to the declared ones
+    # A document naming no bibliography falls back to the declared ones, so
+    # it depends on which those are, rather than all of calkit.yaml
     (tmp_path / "paper" / "main.tex").write_text("\\cite{a}\n")
     stage.preprocess(str(tmp_path), is_output=lambda p: False)
-    assert stage.dvc_deps == ["paper/main.tex", "calkit.yaml", "declared.bib"]
+    assert stage.dvc_deps == ["paper/main.tex", "declared.bib"]
+    part = ".calkit/local/file-parts/calkit.yaml/reference-collections.json"
+    assert stage.get_file_parts(declared) == [part]
+    stage._file_parts = stage.get_file_parts(declared)
+    assert stage.dvc_deps == ["paper/main.tex", part, "declared.bib"]
     # A PDF depends on the source a stage builds it from, and a .bib on
     # nothing else
     (tmp_path / "calkit.yaml").write_text(
@@ -1971,7 +2723,6 @@ def test_references_check_stage(tmp_path, monkeypatch):
     assert pdf.dvc_deps == [
         "paper/main.pdf",
         "paper/main.tex",
-        "calkit.yaml",
         "declared.bib",
     ]
     bib = ReferencesCheckStage(
@@ -2013,3 +2764,44 @@ def test_references_check_stage(tmp_path, monkeypatch):
     assert stage.outputs == []
     assert [out.path for out in stage.check_outputs] == [report, responses]
     assert custom.check_outputs == []
+
+
+def test_get_document_paths():
+    from calkit.models.pipeline import get_document_paths
+
+    for stage, expected in [
+        (
+            {"kind": "latex", "target_path": "paper/main.tex", "wdir": "w"},
+            ("w/paper/main.tex", "w/paper/main.pdf"),
+        ),
+        (
+            {"kind": "latex", "target_path": "a.tex", "output_dir": "build"},
+            ("a.tex", "build/a.pdf"),
+        ),
+        ({"kind": "typst", "target_path": "t.typ"}, ("t.typ", "t.pdf")),
+        (
+            {"kind": "typst", "target_path": "t.typ", "output_path": "o.pdf"},
+            ("t.typ", "o.pdf"),
+        ),
+        (
+            {"kind": "word-to-pdf", "word_doc_path": "d.docx"},
+            ("d.docx", "d.pdf"),
+        ),
+        # Quarto and MyST build no one file, and Markdown only with a PDF
+        ({"kind": "quarto", "target_path": "q.qmd"}, ("q.qmd", None)),
+        ({"kind": "myst", "target_path": "m.md"}, ("m.md", None)),
+        ({"kind": "markdown", "target_path": "R.md"}, ("R.md", None)),
+        (
+            {
+                "kind": "markdown",
+                "target_path": "R.md",
+                "pdf": {"environment": "t"},
+            },
+            ("R.md", "R.pdf"),
+        ),
+        # Not a document, or not a stage
+        ({"kind": "python-script", "script_path": "x.py"}, (None, None)),
+        ({"kind": "latex"}, (None, None)),
+        ("latex", (None, None)),
+    ]:
+        assert get_document_paths(stage) == expected, stage

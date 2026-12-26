@@ -18,9 +18,7 @@ from typer.core import TyperArgument, TyperCommand, TyperGroup, TyperOption
 
 from calkit.cli.main.core import app
 from calkit.models.base import Model
-from calkit.models.core import (
-    Environment,
-)
+from calkit.models.environments import Environment
 from calkit.models.pipeline import Stage
 
 # Typer's groups aren't commands, though both are documented the same way
@@ -818,12 +816,17 @@ def _nested_type_markdown(
 
 
 def generate_stage_kinds_markdown() -> str:
-    base_fields = Stage.model_fields
+    def get_subclasses(cls: type) -> list[type]:
+        # Including those of a base like MatlabStage
+        return [
+            s for c in cls.__subclasses__() for s in [c, *get_subclasses(c)]
+        ]
 
+    base_fields = Stage.model_fields
     # Kinds Calkit generates rather than anyone writing them are left out
     stage_classes = [
         cls
-        for cls in Stage.__subclasses__()
+        for cls in get_subclasses(Stage)
         if _kind_for_model_class(cls) and not getattr(cls, "internal", False)
     ]
     stage_classes = sorted(stage_classes, key=_kind_for_model_class)

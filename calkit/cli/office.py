@@ -45,8 +45,7 @@ def excel_chart_to_image(
 
 @office_app.command(
     name="word-to-pdf",
-    help="Convert a Word document to PDF.\n\nAlso available as "
-    "`calkit doc build`.",
+    help="Convert a Word document to PDF.",
 )
 def word_to_pdf(
     input_fpath: Annotated[

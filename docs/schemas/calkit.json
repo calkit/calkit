@@ -381,6 +381,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -398,7 +404,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -1042,6 +1048,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -1059,7 +1071,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -1943,6 +1955,77 @@
       "title": "FileEvidence",
       "type": "object"
     },
+    "FilePartInput": {
+      "additionalProperties": false,
+      "description": "Part of a file a stage depends on, rather than all of it.\n\nIn a YAML, JSON, or TOML file, it's the value under a key, compared by\nwhat it means rather than as text, so comments, formatting, and changes\nelsewhere in the file don't rerun the stage. With no ``key``, it's all of\nthe file, still ignoring comments and formatting, which works for a\nPython file too. In any text file, it can be a range of lines, compared\nas text. A Python function, class, or variable is a ``python-object``\ninput instead.\n\nIf another stage makes the file, this stage depends on all of it, since\nit has to run after that one.",
+      "properties": {
+        "key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the stage uses from the file: a key, with nested ones joined by dots, e.g., 'turbine.tilt'. Can be a list, and can use an iterated stage's values. Defaults to all of the file.",
+          "title": "Key"
+        },
+        "kind": {
+          "const": "file-part",
+          "description": "Always 'file-part'.",
+          "title": "Kind",
+          "type": "string"
+        },
+        "lines": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Instead of a key, the lines the stage uses, counting from 1, e.g., '12-40', or a list of them. Lines added above them change the part, so update this when they move.",
+          "title": "Lines"
+        },
+        "path": {
+          "description": "Path to the file: YAML, JSON, or TOML for a key or all of it, Python for all of it, or any text file for lines. An iterated stage can name one for each item, e.g., 'cases/{case}.yaml'.",
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "path"
+      ],
+      "title": "FilePartInput",
+      "type": "object"
+    },
     "FontRequirement": {
       "description": "A ``font`` requirement, whose ``name`` may be omitted if it has a\n``path``, in which case it's named after that.",
       "properties": {
@@ -2315,6 +2398,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -2332,7 +2421,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -2567,6 +2656,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -2584,7 +2679,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -2845,6 +2940,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -2862,7 +2963,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -3090,6 +3191,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -3107,7 +3214,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -3404,6 +3511,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -3421,7 +3534,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -3772,6 +3885,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -3789,7 +3908,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -4125,6 +4244,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -4142,7 +4267,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -4381,6 +4506,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -4398,7 +4529,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -4726,6 +4857,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -4743,7 +4880,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -5057,6 +5194,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -5074,7 +5217,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -5403,6 +5546,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -5420,7 +5569,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -6015,6 +6164,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -6032,7 +6187,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -6277,6 +6432,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -6294,7 +6455,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -6565,6 +6726,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -6582,7 +6749,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -6949,6 +7116,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -7209,6 +7382,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -7226,7 +7405,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -7985,6 +8164,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -8002,7 +8187,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -8272,6 +8457,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -8289,7 +8480,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -8643,6 +8834,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -8660,7 +8857,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -9941,6 +10138,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -9958,7 +10161,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -10390,6 +10593,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -10407,7 +10616,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -10874,6 +11083,45 @@
       "title": "PublicationReview",
       "type": "object"
     },
+    "PythonObjectInput": {
+      "additionalProperties": false,
+      "description": "A function, class, or variable in a Python file that a stage depends\non, rather than all of the file.\n\nIt's compared by what it means rather than as text, so comments,\ndocstrings, formatting, and the rest of the file can change without\nrerunning the stage. It includes whatever it uses from the same file, and\neverything that runs when the file is imported. Imports are compared as\nwritten, so a module of the project's own that it imports needs to be an\ninput too.\n\nIf another stage makes the file, this stage depends on all of it, since\nit has to run after that one.",
+      "properties": {
+        "kind": {
+          "const": "python-object",
+          "description": "Always 'python-object'.",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "description": "The name of the function, class, or variable, e.g., 'load_config'. Can be a list, and can use an iterated stage's values.",
+          "title": "Name"
+        },
+        "path": {
+          "description": "Path to the Python file. An iterated stage can name one for each item, e.g., 'models/{model}.py'.",
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "path",
+        "name"
+      ],
+      "title": "PythonObjectInput",
+      "type": "object"
+    },
     "PythonScriptDiffFilter": {
       "description": "A Python script each marked-up document is piped through.",
       "properties": {
@@ -11009,6 +11257,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -11026,7 +11280,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -11272,6 +11526,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -11289,7 +11549,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -11699,6 +11959,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -11716,7 +11982,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -12050,6 +12316,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -12067,7 +12339,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -12481,6 +12753,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -12498,7 +12776,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -13503,6 +13781,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -13520,7 +13804,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -14073,6 +14357,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -14090,7 +14380,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -14358,6 +14648,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -14375,7 +14671,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -16198,6 +16494,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -16215,7 +16517,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -16867,6 +17169,12 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/FilePartInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PythonObjectInput"
+                  },
+                  {
                     "$ref": "#/$defs/ListFile"
                   },
                   {
@@ -16884,7 +17192,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, a 'file-part' entry makes it depend on part of a file, a 'python-object' entry on a function, class, or variable in a Python file, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {

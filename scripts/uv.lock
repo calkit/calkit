@@ -772,6 +772,7 @@ requires-dist = [
     { name = "sqlitedict", specifier = ">=2.1.0" },
     { name = "texsoup", specifier = ">=0.3.3" },
     { name = "toml", specifier = ">=0.10.2" },
+    { name = "tomlkit", marker = "python_full_version < '3.11'" },
     { name = "tqdm", specifier = ">=4.67.1" },
     { name = "typer", specifier = "==0.29.1" },
     { name = "websockets" },

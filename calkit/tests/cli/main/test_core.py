@@ -8579,3 +8579,51 @@ def test_run_with_stderr_discarded(tmp_dir):
             shown = subprocess.run(cmd, capture_output=True, text=True)
             raise AssertionError(p.stdout + shown.stdout + shown.stderr)
     assert os.path.isfile("out.txt")
+
+
+def test_run_file_part_of_dvc_tracked(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    os.makedirs("data")
+    with open("data/config.yaml", "w") as f:
+        f.write("a: 1\nb: 2\n")
+    subprocess.check_call(["calkit", "dvc", "add", "data"])
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                "uses-data": {
+                    "kind": "shell-command",
+                    "command": "cp data/config.yaml out.txt",
+                    "environment": "_system",
+                    "inputs": [
+                        {
+                            "kind": "file-part",
+                            "path": "data/config.yaml",
+                            "key": "a",
+                        }
+                    ],
+                    "outputs": [{"path": "out.txt", "storage": "git"}],
+                },
+                "other": {
+                    "kind": "shell-command",
+                    "command": "echo hi > other.txt",
+                    "environment": "_system",
+                    "outputs": [{"path": "other.txt", "storage": "git"}],
+                },
+            }
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    subprocess.check_call(["calkit", "run"])
+    # As in a clone, where the data hasn't been pulled
+    shutil.rmtree("data")
+    res = subprocess.run(["calkit", "run"], capture_output=True, text=True)
+    assert res.returncode != 0
+    assert "needs data/config.yaml, which isn't on this machine" in res.stderr
+    assert os.path.isfile("out.txt")
+    # A stage that doesn't need it can still run
+    subprocess.check_call(["calkit", "run", "other"])
+    subprocess.check_call(["calkit", "run", "--pull"])
+    assert os.path.isfile("data/config.yaml")
+    assert os.path.isfile("out.txt")
+    assert calkit.pipeline.get_status().stale_stages == {}

@@ -943,6 +943,72 @@ def test_check_questions_upstream_of_evidence(tmp_dir):
     assert get_downstream_stage_names({"clean"}, wdir="nowhere") == {"clean"}
 
 
+def test_sign_offs_file_parts(tmp_dir):
+    subprocess.check_call(["git", "init", "-q"])
+    by = {"name": "Ada", "email": "ada@example.org"}
+    ck_info = {
+        "parameters": {"dt": 1, "other": 1},
+        "pipeline": {
+            "stages": {
+                "fit": {
+                    "kind": "shell-command",
+                    "command": "true",
+                    "environment": "_system",
+                    "wdir": "code",
+                    "inputs": [
+                        {
+                            "kind": "file-part",
+                            "path": "../config.yaml",
+                            "key": ["tilt", "yaw"],
+                        },
+                        {
+                            "kind": "file-part",
+                            "path": "../calkit.yaml",
+                            "key": "parameters.dt",
+                        },
+                    ],
+                    "outputs": [{"path": "r.json", "storage": "git"}],
+                }
+            }
+        },
+        "questions": [
+            {
+                "question": "Does it work?",
+                "answer": "It does.",
+                "evidence": [{"kind": "figure", "path": "code/r.json"}],
+                "verifications": [{"by": by, "date": "2026-10-04"}],
+            }
+        ],
+    }
+
+    def commit(config: str, message: str) -> None:
+        with open("config.yaml", "w") as f:
+            f.write(config)
+        _write_yaml(ck_info)
+        _commit(message)
+
+    def check():
+        return (
+            check_questions(wdir=".", check_pipeline=False)
+            .questions[0]
+            .verifications[0]
+        )
+
+    # It's checked by the parts its stages read, before they've run too
+    commit("tilt: 6\nyaw: 0\ndpi: 100\n", "Sign off")
+    ck_info["parameters"]["other"] = 2
+    commit("tilt: 6 # deg\nyaw: 0\ndpi: 300\n", "Change what isn't read")
+    assert check().status == "current"
+    ck_info["parameters"]["dt"] = 2
+    commit("tilt: 0\nyaw: 0\n", "Change what is")
+    message = check().message or ""
+    assert "config.yaml (tilt): changed in 2 commit(s)" in message
+    assert "calkit.yaml: parameters.dt changed" in message
+    # One that's gone has changed too
+    commit("tilt: 6\n", "Remove one")
+    assert "config.yaml (yaw)" in (check().message or "")
+
+
 def test_sign_offs_and_stages(tmp_dir):
     subprocess.check_call(["git", "init", "-q"])
     os.makedirs("results")

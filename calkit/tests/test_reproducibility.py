@@ -8,11 +8,14 @@ import calkit
 from calkit.dvc import run_dvc_command
 from calkit.reproducibility import (
     ReproCheck,
+    check_document_values,
     check_reproducibility,
     find_literals_in_project,
     find_retyped_values,
     find_scripts_not_in_pipeline,
+    find_typed_numbers,
     find_unattributed_numbers,
+    fix_document_values,
 )
 
 
@@ -562,6 +565,318 @@ def test_find_unattributed_numbers():
     assert values(tex) == [("0.47", 1, False), ("0.52", 2, True)]
     # One the project computes is left to find_retyped_values
     assert values(tex, {"0.47": "results.json:Deficit"}) == [("0.52", 2, True)]
+
+
+def test_find_typed_numbers() -> None:
+    def texts(tex: str, main: bool = True, **options: bool) -> list[tuple]:
+        return [
+            (f["text"], f["line"], f["percent"], f["pair"])
+            for f in find_typed_numbers(tex, "main.tex", main=main, **options)
+        ]
+
+    tex = (
+        "\\documentclass[11pt]{article}\n"
+        "\\setlength{\\parindent}{12pt}\n"
+        "\\begin{abstract}We find 0.93.\\end{abstract}\n"
+        "\\begin{document}\n"
+        "\\section{Results}\n"
+        "It was 0.56 $\\pm$ 0.05 in 2024, see Fig.~2, Table 12, and "
+        "refs.~3, 14, and 15.\n"
+        "On 15 August, 41 turbines ran at 1,300 kW, $3.2 \\times 10^{15}$.\n"
+        "About 12.5\\% failed, with a bias of $-248$ in km$^{2}$.\n"
+        "Read: \\ckvalue[.2f]{results.json}{slope}. % 0.99 in a comment\n"
+        "\\includegraphics[width=0.45\\linewidth]{fig.png}\n"
+        "A minipage of 0.3\\textwidth, eq.~\\eqref{eq:a}, and 3 cases.\n"
+        "A tolerance of 0.001 is ignored. % calkit: ignore\n"
+        "NO2 and 9pt and 1990s and version 3.13 aren't numbers.\n"
+        "\\end{document}\n"
+    )
+    assert texts(tex) == [
+        ("0.93", 3, False, None),
+        ("0.56", 6, False, "0.56 ± 0.05"),
+        ("0.05", 6, False, "0.56 ± 0.05"),
+        ("41", 7, False, None),
+        ("1,300", 7, False, None),
+        ("3.2", 7, False, None),
+        ("12.5", 8, True, None),
+        ("248", 8, False, None),
+        ("3", 11, False, None),
+    ]
+    # A sign is part of a number, and of its span, and an integer ending in
+    # zeros may be rounded to its last nonzero digit
+    found = {f["text"]: f for f in find_typed_numbers(tex, "main.tex")}
+    assert found["248"]["value"] == -248
+    assert tex[found["248"]["start"] : found["248"]["end"]] == "-248"
+    assert found["1,300"]["unit"] == 1
+    assert found["1,300"]["figures_unit"] == 100
+    assert found["0.05"]["uncertainty"]
+    # A file a document inputs has no preamble
+    assert texts("Width 0.25 and 870.\n", main=False) == [
+        ("0.25", 1, False, None),
+        ("870", 1, False, None),
+    ]
+    metadata = (
+        r"\addressline{10 Ocean Road}"
+        r"\orcid{0000-0002-1234-5678}"
+        r"\postcode{12345}"
+        "\n\\def\\textpagefraction{.001}"
+        "\n orcid=0000-0001-5108-998X"
+        "\n200s, 10x, 9pt, and 1990s."
+    )
+    unit_numbers = find_typed_numbers(metadata, "main.tex")
+    assert [n["text"] for n in unit_numbers] == ["200", "10"]
+    assert [n["suffix"] for n in unit_numbers] == ["s", "x"]
+    exponent = find_typed_numbers(r"$10^{-300}$", "main.tex")[0]
+    assert exponent["text"] == "10^{-300}"
+    assert exponent["value"] == 1e-300
+    assert r"$10^{-300}$"[exponent["start"] : exponent["end"]] == ("10^{-300}")
+    assert [
+        n["text"]
+        for n in find_typed_numbers(
+            "under 1\\%, greater than 10x, and <5.",
+            "main.tex",
+        )
+    ] == ["1", "10", "5"]
+    assert [
+        n["constraint"]
+        for n in find_typed_numbers(
+            "under 1\\%, greater than 10x, and <5.",
+            "main.tex",
+        )
+    ] == ["under", "greater than", "<"]
+    assert texts("factor of 4 and 12") == [
+        ("4", 1, False, None),
+        ("12", 1, False, None),
+    ]
+    assert texts("factor of 4 and 12", ignore_small_integers=True) == [
+        ("12", 1, False, None)
+    ]
+    assert texts("$12$ and 12", ignore_math_integers=True) == [
+        ("12", 1, False, None)
+    ]
+
+
+def test_find_typed_numbers_ranges_math_and_names() -> None:
+    def texts(tex: str, **options: bool) -> list[str]:
+        return [
+            n["text"] + n["suffix"]
+            for n in find_typed_numbers(tex, "a.tex", main=False, **options)
+        ]
+
+    # Both ends of a range are found
+    assert texts("It was 10-1000x faster") == ["10", "1000x"]
+    assert texts("It was 1-10\\% better") == ["1", "10"]
+    assert texts("From $5-3$ to $x-7$") == ["5", "3", "7"]
+    # A name's number isn't a value
+    assert texts("GPT-4.1, GPT-5.4 mini, and COVID-19") == []
+    # Nor is an affiliation's mark, but one can be in its text
+    assert texts("\\affil{1,2} \\affiliation{1}{Lab 14}") == ["14"]
+    # Math is found however it's delimited, and an escaped $ isn't one
+    assert texts("$x < 0$ and $y<5$ and 7", ignore_math_integers=True) == ["7"]
+    for tex in [
+        "\\begin{align} x &< 0 \\\\ y &= 12 \\end{align} 7",
+        "\\[ x < 0 \\] 7",
+        "\\( x < 0 \\) 7",
+        "\\$7",
+    ]:
+        assert texts(tex, ignore_math_integers=True) == ["7"], tex
+
+
+def test_find_typed_numbers_ignored_table() -> None:
+    table = (
+        "Before, 1.5.\n"
+        "\\begin{tabular}{ll}%s\n"
+        "a & 2.5 \\\\\n"
+        "b & 3.5 \\\\\n"
+        "\\end{tabular}\n"
+        "After, 4.5.\n"
+    )
+
+    def texts(tex: str) -> list[tuple[str, int]]:
+        found = find_typed_numbers(tex, "a.tex", main=False)
+        return [(n["text"], n["line"]) for n in found]
+
+    # As the browser extension does, ignoring where a table starts ignores
+    # all of it, and nothing after it
+    assert texts(table % " % calkit: ignore") == [("1.5", 1), ("4.5", 6)]
+    assert texts(table % " % widths") == [
+        ("1.5", 1),
+        ("2.5", 3),
+        ("3.5", 4),
+        ("4.5", 6),
+    ]
+
+
+def _write_document_values_project(body: str) -> dict:
+    os.makedirs("results", exist_ok=True)
+    with open("results/values.json", "w") as f:
+        json.dump(
+            {
+                "value": 1.01,
+                "first": 0.42,
+                "second": 0.42,
+                "factor": 4,
+                "scale": 1e-300,
+            },
+            f,
+        )
+    os.makedirs("paper", exist_ok=True)
+    with open("paper/main.tex", "w") as f:
+        f.write(
+            "\\documentclass{article}\n"
+            f"\\begin{{document}}\n{body}\\end{{document}}\n"
+        )
+    return {
+        "pipeline": {
+            "stages": {
+                "calculate": {
+                    "kind": "python-script",
+                    "script_path": "calculate.py",
+                    "outputs": ["results/values.json"],
+                }
+            }
+        }
+    }
+
+
+def test_check_document_values(tmp_dir) -> None:
+    ck_info = _write_document_values_project(
+        "A value under 1.01 is expected.\n"
+        "The factor was 4.\n"
+        "The scale is $10^{-300}$.\n"
+        "It rose by 0.42 $\\pm$ 0.77.\n"
+        "Read: \\ckvalue{results/values.json}{first}.\n"
+        "\\subimport{parts/}{one}\n"
+    )
+    os.makedirs("paper/parts")
+    with open("paper/parts/one.tex", "w") as f:
+        f.write("Here, 0.31. \\input{two}\n")
+    with open("paper/parts/two.tex", "w") as f:
+        f.write("Then \\ckrefval{key}{name} and 0.32.\n")
+    check = check_document_values("paper/main.tex", ck_info=ck_info)
+    assert check.sources == [
+        "paper/main.tex",
+        "paper/parts/one.tex",
+        "paper/parts/two.tex",
+    ]
+    assert check.n_read == 2
+    assert [(n.text, n.status) for n in check.numbers] == [
+        # A value near a threshold says nothing about it
+        ("1.01", "no-source"),
+        ("4", "matches"),
+        ("10^{-300}", "matches"),
+        ("0.42", "matches"),
+        ("0.77", "no-source"),
+        ("0.31", "no-source"),
+        ("0.32", "no-source"),
+    ]
+    # Every candidate has the \ckvalue that would show it, the one already
+    # read first
+    assert check.numbers[3].suggestions == [
+        "\\ckvalue[.2f]{results/values.json}{first}",
+        "\\ckvalue[.2f]{results/values.json}{second}",
+    ]
+
+
+def test_fix_document_values_interactive(tmp_dir, monkeypatch, capsys) -> None:
+    ck_info = _write_document_values_project(
+        "The factor was 4.\n"
+        "A 0.42 and B 0.42, C 0.42, D 0.42.\n"
+        "Of 12.5\\%, all in $x < 7$ % note\n"
+        "It ends 0.9\n"
+    )
+    check = check_document_values("paper/main.tex", ck_info=ck_info)
+    assert [n.text for n in check.numbers] == [
+        "4",
+        *["0.42"] * 4,
+        "12.5",
+        "7",
+        "0.9",
+    ]
+    choices = iter(["s", "2", "i", "s", "i", "i", "i", "i"])
+    monkeypatch.setattr("builtins.input", lambda _: next(choices))
+    replaced, ignored = fix_document_values(check, interactive=True)
+    assert len(replaced) == 1
+    assert len(ignored) == 5
+    output = capsys.readouterr().out
+    assert "A 0.42 and B 0.42, C 0.42, D 0.42." in output
+    assert "Number: 0.42" in output
+    with open("paper/main.tex") as f:
+        text = f.read()
+    # An ignored number has its line to itself, with no space added before
+    # what follows it, and its percent sign stays with it
+    assert (
+        "The factor was 4.\n"
+        "A \\ckvalue[.2f]{results/values.json}{second} and B "
+        "0.42% calkit: ignore\n"
+        ", C 0.42, D %\n"
+        "0.42% calkit: ignore\n"
+        ".\n"
+        "Of 12.5\\%% calkit: ignore\n"
+        ", all in $x < 7% calkit: ignore\n"
+        "$ % note\n"
+        "It ends 0.9 % calkit: ignore\n"
+    ) in text
+    # What was skipped is all that's left
+    check = check_document_values("paper/main.tex", ck_info=ck_info)
+    assert [n.text for n in check.numbers] == ["4", "0.42"]
+    # Stopping keeps what was chosen before it
+    choices = iter(["i", "q"])
+    replaced, ignored = fix_document_values(check, interactive=True)
+    assert (len(replaced), len(ignored)) == (0, 1)
+
+
+def test_fix_document_values_from_notebook(tmp_dir, monkeypatch) -> None:
+    nb = {
+        "nbformat": 4,
+        "nbformat_minor": 5,
+        "metadata": {},
+        "cells": [
+            {
+                "cell_type": "code",
+                "id": "fit",
+                "metadata": {},
+                "execution_count": 1,
+                "source": "k = fit()\nprint(k)",
+                "outputs": [
+                    {
+                        "output_type": "stream",
+                        "name": "stdout",
+                        "text": "0.7312\n",
+                    }
+                ],
+            }
+        ],
+    }
+    with open("fit.ipynb", "w") as f:
+        json.dump(nb, f)
+    ck_info = _write_document_values_project("The rate is 0.731.\n")
+    ck_info["environments"] = {"py": {"kind": "uv", "path": "pyproject.toml"}}
+    ck_info["pipeline"]["stages"]["fit"] = {
+        "kind": "jupyter-notebook",
+        "notebook_path": "fit.ipynb",
+        "environment": "py",
+    }
+    calkit.save_calkit_info(ck_info)
+    check = check_document_values("paper/main.tex")
+    (number,) = check.numbers
+    assert number.status == "no-source"
+    (printed,) = number.printed
+    assert (printed.notebook, printed.cell_id) == ("fit.ipynb", "fit")
+    assert printed.variables[0] == "k"
+    # It's only a guess, so it isn't replaced without asking
+    assert fix_document_values(check) == ([], [])
+    # Choosing it saves the variable from the cell, for the document to read
+    choices = iter(["1", ""])
+    monkeypatch.setattr("builtins.input", lambda _: next(choices))
+    replaced, _ = fix_document_values(check, interactive=True)
+    assert len(replaced) == 1
+    with open("paper/main.tex") as f:
+        assert "The rate is \\ckvalue[.3f]{fit.ipynb}{k}." in f.read()
+    stage = calkit.load_calkit_info()["pipeline"]["stages"]["fit"]
+    assert stage["cell_outputs"] == [
+        {"kind": "value", "cell_id": "fit", "variable_name": "k"}
+    ]
 
 
 def test_find_unattributed_numbers_markdown():

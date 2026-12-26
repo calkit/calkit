@@ -308,7 +308,7 @@ e.g., a draft of a paper going out for internal review,
 release it to the project's GitHub repo with `--to github`:
 
 ```sh
-calkit new release --name paper-v1 --to github --kit paper/paper.pdf
+calkit new release --name paper-v1 --to github --kit paper/main.pdf
 ```
 
 This creates a GitHub release named for its tag,
@@ -326,7 +326,7 @@ for a challenge to train a better model on the data:
 calkit new release \
     --name challenge-v1 \
     --to github \
-    paper/paper.pdf data/train.parquet
+    paper/main.pdf data/train.parquet
 ```
 
 On GitHub the release is titled with its name,

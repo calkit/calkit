@@ -5866,37 +5866,6 @@ def new_release(
             calkit.invenio.get_token(service=to)  # type: ignore
         except Exception as e:
             raise_error(str(e))
-    # A released file recorded for this commit but not on this machine is
-    # fetched from the project's storage, so what's released is what's
-    # recorded, with no pull needed first
-    release_paths = [pathlib.Path(p).as_posix() for p in (paths or ["."])]
-    if path == "." or not all(os.path.exists(p) for p in release_paths):
-        try:
-            missing_paths = [
-                p
-                for p in calkit.dvc.get_missing_outs()
-                if not os.path.exists(p)
-                and (
-                    path == "."
-                    or any(
-                        p == r or p.startswith(r.rstrip("/") + "/")
-                        for r in release_paths
-                    )
-                )
-            ]
-        except Exception:
-            # E.g., a project that keeps everything in Git
-            missing_paths = []
-        if missing_paths:
-            from calkit.cli.main.core import pull as pull_files
-
-            typer.echo(
-                "Fetching released files that aren't on this machine: "
-                + ", ".join(missing_paths)
-            )
-            pull_files(
-                targets=["dvc"], dvc_args=missing_paths, no_recursive=True
-            )
     # Check that the pipeline is up-to-date, limiting the check to the stage
     # that produces the released artifact when releasing a single path.
     targets = None
@@ -5941,6 +5910,13 @@ def new_release(
         other_stage = calkit.pipeline.get_stage_for_output(other_path, ck_info)
         if other_stage is not None and other_stage not in (targets or []):
             targets = [*(targets or []), other_stage]
+    # What's released, and what checking it reads, is fetched from the
+    # project's storage if it's recorded for this commit but not on this
+    # machine, so no pull is needed first
+    try:
+        calkit.releases.fetch_missing_paths(paths or ["."], targets)
+    except Exception as e:
+        raise_error(str(e))
     if embed_kit and include_pipeline:
         raise_error("Use --kit or --pipeline, not both")
     if embed_kit:

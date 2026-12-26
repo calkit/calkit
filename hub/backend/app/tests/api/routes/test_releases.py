@@ -783,6 +783,14 @@ def test_post_github_release(
     assert resp.status_code == 502
     assert github.delete.call_args.args[0].endswith("/releases/7")
     assert not github.patch.called
+    (tmp_path / "calkit.yaml").unlink()
+    # Whatever stops it, e.g., a clone another request has locked
+    github.reset_mock()
+    commit.side_effect = RuntimeError("Locked")
+    resp = post({"name": "ws", "paths": ["paper.pdf"]})
+    assert resp.status_code == 502
+    assert github.delete.call_args.args[0].endswith("/releases/7")
+    assert not github.patch.called
     commit.side_effect = None
     commit.reset_mock()
     (tmp_path / "calkit.yaml").unlink()

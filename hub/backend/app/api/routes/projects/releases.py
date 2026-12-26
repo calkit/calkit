@@ -915,7 +915,7 @@ def post_github_release(
         # GitHub would release an existing tag as it is, wherever it points,
         # rather than at this commit
         tag_resp = requests.get(
-            f"{repo_api}/git/ref/tags/{release_in.name}",
+            f"{repo_api}/git/ref/tags/{quote(release_in.name, safe='/')}",
             headers=headers,
             timeout=10,
         )
@@ -1000,6 +1000,11 @@ def post_github_release(
         with open(ck_path) as f:
             ck_info = ryaml.load(f) or {}
     releases = ck_info.get("releases") or {}
+    if release_in.name in releases:
+        delete_draft()
+        raise HTTPException(
+            409, f"A release named '{release_in.name}' already exists"
+        )
     releases[release_in.name] = CkRelease(
         kind=cast(ReleaseKind | None, release_in.kind),
         path=(
@@ -1029,6 +1034,23 @@ def post_github_release(
     except HTTPException:
         delete_draft()
         raise
+    except Exception as exc:
+        # E.g., the clone is locked by another request. The record isn't
+        # left in it for a later one to commit.
+        logger.warning(
+            f"Couldn't record GitHub release for {project.github_repo}: {exc}"
+        )
+        delete_draft()
+        try:
+            repo.git.reset(["--hard", "@{upstream}"])
+            repo.git.clean(["-fd"])
+        except Exception as reset_exc:
+            logger.warning(f"Couldn't reset clone: {reset_exc}")
+        raise HTTPException(
+            502,
+            "Couldn't record the release in calkit.yaml, so it wasn't "
+            "created. Try again.",
+        )
     try:
         published = requests.patch(
             f"{api_base}/{draft['id']}",

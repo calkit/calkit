@@ -653,6 +653,109 @@ def get_default_title(
     return f"{title} {name}" if title else None
 
 
+def fetch_missing_paths(
+    paths: list[str], stage_names: list[str] | None = None
+) -> list[str]:
+    """Fetch what the project's storage has for the current commit but this
+    machine doesn't, among the released paths and what checking the given
+    stages reads, returning the paths fetched.
+
+    With no stages given, the whole pipeline is checked, so everything
+    missing is fetched.
+
+    Only those are touched: a zipped folder that wasn't fetched is left as it
+    is, since syncing it here could take a zip nobody fetched for deleted.
+    """
+    import typer
+
+    import calkit.dvc
+    import calkit.dvc.zip
+    import calkit.pipeline
+
+    released = [Path(p).as_posix().rstrip("/") for p in paths]
+    workspace_paths = {
+        zip_path: workspace_path
+        for workspace_path, zip_path in (
+            calkit.dvc.zip.get_zip_path_map().items()
+        )
+    }
+    try:
+        repo = calkit.dvc.get_dvc_repo()
+    except Exception:
+        # E.g., a project that keeps everything in Git
+        return []
+    try:
+        missing = {
+            out_path: workspace_paths.get(out_path, out_path)
+            for out_path in (
+                str(out).replace(os.sep, "/")
+                for out in repo.index.outs
+                if out.use_cache and out.hash_info
+            )
+            # A zipped folder that's here without its zip is left alone
+            if not os.path.exists(out_path)
+            and not os.path.exists(workspace_paths.get(out_path, out_path))
+            # One in a repo shared with other projects isn't this one's
+            and not out_path.startswith("../")
+        }
+        # Checking a stage reads what it and everything before it takes
+        # in and makes
+        stage_paths = set()
+        addresses = [s.addressing for s in repo.index.stages]
+        for name in stage_names or []:
+            dvc_names = calkit.pipeline.find_dvc_stage_names(name, addresses)
+            for dvc_name in dvc_names or [name]:
+                try:
+                    stages = repo.stage.collect(dvc_name, with_deps=True)
+                except Exception:
+                    continue
+                stage_paths.update(
+                    str(out).replace(os.sep, "/")
+                    for stage in stages
+                    for out in stage.outs
+                )
+    finally:
+        repo.close()
+    fetched = {
+        out_path: workspace_path
+        for out_path, workspace_path in missing.items()
+        if stage_names is None
+        or out_path in stage_paths
+        or any(
+            workspace_path == r
+            or workspace_path.startswith(r + "/")
+            or r.startswith(workspace_path + "/")
+            for r in released
+        )
+    }
+    if not fetched:
+        return []
+    typer.echo(
+        "Fetching files that aren't on this machine: "
+        + ", ".join(fetched.values())
+    )
+    for remote_name, url in calkit.dvc.get_remotes(
+        include_implied=False
+    ).items():
+        if calkit.dvc.detect_calkit_remote_type(remote_name, url) == "http":
+            calkit.dvc.set_remote_auth(remote_name=remote_name)
+    result = calkit.dvc.run_dvc_command(
+        ["pull", *fetched],
+        lock_timeout=calkit.dvc.DEFAULT_RUN_LOCK_TIMEOUT,
+    )
+    if result != 0:
+        raise RuntimeError(
+            "Couldn't fetch files the project records for this commit: "
+            + ", ".join(fetched.values())
+            + "\nPush them from a machine that has them, or run the "
+            "pipeline to make them again."
+        )
+    calkit.dvc.zip.sync_some(
+        [w for z, w in fetched.items() if z != w], direction="to-workspace"
+    )
+    return list(fetched.values())
+
+
 def get_storage_for_path(path: str, ck_info: dict | None = None) -> str | None:
     """Determine how a path is stored: ``git``, ``dvc``, or ``dvc-zip``.
 

@@ -40,6 +40,7 @@ never write the user's guess for them.
 
 1. **Ask what they want from it**, unless they've said: whether to trust it,
    use it, or build on it, and how deep to go. Do only the steps that need.
+   Trusting it needs steps 5 and 6.
 
 2. **Get it into a Calkit project.** If it isn't one, work in a fork or a new
    folder, never the authors' repo, and use `create-pipeline`. Record where
@@ -57,15 +58,24 @@ never write the user's guess for them.
      their population, conditions, uncertainty, and hedging. Say
      "The authors report ..." until it's been reproduced.
    - `evidence`: the paper, as `kind: publication` with the `section` that
-     supports it. Reread that section to check that it does.
+     supports it. Reread that section to check that it does. If the project's
+     pipeline already makes the numbers, cite those files too, and read the
+     values into the answer with `{name}` placeholders. They're still what
+     the authors report until step 5.
+
+   If the paper disagrees with itself, e.g., the abstract with a table, or
+   with its code, say so in `notes`.
 
    Leave `hypothesis` empty for the user's guess. If the authors stated one,
    put it in `notes`.
 
-   Then add the questions the paper leaves open as ones with no answer, e.g.,
-   a decision it doesn't justify. Tell the user what you left out and what
-   you weren't sure about, so they can check for claims you missed or that
-   don't belong.
+   Then add the questions the paper leaves open, e.g., a decision it doesn't
+   justify, as a few more with no answer. Put the section that raises each
+   one in its `notes`, with what would settle it.
+
+   Tell the user what you left out and what you weren't sure about, so they
+   can check for claims you missed or that don't belong. Name the topics, not
+   the answers, since they haven't guessed yet.
 
 4. **Let them guess first.** Tell them how many questions there are and offer
    to go through them one at a time with
@@ -90,7 +100,8 @@ never write the user's guess for them.
 
 7. **Hand over.** Run `calkit check questions`. Tell the user which answers
    have evidence from the pipeline, which rest only on what the paper says,
-   and what's still open. Point out what's worth reading themselves before
+   and what's still open. Don't give away answers
+   they haven't guessed at yet. Point out what's worth reading themselves before
    signing off, e.g., the script and lines behind the main result.
 
 When the user asks about something in the paper, answer that, with the

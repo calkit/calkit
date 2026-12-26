@@ -105,6 +105,13 @@ and whether the data makes sense
 These roughly match verification and validation,
 which questions already record separately.
 
+We tried the skill's drafting step once, on one paper.
+Every number in the answers was in the paper,
+and the agent noticed that the abstract claimed more than a table showed.
+It also left out some robustness checks, which it listed.
+One trial doesn't say how often it's right,
+so people still need to check the draft.
+
 ## Running it is a check on the mechanics
 
 Independent execution checks that code runs and gives the same outputs,

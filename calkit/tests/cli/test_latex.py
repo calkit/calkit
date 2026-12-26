@@ -323,6 +323,8 @@ def test_build_ck_components(tmp_dir):
                 "label": "run_a",
                 "tiny": 1.234e-05,
                 "half": 0.5,
+                "neg": -0.141,
+                "dip": -0.0004,
                 "rate": 868.37,
                 "share": 0.0123,
             },
@@ -390,6 +392,17 @@ def test_build_ck_components(tmp_dir):
             "Padded: \\ckvalue[.3r]{results/metrics.json}{half}.\n"
             "Rounded: \\ckvalue[,.2r]{results/metrics.json}{big}.\n"
             "Math: \\ckvalue[.2m]{results/metrics.json}{rate}.\n"
+            # % starts a comment in TeX, so a percentage is written \%
+            "Percent: \\ckvalue[.1\\%]{results/metrics.json}{share}.\n"
+            "Big percent: \\ckvalue[,.0\\%]{results/metrics.json}{rate}.\n"
+            "Signed: \\ckvalue[+.2f]{results/metrics.json}{rmse}.\n"
+            "Both: \\ckvalue[+.0\\%]{results/metrics.json}{half}.\n"
+            "Signed math: \\ckvalue[+.2m]{results/metrics.json}{rate}.\n"
+            "Negative: \\ckvalue[.2f]{results/metrics.json}{neg}.\n"
+            "Neg percent: \\ckvalue[.1\\%]{results/metrics.json}{neg}.\n"
+            "Neg signed percent: \\ckvalue[+.0\\%]{results/metrics.json}{neg}.\n"
+            "Dip: \\ckvalue[+.2f]{results/metrics.json}{dip}.\n"
+            "Dip percent: \\ckvalue[+.0\\%]{results/metrics.json}{dip}.\n"
             "\\section{RMSE of \\ckvalue[.2f]{results/metrics.json}{rmse}}\n"
             "\\ckfigure[width=1cm]{figures/plot}\n"
             # Where a figure is exported from, which a URL's # and an
@@ -414,6 +427,7 @@ def test_build_ck_components(tmp_dir):
         text=True,
     )
     assert out.returncode == 0, out.stderr
+    assert "Unknown format" not in out.stdout
     assert "figures/not-yet.png is not in the project yet" in out.stdout
     assert "calkit.yaml records no value 'nope' quoted from 'liu2025'" in (
         out.stdout
@@ -429,6 +443,7 @@ def test_build_ck_components(tmp_dir):
         text=True,
     )
     assert out.returncode == 0, out.stderr
+    assert "Unknown format" not in out.stdout
     assert os.path.isfile("paper/main.pdf")
     # Not brought in yet, so it prints as ?? rather than failing the build
     assert "figures/not-yet.png is not in the project yet" in out.stdout
@@ -479,6 +494,20 @@ def test_build_ck_components(tmp_dir):
     assert "Rounded: 1,200,000." in text
     # m is scientific notation, which is always math in LaTeX
     assert "Math: 8.68 × 102" in text
+    # As Python formats them, i.e., times 100 to fixed places, and with a
+    # sign for positive numbers
+    assert "Percent: 1.2%." in text
+    assert "Big percent: 86,837%." in text
+    assert "Signed: +0.12." in text
+    assert "Both: +50%." in text
+    # The plus is only on the mantissa, and negative numbers use the LaTeX
+    # minus sign (U+2212), not a hyphen, including when rounding to zero
+    assert "Signed math: +8.68 × 102" in text
+    assert "Negative: \u22120.14." in text
+    assert "Neg percent: \u221214.1%." in text
+    assert "Neg signed percent: \u221214%." in text
+    assert "Dip: \u22120.00." in text
+    assert "Dip percent: \u22120%." in text
     # An underscore comes back from the PDF as a space
     assert "Label: run a." in text
     # Fixed notation, though the value is written in exponent form

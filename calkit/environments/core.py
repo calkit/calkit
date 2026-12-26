@@ -2702,6 +2702,7 @@ def get_pipeline_env_names(
     import calkit.markdown
     from calkit.pipeline import (
         get_detect_from_paths,
+        get_iteration_items,
         get_shown_stage_name,
         get_stage_items,
         parse_generated_stage_name,
@@ -2797,10 +2798,26 @@ def get_pipeline_env_names(
     # Stages that can't run here don't need their environments, so nor do
     # those whose items are all skipped
     skip = set(skip_stages or [])
+
+    def items_skipped(name: str, stage: dict) -> bool:
+        if not any(s.startswith(name + "@") for s in skip):
+            return False
+        used = {
+            f"{name}@{item_name}"
+            for item_name in get_iteration_items(
+                stage, params=ck_info.get("parameters")
+            )
+        }
+        if name not in stage_targets:
+            used = used & item_targets or used
+        return used <= skip
+
     stages = {
         k: v
         for k, v in items.items()
-        if k not in skip and k.split("@")[0] not in skip
+        if k not in skip
+        and k.split("@")[0] not in skip
+        and not items_skipped(k, v)
     }
     envs = ck_info.get("environments", {})
     # If any environments are composite environments, we need to split them

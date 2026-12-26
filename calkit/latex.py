@@ -1652,7 +1652,7 @@ class CkMapping:
 
 
 # A Python format spec calkit.sty formats a number with, as it matches one
-_TEX_SPEC_RE = re.compile(r",?(?:\.\d+)?[defgmr]?")
+_TEX_SPEC_RE = re.compile(r"[+-]?,?(?:\.\d+)?(?:[defgmr]|\\%)?")
 
 
 def plan_ck_components(

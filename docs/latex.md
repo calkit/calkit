@@ -292,6 +292,8 @@ or siunitx options:
 | `.2m`                                  | Scientific notation, as math | 0.000123456 → 1.23 × 10⁻⁴ |
 | `d`                                    | Whole number                 | 42.7 → 43                 |
 | `,d`, `,.2f`, etc.                     | Thousands grouped by commas  | 1234567 → 1,234,567       |
+| `.1\%`                                 | Percentage                   | 0.3087 → 30.9%            |
+| `+.3f`, `+.0\%`, etc.                  | Sign shown for positive too  | 0.13 → +0.130             |
 | `round-mode=places, round-precision=1` | siunitx options              | 0.123456 → 0.1            |
 
 <!-- TODO: needs human review -->
@@ -327,13 +329,22 @@ Like `r`, it isn't one of Python's types.
 Unlike `e`, it can't be padded to a width, since math isn't laid out in
 characters.
 
+<!-- TODO: needs human review -->
+
+A percentage is written `\%` in the format, e.g.,
+`\ckvalue[.0\%]{results/shares.json}{pacific}`, since `%` starts a comment
+in LaTeX.
+As in Python, the value is multiplied by 100 and written to fixed places
+with a percent sign, e.g., 0.3087 → 31% with `.0\%`,
+so a share the pipeline writes as a fraction needn't be converted.
+Elsewhere, e.g., in Markdown, Quarto, and question answers, it's written
+`.0%`, as in Python.
+
 Without a format, siunitx's defaults apply, which print every digit,
 grouped in threes with thin spaces, e.g., 0.123 456.
 To set a default for the whole document, use `\sisetup`, e.g.,
 `\sisetup{round-mode=figures, round-precision=3}`.
 A value that isn't a number, e.g., a name, prints as it is.
-Since `%` starts a comment in LaTeX, a percentage is easiest written to the
-results file by the pipeline.
 
 `\ckvalue` can't go inside siunitx's own commands or an `S` column, since
 those read their argument as a number.

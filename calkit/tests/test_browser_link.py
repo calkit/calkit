@@ -2178,9 +2178,13 @@ def test_get_printed_numbers(tmp_path):
         "numbers": ["0.0309"],
         "variables": ["k"],
     }
+    # What each sets a variable to follows what it printed
+    assigned = found | {"assigned": True}
     assert get_printed_numbers(str(tmp_path)) == [
         {"notebook": "fit.ipynb", "stage": "fit"} | found,
+        {"notebook": "fit.ipynb", "stage": "fit"} | assigned,
         {"notebook": "clean.ipynb", "stage": "clean"} | found,
+        {"notebook": "clean.ipynb", "stage": "clean"} | assigned,
     ]
 
 

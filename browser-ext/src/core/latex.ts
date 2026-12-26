@@ -330,105 +330,121 @@ export function citationProblems(
  * `.2f`, `.2r` for significant figures without exponents, or `.2m` for
  * scientific notation as math, e.g., 1.23 × 10⁴, as far as that's simple
  * to follow, else to 6 significant figures.
+ *
+ * A percentage may be written `\%`, as LaTeX needs, a leading `+` gives
+ * positive numbers a sign too, as in Python, and finite negative numbers
+ * use a minus sign (`−`) rather than a hyphen, as siunitx typesets them.
  */
 export function getShownValue(value: unknown, format: string): string {
+  function formatUnsigned(n: number, spec: RegExpExecArray | null): string {
+    const grouped = Boolean(spec?.[2]);
+    const digits = spec?.[3] === undefined ? undefined : Number(spec[3]);
+    const kind = spec?.[4];
+    if (spec && (kind || grouped)) {
+      if (kind === "%") {
+        return `${(n * 100).toLocaleString("en-US", {
+          useGrouping: grouped,
+          minimumFractionDigits: digits ?? 6,
+          maximumFractionDigits: digits ?? 6,
+        })}%`;
+      }
+      if (kind === "e" || kind === "E") {
+        // Python writes at least two digits of exponent
+        return n.toExponential(digits ?? 6).replace(/e([+-])(\d)$/, "e$10$2");
+      }
+      if (kind === "m") {
+        // As Python writes non-finite numbers, else as math, in Unicode
+        if (!Number.isFinite(n)) {
+          return Number.isNaN(n) ? "nan" : n > 0 ? "inf" : "-inf";
+        }
+        const [mantissa, exponent] = n.toExponential(digits ?? 6).split("e");
+        const superscripts = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+        return (
+          (Object.is(n, -0) ? "\u2212" : "") +
+          mantissa.replace(/^-/, "\u2212") +
+          " × 10" +
+          String(Number(exponent))
+            .replace("-", "⁻")
+            .replace(/\d/g, (d) => superscripts[Number(d)])
+        );
+      }
+      if (kind === "g" || kind === "G") {
+        return String(Number(n.toPrecision(digits || 6)));
+      }
+      if (kind === "r") {
+        // Rounded half up from the shortest digits that read back as it, as
+        // Python's repr writes them, then written in full, with the zeros
+        // that are significant
+        if (!Number.isFinite(n)) {
+          return Number.isNaN(n) ? "nan" : n > 0 ? "inf" : "-inf";
+        }
+        if (n === 0) {
+          // Only a float is negative zero
+          return Object.is(n, -0) ? "-0.0" : "0";
+        }
+        const figures = digits === undefined ? 6 : Math.max(digits, 1);
+        const minus = n < 0 ? "-" : "";
+        const [mantissa, exponentText] = Math.abs(n).toExponential().split("e");
+        let exponent = Number(exponentText);
+        let figureText = mantissa.replace(".", "").replace(/0+$/, "");
+        if (figureText.length > figures) {
+          const up = Number(figureText[figures]) >= 5;
+          figureText = figureText.slice(0, figures);
+          if (up) {
+            const kept = figureText.replace(/9+$/, "");
+            if (kept) {
+              figureText = (
+                kept.slice(0, -1) + String(Number(kept.at(-1)) + 1)
+              ).padEnd(figures, "0");
+            } else {
+              // Rounding up to a power of 10, e.g., 9.96 to 10
+              figureText = "1".padEnd(figures, "0");
+              exponent += 1;
+            }
+          }
+        }
+        figureText = figureText.padEnd(figures, "0");
+        let whole: string;
+        let fraction: string;
+        if (exponent >= figures - 1) {
+          whole = figureText.padEnd(exponent + 1, "0");
+          fraction = "";
+        } else if (exponent >= 0) {
+          whole = figureText.slice(0, exponent + 1);
+          fraction = figureText.slice(exponent + 1);
+        } else {
+          whole = "0";
+          fraction = "0".repeat(-exponent - 1) + figureText;
+        }
+        if (grouped) {
+          whole = whole.replace(/\B(?=(\d{3})+$)/g, ",");
+        }
+        return minus + whole + (fraction ? `.${fraction}` : "");
+      }
+      if (kind === "d") {
+        return Math.round(n).toLocaleString("en-US", {
+          useGrouping: grouped,
+        });
+      }
+      return n.toLocaleString("en-US", {
+        useGrouping: grouped,
+        minimumFractionDigits: digits ?? (kind ? 6 : 0),
+        maximumFractionDigits: digits ?? (kind ? 6 : 20),
+      });
+    }
+    return String(Number(n.toPrecision(6)));
+  }
   if (typeof value !== "number") {
     return typeof value === "string" ? value : JSON.stringify(value);
   }
-  const spec = /^(,)?(?:\.(\d+))?([fFeEgGmr%d])?$/.exec(format.trim());
-  const digits = spec?.[2] === undefined ? undefined : Number(spec[2]);
-  const kind = spec?.[3];
-  if (spec && (kind || spec[1])) {
-    if (kind === "%") {
-      return `${(value * 100).toFixed(digits ?? 6)}%`;
-    }
-    if (kind === "e" || kind === "E") {
-      // Python writes at least two digits of exponent
-      return value.toExponential(digits ?? 6).replace(/e([+-])(\d)$/, "e$10$2");
-    }
-    if (kind === "m") {
-      // As Python writes non-finite numbers, else as math, in Unicode
-      if (!Number.isFinite(value)) {
-        return Number.isNaN(value) ? "nan" : value > 0 ? "inf" : "-inf";
-      }
-      const [mantissa, exponent] = value.toExponential(digits ?? 6).split("e");
-      const superscripts = "⁰¹²³⁴⁵⁶⁷⁸⁹";
-      return (
-        (Object.is(value, -0) ? "\u2212" : "") +
-        mantissa.replace(/^-/, "\u2212") +
-        " × 10" +
-        String(Number(exponent))
-          .replace("-", "⁻")
-          .replace(/\d/g, (d) => superscripts[Number(d)])
-      );
-    }
-    if (kind === "g" || kind === "G") {
-      return String(Number(value.toPrecision(digits || 6)));
-    }
-    if (kind === "r") {
-      // Rounded half up from the shortest digits that read back as it, as
-      // Python's repr writes them, then written in full, with the zeros
-      // that are significant
-      if (!Number.isFinite(value)) {
-        return Number.isNaN(value) ? "nan" : value > 0 ? "inf" : "-inf";
-      }
-      if (value === 0) {
-        // Only a float is negative zero
-        return Object.is(value, -0) ? "-0.0" : "0";
-      }
-      const figures = digits === undefined ? 6 : Math.max(digits, 1);
-      const sign = value < 0 ? "-" : "";
-      const [mantissa, exponentText] = Math.abs(value)
-        .toExponential()
-        .split("e");
-      let exponent = Number(exponentText);
-      let figureText = mantissa.replace(".", "").replace(/0+$/, "");
-      if (figureText.length > figures) {
-        const up = Number(figureText[figures]) >= 5;
-        figureText = figureText.slice(0, figures);
-        if (up) {
-          const kept = figureText.replace(/9+$/, "");
-          if (kept) {
-            figureText = (
-              kept.slice(0, -1) + String(Number(kept.at(-1)) + 1)
-            ).padEnd(figures, "0");
-          } else {
-            // Rounding up to a power of 10, e.g., 9.96 to 10
-            figureText = "1".padEnd(figures, "0");
-            exponent += 1;
-          }
-        }
-      }
-      figureText = figureText.padEnd(figures, "0");
-      let whole: string;
-      let fraction: string;
-      if (exponent >= figures - 1) {
-        whole = figureText.padEnd(exponent + 1, "0");
-        fraction = "";
-      } else if (exponent >= 0) {
-        whole = figureText.slice(0, exponent + 1);
-        fraction = figureText.slice(exponent + 1);
-      } else {
-        whole = "0";
-        fraction = "0".repeat(-exponent - 1) + figureText;
-      }
-      if (spec[1]) {
-        whole = whole.replace(/\B(?=(\d{3})+$)/g, ",");
-      }
-      return sign + whole + (fraction ? `.${fraction}` : "");
-    }
-    if (kind === "d") {
-      return Math.round(value).toLocaleString("en-US", {
-        useGrouping: Boolean(spec[1]),
-      });
-    }
-    return value.toLocaleString("en-US", {
-      useGrouping: Boolean(spec[1]),
-      minimumFractionDigits: digits ?? (kind ? 6 : 0),
-      maximumFractionDigits: digits ?? (kind ? 6 : 20),
-    });
-  }
-  return String(Number(value.toPrecision(6)));
+  const spec = /^([+-]?)(,)?(?:\.(\d+))?([fFeEgGmr%d])?$/.exec(
+    format.trim().replace(/\\%/g, "%"),
+  );
+  const shown = Number.isFinite(value)
+    ? formatUnsigned(value, spec).replace(/^-/, "\u2212")
+    : formatUnsigned(value, spec);
+  // A negative number, or zero rounded from one, has its minus already
+  return spec?.[1] === "+" && !/^[-\u2212]/.test(shown) ? `+${shown}` : shown;
 }
 
 /** A number typed into a document's text that looks like a result. */
@@ -442,6 +458,11 @@ export interface TypedNumber {
   grouped: boolean;
   /** The power of ten typed with it, e.g., 3 for `1.2e3`. */
   exponent: number | null;
+  /**
+   * A plain whole number, which only counts where a notebook sets a
+   * variable to it.
+   */
+  whole?: boolean;
 }
 
 export interface TypedNumberMatch {
@@ -528,10 +549,16 @@ const NUMBER_RE =
  *
  * Those are decimals, whole numbers grouped with commas, percentages, and
  * either side of a ±. Other whole numbers are too often counts, years,
- * or section numbers to be worth marking. A number in a comment, an
- * option, or an argument that isn't text, e.g., a length, doesn't count.
+ * or section numbers to be worth marking, so they're only given with
+ * `whole`, marked as such, for those that may repeat a setting, i.e., of
+ * two or more digits, or tied to a unit, e.g., `5~mL`. A number in a
+ * comment, an option, or an argument that isn't text, e.g., a length,
+ * doesn't count.
  */
-export function typedNumbersIn(line: string): TypedNumberMatch[] {
+export function typedNumbersIn(
+  line: string,
+  whole = false,
+): TypedNumberMatch[] {
   const comment = line.search(/(?<!\\)%/);
   const text = comment >= 0 ? line.slice(0, comment) : line;
   // Where options and arguments that aren't text are
@@ -578,7 +605,12 @@ export function typedNumbersIn(line: string): TypedNumberMatch[] {
     const plusMinus =
       /^\s*(?:\\pm|±|\\mp)/.test(text.slice(end)) ||
       /(?:\\pm|±|\\mp)\s*$/.test(text.slice(0, start));
-    if (!decimals && !grouped && !percent && !plusMinus) {
+    const plain = !decimals && !grouped && !percent && !plusMinus;
+    const setting =
+      power === undefined &&
+      (raw.replace("-", "").length > 1 ||
+        /^(?:~|\\[, ])\\?[A-Za-z]/.test(text.slice(end)));
+    if (plain && !(whole && setting)) {
       continue;
     }
     found.push({
@@ -588,6 +620,7 @@ export function typedNumbersIn(line: string): TypedNumberMatch[] {
         decimals,
         grouped,
         exponent: power === undefined ? null : Number(power),
+        ...(plain ? { whole: true } : {}),
       },
       start,
       end,
@@ -723,9 +756,11 @@ export function typedNumbersInDocument(lines: string[]): {
         closed = true;
       }
     }
-    for (const match of ignored ? [] : typedNumbersIn(line)) {
+    for (const match of ignored ? [] : typedNumbersIn(line, true)) {
       if (table && match.start >= from && match.start < to) {
-        table.numbers.push(match.number);
+        if (!match.number.whole) {
+          table.numbers.push(match.number);
+        }
       } else if (!cited(n, match)) {
         numbers.push({ line: n, match });
       }
@@ -776,11 +811,25 @@ function roundsTo(number: TypedNumber, value: number): boolean {
 /**
  * The results a typed number could be, i.e., those that round to it, or
  * failing that, the few nearest it, which may be what it should have said.
+ * A whole number is only the value saved from a variable a notebook sets
+ * to it, as `printed` says.
  */
 export function typedNumberMatches(
   number: TypedNumber,
   values: ResultValue[],
+  printed: PrintedNumbers[] = [],
 ): { exact: ResultValue[]; close: ResultValue[] } {
+  if (number.whole) {
+    const set = printedNumberMatches(number, printed);
+    return {
+      exact: values.filter(
+        (v) =>
+          v.value === number.value &&
+          set.some((m) => m.notebook === v.path && m.variables[0] === v.key),
+      ),
+      close: [],
+    };
+  }
   const off = (v: ResultValue) => Math.abs(v.value - number.value);
   const exact = values.filter((v) => roundsTo(number, v.value));
   if (exact.length) {
@@ -806,9 +855,11 @@ export interface PrintedNumbers {
   numbers: string[];
   /** What the cell prints or assigns, likeliest first. */
   variables: string[];
+  /** The one number the cell sets its one variable to, not printed. */
+  assigned?: boolean;
 }
 
-/** A cell that printed a number a typed one rounds from. */
+/** A cell that printed a number a typed one rounds from, or set it. */
 export interface PrintedMatch {
   notebook: string;
   stage: string;
@@ -816,11 +867,14 @@ export interface PrintedMatch {
   cell_index: number;
   printed: string;
   variables: string[];
+  assigned?: boolean;
 }
 
 /**
- * The cells that printed what a typed number could be a copy of, i.e., one
- * that rounds to it, once per cell.
+ * The cells that set a variable to a typed number, which it then repeats,
+ * or failing that, those that printed what it could be a copy of, i.e.,
+ * one that rounds to it, once per cell. A whole number is only one a
+ * variable is set to.
  */
 export function printedNumberMatches(
   number: TypedNumber,
@@ -830,14 +884,17 @@ export function printedNumberMatches(
   for (const cell of printed) {
     const text = cell.numbers.find((n) => {
       const value = Number(n);
-      return Number.isFinite(value) && roundsTo(number, value);
+      return cell.assigned
+        ? value === number.value
+        : Number.isFinite(value) && roundsTo(number, value);
     });
     if (text !== undefined) {
       const { numbers: _, ...rest } = cell;
       matches.push({ ...rest, printed: text });
     }
   }
-  return matches;
+  const set = matches.filter((m) => m.assigned);
+  return set.length || number.whole ? set : matches;
 }
 
 /** The `\\ckvalue` showing a result the way a typed number was written. */
@@ -882,17 +939,28 @@ const NOT_LINKED: CitationProblem = {
 export function getTypedNumberProblem(
   number: TypedNumber,
   values: ResultValue[],
-): CitationProblem {
-  const [first] = typedNumberMatches(number, values).exact;
-  if (!first) {
-    return NOT_LINKED;
+  printed: PrintedNumbers[] = [],
+): CitationProblem | null {
+  const [first] = typedNumberMatches(number, values, printed).exact;
+  if (first) {
+    return {
+      severity: "link",
+      kind: "typed",
+      message: `Matches ${first.key} in ${first.path}`,
+      path: first.path,
+    };
   }
-  return {
-    severity: "link",
-    kind: "typed",
-    message: `Matches ${first.key} in ${first.path}`,
-    path: first.path,
-  };
+  // Repeating a setting is fine, but linked, it follows the notebook
+  const [set] = printedNumberMatches(number, printed);
+  if (set?.assigned) {
+    return {
+      severity: "link",
+      kind: "typed",
+      message: `Also set in ${set.notebook}`,
+      path: set.notebook,
+    };
+  }
+  return number.whole ? null : NOT_LINKED;
 }
 
 /** A table a stage writes as TeX, which `\\cktable` can show. */

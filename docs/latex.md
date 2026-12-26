@@ -340,30 +340,39 @@ those read their argument as a number.
 For a value with units, write the unit after it, e.g.,
 `\ckvalue[.2f]{results/metrics.json}{speed}~\unit{\metre\per\second}`.
 
-### Checking typed numbers
+### Checking document values
 
 <!-- TODO: needs human review -->
 
-A number typed into a document, rather than read with `\ckvalue`,
-can be a typo, or go stale when the pipeline runs again.
-To find them, run:
+A number typed into a document can be a typo,
+or go stale when the pipeline runs again.
+To check that every value has a defined origin, run:
 
 ```sh
-calkit check publication paper/main.pdf
+calkit check document-values paper/main.tex
 ```
 
-The path is a publication's LaTeX source,
-or a PDF a LaTeX stage builds from one.
-Without it, every publication in `calkit.yaml` with a LaTeX source is
-checked.
-The check reads the document's text, and the files it inputs,
-and matches each number to the values `\ckvalue` could read from what the
-pipeline writes, i.e., its JSON, YAML, and TOML outputs and the values
-notebook stages save from their cells.
-Each number is reported as one of:
+A value has one if the document reads it:
+
+- with `\ckvalue` from a file in the project,
+  e.g., a result the pipeline writes, or a setting in a config file
+- with `\ckrefval` from a reference
+
+Any other number is typed, and the check fails if there are any,
+except on lines ending in a `% calkit: ignore` comment,
+which says a number doesn't need an origin, e.g., "we ran 3 cases".
+
+The path can also be a PDF a LaTeX stage builds.
+Without one, every LaTeX document that's a publication
+or built by a stage in `calkit.yaml` is checked.
+The files a document inputs, includes, or imports are read too.
+
+Each typed number is matched to what it could be read from,
+i.e., the JSON, YAML, and TOML files the pipeline writes,
+and the values notebook stages save from their cells:
 
 - **Matches**: a pipeline value rounds to it as shown,
-  e.g., 0.56 for 0.5609, with the `\ckvalue` that would show it,
+  e.g., 0.56 for 0.5609, with the `\ckvalue` that would show each candidate,
   e.g., `\ckvalue[.2f]{fit.ipynb}{slope}`.
   A short number can match by chance, e.g., 20 for 19.6,
   so check it's the value meant.
@@ -371,35 +380,40 @@ Each number is reported as one of:
   e.g., 235 where the pipeline says 235.85, which rounds to 236.
   It's likely a typo, a value truncated rather than rounded,
   or one copied before the pipeline last ran.
-- **No source**: nothing in the pipeline comes close.
-  Use `\ckrefval` for a reference value, `\ckval` for a setting,
-  and `\ckvalue` for a pipeline result.
-- **Threshold**: an inequality such as `under 1\%`, `greater than 10x`,
-  or `<5` is checked when a nearby pipeline value is found.
-  A violated threshold is reported as a mismatch; thresholds aren't
-  replaced.
+- **No match**: nothing the pipeline saves comes close.
+  If a notebook printed it, its cell is shown.
+  Thresholds, e.g., "under 1\%", aren't matched,
+  since a value near one says nothing about it.
+
+To go through them, run:
+
+```sh
+calkit fix document-values paper/main.tex
+```
+
+This is the same as `calkit check document-values --fix`.
+For each number, it shows the line it's on, and asks whether to replace it
+with one of the candidates, ignore it, or leave it unchanged.
+Choosing one a notebook printed also adds its variable to the
+[values the notebook's stage saves](notebooks.md#saving-values-figures-and-tables-from-cells),
+so run the pipeline afterwards.
+Ignoring a number on a line with others breaks the line,
+so the comment applies only to that number.
+This doesn't change the built document.
+Without a terminal, only clear matches are replaced,
+i.e., those shown to within 1%, e.g., 0.56 or 868 but not 41.
+The document loads the `calkit` package if it didn't.
 
 Comments, the preamble other than an abstract, citations, cross-references,
-options, years, days of a month, numbers naming, e.g., a figure or section,
-are skipped, as are lines ending in a `% calkit: ignore` comment.
-Journal metadata such as `\addressline`, `\orcid`, and `\postcode` is skipped.
-Integers 1–9 are included by default; use `--ignore-small-integers` to skip
-them, or `--ignore-math-integers` to skip integers in math mode.
-Scientific powers such as `$10^{-300}$` and values with unit suffixes
-such as `200s` and `10x` are read as numbers.
-
-The check fails if it finds a likely mismatch,
-or, with `--strict`, any number that matches a pipeline value.
-The report separates exact one-to-one matches from ambiguous matches.
-With `--fix` in a terminal, choose a candidate `\ckvalue` for each match,
-mark its individual value to ignore, or leave it unchanged.
-Interactive prompts show the number's file, line, and context.
-When a line has multiple values, ignoring one adds a line break
-so the comment applies only to that value.
-Without an interactive terminal, `--fix` replaces only clear matches,
-shown to within 1%, e.g., 0.56 or 868 but not 41.
-The document loads the `calkit` package if it didn't.
+options, years, days of a month, names, e.g., GPT-4,
+journal metadata, e.g., `\orcid`,
+and numbers naming, e.g., a figure or section, are skipped.
+Use `--ignore-small-integers` to skip integers from 1 to 9,
+or `--ignore-math-integers` to skip integers in math mode.
 Add `--json` for the full report.
+
+`calkit check repro` counts these too, but doesn't fail for them.
+To list them, use `calkit check repro -c document-values`.
 
 ## Build dates
 

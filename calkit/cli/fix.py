@@ -196,6 +196,49 @@ def fix_storage() -> None:
     check_storage(fix=True, as_json=False)
 
 
+@fix_app.command(name="document-values|doc-values")
+def fix_document_values(
+    path: Annotated[
+        str | None,
+        typer.Argument(
+            help="Document to fix: its LaTeX source, or a PDF a pipeline "
+            "stage builds from one. Defaults to every LaTeX document that's "
+            "a publication or built by a stage in calkit.yaml.",
+        ),
+    ] = None,
+    wdir: Annotated[
+        str, typer.Option("--wdir", help="Project working directory.")
+    ] = ".",
+    ignore_small_integers: Annotated[
+        bool,
+        typer.Option(
+            "--ignore-small-integers", help="Skip integers from 1 to 9."
+        ),
+    ] = False,
+    ignore_math_integers: Annotated[
+        bool,
+        typer.Option(
+            "--ignore-math-integers",
+            help="Skip integers in LaTeX math mode.",
+        ),
+    ] = False,
+) -> None:
+    """Give values typed into a document a defined origin.
+
+    Same as 'calkit check document-values --fix'.
+    """
+    from calkit.cli.check import check_document_values
+
+    check_document_values(
+        path=path,
+        wdir=wdir,
+        json_output=False,
+        fix=True,
+        ignore_small_integers=ignore_small_integers,
+        ignore_math_integers=ignore_math_integers,
+    )
+
+
 @fix_app.command(name="line-endings")
 def fix_line_endings() -> None:
     """Check text files out with the same line endings on every platform.

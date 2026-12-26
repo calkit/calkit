@@ -1,5 +1,6 @@
 """Checking how reproducible a project is."""
 
+import bisect
 import json
 import os
 import posixpath
@@ -100,6 +101,7 @@ _SCRIPT_DIRS_IGNORED = {
 DETAIL_CATEGORIES = {
     "retyped": "retyped_values",
     "numbers": "unattributed_numbers",
+    "document-values": "typed_document_values",
     "scripts": "scripts_not_in_pipeline",
     "outside": "paths_outside_project",
     "environments": "stages_without_env",
@@ -169,6 +171,10 @@ class ReproCheck(BaseModel):
     # rather than a list of defects, and it is not counted against the
     # project.
     unattributed_numbers: list[dict] = Field(default_factory=list)
+    #: Every value typed into a LaTeX document rather than read from its
+    #: origin or marked to ignore, as 'calkit check document-values' finds
+    #: them. Advisory here, while that command fails for any.
+    typed_document_values: list[dict] = Field(default_factory=list)
     #: How many values the project records as quoted from references
     n_refvals: int = 0
     #: What's wrong with values quoted from references: one that doesn't
@@ -425,6 +431,12 @@ class ReproCheck(BaseModel):
                 "Numbers with nothing recorded behind them: "
                 f"{len(self.unattributed_numbers)} (worth a look)"
                 f"{self._tag('numbers')}\n"
+            )
+        if self.typed_document_values:
+            txt += (
+                "Values in LaTeX documents with no defined origin: "
+                f"{len(self.typed_document_values)} (worth a look)"
+                f"{self._tag('document-values')}\n"
             )
         if self.n_refvals or self.refval_problems:
             txt += (
@@ -1463,6 +1475,13 @@ def check_reproducibility(
     )
     res["retyped_values"] = literals["retyped"]
     res["unattributed_numbers"] = literals["unattributed"]
+    res["typed_document_values"] = [
+        number.model_dump(mode="json")
+        for document in get_latex_documents(wdir, ck_info)
+        for number in check_document_values(
+            document, wdir=wdir, ck_info=ck_info
+        ).numbers
+    ]
     # Values quoted from references, and numbers in sentences citing one
     from calkit.references import values as refvalues
 
@@ -1508,6 +1527,20 @@ class PipelineValue(BaseModel):
     read: bool = False
 
 
+class PrintedValue(BaseModel):
+    """A number a notebook's cell printed but doesn't save, which a stage
+    could save for ``\\ckvalue`` to read.
+    """
+
+    notebook: str
+    stage: str
+    cell_id: str
+    cell_index: int
+    value: float
+    # Which it could be, likeliest first
+    variables: list[str]
+
+
 class TypedNumber(BaseModel):
     """A number typed into a document, and the pipeline values that could
     be what it shows.
@@ -1534,22 +1567,36 @@ class TypedNumber(BaseModel):
     candidates: list[PipelineValue] = Field(default_factory=list)
     # The best candidate shown at the number's precision
     shown: str | None = None
+    # The \ckvalue that would show each candidate, and the best one's
+    suggestions: list[str] = Field(default_factory=list)
     suggestion: str | None = None
+    # Where notebooks printed it, if no saved value matches
+    printed: list[PrintedValue] = Field(default_factory=list)
+    # The format that shows a value as it's typed
+    format: str = Field(default="", exclude=True)
     # Where it is in its file, sign included, and the step of its last
     # digit, for replacing it
     start: int = Field(default=0, exclude=True)
     end: int = Field(default=0, exclude=True)
+    # Where it ends with any letters or percent sign after it
+    full_end: int = Field(default=0, exclude=True)
     unit: float = Field(default=1.0, exclude=True)
     uncertainty: bool = Field(default=False, exclude=True)
 
 
-class PublicationCheck(BaseModel):
-    """Numbers typed into a LaTeX document, matched to pipeline values."""
+class DocumentValuesCheck(BaseModel):
+    """Whether each value in a LaTeX document has a defined origin.
+
+    One read with ``\\ckvalue`` or ``\\ckrefval`` does. The rest are typed,
+    each with the pipeline values that could be what it shows.
+    """
 
     document: str
     # The document and the files it inputs
     sources: list[str]
     n_values: int
+    # How many times the document reads a value from its origin
+    n_read: int = 0
     # Results files the pipeline writes that aren't there yet, whose
     # values couldn't be matched
     unbuilt: list[str] = Field(default_factory=list)
@@ -1631,7 +1678,7 @@ MAX_MATCH_TOLERANCE = 0.05
 # How far off, relative to its size, a number can be from a pipeline value
 # that rounds to one step away to be reported as a likely mistake, and how
 # precisely one has to be shown to be matched by rounding its zeros, or
-# replaced by fix_publication
+# replaced by fix_document_values
 MAX_MISMATCH_ERROR = 0.01
 
 
@@ -1660,6 +1707,9 @@ def _mask_typed_number_zones(tex_source: str, main: bool) -> str:
         r"\\def\s*\\?[A-Za-z@]+\s*(?:\{[^{}]*\})?",
         r"\\(?:addressline|orcid|postcode)\b\s*(?:\[[^\]]*\]\s*)?"
         r"\{(?:[^{}]|\{[^{}]*\})*\}",
+        # Which affiliations are whose, e.g., \affil{1,2}
+        r"\\(?:affil|affiliation|affilnum|inst)\s*(?:\[[^\]]*\]\s*)?"
+        r"\{[\d,\s*]*\}",
         r"(?:\borcid\s*[:=]\s*|(?:\b\d{4}-){3})[^\s,\]}]*",
         r"\b(?:addressline|postcode)\s*[:=]\s*[^\n,}]+",
         # The base of a power of ten, e.g., in 3.2 \times 10^{15}
@@ -1744,10 +1794,30 @@ def find_typed_numbers(
         - uncertainty: whether it's the uncertainty in a pair
         - file, line, column: where it is, 1-indexed
         - start, end: its span in the file, its sign included
+        - full_end: where it ends with its suffix or percent sign
         - context: the part of its line around it
     """
     masked = _mask_typed_number_zones(tex_source, main)
     lines = tex_source.splitlines()
+    # Where math starts and ends, for whether a number is in it
+    math_edges: list[int] = []
+    math_states: list[bool] = []
+    in_math = False
+    for delimiter in _MATH_DELIMITER_RE.finditer(masked):
+        token = delimiter.group()
+        if token.startswith(("\\begin", "\\[", "\\(")):
+            in_math = True
+        elif token.startswith(("\\end", "\\]", "\\)")):
+            in_math = False
+        else:
+            in_math = not in_math
+        math_edges.append(delimiter.start())
+        math_states.append(in_math)
+
+    def is_in_math(offset: int) -> bool:
+        i = bisect.bisect_right(math_edges, offset)
+        return i > 0 and math_states[i - 1]
+
     found: list[dict[str, Any]] = []
     for match in _NUMBER_RE.finditer(masked):
         num, exp = match.group("num"), match.group("exp") or ""
@@ -1770,6 +1840,9 @@ def find_typed_numbers(
                 figures_unit = 10.0**n_zeros
         start = match.start()
         before = masked[max(0, start - 2) : start]
+        # Part of a name, e.g., GPT-4.1 or COVID-19, but not x-5 in math
+        if re.fullmatch(r"[A-Za-z]-", before) and not is_in_math(start):
+            continue
         negative = (
             before[-1:] in ("-", "−")
             and before[:1] != "-"
@@ -1786,6 +1859,7 @@ def find_typed_numbers(
         suffix = suffix_match.group() if suffix_match else ""
         if suffix and suffix not in _UNIT_SUFFIXES:
             continue
+        percent_match = _PERCENT_RE.match(masked, match.end())
         value = (
             10.0**exponent
             if superscript
@@ -1801,13 +1875,18 @@ def find_typed_numbers(
                 "unit": unit,
                 "figures_unit": figures_unit,
                 "integer": "." not in digits and not exp,
-                "percent": bool(_PERCENT_RE.match(masked, match.end())),
+                "percent": percent_match is not None,
                 "suffix": suffix_match.group() if suffix_match else "",
                 "constraint": constraint,
                 "superscript": superscript,
                 "pair": None,
                 "start": start - 1 if negative else start,
                 "end": match.end(),
+                "full_end": (
+                    percent_match.end()
+                    if percent_match is not None
+                    else match.end() + len(suffix)
+                ),
             }
         )
     # A value and its uncertainty are reported together
@@ -1825,19 +1904,8 @@ def find_typed_numbers(
         line = lines[line_idx] if line_idx < len(lines) else ""
         if _IGNORE_RE.search(line):
             continue
-        if number["integer"] and ignore_math_integers:
-            delimiters = list(_MATH_DELIMITER_RE.finditer(masked, 0, start))
-            in_math = False
-            for delimiter in delimiters:
-                token = delimiter.group()
-                if token.startswith(r"\begin{"):
-                    in_math = True
-                elif token.startswith(r"\end{"):
-                    in_math = False
-                else:
-                    in_math = not in_math
-            if in_math:
-                continue
+        if number["integer"] and ignore_math_integers and is_in_math(start):
+            continue
         text = number["text"].replace(",", "")
         exempt = number["percent"] or number["pair"] or number["constraint"]
         if number["integer"] and not exempt:
@@ -1974,10 +2042,11 @@ def get_pipeline_values(
     return values, unbuilt
 
 
-def get_publication_documents(wdir: str, ck_info: dict) -> list[str]:
-    """The LaTeX documents a project's publications are built from,
-    relative to ``wdir``, e.g., ``paper/main.tex`` for a publication at
-    ``paper/main.pdf`` that a LaTeX stage builds from it.
+def get_latex_documents(wdir: str, ck_info: dict) -> list[str]:
+    """The LaTeX documents in a project, relative to ``wdir``: those its
+    publications are built from, e.g., ``paper/main.tex`` for a publication
+    at ``paper/main.pdf`` that a LaTeX stage builds from it, and those its
+    other LaTeX stages build.
     """
     from calkit.references.check import get_source_path
 
@@ -1994,32 +2063,47 @@ def get_publication_documents(wdir: str, ck_info: dict) -> list[str]:
             os.path.join(wdir, source)
         ):
             documents.append(source)
+    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    for stage in stages.values():
+        if not isinstance(stage, dict) or stage.get("kind") != "latex":
+            continue
+        target = posixpath.normpath(
+            posixpath.join(
+                stage.get("wdir") or "", str(stage.get("target_path") or "")
+            )
+        )
+        if os.path.isfile(os.path.join(wdir, target)):
+            documents.append(target)
     return list(dict.fromkeys(documents))
 
 
-def check_publication(
+def check_document_values(
     document: str,
     wdir: str = ".",
     ck_info: dict | None = None,
     ignore_small_integers: bool = False,
     ignore_math_integers: bool = False,
-) -> PublicationCheck:
-    """Find the numbers typed into a LaTeX document, and match each to the
-    pipeline values that could be what it shows.
+) -> DocumentValuesCheck:
+    """Check that each value in a LaTeX document has a defined origin.
+
+    A value read with ``\\ckvalue`` or ``\\ckrefval`` does, and one on a
+    line with a ``% calkit: ignore`` comment needn't. This finds the rest,
+    i.e., those typed in, and matches each to the pipeline values that could
+    be what it shows.
 
     A number matches a value that rounds to it at the precision it's shown
     with, e.g., 0.56 matches 0.5609, and 1,250 matches 1,246, since its
     last zero may be rounding. One that only rounds to a
     step away, e.g., 235 for 235.85, and is within 1% of it, is a likely
-    mistake. A number shown too coarsely to say, e.g., 3, isn't matched. A
-    threshold is checked against nearby pipeline values, without replacing
-    it.
+    mistake. A number shown too coarsely to say, e.g., 3, isn't matched,
+    nor is a threshold, e.g., 'under 5', since a value near one says nothing
+    about it.
 
     Parameters
     ----------
     document : str
-        The document, relative to ``wdir``, whose ``\\input`` and
-        ``\\include`` files are read too, unless the pipeline writes them.
+        The document, relative to ``wdir``. The files it inputs, includes,
+        or imports are read too, unless the pipeline writes them.
     wdir : str
         The project's working directory.
     ck_info : dict | None
@@ -2027,12 +2111,12 @@ def check_publication(
 
     Returns
     -------
-    PublicationCheck
+    DocumentValuesCheck
         The numbers, with what each matches.
     """
-    import bisect
     import math
 
+    from calkit.browser_link import get_printed_numbers
     from calkit.latex import COMPONENTS_DIR, read_ck_usage
     from calkit.pipeline import stages_by_output
 
@@ -2057,28 +2141,9 @@ def check_publication(
         sign only if the number is typed with one.
         """
         if number.get("superscript"):
-            return number["text"]
+            return str(number["text"])
         decimals = max(0, -round(math.log10(number["unit"])))
         return f"{value if number['negative'] else abs(value):.{decimals}f}"
-
-    def satisfies_bound(value: float, operator: str, bound: float) -> bool:
-        if operator in (
-            "<",
-            "<=",
-            "≤",
-            "under",
-            "below",
-            "less than",
-            "at most",
-            "no more than",
-            "up to",
-        ):
-            if operator in ("<=", "≤", "at most", "no more than", "up to"):
-                return value <= bound
-            return value < bound
-        if operator in (">=", "≥", "at least"):
-            return value >= bound
-        return value > bound
 
     def find_near(number: dict, tolerance: float) -> list[PipelineValue]:
         """Values within a tolerance of a number, closest first, which
@@ -2110,17 +2175,32 @@ def check_publication(
     read_paths = {path for path, _ in read}
     for v in values:
         v.read = (v.path, v.key) in read
+    printed = [
+        PrintedValue(
+            notebook=cell["notebook"],
+            stage=cell["stage"],
+            cell_id=cell["cell"],
+            cell_index=cell["cell_index"],
+            value=float(text),
+            variables=cell["variables"],
+        )
+        for cell in get_printed_numbers(wdir)
+        if cell["variables"]
+        for text in cell["numbers"]
+    ]
     ordered = sorted(values, key=lambda v: abs(v.value))
     magnitudes = [abs(v.value) for v in ordered]
     # Files the pipeline writes, e.g., a table, are its values already
     generated = set(stages_by_output(ck_info=ck_info, wdir=wdir))
     # The document and what it inputs, relative to its folder, as TeX reads
-    # them from there
+    # them from there, except that \import and \subimport name a folder
+    # their file, and what it inputs, is read from first
     doc_dir = posixpath.dirname(document)
     sources: list[str] = []
-    pending = [document]
+    n_read = 0
+    pending = [(document, doc_dir)]
     while pending:
-        path = pending.pop(0)
+        path, folder = pending.pop(0)
         if path in sources or not os.path.isfile(os.path.join(wdir, path)):
             continue
         sources.append(path)
@@ -2128,17 +2208,37 @@ def check_publication(
             os.path.join(wdir, path), encoding="utf-8", errors="replace"
         ) as f:
             content = re.sub(r"(?<!\\)%.*$", "", f.read(), flags=re.M)
+        n_read += len(re.findall(r"\\ck(?:value|refval)\b", content))
+        children: list[tuple[str, list[str]]] = []
         for m in re.finditer(
             r"\\(?:input|include|subfile)\s*\{([^}]*)\}", content
         ):
-            child = m.group(1).strip()
-            if not posixpath.splitext(child)[1]:
-                child += ".tex"
-            child = posixpath.normpath(posixpath.join(doc_dir, child))
-            if child not in generated and COMPONENTS_DIR not in child.split(
-                "/"
-            ):
-                pending.append(child)
+            children.append((m.group(1), [folder, doc_dir]))
+        for m in re.finditer(
+            r"\\(sub)?(?:import|inputfrom|includefrom)\*?\s*"
+            r"\{([^}]*)\}\s*\{([^}]*)\}",
+            content,
+        ):
+            base = folder if m.group(1) else doc_dir
+            children.append(
+                (m.group(3), [posixpath.join(base, m.group(2).strip())])
+            )
+        for name, folders in children:
+            name = name.strip()
+            if not posixpath.splitext(name)[1]:
+                name += ".tex"
+            for child_folder in dict.fromkeys(folders):
+                child = posixpath.normpath(posixpath.join(child_folder, name))
+                if os.path.isfile(os.path.join(wdir, child)):
+                    break
+            else:
+                continue
+            if child in generated or COMPONENTS_DIR in child.split("/"):
+                continue
+            # What an imported file inputs is read from its folder too
+            pending.append(
+                (child, folder if len(folders) > 1 else child_folder)
+            )
     numbers: list[TypedNumber] = []
     for path in sources:
         # Line endings as they are, so a number's span is where it is
@@ -2159,31 +2259,15 @@ def check_publication(
         _with_cited_keys(found, content, False)
         for number in found:
             target = abs(number["value"])
-            status, shown, suggestion = "no-source", None, None
+            status, shown = "no-source", None
+            suggestions: list[str] = []
             candidates: list[PipelineValue] = []
             by_figures = False
             # An uncertainty is often shown to one or two figures, e.g., 0.05
             # or 220, which is too coarse to match on its own, but not
             # beside its value, from the same file
             partner = numbers[-1] if numbers else None
-            if number["constraint"]:
-                tolerance = max(
-                    number["unit"] / 2,
-                    target * MAX_MATCH_TOLERANCE,
-                )
-                candidates = find_near(number, tolerance)
-                operator = number["constraint"]
-                if candidates and not number["constraint"]:
-                    status = (
-                        "bound-pass"
-                        if all(
-                            satisfies_bound(v.value, operator, number["value"])
-                            for v in candidates
-                        )
-                        else "bound-fail"
-                    )
-                    shown = number["text"]
-            elif (
+            if (
                 number.get("uncertainty")
                 and partner is not None
                 and partner.status == "matches"
@@ -2200,7 +2284,7 @@ def check_publication(
                         status = "matches"
                         by_figures = unit != number["unit"]
                         break
-            elif target > 0 and not candidates:
+            if target > 0 and not candidates and not number["constraint"]:
                 if number["superscript"] or (
                     number["integer"] and target < 10
                 ):
@@ -2222,7 +2306,7 @@ def check_publication(
                 ):
                     candidates = find_near(number, figures_tolerance)
                     by_figures = bool(candidates)
-                if candidates and not number["constraint"]:
+                if candidates:
                     status = "matches"
                 elif tolerance / target <= MAX_MATCH_TOLERANCE:
                     candidates = [
@@ -2233,17 +2317,31 @@ def check_publication(
                     ]
                     if candidates:
                         status = "mismatch"
-            if candidates and not number["constraint"]:
+            # Printed by a notebook, which is more of a guess, so it has to be
+            # shown precisely
+            shown_error = number["unit"] / 2 * (1 + 1e-9)
+            in_notebooks = [
+                v
+                for v in printed
+                if not candidates
+                and not number["constraint"]
+                and target > 0
+                and shown_error / target <= MAX_MISMATCH_ERROR
+                and abs(abs(v.value) - target) <= shown_error
+                and not (number["negative"] and v.value > 0)
+            ]
+            if candidates:
                 best = candidates[0]
                 shown = (
                     number["text"]
                     if by_figures
                     else get_shown(number, best.value)
                 )
-                suggestion = (
-                    f"\\ckvalue[{get_format(number, best.value, by_figures)}]"
-                    f"{{{best.path}}}{{{best.key}}}"
-                )
+                suggestions = [
+                    f"\\ckvalue[{get_format(number, v.value, by_figures)}]"
+                    f"{{{v.path}}}{{{v.key}}}"
+                    for v in candidates
+                ]
             numbers.append(
                 TypedNumber(
                     file=number["file"],
@@ -2260,38 +2358,52 @@ def check_publication(
                     value=number["value"],
                     candidates=candidates,
                     shown=shown,
-                    suggestion=suggestion,
+                    suggestions=suggestions,
+                    suggestion=suggestions[0] if suggestions else None,
+                    printed=in_notebooks,
+                    format=(
+                        get_format(number, in_notebooks[0].value, False)
+                        if in_notebooks
+                        else ""
+                    ),
                     start=number["start"],
                     end=number["end"],
+                    full_end=number["full_end"],
                     unit=number["unit"],
                     uncertainty=number.get("uncertainty", False),
                 )
             )
-    return PublicationCheck(
+    return DocumentValuesCheck(
         document=document,
         sources=sources,
         n_values=len(values),
+        n_read=n_read,
         unbuilt=unbuilt,
         numbers=numbers,
     )
 
 
-def fix_publication(
-    check: PublicationCheck, wdir: str = ".", interactive: bool = False
+def fix_document_values(
+    check: DocumentValuesCheck, wdir: str = ".", interactive: bool = False
 ) -> tuple[list[str], list[str]]:
-    """Replace clear matches with ``\\ckvalue`` or prompt for each match.
+    """Give typed values an origin, i.e., replace them with ``\\ckvalue``,
+    or mark them to ignore.
 
     Non-interactive fixing replaces only a number shown precisely enough
     that matching by chance is unlikely, i.e., to within 1%, e.g., 0.56 or
-    868 but not 41. Interactive fixing lets a person choose any candidate,
-    ignore it, or leave it unchanged.
+    868 but not 41. Interactive fixing goes through every typed number, for
+    a person to choose any candidate, ignore it, or leave it unchanged. A
+    number only a notebook printed can be read from it too, by adding the
+    variable that holds it to what its stage saves, which the next run does.
 
     Parameters
     ----------
-    check : PublicationCheck
+    check : DocumentValuesCheck
         A check of the document, as it is now.
     wdir : str
         The project's working directory.
+    interactive : bool
+        Whether to ask about each number.
 
     Returns
     -------
@@ -2299,6 +2411,7 @@ def fix_publication(
         What was replaced and marked to ignore.
     """
     from calkit.latex import add_package_load
+    from calkit.notebooks import add_cell_outputs
 
     replaced_numbers: list[TypedNumber] = []
 
@@ -2323,69 +2436,126 @@ def fix_publication(
         return target > 0 and number.unit / 2 / target <= MAX_MISMATCH_ERROR
 
     replaced: list[tuple[TypedNumber, str]] = []
-    ignored_spans: dict[str, set[tuple[int, int]]] = {}
+    ignored: list[TypedNumber] = []
     if interactive:
-        for number in check.numbers:
-            if number.status != "matches" or not number.candidates:
-                continue
+        for i, number in enumerate(check.numbers, 1):
             print(
+                f"\n({i}/{len(check.numbers)}) "
                 f"{number.file}:{number.line}:{number.column}: "
                 f"{number.context}"
             )
-            print(f"Number: {number.text}")
-            format_spec = (
-                (number.suggestion or "").split("[", 1)[-1].split("]", 1)[0]
-            )
-            suggestions = []
-            for i, candidate in enumerate(number.candidates, 1):
-                suggestion = (
-                    f"\\ckvalue[{format_spec}]"
-                    f"{{{candidate.path}}}{{{candidate.key}}}"
+            percent = "%" if number.percent else ""
+            print(f"Number: {number.text}{number.suffix}{percent}")
+            if number.status == "mismatch":
+                print("  Nearly matches, so check which is right:")
+            for j, (candidate, suggestion) in enumerate(
+                zip(number.candidates, number.suggestions), 1
+            ):
+                print(f"  {j}) {candidate.value:g} -> {suggestion}")
+            n_saved = len(number.suggestions)
+            for j, value in enumerate(number.printed, n_saved + 1):
+                print(
+                    f"  {j}) {value.value:g}, printed by {value.notebook} "
+                    f"cell {value.cell_index + 1} -> save its variable, "
+                    f"e.g., {value.variables[0]}"
                 )
-                suggestions.append(suggestion)
-                print(f"  {i}) {candidate.value:g} -> {suggestion}")
-            print("  i) Ignore value  s) Leave unchanged")
+            print("  i) Ignore value  s) Leave unchanged  q) Stop asking")
             choice = input("Choice [s]: ").strip().lower()
-            if choice.isdigit() and 1 <= int(choice) <= len(suggestions):
-                replaced.append((number, suggestions[int(choice) - 1]))
-            elif choice in ("i", "ignore"):
-                span_end = number.end + len(number.suffix)
-                if number.percent:
-                    span_end += 1
-                ignored_spans.setdefault(number.file, set()).add(
-                    (number.start, span_end)
+            if choice in ("q", "quit"):
+                break
+            if choice.isdigit() and 1 <= int(choice) <= n_saved:
+                replaced.append((number, number.suggestions[int(choice) - 1]))
+            elif choice.isdigit() and n_saved < int(choice) <= n_saved + len(
+                number.printed
+            ):
+                value = number.printed[int(choice) - n_saved - 1]
+                name = input(
+                    f"Variable holding it [{value.variables[0]}] "
+                    f"(of {', '.join(value.variables)}): "
+                ).strip()
+                name = name or value.variables[0]
+                try:
+                    add_cell_outputs(
+                        value.notebook,
+                        [
+                            {
+                                "kind": "value",
+                                "cell_id": value.cell_id,
+                                "variable_name": name,
+                            }
+                        ],
+                        stage=value.stage,
+                        wdir=wdir,
+                    )
+                except ValueError as e:
+                    print(f"Can't save it, so leaving it unchanged: {e}")
+                    continue
+                replaced.append(
+                    (
+                        number,
+                        f"\\ckvalue[{number.format}]"
+                        f"{{{value.notebook}}}{{{name}}}",
+                    )
                 )
+            elif choice in ("i", "ignore"):
+                ignored.append(number)
     else:
         for i, number in enumerate(check.numbers):
             if is_clear(number, check.numbers[i - 1] if i else None):
                 replaced_numbers.append(number)
                 replaced.append((number, str(number.suggestion)))
+    done = {id(n) for n, _ in replaced}
+    ignored_ids = {id(n) for n in ignored}
     for path in check.sources:
-        replacements = [r for r in replaced if r[0].file == path]
-        spans_to_ignore = ignored_spans.get(path, set())
-        if not replacements and not spans_to_ignore and path != check.document:
+        in_file = [n for n in check.numbers if n.file == path]
+        edits = [
+            (n.start, n.end, suggestion)
+            for n, suggestion in replaced
+            if n.file == path
+        ]
+        if not edits and not any(id(n) in ignored_ids for n in in_file):
             continue
         full_path = os.path.join(wdir, path)
         with open(full_path, encoding="utf-8", newline="") as f:
             content = f.read()
-        edits: list[tuple[int, int, str]] = [
-            (number.start, number.end, suggestion)
-            for number, suggestion in replacements
-        ]
-        for start, end in spans_to_ignore:
-            next_text = content[end : end + 2]
-            if next_text.startswith("\r\n") or next_text.startswith("\n"):
-                replacement = " % calkit: ignore"
+        eol = "\r\n" if "\r\n" in content else "\n"
+        # An ignore comment is for its whole line, so an ignored number gets
+        # a line that has no other typed number. TeX skips a comment, the
+        # line break after it, and spaces starting the next line, so
+        # breaking a line this way changes nothing in the document.
+        other_line = None
+        for number in in_file:
+            if id(number) in done:
+                continue
+            if id(number) not in ignored_ids:
+                other_line = number.line
+                continue
+            if other_line == number.line:
+                edits.append((number.start, number.start, "%" + eol))
+            other_line = None
+            rest = content[number.full_end :]
+            spaces = rest[: len(rest) - len(rest.lstrip(" \t"))]
+            at = number.full_end + len(spaces)
+            following = rest[len(spaces) :]
+            if not following or following.startswith(("\r", "\n")):
+                # The line break it hides was a space
+                comment = ("" if spaces else " ") + "% calkit: ignore"
+            elif following.startswith("%"):
+                comment = "% calkit: ignore "
             else:
-                replacement = " % calkit: ignore\n"
-            edits.append((end, end, replacement))
+                comment = "% calkit: ignore" + eol
+            edits.append((at, at, comment))
         new = content
-        for start, end, replacement in sorted(
-            edits, key=lambda edit: (edit[0], edit[1] == edit[0]), reverse=True
-        ):
+        for start, end, replacement in sorted(edits, reverse=True):
             new = new[:start] + replacement + new[end:]
-        if path == check.document and replacements:
-            new = add_package_load(new)
+        if new != content:
+            with open(full_path, "w", encoding="utf-8", newline="") as f:
+                f.write(new)
+    if replaced:
+        full_path = os.path.join(wdir, check.document)
+        with open(full_path, encoding="utf-8", newline="") as f:
+            content = f.read()
+        new = add_package_load(content)
         if new != content:
             with open(full_path, "w", encoding="utf-8", newline="") as f:
                 f.write(new)
@@ -2394,9 +2564,5 @@ def fix_publication(
             f"{n.file}:{n.line}: {n.text} -> {suggestion}"
             for n, suggestion in replaced
         ],
-        [
-            f"{path}:{start}:{end}"
-            for path, spans in ignored_spans.items()
-            for start, end in sorted(spans)
-        ],
+        [f"{n.file}:{n.line}: {n.text}{n.suffix}" for n in ignored],
     )

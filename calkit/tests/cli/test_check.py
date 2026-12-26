@@ -3090,7 +3090,15 @@ def test_check_references(tmp_dir):
     assert "ghost" in result.stdout + result.stderr
 
 
-def test_check_publication(tmp_dir: Path) -> None:
+def test_check_document_values(tmp_dir: Path) -> None:
+    def run_json(*args: str) -> list[dict]:
+        out = subprocess.run(
+            ["calkit", "check", "document-values", "--json", *args],
+            capture_output=True,
+            text=True,
+        )
+        return json.loads(out.stdout)
+
     os.makedirs(".calkit/notebooks/outputs/fit.ipynb")
     with open(".calkit/notebooks/outputs/fit.ipynb/values.json", "w") as f:
         json.dump(
@@ -3152,10 +3160,9 @@ def test_check_publication(tmp_dir: Path) -> None:
         )
     with open("paper/results.tex", "w") as f:
         f.write("The mean was 868.\n")
-    # With no path, each publication's LaTeX source is checked, and a
-    # likely mismatch fails
+    # With no path, every LaTeX document is checked, and typed values fail
     result = subprocess.run(
-        ["calkit", "check", "publication"],
+        ["calkit", "check", "document-values"],
         capture_output=True,
         text=True,
         env=os.environ | {"COLUMNS": "200"},
@@ -3163,7 +3170,13 @@ def test_check_publication(tmp_dir: Path) -> None:
     assert result.returncode == 1
     assert "Mismatch" in result.stdout
     assert "235.85, which rounds to 236" in result.stdout
-    assert "4 exact matches, 1 ambiguous match" in result.stdout
+    assert (
+        "0 values read with \\ckvalue or \\ckrefval, 7 typed" in result.stdout
+    )
+    assert (
+        "Of 7 typed values, 4 match one pipeline value, 1 match ambiguously, "
+        "1 nearly match, and 1 match none."
+    ) in result.stdout
     assert "\\ckvalue[.2f]{fit.ipynb}{slope}" in result.stdout
     assert "paper/results.tex:1:14" in result.stdout
     assert "Not built yet, so not matched against: results/b.json" in (
@@ -3171,7 +3184,7 @@ def test_check_publication(tmp_dir: Path) -> None:
     )
     # A publication's PDF is checked through the source it's built from
     out = subprocess.run(
-        ["calkit", "check", "pub", "paper/main.pdf", "--json"],
+        ["calkit", "check", "document-values", "paper/main.pdf", "--json"],
         capture_output=True,
         text=True,
     )
@@ -3193,15 +3206,36 @@ def test_check_publication(tmp_dir: Path) -> None:
     assert numbers["235"]["shown"] == "236"
     assert numbers["47"]["status"] == "no-source"
     assert numbers["868"]["candidates"][0]["key"] == "mean"
-    # Fixing the mismatch leaves matches, which only fail when strict
+    # Checking reproducibility counts them too, without failing for them
+    result = subprocess.run(
+        ["calkit", "check", "repro", "--offline"],
+        capture_output=True,
+        text=True,
+    )
+    assert (
+        "Values in LaTeX documents with no defined origin: 7 (worth a look) "
+        "[-c document-values]"
+    ) in result.stdout
+    result = subprocess.run(
+        ["calkit", "check", "repro", "--offline", "-c", "document-values"],
+        capture_output=True,
+        text=True,
+        env=os.environ | {"COLUMNS": "200"},
+    )
+    assert "235.85, which rounds to 236" in result.stdout
+    # Only clear matches are replaced: 41 could be a count by chance
     with open("paper/main.tex") as f:
         tex = f.read()
     with open("paper/main.tex", "w") as f:
         f.write(tex.replace("235", "236"))
-    assert subprocess.run(["calkit", "check", "pub"]).returncode == 0
-    assert subprocess.run(["calkit", "check", "pub", "--strict"]).returncode
-    # Only clear matches are replaced: 41 could be a count by chance
-    subprocess.check_call(["calkit", "check", "pub", "--fix"])
+    result = subprocess.run(
+        ["calkit", "fix", "document-values"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "Replaced with \\ckvalue (3)" in result.stdout
     with open("paper/main.tex") as f:
         tex = f.read()
     assert "\\usepackage{calkit}\n\\begin{document}" in tex
@@ -3211,11 +3245,7 @@ def test_check_publication(tmp_dir: Path) -> None:
         assert f.read() == (
             "The mean was \\ckvalue[.0f]{results/summary.json}{mean}.\n"
         )
-    (check,) = json.loads(
-        subprocess.check_output(
-            ["calkit", "check", "pub", "--json"], text=True
-        )
-    )
+    (check,) = run_json()
     assert [n["text"] for n in check["numbers"]] == [
         "0.56",
         "0.05",
@@ -3231,44 +3261,47 @@ def test_check_publication(tmp_dir: Path) -> None:
                 "A factor of 4 and denominator $12$.\n\\end{document}",
             )
         )
-    included = json.loads(
-        subprocess.check_output(
-            ["calkit", "check", "pub", "--json"],
-            text=True,
-        )
-    )[0]
+    included = run_json()[0]
     assert "4" in [n["text"] for n in included["numbers"]]
     assert "12" in [n["text"] for n in included["numbers"]]
-    ignored_math = json.loads(
-        subprocess.check_output(
-            [
-                "calkit",
-                "check",
-                "pub",
-                "--json",
-                "--ignore-math-integers",
-                "--ignore-small-integers",
-            ],
-            text=True,
-        )
+    ignored_math = run_json(
+        "--ignore-math-integers", "--ignore-small-integers"
     )[0]
     assert "4" not in [n["text"] for n in ignored_math["numbers"]]
     assert "12" not in [n["text"] for n in ignored_math["numbers"]]
+    # It passes once everything is read or ignored
+    with open("paper/main.tex", "w") as f:
+        f.write(
+            "\\documentclass{article}\n"
+            "\\begin{document}\n"
+            "We chose 0.05. % calkit: ignore\n"
+            "\\input{results}\n"
+            "\\end{document}\n"
+        )
+    result = subprocess.run(
+        ["calkit", "check", "document-values"], capture_output=True, text=True
+    )
+    assert result.returncode == 0
+    assert (
+        "1 values read with \\ckvalue or \\ckrefval, 0 typed" in result.stdout
+    )
     # Only LaTeX can be checked, and without a path there must be a
-    # publication to check
+    # document to check
     with open("notes.md", "w") as f:
         f.write("0.56\n")
     result = subprocess.run(
-        ["calkit", "check", "pub", "notes.md"], capture_output=True, text=True
+        ["calkit", "check", "document-values", "notes.md"],
+        capture_output=True,
+        text=True,
     )
     assert result.returncode != 0
     assert "Can only check LaTeX documents" in result.stderr
     calkit.ryaml.dump({}, Path("calkit.yaml"))
     result = subprocess.run(
-        ["calkit", "check", "pub"], capture_output=True, text=True
+        ["calkit", "check", "document-values"], capture_output=True, text=True
     )
     assert result.returncode != 0
-    assert "No publications" in result.stderr
+    assert "No LaTeX documents" in result.stderr
 
 
 def test_check_storage_stage_output_dvc_file(tmp_dir):

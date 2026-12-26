@@ -8,14 +8,14 @@ import calkit
 from calkit.dvc import run_dvc_command
 from calkit.reproducibility import (
     ReproCheck,
-    check_publication,
+    check_document_values,
     check_reproducibility,
     find_literals_in_project,
     find_retyped_values,
     find_scripts_not_in_pipeline,
     find_typed_numbers,
     find_unattributed_numbers,
-    fix_publication,
+    fix_document_values,
 )
 
 
@@ -656,10 +656,34 @@ def test_find_typed_numbers() -> None:
     ]
 
 
-def test_publication_bounds_and_interactive_fix(
-    tmp_dir, monkeypatch, capsys
-) -> None:
-    os.makedirs("results")
+def test_find_typed_numbers_ranges_math_and_names() -> None:
+    def texts(tex: str, **options: bool) -> list[str]:
+        return [
+            n["text"] + n["suffix"]
+            for n in find_typed_numbers(tex, "a.tex", main=False, **options)
+        ]
+
+    # Both ends of a range are found
+    assert texts("It was 10-1000x faster") == ["10", "1000x"]
+    assert texts("It was 1-10\\% better") == ["1", "10"]
+    assert texts("From $5-3$ to $x-7$") == ["5", "3", "7"]
+    # A name's number isn't a value
+    assert texts("GPT-4.1, GPT-5.4 mini, and COVID-19") == []
+    # Nor is an affiliation's mark, but one can be in its text
+    assert texts("\\affil{1,2} \\affiliation{1}{Lab 14}") == ["14"]
+    # Math is found however it's delimited, and an escaped $ isn't one
+    assert texts("$x < 0$ and $y<5$ and 7", ignore_math_integers=True) == ["7"]
+    for tex in [
+        "\\begin{align} x &< 0 \\\\ y &= 12 \\end{align} 7",
+        "\\[ x < 0 \\] 7",
+        "\\( x < 0 \\) 7",
+        "\\$7",
+    ]:
+        assert texts(tex, ignore_math_integers=True) == ["7"], tex
+
+
+def _write_document_values_project(body: str) -> dict:
+    os.makedirs("results", exist_ok=True)
     with open("results/values.json", "w") as f:
         json.dump(
             {
@@ -671,19 +695,13 @@ def test_publication_bounds_and_interactive_fix(
             },
             f,
         )
-    os.makedirs("paper")
+    os.makedirs("paper", exist_ok=True)
     with open("paper/main.tex", "w") as f:
         f.write(
             "\\documentclass{article}\n"
-            "\\begin{document}\n"
-            "A value under 1 is expected.\n"
-            "A value greater than 1 is expected.\n"
-            "The factor was 4.\n"
-            "The scale is $10^{-300}$.\n"
-            "A 0.42 and B 0.42 and C 0.42.\n"
-            "\\end{document}\n"
+            f"\\begin{{document}}\n{body}\\end{{document}}\n"
         )
-    ck_info = {
+    return {
         "pipeline": {
             "stages": {
                 "calculate": {
@@ -694,34 +712,146 @@ def test_publication_bounds_and_interactive_fix(
             }
         }
     }
-    check = check_publication("paper/main.tex", ck_info=ck_info)
-    assert [n.status for n in check.numbers[:2]] == [
-        "bound-fail",
-        "bound-pass",
+
+
+def test_check_document_values(tmp_dir) -> None:
+    ck_info = _write_document_values_project(
+        "A value under 1.01 is expected.\n"
+        "The factor was 4.\n"
+        "The scale is $10^{-300}$.\n"
+        "It rose by 0.42 $\\pm$ 0.77.\n"
+        "Read: \\ckvalue{results/values.json}{first}.\n"
+        "\\subimport{parts/}{one}\n"
+    )
+    os.makedirs("paper/parts")
+    with open("paper/parts/one.tex", "w") as f:
+        f.write("Here, 0.31. \\input{two}\n")
+    with open("paper/parts/two.tex", "w") as f:
+        f.write("Then \\ckrefval{key}{name} and 0.32.\n")
+    check = check_document_values("paper/main.tex", ck_info=ck_info)
+    assert check.sources == [
+        "paper/main.tex",
+        "paper/parts/one.tex",
+        "paper/parts/two.tex",
     ]
-    assert check.numbers[0].suggestion is None
-    assert check.numbers[1].suggestion is None
-    assert check.numbers[2].status == "matches"
-    assert check.numbers[2].candidates[0].key == "factor"
-    assert check.numbers[3].status == "matches"
-    assert check.numbers[3].candidates[0].key == "scale"
-    replace_check = check_publication("paper/main.tex", ck_info=ck_info)
-    choices = iter(["s", "s", "2", "i", "s"])
+    assert check.n_read == 2
+    assert [(n.text, n.status) for n in check.numbers] == [
+        # A value near a threshold says nothing about it
+        ("1.01", "no-source"),
+        ("4", "matches"),
+        ("10^{-300}", "matches"),
+        ("0.42", "matches"),
+        ("0.77", "no-source"),
+        ("0.31", "no-source"),
+        ("0.32", "no-source"),
+    ]
+    # Every candidate has the \ckvalue that would show it, the one already
+    # read first
+    assert check.numbers[3].suggestions == [
+        "\\ckvalue[.2f]{results/values.json}{first}",
+        "\\ckvalue[.2f]{results/values.json}{second}",
+    ]
+
+
+def test_fix_document_values_interactive(tmp_dir, monkeypatch, capsys) -> None:
+    ck_info = _write_document_values_project(
+        "The factor was 4.\n"
+        "A 0.42 and B 0.42, C 0.42, D 0.42.\n"
+        "Of 12.5\\%, all in $x < 7$ % note\n"
+        "It ends 0.9\n"
+    )
+    check = check_document_values("paper/main.tex", ck_info=ck_info)
+    assert [n.text for n in check.numbers] == [
+        "4",
+        *["0.42"] * 4,
+        "12.5",
+        "7",
+        "0.9",
+    ]
+    choices = iter(["s", "2", "i", "s", "i", "i", "i", "i"])
     monkeypatch.setattr("builtins.input", lambda _: next(choices))
-    replaced, ignored = fix_publication(replace_check, interactive=True)
+    replaced, ignored = fix_document_values(check, interactive=True)
     assert len(replaced) == 1
-    assert len(ignored) == 1
+    assert len(ignored) == 5
     output = capsys.readouterr().out
-    assert "A 0.42 and B 0.42 and C 0.42." in output
+    assert "A 0.42 and B 0.42, C 0.42, D 0.42." in output
     assert "Number: 0.42" in output
-    assert "Ignore value" in output
     with open("paper/main.tex") as f:
         text = f.read()
-    assert "\\ckvalue[.2f]{results/values.json}{second}" in text
-    assert "The factor was 4." in text
-    assert "The scale is $10^{-300}$." in text
-    assert "B 0.42 % calkit: ignore\n" in text
-    assert "and C 0.42." in text
+    # An ignored number has its line to itself, with no space added before
+    # what follows it, and its percent sign stays with it
+    assert (
+        "The factor was 4.\n"
+        "A \\ckvalue[.2f]{results/values.json}{second} and B "
+        "0.42% calkit: ignore\n"
+        ", C 0.42, D %\n"
+        "0.42% calkit: ignore\n"
+        ".\n"
+        "Of 12.5\\%% calkit: ignore\n"
+        ", all in $x < 7% calkit: ignore\n"
+        "$ % note\n"
+        "It ends 0.9 % calkit: ignore\n"
+    ) in text
+    # What was skipped is all that's left
+    check = check_document_values("paper/main.tex", ck_info=ck_info)
+    assert [n.text for n in check.numbers] == ["4", "0.42"]
+    # Stopping keeps what was chosen before it
+    choices = iter(["i", "q"])
+    replaced, ignored = fix_document_values(check, interactive=True)
+    assert (len(replaced), len(ignored)) == (0, 1)
+
+
+def test_fix_document_values_from_notebook(tmp_dir, monkeypatch) -> None:
+    nb = {
+        "nbformat": 4,
+        "nbformat_minor": 5,
+        "metadata": {},
+        "cells": [
+            {
+                "cell_type": "code",
+                "id": "fit",
+                "metadata": {},
+                "execution_count": 1,
+                "source": "k = fit()\nprint(k)",
+                "outputs": [
+                    {
+                        "output_type": "stream",
+                        "name": "stdout",
+                        "text": "0.7312\n",
+                    }
+                ],
+            }
+        ],
+    }
+    with open("fit.ipynb", "w") as f:
+        json.dump(nb, f)
+    ck_info = _write_document_values_project("The rate is 0.731.\n")
+    ck_info["environments"] = {"py": {"kind": "uv", "path": "pyproject.toml"}}
+    ck_info["pipeline"]["stages"]["fit"] = {
+        "kind": "jupyter-notebook",
+        "notebook_path": "fit.ipynb",
+        "environment": "py",
+    }
+    calkit.save_calkit_info(ck_info)
+    check = check_document_values("paper/main.tex")
+    (number,) = check.numbers
+    assert number.status == "no-source"
+    (printed,) = number.printed
+    assert (printed.notebook, printed.cell_id) == ("fit.ipynb", "fit")
+    assert printed.variables[0] == "k"
+    # It's only a guess, so it isn't replaced without asking
+    assert fix_document_values(check) == ([], [])
+    # Choosing it saves the variable from the cell, for the document to read
+    choices = iter(["1", ""])
+    monkeypatch.setattr("builtins.input", lambda _: next(choices))
+    replaced, _ = fix_document_values(check, interactive=True)
+    assert len(replaced) == 1
+    with open("paper/main.tex") as f:
+        assert "The rate is \\ckvalue[.3f]{fit.ipynb}{k}." in f.read()
+    stage = calkit.load_calkit_info()["pipeline"]["stages"]["fit"]
+    assert stage["cell_outputs"] == [
+        {"kind": "value", "cell_id": "fit", "variable_name": "k"}
+    ]
 
 
 def test_find_unattributed_numbers_markdown():

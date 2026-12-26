@@ -29,9 +29,10 @@ hand:
   computes (`retyped_values`), and which result-like numbers have nothing
   recorded behind them at all (`unattributed_numbers`);
   <!-- TODO: needs human review -->
-- for a LaTeX publication, which pipeline value each typed number rounds
-  to, nearly rounds to, or none does, and the `\ckvalue` that would show
-  it (`calkit check publication --json`).
+- for a LaTeX document, every value typed rather than read from a defined
+  origin or marked to ignore, and which pipeline value each rounds to,
+  nearly rounds to, or none does, with the `\ckvalue` that would show it
+  (`typed_document_values`, or `calkit check document-values --json`).
 
 Judgment, done here:
 
@@ -102,27 +103,27 @@ Judgment, done here:
 
    <!-- TODO: needs human review -->
 
-   For a LaTeX publication, don't trace typed numbers to the pipeline by
-   hand: run `calkit check publication --json`, which matches every number
-   in the text, not only result-like ones, to the values `\ckvalue` could
-   read from the pipeline's outputs, allowing for rounding. Each has a
-   `status`:
+   For a LaTeX document, don't trace typed numbers to the pipeline by
+   hand: run `calkit check document-values --json`, which matches every
+   number in the text, not only result-like ones, to the values `\ckvalue`
+   could read from the pipeline's outputs, allowing for rounding. It fails
+   until each is read with `\ckvalue` or `\ckrefval`, or marked to ignore.
+   Each has a `status`:
 
-   - `matches`: a pipeline value rounds to it, and `suggestion` is the
-     `\ckvalue` to replace it with. A short number can match by chance,
-     e.g., "20 km" and a value of 19.6, so check the `candidates` before
-     replacing it. In a terminal, `--fix` prompts to choose a candidate,
-     ignore that individual value, or leave it unchanged. The prompt shows
-     context, and a line with several values is split when one is ignored.
-     Without a terminal, it replaces
-     only clear matches; review its diff.
+   - `matches`: a pipeline value rounds to it, and `suggestions` has the
+     `\ckvalue` for each of its `candidates`. A short number can match by
+     chance, e.g., "20 km" and a value of 19.6, so check what the value is
+     before replacing it.
    - `mismatch`: a pipeline value nearly rounds to it, e.g., 235 where the
      pipeline says 235.85, so it's likely a typo, truncated, or stale. Tell
      the user which value the pipeline has rather than changing either.
-   - `bound-pass` and `bound-fail`: a nearby pipeline value satisfies or
-     violates an inequality. A violation is a mismatch; don't replace the
-     threshold.
-   - `no-source`: the same judgment as `unattributed_numbers` above.
+   - `no-source`: the same judgment as `unattributed_numbers` above. If
+     `printed` isn't empty, a notebook cell printed it without saving it, so
+     save the variable with `calkit nb add-output`, then use `\ckvalue`.
+
+   For a person at a terminal, suggest `calkit fix document-values`, which
+   asks about each number. You have no terminal, so for you it replaces
+   only clear matches; review its diff.
 
    The command exits non-zero only for a mismatch, or, with `--strict`,
    for any match.

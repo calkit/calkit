@@ -393,6 +393,14 @@ def check_repro(
             _echo_retyped(items)
         elif category == "numbers":
             _echo_unattributed(items)
+        elif category == "document-values":
+            _echo_document_values(
+                items, f"Values with no defined origin ({len(items)})"
+            )
+            calkit.echo(
+                "\nTo check one document, see 'calkit check document-values'; "
+                "to go through them, run 'calkit fix document-values'."
+            )
         elif category == "line-endings":
             _echo_line_endings(items)
         elif category == "refvals":
@@ -445,7 +453,7 @@ def _echo_retyped(findings: list[dict]) -> None:
         "written; and anything in a results file the document doesn't "
         "read with \\ckvalue and no 'json-to-latex' stage reads, or a "
         "value a 'json-to-latex' stage leaves out of the 'keys' it names. "
-        "'calkit check publication' matches those in a LaTeX publication."
+        "'calkit check document-values' matches those in a LaTeX document."
     )
 
 
@@ -3091,14 +3099,73 @@ def check_references(
         raise typer.Exit(1)
 
 
-@check_app.command(name="publication|pub")
-def check_publication(
+def _echo_document_values(numbers: list[dict], title: str) -> None:
+    """Values typed into LaTeX documents, and what each could be."""
+    from rich.console import Console
+    from rich.markup import escape
+    from rich.table import Table
+
+    statuses = {
+        "mismatch": ("Mismatch", "red"),
+        "matches": ("Matches", "yellow"),
+        "no-source": ("No match", "dim"),
+    }
+    table = Table(title=title, title_justify="left", header_style="bold")
+    # file:line:column in one column, which most terminals make clickable.
+    # It wraps, so a long path leaves room for the values.
+    table.add_column("Where", style="cyan", overflow="fold", ratio=2)
+    table.add_column("Typed", no_wrap=True)
+    table.add_column("Status", no_wrap=True)
+    # Left out if empty, so there's more room for the context
+    show_values = any(
+        n["candidates"] or n["printed"] or n["cited"] for n in numbers
+    )
+    if show_values:
+        table.add_column("Pipeline value", overflow="fold", ratio=4)
+    table.add_column("Context", ratio=3)
+    for n in numbers:
+        label, style = statuses[n["status"]]
+        typed = (
+            (f"{n['constraint']} " if n["constraint"] else "")
+            + n["text"]
+            + n["suffix"]
+            + ("%" if n["percent"] else "")
+        )
+        values = [
+            f"{candidate['value']:g} -> {suggestion}"
+            for candidate, suggestion in zip(n["candidates"], n["suggestions"])
+        ]
+        if n["status"] == "mismatch":
+            values[0] = (
+                f"{n['candidates'][0]['value']:g}, which rounds to "
+                f"{n['shown']}: {n['suggestion']}"
+            )
+        values += [
+            f"{v['value']:g}, printed by {v['notebook']} cell "
+            f"{v['cell_index'] + 1}, but not saved"
+            for v in n["printed"]
+        ]
+        if not values and n["cited"]:
+            values = ["cites a reference"]
+        row = [
+            escape(f"{n['file']}:{n['line']}:{n['column']}"),
+            escape(typed),
+            f"[{style}]{label}[/{style}]",
+        ]
+        if show_values:
+            row.append(escape("\n".join(values)))
+        table.add_row(*row, escape(n["context"]))
+    Console().print(table)
+
+
+@check_app.command(name="document-values|doc-values")
+def check_document_values(
     path: Annotated[
         str | None,
         typer.Argument(
-            help="Publication to check: its LaTeX source, or a PDF a "
-            "pipeline stage builds from one. Defaults to every publication "
-            "in calkit.yaml with a LaTeX source.",
+            help="Document to check: its LaTeX source, or a PDF a pipeline "
+            "stage builds from one. Defaults to every LaTeX document that's "
+            "a publication or built by a stage in calkit.yaml.",
         ),
     ] = None,
     wdir: Annotated[
@@ -3107,20 +3174,13 @@ def check_publication(
     json_output: Annotated[
         bool, typer.Option("--json", help="Output the report as JSON.")
     ] = False,
-    strict: Annotated[
-        bool,
-        typer.Option(
-            "--strict",
-            help="Also fail for numbers typed out that match a pipeline "
-            "value, rather than read with \\ckvalue.",
-        ),
-    ] = False,
     fix: Annotated[
         bool,
         typer.Option(
             "--fix",
-            help="Interactively choose \\ckvalue replacements in a terminal; "
-            "replace clear matches automatically otherwise.",
+            help="In a terminal, go through each typed value, choosing a "
+            "\\ckvalue to replace it with or marking it to ignore. "
+            "Otherwise, replace clear matches.",
         ),
     ] = False,
     ignore_small_integers: Annotated[
@@ -3138,46 +3198,43 @@ def check_publication(
         ),
     ] = False,
 ) -> None:
-    """Check the numbers typed into a publication against the pipeline.
+    """Check that every value in a document has a defined origin.
 
-    Finds the numbers in a LaTeX document's text, and the files it inputs,
-    and matches each to the values \\ckvalue could read from the JSON,
-    YAML, and TOML files the pipeline writes, including the values
-    notebook stages save from their cells. A number matches a value that
-    rounds to it at the precision shown, and is reported with the
-    \\ckvalue that would show it. A value that only nearly rounds to, e.g.,
-    235 where the pipeline says 235.85, is a likely mismatch. Use
-    ``\\ckrefval`` for reference values, ``\\ckval`` for settings, and
-    ``\\ckvalue`` for pipeline results.
+    A value has one if the document reads it, with \\ckvalue from a file,
+    e.g., a pipeline output or a config file with a setting, or with
+    \\ckrefval from a reference. This finds the numbers typed into a LaTeX
+    document, and the files it inputs, instead, and fails if there are any
+    that aren't marked with a '% calkit: ignore' comment on their line.
+
+    Each is matched to the values in the JSON, YAML, and TOML files the
+    pipeline writes, including those notebook stages save from their cells,
+    to say what it could be read from. One a pipeline value only nearly
+    rounds to, e.g., 235 where the pipeline says 235.85, is a likely
+    mismatch. One that only a notebook's printed output has is shown with
+    its cell, whose variable can be saved.
 
     Comments, the preamble but for an abstract, citations,
-    cross-references, options, years, days of a month, numbers naming,
-    e.g., a figure or section, and lines with a '% calkit: ignore' comment
-    are skipped. Use --ignore-small-integers to skip integers from 1 to 9.
+    cross-references, options, years, days of a month, names, e.g., GPT-4,
+    and numbers naming, e.g., a figure or section, are skipped.
 
-    Exits with an error for any likely mismatch, and, with --strict, for
-    any number that matches a pipeline value.
+    'calkit fix document-values' is the same as using --fix.
     """
-    from rich.console import Console
-    from rich.markup import escape
-    from rich.table import Table
-
     from calkit.references.check import get_source_path
     from calkit.reproducibility import (
-        check_publication as _check_publication,
+        DocumentValuesCheck,
+        fix_document_values,
+        get_latex_documents,
     )
     from calkit.reproducibility import (
-        fix_publication,
-        get_publication_documents,
+        check_document_values as _check_document_values,
     )
 
     ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
     if path is None:
-        documents = get_publication_documents(wdir, ck_info)
+        documents = get_latex_documents(wdir, ck_info)
         if not documents:
             raise_error(
-                "No publications in calkit.yaml with LaTeX sources; give a "
-                "document's path"
+                "No LaTeX documents in calkit.yaml; give a document's path"
             )
     else:
         try:
@@ -3189,157 +3246,101 @@ def check_publication(
         if not os.path.isfile(os.path.join(wdir, document)):
             raise_error(f"{document} doesn't exist")
         documents = [document]
-    checks = [
-        _check_publication(
-            d,
+
+    def run_check(document: str) -> DocumentValuesCheck:
+        return _check_document_values(
+            document,
             wdir=wdir,
             ck_info=ck_info,
             ignore_small_integers=ignore_small_integers,
             ignore_math_integers=ignore_math_integers,
         )
-        for d in documents
-    ]
-    fixed: list[str] = []
+
+    checks = []
+    replaced: list[str] = []
     ignored: list[str] = []
-    if fix:
-        interactive = not json_output and sys.stdin.isatty()
-        for check in checks:
-            replacements, marked_ignored = fix_publication(
+    for document in documents:
+        # One at a time, since documents can share files a fix changes
+        check = run_check(document)
+        if fix:
+            interactive = not json_output and sys.stdin.isatty()
+            new_replaced, new_ignored = fix_document_values(
                 check, wdir=wdir, interactive=interactive
             )
-            fixed += replacements
-            ignored += marked_ignored
-        if fixed or ignored:
-            checks = [
-                _check_publication(
-                    d,
-                    wdir=wdir,
-                    ck_info=ck_info,
-                    ignore_small_integers=ignore_small_integers,
-                    ignore_math_integers=ignore_math_integers,
-                )
-                for d in documents
-            ]
+            replaced += new_replaced
+            ignored += new_ignored
+            if new_replaced or new_ignored:
+                # Notebook stages may save more values now
+                ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
+                check = run_check(document)
+        checks.append(check)
     numbers = [n for check in checks for n in check.numbers]
-    failed = any(n.status in ("mismatch", "bound-fail") for n in numbers) or (
-        strict and any(n.status == "matches" for n in numbers)
-    )
     if json_output:
         calkit.echo(
             json.dumps([c.model_dump(mode="json") for c in checks], indent=2)
         )
-        if failed:
+        if numbers:
             raise typer.Exit(1)
         return
-    if fixed:
-        calkit.echo(f"Replaced {len(fixed)} typed numbers with \\ckvalue:")
-        for line in fixed:
-            calkit.echo(f"  {line}")
-        calkit.echo("")
-    if ignored:
-        calkit.echo(f"Marked {len(ignored)} lines to ignore:")
-        for line in ignored:
-            calkit.echo(f"  {line}")
-        calkit.echo("")
-    statuses = {
-        "mismatch": ("Mismatch", "red"),
-        "matches": ("Matches", "yellow"),
-        "no-source": ("No source", "dim"),
-        "bound-pass": ("Within bound", "green"),
-        "bound-fail": ("Bound violated", "red"),
-    }
-    console = Console()
+    for verb, items in [
+        ("Replaced with \\ckvalue", replaced),
+        ("Marked to ignore", ignored),
+    ]:
+        if items:
+            calkit.echo(f"{verb} ({len(items)}):")
+            for item in items:
+                calkit.echo(f"  {item}")
+            calkit.echo("")
     for check in checks:
-        if not check.numbers:
-            calkit.echo(f"{check.document}: no typed numbers")
-            continue
-        table = Table(
-            title=f"{check.document}: typed numbers ({len(check.numbers)})",
-            title_justify="left",
-            header_style="bold",
+        n_typed = len(check.numbers)
+        if n_typed:
+            _echo_document_values(
+                [n.model_dump() for n in check.numbers],
+                f"{check.document}: values with no defined origin ({n_typed})",
+            )
+        calkit.echo(
+            f"{check.document}: {check.n_read} values read with "
+            f"\\ckvalue or \\ckrefval, {n_typed} typed {calkit.check_or_x(not n_typed)}"
         )
-        # file:line:column in one column, which most terminals make
-        # clickable
-        table.add_column("Where", style="cyan", no_wrap=True)
-        table.add_column("Typed", no_wrap=True)
-        table.add_column("Status", no_wrap=True)
-        table.add_column("Pipeline value")
-        table.add_column("Context")
-        for n in check.numbers:
-            label, style = statuses[n.status]
-            typed = (
-                (f"{n.constraint} " if n.constraint else "")
-                + n.text
-                + n.suffix
-                + ("%" if n.percent else "")
-            )
-            if n.constraint and n.candidates:
-                value = ", ".join(f"{v.value:g}" for v in n.candidates)
-            elif n.candidates:
-                best = n.candidates[0]
-                value = f"{best.value:g} -> {n.shown}"
-                if n.status == "mismatch":
-                    value = f"{best.value:g}, which rounds to {n.shown}"
-                value += f"\n{n.suggestion}"
-                if len(n.candidates) > 1:
-                    value += f"\n(or {len(n.candidates) - 1} more)"
-            else:
-                value = "cites a reference" if n.cited else ""
-            table.add_row(
-                f"{n.file}:{n.line}:{n.column}",
-                escape(typed),
-                f"[{style}]{label}[/{style}]",
-                escape(value),
-                escape(n.context),
-            )
-        console.print(table)
-        if check.unbuilt:
+        if n_typed and check.unbuilt:
             calkit.echo(
                 "Not built yet, so not matched against: "
                 + ", ".join(check.unbuilt)
             )
-    n_matches = sum(n.status == "matches" for n in numbers)
-    n_mismatches = sum(n.status in ("mismatch", "bound-fail") for n in numbers)
-    match_degrees: dict[tuple[str, str], int] = {}
-    for number in numbers:
-        if number.status == "matches":
-            for candidate in {
-                (candidate.path, candidate.key)
-                for candidate in number.candidates
-            }:
-                match_degrees[candidate] = match_degrees.get(candidate, 0) + 1
-    n_exact_matches = 0
-    for number in numbers:
-        if number.status != "matches":
-            continue
-        candidates = {(c.path, c.key) for c in number.candidates}
-        if len(candidates) == 1 and match_degrees[next(iter(candidates))] == 1:
-            n_exact_matches += 1
-    n_ambiguous_matches = n_matches - n_exact_matches
-    n_bound_pass = sum(n.status == "bound-pass" for n in numbers)
-    n_no_source = sum(n.status == "no-source" for n in numbers)
+    if not numbers:
+        return
+    matches = [n for n in numbers if n.status == "matches"]
+    n_mismatches = sum(n.status == "mismatch" for n in numbers)
+    # How many typed numbers each pipeline value could be, since a match is
+    # only clear if neither has another
+    n_uses: dict[tuple[str, str], int] = {}
+    for n in matches:
+        for key in {(c.path, c.key) for c in n.candidates}:
+            n_uses[key] = n_uses.get(key, 0) + 1
+    n_exact = sum(
+        len(n.candidates) == 1
+        and n_uses[(n.candidates[0].path, n.candidates[0].key)] == 1
+        for n in matches
+    )
     calkit.echo(
-        f"\n{n_mismatches} likely mismatches, {n_exact_matches} exact "
-        f"{'match' if n_exact_matches == 1 else 'matches'}, "
-        f"{n_ambiguous_matches} ambiguous "
-        f"{'match' if n_ambiguous_matches == 1 else 'matches'}, "
-        f"{n_bound_pass} threshold checks within bounds, and {n_no_source} "
-        f"with no source in the pipeline."
+        f"\nOf {len(numbers)} typed values, {n_exact} match one pipeline "
+        f"value, {len(matches) - n_exact} match ambiguously, {n_mismatches} "
+        f"nearly match, and {len(numbers) - len(matches) - n_mismatches} "
+        "match none."
     )
     if n_mismatches:
         calkit.echo(
-            "A mismatch is a number a pipeline value nearly rounds to, "
-            "e.g., a typo, a value truncated rather than rounded, or one "
-            "copied before the pipeline last ran. Check which is right."
+            "One that nearly matches may be a typo, truncated rather than "
+            "rounded, or copied before the pipeline last ran. Check which "
+            "is right."
         )
-    if n_matches:
-        calkit.echo(
-            "Read each match with the \\ckvalue shown, so it follows the "
-            "pipeline, after checking it's the value meant, or run with "
-            "--fix to choose a candidate interactively."
-        )
-    if failed:
-        raise typer.Exit(1)
+    calkit.echo(
+        "Read each from its origin, i.e., with \\ckvalue from a pipeline "
+        "output or a file with a setting, or \\ckrefval from a reference, "
+        "or end its line with '% calkit: ignore'. To go through them, run "
+        "'calkit fix document-values'."
+    )
+    raise typer.Exit(1)
 
 
 @check_app.command(name="kit")

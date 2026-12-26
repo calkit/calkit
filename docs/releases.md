@@ -232,6 +232,10 @@ e.g., under `publications`, the release adds it.
 Without `--kind`, Calkit works the kind out from `calkit.yaml` or the path,
 and a file it can't tell the kind of is released with none.
 
+A released file that's recorded for the current commit but isn't on this
+machine is fetched from the project's storage first,
+so there's no need to pull before releasing.
+
 ### Including what reproduces the artifact
 
 By default this releases the artifact on its own.

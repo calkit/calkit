@@ -5754,6 +5754,7 @@ def new_release(
 
     import dotenv
 
+    import calkit.dvc
     import calkit.github
     import calkit.kits
     import calkit.pipeline
@@ -5865,6 +5866,37 @@ def new_release(
             calkit.invenio.get_token(service=to)  # type: ignore
         except Exception as e:
             raise_error(str(e))
+    # A released file recorded for this commit but not on this machine is
+    # fetched from the project's storage, so what's released is what's
+    # recorded, with no pull needed first
+    release_paths = [pathlib.Path(p).as_posix() for p in (paths or ["."])]
+    if path == "." or not all(os.path.exists(p) for p in release_paths):
+        try:
+            missing_paths = [
+                p
+                for p in calkit.dvc.get_missing_outs()
+                if not os.path.exists(p)
+                and (
+                    path == "."
+                    or any(
+                        p == r or p.startswith(r.rstrip("/") + "/")
+                        for r in release_paths
+                    )
+                )
+            ]
+        except Exception:
+            # E.g., a project that keeps everything in Git
+            missing_paths = []
+        if missing_paths:
+            from calkit.cli.main.core import pull as pull_files
+
+            typer.echo(
+                "Fetching released files that aren't on this machine: "
+                + ", ".join(missing_paths)
+            )
+            pull_files(
+                targets=["dvc"], dvc_args=missing_paths, no_recursive=True
+            )
     # Check that the pipeline is up-to-date, limiting the check to the stage
     # that produces the released artifact when releasing a single path.
     targets = None

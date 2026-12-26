@@ -2564,6 +2564,8 @@ def test_new_internal_release(tmp_dir):
 
 
 def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
+    import hashlib
+
     import calkit.kits
 
     def get_requests(method: str) -> list:
@@ -2754,6 +2756,24 @@ def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
     ck_info = calkit.load_calkit_info()
     assert ck_info["releases"]["v4"]["kind"] == "dataset"
     assert "datasets" not in ck_info
+    # A released file that's recorded for this commit but not on this
+    # machine is fetched from the project's storage first
+    httpserver.clear_log()
+    with open("data/raw.csv", "rb") as f:
+        raw_data = f.read()
+    for cmd in [
+        ["dvc", "remote", "add", "-d", "local", str(tmp_path / "dvc-remote")],
+        ["dvc", "push", "-q"],
+        ["git", "commit", "-qam", "Add DVC remote"],
+    ]:
+        subprocess.check_call(cmd)
+    os.remove("data/raw.csv")
+    raw_md5 = hashlib.md5(raw_data).hexdigest()
+    os.remove(f".dvc/cache/files/md5/{raw_md5[:2]}/{raw_md5[2:]}")
+    res = release("-n", "v4.1", "data/raw.csv")
+    assert res.exit_code == 0, res.stdout
+    assert "Fetching released files" in res.stdout
+    assert get_requests("POST")[1].data == raw_data
     # If a file fails to upload, the draft, the tag, and the record all go,
     # and the path it was given a kind for isn't declared
     httpserver.clear_log()

@@ -3,6 +3,7 @@ import {
   AlertIcon,
   Box,
   Center,
+  Flex,
   IconButton,
   Image,
   Spinner,
@@ -12,10 +13,10 @@ import { init as initPptxPreview } from "pptx-preview"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { FiChevronLeft, FiChevronRight } from "react-icons/fi"
 
-import SandboxedHtml from "../Common/SandboxedHtml"
 import type { Presentation } from "../../client"
 import NotBuiltAlert from "../Common/NotBuiltAlert"
 import PdfDocumentViewer from "../Common/PdfDocumentViewer"
+import SandboxedHtml from "../Common/SandboxedHtml"
 
 interface PresentationViewProps {
   presentation: Presentation
@@ -43,14 +44,20 @@ function PptxView({ presentation }: PresentationViewProps) {
 
   // Measure the available width from the container and re-measure on resize.
   // pptx-preview renders slides at a fixed pixel width, so we must pass the
-  // real container width or slides overflow horizontally.
+  // real container width or slides overflow horizontally, and no more than
+  // fits its height, or they overflow vertically, e.g., in full screen.
   useEffect(() => {
     const el = containerRef.current
     if (!el) return
     let raf: number | null = null
     const measure = () => {
       raf = null
-      const w = Math.floor(el.clientWidth)
+      const w = Math.floor(
+        Math.min(
+          el.clientWidth,
+          el.clientHeight > 0 ? (el.clientHeight * 16) / 9 : el.clientWidth,
+        ),
+      )
       // Ignore sub-threshold jitter to avoid thrashing the pptx re-render.
       setWidth((prev) => (Math.abs(prev - w) >= 8 ? w : prev))
     }
@@ -187,67 +194,55 @@ function PptxView({ presentation }: PresentationViewProps) {
     )
   }
 
-  return (
-    <Box
-      ref={containerRef}
-      position="relative"
-      height="100%"
-      width="100%"
-      overflow="hidden"
-      display="flex"
-      alignItems="center"
-      justifyContent="center"
-    >
-      {isLoading && (
-        <Center position="absolute" inset={0} zIndex={2}>
-          <Spinner />
-        </Center>
-      )}
-      {error === "render-failed" && (
-        <Alert mt={2} status="error" borderRadius="xl">
-          <AlertIcon />
-          Could not render this presentation. Try downloading the file instead.
-        </Alert>
-      )}
-      <Box
-        ref={wrapperRef}
-        width="100%"
-        display="flex"
-        justifyContent="center"
-        overflow="hidden"
-      />
+  // Arrows beside the slide, not over it, as on the figures carousel
+  const arrow = (label: string, delta: number, icon: React.ReactElement) => (
+    <Flex w="32px" flexShrink={0} align="center" justify="center">
       {total > 1 && (
-        <>
-          <IconButton
-            aria-label="Previous slide"
-            icon={<FiChevronLeft />}
-            onClick={() => go(-1)}
-            isDisabled={current === 0}
-            position="absolute"
-            left={2}
-            top="50%"
-            transform="translateY(-50%)"
-            zIndex={1}
-            borderRadius="full"
-            size="lg"
-            opacity={0.7}
-            _hover={{ opacity: 1 }}
-          />
-          <IconButton
-            aria-label="Next slide"
-            icon={<FiChevronRight />}
-            onClick={() => go(1)}
-            isDisabled={current === total - 1}
-            position="absolute"
-            right={2}
-            top="50%"
-            transform="translateY(-50%)"
-            zIndex={1}
-            borderRadius="full"
-            size="lg"
-            opacity={0.7}
-            _hover={{ opacity: 1 }}
-          />
+        <IconButton
+          aria-label={label}
+          icon={icon}
+          size="sm"
+          variant="ghost"
+          onClick={() => go(delta)}
+          isDisabled={delta < 0 ? current === 0 : current === total - 1}
+        />
+      )}
+    </Flex>
+  )
+  return (
+    <Flex align="center" justify="center" w="100%" height="100%" minH={0}>
+      {arrow("Previous slide", -1, <FiChevronLeft />)}
+      <Box
+        ref={containerRef}
+        position="relative"
+        height="100%"
+        flex="1"
+        minW={0}
+        overflow="hidden"
+        display="flex"
+        alignItems="center"
+        justifyContent="center"
+      >
+        {isLoading && (
+          <Center position="absolute" inset={0} zIndex={2}>
+            <Spinner />
+          </Center>
+        )}
+        {error === "render-failed" && (
+          <Alert mt={2} status="error" borderRadius="xl">
+            <AlertIcon />
+            Could not render this presentation. Try downloading the file
+            instead.
+          </Alert>
+        )}
+        <Box
+          ref={wrapperRef}
+          width="100%"
+          display="flex"
+          justifyContent="center"
+          overflow="hidden"
+        />
+        {total > 1 && (
           <Text
             position="absolute"
             bottom={2}
@@ -263,9 +258,10 @@ function PptxView({ presentation }: PresentationViewProps) {
           >
             {current + 1} / {total}
           </Text>
-        </>
-      )}
-    </Box>
+        )}
+      </Box>
+      {arrow("Next slide", 1, <FiChevronRight />)}
+    </Flex>
   )
 }
 
@@ -297,6 +293,7 @@ function PresentationView({ presentation }: PresentationViewProps) {
         title={presentation.title || path}
         content={presentation.content}
         url={presentation.url}
+        path={presentation.path}
       />
     )
   }

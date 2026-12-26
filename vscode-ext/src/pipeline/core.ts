@@ -31,23 +31,29 @@ export function expandDvcMatrix(
     }
     combos = next;
   }
-  return combos.map((combo) => {
-    const flat: Record<string, string> = {};
-    for (const [key, value] of Object.entries(combo)) {
-      // A nested-dict value substitutes `${item.key.subkey}`; any other value
-      // is a scalar substituting `${item.key}`.
-      if (value !== null && typeof value === "object") {
-        for (const [subKey, subVal] of Object.entries(
-          value as Record<string, unknown>,
-        )) {
-          flat[`${key}.${subKey}`] = toDvcStr(subVal);
-        }
-      } else {
-        flat[key] = toDvcStr(value);
-      }
+  return combos.map((combo) => flattenItem(combo));
+}
+
+// An item's values by their full names, e.g., `_arg0.site.lat`, as a stage
+// refers to them as `${item._arg0.site.lat}`. Mirrors calkit's
+// `_flatten_item`: a nested-dict value substitutes by its keys, at any depth,
+// and any other value is a scalar substituting `${item.key}`.
+function flattenItem(
+  item: Record<string, unknown>,
+  prefix = "",
+): Record<string, string> {
+  const flat: Record<string, string> = {};
+  for (const [key, value] of Object.entries(item)) {
+    if (value !== null && typeof value === "object") {
+      Object.assign(
+        flat,
+        flattenItem(value as Record<string, unknown>, `${prefix}${key}.`),
+      );
+    } else {
+      flat[`${prefix}${key}`] = toDvcStr(value);
     }
-    return flat;
-  });
+  }
+  return flat;
 }
 
 // A value as DVC writes it into a templated string, e.g., `1e-06` rather than
@@ -127,12 +133,22 @@ function getForeachItems(
   return foreach as Record<string, Record<string, unknown>>;
 }
 
+// An item's values as DVC fills them in. A row's values, e.g., a site's, are
+// filled in by key, e.g., `${item.site.lat}`, and stand for its first value
+// alone, as `{site}` does in calkit.yaml.
 function stringifyValues(
   values: Record<string, unknown> | undefined,
 ): Record<string, string> {
   const result: Record<string, string> = {};
   for (const [key, value] of Object.entries(values ?? {})) {
-    result[key] = toDvcStr(value);
+    if (value !== null && typeof value === "object") {
+      const row = value as Record<string, unknown>;
+      const first = Object.values(row)[0];
+      result[key] = first === undefined ? "" : toDvcStr(first);
+      Object.assign(result, flattenItem(row, `${key}.`));
+    } else {
+      result[key] = toDvcStr(value);
+    }
   }
   return result;
 }
@@ -205,13 +221,14 @@ export function countStageIterations(stage: DvcStage | undefined): number {
   return lengths.length ? lengths.reduce((a, b) => a * b, 1) : 0;
 }
 
-// Fill an iteration's values into a calkit.yaml path, e.g., "{name}.tex".
-// Mirrors calkit's `fill_item_values`: other braces are left as they are.
+// Fill an iteration's values into a calkit.yaml path, e.g., "{name}.tex" or
+// "{site.lat}.csv". Mirrors calkit's `fill_item_values`: other braces are
+// left as they are.
 export function fillItemValues(
   template: string,
   values: Record<string, string>,
 ): string {
-  return template.replace(/\{(\w+)\}/g, (match, name: string) =>
+  return template.replace(/\{(\w+(?:\.\w+)?)\}/g, (match, name: string) =>
     name in values ? values[name] : match,
   );
 }
@@ -333,6 +350,132 @@ export function classifyStaleStage(
     commandModified: !!detail.modified_command,
     extraModifiedInputs,
   };
+}
+
+// What compiling names the stage detecting a stage's inputs, after it;
+// mirrors DETECT_INPUTS_SUFFIX in calkit/pipeline/core.py
+const DETECT_INPUTS_SUFFIX = "/detect-inputs";
+
+// The stage one compiling made is for, with its item: ["S", "x"] for the
+// stage item "x" compiled to, "S[x]", ["S", undefined] for the one detecting
+// S's inputs, "S/detect-inputs", or undefined if it isn't one. A prefix,
+// e.g., a subproject's "sub:", is kept on the stage's name. Mirrors calkit's
+// `parse_generated_stage_name`.
+export function parseGeneratedStageName(
+  name: string,
+): [string, string | undefined] | undefined {
+  const prefix = name.slice(0, name.lastIndexOf(":") + 1);
+  const bare = name.slice(prefix.length);
+  // An item of DVC's own iterated stages, whatever its value ends with
+  if (bare.includes("@")) {
+    return undefined;
+  }
+  if (bare.endsWith(DETECT_INPUTS_SUFFIX) && bare !== DETECT_INPUTS_SUFFIX) {
+    return [prefix + bare.slice(0, -DETECT_INPUTS_SUFFIX.length), undefined];
+  }
+  // Stage names have no "[", and items can have one
+  const start = bare.indexOf("[");
+  if (start > 0 && bare.endsWith("]") && start < bare.length - 2) {
+    return [prefix + bare.slice(0, start), bare.slice(start + 1, -1)];
+  }
+  return undefined;
+}
+
+// The name a DVC stage is shown as: "S@x" for the stage item "x" compiled
+// to, "S" for the one detecting S's inputs, and any other's own name.
+// Mirrors calkit's `get_shown_stage_name`.
+export function getShownStageName(name: string): string {
+  const parsed = parseGeneratedStageName(name);
+  if (!parsed) {
+    return name;
+  }
+  const [stageName, itemName] = parsed;
+  return itemName === undefined ? stageName : `${stageName}@${itemName}`;
+}
+
+// The name in calkit.yaml of the stage a DVC stage is compiled from, e.g.,
+// "S" for "S@x", "S[x]", or "S/detect-inputs", which is how the sidebar
+// keys stages. Mirrors calkit's `get_calkit_stage_name`.
+export function getCalkitStageName(name: string): string {
+  return getShownStageName(name).split("@")[0];
+}
+
+// DVC stages as the sidebar shows them: the stages an iterated stage's
+// items compiled to as one stage iterating over them, and none for
+// detecting a stage's inputs, which `calkit status` counts toward it.
+export function foldDvcStages(
+  stages: Record<string, DvcStage>,
+): Record<string, DvcStage> {
+  const folded: Record<string, DvcStage> = {};
+  for (const [name, stage] of Object.entries(stages)) {
+    const parsed = parseGeneratedStageName(name);
+    if (!parsed) {
+      folded[name] = stage;
+      continue;
+    }
+    const [stageName, itemName] = parsed;
+    if (itemName === undefined) {
+      continue;
+    }
+    // Only its name is known of an item's values
+    const into = (folded[stageName] ??= { foreach: {}, do: {} });
+    const body = (into.do ??= {});
+    into.foreach = { ...into.foreach, [itemName]: { item: itemName } };
+    body.cmd ??= stage.cmd;
+    for (const key of ["deps", "outs"] as const) {
+      body[key] = [...(body[key] ?? []), ...(stage[key] ?? [])];
+    }
+  }
+  return folded;
+}
+
+function unionPaths(
+  a: string[] | undefined,
+  b: string[] | undefined,
+): string[] {
+  return [...new Set([...(a ?? []), ...(b ?? [])])];
+}
+
+// Merge the per-stage staleness detail from `calkit status --json` down to
+// base stage names. Iterated stages report one entry per item
+// ("benchmark@zdt1"); the sidebar keys stages by the base name, so union
+// each item's modified paths/flags under "benchmark".
+export function collapseStaleStageDetails(
+  raw: Record<string, StaleStageDetail>,
+): Record<string, StaleStageDetail> {
+  const merged: Record<string, StaleStageDetail> = {};
+  for (const [key, detail] of Object.entries(raw)) {
+    const base = getCalkitStageName(key);
+    const existing = merged[base];
+    if (!existing) {
+      merged[base] = {
+        stale_outputs: [...(detail.stale_outputs ?? [])],
+        modified_inputs: [...(detail.modified_inputs ?? [])],
+        modified_outputs: [...(detail.modified_outputs ?? [])],
+        modified_command: !!detail.modified_command,
+        always_run: !!detail.always_run,
+        is_subproject: !!detail.is_subproject,
+      };
+      continue;
+    }
+    existing.stale_outputs = unionPaths(
+      existing.stale_outputs,
+      detail.stale_outputs,
+    );
+    existing.modified_inputs = unionPaths(
+      existing.modified_inputs,
+      detail.modified_inputs,
+    );
+    existing.modified_outputs = unionPaths(
+      existing.modified_outputs,
+      detail.modified_outputs,
+    );
+    existing.modified_command =
+      existing.modified_command || !!detail.modified_command;
+    existing.always_run = existing.always_run || !!detail.always_run;
+    existing.is_subproject = existing.is_subproject || !!detail.is_subproject;
+  }
+  return merged;
 }
 
 // Normalize a stage dep/out entry to its path string. Calkit writes these

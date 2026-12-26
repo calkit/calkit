@@ -6,6 +6,7 @@ import copy
 import json
 import os
 import subprocess
+import time
 
 import pytest
 
@@ -56,11 +57,23 @@ def test_resolve_key():
         resolve_key(data, "a.missing")
     with pytest.raises(KeyError):
         resolve_key(data, "a.list.x")
+    # A key of many parts, e.g., from a document being typed, is turned down
+    # quickly, rather than joined at every length
+    start = time.perf_counter()
+    for many in ["." * 100_000, "a." * 50_000]:
+        with pytest.raises(KeyError):
+            resolve_key(data, many)
+    assert time.perf_counter() - start < 1
 
 
 def test_render():
     values = {"ratio": 5.1014, "n": 8, "best": "clip", "a.b": 2.0}
     assert render("about {ratio:.1f}x", values) == "about 5.1x"
+    assert render("about {ratio:.2r}x", values) == "about 5.1x"
+    # As inline math, which the hub renders
+    assert render("about {ratio:.1m}", values) == (
+        r"about $5.1 \times 10^{0}$"
+    )
     assert render("{n} of {n}", values) == "8 of 8"
     # Dotted names are names, not attribute access; braces can be escaped
     assert render("{a.b:.0f}", values) == "2"
@@ -1315,15 +1328,39 @@ def test_sign_offs_and_stages(tmp_dir):
     message = q.verifications[0].message or ""
     assert "analysis/fit.py: changed in 1 commit(s)" in message
     assert " fit.py" not in message
-    lock_text = (
-        "stages:\n  fit:\n    outs:\n    - path: out.txt\n      md5: abc\n"
-    )
-    for path, wdirs, expected in [
-        ("analysis/out.txt", {"fit": "analysis"}, "abc"),
-        ("out.txt", {"fit": "analysis"}, None),
-        ("out.txt", None, "abc"),
-    ]:
-        assert calkit.questions._lock_hash(lock_text, path, wdirs) == expected
+    # including those of an iterated stage's items, however they compile
+    for lock_name in ["fit", "fit@a", "fit[a]"]:
+        lock_text = (
+            f"stages:\n  {lock_name}:\n    outs:\n"
+            "    - path: out.txt\n      md5: abc\n"
+        )
+        for path, wdirs, expected in [
+            ("analysis/out.txt", {"fit": "analysis"}, "abc"),
+            ("out.txt", {"fit": "analysis"}, None),
+            ("out.txt", None, "abc"),
+        ]:
+            assert (
+                calkit.questions._lock_hash(lock_text, path, wdirs) == expected
+            )
+    # and what an item reads, known only from dvc.lock, counts as its
+    # stage's
+    for n, lock_name in enumerate(["fit@a", "fit[a]"]):
+        with open("dvc.lock", "w") as f:
+            calkit.ryaml.dump(
+                {"stages": {lock_name: {"deps": [{"path": "found.csv"}]}}}, f
+            )
+        with open("analysis/found.csv", "w") as f:
+            f.write(f"{n}\n")
+        sign_off(date=f"2026-10-{17 + n}")
+        assert check().questions[0].verification_status == "current"
+        with open("analysis/found.csv", "a") as f:
+            f.write("changed\n")
+        _commit("Change what an item reads")
+        q = check().questions[0]
+        assert q.verification_status == "stale", lock_name
+        assert "analysis/found.csv: changed in 1 commit(s)" in (
+            q.verifications[0].message or ""
+        )
     # Without history, a sign-off can't be checked either way
     q = check(check_history=False).questions[0]
     assert q.verifications[0].status == "unchecked"
@@ -1335,6 +1372,30 @@ def test_sign_offs_and_stages(tmp_dir):
             Question.model_validate(
                 {"question": "Q?", field: [{"by": {"name": "Ada"}}]}
             )
+    # A Typst stage's PDF is its output without being listed
+    typst_info = {
+        "pipeline": {
+            "stages": {
+                "a": {
+                    "kind": "typst",
+                    "environment": "_system",
+                    "target_path": "t/a.typ",
+                },
+                "b": {
+                    "kind": "typst",
+                    "environment": "_system",
+                    "target_path": "t/b.typ",
+                    "output_path": "out/b.pdf",
+                },
+            }
+        }
+    }
+    for path, expected in [
+        ("t/a.pdf", "a"),
+        ("out/b.pdf", "b"),
+        ("t/b.pdf", None),
+    ]:
+        assert calkit.questions.stage_for_path(path, typst_info) == expected
 
 
 def test_format_summary():

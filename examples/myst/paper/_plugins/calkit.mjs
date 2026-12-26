@@ -299,7 +299,10 @@ function makeComponent(name, kind, options) {
       };
       const out = [];
       if (kind === "figure") {
-        const image = { type: "image", url };
+        // Named, for a viewer that knows the project to open what made it
+        const image = {
+          type: "image", url, data: { hProperties: { "data-ck-path": relPath } },
+        };
         for (const key of ["width", "align", "alt"]) {
           if (opts[key]) {
             image[key] = opts[key];
@@ -307,7 +310,9 @@ function makeComponent(name, kind, options) {
         }
         out.push(container([image]));
       } else if (kind === "table") {
-        const content = getTable(projectDir, relPath, opts.rows || 25);
+        const limit = String(opts.rows).toLowerCase() === "all"
+          ? Infinity : Number(opts.rows) || 100;
+        const content = getTable(projectDir, relPath, limit);
         out.push(container([content[0]]), ...content.slice(1));
       } else {
         let content = null;
@@ -372,6 +377,17 @@ function makeComponent(name, kind, options) {
   };
 }
 
+// A value's text as nodes, with the math a format like .2m writes, e.g.,
+// 1.23 \times 10^{4}, as math, from the parts Calkit recorded it in
+function getValueNodes(role) {
+  if (!role.parts) {
+    return [text(role.text)];
+  }
+  return role.parts.map((part) => (part.math === undefined
+    ? text(part.text)
+    : { type: "inlineMath", value: part.math }));
+}
+
 // Where a value's view is, at the end of its document, unique to it
 function getValueId(projectDir, docPath, key) {
   const digest = crypto.createHash("sha1")
@@ -395,7 +411,7 @@ function makeValueRole(name) {
       }
       // As Calkit read and formatted it, since MyST doesn't read results
       // files, so a mark says when the file changed since
-      const out = [text(role.text)];
+      const out = getValueNodes(role);
       const value = (records.values || {})[role.key];
       if (!role.provenance || !value || !value.provenance || EXPORTS_ONLY) {
         return out;
@@ -415,7 +431,8 @@ function makeValueRole(name) {
         children: [{
           type: "abbreviation",
           // And what's wrong, if anything
-          title: `Where ${role.text} came from` + (warn ? `: ${summary}` : ""),
+          title: `Where ${role.text} came from`
+            + (warn ? `: ${summary}` : ""),
           children: [{
             type: "superscript",
             children: [text(warn ? WARNING_MARK : MARK)],
@@ -513,7 +530,7 @@ export default {
       "stage-name": { type: String, doc: "Export stage name." },
     }),
     makeComponent("cktable", "table", {
-      rows: { type: Number, doc: "Rows to show (25)." },
+      rows: { type: String, doc: "Rows to show (100), or all." },
     }),
     makeComponent("ckinclude", "include", {}),
   ],

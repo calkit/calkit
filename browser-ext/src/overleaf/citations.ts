@@ -19,9 +19,9 @@ import {
   roundedLike,
   typedNumberCitation,
   typedNumberMatches,
-  getTypedNumberLink,
+  getTypedNumberProblem,
   typedTableMatches,
-  getTypedTableLink,
+  getTypedTableProblem,
 } from "../core/latex";
 import { isExtensionAlive, send } from "../core/messages";
 import { type OverleafLinkPublic, type Provenance } from "../core/types";
@@ -53,9 +53,11 @@ import {
   showInPanel,
   recheckAfterEdit,
 } from "./index";
-import { valueText, renderProvenance } from "./origins";
+import { valueText, renderProvenance, setStarterValue } from "./origins";
+import { askAgent } from "./terminals";
 import { drawPdfBoxes, scheduleReviewThreads } from "./pdf-viewer";
 import { markRailTab, drawRail } from "./sidebar";
+import { fillShown, showCard } from "./visual";
 
 /**
  * Type into Overleaf's editor at the cursor, as if the user had.
@@ -129,20 +131,18 @@ export async function checkCitations(): Promise<void> {
       const i = next++;
       const item = snapshot.items[i];
       try {
-        // What's typed is only marked where the project has something it
-        // could be linked to
+        // What's typed is a gap, or could be linked to what the project has
         if (item.typed) {
-          const linkable = getTypedNumberLink(
-            item.typed,
-            await projectValues(link),
-          );
-          found[i] = linkable ? [linkable] : [];
+          found[i] = [
+            getTypedNumberProblem(item.typed, await projectValues(link)),
+          ];
         } else if (item.table) {
-          const linkable = getTypedTableLink(
-            { numbers: item.table.numbers },
-            await projectTables(link),
-          );
-          found[i] = linkable ? [linkable] : [];
+          found[i] = [
+            getTypedTableProblem(
+              { numbers: item.table.numbers },
+              await projectTables(link),
+            ),
+          ];
         } else {
           found[i] = citationProblems(
             item.citation,
@@ -194,11 +194,15 @@ const TOOLTIP_STYLES = `
 }
 `;
 
-/** Fill a tooltip the editor opened over something the document shows. */
+/**
+ * Fill a tooltip the editor opened over something the document shows,
+ * opening what it's exported from in its app at once if it's to be edited.
+ */
 export async function fillTooltip(
   id: string,
   version: number,
   index: number,
+  editing = false,
 ): Promise<void> {
   const link = currentLink;
   const item =
@@ -222,7 +226,7 @@ export async function fillTooltip(
   style.textContent = STYLES + TOOLTIP_STYLES;
   const body = el("div", { class: "tip" });
   root.append(style, body);
-  await fillCard(body, link, item, { version, index });
+  await fillCard(body, link, item, { version, index }, editing);
 }
 
 /**
@@ -234,6 +238,7 @@ export async function fillCard(
   link: OverleafLinkPublic,
   item: EditorItem,
   at: { version: number; index: number },
+  editing = false,
 ): Promise<void> {
   clear(body).append(loading());
   try {
@@ -249,12 +254,12 @@ export async function fillCard(
     if (item.table) {
       const tables = await projectTables(link);
       clear(body);
-      renderTypedTable(body, link, item.table.numbers, tables, at);
+      renderTypedTable(body, link, item.table, tables, at);
       return;
     }
     const provenance = await citationProvenance(link, item.citation);
     clear(body);
-    renderProvenance(body, link, item.citation, provenance, false);
+    renderProvenance(body, link, item.citation, provenance, false, editing);
     body.append(bringUpToDate(link, item.citation, provenance));
   } catch (e) {
     clear(body).append(
@@ -332,14 +337,12 @@ function ignoreRow(
   message: HTMLElement,
   what: string,
 ): HTMLElement {
-  return el("div", { class: "row", style: { marginTop: "6px" } }, [
-    el("div", {
-      class: "grow dim small",
-      text: `Not ${what}, e.g., quoted from somewhere else?`,
-    }),
+  // Quiet, since defining where it comes from is what's wanted
+  return el("div", { class: "small", style: { marginTop: "8px" } }, [
     el("button", {
-      class: "action secondary",
-      text: "Ignore",
+      class: "link dim",
+      text: `Not ${what}`,
+      title: `Quoted from somewhere else, e.g., a datasheet; adds ${IGNORE_COMMENT}`,
       onClick: async () => {
         const error = await replaceInEditor(
           link,
@@ -461,10 +464,9 @@ function renderTyped(
       canWrite ? el("div", { class: "row" }, [choice, useIt]) : null,
     ]);
   };
-  const linkable = getTypedNumberLink(number, values);
   container.append(
     el("div", { class: "name", text: number.text }),
-    ...(linkable ? [problemLine(linkable)] : []),
+    problemLine(getTypedNumberProblem(number, values)),
   );
   if (exact.length) {
     container.append(
@@ -505,6 +507,64 @@ function renderTyped(
         }),
       );
     }
+    // Shown from a results file nothing makes yet, it's a gap like any
+    // other component's, whose card then defines what makes it
+    if (canWrite) {
+      const name = textInput({ placeholder: "Name, e.g., rate_constant" });
+      const file = textInput({ placeholder: "File, e.g., results.json" });
+      file.value = "results/values.json";
+      const define = el("button", {
+        class: "action",
+        text: "Define origin",
+        title: "Show it from this file, then define what makes it",
+        onClick: async () => {
+          const key = name.value.trim();
+          const path = file.value.trim();
+          if (!/^[A-Za-z_][\w.-]*$/.test(key)) {
+            clear(message).append(errorMessage("Enter a name"));
+            name.focus();
+            return;
+          }
+          if (!/\.(json|ya?ml|toml)$/i.test(path)) {
+            clear(message).append(
+              errorMessage("Use a .json, .yaml, or .toml file"),
+            );
+            return;
+          }
+          setStarterValue(path, key, number.value);
+          const error = await replaceInEditor(
+            link,
+            at,
+            citationText(
+              typedNumberCitation(number, { path, key, value: number.value }),
+            ),
+          );
+          if (error) {
+            clear(message).append(errorMessage(error));
+          }
+        },
+      });
+      // An agent on this machine can find what computes it, or write that
+      const ask = link.local_path
+        ? el("button", {
+            class: "action secondary",
+            text: "Ask Claude",
+            title: "Open terminal with prompt typed in",
+            onClick: () =>
+              askAgent(
+                link,
+                `The paper has the number ${number.text} typed in. Find ` +
+                  "what computes it, or write a script that does, and have " +
+                  "the pipeline save it to a results file, so the paper " +
+                  "can show it from there.",
+              ),
+          })
+        : null;
+      container.append(
+        el("div", { class: "row", style: { marginTop: "6px" } }, [name, file]),
+        el("div", { class: "actions" }, [define, ask]),
+      );
+    }
   }
   if (canWrite) {
     container.append(ignoreRow(link, at, message, "a result"));
@@ -519,12 +579,12 @@ function renderTyped(
 function renderTypedTable(
   container: HTMLElement,
   link: OverleafLinkPublic,
-  numbers: TypedNumber[],
+  table: { numbers: TypedNumber[]; label?: string },
   tables: TableFile[],
   at: { version: number; index: number },
 ): void {
+  const { numbers } = table;
   const matches = typedTableMatches({ numbers }, tables);
-  const linkedTable = getTypedTableLink({ numbers }, tables);
   const canWrite = link.current_user_access !== "read";
   const message = el("div", { class: "small", style: { marginTop: "6px" } });
   container.append(
@@ -532,7 +592,7 @@ function renderTypedTable(
       class: "name",
       text: `Table, ${numbers.length} number${numbers.length === 1 ? "" : "s"}`,
     }),
-    ...(linkedTable ? [problemLine(linkedTable)] : []),
+    problemLine(getTypedTableProblem({ numbers }, tables)),
   );
   if (matches.length) {
     container.append(
@@ -577,10 +637,71 @@ function renderTypedTable(
       el("div", {
         class: "dim small",
         text:
-          "Have the script that computes it write the table as TeX, " +
-          "e.g., with pandas' to_latex, so the paper can show it from there.",
+          "Have the script or notebook that computes it save the table, " +
+          "e.g., with pandas' to_csv, so the paper can show it from there.",
       }),
     );
+    // Shown from a file nothing makes yet, it's a gap like any other
+    // component's, whose card then defines what makes it
+    if (canWrite) {
+      const file = textInput({ placeholder: "File, e.g., tables/rates.csv" });
+      file.value = `tables/${
+        (table.label ?? "table").replace(/[^A-Za-z0-9_.-]/g, "-") || "table"
+      }.csv`;
+      const define = el("button", {
+        class: "action",
+        text: "Define origin",
+        title: "Show it from this file, then define what makes it",
+        onClick: async () => {
+          const path = file.value.trim();
+          if (!/\.(csv|tsv|tex)$/i.test(path)) {
+            clear(message).append(
+              errorMessage("Use a .csv, .tsv, or .tex file"),
+            );
+            return;
+          }
+          const error = await replaceInEditor(
+            link,
+            at,
+            citationText({ kind: "table", path, options: "" }),
+          );
+          if (error) {
+            clear(message).append(errorMessage(error));
+          }
+        },
+      });
+      container.append(
+        el("div", { class: "row", style: { marginTop: "6px" } }, [
+          file,
+          define,
+        ]),
+      );
+      // An agent on this machine can find what computes it, or write that
+      if (link.local_path) {
+        const named = table.label ? `, ${table.label},` : "";
+        const first = numbers
+          .slice(0, 3)
+          .map((n) => n.text)
+          .join(", ");
+        container.append(
+          el("div", { class: "actions" }, [
+            el("button", {
+              class: "action secondary",
+              text: "Ask Claude",
+              title: "Open terminal with prompt typed in",
+              onClick: () =>
+                askAgent(
+                  link,
+                  `The paper has a table${named} typed in, with numbers ` +
+                    `like ${first}. Find what computes it, or write a ` +
+                    "script that does, and have the pipeline save it as a " +
+                    "CSV file, so the paper can show it from there.",
+                ),
+            }),
+          ]),
+        );
+      }
+    }
   }
   if (canWrite) {
     container.append(ignoreRow(link, at, message, "results"));
@@ -659,6 +780,10 @@ export function watchEditor(): void {
       lastEditorVersion = message.version;
     } else if (message.type === "tooltip") {
       void fillTooltip(message.id, message.version, message.index);
+    } else if (message.type === "show") {
+      void fillShown(message.id, message.citation);
+    } else if (message.type === "card") {
+      showCard(message.id, message.citation);
     } else if (
       message.type === "text" ||
       message.type === "replaced" ||

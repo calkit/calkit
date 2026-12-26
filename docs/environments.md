@@ -526,6 +526,15 @@ environments:
 Building for multiple platforms requires a registry,
 since a multi-platform image can only be kept in one.
 
+<!-- TODO: needs human review -->
+
+An environment that sets `platform`, e.g., `linux/amd64`,
+runs that platform's image on every machine, emulating it where it must,
+so it has one lock file, for that platform's architecture,
+whichever machine checks it.
+Checking it removes lock files left in its folder for other architectures,
+since they'd describe images it never runs.
+
 #### How images are fetched
 
 The lock file for a Docker environment records the exact image its stages
@@ -1509,6 +1518,17 @@ needs a package the environment doesn't have,
 Calkit adds it to the environment's lock for you,
 so `packages` stays as you wrote it.
 
+<!-- TODO: needs human review -->
+
+Before compiling, Calkit reads the document and the classes and packages
+it loads from the project, e.g., a journal's class, for the packages they
+need, including babel's and polyglossia's languages and their hyphenation
+patterns.
+While compiling, it adds whatever the log says is missing,
+e.g., a font's metrics, outlines, or encoding,
+and compiles again until nothing new is,
+so a new document usually builds the first time.
+
 Packages come from a past TeX Live release, 2025 by default, whose
 packages never change, so the lock Calkit writes to
 `.calkit/env-locks/tex.json` means the same TeX on every computer, years
@@ -1520,6 +1540,20 @@ Without `release`, an environment uses Calkit's default, which a newer
 version of Calkit may change the next time it's locked.
 To drop packages a document no longer needs, delete the lock;
 the next build adds back the ones it still uses.
+
+<!-- TODO: needs human review -->
+
+For Markdown built into a PDF, e.g., a Markdown stage's `pdf`,
+add `pandoc: true` to the environment for Calkit's default version,
+or a version in quotes, e.g., `pandoc: "3.12"`,
+since YAML reads `3.10` as the number 3.1.
+`calkit new texlive-env --pandoc 3.12` writes one out.
+Calkit downloads that pandoc release once into `~/.calkit/texlive`,
+checks it against the SHA-256 the lock pins,
+and puts it among the environment's programs,
+so neither pandoc nor TeX has to be installed on your machine.
+`calkit new markdown-stage --pdf`, and Add PDF export on the hub,
+add pandoc to the project's TeX Live environment, or create one with it.
 
 Run any TeX program in it with `calkit xenv`, e.g.:
 
@@ -1545,6 +1579,14 @@ build is quicker.
 
 The environment only sees fonts from TeX Live packages, not those
 installed on your computer, so a document builds the same everywhere.
+
+<!-- TODO: needs human review -->
+
+The standard PostScript fonts, e.g., Helvetica from `\usepackage{helvet}`
+or Times from `\usepackage{mathptmx}`, are mapped to their URW outlines as
+a full TeX Live maps them, so the PDF embeds them rather than bitmaps.
+Their packages, e.g., `helvetic`, bring the map and encoding that needs,
+from `texlive-scripts` and `dvips`.
 
 A LaTeX stage or `calkit latex build` set up for XeLaTeX, e.g., with
 `-xelatex` in `latexmk_args` or `$pdf_mode = 5` in its latexmkrc, adds
@@ -1819,8 +1861,7 @@ These settings decide what happens where:
   Changing the spec relocks every platform, and a machine updates its
   environment to match its lock the next time it's checked.
   Which spec the locks came from is recorded in
-  `.calkit/env-spec-hashes.json`, which is committed along with them.
-  <!-- TODO: needs human review -->
+  `.calkit/env-spec-hashes.json`, which is committed along with them. <!-- TODO: needs human review -->
   So `calkit status` reports stages using the environment as stale when
   its spec changed since, even with `--no-env-check`.
   Comments, blank lines, and line endings aren't changes, but reordering
@@ -2216,6 +2257,7 @@ Model class: `TexLiveEnvironment`
 | packages       | list[str]                | no       | TeX Live packages to install, beyond the base set every TeX Live environment has (pdfLaTeX, LuaLaTeX, and latexmk). What they depend on comes with them, and packages a build finds missing are added to the lock, not here. |
 | platforms      | list[str]                | no       | TeX Live platforms to lock for. Defaults to macOS, Windows, and Linux on x86_64 and ARM.                                                                                                                                     |
 | repository_url | str                      | no       | TeX Live repository URL to install from instead of the one for 'release', e.g., a local mirror.                                                                                                                              |
+| pandoc         | str \| bool              | no       | Pandoc to include, for Markdown built into PDFs: a version, e.g., '3.12', or true for Calkit's default. Downloaded from pandoc's releases and pinned in the lock.                                                            |
 | description    | str                      | no       | A description of the environment.                                                                                                                                                                                            |
 
 #### `uv`

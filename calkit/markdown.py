@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -86,6 +87,7 @@ class MarkdownParseError(ValueError):
     """Raised when a Calkit annotation in a Markdown file can't be read."""
 
     def __init__(self, message: str, path: str | None = None, line: int = 0):
+        self.message = message
         self.path = path
         self.line = line
         where = f"{path}:{line}" if path else f"line {line}"
@@ -1123,6 +1125,7 @@ def render_env_spec(
     python: str | None = None,
     local_package: tuple[str | None, str] | None = None,
     wdir: str | None = None,
+    spec_path: str | None = None,
 ) -> str:
     """Render a Markdown environment block into its spec file's content.
 
@@ -1137,7 +1140,12 @@ def render_env_spec(
     other things, in which case the package comes from the working tree
     rather than a registry---read inside the repo, that is what the
     install command means.
+
+    ``spec_path`` is where the spec is written, relative to ``wdir``,
+    whose current content can save looking things up again.
     """
+    import toml  # type: ignore[import-untyped]
+
     import calkit.environments
 
     if kind == "uv-venv":
@@ -1179,8 +1187,17 @@ def render_env_spec(
             spec += f"Remotes: local::{local_package[1]}\n"
         return spec
     if kind == "julia":
+        # The spec written last time already has its packages' UUIDs, which
+        # otherwise need Julia, and without it would be written as names
+        known_uuids: dict[str, str] = {}
+        if spec_path is not None:
+            full = os.path.join(wdir, spec_path) if wdir else spec_path
+            try:
+                known_uuids = dict(toml.load(full).get("deps", {}))
+            except (OSError, toml.TomlDecodeError):
+                pass
         spec = calkit.environments.create_julia_project_file_content(
-            deps, project_name=env_name
+            deps, project_name=env_name, known_uuids=known_uuids
         )
         if local_package is not None and local_package[0] is not None:
             uuid = local_package_uuid(wdir=wdir)
@@ -1404,6 +1421,7 @@ def resolve_environments(
                 python=python,
                 local_package=(local_pkg, _rel_root_from_spec(env["path"])),
                 wdir=wdir,
+                spec_path=env["path"],
             )
             env["kind"] = kind
             if python is not None and kind == "uv":
@@ -1438,7 +1456,12 @@ def resolve_environments(
             env["_spec_content"] = env["_content"]
         else:
             env["_spec_content"] = render_env_spec(
-                kind, env["_content"], name, python=python
+                kind,
+                env["_content"],
+                name,
+                python=python,
+                wdir=wdir,
+                spec_path=env["path"],
             )
         if env["_spec_content"] is not None:
             # Say where this came from in the environment itself rather
@@ -2385,7 +2408,12 @@ def detect_environments(
         env: dict[str, Any] = {
             "kind": kind,
             "path": get_env_spec_path(candidate, kind=kind),
-            "_spec_content": render_env_spec(kind, "\n".join(deps), candidate),
+            "_spec_content": render_env_spec(
+                kind,
+                "\n".join(deps),
+                candidate,
+                spec_path=get_env_spec_path(candidate, kind=kind),
+            ),
         }
         if kind == "uv":
             # Pin the interpreter rather than letting it float above the
@@ -2918,6 +2946,8 @@ def get_shown_values(
     """
     import json
 
+    from calkit.core import ensure_local_dir
+
     cache_fpath = os.path.join(project_dir or ".", SHOWN_VALUES_FPATH)
     results = results_by_name(ck_info)
     try:
@@ -2946,7 +2976,7 @@ def get_shown_values(
         cache = {}
     cache[markdown_path] = {"signature": signature, "values": values}
     try:
-        os.makedirs(os.path.dirname(cache_fpath), exist_ok=True)
+        ensure_local_dir(project_dir)
         with open(cache_fpath, "w", encoding="utf-8") as f:
             json.dump(cache, f, sort_keys=True)
     except OSError:
@@ -3010,12 +3040,13 @@ def results_by_name(ck_info: dict) -> dict[str, str]:
     the order entries happen to sit in.
     """
     out: dict[str, str] = {}
-    for entry in ck_info.get("results") or []:
+    entries = ck_info.get("results")
+    for entry in entries if isinstance(entries, list) else []:
         if not isinstance(entry, dict):
             continue
         name = entry.get("name")
         path = entry.get("path")
-        if not name or not path:
+        if not name or not isinstance(name, str) or not path:
             continue
         if name in out and out[name] != path:
             raise ValueError(
@@ -3335,18 +3366,28 @@ def extract_values(
     return values
 
 
-def format_value(value: Any, fmt: str | None = None) -> str:
+def format_value(
+    value: Any,
+    fmt: str | None = None,
+    math_style: Literal["markdown", "unicode", "marked"] = "markdown",
+) -> str:
     """Render a value the way it should read in prose.
 
     ``fmt`` is a Python format string applied to the value, e.g.
-    ``{:.3f}`` or ``{value:,}``. Without one, a number is written as
-    JSON would write it, so the file shows exactly what the results file
-    holds.
+    ``{:.3f}`` or ``{value:,}``, whose specs can also take ``r`` for
+    significant figures without exponents, e.g., ``{:.2r}``, or ``m`` for
+    scientific notation as inline math, e.g., ``$1.23 \\times 10^{4}$``
+    with ``{:.2m}``, or as ``math_style`` says, as for
+    ``calkit.results.format_with_spec``. Without one, a number is written
+    as JSON would write it, so the file shows exactly what the results
+    file holds.
     """
     import json
 
+    from calkit.results import SpecFormatter
+
     if fmt is not None:
-        return fmt.format(value, value=value)
+        return SpecFormatter(math_style).format(fmt, value, value=value)
     if isinstance(value, str):
         return value
     return json.dumps(value)
@@ -3644,6 +3685,102 @@ def image_prefix_filter(prefix: str) -> str:
         "  end\n"
         "  return el\n"
         "end\n"
+    )
+
+
+# What pdfLaTeX has no definition for, as what draws it in math mode
+_LATEX_MATH = dict(
+    pair.split(" ")
+    for pair in (
+        r"Γ \Gamma|Δ \Delta|Θ \Theta|Λ \Lambda|Ξ \Xi|Π \Pi|Σ \Sigma"
+        r"|Υ \Upsilon|Φ \Phi|Ψ \Psi|Ω \Omega|α \alpha|β \beta|γ \gamma"
+        r"|δ \delta|ε \varepsilon|ζ \zeta|η \eta|θ \theta|ι \iota"
+        r"|κ \kappa|λ \lambda|μ \mu|ν \nu|ξ \xi|π \pi|ρ \rho"
+        r"|ς \varsigma|σ \sigma|τ \tau|υ \upsilon|φ \varphi|χ \chi"
+        r"|ψ \psi|ω \omega|ϑ \vartheta|ϕ \phi|ϵ \epsilon"
+        r"|⁰ ^0|⁴ ^4|⁵ ^5|⁶ ^6|⁷ ^7|⁸ ^8|⁹ ^9|⁺ ^+|⁻ ^-|ⁿ ^n"
+        r"|₀ _0|₁ _1|₂ _2|₃ _3|₄ _4|₅ _5|₆ _6|₇ _7|₈ _8|₉ _9|₊ _+|₋ _-"
+        r"|′ ^\prime|″ ^{\prime\prime}|ℓ \ell|ℝ \mathbb{R}|ℏ \hbar"
+        r"|↔ \leftrightarrow|↦ \mapsto|⇌ \rightleftharpoons"
+        r"|⇐ \Leftarrow|⇒ \Rightarrow|⇔ \Leftrightarrow|⟶ \longrightarrow"
+        r"|∀ \forall|∂ \partial|∃ \exists|∅ \emptyset|∇ \nabla|∈ \in"
+        r"|∉ \notin|∏ \prod|∑ \sum|− -|∓ \mp|∘ \circ|∙ \bullet"
+        r"|√ \surd|∝ \propto|∞ \infty|∠ \angle|∥ \parallel|∧ \wedge"
+        r"|∨ \vee|∩ \cap|∪ \cup|∫ \int|∴ \therefore|∼ \sim|≃ \simeq"
+        r"|≅ \cong|≈ \approx|≠ \neq|≡ \equiv|≤ \leq|≥ \geq|≪ \ll|≫ \gg"
+        r"|≲ \lesssim|≳ \gtrsim|⊂ \subset|⊆ \subseteq|⊕ \oplus"
+        r"|⊗ \otimes|⊥ \perp|⋅ \cdot|⋯ \cdots|□ \square|■ \blacksquare"
+        r"|▲ \blacktriangle|△ \triangle|◆ \blacklozenge|◇ \lozenge"
+        r"|○ \bigcirc|● \bullet|★ \bigstar|☆ \star|☐ \square"
+        r"|☒ \boxtimes|✓ \checkmark|✔ \checkmark"
+        r"|✗ \times|✘ \times|⟨ \langle|⟩ \rangle"
+    ).split("|")
+)
+# Zero-width spaces and what joins or changes the emoji beside it, e.g., a
+# skin tone, which are left out
+_LATEX_INVISIBLE = {
+    *"\u200b\u200d\u2060\ufe0e\ufe0f\ufeff",
+    *map(chr, range(0x1F3FB, 0x1F400)),
+}
+
+
+def declare_unicode(tex: str) -> str:
+    """Define the characters some LaTeX uses that pdfLaTeX would stop at,
+    e.g., math symbols and emoji, unless something else in it does.
+
+    Ones there's nothing to draw with, e.g., Chinese, are left for LaTeX to
+    report rather than taken out. Other engines take any character, so for
+    them this does nothing.
+    """
+    head, begin, body = tex.partition("\n\\begin{document}")
+    if not begin:
+        return tex
+    packages: set[str] = set()
+    lines: list[str] = []
+    for c in sorted(set(tex)):
+        n = ord(c)
+        code = f"{n:04X}"
+        condition = ""
+        if c in _LATEX_MATH:
+            packages.add("amssymb")
+            math = _LATEX_MATH[c]
+            # On nothing, so there can be several in a row
+            math = "{}" + math if math[0] in "^_" else math
+            drawn = rf"\ensuremath{{{math}}}"
+        elif c in _LATEX_INVISIBLE:
+            drawn = ""
+        elif 0x2500 <= n < 0x25A0:
+            # Which defines them itself
+            packages.add("pmboxdraw")
+            continue
+        elif (0x2300 <= n < 0x2C00 or n >= 0x1F000) and (
+            unicodedata.category(c) == "So"
+        ):
+            packages.add("twemojis")
+            drawn = rf"\texttwemoji{{{n:x}}}"
+            condition = rf"\ifcsname twemoji {n:x}\endcsname"
+        else:
+            continue
+        # In a PDF's bookmarks, it's only text
+        if drawn:
+            drawn = rf'\texorpdfstring{{{drawn}}}{{\unichar{{"{code}}}}}'
+        end = r"\fi" if condition else ""
+        lines.append(
+            rf"\ifcsname u8:\detokenize{{{c}}}\endcsname\else{condition}"
+            rf"\DeclareUnicodeCharacter{{{code}}}{{{drawn}}}{end}\fi"
+        )
+    if not lines and not packages:
+        return tex
+    return "\n".join(
+        [
+            head,
+            "% Characters pdfLaTeX doesn't have",
+            r"\ifdefined\DeclareUnicodeCharacter",
+            *(rf"\usepackage{{{p}}}" for p in sorted(packages)),
+            r"\providecommand{\texorpdfstring}[2]{#1}",
+            *lines,
+            r"\fi" + begin + body,
+        ]
     )
 
 

@@ -41,7 +41,10 @@
 % e.g., on Overleaf, applies without bringing anything in again. A format is
 % siunitx options, passed to \num, or a Python format spec, which is turned
 % into them: .2f (decimal places), .3g or .3 (significant figures), .2e
-% (scientific), d (integer), with a leading comma to group thousands.
+% (scientific), d (integer), with a leading comma to group thousands. .2r
+% is significant figures without exponents, as in d3-format, which extends
+% Python's specs with it. .2m is scientific notation written as math
+% elsewhere, e.g., in Markdown, which in LaTeX is the same as .2e.
 \ExplSyntaxOn
 \seq_new:N \l__calkit_spec_seq
 \tl_new:N \l__calkit_spec_tl
@@ -67,7 +70,7 @@
           { \exp_args:NV \__calkit_num_with:nn \l__calkit_spec_tl {#2} }
           {
             \exp_args:NnV \regex_extract_once:nnNTF
-              { \A (,?) (?: \. (\d+) )? ([defg]?) \Z }
+              { \A (,?) (?: \. (\d+) )? ([defgmr]?) \Z }
               \l__calkit_spec_tl \l__calkit_spec_seq
               {
                 \tl_clear:N \l__calkit_opts_tl
@@ -98,6 +101,9 @@
                     \tl_if_empty:NT \l__calkit_type_tl
                       { \tl_set:Nn \l__calkit_type_tl { g } }
                   }
+                % Math is how siunitx always writes scientific notation
+                \str_if_eq:VnT \l__calkit_type_tl { m }
+                  { \tl_set:Nn \l__calkit_type_tl { e } }
                 % Fixed notation for f and d, since a number Calkit writes
                 % may be in exponent form, e.g., 1e-05
                 \str_case:Vn \l__calkit_type_tl
@@ -135,6 +141,17 @@
                             exponent-mode = threshold ,
                             exponent-thresholds =
                               -5 \c_colon_str \l__calkit_prec_tl
+                          }
+                      }
+                    % Significant figures, but never in exponent form,
+                    % e.g., 868.37 as 870 with .2r
+                    { r }
+                      {
+                        \tl_put_right:Nx \l__calkit_opts_tl
+                          {
+                            exponent-mode = fixed ,
+                            round-mode = figures ,
+                            round-precision = \l__calkit_prec_tl
                           }
                       }
                     { d }
@@ -205,8 +222,9 @@
   { \cs_if_exist:cTF { ck@tb@ \__calkit_name:n {#1} } }
 % What \cktable's options say: a format for every number, formats for each
 % column, whether the file's first row is headings, headings replacing the
-% file's, and a column spec, the lists separated by commas, each in order,
-% where an empty one keeps what it'd be
+% file's, a column spec, the lists separated by commas, each in order,
+% where an empty one keeps what it'd be, and how many rows to show, or all
+% of them with -1
 \tl_new:N \l__calkit_table_format_tl
 \seq_new:N \l__calkit_table_formats_seq
 \bool_new:N \l__calkit_table_header_bool
@@ -216,6 +234,12 @@
 \bool_new:N \l__calkit_table_given_bool
 \tl_new:N \l__calkit_table_item_tl
 \int_new:N \l__calkit_table_col_int
+\int_new:N \l__calkit_table_rows_int
+\int_new:N \l__calkit_table_row_int
+\seq_new:N \l__calkit_table_rows_seq
+\tl_new:N \l__calkit_table_body_tl
+\bool_new:N \l__calkit_table_cut_bool
+\cs_generate_variant:Nn \seq_set_split:Nnn { NnV }
 \keys_define:nn { calkit / table }
   {
     format .tl_set:N = \l__calkit_table_format_tl ,
@@ -226,6 +250,11 @@
     headers .code:n =
       \seq_set_split:Nnn \l__calkit_table_headers_seq { , } {#1} ,
     colspec .tl_set:N = \l__calkit_table_colspec_tl ,
+    rows .code:n =
+      \str_if_eq:nnTF {#1} { all }
+        { \int_set:Nn \l__calkit_table_rows_int { -1 } }
+        { \int_set:Nn \l__calkit_table_rows_int {#1} } ,
+    rows .initial:n = all ,
   }
 \cs_new_protected:Npn \ck@cell #1#2
   {
@@ -272,6 +301,38 @@
               \l__calkit_table_item_tl
           }
       }
+    % The rows shown, up to the limit, counting the file's first row when
+    % it isn't headings, found by where each ends, since Calkit writes them
+    % run together
+    \tl_clear:N \l__calkit_table_body_tl
+    \int_zero:N \l__calkit_table_row_int
+    \bool_set_false:N \l__calkit_table_cut_bool
+    \bool_if:NF \l__calkit_table_header_bool
+      {
+        \tl_put_right:Nv \l__calkit_table_body_tl
+          { ck@tf@ \__calkit_name:n {#2} }
+        \int_incr:N \l__calkit_table_row_int
+      }
+    \tl_set_eq:Nc \l__calkit_table_item_tl { ck@tb@ \__calkit_name:n {#2} }
+    \seq_set_split:NnV \l__calkit_table_rows_seq { \\ }
+      \l__calkit_table_item_tl
+    \seq_map_inline:Nn \l__calkit_table_rows_seq
+      {
+        \tl_if_blank:nF {##1}
+          {
+            \bool_lazy_and:nnTF
+              { \int_compare_p:nNn \l__calkit_table_rows_int > { -1 } }
+              {
+                ! \int_compare_p:nNn
+                  \l__calkit_table_row_int < \l__calkit_table_rows_int
+              }
+              { \bool_set_true:N \l__calkit_table_cut_bool }
+              {
+                \tl_put_right:Nn \l__calkit_table_body_tl { ##1 \\ }
+                \int_incr:N \l__calkit_table_row_int
+              }
+          }
+      }
     \use:x
       {
         \exp_not:N \begin { tabular }
@@ -286,10 +347,28 @@
         \l__calkit_table_head_tl \\
         \__calkit_rule:n { mid }
       }
-    \bool_if:NF \l__calkit_table_header_bool
-      { \use:c { ck@tf@ \__calkit_name:n {#2} } }
-    \use:c { ck@tb@ \__calkit_name:n {#2} }
+    \l__calkit_table_body_tl
     \__calkit_rule:n { bottom }
+    % Saying it's cut short, under it, as a row rather than a paragraph,
+    % which a box, e.g., \resizebox's, can't hold
+    \bool_if:NT \l__calkit_table_cut_bool
+      {
+        \multicolumn
+          { \seq_count:c { ck@th@ \__calkit_name:n {#2} } } { l }
+          {
+            \emph
+              {
+                \int_compare:nNnTF \l__calkit_table_rows_int = 1
+                  { First~row~of~ }
+                  {
+                    First~ \int_use:N \l__calkit_table_rows_int
+                    \c_space_tl rows~of~
+                  }
+                \texttt { \tl_to_str:n {#2} }
+              }
+          }
+        \\
+      }
     \end { tabular }
     \group_end:
   }
@@ -413,7 +492,8 @@
 % every number, as \ckvalue's, formats={<format>, ...} for each column's,
 % header=false for a file whose first row isn't headings,
 % headers={<heading>, ...} to replace the file's headings, and
-% colspec=<spec> for the tabular's column spec. Empty ones in a list keep
+% colspec=<spec> for the tabular's column spec, and rows=<n> for how many
+% rows to show (all by default). Empty ones in a list keep
 % what they'd be. Rules are booktabs' if it's loaded.
 \newcommand\cktable[2][]{%
   \ck@if@table{#2}%

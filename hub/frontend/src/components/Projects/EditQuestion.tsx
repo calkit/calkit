@@ -603,6 +603,7 @@ const EditQuestion = ({
           >
             Delete
           </Button>
+          <Button onClick={onClose}>Cancel</Button>
           <Button
             variant="primary"
             type="submit"
@@ -610,7 +611,6 @@ const EditQuestion = ({
           >
             Save
           </Button>
-          <Button onClick={onClose}>Cancel</Button>
         </ModalFooter>
         <DeleteAlert
           type="Question"

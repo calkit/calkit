@@ -1,6 +1,7 @@
 """Tests for ``calkit.models.pipeline``."""
 
 import base64
+import datetime
 import json
 import os
 import re
@@ -39,6 +40,7 @@ from calkit.models.pipeline import (
     ReferencesCheckStage,
     ShellScriptStage,
     StageIteration,
+    TypstStage,
     WordToPdfStage,
     quote_arg,
     quote_literal_arg,
@@ -465,6 +467,52 @@ def test_appexportstage():
     # Every slide into one PDF
     deck = PptxExportStage(source_path="talk.pptx", outputs=["talk.pdf"])
     assert deck.to_dvc()["cmd"] == "calkit export pptx talk.pptx -o talk.pdf"
+    # The command reads a system environment itself, so it's only run
+    # through it when there's another machine to reach, setup to run, or a
+    # lock to check
+    import calkit.pipeline
+
+    envs = {
+        "libreoffice": {"kind": "system", "requirements": ["libreoffice"]},
+        "lab": {
+            "kind": "system",
+            "host": "lab",
+            "requirements": ["powerpoint"],
+        },
+        "prep": {
+            "kind": "system",
+            "requirements": ["libreoffice"],
+            "default_setup": ["echo hi"],
+        },
+        "pinned": {
+            "kind": "system",
+            "requirements": ["libreoffice"],
+            "lock": ["os"],
+        },
+    }
+    stages = {
+        name: {
+            "kind": "pptx-export",
+            "source_path": "setup.pptx",
+            "outputs": ["setup.pdf"],
+            "environment": name,
+        }
+        for name in envs
+    }
+    cmds = {
+        name: stage["cmd"]
+        for name, stage in calkit.pipeline.to_dvc(
+            ck_info={"environments": envs, "pipeline": {"stages": stages}}
+        ).items()
+    }
+    assert cmds["libreoffice"] == (
+        "calkit export pptx setup.pptx -o setup.pdf --env libreoffice"
+    )
+    for name in ["lab", "prep", "pinned"]:
+        assert cmds[name].startswith(f"calkit xenv -n {name} --no-check ")
+        assert cmds[name].endswith(
+            f"-- calkit export pptx setup.pptx -o setup.pdf --env {name}"
+        )
     # A diagram is drawn in its environment, which with its config is an
     # input
     diagram = MermaidExportStage(
@@ -508,7 +556,9 @@ def test_appexportstage():
     for model, bad, error in [
         (InkscapeExportStage, dict(source_path="a.psd"), "from an SVG"),
         (InkscapeExportStage, dict(outputs=["a.jpg"]), "not 'a.jpg'"),
-        (InkscapeExportStage, dict(outputs=[]), "exactly one output"),
+        (InkscapeExportStage, dict(outputs=[]), "needs an output"),
+        (InkscapeExportStage, dict(outputs=None), "needs an output"),
+        (InkscapeExportStage, dict(outputs=["a.png", "b.png"]), "at most 1"),
         (GimpExportStage, dict(source_path="a.svg"), "from an XCF"),
         (
             MermaidExportStage,
@@ -541,11 +591,27 @@ def test_appexportstage():
         (
             PptxExportStage,
             dict(source_path="a.pptx", outputs=[]),
-            "at least one output",
+            "needs an output",
         ),
     ]:
         with pytest.raises(ValidationError, match=error):
             model(**{"source_path": "a.svg", "outputs": ["a.png"], **bad})
+    # The output is never implied, since nothing else says what format,
+    # including for an iterated stage, whose paths are templates
+    iterated = dict(
+        kind="inkscape-export",
+        source_path="{name}.svg",
+        iterate_over=[dict(arg_name="name", values=["figs/a", "b"])],
+    )
+    with pytest.raises(ValidationError, match="needs an output"):
+        Pipeline.model_validate(dict(stages={"svg2pdf": iterated}))
+    pipeline = Pipeline.model_validate(
+        dict(stages={"svg2pdf": iterated | dict(outputs=["{name}.pdf"])})
+    )
+    assert pipeline.stages["svg2pdf"].dvc_outs == ["{name}.pdf"]
+    assert pipeline.stages["svg2pdf"].dvc_cmd == (
+        'calkit export inkscape "{name}.svg" -o "{name}.pdf"'
+    )
 
 
 def test_latexstage(tmp_path):
@@ -704,6 +770,115 @@ def test_latexstage(tmp_path):
         "paper/_calkit/values.tex",
     ]
     assert all_deps == [expected] * 3
+
+
+def test_typststage(tmp_path):
+    (tmp_path / "calkit.yaml").write_text(
+        "results:\n  - name: metrics\n    path: results/metrics.json\n"
+    )
+    (tmp_path / "paper" / "chapters").mkdir(parents=True)
+    (tmp_path / "paper" / "paper.typ").write_text(
+        '#import "calkit.typ": *\n'
+        '#include "chapters/intro.typ"\n'
+        '#ckvalue("metrics", "rms", format: ".3f")\n'
+        '#ckfigure("figures/fit.png") <fig-fit>\n'
+        '#cktable("results/missing.csv")\n'
+        '#ckfigure("sweeps/a.png")\n'
+        '#image("logo.png")\n'
+        '#bibliography("refs.bib")\n'
+    )
+    # A chapter importing the library from its own folder, with what it
+    # shows, and what it reads itself
+    (tmp_path / "paper" / "chapters" / "intro.typ").write_text(
+        '#import "calkit.typ": ckfigure\n'
+        '#ckfigure("figures/intro.png")\n'
+        '#let d = csv("/data/raw.csv")\n'
+    )
+    (tmp_path / "paper" / "logo.png").write_bytes(b"")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "raw.csv").write_text("a\n1\n")
+    (tmp_path / "data" / "raw.csv.dvc").write_text("")
+    (tmp_path / "results").mkdir()
+    (tmp_path / "results" / "metrics.json").write_text('{"rms": 1}')
+    # Someone's own calkit.typ is theirs, so it's read, not replaced
+    (tmp_path / "paper" / "chapters" / "calkit.typ").write_text("#let x = 1")
+    s = TypstStage(
+        name="paper",
+        environment="typst",
+        target_path="paper/paper.typ",
+        output_path="build/paper.pdf",
+    )
+    # A figure another stage makes, or in a folder it makes that isn't
+    # there yet, is read, but a file nothing makes is missing
+    s.preprocess(
+        str(tmp_path),
+        is_output=lambda p: (
+            p in ("figures/fit.png", "figures/intro.png") or p == "sweeps"
+        ),
+        write_files=True,
+    )
+    assert (tmp_path / "paper" / "calkit.typ").is_file()
+    assert (tmp_path / "paper" / "chapters" / "calkit.typ").read_text() == (
+        "#let x = 1"
+    )
+    # Typst doesn't make the PDF's folder
+    assert (tmp_path / "build").is_dir()
+    sd = s.to_dvc()
+    assert sd["cmd"] == (
+        "calkit xenv -n typst --no-check -- typst compile --root . "
+        "--input calkit-missing=results/missing.csv "
+        "paper/paper.typ build/paper.pdf"
+    )
+    assert sd["deps"] == [
+        "paper/paper.typ",
+        "results/metrics.json",
+        "figures/fit.png",
+        "sweeps",
+        "figures/intro.png",
+        "paper/logo.png",
+        "data/raw.csv",
+        "paper/chapters/intro.typ",
+        "paper/calkit.typ",
+        "paper/chapters/calkit.typ",
+    ]
+    assert sd["outs"] == ["build/paper.pdf"]
+    # The same on a clone without what's kept elsewhere, and without the
+    # library written
+    (tmp_path / "paper" / "calkit.typ").unlink()
+    (tmp_path / "data" / "raw.csv").unlink()
+    s.preprocess(
+        str(tmp_path),
+        is_output=lambda p: (
+            p in ("figures/fit.png", "figures/intro.png") or p == "sweeps"
+        ),
+    )
+    assert s.to_dvc() == sd
+    # From a working directory, the root is the project
+    s = TypstStage(
+        name="paper",
+        environment="_system",
+        target_path="paper.typ",
+        wdir="paper",
+        output_path="out/paper.pdf",
+        output_storage="git",
+        args=["--input", "draft=true"],
+    )
+    (tmp_path / "results" / "missing.csv").write_text("a\n")
+    s.preprocess(str(tmp_path), is_output=lambda p: p in ("figures", "sweeps"))
+    assert s.dvc_cmd.endswith(
+        "typst compile --root .. --input draft=true paper.typ out/paper.pdf"
+    )
+    assert "../results/metrics.json" in s.dvc_deps
+    assert "calkit.typ" in s.dvc_deps
+    assert s.dvc_outs == [{"out/paper.pdf": {"cache": False}}]
+    # A path with spaces is quoted, and one a shell would change is left out
+    s._missing_paths = ["a b.png", "c$d.png"]
+    assert '--input "calkit-missing=a b.png" paper.typ' in s.dvc_cmd
+    # Only PDF output for now, though the name leaves room for others
+    with pytest.raises(ValidationError):
+        TypstStage(
+            environment="_system", target_path="a.typ", output_path="a.png"
+        )
 
 
 def test_quartostage(tmp_path):
@@ -1340,8 +1515,138 @@ def test_stageiteration(monkeypatch, tmp_path):
             march | {"step": "1 day"},
         ],
     )
+    # Days and half-months are named alike, so can't both have a period
+    # starting on the same day
+    days = march | {"step": "1 day"}
+    halves = march | {"step": "half-month"}
+    for values in [
+        [days, halves],
+        [halves, days | {"start": "2026-02-20"}],
+        [
+            halves | {"stop": "today"},
+            days | {"start": "2026-03-15", "stop": "2026-03-20"},
+        ],
+        [
+            days | {"stop": "today"},
+            halves | {"start": "2027-01-10", "stop": "2027-02"},
+        ],
+    ]:
+        with pytest.raises(ValidationError, match="overlap"):
+            StageIteration(arg_name="m", values=values)
+    for values in [
+        [halves, days | {"start": "2026-03-02", "stop": "2026-03-03"}],
+        [
+            halves | {"stop": "today"},
+            days | {"start": "2026-03-16", "stop": "2026-03-20"},
+        ],
+        [
+            march | {"step": "2 days", "stop": "2026-03-02"},
+            march | {"step": "3 days", "stop": "2026-03-02"},
+        ],
+    ]:
+        StageIteration(arg_name="m", values=values)
     with pytest.raises(ValidationError):
         StageIteration(arg_name=["q", "x"], values=[stateful])
+    # With two arg names, a date range gives each period's window, as can
+    # a list, and YAML's dates are read as their text
+    halves = {
+        "kind": "date-range",
+        "start": datetime.date(2025, 1, 1),
+        "stop": "2025-02-01",
+        "step": "half-month",
+    }
+    i = StageIteration(
+        arg_name=["start", "end"],
+        values=[halves, [datetime.date(2025, 4, 1), "2025-08-01"]],
+        exclude=[{"start": datetime.date(2025, 1, 15)}],
+    )
+    assert i.expand_values(params={}) == [
+        {"start": "2025-01-01", "end": "2025-01-15"},
+        {"start": "2025-01-15", "end": "2025-02-01"},
+        {"start": "2025-04-01", "end": "2025-08-01"},
+    ]
+    assert i.exclusions == [{"start": "2025-01-15"}]
+    # Windows are named by their bounds, so ranges can share a period
+    early = halves | {"start": "2025-01-01", "stop": "2025-01-10"}
+    late = halves | {"start": "2025-01-10", "stop": "2025-01-15"}
+    with pytest.raises(ValidationError, match="overlap"):
+        StageIteration(arg_name="start", values=[early, late])
+    i = StageIteration(arg_name=["start", "end"], values=[early, late])
+    assert i.expand_values(params={}) == [
+        {"start": "2025-01-01", "end": "2025-01-10"},
+        {"start": "2025-01-10", "end": "2025-01-15"},
+    ]
+    assert StageIteration(
+        arg_name="n", values=[1, 2], exclude=[2]
+    ).exclusions == [{"n": 2}]
+    for arg_name, values, exclude in [
+        (["start", "mid", "end"], [halves], None),
+        (["start", "end"], [quarters | {"state_storage": "git"}], None),
+        (["start", "end"], [halves], ["2025-01-15"]),
+    ]:
+        with pytest.raises(ValidationError):
+            StageIteration(arg_name=arg_name, values=values, exclude=exclude)
+    # Values can be rows, inline or from a project parameter, YAML's dates
+    # read as their text, while a range is still a range
+    sites = [
+        {"name": "A", "stop": datetime.date(2025, 2, 1)},
+        {"name": "B", "stop": "2025-01-15"},
+    ]
+    i = StageIteration(arg_name="site", values=sites)
+    rows = [{"name": "A", "stop": "2025-02-01"}, sites[1]]
+    assert i.expand_values(params={}) == rows
+    params = {"sites": sites + [{"kind": "range", "start": 0, "stop": 1}]}
+    i = StageIteration(arg_name="site", values=[{"parameter": "sites"}])
+    with pytest.raises(ValueError, match="must all be rows"):
+        i.expand_values(params=params)
+    assert i.expand_values(params={"sites": sites}) == rows
+    for values in [
+        [sites[0], {"stop": "2025-01-15", "name": "B"}],
+        [sites[0], {"name": "B"}],
+        [sites[0], "C"],
+    ]:
+        with pytest.raises(ValueError, match="must all be rows"):
+            StageIteration(arg_name="site", values=values).expand_values({})
+    with pytest.raises(ValidationError):
+        StageIteration(arg_name="site", values=[{"name": "A", "kind": "x"}])
+    with pytest.raises(ValidationError):
+        StageIteration(arg_name=["site", "x"], values=sites)
+    # A date range can use an earlier iteration's values, filled in per item
+    per_site = halves | {"stop": "{site.stop}"}
+    i = StageIteration(arg_name=["start", "end"], values=[per_site])
+    assert i.used_arg_names == {"site"}
+    assert i.expand_values(params={}, item={"site": rows[1]}) == [
+        {"start": "2025-01-01", "end": "2025-01-15"}
+    ]
+    for iterate_over in [
+        [{"arg_name": ["start", "end"], "values": [per_site]}],
+        [
+            {"arg_name": ["start", "end"], "values": [per_site]},
+            {"arg_name": "site", "values": sites},
+        ],
+    ]:
+        with pytest.raises(ValidationError, match="no iteration before"):
+            PythonScriptStage(
+                kind="python-script",
+                script_path="fetch.py",
+                environment="py",
+                iterate_over=iterate_over,
+            )
+    # An exclusion can name the stage's other args, but no others
+    with pytest.raises(ValidationError, match="doesn't iterate over"):
+        PythonScriptStage(
+            kind="python-script",
+            script_path="fetch.py",
+            environment="py",
+            iterate_over=[
+                {"arg_name": "site", "values": ["A", "B"]},
+                {
+                    "arg_name": ["start", "end"],
+                    "values": [halves],
+                    "exclude": [{"site": "B", "stat": "2025-01-15"}],
+                },
+            ],
+        )
     with pytest.raises(ValidationError, match="Only one iteration"):
         PythonScriptStage(
             kind="python-script",
@@ -2459,3 +2764,44 @@ def test_references_check_stage(tmp_path, monkeypatch):
     assert stage.outputs == []
     assert [out.path for out in stage.check_outputs] == [report, responses]
     assert custom.check_outputs == []
+
+
+def test_get_document_paths():
+    from calkit.models.pipeline import get_document_paths
+
+    for stage, expected in [
+        (
+            {"kind": "latex", "target_path": "paper/main.tex", "wdir": "w"},
+            ("w/paper/main.tex", "w/paper/main.pdf"),
+        ),
+        (
+            {"kind": "latex", "target_path": "a.tex", "output_dir": "build"},
+            ("a.tex", "build/a.pdf"),
+        ),
+        ({"kind": "typst", "target_path": "t.typ"}, ("t.typ", "t.pdf")),
+        (
+            {"kind": "typst", "target_path": "t.typ", "output_path": "o.pdf"},
+            ("t.typ", "o.pdf"),
+        ),
+        (
+            {"kind": "word-to-pdf", "word_doc_path": "d.docx"},
+            ("d.docx", "d.pdf"),
+        ),
+        # Quarto and MyST build no one file, and Markdown only with a PDF
+        ({"kind": "quarto", "target_path": "q.qmd"}, ("q.qmd", None)),
+        ({"kind": "myst", "target_path": "m.md"}, ("m.md", None)),
+        ({"kind": "markdown", "target_path": "R.md"}, ("R.md", None)),
+        (
+            {
+                "kind": "markdown",
+                "target_path": "R.md",
+                "pdf": {"environment": "t"},
+            },
+            ("R.md", "R.pdf"),
+        ),
+        # Not a document, or not a stage
+        ({"kind": "python-script", "script_path": "x.py"}, (None, None)),
+        ({"kind": "latex"}, (None, None)),
+        ("latex", (None, None)),
+    ]:
+        assert get_document_paths(stage) == expected, stage

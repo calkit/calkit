@@ -99,10 +99,11 @@ Then, in Chrome, open `chrome://extensions`, turn on **Developer mode**, click
 <!-- TODO: needs human review -->
 
 In Firefox (140 or later), open `about:debugging#/runtime/this-firefox`,
-click **Load Temporary Add-on**, and select `dist/manifest.json`. Firefox
-removes a temporary add-on when it quits. The same `dist` loads in both,
-since the manifest lists the worker as a service worker for Chrome and as a
-background script for Firefox, and each ignores the other's key.
+click **Load Temporary Add-on**, and select `dist/manifest.json`, built with
+`npm run build:firefox`, which lists the worker as a background script too,
+since Firefox doesn't run service workers in extensions. Chrome warns about
+that key, so a plain `npm run build` leaves it out.
+Firefox removes a temporary add-on when it quits.
 `npm run lint:firefox` runs the checks Firefox Add-ons runs on an upload.
 
 `make browser-ext` builds one ZIP for both stores, plus the source archive
@@ -172,8 +173,10 @@ src/overleaf/          Content script for Overleaf, one module per part of
                        the page (badge and panel in index.ts, sidebar,
                        pdf-viewer, origins, citations), plus editor.ts,
                        which runs in Overleaf's own world to mark problems
-                       in its editor, and review/, the page Overleaf's PDF
-                       pane shows for commenting on the PDF
+                       in its editor, review/, the page Overleaf's PDF
+                       pane shows for commenting on the PDF, and
+                       script-editor/, the page for editing the script
+                       behind a figure or value beside it
 src/github/            Content script for GitHub (pr, repo-home), and
                        viewer/, the page for a DVC-tracked artifact or diff
 src/references/        Content script for publisher and preprint pages

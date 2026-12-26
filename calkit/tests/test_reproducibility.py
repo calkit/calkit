@@ -10,12 +10,12 @@ from calkit.reproducibility import (
     ReproCheck,
     check_publication,
     check_reproducibility,
-    fix_publication,
     find_literals_in_project,
     find_retyped_values,
     find_scripts_not_in_pipeline,
     find_typed_numbers,
     find_unattributed_numbers,
+    fix_publication,
 )
 
 
@@ -571,9 +571,7 @@ def test_find_typed_numbers() -> None:
     def texts(tex: str, main: bool = True, **options: bool) -> list[tuple]:
         return [
             (f["text"], f["line"], f["percent"], f["pair"])
-            for f in find_typed_numbers(
-                tex, "main.tex", main=main, **options
-            )
+            for f in find_typed_numbers(tex, "main.tex", main=main, **options)
         ]
 
     tex = (
@@ -631,13 +629,12 @@ def test_find_typed_numbers() -> None:
     exponent = find_typed_numbers(r"$10^{-300}$", "main.tex")[0]
     assert exponent["text"] == "10^{-300}"
     assert exponent["value"] == 1e-300
-    assert r"$10^{-300}$"[exponent["start"] : exponent["end"]] == (
-        "10^{-300}"
-    )
+    assert r"$10^{-300}$"[exponent["start"] : exponent["end"]] == ("10^{-300}")
     assert [
         n["text"]
         for n in find_typed_numbers(
-            "under 1\\%, greater than 10x, and <5.", "main.tex",
+            "under 1\\%, greater than 10x, and <5.",
+            "main.tex",
         )
     ] == ["1", "10", "5"]
     assert [
@@ -711,9 +708,7 @@ def test_publication_bounds_and_interactive_fix(
     replace_check = check_publication("paper/main.tex", ck_info=ck_info)
     choices = iter(["s", "s", "2", "i", "s"])
     monkeypatch.setattr("builtins.input", lambda _: next(choices))
-    replaced, ignored = fix_publication(
-        replace_check, interactive=True
-    )
+    replaced, ignored = fix_publication(replace_check, interactive=True)
     assert len(replaced) == 1
     assert len(ignored) == 1
     output = capsys.readouterr().out

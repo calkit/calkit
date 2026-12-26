@@ -4,15 +4,23 @@
  */
 import calkitLogo from "../../public/icons/calkit.svg?raw";
 import { projectUrl } from "../core/hub-url";
-import { type Citation, citationText } from "../core/latex";
+import { type Citation, citationText, isOutdated } from "../core/latex";
 import { send } from "../core/messages";
 import {
   type OverleafLinkPublic,
   type PipelineRun,
   type ProjectPipeline,
 } from "../core/types";
-import { clear, el, errorMessage, loading, STYLES } from "../core/ui";
+import {
+  clear,
+  el,
+  errorMessage,
+  loading,
+  mountOverlay,
+  STYLES,
+} from "../core/ui";
 import { type EditorItem } from "./editor";
+import { renderTerminalList, TERMINAL_LIST_STYLES } from "./terminals";
 import {
   currentProjectId,
   hubWebUrl,
@@ -51,7 +59,13 @@ export let railStyle: HTMLStyleElement | null = null;
 const RAIL_PANE_ID = "calkit-rail-pane";
 // Whether Calkit's tab is the one showing in Overleaf's sidebar
 export let railOpen = false;
-let railPane: { host: HTMLElement; body: HTMLElement } | null = null;
+// What's redrawn, and the terminals' list after it, which isn't, since a
+// click whose button is moved between press and release is lost
+let railPane: {
+  host: HTMLElement;
+  body: HTMLElement;
+  terminals: HTMLElement;
+} | null = null;
 // The component opened in the sidebar, kept through redraws, which come
 // with every edit
 let railCard: { key: string; element: HTMLElement } | null = null;
@@ -142,6 +156,24 @@ function renderStageCard(
       }),
     ]),
   ]);
+}
+
+/**
+ * The graph of what the paper shows and everything upstream of it in the
+ * project on this machine, as VS Code's connections view draws it.
+ */
+function openGraph(link: OverleafLinkPublic): void {
+  const overlay = mountOverlay({
+    id: "calkit-graph",
+    title: `Graph: ${linkKey(link)}`,
+  });
+  const query = new URLSearchParams({
+    project: linkKey(link),
+    overleaf: currentProjectId ?? "",
+  });
+  const frame = el("iframe", { class: "frame" });
+  frame.src = `${chrome.runtime.getURL("graph.html")}?${query}`;
+  overlay.viewport.append(frame);
 }
 
 export let railPipeline: {
@@ -492,10 +524,11 @@ function placeRailPane(): void {
     const host = el("div", { attrs: { id: RAIL_PANE_ID } });
     const root = host.attachShadow({ mode: "open" });
     const style = document.createElement("style");
-    style.textContent = STYLES + RAIL_STYLES;
-    const body = el("div", { class: "rail" });
-    root.append(style, body);
-    railPane = { host, body };
+    style.textContent = STYLES + RAIL_STYLES + TERMINAL_LIST_STYLES;
+    const body = el("div");
+    const terminals = el("div");
+    root.append(style, el("div", { class: "rail" }, [body, terminals]));
+    railPane = { host, body, terminals };
     drawRail();
   }
   if (railPane.host.parentElement !== content) {
@@ -600,6 +633,10 @@ export function drawRail(): void {
   }
   const body = clear(railPane.body);
   const link = currentLink;
+  const terminals = link?.local_path ? renderTerminalList(link) : null;
+  if (railPane.terminals.firstChild !== terminals) {
+    railPane.terminals.replaceChildren(...(terminals ? [terminals] : []));
+  }
   if (!link) {
     body.append(
       el("div", {
@@ -633,6 +670,18 @@ export function drawRail(): void {
       renderWhere(link),
     ]),
   );
+  if (link.local_path) {
+    body.append(
+      el("div", { class: "actions" }, [
+        el("button", {
+          class: "action secondary",
+          text: "Graph",
+          title: "What the paper shows and what makes it",
+          onClick: () => openGraph(link),
+        }),
+      ]),
+    );
+  }
   // What's going on between the paper and its project
   const running = activeRun();
   const status =
@@ -711,6 +760,7 @@ export function drawRail(): void {
       ? `Typed number ${item.typed.text}`
       : "Typed table";
     const failing = problems?.some((p) => p.severity === "error");
+    const outdated = problems?.some(isOutdated);
     body.append(
       el(
         "button",
@@ -752,7 +802,11 @@ export function drawRail(): void {
           el("span", {
             class: "grow small",
             text: label,
-            style: failing ? { color: "var(--ck-danger)" } : {},
+            style: failing
+              ? { color: "var(--ck-danger)" }
+              : outdated
+              ? { color: "var(--ck-warning)" }
+              : {},
           }),
           el("span", { class: "dim small", text: `${item.line}` }),
         ],
@@ -798,7 +852,11 @@ export function drawRail(): void {
                   status === "up-to-date" ? "" : due ? "warning" : "unknown"
                 }${railStage === name ? " open" : ""}`,
               }),
-          el("span", { class: "grow small", text: name }),
+          el("span", {
+            class: "grow small",
+            text: name,
+            style: due ? { color: "var(--ck-warning)" } : {},
+          }),
           status !== "up-to-date"
             ? el("span", {
                 class: "dim small",

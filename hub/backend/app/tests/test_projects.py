@@ -13,6 +13,7 @@ import app.dvc
 import app.github
 import app.projects
 import app.storage
+from app.config import settings
 from app.models import Account, Project, StorageResource
 from app.storage import ProjectStorage
 
@@ -32,6 +33,89 @@ def _make_project() -> Project:
         owner_account_id=account.id,
         owner_account=account,
     )
+
+
+def test_normalize_git_repo_urls_migration(db: Session) -> None:
+    import importlib.util
+
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+
+    from app import users
+    from app.models import UserCreate
+
+    suffix = uuid.uuid4().hex[:8]
+    owner = users.create_user(
+        session=db,
+        user_create=UserCreate(
+            email=f"urls-{suffix}@example.com",
+            password="testpassword123",
+            account_name=f"urls{suffix}",
+        ),
+    )
+    base = f"https://github.com/Owner{suffix}"
+    ssh = f"git@github.com:Owner{suffix}"
+    www = f"https://www.github.com/Owner{suffix}"
+    # Each as the URL saved, folder, and URL expected
+    cases = [
+        (f"{base}/plain", None, f"{base}/plain"),
+        (f"{base}/My.Repo.git", None, f"{base}/My.Repo"),
+        (f"{base}/slash/", None, f"{base}/slash"),
+        (f"http://github.com/Owner{suffix}/http", None, f"{base}/http"),
+        (f"{www}/www", None, f"{base}/www"),
+        (f"{ssh}/scp.git", None, f"{base}/scp"),
+        (f"ssh://{ssh.replace(':', '/')}/ssh", None, f"{base}/ssh"),
+        (f"https://u:t@github.com/Owner{suffix}/auth", None, f"{base}/auth"),
+        (f"https://gitlab.com/o{suffix}/p.git", None, None),
+        # Another folder of a repo isn't a duplicate, but the same one is,
+        # whatever its case, and is left for someone to sort out
+        (f"{www}/plain", "sub", f"{base}/plain"),
+        (f"{base}/dup", None, f"{base}/dup"),
+        (f"{www}/DUP", None, None),
+    ]
+    expected = {}
+    for n, (url, path, want) in enumerate(cases):
+        project = Project(
+            name=f"url-{suffix}-{n}",
+            title="URL form",
+            git_repo_url=url,
+            path=path,
+            owner_account_id=owner.account.id,
+        )
+        db.add(project)
+        db.flush()
+        expected[project.id] = want or url
+    # A submodule's project can be of the same repo as another
+    nested = Project(
+        subproject_name="nested",
+        title="Nested",
+        git_repo_url=f"{www}/plain",
+        superproject_id=next(iter(expected)),
+        owner_account_id=owner.account.id,
+    )
+    db.add(nested)
+    db.commit()
+    expected[nested.id] = f"{base}/plain"
+    fpath = (
+        Path(__file__).resolve().parents[1]
+        / "alembic"
+        / "versions"
+        / "c1d7a4e80b36_normalize_project_git_repo_urls.py"
+    )
+    spec = importlib.util.spec_from_file_location("urls_migration", fpath)
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    with Operations.context(MigrationContext.configure(db.connection())):
+        migration.upgrade()
+    db.commit()
+    db.expire_all()
+    saved = db.exec(
+        select(Project.id, Project.git_repo_url).where(
+            Project.owner_account_id == owner.account.id
+        )
+    ).all()
+    assert {id_: url for id_, url in saved} == expected
 
 
 def _init_repo(repo_dir: Path) -> tuple[git.Repo, str]:
@@ -1165,6 +1249,60 @@ def test_declared_paths_with_leading_dot_slash(
     assert pub.stage == "build-paper"
 
 
+def test_get_contents_with_reference_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        app.projects, "expand_dvc_lock_outs", lambda *a, **k: {}
+    )
+    project = _make_project()
+    repo_dir = tmp_path / "repo"
+    repo = git.Repo.init(repo_dir)
+    repo.git.config(["user.name", "CI Test"])
+    repo.git.config(["user.email", "ci-test@example.com"])
+    (repo_dir / "calkit.yaml").write_text(
+        "references:\n"
+        "  - path: references.bib\n"
+        "    files:\n"
+        "      smith2020: refs/smith2020.pdf\n"
+        "      jones2021: refs/jones2021.pdf\n"
+    )
+    (repo_dir / "references.bib").write_text("")
+    (repo_dir / "README.md").write_text("# Project\n")
+    (repo_dir / "refs").mkdir()
+    (repo_dir / "refs" / "smith2020.pdf").write_bytes(b"%PDF-1.4")
+    (repo_dir / "refs" / "jones2021.pdf").write_bytes(b"%PDF-1.4")
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Add references"])
+    # The root still lists the root, not a collection's last file
+    root = app.projects.get_contents_from_repo(project=project, repo=repo)
+    assert root.type == "dir"
+    assert root.path == ""
+    assert {item.name for item in root.dir_items or []} == {
+        "README.md",
+        "calkit.yaml",
+        "references.bib",
+        "refs",
+    }
+    # As does a folder
+    refs = app.projects.get_contents_from_repo(
+        project=project, repo=repo, path="refs"
+    )
+    assert refs.type == "dir"
+    by_name = {item.name: item for item in refs.dir_items or []}
+    assert set(by_name) == {"jones2021.pdf", "smith2020.pdf"}
+    ck_obj = by_name["smith2020.pdf"].calkit_object
+    assert ck_obj is not None
+    assert ck_obj["kind"] == "references item file"
+    assert ck_obj["key"] == "smith2020"
+    assert ck_obj["references_path"] == "references.bib"
+    # And a file is the one asked for
+    item = app.projects.get_contents_from_repo(
+        project=project, repo=repo, path="README.md"
+    )
+    assert item.path == "README.md"
+
+
 def test_get_notebook_from_repo(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1374,6 +1512,16 @@ def test_link_notebook_to_stage_and_app() -> None:
                     "notebook_path": "notebook.py",
                 },
                 "simulate": {"kind": "python-script", "script_path": "run.py"},
+                "analysis": {
+                    "kind": "quarto",
+                    "target_path": "analysis.ipynb",
+                    "wdir": "paper",
+                    "outputs": [
+                        "analysis.pdf",
+                        {"path": "site/analysis.html", "storage": "git"},
+                    ],
+                },
+                "slides": {"kind": "quarto", "target_path": "slides.qmd"},
             }
         },
         "apps": {"explorer": {"path": "app/index.html", "stage": "build-app"}},
@@ -1402,6 +1550,21 @@ def test_link_notebook_to_stage_and_app() -> None:
     nb = {"path": "notebook.py"}
     app.projects.link_notebook_to_stage_and_app(nb, {})
     assert nb == {"path": "notebook.py"}
+    # A notebook Quarto renders, found from the stage's wdir, is shown as its
+    # HTML output, else the page beside it, else an executed copy
+    nb = {"path": "paper/analysis.ipynb"}
+    app.projects.link_notebook_to_stage_and_app(nb, ck_info)
+    assert nb["stage"] == "analysis"
+    assert app.projects.get_notebook_html_paths(nb, ck_info) == [
+        "paper/site/analysis.html",
+        "paper/analysis.html",
+        ".calkit/notebooks/html/paper/analysis.html",
+    ]
+    # One a notebook stage runs only has its executed copy
+    nb = {"path": "notebooks/report.ipynb", "stage": "report"}
+    assert app.projects.get_notebook_html_paths(nb, {}) == [
+        ".calkit/notebooks/html/notebooks/report.html"
+    ]
 
 
 def test_notebooks_from_ck_info() -> None:
@@ -1867,3 +2030,43 @@ def test_dvc_dir_out_resolves_after_being_pushed(
     )
     assert res.ck_info == {}
     assert res.dvc_lock_outs["app/index.html"]["md5"] == file_md5
+
+
+def test_get_repo_projects_url_forms(db: Session) -> None:
+    repo = f"o{uuid.uuid4().hex[:8]}/my_repo"
+    forms = [
+        f"https://github.com/{repo}",
+        f"http://github.com/{repo}.git",
+        f"https://www.github.com/{repo.upper()}",
+        f"https://github.com/{repo}/",
+        f"git@github.com:{repo}.git",
+        f"ssh://git@github.com/{repo}",
+    ]
+    # Same prefix, or "_" read as a wildcard, is another repo
+    others = [
+        f"https://github.com/{repo}-2",
+        f"https://github.com/{repo.replace('_', 'x')}",
+        f"https://gitlab.com/{repo}",
+    ]
+    user = app.users.get_user_by_email(
+        session=db, email=settings.FIRST_SUPERUSER
+    )
+    assert user is not None
+    account = user.account
+    ids = {}
+    for n, url in enumerate(forms + others):
+        project = Project(
+            id=uuid.uuid4(),
+            name=f"url-form-{repo[:9]}-{n}",
+            title="url form",
+            git_repo_url=url,
+            owner_account_id=account.id,
+            owner_account=account,
+        )
+        db.add(project)
+        ids[url] = project.id
+    db.commit()
+    for url in forms:
+        assert {p.id for p in app.projects.get_repo_projects(db, url)} == {
+            ids[u] for u in forms
+        }

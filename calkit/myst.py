@@ -30,9 +30,12 @@ DOCUMENT_EXTS = (".md", ".ipynb")
 # directive, as colons always do, or closing one when it's bare
 _FENCE_RE = re.compile(
     r"^\s*(?P<fence>`{3,}|~{3,}|:{3,})\s*"
-    r"(?:\{(?P<name>[^}\s]+)\}\s*(?P<arg>.*?)|(?P<info>.*?))\s*$"
+    r"(?:\{(?P<name>[^}\s]+)\}\s*(?P<arg>(?:.*\S)?)|(?P<info>(?:.*\S)?))"
+    r"\s*$"
 )
-_OPTION_RE = re.compile(r"^\s*:(?P<key>[\w-]+):\s*(?P<value>.*?)\s*$")
+# Its value up to its last non-space, so a long run of spaces matches in
+# linear time
+_OPTION_RE = re.compile(r"^\s*:(?P<key>[\w-]+):\s*(?P<value>(?:.*\S)?)\s*$")
 # Directives whose content is read as it's written, like a code block's
 LITERAL_DIRECTIVES = {
     "code",
@@ -348,7 +351,10 @@ function makeComponent(name, kind, options) {
       };
       const out = [];
       if (kind === "figure") {
-        const image = { type: "image", url };
+        // Named, for a viewer that knows the project to open what made it
+        const image = {
+          type: "image", url, data: { hProperties: { "data-ck-path": relPath } },
+        };
         for (const key of ["width", "align", "alt"]) {
           if (opts[key]) {
             image[key] = opts[key];
@@ -356,7 +362,9 @@ function makeComponent(name, kind, options) {
         }
         out.push(container([image]));
       } else if (kind === "table") {
-        const content = getTable(projectDir, relPath, opts.rows || 25);
+        const limit = String(opts.rows).toLowerCase() === "all"
+          ? Infinity : Number(opts.rows) || 100;
+        const content = getTable(projectDir, relPath, limit);
         out.push(container([content[0]]), ...content.slice(1));
       } else {
         let content = null;
@@ -421,6 +429,17 @@ function makeComponent(name, kind, options) {
   };
 }
 
+// A value's text as nodes, with the math a format like .2m writes, e.g.,
+// 1.23 \times 10^{4}, as math, from the parts Calkit recorded it in
+function getValueNodes(role) {
+  if (!role.parts) {
+    return [text(role.text)];
+  }
+  return role.parts.map((part) => (part.math === undefined
+    ? text(part.text)
+    : { type: "inlineMath", value: part.math }));
+}
+
 // Where a value's view is, at the end of its document, unique to it
 function getValueId(projectDir, docPath, key) {
   const digest = crypto.createHash("sha1")
@@ -444,7 +463,7 @@ function makeValueRole(name) {
       }
       // As Calkit read and formatted it, since MyST doesn't read results
       // files, so a mark says when the file changed since
-      const out = [text(role.text)];
+      const out = getValueNodes(role);
       const value = (records.values || {})[role.key];
       if (!role.provenance || !value || !value.provenance || EXPORTS_ONLY) {
         return out;
@@ -464,7 +483,8 @@ function makeValueRole(name) {
         children: [{
           type: "abbreviation",
           // And what's wrong, if anything
-          title: `Where ${role.text} came from` + (warn ? `: ${summary}` : ""),
+          title: `Where ${role.text} came from`
+            + (warn ? `: ${summary}` : ""),
           children: [{
             type: "superscript",
             children: [text(warn ? WARNING_MARK : MARK)],
@@ -562,7 +582,7 @@ export default {
       "stage-name": { type: String, doc: "Export stage name." },
     }),
     makeComponent("cktable", "table", {
-      rows: { type: Number, doc: "Rows to show (25)." },
+      rows: { type: String, doc: "Rows to show (100), or all." },
     }),
     makeComponent("ckinclude", "include", {}),
   ],
@@ -597,6 +617,7 @@ def extract_document(
     names to their paths.
     """
     import calkit
+    from calkit.markdown import MarkdownParseError
     from calkit.quarto import extract_values, get_component
 
     def get_options(lines: list[str]) -> dict:
@@ -630,17 +651,33 @@ def extract_document(
         for role in _ROLE_RE.finditer(text):
             if any(start <= role.start() < end for start, end in code):
                 continue
-            found = extract_values(
-                "\n" * i
-                + "{{< "
-                + role.group("name")
-                + " "
-                + role.group("args")
-                + " >}}",
-                chain[-1],
-                results=results,
+            # On its own, with its line set after, since padding it to its
+            # line would take time growing with the square of the lines
+            try:
+                found = extract_values(
+                    "{{< "
+                    + role.group("name")
+                    + " "
+                    + role.group("args")
+                    + " >}}",
+                    chain[-1],
+                    results=results,
+                )
+            except MarkdownParseError as e:
+                raise MarkdownParseError(
+                    e.message, path=e.path, line=i + 1
+                ) from None
+            if not found:
+                raise MarkdownParseError(
+                    f"Can't read {role.group()}", path=chain[-1], line=i + 1
+                )
+            values.append(
+                (
+                    role.group("name"),
+                    role.group("args"),
+                    dataclasses.replace(found[0], line=i + 1),
+                )
             )
-            values.append((role.group("name"), role.group("args"), found[0]))
 
     def include(path: str, chain: tuple[str, ...]) -> None:
         path = posixpath.normpath(path)
@@ -655,8 +692,15 @@ def extract_document(
     def scan(text: str, chain: tuple[str, ...]) -> None:
         # The files being read, so ones that include each other stop, and
         # without HTML comments, which MyST doesn't show
-        text = _HTML_COMMENT_RE.sub(
-            lambda m: "\n" * m.group().count("\n"), text
+        # Only up to the last closing, since an unclosed comment would
+        # rescan the rest of the text from each opening
+        end = text.rfind("-->")
+        end = end + 3 if end >= 0 else 0
+        text = (
+            _HTML_COMMENT_RE.sub(
+                lambda m: "\n" * m.group().count("\n"), text[:end]
+            )
+            + text[end:]
         )
         lines = text.splitlines()
         # Each open fence's character and length, and whether its content
@@ -1290,32 +1334,57 @@ def get_unlisted_paths(
     ]
 
 
+def get_role_values(
+    roles: list[tuple[str, str, QuartoValue]],
+    texts: list[str],
+) -> dict[str, dict]:
+    """What each role shows, by its name and content, as the plugin finds
+    it: the value's text, formatted as Quarto and LaTeX format it, with
+    math, e.g., from ``.2m``, in Unicode, and also in parts of text and math
+    if it has any, what its provenance is recorded under, and whether to
+    show it, for a document's record's ``roles``.
+
+    The texts are as ``calkit.quarto.check_values`` writes them with
+    ``math_style="marked"``.
+    """
+    from calkit.quarto import get_value_key
+    from calkit.results import get_unicode_math, split_math
+
+    by_role: dict[str, dict] = {}
+    for (name, args, value), text in zip(roles, texts):
+        parts = split_math(text)
+        entry: dict = {
+            "text": "".join(
+                get_unicode_math(part) if is_math else part
+                for part, is_math in parts
+            ),
+            "key": get_value_key(value),
+            "path": value.path,
+            "provenance": value.provenance,
+        }
+        if any(is_math for _, is_math in parts):
+            entry["parts"] = [
+                {"math" if is_math else "text": part}
+                for part, is_math in parts
+            ]
+        by_role.setdefault(name, {})[args.strip()] = entry
+    return by_role
+
+
 def add_role_values(
     record_path: str,
     roles: list[tuple[str, str, QuartoValue]],
     texts: list[str],
 ) -> None:
-    """Add what each role shows to a document's record, by its name and
-    content, as the plugin finds it: the value's text, formatted as Quarto
-    and LaTeX format it, what its provenance is recorded under, and
-    whether to show it.
-    """
+    """Add what each role shows to a document's record, as
+    ``get_role_values`` says."""
     import json
 
     import calkit
-    from calkit.quarto import get_value_key
 
     with open(record_path, encoding="utf-8") as f:
         record = json.load(f)
-    by_role: dict[str, dict] = {}
-    for (name, args, value), text in zip(roles, texts):
-        by_role.setdefault(name, {})[args.strip()] = {
-            "text": text,
-            "key": get_value_key(value),
-            "path": value.path,
-            "provenance": value.provenance,
-        }
-    record["roles"] = by_role
+    record["roles"] = get_role_values(roles, texts)
     calkit.core.write_if_changed(
         record_path, json.dumps(record, indent=2, ensure_ascii=False) + "\n"
     )
@@ -1383,14 +1452,17 @@ PLUGIN_CSS_PATH = "_plugins/calkit.css"
 def write_plugin(myst_dir: str, wdir: str | None = None) -> None:
     """Write the plugin and its stylesheet beside a MyST project's
     ``myst.yml``, leaving them alone if they're already right, so their
-    timestamps don't change.
+    timestamps don't change, as well as any a newer Calkit wrote, and never
+    writing through a link.
     """
-    import calkit
+    from calkit.core import write_generated
 
     for path, content in [
         (PLUGIN_PATH, PLUGIN_JS),
         (PLUGIN_CSS_PATH, PLUGIN_CSS),
     ]:
-        fpath = os.path.join(wdir or "", myst_dir, *path.split("/"))
-        os.makedirs(os.path.dirname(fpath), exist_ok=True)
-        calkit.core.write_if_changed(fpath, content)
+        write_generated(
+            os.path.join(wdir or "", myst_dir, *path.split("/")),
+            content,
+            project_dir=wdir or ".",
+        )

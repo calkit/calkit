@@ -23,6 +23,21 @@ pipeline:
       args: [--execute]
 ```
 
+## Creating a document
+
+<!-- TODO: needs human review -->
+
+`calkit new document report/index.qmd --title "My report"` writes a
+starter with the title in its front matter.
+For a publication, use `calkit new publication` the same way,
+with `--kind`, e.g., `report`,
+or `calkit new presentation` with `--kind slides`
+for a Reveal.js presentation.
+It gets a stage that renders it, named for its folder, e.g., `report`,
+unless `--stage` names another or `--no-stage` leaves it out,
+in which case add one later with, e.g., `calkit xr report/index.qmd`.
+The hub's New document button on the Documents page does the same.
+
 ## Which Quarto is used?
 
 Quarto is part of a stage's environment,
@@ -72,7 +87,10 @@ Paths are relative to the project.
 Results files can be JSON, YAML, or TOML,
 and keys are separated by dots to reach into nested values.
 Formats take a sign, a `,` or `_` separator, and a precision and type,
-e.g., `.2f`, `,d`, or `.1%`, or a template, e.g., `{value:.1f} m/s`.
+e.g., `.2f`, `,d`, `.1%`, `.2r`
+([significant figures in full](latex.md#formatting-values)),
+or `.2m` ([scientific notation as math](latex.md#formatting-values)),
+or a template, e.g., `{value:.1f} m/s`.
 The results files are inputs to the stage,
 so a change to a value renders the document again.
 
@@ -113,6 +131,8 @@ published by `quarto publish`,
 as long as its results files are on this machine.
 Before the stage renders, Calkit checks each value can be shown,
 naming the line of any that can't.
+An extension a newer Calkit wrote is left as it is,
+with a warning to upgrade.
 
 <!-- TODO: needs human review -->
 
@@ -146,13 +166,13 @@ do, with a fenced div whose content is its caption,
 so citations and cross-references in it work:
 
 ```markdown
-::: {.ckfigure src="figures/fit.png" #fig-fit width="80%"}
+::: {#fig-fit .ckfigure src="figures/fit.png" width="80%"}
 The fit, with its residuals.
 :::
 
 As @fig-fit and @tbl-fits show, ...
 
-::: {.cktable src="results/fits.csv" #tbl-fits rows="10"}
+::: {#tbl-fits .cktable src="results/fits.csv" rows="10"}
 Each run's fit.
 :::
 
@@ -164,6 +184,8 @@ Each run's fit.
 
 A notebook a Quarto stage renders can use them in its Markdown cells too.
 Paths are relative to the project, as for `ckvalue`.
+Put a label, e.g., `#fig-fit`, before the class,
+since Quarto 2 doesn't read it after a `key=value` attribute.
 `ckfigure` shows an image as a numbered figure,
 with Quarto's figure options and classes, e.g., `width`, `fig-pos`, or
 `.lightbox`,
@@ -171,7 +193,8 @@ and can say which Google file it's exported from,
 e.g., `google-slides="<URL>"`;
 see [Google Workspace](google-workspace.md#showing-one-in-latex-quarto-or-myst).
 `cktable` shows a CSV or TSV file as a numbered table,
-up to `rows` rows (25 by default), read from the file as it renders.
+up to `rows` rows (100 by default, or `rows=all`), read from the file as it
+renders, with a note when it's cut short.
 `ckinclude` includes a Markdown file's content,
 and shows any other file by its path.
 Each is an input to the document's stage, whether or not it's shown,
@@ -274,3 +297,46 @@ first opened, so a document with everything embedded, e.g., with
 since it only watches the document's own files,
 so a view can say a figure is up to date when it isn't anymore
 until the document is rendered again.
+
+## Comments
+
+<!-- TODO: needs human review -->
+
+Review comments live in the document,
+as Quarto 2's editorial marks,
+so they travel with it and show in Quarto 2 and Quarto Hub as comments.
+A thread is a `[>> ...]` mark right after the text it's about,
+optionally with that text highlighted by a `[!! ...]` mark just before it,
+and its replies follow it, all on one line:
+
+```markdown
+The wake [!! recovers quickly][>> How quickly?]{#c-3f9a2c1b author="Someone Name" email="someone@example.com" date="2025-01-01 01:00"}[>> Within 3D.]{reply-to="c-3f9a2c1b" author="Other Person"}.
+```
+
+<!-- TODO: needs human review -->
+
+The attributes mean what they do in
+[LaTeX comments](latex.md#comments),
+with the thread's ID as its identifier, e.g., `#c-3f9a2c1b`,
+`resolved="true"` once the discussion is done,
+and any other attributes kept when a tool rewrites the thread.
+A mark without attributes, e.g., `[>> Check this.]`, is a thread too,
+and gets an ID the first time a tool edits it.
+Quarto 1 would show the marks as written,
+so Calkit's filter removes comments and keeps highlighted text
+when the document lists it, as for components;
+`calkit new comment` lists it in the front matter if nothing lists it yet.
+
+<!-- TODO: needs human review -->
+
+The project's comment commands work with Quarto documents,
+including the files they include, e.g.,
+
+```sh
+calkit new comment report.qmd --line 12 \
+  --highlight "the wake recovers" -m "How quickly?"
+calkit update comment --id c-3f9a2c1b --reply "Within 3D."
+calkit update comment --id c-3f9a2c1b --resolve
+calkit list comments report.qmd --unresolved
+calkit delete comment --id c-3f9a2c1b
+```

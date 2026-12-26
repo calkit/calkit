@@ -22,6 +22,7 @@ import {
   countStageIterations,
   dvcStageOutputPaths,
   expandIteratedPath,
+  foldDvcStages,
   getStageIterationItems,
   type StaleClassification,
   outputEntryPath,
@@ -88,6 +89,15 @@ export function parseLines(
 
 // Where scheduler logs go, under a subproject's directory for its stages
 const SCHEDULER_LOG_DIR = /(^|\/)\.calkit\/scheduler\/logs\//;
+
+// Stage kinds whose source is edited in another app, e.g., slides, so it
+// opens in the app this machine opens its kind of file with
+const APP_SOURCE_KINDS = new Set([
+  "pptx-export",
+  "inkscape-export",
+  "gimp-export",
+  "word-to-pdf",
+]);
 
 // Base codicon for each artifact kind (used when the artifact has provenance and
 // isn't stale; imported artifacts use a cloud icon instead).
@@ -248,7 +258,12 @@ export class CalkitSidebarProvider
     this.lastFingerprint = nextFingerprint;
     this.workspaceRoot = workspaceRoot;
     this.calkitConfig = calkitConfig;
-    this.dvcYaml = dvcYaml;
+    // As the stages calkit.yaml compiles from, e.g., an iterated stage's
+    // items as one
+    this.dvcYaml = dvcYaml && {
+      ...dvcYaml,
+      stages: foldDvcStages(dvcYaml.stages ?? {}),
+    };
     this.staleStageNames = staleStageNames;
     this.staleStageDetails = staleStageDetails ?? {};
     this.runningStageNames = runningStageNames ?? new Set();
@@ -1606,6 +1621,7 @@ export class CalkitSidebarProvider
       icon: string,
       openPath?: string,
       staleKind?: "modified" | "stale",
+      inApp = false,
     ): void => {
       const item = new SidebarItem(
         staleKind ? `${label} (${staleKind})` : label,
@@ -1622,11 +1638,13 @@ export class CalkitSidebarProvider
       if (openPath && this.workspaceRoot) {
         const absPath = path.join(this.workspaceRoot, openPath);
         item.command = {
-          command: "vscode.open",
+          command: inApp ? "calkit-vscode.openInApp" : "vscode.open",
           title: "Open",
           arguments: [vscode.Uri.file(absPath)],
         };
-        item.tooltip = `Open ${openPath}`;
+        item.tooltip = inApp
+          ? `Open ${openPath} in its app`
+          : `Open ${openPath}`;
       }
       // The stale tooltip takes precedence over the plain "Open ..." one.
       if (staleKind) {
@@ -1714,6 +1732,18 @@ export class CalkitSidebarProvider
         "file-code",
         cls?.sourceStale,
       );
+      // What an export stage exports from, e.g., slides
+      const exported = calkitStage.source_path ?? calkitStage.word_doc_path;
+      if (typeof exported === "string") {
+        prop(
+          "Source",
+          exported,
+          "file-media",
+          exported,
+          cls?.modifiedInputs.has(exported) ? "modified" : undefined,
+          APP_SOURCE_KINDS.has(calkitStage.kind ?? ""),
+        );
+      }
       if (typeof calkitStage.environment === "string") {
         items.push(
           this.makeEnvPropItem(calkitStage.environment, cls?.envStale),

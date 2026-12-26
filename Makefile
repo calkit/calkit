@@ -35,8 +35,35 @@ DATA_STAGES := find-calkit-projects find-calkit-papers traction
 # The examples run-pipeline.yml runs, as its EXAMPLES lists them
 EXAMPLES := latex-word markdown markdown-python myst quarto subprojects
 
+# The examples the branch could make stale, chosen as run-pipeline.yml
+# does: all of them if it changes Calkit itself, apart from its tests,
+# or how they're run, and otherwise those whose own files it changes
+PR_EXAMPLES = files="$$(git diff --name-only "$$(git merge-base HEAD origin/main)")"; \
+	shared='^(pyproject\.toml|uv\.lock|actions/run/|\.github/workflows/run-pipeline\.yml)'; \
+	if echo "$$files" | grep -qE "$$shared" \
+		|| echo "$$files" | grep -E '^calkit/' | grep -qvE '^calkit/tests/'; \
+	then examples="$(EXAMPLES)"; \
+	else examples="$$(echo "$$files" \
+		| sed -n 's|^examples/\([^/]*\)/.*|\1|p' | sort -u)"; \
+	fi; \
+	examples="$$(for e in $$examples; do \
+		case " $(EXAMPLES) " in (*" $$e "*) echo $$e ;; esac; done)"
+
 .PHONY: pr
 pr: ## Get a pull request ready to pass: format, and run the pipelines.
+	@# Check the examples' apps first, so all that's missing shows at once,
+	@# or with INSTALL=1, install it without asking
+	@git fetch -q origin main || true
+	@$(PR_EXAMPLES); failed=; \
+		for example in $$examples; do \
+			echo "🚀 Checking requirements of examples/$$example"; \
+			(cd examples/$$example \
+				&& uv run --project "$(CURDIR)" calkit check requirements \
+					$(if $(INSTALL),--install)) \
+				|| failed="$$failed $$example"; \
+		done; \
+		[ -z "$$failed" ] \
+			|| (echo "Missing requirements for examples:$$failed" && exit 1)
 	@echo "🚀 Formatting, then checking it's done"
 	@uv run pre-commit run -a > /dev/null || uv run pre-commit run -a
 	@echo "🚀 Pulling the pipeline's outputs, so only what changed reruns"
@@ -53,20 +80,8 @@ pr: ## Get a pull request ready to pass: format, and run the pipelines.
 		sys.exit(bool(set(p['stale_stage_names']) - set(sys.argv[1:])))" \
 		$(DATA_STAGES) \
 		|| (echo "The pipeline is stale; see 'calkit status'" && exit 1)
-	@# The examples the branch could make stale, chosen as run-pipeline.yml
-	@# does: all of them if it changes Calkit itself, apart from its tests,
-	@# or how they're run, and otherwise those whose own files it changes
-	@git fetch -q origin main || true
-	@files="$$(git diff --name-only "$$(git merge-base HEAD origin/main)")"; \
-		shared='^(pyproject\.toml|uv\.lock|actions/run/|\.github/workflows/run-pipeline\.yml)'; \
-		if echo "$$files" | grep -qE "$$shared" \
-			|| echo "$$files" | grep -E '^calkit/' | grep -qvE '^calkit/tests/'; \
-		then examples="$(EXAMPLES)"; \
-		else examples="$$(echo "$$files" \
-			| sed -n 's|^examples/\([^/]*\)/.*|\1|p' | sort -u)"; \
-		fi; \
+	@$(PR_EXAMPLES); \
 		for example in $$examples; do \
-			case " $(EXAMPLES) " in *" $$example "*) ;; *) continue ;; esac; \
 			echo "🚀 Running examples/$$example"; \
 			(cd examples/$$example \
 				&& (uv run --project "$(CURDIR)" calkit dvc pull || true) \

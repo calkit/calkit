@@ -1757,7 +1757,9 @@ def find_typed_numbers(
         exponent = (
             int(exponent_match.group())
             if exponent_match is not None
-            else int(exp[1:]) if exp else 0
+            else int(exp[1:])
+            if exp
+            else 0
         )
         decimals = len(digits.partition(".")[2])
         unit = 10.0 ** (exponent - decimals)
@@ -1824,9 +1826,7 @@ def find_typed_numbers(
         if _IGNORE_RE.search(line):
             continue
         if number["integer"] and ignore_math_integers:
-            delimiters = list(
-                _MATH_DELIMITER_RE.finditer(masked, 0, start)
-            )
+            delimiters = list(_MATH_DELIMITER_RE.finditer(masked, 0, start))
             in_math = False
             for delimiter in delimiters:
                 token = delimiter.group()
@@ -1839,13 +1839,13 @@ def find_typed_numbers(
             if in_math:
                 continue
         text = number["text"].replace(",", "")
-        exempt = (
-            number["percent"] or number["pair"] or number["constraint"]
-        )
+        exempt = number["percent"] or number["pair"] or number["constraint"]
         if number["integer"] and not exempt:
-            if number["value"] == 0 or (
-                abs(number["value"]) < 10 and ignore_small_integers
-            ) or text.startswith("0"):
+            if (
+                number["value"] == 0
+                or (abs(number["value"]) < 10 and ignore_small_integers)
+                or text.startswith("0")
+            ):
                 continue
             # A year, or a day of a month
             if len(number["text"]) == 4 and 1800 <= int(text) <= 2100:
@@ -2208,7 +2208,10 @@ def check_publication(
                     if candidates:
                         status = "matches"
                 tolerance = number["unit"] / 2 * (1 + 1e-9)
-                if not candidates and tolerance / target <= MAX_MATCH_TOLERANCE:
+                if (
+                    not candidates
+                    and tolerance / target <= MAX_MATCH_TOLERANCE
+                ):
                     candidates = find_near(number, tolerance)
                 # Zeros ending an integer may be rounding, which is more of
                 # a guess, so it has to be shown more precisely
@@ -2317,10 +2320,7 @@ def fix_publication(
                 and any(previous is r for r in replaced_numbers)
             )
         target = abs(number.value)
-        return (
-            target > 0
-            and number.unit / 2 / target <= MAX_MISMATCH_ERROR
-        )
+        return target > 0 and number.unit / 2 / target <= MAX_MISMATCH_ERROR
 
     replaced: list[tuple[TypedNumber, str]] = []
     ignored_spans: dict[str, set[tuple[int, int]]] = {}
@@ -2333,9 +2333,9 @@ def fix_publication(
                 f"{number.context}"
             )
             print(f"Number: {number.text}")
-            format_spec = (number.suggestion or "").split("[", 1)[-1].split(
-                "]", 1
-            )[0]
+            format_spec = (
+                (number.suggestion or "").split("[", 1)[-1].split("]", 1)[0]
+            )
             suggestions = []
             for i, candidate in enumerate(number.candidates, 1):
                 suggestion = (

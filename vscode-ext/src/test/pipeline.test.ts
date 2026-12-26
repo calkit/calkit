@@ -2,11 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   classifyStaleStage,
+  collapseStaleStageDetails,
   countStageIterations,
   dvcStageOutputPaths,
   expandDvcMatrix,
   expandIteratedPath,
+  foldDvcStages,
+  getCalkitStageName,
+  getShownStageName,
   getStageIterationItems,
+  parseGeneratedStageName,
   outputEntryPath,
   toDvcStr,
 } from "../pipeline/core";
@@ -26,6 +31,23 @@ test("expandDvcMatrix produces the cartesian product, flattening nested values",
   assert.deepEqual(expandDvcMatrix({ _arg0: [{ a: 1, b: 2 }] }), [
     { "_arg0.a": "1", "_arg0.b": "2" },
   ]);
+  // At any depth, e.g., a site's row in a table's.
+  assert.deepEqual(
+    expandDvcMatrix({ _arg0: [{ site: { name: "A", lat: 1 }, n: 2 }] }),
+    [{ "_arg0.site.name": "A", "_arg0.site.lat": "1", "_arg0.n": "2" }],
+  );
+  assert.deepEqual(
+    dvcStageOutputPaths({
+      matrix: {
+        _arg0: [
+          { site: { name: "A", lat: 1 }, n: 1 },
+          { site: { name: "A", lat: 2 }, n: 1 },
+        ],
+      },
+      outs: ["${item._arg0.site.name}-${item._arg0.site.lat}.csv"],
+    }),
+    ["A-1.csv", "A-2.csv"],
+  );
   // An empty matrix yields a single empty combination.
   assert.deepEqual(expandDvcMatrix({}), [{}]);
   // A malformed (non-array) matrix value is skipped rather than throwing or
@@ -108,6 +130,27 @@ test("getStageIterationItems names iterations like DVC and expands paths", () =>
       do: {},
     }),
     [{ name: "3-mm-1", values: { size: "3", unit: "mm", seed: "1" } }],
+  );
+  // A row's values are filled in by key, and its first stands for it.
+  const sites = getStageIterationItems({
+    foreach: { "A-1": { site: { name: "A", lat: 1.5 }, n: 1 } },
+    do: { outs: ["${item.site.name}-${item.site.lat}.csv"] },
+  });
+  assert.deepEqual(sites, [
+    {
+      name: "A-1",
+      values: { site: "A", "site.name": "A", "site.lat": "1.5", n: "1" },
+    },
+  ]);
+  assert.deepEqual(expandIteratedPath("{site}/{site.lat}.csv", sites), [
+    "A/1.5.csv",
+  ]);
+  assert.deepEqual(
+    dvcStageOutputPaths({
+      foreach: { "A-1": { site: { name: "A", lat: 1.5 }, n: 1 } },
+      do: { outs: ["${item.site.name}-${item.site.lat}.csv"] },
+    }),
+    ["A-1.5.csv"],
   );
   // Not iterated, or no stage at all.
   assert.deepEqual(getStageIterationItems({ cmd: "echo" }), []);
@@ -275,5 +318,76 @@ test("outputEntryPath normalizes string and object-form deps/outs", () => {
   assert.equal(
     outputEntryPath({ path: "results/out.json", cache: false }),
     "results/out.json",
+  );
+});
+
+test("stages compiling made are folded into the stage they're for", () => {
+  assert.deepEqual(parseGeneratedStageName("run[a]"), ["run", "a"]);
+  assert.deepEqual(parseGeneratedStageName("run[a[1]]"), ["run", "a[1]"]);
+  assert.deepEqual(parseGeneratedStageName("run/detect-inputs"), [
+    "run",
+    undefined,
+  ]);
+  assert.deepEqual(parseGeneratedStageName("sub:run/detect-inputs"), [
+    "sub:run",
+    undefined,
+  ]);
+  assert.deepEqual(parseGeneratedStageName("a:b:run[x]"), ["a:b:run", "x"]);
+  assert.deepEqual(parseGeneratedStageName("doc/fig[a]"), ["doc/fig", "a"]);
+  for (const name of [
+    "run",
+    "run@a",
+    "doc/fig",
+    "run[]",
+    "[a]",
+    "run[a",
+    "/detect-inputs",
+    "sub:/detect-inputs",
+    "run@T[K]",
+    "run@a/detect-inputs",
+  ]) {
+    assert.equal(parseGeneratedStageName(name), undefined);
+  }
+  // Shown as an item, or as the stage, as calkit shows them
+  assert.equal(getShownStageName("run[a]"), "run@a");
+  assert.equal(getShownStageName("run/detect-inputs"), "run");
+  assert.equal(getShownStageName("run@a"), "run@a");
+  assert.equal(getCalkitStageName("run[a]"), "run");
+  assert.equal(getCalkitStageName("sub:run/detect-inputs"), "sub:run");
+  // An iterated stage's items' stages are one stage iterating over them,
+  // and none detects a stage's inputs
+  const folded = foldDvcStages({
+    "run/detect-inputs": { cmd: "calkit detect stage-inputs run" },
+    "run[a]": { cmd: "python run.py a", deps: ["run.py"], outs: ["a.csv"] },
+    "run[b]": { cmd: "python run.py b", deps: ["run.py"], outs: ["b.csv"] },
+    plot: { cmd: "python plot.py" },
+  });
+  assert.deepEqual(Object.keys(folded), ["run", "plot"]);
+  assert.equal(countStageIterations(folded.run), 2);
+  assert.deepEqual(dvcStageOutputPaths(folded.run), ["a.csv", "b.csv"]);
+  assert.deepEqual(
+    getStageIterationItems(folded.run).map((i) => i.values.item),
+    ["a", "b"],
+  );
+  // The sidebar's stage is stale for all its items' reasons
+  assert.deepEqual(
+    collapseStaleStageDetails({
+      "run@a": { modified_inputs: ["x.csv"] },
+      "run@b": {
+        modified_inputs: ["src/helper.py", "x.csv"],
+        modified_command: true,
+        stale_outputs: ["fig.png"],
+      },
+    }),
+    {
+      run: {
+        stale_outputs: ["fig.png"],
+        modified_inputs: ["x.csv", "src/helper.py"],
+        modified_outputs: [],
+        modified_command: true,
+        always_run: false,
+        is_subproject: false,
+      },
+    },
   );
 });

@@ -213,6 +213,25 @@ def test_write_table(tmp_dir):
     assert r"25 & 0.031 & 50\% \& up \\" in tex
     assert r"35 & $-$0.062 &  \\" in tex
     assert r"45 & 0.000 & 1, 2 \\" in tex
+    # Or to significant figures, without exponents
+    calkit.tables.write_table("tables/rates-r.tex", table, ".2r")
+    with open("tables/rates-r.tex", encoding="utf-8") as f:
+        tex = f.read()
+    assert r"25 & 0.031 & 50\% \& up \\" in tex
+    assert r"45 & 0.000015 & 1, 2 \\" in tex
+    # Or in scientific notation as math, which a CSV writes as text
+    calkit.tables.write_table("tables/rates-m.tex", table, ".2m")
+    with open("tables/rates-m.tex", encoding="utf-8") as f:
+        tex = f.read()
+    assert r"25 & $3.09 \times 10^{-2}$ & 50\% \& up \\" in tex
+    assert r"35 & $-6.16 \times 10^{-2}$ &  \\" in tex
+    assert r"45 & $1.50 \times 10^{-5}$ & 1, 2 \\" in tex
+    calkit.tables.write_table("rates-m.md", table, ".2m")
+    with open("rates-m.md", encoding="utf-8") as f:
+        assert "| 35 | $-6.16 \\times 10^{-2}$ |  |" in f.read()
+    calkit.tables.write_table("rates-m.csv", table, ".2m")
+    with open("rates-m.csv", encoding="utf-8") as f:
+        assert f.read().splitlines()[2] == "35,\u22126.16 × 10⁻²,"
     calkit.tables.write_table("rates.csv", table)
     with open("rates.csv", encoding="utf-8") as f:
         assert f.read().splitlines() == [

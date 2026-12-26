@@ -39,3 +39,34 @@ def test_parse_featured_projects():
     ]
     # The same project listed twice is shown once.
     assert parse_featured_projects(["a/b", "A/B"]) == ["a/b"]
+
+
+def test_get_title_from_text():
+    from app.core import get_title_from_text
+
+    for text, path, title in [
+        # Front matter's title, else the first top-level heading
+        (
+            '---\ntitle: "Results: a look"\n---\n\n# Other\n',
+            "a.qmd",
+            "Results: a look",
+        ),
+        ("---\nauthor: x\n---\n\n# Heading  one #\n", "a.md", "Heading one"),
+        ("Intro\n\n## Sub\n", "a.markdown", None),
+        # LaTeX's, without commands or escapes
+        (
+            "\\title[Short]{50\\% of \\textbf{R\\&D}\\\\ and more}\n",
+            "a.tex",
+            "50% of R&D and more",
+        ),
+        ("\\begin{document}\n", "a.tex", None),
+        # Typst's document title, else its first heading
+        (
+            '#set document(title: "A \\"Typst\\" paper")\n= Intro\n',
+            "a.typ",
+            'A "Typst" paper',
+        ),
+        ("= Heading\n", "a.typ", "Heading"),
+        ("# Heading\n", "a.csv", None),
+    ]:
+        assert get_title_from_text(text, path) == title, (text, path)

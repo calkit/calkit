@@ -403,7 +403,9 @@ class _ThreadLocalYAMLProxy:
 
         A ``Path`` is only written once the dump has succeeded, so a
         failure can't leave the file empty, as opening it with ``"w"``
-        first would.
+        first would, and with the line endings it has, or else those Git
+        checks it out with, rather than the platform's, which on Windows
+        would turn every line of an LF checkout into CRLF.
         """
         import io
         from pathlib import Path
@@ -431,7 +433,7 @@ class _ThreadLocalYAMLProxy:
             except Exception:
                 pass
         if isinstance(stream, Path):
-            stream.write_text(text, encoding="utf-8")
+            write_text(stream, text)
         else:
             stream.write(text)
         return None
@@ -599,6 +601,9 @@ AUTO_IGNORE_PREFIXES = [
 # Directories ignored wherever they are in the project, e.g., the
 # checkpoints Jupyter writes next to each notebook
 AUTO_IGNORE_DIR_NAMES = [".ipynb_checkpoints", "__pycache__", "node_modules"]
+# File names ignored wherever they are, each by one .gitignore line, e.g.,
+# the lock files Office and LibreOffice keep beside a document that's open
+AUTO_IGNORE_NAME_PATTERNS = ["~$*", ".~lock.*#"]
 
 
 def get_auto_ignore_path(path: str) -> str | None:
@@ -606,8 +611,10 @@ def get_auto_ignore_path(path: str) -> str | None:
     ignores automatically.
 
     A file in a directory that's always ignored gives that directory, so it
-    takes one line of ``.gitignore`` however many files it holds.
+    takes one line of ``.gitignore`` however many files it holds, and one
+    whose name matches a pattern that's always ignored gives that pattern.
     """
+    from fnmatch import fnmatchcase
     from pathlib import Path
 
     path = Path(path).as_posix()
@@ -615,6 +622,9 @@ def get_auto_ignore_path(path: str) -> str | None:
     for n, part in enumerate(parts[:-1]):
         if part in AUTO_IGNORE_DIR_NAMES:
             return "/".join(parts[: n + 1]) + "/"
+    for pattern in AUTO_IGNORE_NAME_PATTERNS:
+        if fnmatchcase(parts[-1], pattern):
+            return pattern
     if (
         any(path.endswith(s) for s in AUTO_IGNORE_SUFFIXES)
         or any(path.startswith(p) for p in AUTO_IGNORE_PREFIXES)
@@ -1176,6 +1186,97 @@ def get_calkit_cmd(module: str = "calkit") -> list[str]:
     ]
 
 
+def is_path_within(path: str, base: str) -> bool:
+    """Whether a path is a base path or inside it, both given resolved,
+    e.g., by ``os.path.realpath``."""
+    try:
+        return os.path.commonpath([path, base]) == base
+    except ValueError:
+        return False
+
+
+# Calkit's version, at the top of a file it writes into projects, e.g.,
+# "// Written by Calkit 0.56.0; ...", so an older Calkit leaves it alone
+_WRITTEN_BY_RE = re.compile(
+    r"^(?P<prefix>\W*Written by Calkit)(?: (?P<version>[^\s;]+))?;", re.M
+)
+
+
+def stamp_version(text: str) -> str:
+    """A generated file's text with this Calkit's version after the "Written
+    by Calkit" near its top, replacing any there, without a development
+    build's suffix, so the file doesn't change with each commit.
+    """
+    from packaging.version import Version
+
+    version = Version(calkit.__version__).base_version
+    return _WRITTEN_BY_RE.sub(
+        lambda m: f"{m.group('prefix')} {version};", text, count=1
+    )
+
+
+def written_by_newer(text: str) -> bool:
+    """Whether a generated file was written by a newer Calkit than this one,
+    which must leave it alone, so no one is held back by a collaborator's
+    older version.
+    """
+    from packaging.version import InvalidVersion, Version
+
+    match = _WRITTEN_BY_RE.search(text, 0, 1000)
+    if match is None or match.group("version") is None:
+        return False
+    try:
+        return Version(match.group("version")) > Version(
+            Version(calkit.__version__).base_version
+        )
+    except InvalidVersion:
+        return False
+
+
+def write_generated(
+    path: str, content: str, project_dir: str = ".", keep_others: bool = False
+) -> bool:
+    """Write a file Calkit generates into a project, e.g., Calkit's Typst
+    library, with this Calkit's version, returning whether Calkit's is
+    there.
+
+    It's never written through a link, which could point outside the
+    project, e.g., one committed to Git, nor over a newer Calkit's, which is
+    warned about, nor, with ``keep_others``, over a file Calkit didn't
+    write. It's left alone if only the version that wrote it differs, so
+    its timestamp doesn't change.
+    """
+    content = stamp_version(content)
+    if os.path.islink(path) or not is_path_within(
+        os.path.realpath(os.path.dirname(path) or "."),
+        os.path.realpath(project_dir),
+    ):
+        return False
+    try:
+        with open(path, encoding="utf-8") as f:
+            existing: str | None = f.read()
+    except FileNotFoundError:
+        existing = None
+    except (OSError, UnicodeDecodeError):
+        if keep_others:
+            return False
+        existing = None
+    if existing is not None:
+        if keep_others and _WRITTEN_BY_RE.search(existing, 0, 1000) is None:
+            return False
+        if written_by_newer(existing):
+            warnings.warn(
+                f"{path} was written by a newer Calkit; run 'calkit upgrade'"
+            )
+            return True
+        if stamp_version(existing) == content:
+            return True
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(content)
+    return True
+
+
 def get_user_home() -> str:
     """The home directory Calkit keeps its own files in."""
     return os.environ.get(USER_HOME_ENV_VAR) or os.path.expanduser("~")
@@ -1196,6 +1297,8 @@ def get_env_suffix(sep: str = "-") -> str:
 
 
 LOCAL_DIR = ".calkit/local"
+# Where stages detecting another's inputs record what they found
+DETECTED_INPUTS_DIR = ".calkit/detected-inputs"
 
 
 def ensure_local_dir(wdir: str | None = None) -> str:
@@ -2842,26 +2945,30 @@ def detect_project_github_url(wdir: str | None = None) -> str | None:
     return url
 
 
-def get_dep_version(dep_name: str) -> str | None:
-    """Get the version of a system-level dependency."""
+def get_dep_version(dep_name: str, env_name: str | None = None) -> str | None:
+    """Get the version of a system-level dependency, or of an app in an
+    environment, which it's run in, if it's there.
+    """
     from calkit.export import exporters
 
     known = {e.name: e for e in exporters()}
     if dep_name.lower() in known:
-        return known[dep_name.lower()].version()
+        return known[dep_name.lower()].version(env_name)
     # MATLAB has no '--version', and starts in full if passed one, so its
     # version is read from where it's installed, and only asked for, which
     # is slow, if that can't be read, e.g., for a wrapper script
     if dep_name == "matlab":
         import calkit.matlab
 
-        root = calkit.matlab.get_path_root()
+        root = calkit.matlab.get_path_root() if env_name is None else None
         version = calkit.matlab.get_version(root) if root else None
         if version is not None:
             return version
         cmd = [dep_name, "-batch", "disp(version)"]
     else:
         cmd = [dep_name, "--version"]
+    if env_name is not None:
+        cmd = ["calkit", "xenv", "-n", env_name, "--no-check", "--"] + cmd
     try:
         # Without stdin, a tool that ignores the flag can't wait on a prompt
         result = subprocess.run(
@@ -2870,7 +2977,7 @@ def get_dep_version(dep_name: str) -> str | None:
             text=True,
             check=True,
             stdin=subprocess.DEVNULL,
-            timeout=120,
+            timeout=120 if env_name is None else 300,
         )
         # Some tools, e.g., older Java, print their version to stderr
         return result.stdout.strip() or result.stderr.strip()

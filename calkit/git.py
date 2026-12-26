@@ -195,6 +195,13 @@ def get_n_unpushed_commits(repo: git.Repo | None = None) -> int:
     return int(repo.git.rev_list("--count", f"{upstream.name}..HEAD"))
 
 
+def get_git(wdir: str | None = None) -> git.Git:
+    """Git as run from a folder, so paths are relative to it, rather than
+    the top of its repo, e.g., for a project in a folder of one.
+    """
+    return git.Git(wdir or os.getcwd())
+
+
 def check_branch_is_current(
     repo: git.Repo, branch: str | None = None, fetch: bool = True
 ) -> str | None:
@@ -267,6 +274,60 @@ def get_staged_files(
     diff = repo.git.diff(cmd)
     paths = diff.split("\0")
     return [p for p in paths if p]
+
+
+def commit_staged(repo: git.Repo, paths: list[str], message: str) -> str:
+    """Commit what's staged for ``paths``, relative to the repo root, leaving
+    anything else staged as it is, and return Git's output.
+
+    Giving Git the paths instead would take them from the working tree, which
+    would put back a file taken out of Git but kept on disk.
+    """
+    import tempfile
+
+    def get_all_staged() -> list[str]:
+        # Both names of a renamed file
+        listed: str = repo.git.diff(
+            "--staged", "--name-only", "--no-renames", "-z"
+        )
+        return [p for p in listed.split("\0") if p]
+
+    def reset(to_reset: list[str]) -> None:
+        # In chunks to stay under command line length limits
+        for i in range(0, len(to_reset), 100):
+            repo.git.reset(
+                "-q",
+                "--",
+                *[f":(top,literal){p}" for p in to_reset[i : i + 100]],
+            )
+
+    others = set(get_all_staged()) - set(paths)
+    git_index_path = os.path.join(
+        repo.working_dir, repo.git.rev_parse("--git-path", "index")
+    )
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        index_path = os.path.join(tmp_dir, "index")
+        shutil.copy(git_index_path, index_path)
+        with repo.git.custom_environment(GIT_INDEX_FILE=index_path):
+            reset(sorted(others))
+            # Cleaning up after the commit would take what's only staged in
+            # the other index to be unused
+            output: str = repo.git(
+                c=["maintenance.auto=false", "gc.auto=0"]
+            ).commit(["-m", message])
+    # Hooks can change what's committed, which this index would undo
+    committed = repo.git.diff_tree(
+        "--root",
+        "--no-commit-id",
+        "--name-only",
+        "--no-renames",
+        "-r",
+        "-z",
+        "HEAD",
+    ).split("\0")
+    own = set(paths) | (set(committed) - others)
+    reset([p for p in get_all_staged() if p in own])
+    return output
 
 
 def get_changed_files(
@@ -410,6 +471,24 @@ def _get_matching_gitignore_details(
     except ValueError:
         return None, pattern
     return gitignore_path, pattern
+
+
+def ignore_dir_from_inside(dir_path: str | PathLike) -> None:
+    """Ignore everything in ``dir_path`` with a ``.gitignore`` inside it.
+
+    This keeps the folder out of Git without adding a line to the project's
+    own ``.gitignore``. A ``.gitignore`` that is already there is kept, and
+    gets a line that ignores everything if it doesn't have one.
+    """
+    gitignore_path = Path(dir_path) / ".gitignore"
+    content = ""
+    if gitignore_path.is_file():
+        content = gitignore_path.read_text()
+        if any(line.strip() in ("*", "/*") for line in content.splitlines()):
+            return
+    if content and not content.endswith("\n"):
+        content += "\n"
+    gitignore_path.write_text(content + "*\n")
 
 
 def ensure_path_is_ignored(

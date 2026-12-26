@@ -38,7 +38,6 @@ import {
   type ReleaseView,
   ReleasesService,
 } from "../../client"
-import SandboxedHtml from "../Common/SandboxedHtml"
 import useAuth from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import { dataOrNull } from "../../lib/api"
@@ -53,9 +52,11 @@ import SharedCommentsPanel, { type PanelComment } from "../Common/CommentsPanel"
 import LoadingSpinner from "../Common/LoadingSpinner"
 import Markdown from "../Common/Markdown"
 import PdfDocumentViewer from "../Common/PdfDocumentViewer"
+import SandboxedHtml from "../Common/SandboxedHtml"
 import { getLanguage, qmdToMarkdown } from "../Files/FileContent"
 import PresentationView from "../Presentations/PresentationView"
 import ProjectShowcase from "../Projects/ProjectShowcase"
+import PdfAnnotator from "../Publications/PdfAnnotator"
 import ReleasePdfAnnotator from "./ReleasePdfAnnotator"
 
 export interface ReleaseLocator {
@@ -345,14 +346,18 @@ function CommentsPanel({
 function MemberCommentsPanel({
   loc,
   release,
+  showResolved,
+  onShowResolvedChange: setShowResolved,
 }: {
   loc: ReleaseLocator
   release: ReleaseListItem
+  // Shared with the PDF, so its highlights match the list
+  showResolved: boolean
+  onShowResolvedChange: (show: boolean) => void
 }) {
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
   const { user } = useAuth()
-  const [showResolved, setShowResolved] = useState(false)
   const commentsKey = [
     "projects",
     loc.ownerName,
@@ -813,6 +818,14 @@ function CalkitReleaseView({
   const downloadName = release.path
     ? releaseDownloadName(loc.projectName, release.name, release.path)
     : undefined
+  const [showResolved, setShowResolved] = useState(false)
+  // A PDF takes comments on what's selected in it, pinned to this version,
+  // kept with the release's other comments
+  const pdfSrc =
+    item && (release.path ?? "").toLowerCase().endsWith(".pdf")
+      ? dataUri(item, "application/pdf")
+      : null
+  const isSlides = release.kind === "presentation"
 
   return (
     <Flex direction="column" h="100%">
@@ -888,6 +901,18 @@ function CalkitReleaseView({
             />
           ) : contentQuery.isPending ? (
             <LoadingSpinner height="100%" />
+          ) : pdfSrc ? (
+            <PdfAnnotator
+              url={pdfSrc}
+              ownerName={loc.ownerName}
+              projectName={loc.projectName}
+              publicationPath={release.name}
+              artifactType="release"
+              gitRef={gitRev ?? null}
+              showResolved={showResolved}
+              pagedNav={isSlides}
+              defaultScale={isSlides ? undefined : "page-width"}
+            />
           ) : item ? (
             <ArtifactView
               path={release.path ?? ""}
@@ -978,7 +1003,12 @@ function CalkitReleaseView({
             </VStack>
           </Box>
           <Box flex={1} minH={0} p={4}>
-            <MemberCommentsPanel loc={loc} release={release} />
+            <MemberCommentsPanel
+              loc={loc}
+              release={release}
+              showResolved={showResolved}
+              onShowResolvedChange={setShowResolved}
+            />
           </Box>
         </Flex>
       </Flex>

@@ -21,7 +21,7 @@ from typing_extensions import Annotated
 
 import calkit
 import calkit.latex
-from calkit.cli import raise_error, warn
+from calkit.cli import load_dotenv, raise_error, warn
 
 latex_app = typer.Typer(no_args_is_help=True)
 
@@ -88,13 +88,6 @@ def from_json(
     import arithmetic_eval
     import json2latex
 
-    def tokens_from_format_string(fmt: str):
-        return [
-            field.strip()
-            for _, field, _, _ in string.Formatter().parse(fmt)
-            if field
-        ]
-
     # Validate some stuff
     if fmt_json is not None:
         try:
@@ -150,16 +143,33 @@ def from_json(
     for tex_var_name, fmt_string in fmt_dict.items():
         fmt_string = str(fmt_string)
         data_for_formatting = deepcopy(data)
-        # Do any relevant evals and add them to the data for formatting
-        tokens = tokens_from_format_string(fmt_string)
-        for t in tokens:
+        # Evaluate fields separately so dots in expressions aren't parsed as
+        # attribute access by str.format.
+        format_parts = []
+        for i, (literal, field, format_spec, conversion) in enumerate(
+            string.Formatter().parse(fmt_string)
+        ):
+            format_parts.append(literal.replace("{", "{{").replace("}", "}}"))
+            if field is None:
+                continue
+            token = field.strip()
             try:
-                data_for_formatting[t] = arithmetic_eval.evaluate(t, data)
+                data_for_formatting[f"_calkit_format_{i}"] = (
+                    arithmetic_eval.evaluate(token, data)
+                )
             except Exception:
                 raise_error(
-                    f"Error evaluating expression '{t}' for formatting"
+                    f"Error evaluating expression '{token}' for formatting"
                 )
-        formatted[tex_var_name] = fmt_string.format(**data_for_formatting)
+            field_string = f"_calkit_format_{i}"
+            if conversion is not None:
+                field_string += f"!{conversion}"
+            if format_spec:
+                field_string += f":{format_spec}"
+            format_parts.append(f"{{{field_string}}}")
+        formatted[tex_var_name] = "".join(format_parts).format(
+            **data_for_formatting
+        )
     for out_path in output_fpaths:
         # If no command is provided, use the output file name without extension
         if command_name is None:
@@ -335,6 +345,10 @@ def from_markdown(
             subprocess.check_call(cmd)
         except subprocess.CalledProcessError:
             raise_error(f"Pandoc failed to convert {md_path}")
+        with open(tex_path, encoding="utf-8") as f:
+            tex = f.read()
+        with open(tex_path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(calkit.markdown.declare_unicode(tex))
 
     for output in outputs:
         if not output.endswith((".pdf", ".tex")):
@@ -461,8 +475,6 @@ def _get_texlive_env(
     variables are set first, since a switch can pick by them, and a
     switch's machine lock is checked.
     """
-    import dotenv
-
     from calkit.environments import SWITCH_KIND, get_env
     from calkit.environments import texlive as env_texlive
 
@@ -474,7 +486,7 @@ def _get_texlive_env(
             dict(env_texlive.DEFAULT_ENVIRONMENT),
         )
     ck_info = calkit.load_calkit_info()
-    dotenv.load_dotenv(dotenv_path=".env")
+    load_dotenv()
     calkit.set_env_vars(ck_info=ck_info)
     texlive_env = env_texlive.get_selected_env(environment)
     envs = ck_info.get("environments", {})
@@ -871,6 +883,21 @@ def build(
             n += 1
         return "/".join([".."] * (len(s) - n) + list(target.parts[n:])) or "."
 
+    def find_fresh_logs(
+        search_dir: str, log_name: str, since: float
+    ) -> list[str]:
+        """Find the logs named ``log_name`` under ``search_dir`` written
+        since ``since``, outside hidden directories, e.g., ``.git``.
+        """
+        found = []
+        for dirpath, dirnames, filenames in os.walk(search_dir):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            if log_name in filenames:
+                path = os.path.join(dirpath, log_name)
+                if os.path.getmtime(path) >= since:
+                    found.append(path)
+        return found
+
     # A document a pipeline stage builds builds as that stage does, unless
     # an option the stage sets is given
     stage_options = [environment, latexmk_rc_path, output_dir, aux_dir]
@@ -1045,6 +1072,29 @@ def build(
         no_check=no_check,
         verbose=verbose,
     ):
+        # -silent hides why, so show the errors LaTeX logged, from wherever
+        # this build wrote its log, e.g., a latexmkrc's aux directory, which
+        # can be anywhere in the project. The newest is this build's, unless
+        # another stage built a document of the same name just after
+        if not verbose:
+            log_name = stem + ".log"
+            in_project = os.path.isfile(os.path.join(root, "calkit.yaml"))
+            log_paths = find_fresh_logs(
+                root if in_project else tex_dir, log_name, started
+            )
+            default_log_path = os.path.join(log_dir, log_name)
+            if (
+                os.path.isfile(default_log_path)
+                and os.path.getmtime(default_log_path) >= started
+            ):
+                log_paths.append(default_log_path)
+            if log_paths:
+                log_path = max(log_paths, key=os.path.getmtime)
+                with open(log_path, encoding="utf-8", errors="replace") as f:
+                    excerpt = calkit.latex.get_log_excerpt(f.read())
+                if excerpt:
+                    typer.echo(f"From {os.path.relpath(log_path)}:", err=True)
+                    typer.echo("\n".join(excerpt), err=True)
         raise_error("latexmk failed")
     # A latexmkrc or a pass-through -outdir can put the PDF elsewhere, so
     # whichever this build wrote gets its ID
@@ -2256,16 +2306,10 @@ def _build_diff(
             # -silent hides why, so show the errors LaTeX logged
             log_path = Path(aux_dir, f"{job}.log")
             try:
-                log_lines = log_path.read_text(
-                    encoding="utf-8", errors="replace"
-                ).splitlines()
+                log = log_path.read_text(encoding="utf-8", errors="replace")
             except OSError:
-                log_lines = []
-            shown: list[str] = []
-            for i, line in enumerate(log_lines):
-                if line.startswith("!"):
-                    shown += log_lines[i : i + 3]
-            excerpt = shown[:60] or log_lines[-20:]
+                log = ""
+            excerpt = calkit.latex.get_log_excerpt(log)
             # Not the aux directory's, which is removed afterwards
             if excerpt:
                 typer.echo(
@@ -4087,7 +4131,7 @@ def to_docx(
     threads, anchors, highlights, resolved = [], [], [], []
     for path in sorted({ln.path for ln in lines}):
         file_lines = Path(path).read_text(encoding="utf-8").split("\n")
-        for tc in calkit.latex.parse_comments(file_lines):
+        for tc in calkit.latex.parse_comments(file_lines, path):
             after = tc.lineno + tc.nlines
             blk = next(
                 (b for b in blks if b.path == path and b.lineno >= after), None
@@ -4705,6 +4749,7 @@ def merge_docx(
                 highlight=root.highlight,
                 highlight_occ=root.highlight_occ,
                 resolved=root.done,
+                assignee=root.assignee,
             )
             if root.bookmark is None:
                 warn(
@@ -4731,7 +4776,7 @@ def merge_docx(
             existing = next(
                 (
                     e
-                    for e in calkit.latex.parse_comments(content)
+                    for e in calkit.latex.parse_comments(content, blk.path)
                     if e.author == tc.author and e.text == tc.text
                 ),
                 None,
@@ -4740,8 +4785,10 @@ def merge_docx(
                 if (
                     existing.messages() == tc.messages()
                     and existing.resolved == tc.resolved
+                    and tc.assignee in (None, existing.assignee)
                 ):
                     continue
+                tc.assignee = tc.assignee or existing.assignee
                 # Word can't carry these, so they come from the source
                 tc.id, tc.issue, tc.attrs = (
                     existing.id,
@@ -4834,7 +4881,7 @@ comments_app = typer.Typer(no_args_is_help=True)
 latex_app.add_typer(
     comments_app,
     name="comments",
-    help="Work with review comments in LaTeX or Markdown source.",
+    help="Work with review comments in LaTeX, Typst, or Markdown source.",
     hidden=True,
 )
 
@@ -4884,7 +4931,7 @@ def edit_comment(
     if not os.path.isfile(path):
         raise_error(f"{path} does not exist")
     lines = Path(path).read_text(encoding="utf-8").split("\n")
-    tc = calkit.latex.find_comment(lines, id=id, lineno=line)
+    tc = calkit.latex.find_comment(lines, id=id, lineno=line, path=path)
     if tc is None:
         raise_error(f"No comment thread in {path} at {id or line}")
     if edit is None:

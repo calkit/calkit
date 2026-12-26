@@ -44,7 +44,7 @@ def get_value(tex: str, key: str) -> str:
 
 def test_from_json(tmp_dir):
     # Test setup
-    data = {"sup": 5.555, "lol": 3}
+    data = {"sup": 5.555, "lol": 3, "cutoffFrequency": 1}
     with open("test.json", "w") as f:
         json.dump(data, f)
     with open("test2.json", "w") as f:
@@ -72,6 +72,8 @@ def test_from_json(tmp_dir):
             "theresults",
             "--format-json",
             json.dumps(fmt_dict),
+            "--format",
+            "mult={3*2*3.14159/cutoffFrequency:.1f} s",
         ],
         check=True,
     )
@@ -85,6 +87,7 @@ def test_from_json(tmp_dir):
     assert get_value(tex, "result2") == "sup is 5.555 and lol is 3"
     assert get_value(tex, "result3") == "1.7e+14"
     assert get_value(tex, "lol") == "3"
+    assert get_value(tex, "mult") == "18.8 s"
     # Both output files should have been written with the same content
     with open("paper/results2.tex") as f:
         assert f.read() == tex
@@ -270,6 +273,35 @@ def test_build(tmp_dir):
         assert built[0] == built[1], engine
         assert b"/CreationDate" not in built[0]
         assert built[0].count(b"/ID [<") == 1
+    # A failure shows the errors LaTeX logged, which -silent hides, also
+    # from a log a latexmkrc puts elsewhere, even beside the document's
+    # directory, and not a log an earlier build wrote moments before
+    for aux, command in [
+        (None, r"\undefinedone"),
+        ("aux", r"\undefinedtwo"),
+        ("../build", r"\undefinedthree"),
+    ]:
+        with open("paper/main.tex", "w") as f:
+            f.write(
+                "\\documentclass{article}\n\\begin{document}\n"
+                f"{command}\n\\end{{document}}\n"
+            )
+        rc_args = []
+        if aux is not None:
+            with open("paper/latexmkrc", "w") as f:
+                f.write(f'$aux_dir = "{aux}";\n')
+            rc_args = ["--latexmk-rc", "paper/latexmkrc"]
+        out = subprocess.run(
+            ["calkit", "latex", "build", *rc_args, "paper/main.tex"],
+            capture_output=True,
+            text=True,
+        )
+        assert out.returncode != 0
+        assert "! Undefined control sequence." in out.stderr, aux
+        assert command in out.stderr, aux
+        assert "latexmk failed" in out.stderr
+    assert os.path.isfile("paper/aux/main.log")
+    assert os.path.isfile("build/main.log")
 
 
 @skipif_windows_default_tex
@@ -291,11 +323,15 @@ def test_build_ck_components(tmp_dir):
                 "label": "run_a",
                 "tiny": 1.234e-05,
                 "half": 0.5,
+                "rate": 868.37,
+                "share": 0.0123,
             },
             f,
         )
     with open("results/count.tex", "w") as f:
         f.write("Trials: 42.\n")
+    with open("results/runs.csv", "w") as f:
+        f.write("run,n\n" + "".join(f"r{i},{i}\n" for i in range(5)))
     # A value quoted from a reference, recorded in calkit.yaml
     with open("refs.bib", "w") as f:
         f.write("@article{liu2025, title={Orbits}, author={Liu, A.}}\n")
@@ -349,6 +385,11 @@ def test_build_ck_components(tmp_dir):
             "Unrecorded: \\ckrefval{liu2025}{nope}.\n"
             "Spaced: \\ckrefval[.1f]{ liu2025 }{ noise-sigma }.\n"
             "Colon: \\ckrefval{smith:2020}{n}.\n"
+            "Rate: \\ckvalue[.2r]{results/metrics.json}{rate}.\n"
+            "Share: \\ckvalue[.2r]{results/metrics.json}{share}.\n"
+            "Padded: \\ckvalue[.3r]{results/metrics.json}{half}.\n"
+            "Rounded: \\ckvalue[,.2r]{results/metrics.json}{big}.\n"
+            "Math: \\ckvalue[.2m]{results/metrics.json}{rate}.\n"
             "\\section{RMSE of \\ckvalue[.2f]{results/metrics.json}{rmse}}\n"
             "\\ckfigure[width=1cm]{figures/plot}\n"
             # Where a figure is exported from, which a URL's # and an
@@ -361,6 +402,9 @@ def test_build_ck_components(tmp_dir):
             "edit?x=\\%20]{figures/plot} % a comment\n"
             "\\ckfigure{figures/not-yet.png}\n"
             "\\ckinclude{results/count}\n"
+            "\\cktable[rows=2]{results/runs.csv}\n"
+            "\\resizebox{3cm}{!}{\\cktable[rows=1]{results/runs.csv}}\n"
+            "\\cktable[rows=all]{results/runs.csv}\n"
             "\\end{document}\n"
         )
     # Components can be mapped in without building
@@ -428,6 +472,13 @@ def test_build_ck_components(tmp_dir):
     assert "Ungrouped: 1234567.0." in text
     assert "Half: 0.5." in text
     assert "Large: 1.23 × 106" in text
+    # r is significant figures without exponents, and with significant zeros
+    assert "Rate: 870." in text
+    assert "Share: 0.012." in text
+    assert "Padded: 0.500." in text
+    assert "Rounded: 1,200,000." in text
+    # m is scientific notation, which is always math in LaTeX
+    assert "Math: 8.68 × 102" in text
     # An underscore comes back from the PDF as a space
     assert "Label: run a." in text
     # Fixed notation, though the value is written in exponent form
@@ -437,6 +488,19 @@ def test_build_ck_components(tmp_dir):
     assert "Spaced: 0.1." in text
     assert "Colon: 7." in text
     assert "Trials: 42." in text
+    # A table shows up to its rows, saying when it's cut short, even in a
+    # box, or all of them
+    pdf = pypdfium2.PdfDocument("paper/main.pdf")
+    try:
+        all_text = " ".join(
+            " ".join(page.get_textpage().get_text_range().split())
+            for page in pdf
+        )
+    finally:
+        pdf.close()
+    assert all_text.count("First 2 rows of results/runs.csv") == 1
+    assert all_text.count("First row of results/runs.csv") == 1
+    assert all_text.count("r4 4") == 1
     # A bookmark shows the value as it is, rather than the command
     pdf = pypdfium2.PdfDocument("paper/main.pdf")
     try:
@@ -1823,6 +1887,34 @@ def test_fetch_missing_packages(tmp_dir, monkeypatch):
         "ecrm1000.pfb",
         "texgyretermes-regular.otf",
     ]
+    # And for a language babel has no file for, and the encoding and
+    # outlines a font map names, even where TeX wrapped the line at 79
+    # characters
+    head = "/pdflatex (file 8r.e"
+    log = (
+        "! Package babel Error: Unknown option 'english'.\n"
+        "(babel)                Suggested actions:\n"
+        "!pdfTeX error: pdflatex (file utmr8a.pfb): cannot open Type 1 font "
+        "file for reading\n"
+        + "!pdfTeX error: /".ljust(79 - len(head), "x")
+        + head
+        + "\nnc): cannot open encoding file for reading\n"
+    )
+    assert find_missing_tex_files(log) == [
+        "utmr8a.pfb",
+        "8r.enc",
+        "english.ldf",
+    ]
+    # pdfTeX counts bytes, so a line with a non-ASCII character in it wraps
+    # a character early
+    head = "/Jos\u00e9/pdflatex (file 8r.e"
+    log = (
+        "!pdfTeX error: /".ljust(78 - len(head), "x")
+        + head
+        + "\nnc): cannot open encoding file for reading\n"
+    )
+    assert len(log.split("\n")[0]) == 78
+    assert find_missing_tex_files(log) == ["8r.enc"]
     # A font that can't be expanded is the EC font the build read, where
     # it recorded what it read, and nothing where it read none
     log = (
@@ -2315,14 +2407,14 @@ def test_comments(tmp_dir):
     with open("main.md") as f:
         assert "Code." not in f.read()
     # Hand-written threads can close on a message's last line
-    with open("main.md", "a") as f:
+    with open("main.md", "a", encoding="utf-8") as f:
         f.write("<!-- COMMENT\n  D:\n    Short. -->\nEnd.\n")
     listed = json.loads(ck("list", "main.md", "--json"))
     assert listed[-1]["messages"][0]["text"] == "Short."
     assert listed[-1]["anchor"]["text"] == "End."
     # A thread shown in a fence, e.g., as an example, is code, not a thread
     example = "````md\n<!-- COMMENT\n  E:\n    Example.\n-->\n```\n````\n"
-    with open("main.md", "a") as f:
+    with open("main.md", "a", encoding="utf-8") as f:
         f.write("\n" + example)
     assert len(json.loads(ck("list", "main.md", "--json"))) == len(listed)
     with open("main.md") as f:
@@ -2386,12 +2478,15 @@ def test_from_markdown(tmp_dir):
             "<!-- /calkit values -->\n"
         )
     with open("template.tex", "w") as f:
-        f.write("$body$\nBuilt by $calkit-version$ from $project$.\n")
+        f.write(
+            "\\documentclass{article}\n\\begin{document}\n"
+            "$body$\nBuilt by $calkit-version$ from $project$.\n"
+        )
     os.makedirs("img")
     with open("img/p.png", "wb") as f:
         f.write(b"")
-    with open("main.md", "a") as f:
-        f.write("\n![A plot](img/p.png)\n")
+    with open("main.md", "a", encoding="utf-8") as f:
+        f.write("\n![A plot \U0001f389](img/p.png)\n")
     # Both LaTeX, with images pointed at from where it's written, and a
     # second copy of it
     subprocess.check_call(
@@ -2408,8 +2503,11 @@ def test_from_markdown(tmp_dir):
             "template.tex",
         ]
     )
-    assert "{../img/p.png}" in open("other/main.tex").read()
-    tex = open("build/main.tex").read()
+    assert "{../img/p.png}" in open("other/main.tex", encoding="utf-8").read()
+    with open("build/main.tex", encoding="utf-8") as f:
+        tex = f.read()
+    # An emoji pdfLaTeX would stop at has something to draw it
+    assert r"\texttwemoji{1f389}" in tex.split(r"\begin{document}")[0]
     # The value is current and links to the question citing it, not just
     # the first to cite its file
     assert r"\href{https://calkit.io/someone/proj/questions/2}{2.0}" in tex
@@ -2418,7 +2516,7 @@ def test_from_markdown(tmp_dir):
     version = re.sub(r"\.dev\d+$", ".dev", calkit.__version__.split("+")[0])
     assert f"Built by {version} from" in tex
     # The Markdown itself is kept current too
-    assert "-->2.0<!--" in open("main.md").read()
+    assert "-->2.0<!--" in open("main.md", encoding="utf-8").read()
     # Only PDFs and LaTeX can be written
     result = subprocess.run(
         ["calkit", "latex", "from-markdown", "main.md", "-o", "main.html"],

@@ -1495,7 +1495,7 @@ def test_system_env_lock(tmp_dir):
     from typing import get_args
 
     import calkit.environments.core as envs
-    from calkit.models.core import SystemLockProperty
+    from calkit.models.environments import SystemLockProperty
 
     # The literals offered in the schema and the table that resolves them
     # must not drift apart, and every one must name a key the system info
@@ -2176,7 +2176,7 @@ def test_env_inputs_must_be_inside_the_project():
     from pydantic import ValidationError
 
     import calkit.environments.core as envs
-    from calkit.models.core import (
+    from calkit.models.environments import (
         DockerEnvironment,
         PBSEnvironment,
         SlurmEnvironment,
@@ -3377,6 +3377,42 @@ def test_get_implied_requirements() -> None:
     assert get_app(word, here, []) == "word"
     assert get_app(word | {"environment": "conda"}, used[:1], []) == "word"
     assert get_app({"kind": "inkscape-export"}, [], []) == "inkscape"
+    # An app that exports runs in the stage's environment instead, if it's
+    # in one, i.e., one that isn't only a machine, which Word can't
+    get_app_env = calkit.environments.get_stage_app_env_name
+    for env_name, app_env in [
+        ("docker", "docker"),
+        ("conda", "conda"),
+        ("far:docker", "docker"),
+        ("here:conda", "conda"),
+        ("here", None),
+        ("far", None),
+        ("slurm", None),
+        ("gone", None),
+        ("_system", None),
+        (None, None),
+    ]:
+        names = [n for n in str(env_name).split(":") if n in envs]
+        stage_used = [(n, envs[n]) for n in names]
+        for kind, app in [
+            ("inkscape-export", "inkscape"),
+            ("gimp-export", "gimp"),
+        ]:
+            drawing = {"kind": kind, "environment": env_name}
+            assert get_app_env(drawing, envs) == app_env
+            assert get_app(drawing, stage_used, []) == (
+                None if app_env else app
+            )
+        doc = word | {"environment": env_name}
+        assert get_app_env(doc, envs) is None
+        assert get_app(doc, stage_used, []) == "word"
+    # including one a switch picks
+    switch_used = [("sw", {"kind": "switch"}), ("docker", envs["docker"])]
+    drawing = {"kind": "inkscape-export", "environment": "sw"}
+    assert get_app(drawing, switch_used, []) is None
+    assert get_app(drawing, [switch_used[0], ("here", envs["here"])], []) == (
+        "inkscape"
+    )
     assert get_app(word, here, ["word"]) is None
     assert get_app(word | {"requirements": ["word>=16"]}, here, []) is None
     far = envs["far"] | {"requirements": ["word"]}

@@ -329,6 +329,24 @@ def test_is_mintty() -> None:
             _winapi.CloseHandle(server)
 
 
+def test_save_calkit_info_keeps_line_endings(tmp_dir):
+    # On Windows, writing calkit.yaml in text mode turned an LF file's
+    # every line into CRLF, so the whole file showed as changed
+    info = {"name": "p", "owner": "o"}
+    for newline in (b"\n", b"\r\n"):
+        with open("calkit.yaml", "wb") as f:
+            f.write(b"name: p" + newline)
+        calkit.save_calkit_info(info)
+        with open("calkit.yaml", "rb") as f:
+            raw = f.read()
+        assert raw.replace(b"\r\n", b"\n").count(b"\n") == 2
+        if newline == b"\n":
+            assert b"\r" not in raw
+        else:
+            assert raw.count(b"\r\n") == 2
+        assert calkit.load_calkit_info() == info
+
+
 def test_save_calkit_info_preserves_unicode(tmp_dir):
     # Regression: on Windows, opening calkit.yaml without encoding="utf-8"
     # writes as cp1252, which either errors or corrupts non-ASCII content
@@ -1163,7 +1181,7 @@ def test_check_app_version():
         calls.append((cmd, kwargs))
         if cmd[0] == "hangs":
             raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
-        if cmd[0] == "java":
+        if "java" in cmd:
             return subprocess.CompletedProcess(
                 cmd, 0, stdout="", stderr='java version "1.8.0_402"\n'
             )
@@ -1183,6 +1201,20 @@ def test_check_app_version():
         check_app_version("matlab", ">=25", system_info={})
     assert calls[0][0] == ["matlab", "-batch", "disp(version)"]
     assert calls[1][0] == ["hangs", "--version"]
+    # One in an environment is asked there, without reading this machine's
+    xenv = ["calkit", "xenv", "-n", "img", "--no-check", "--"]
+    with (
+        mock.patch("calkit.core.subprocess.run", fake_run),
+        mock.patch(path_root, lambda: "/nowhere"),
+    ):
+        assert calkit.get_dep_version("java", env_name="img") == (
+            'java version "1.8.0_402"'
+        )
+        assert calkit.get_dep_version("matlab", env_name="img") == (
+            "25.1.0.2943329 (R2025a)"
+        )
+    assert calls[-2][0] == xenv + ["java", "--version"]
+    assert calls[-1][0] == xenv + ["matlab", "-batch", "disp(version)"]
     assert all(kw["stdin"] is subprocess.DEVNULL for _, kw in calls)
     assert all(kw["timeout"] for _, kw in calls)
     # MATLAB installed is read where it's installed, without starting it
@@ -1631,6 +1663,16 @@ def test_get_auto_ignore_path():
     )
     assert calkit.get_auto_ignore_path("notebooks/fade.ipynb") is None
     assert calkit.get_auto_ignore_path("notes/.ipynb_checkpoints.md") is None
+    # Office and LibreOffice lock files take one line wherever they are
+    assert calkit.get_auto_ignore_path("~$paper.docx") == "~$*"
+    assert calkit.get_auto_ignore_path("talks/a/~$deck.pptx") == "~$*"
+    assert (
+        calkit.get_auto_ignore_path("data/.~lock.results.xlsx#") == ".~lock.*#"
+    )
+    assert calkit.get_auto_ignore_path("talks/deck.pptx") is None
+    assert calkit.get_auto_ignore_path("notes/a~$b.txt") is None
+    assert calkit.get_auto_ignore_path("~$dir/deck.pptx") is None
+    assert calkit.get_auto_ignore_path("data/.~lock.results.xlsx") is None
 
 
 def _git(*args: str, cwd: str = ".") -> str:

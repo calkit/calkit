@@ -342,6 +342,11 @@ A release of several paths is recorded with no kind,
 as is any release of a file Calkit can't tell the kind of,
 unless `--kind` gives one.
 
+The release's tag is pushed, then the commit recording it in `calkit.yaml`
+is pushed to the current branch.
+If that branch only takes pull requests,
+run the command from another branch and open one for the record.
+
 Calkit uses the GitHub token from `calkit config set github_token`,
 the `GITHUB_TOKEN` environment variable,
 or your connection to the hub.

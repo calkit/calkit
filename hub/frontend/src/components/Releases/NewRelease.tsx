@@ -350,10 +350,19 @@ const NewRelease = ({
     }
   }
 
+  // A stale file's acknowledgement goes with the files it was given for
+  const clearStale = () => {
+    setStaleDetail(null)
+    setValue("acknowledge", false)
+  }
+
   const switchMode = (next: Mode) => {
+    if (next === mode) {
+      return
+    }
     setMode(next)
     setFetched(false)
-    setStaleDetail(null)
+    clearStale()
     // Starts from the artifact the dialog was opened for
     setGithubPaths(next === "github" && defaultPath ? [defaultPath] : [])
   }
@@ -573,7 +582,7 @@ const NewRelease = ({
                             aria-label={`Remove ${p}`}
                             onClick={() => {
                               setGithubPaths(githubPaths.filter((g) => g !== p))
-                              setStaleDetail(null)
+                              clearStale()
                             }}
                           />
                         </Tag>
@@ -585,7 +594,7 @@ const NewRelease = ({
                         onChange={(p) => {
                           if (p && !githubPaths.includes(p)) {
                             setGithubPaths([...githubPaths, p])
-                            setStaleDetail(null)
+                            clearStale()
                           }
                         }}
                         trigger={

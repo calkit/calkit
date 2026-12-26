@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.api.routes.projects.releases import (
@@ -648,6 +649,11 @@ def test_post_github_release(
             raise_for_status=raise_for_status,
         )
 
+    def get_from_github(url: str, **kwargs: Any) -> SimpleNamespace:
+        if "/git/ref/tags/" in url:
+            return get_response(ok=url.endswith("/tagged"))
+        return get_response(content=b"a,b")
+
     def post_to_github(url: str, **kwargs: Any) -> SimpleNamespace:
         if url == upload_url:
             return get_response(ok=uploads_work)
@@ -725,6 +731,13 @@ def test_post_github_release(
             in_repo=True,
             content="",
         ),
+        "data/unpushed.csv": ContentsItem(
+            name="unpushed.csv",
+            path="data/unpushed.csv",
+            type="file",
+            size=None,
+            in_repo=False,
+        ),
         "data": ContentsItem(
             name="data", path="data", type="dir", size=3, in_repo=True
         ),
@@ -733,14 +746,26 @@ def test_post_github_release(
     commit = MagicMock()
     github = MagicMock()
     github.post.side_effect = post_to_github
-    github.get.return_value = get_response(content=b"a,b")
+    github.get.side_effect = get_from_github
     github.patch.return_value = get_response({"html_url": release_url})
-    # Only files, and only up-to-date ones unless that's acknowledged
+    # Only files the hub has, and only up-to-date ones unless that's
+    # acknowledged, under a name no tag on GitHub has, and not for a
+    # project in a repo subfolder
     resp = post({"name": "ws", "paths": ["data"]})
     assert resp.status_code == 400
     assert "folder" in resp.json()["detail"]
+    resp = post({"name": "ws", "paths": ["data/unpushed.csv"]})
+    assert resp.status_code == 404
     resp = post({"name": "ws", "paths": ["figures/stale.png"]})
     assert resp.status_code == 409
+    resp = post({"name": "tagged", "paths": ["paper.pdf"]})
+    assert resp.status_code == 409
+    assert "tag" in resp.json()["detail"]
+    project.path = "sub"
+    resp = post({"name": "ws", "paths": ["paper.pdf"]})
+    assert resp.status_code == 400
+    assert "subfolder" in resp.json()["detail"]
+    project.path = None
     assert not github.post.called
     # If a file fails to upload, the draft is deleted and nothing recorded
     uploads_work = False
@@ -750,9 +775,19 @@ def test_post_github_release(
     assert not github.patch.called
     assert not commit.called
     assert not (tmp_path / "calkit.yaml").exists()
-    # Each file goes up to a draft at the commit, published once all are
-    # there, from Git or the project's storage, and calkit.yaml records it
+    # If the record can't be pushed, the draft is deleted, not published
     uploads_work = True
+    github.reset_mock()
+    commit.side_effect = HTTPException(502, "Couldn't record")
+    resp = post({"name": "ws", "paths": ["paper.pdf"]})
+    assert resp.status_code == 502
+    assert github.delete.call_args.args[0].endswith("/releases/7")
+    assert not github.patch.called
+    commit.side_effect = None
+    commit.reset_mock()
+    (tmp_path / "calkit.yaml").unlink()
+    # Each file goes up to a draft at the commit, published once all are
+    # there and it's recorded, from Git or the project's storage
     github.reset_mock()
     resp = post(
         {
@@ -815,3 +850,12 @@ def test_post_github_release(
     assert release["title"] == "Paper draft"
     assert release["kind"] == "publication"
     assert release["path"] == "paper.pdf"
+    # A stale file is released once that's acknowledged
+    resp = post(
+        {
+            "name": "v3",
+            "paths": ["figures/stale.png"],
+            "acknowledge_non_reproducible": True,
+        }
+    )
+    assert resp.status_code == 200

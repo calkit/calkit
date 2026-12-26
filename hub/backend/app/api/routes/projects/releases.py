@@ -767,9 +767,22 @@ def post_github_release(
 
     Each path is attached to a new GitHub release, tagged at the given ref,
     and the release is recorded in ``calkit.yaml``, as ``calkit new release
-    --to github`` does. It's a draft until every file is uploaded, and
-    deleted if one fails, so a release is never published with files missing.
+    --to github`` does. It's a draft until every file is uploaded and the
+    record is pushed, and deleted if either fails, so a release is never
+    published with files missing or left unrecorded.
     """
+
+    def delete_draft() -> None:
+        try:
+            requests.delete(
+                f"{api_base}/{draft['id']}", headers=headers, timeout=10
+            )
+        except Exception as exc:
+            logger.warning(
+                f"Couldn't delete draft GitHub release for "
+                f"{project.github_repo}: {exc}"
+            )
+
     project = app.projects.get_project(
         session=session,
         owner_name=owner_name,
@@ -780,6 +793,14 @@ def post_github_release(
     if not project.github_repo:
         raise HTTPException(
             400, "This project isn't connected to a GitHub repository."
+        )
+    # The record can't be pushed for a project in a repo subfolder, so
+    # refuse before anything is made on GitHub
+    if project.path:
+        raise HTTPException(
+            400,
+            "Releasing to GitHub from here isn't supported for a project in "
+            "a repo subfolder. Use 'calkit new release --to github'.",
         )
     if release_in.kind is not None and release_in.kind not in get_args(
         ReleaseKind
@@ -838,6 +859,12 @@ def post_github_release(
                 "GitHub from here. Release it with "
                 "'calkit new release --to github'.",
             )
+        if item.content is None and item.url is None:
+            raise HTTPException(
+                404,
+                f"'{path}' has no content on the hub at the given ref. "
+                "Push it to the project's storage first.",
+            )
         if (item.size or 0) > GITHUB_RELEASE_MAX_FILE_SIZE:
             raise HTTPException(
                 400,
@@ -870,29 +897,48 @@ def post_github_release(
                     "to date, so it may not be reproducible. Re-run the "
                     "pipeline, or acknowledge to release it anyway.",
                 )
+    title = (
+        release_in.title
+        or calkit.releases.get_default_title(
+            release_in.name, release_in.paths, tree_ck_info or {}
+        )
+        or release_in.name
+    )
     token = users.get_github_token(session=session, user=current_user)
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/vnd.github+json",
     }
-    api_base = f"https://api.github.com/repos/{project.github_repo}/releases"
+    repo_api = f"https://api.github.com/repos/{project.github_repo}"
+    api_base = f"{repo_api}/releases"
     try:
+        # GitHub would release an existing tag as it is, wherever it points,
+        # rather than at this commit
+        tag_resp = requests.get(
+            f"{repo_api}/git/ref/tags/{release_in.name}",
+            headers=headers,
+            timeout=10,
+        )
+        if tag_resp.status_code == 200:
+            raise HTTPException(
+                409,
+                f"A Git tag named '{release_in.name}' already exists on "
+                "GitHub",
+            )
         resp = requests.post(
             api_base,
             json={
                 "tag_name": release_in.name,
                 "target_commitish": git_rev,
-                "name": release_in.title
-                or calkit.releases.get_default_title(
-                    release_in.name, release_in.paths, tree_ck_info or {}
-                )
-                or release_in.name,
+                "name": title,
                 "body": release_in.description or "",
                 "draft": True,
             },
             headers=headers,
             timeout=10,
         )
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.warning(f"GitHub release creation failed: {exc}")
         raise HTTPException(
@@ -903,6 +949,12 @@ def post_github_release(
             f"GitHub release creation failed for {project.github_repo}: "
             f"{resp.status_code} {resp.text}"
         )
+        if resp.status_code == 422:
+            raise HTTPException(
+                409,
+                f"GitHub refused a release named '{release_in.name}'. One "
+                "may already exist there.",
+            )
         raise HTTPException(
             502,
             "Couldn't create the GitHub release. Check that you have push "
@@ -915,10 +967,8 @@ def post_github_release(
         for asset_name, item in items.items():
             if item.content is not None:
                 data = base64.b64decode(item.content)
-            elif item.url is None:
-                raise ValueError(f"No content found for {item.path}")
             else:
-                fetched = requests.get(item.url, timeout=60)
+                fetched = requests.get(str(item.url), timeout=60)
                 fetched.raise_for_status()
                 data = fetched.content
             uploaded = requests.post(
@@ -929,32 +979,27 @@ def post_github_release(
                 timeout=300,
             )
             uploaded.raise_for_status()
-        published = requests.patch(
-            f"{api_base}/{draft['id']}",
-            json={
-                "draft": False,
-                "make_latest": "true" if release_in.make_latest else "false",
-            },
-            headers=headers,
-            timeout=10,
-        )
-        published.raise_for_status()
     except Exception as exc:
         logger.warning(
             f"GitHub release upload failed for {project.github_repo}: {exc}"
         )
-        try:
-            requests.delete(
-                f"{api_base}/{draft['id']}", headers=headers, timeout=10
-            )
-        except Exception:
-            pass
+        delete_draft()
         raise HTTPException(
             502,
             "Couldn't upload the files to GitHub, so the release wasn't "
             "created.",
         )
-    release_url = published.json().get("html_url")
+    # Record it before it's published, since a draft can be taken back and a
+    # published release can't. calkit.yaml is read again, in case it changed
+    # during the uploads.
+    release_url = (
+        f"https://github.com/{project.github_repo}/releases/tag/"
+        f"{release_in.name}"
+    )
+    if os.path.exists(ck_path):
+        with open(ck_path) as f:
+            ck_info = ryaml.load(f) or {}
+    releases = ck_info.get("releases") or {}
     releases[release_in.name] = CkRelease(
         kind=cast(ReleaseKind | None, release_in.kind),
         path=(
@@ -971,15 +1016,40 @@ def post_github_release(
     ).model_dump(exclude_none=True, exclude_defaults=True)
     ck_info["releases"] = releases
     ryaml.dump(ck_info, Path(ck_path))
-    _commit_calkit_change(
-        project,
-        repo,
-        f"Release {release_in.name} to GitHub",
-        error_detail=(
-            "Released to GitHub, but couldn't record it in calkit.yaml. "
-            "Check that you have push access to the repository."
-        ),
-    )
+    try:
+        _commit_calkit_change(
+            project,
+            repo,
+            f"Release {release_in.name} to GitHub",
+            error_detail=(
+                "Couldn't record the release in calkit.yaml, so it wasn't "
+                "created. Check that you have push access to the repository."
+            ),
+        )
+    except HTTPException:
+        delete_draft()
+        raise
+    try:
+        published = requests.patch(
+            f"{api_base}/{draft['id']}",
+            json={
+                "draft": False,
+                "make_latest": "true" if release_in.make_latest else "false",
+            },
+            headers=headers,
+            timeout=30,
+        )
+        published.raise_for_status()
+    except Exception as exc:
+        # The draft is kept, with its files, to publish by hand
+        logger.warning(
+            f"GitHub release publish failed for {project.github_repo}: {exc}"
+        )
+        raise HTTPException(
+            502,
+            "Recorded the release, but couldn't publish its draft on "
+            "GitHub. Publish it there.",
+        )
     mixpanel.track(
         current_user,
         "Released files to GitHub",

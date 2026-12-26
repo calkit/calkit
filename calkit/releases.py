@@ -844,12 +844,228 @@ def publish_to_github(
             raise RuntimeError(f"Failed to create GitHub release: {e}")
 
 
+def fetch_dvc_paths(
+    paths: list[str] | None = None, ck_info: dict | None = None
+) -> list[str]:
+    """Fetch DVC-tracked files that aren't on this machine from the releases
+    that have them, returning the paths fetched.
+
+    With no paths given, every file that's missing is looked for. A file is
+    only taken from a release if its checksum is the one the project records
+    for the current commit, and goes into the DVC cache and the workspace,
+    as if pulled. Anything else is left for the project's DVC remote.
+
+    Only a file attached as it is to a GitHub release is found, so not a
+    folder, which is zipped there, or a copy carrying a kit.
+    """
+    import functools
+    from urllib.parse import quote, urlsplit
+
+    import requests
+    import typer
+    from dvc.fs import localfs
+    from dvc_data.hashfile.hash import hash_file
+
+    import calkit.dvc
+    import calkit.github
+
+    def normalize_path(path: str) -> str:
+        return posixpath.normpath(path.replace("\\", "/"))
+
+    @functools.cache
+    def get_github_token() -> str | None:
+        try:
+            return calkit.github.get_token(allow_login=False)
+        except Exception:
+            return None
+
+    def get_github_response(url: str, asset_name: str) -> requests.Response:
+        timeout = (10, 120)
+        # Anyone can download from a public repo
+        resp = requests.get(
+            url.replace("/releases/tag/", "/releases/download/", 1)
+            + "/"
+            + quote(asset_name),
+            stream=True,
+            timeout=timeout,
+        )
+        if resp.status_code == 200:
+            return resp
+        resp.close()
+        reason = f"{resp.status_code} {resp.reason}"
+        if resp.status_code not in [401, 403, 404]:
+            raise requests.HTTPError(reason)
+        # A private one needs a token, which only goes to GitHub's API,
+        # and only for a release on GitHub, since the URL can name any host
+        url_parts = urlsplit(url)
+        api_parts = urlsplit(calkit.github.get_base_url())
+        url_match = re.fullmatch(
+            r"/([^/]+)/([^/]+)/releases/tag/(.+)", url_parts.path
+        )
+        if url_match is None or not (
+            url_parts.netloc == "github.com" or url_parts[:2] == api_parts[:2]
+        ):
+            raise requests.HTTPError(reason)
+        token = get_github_token()
+        if token is None:
+            raise requests.HTTPError(reason)
+        owner_name, repo_name, tag_name = url_match.groups()
+        headers = {"Authorization": f"Bearer {token}"}
+        github_release = calkit.github.get(
+            f"/repos/{owner_name}/{repo_name}/releases/tags/{tag_name}",
+            headers=headers,
+            timeout=timeout,
+        )
+        asset_ids = [
+            asset["id"]
+            for asset in github_release.get("assets") or []
+            if asset.get("name") == asset_name
+        ]
+        if not asset_ids:
+            raise requests.HTTPError(reason)
+        asset_resp: requests.Response = calkit.github.get(
+            f"/repos/{owner_name}/{repo_name}/releases/assets/{asset_ids[0]}",
+            headers=headers | {"Accept": "application/octet-stream"},
+            as_json=False,
+            stream=True,
+            timeout=timeout,
+        )
+        return asset_resp
+
+    if ck_info is None:
+        ck_info = calkit.load_calkit_info(read_only=True)
+    releases = ck_info.get("releases") or {}
+    # The releases that could have each missing path, newest first
+    release_names: dict[str, list[str]] = {}
+    wanted = None if paths is None else {normalize_path(p) for p in paths}
+    for name in reversed(list(releases)):
+        release = releases[name]
+        if (
+            not isinstance(release, dict)
+            or release.get("publisher") != "github"
+            or release.get("includes_kit")
+            or not isinstance(release.get("url"), str)
+        ):
+            continue
+        release_paths = release.get("path") or []
+        if isinstance(release_paths, str):
+            release_paths = [release_paths]
+        for release_path in release_paths:
+            release_path = normalize_path(str(release_path))
+            if (
+                wanted is None or release_path in wanted
+            ) and not os.path.exists(release_path):
+                release_names.setdefault(release_path, []).append(name)
+    if not release_names:
+        return []
+    try:
+        repo = calkit.dvc.get_dvc_repo()
+    except Exception:
+        # E.g., a project that keeps everything in Git
+        return []
+    fetched = []
+    try:
+        # A folder's files aren't attached one by one
+        outs = {
+            out_path: out
+            for out_path, out in (
+                (str(out).replace(os.sep, "/"), out) for out in repo.index.outs
+            )
+            if out_path in release_names
+            and out.use_cache
+            and out.hash_info
+            and not out.hash_info.isdir
+            and not out.cache.exists(out.hash_info.value)
+        }
+        if not outs:
+            return []
+        # A draft has nothing on GitHub until it's published
+        draft_names: list[str] = []
+        if any(
+            not releases[name].get("git_rev")
+            for out_path in outs
+            for name in release_names[out_path]
+        ):
+            try:
+                draft_names = get_github_draft_names(ck_info)
+            except Exception:
+                # E.g., no remote to ask, so the checksum decides
+                pass
+        # Downloaded beside the cache, where there's room for a large file
+        if repo.tmp_dir:
+            os.makedirs(repo.tmp_dir, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=repo.tmp_dir) as tmp_dir:
+            for n, (out_path, out) in enumerate(outs.items()):
+                # One each, in case the cache links to what it's given
+                tmp_path = os.path.join(tmp_dir, f"asset-{n}")
+                # GitHub puts a dot where a file's name has a space
+                asset_name = posixpath.basename(out_path).replace(" ", ".")
+                for name in release_names[out_path]:
+                    if name in draft_names:
+                        continue
+                    # Another kind of source, e.g., an archived release,
+                    # would get its response here
+                    try:
+                        resp = get_github_response(
+                            releases[name]["url"], asset_name
+                        )
+                    except Exception as e:
+                        typer.echo(
+                            f"Couldn't fetch {out_path} from GitHub release "
+                            f"{name}: {e}"
+                        )
+                        continue
+                    # One of another size isn't worth downloading to check
+                    content_length = resp.headers.get("Content-Length", "")
+                    is_same = (
+                        out.meta.size is None
+                        or not content_length.isdigit()
+                        or "Content-Encoding" in resp.headers
+                        or int(content_length) == out.meta.size
+                    )
+                    try:
+                        if is_same:
+                            typer.echo(
+                                f"Fetching {out_path} from GitHub release "
+                                f"{name}"
+                            )
+                            with open(tmp_path, "wb") as f:
+                                for chunk in resp.iter_content(2**20):
+                                    f.write(chunk)
+                            _, hash_info = hash_file(
+                                tmp_path, localfs, out.hash_name
+                            )
+                            is_same = hash_info.value == out.hash_info.value
+                    except requests.RequestException as e:
+                        typer.echo(f"Couldn't fetch {out_path}: {e}")
+                        continue
+                    finally:
+                        resp.close()
+                    if not is_same:
+                        typer.echo(
+                            f"GitHub release {name} has another version of "
+                            f"{out_path}; skipped"
+                        )
+                        continue
+                    out.cache.add(tmp_path, localfs, out.hash_info.value)
+                    fetched.append(out_path)
+                    break
+        if fetched:
+            with calkit.dvc.dvc_lock_timeout(
+                calkit.dvc.DEFAULT_RUN_LOCK_TIMEOUT
+            ):
+                repo.checkout(targets=fetched)
+    finally:
+        repo.close()
+    return fetched
+
+
 def fetch_missing_paths(
     paths: list[str], stage_names: list[str] | None = None
 ) -> list[str]:
-    """Fetch what the project's storage has for the current commit but this
-    machine doesn't, among the released paths and what checking the given
-    stages reads, returning the paths fetched.
+    """Fetch what the project's storage, or one of its releases, has for the
+    current commit but this machine doesn't, among the released paths and
+    what checking the given stages reads, returning the paths fetched.
 
     With no stages given, the whole pipeline is checked, so everything
     missing is fetched.
@@ -925,22 +1141,29 @@ def fetch_missing_paths(
         "Fetching files that aren't on this machine: "
         + ", ".join(fetched.values())
     )
-    for remote_name, url in calkit.dvc.get_remotes(
-        include_implied=False
-    ).items():
-        if calkit.dvc.detect_calkit_remote_type(remote_name, url) == "http":
-            calkit.dvc.set_remote_auth(remote_name=remote_name)
-    result = calkit.dvc.run_dvc_command(
-        ["pull", *fetched],
-        lock_timeout=calkit.dvc.DEFAULT_RUN_LOCK_TIMEOUT,
-    )
-    if result != 0:
-        raise RuntimeError(
-            "Couldn't fetch files the project records for this commit: "
-            + ", ".join(fetched.values())
-            + "\nPush them from a machine that has them, or run the "
-            "pipeline to make them again."
+    # Those a release has need no DVC remote
+    from_releases = fetch_dvc_paths(list(fetched))
+    pulled = [p for p in fetched if p not in from_releases]
+    if pulled:
+        for remote_name, url in calkit.dvc.get_remotes(
+            include_implied=False
+        ).items():
+            if (
+                calkit.dvc.detect_calkit_remote_type(remote_name, url)
+                == "http"
+            ):
+                calkit.dvc.set_remote_auth(remote_name=remote_name)
+        result = calkit.dvc.run_dvc_command(
+            ["pull", *pulled],
+            lock_timeout=calkit.dvc.DEFAULT_RUN_LOCK_TIMEOUT,
         )
+        if result != 0:
+            raise RuntimeError(
+                "Couldn't fetch files the project records for this commit: "
+                + ", ".join(fetched[p] for p in pulled)
+                + "\nPush them from a machine that has them, or run the "
+                "pipeline to make them again."
+            )
     calkit.dvc.zip.sync_some(
         [w for z, w in fetched.items() if z != w], direction="to-workspace"
     )

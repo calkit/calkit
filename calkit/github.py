@@ -11,13 +11,21 @@ from requests.exceptions import HTTPError
 import calkit
 
 
-def get_token() -> str:
+def get_token(allow_login: bool = True) -> str:
+    """Get a GitHub token from the config, the environment, or the hub.
+
+    Unless ``allow_login``, nobody is asked to sign in to the hub for one.
+    """
     dotenv.load_dotenv()
     token = calkit.config.read().github_token
     if token is None:
         token = os.getenv("GITHUB_TOKEN")
     if token is None:
-        token = calkit.hub.get("/user/github-token")["access_token"]
+        token = calkit.hub.get(
+            "/user/github-token",
+            allow_login=allow_login,
+            max_retries=10 if allow_login else 2,
+        )["access_token"]
     return token
 
 

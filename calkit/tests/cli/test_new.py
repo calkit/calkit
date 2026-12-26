@@ -2616,9 +2616,11 @@ def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
             "upload_url": httpserver.url_for("/upload") + "{?name,label}",
         }
     )
+    # Its page is on the server too, since files are fetched from releases
+    release_path = "/test-owner/test-project/releases/tag/some-tag"
     httpserver.expect_request(
         f"{releases_path}/7", method="PATCH"
-    ).respond_with_json({"html_url": f"{github_url}/releases/tag/some-tag"})
+    ).respond_with_json({"html_url": httpserver.url_for(release_path)})
     httpserver.expect_request(
         f"{releases_path}/7", method="DELETE"
     ).respond_with_data("", status=204)
@@ -2693,7 +2695,7 @@ def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
     assert recorded["kind"] is None
     assert recorded["path"] == ["scripts/make.py", "figures"]
     assert recorded["publisher"] == "github"
-    assert recorded["url"] == f"{github_url}/releases/tag/some-tag"
+    assert recorded["url"] == httpserver.url_for(release_path)
     assert recorded["doi"] is None
     # Nothing to cite, so no reference or citation file
     assert "references" not in ck_info
@@ -2775,9 +2777,9 @@ def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
     assert ck_info["releases"]["v4"]["kind"] == "dataset"
     assert "datasets" not in ck_info
     # What's released, and what checking its stage reads, is fetched from
-    # the project's storage if it's recorded for this commit but not on this
-    # machine. Nothing else is touched, e.g., a zipped folder whose zip
-    # isn't here.
+    # an earlier release that has it, or else the project's storage, if it's
+    # recorded for this commit but not on this machine. Nothing else is
+    # touched, e.g., a zipped folder whose zip isn't here.
     httpserver.clear_log()
     os.makedirs("small")
     with open("small/a.txt", "w") as f:
@@ -2794,6 +2796,9 @@ def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
         raw_data = f.read()
     with open("figures/fig.pdf", "rb") as f:
         fig_data = f.read()
+    httpserver.expect_request(
+        release_path.replace("/tag/", "/download/") + "/fig.pdf", method="GET"
+    ).respond_with_data(fig_data)
     with open("small/unsynced.txt", "w") as f:
         f.write("Not zipped yet")
     for missing_path in ["data/raw.csv", small_zip_path]:
@@ -2803,6 +2808,8 @@ def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
     res = release("-n", "v4.1", "figures/fig.pdf")
     assert res.exit_code == 0, res.stdout + res.stderr
     assert "Fetching files" in res.stdout
+    assert "Fetching figures/fig.pdf from GitHub release v3" in res.stdout
+    assert len(get_requests("GET")) == 1
     assert get_requests("POST")[1].data == fig_data
     with open("data/raw.csv", "rb") as f:
         assert f.read() == raw_data

@@ -24,6 +24,7 @@ import typer
 import yaml
 from dvc.exceptions import NotDvcRepoError
 from git.exc import InvalidGitRepositoryError
+from pytest_httpserver import HTTPServer
 
 import calkit
 import calkit.cli.main
@@ -3650,6 +3651,113 @@ def test_pull_dvc_keeps_going(tmp_dir, monkeypatch, capsys):
         assert calls == [None, "sp1", "sp2"]
         assert synced == [p for p in calls if p not in failing]
         assert message in capsys.readouterr().err
+
+
+def test_pull_and_clone_from_github_release(
+    tmp_dir: Path, monkeypatch: pytest.MonkeyPatch, httpserver: HTTPServer
+) -> None:
+    from typer.testing import CliRunner, Result
+
+    real_check_call = subprocess.check_call
+
+    def run(*cmd: str) -> None:
+        real_check_call(cmd, stdout=subprocess.DEVNULL)
+
+    def check_call(cmd: list[str], *args: Any, **kwargs: Any) -> int:
+        # Clone only takes URLs, so have Git clone the local project
+        if cmd[:2] == ["git", "clone"]:
+            cmd = ["git", "clone", "-q", origin, cmd[-1]]
+        return real_check_call(cmd, *args, **kwargs)
+
+    def remove_data() -> None:
+        # From the workspace and the cache, which is read-only
+        os.remove("data/big.bin")
+        for root, _, file_names in os.walk(".dvc/cache"):
+            for file_name in file_names:
+                os.chmod(os.path.join(root, file_name), stat.S_IWRITE)
+        shutil.rmtree(".dvc/cache")
+
+    def pull() -> Result:
+        return CliRunner().invoke(calkit_app, ["pull", "dvc"])
+
+    def get_from_hub(path: str, **kwargs: object) -> dict:
+        raise ValueError("No token found")
+
+    # Nothing has a GitHub token
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.setattr(calkit.hub, "get", get_from_hub)
+    monkeypatch.setattr(calkit.github, "can_use_ssh", lambda **kwargs: False)
+    monkeypatch.setattr(calkit, "record_project_path", lambda: None)
+    top = os.getcwd()
+    origin = os.path.join(top, "origin")
+    os.makedirs(os.path.join(origin, "data"))
+    os.chdir(origin)
+    run("git", "init", "-q")
+    run("git", "config", "user.email", "test@example.com")
+    run("git", "config", "user.name", "Test")
+    run("dvc", "init", "-q")
+    data = bytes(range(256)) * 20
+    Path("data/big.bin").write_bytes(data)
+    Path("calkit.yaml").write_text("name: proj\n")
+    run("dvc", "add", "-q", "data/big.bin")
+    run("git", "add", "-A")
+    run("git", "commit", "-qm", "Add data")
+    remove_data()
+    # With no release of a missing file and no DVC remote, the pull fails
+    # as it did, asking for nothing
+    result = pull()
+    assert result.exit_code != 0
+    assert "DVC pull failed for this project" in result.output
+    assert not httpserver.log
+    # As it does if the file has changed since it was released
+    release = {
+        "publisher": "github",
+        "path": "data/big.bin",
+        "git_rev": "abc1234",
+        "url": httpserver.url_for("/me/proj/releases/tag/test-data-v1"),
+    }
+    with open("calkit.yaml", "w") as f:
+        yaml.safe_dump(
+            {"name": "proj", "releases": {"test-data-v1": release}}, f
+        )
+    run("git", "commit", "-qam", "Release data")
+    asset = httpserver.expect_request(
+        "/me/proj/releases/download/test-data-v1/big.bin", method="GET"
+    )
+    asset.respond_with_data(data[::-1])
+    result = pull()
+    assert result.exit_code != 0
+    assert "has another version of data/big.bin" in result.output
+    assert "DVC pull failed for this project" in result.output
+    assert not os.path.exists("data/big.bin")
+    # A release that has the file is pulled from, with no token
+    httpserver.clear_log()
+    asset.respond_with_data(data)
+    result = pull()
+    assert result.exit_code == 0, result.output
+    assert (
+        "Fetching data/big.bin from GitHub release test-data-v1"
+        in result.output
+    )
+    assert Path("data/big.bin").read_bytes() == data
+    assert len(httpserver.log) == 1
+    assert "Authorization" not in httpserver.log[0][0].headers
+    repo = calkit.dvc.get_dvc_repo()
+    try:
+        assert repo.status() == {}
+    finally:
+        repo.close()
+    # So is a clone of the project
+    os.chdir(top)
+    with patch("subprocess.check_call", check_call):
+        result = CliRunner().invoke(
+            calkit.cli.main.app,
+            ["clone", "https://example.com/me/proj.git", "cloned"],
+        )
+    os.chdir(top)
+    assert result.exit_code == 0, result.output
+    assert "weren't pulled" not in result.output
+    assert Path("cloned/data/big.bin").read_bytes() == data
 
 
 def test_run_isolated_subproject_stage_exit_code(tmp_dir):

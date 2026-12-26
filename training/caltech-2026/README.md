@@ -19,12 +19,14 @@ gh release upload workshop/caltech-2026 --clobber \
     training/caltech-2026/starter-analysis.zip
 ```
 
-The release was created with `--latest=false`, so the CLI's release stays
-marked as the latest:
+The release was created with `calkit new release`, which titles it with its
+tag, leaves the CLI's release marked as the latest,
+and records it in `calkit.yaml`.
+That record is a commit on the current branch,
+so run it from a branch and open a pull request for it:
 
 ```sh
-gh release create workshop/caltech-2026 --latest=false \
-    --title "Caltech workshop, 2026" \
+calkit new release --name workshop/caltech-2026 --to github \
     training/caltech-2026/starter-paper.zip \
     training/caltech-2026/starter-analysis.zip
 ```

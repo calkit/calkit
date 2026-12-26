@@ -235,6 +235,12 @@ def test_check_all_in_pipeline(tmp_dir, capfd):
             info, skip_stages=skip
         )
         assert names == expected
+    # Or whose items named are
+    for item, expected in [("a", []), ("b", ["py2"])]:
+        names, _, _ = calkit.environments.get_pipeline_env_names(
+            info, targets=[f"skipped@{item}"], skip_stages=["skipped@a"]
+        )
+        assert names == expected
 
     # Quiet discards what the checks and their tools print, and leaves the
     # terminal's handles intact, since on Windows Click keeps its own. Nobody

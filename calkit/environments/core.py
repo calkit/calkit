@@ -2798,20 +2798,26 @@ def get_pipeline_env_names(
     # Stages that can't run here don't need their environments, so nor do
     # those whose items are all skipped
     skip = set(skip_stages or [])
+
+    def items_skipped(name: str, stage: dict) -> bool:
+        if not any(s.startswith(name + "@") for s in skip):
+            return False
+        used = {
+            f"{name}@{item_name}"
+            for item_name in get_iteration_items(
+                stage, params=ck_info.get("parameters")
+            )
+        }
+        if name not in stage_targets:
+            used = used & item_targets or used
+        return used <= skip
+
     stages = {
         k: v
         for k, v in items.items()
         if k not in skip
         and k.split("@")[0] not in skip
-        and not (
-            any(s.startswith(k + "@") for s in skip)
-            and all(
-                f"{k}@{item_name}" in skip
-                for item_name in get_iteration_items(
-                    v, params=ck_info.get("parameters")
-                )
-            )
-        )
+        and not items_skipped(k, v)
     }
     envs = ck_info.get("environments", {})
     # If any environments are composite environments, we need to split them

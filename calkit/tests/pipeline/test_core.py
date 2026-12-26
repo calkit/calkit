@@ -3587,6 +3587,38 @@ def test_translate_run_targets(tmp_dir):
     assert parent == ["fit[a]", "fit[b c]", "fit[b c]", "sweep@a"]
 
 
+def test_to_dvc_stage_outputs_across_folders(tmp_dir):
+    stage = {"kind": "shell-command", "command": "x", "environment": "_system"}
+    cases = {"iterate_over": [{"arg_name": "case", "values": ["a", "b"]}]}
+    stages = calkit.pipeline.to_dvc(
+        {
+            "pipeline": {
+                "stages": {
+                    "sims": stage
+                    | {"wdir": "sims", "outputs": ["raw/{case}.txt"]}
+                    | cases,
+                    "same": stage
+                    | {
+                        "wdir": "sims",
+                        "inputs": [{"from_stage_outputs": "sims@a"}],
+                    },
+                    "other": stage
+                    | {
+                        "wdir": "post",
+                        "inputs": [{"from_stage_outputs": "sims@a"}],
+                    },
+                    "top": stage
+                    | {"inputs": [{"from_stage_outputs": "sims"}]},
+                }
+            }
+        },
+        write=False,
+    )
+    assert stages["same"]["deps"] == ["raw/a.txt"]
+    assert stages["other"]["deps"] == ["../sims/raw/a.txt"]
+    assert stages["top"]["deps"] == ["sims/raw/a.txt", "sims/raw/b.txt"]
+
+
 def test_get_gated_stages_finding_paths(tmp_dir):
     def get_gated(blocked_by: dict | None = None, **stages: dict) -> set[str]:
         gated, errors = calkit.pipeline.get_gated_stages(
@@ -3678,6 +3710,38 @@ def test_get_gated_stages_finding_paths(tmp_dir):
             gated = get_gated(blocked_by, up=each_up, down=down)
             assert gated == {"up", "down@calkit-test-no-such-app"}
             assert blocked_by == {"down@calkit-test-no-such-app": {"up"}}
+    # What a skipped stage makes isn't known without the file listing it,
+    # nor from its items if it has none, but what comes after still waits
+    lists = {
+        "command": "up",
+        "outputs": [{"kind": "list-file", "path": "outs.txt"}],
+    }
+    lister = up | {"outputs": ["outs.txt"]}
+    down = {"command": "down", "inputs": [{"from_stage_outputs": "up"}]}
+    assert get_gated(lister=lister, up=lists, down=down) == {
+        "lister",
+        "up",
+        "down",
+    }
+    empty = [{"arg_name": "app", "values": ["git"], "exclude": ["git"]}]
+    assert get_gated(
+        up=up | {"iterate_over": empty},
+        down={"command": "down", "inputs": ["up.txt"]},
+    ) == {"up", "down"}
+    # What a stage runs is needed too, and one item can need another's
+    script = {"kind": "shell-script", "script_path": "up.txt"}
+    assert get_gated(up=up, down=script) == {"up", "down"}
+    steps = [
+        {"arg_name": ["old", "new"], "values": [[i, i + 1] for i in range(5)]}
+    ]
+    step = {
+        "command": "step",
+        "iterate_over": steps,
+        "inputs": ["step-{old}.txt"],
+        "outputs": ["step-{new}.txt"],
+    }
+    first = up | {"outputs": ["step-0.txt"]}
+    assert len(get_gated(up=first, step=step)) == 6
 
 
 def test_get_upstream_stages_by_project(tmp_dir):

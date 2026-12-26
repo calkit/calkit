@@ -72,41 +72,41 @@
     }
   },
   "latex-image-readme/sizes": {
-    "start_time": "2026-12-26T18:00:08.202000",
-    "end_time": "2026-12-26T18:01:16.918000",
+    "start_time": "2026-12-26T16:30:18.510000",
+    "end_time": "2026-12-26T16:31:46.670000",
     "environment": "pipeline",
-    "git_rev": "9b2e318f099f1a99c55d777d9bdc75e3dee8e6e8",
+    "git_rev": "ab53b18be473845484304b1e0a75db102577fd24",
     "git_dirty": false,
     "dvc_lock_hash": "sha256:6aa42d5e806c1cab40ae0240c8a48d429ac2fd8816f9518033a401cf526d0b1c",
-    "calkit_version": "0.57.1.dev14+g9b2e318f0",
-    "calkit_git_rev": "9b2e318f099f1a99c55d777d9bdc75e3dee8e6e8",
+    "calkit_version": "0.57.1.dev7+gab53b18be",
+    "calkit_git_rev": "ab53b18be473845484304b1e0a75db102577fd24",
     "system": {
-      "machine_id": "ec28a92fa12827722ba43796aecf148f",
+      "machine_id": "5ccdd1910c0641b2af53aac32049f007",
       "os": "Linux",
-      "os_version": "7.0.0-1021-aws",
+      "os_version": "7.0.0-1024-azure",
       "machine": "x86_64",
       "processor": "",
       "cpu_count": 4,
-      "memory_gb": 15.3
+      "memory_gb": 15.6
     }
   },
   "latex-word-round-trip": {
-    "start_time": "2026-12-26T17:59:42.010000",
-    "end_time": "2026-12-26T18:00:08.156000",
+    "start_time": "2026-12-26T16:29:41.875000",
+    "end_time": "2026-12-26T16:30:18.441000",
     "environment": "pipeline",
-    "git_rev": "9b2e318f099f1a99c55d777d9bdc75e3dee8e6e8",
+    "git_rev": "ab53b18be473845484304b1e0a75db102577fd24",
     "git_dirty": false,
     "dvc_lock_hash": "sha256:f752c6011475caa3b0fff4002a5b34ff5c1005a8f5e1f52bdf78b75fedc27525",
-    "calkit_version": "0.57.1.dev14+g9b2e318f0",
-    "calkit_git_rev": "9b2e318f099f1a99c55d777d9bdc75e3dee8e6e8",
+    "calkit_version": "0.57.1.dev7+gab53b18be",
+    "calkit_git_rev": "ab53b18be473845484304b1e0a75db102577fd24",
     "system": {
-      "machine_id": "ec28a92fa12827722ba43796aecf148f",
+      "machine_id": "5ccdd1910c0641b2af53aac32049f007",
       "os": "Linux",
-      "os_version": "7.0.0-1021-aws",
+      "os_version": "7.0.0-1024-azure",
       "machine": "x86_64",
       "processor": "",
       "cpu_count": 4,
-      "memory_gb": 15.3
+      "memory_gb": 15.6
     },
     "requirements": {
       "apps": {

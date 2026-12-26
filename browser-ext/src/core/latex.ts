@@ -331,8 +331,9 @@ export function citationProblems(
  * scientific notation as math, e.g., 1.23 × 10⁴, as far as that's simple
  * to follow, else to 6 significant figures.
  *
- * A percentage may be written `\%`, as LaTeX needs, and a leading `+`
- * gives positive numbers a sign too, as in Python.
+ * A percentage may be written `\%`, as LaTeX needs, a leading `+` gives
+ * positive numbers a sign too, as in Python, and finite negative numbers
+ * use a minus sign (`−`) rather than a hyphen, as siunitx typesets them.
  */
 export function getShownValue(value: unknown, format: string): string {
   function formatUnsigned(n: number, spec: RegExpExecArray | null): string {
@@ -439,7 +440,9 @@ export function getShownValue(value: unknown, format: string): string {
   const spec = /^([+-]?)(,)?(?:\.(\d+))?([fFeEgGmr%d])?$/.exec(
     format.trim().replace(/\\%/g, "%"),
   );
-  const shown = formatUnsigned(value, spec);
+  const shown = Number.isFinite(value)
+    ? formatUnsigned(value, spec).replace(/^-/, "\u2212")
+    : formatUnsigned(value, spec);
   // A negative number, or zero rounded from one, has its minus already
   return spec?.[1] === "+" && !/^[-\u2212]/.test(shown) ? `+${shown}` : shown;
 }

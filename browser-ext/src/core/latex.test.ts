@@ -449,7 +449,7 @@ describe("getShownValue", () => {
     expect(getShownValue(Number.MAX_VALUE, ",.2r")).toBe(
       `180${",000".repeat(102)}`,
     );
-    expect(getShownValue(-0, ".2r")).toBe("-0.0");
+    expect(getShownValue(-0, ".2r")).toBe("\u22120.0");
     expect(getShownValue(0, ".2r")).toBe("0");
     expect(getShownValue(Infinity, ".2r")).toBe("inf");
     expect(getShownValue(-Infinity, ".2r")).toBe("-inf");
@@ -466,14 +466,15 @@ describe("getShownValue", () => {
     expect(getShownValue(0.30868, "+.0\\%")).toBe("+31%");
     expect(getShownValue(1234.5, ",.0\\%")).toBe("123,450%");
     expect(getShownValue(1234.5, "+,.0\\%")).toBe("+123,450%");
-    expect(getShownValue(-0.141, "+.3f")).toBe("-0.141");
+    expect(getShownValue(-0.141, "+.3f")).toBe("\u22120.141");
+    expect(getShownValue(-0.141, ".1\\%")).toBe("\u221214.1%");
     expect(getShownValue(0.13, "+.3f")).toBe("+0.130");
     expect(getShownValue(868.37, "+.2m")).toBe("+8.68 × 10²");
     expect(getShownValue(1.5, "+")).toBe("+1.5");
     expect(getShownValue(0.13, "-.2f")).toBe("0.13");
     // A negative number that rounds to zero keeps its minus, as in Python
-    expect(getShownValue(-0.0004, "+.2f")).toBe("-0.00");
-    expect(getShownValue(-0.001, "+.0\\%")).toBe("-0%");
+    expect(getShownValue(-0.0004, "+.2f")).toBe("\u22120.00");
+    expect(getShownValue(-0.001, "+.0\\%")).toBe("\u22120%");
   });
   test("falls back to six significant figures", () => {
     expect(getShownValue(0.4075738095238095, "")).toBe("0.407574");

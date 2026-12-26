@@ -2357,8 +2357,9 @@ def test_new_release(tmp_dir, monkeypatch, httpserver):
         if (body := request.get_json(silent=True)) and "metadata" in body
     ]
     assert metadata_sent[0]["resource_type"] == {"id": "other"}
-    assert metadata_sent[0]["title"].endswith(": notes.txt")
-    # Given a kind, it's declared as one in calkit.yaml and archived as one
+    assert metadata_sent[0]["title"].endswith(" notes-v1")
+    # Given a kind, it's declared as one in calkit.yaml and archived as one,
+    # and a title given for the record is used and kept
     httpserver.clear_log()
     subprocess.check_call(
         [
@@ -2370,12 +2371,15 @@ def test_new_release(tmp_dir, monkeypatch, httpserver):
             "dataset",
             "--name",
             "notes-v2",
+            "--title",
+            "Field notes",
             "--draft",
             "--no-github",
         ]
     )
     ck_info = calkit.load_calkit_info()
     assert ck_info["releases"]["notes-v2"]["kind"] == "dataset"
+    assert ck_info["releases"]["notes-v2"]["title"] == "Field notes"
     assert {"path": "notes.txt"} in ck_info["datasets"]
     metadata_sent = [
         body["metadata"]
@@ -2383,7 +2387,7 @@ def test_new_release(tmp_dir, monkeypatch, httpserver):
         if (body := request.get_json(silent=True)) and "metadata" in body
     ]
     assert metadata_sent[0]["resource_type"] == {"id": "dataset"}
-    assert metadata_sent[0]["title"].endswith(": notes.txt")
+    assert metadata_sent[0]["title"] == "Field notes"
 
 
 def test_new_internal_release(tmp_dir):
@@ -2678,10 +2682,21 @@ def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
     recorded = calkit.load_calkit_info()["releases"]["v1"]
     assert recorded["kind"] is None
     assert recorded["path"] == "scripts/make.py"
+    # Nothing titles it, so it's titled with its name on GitHub, and no
+    # title is recorded
+    assert get_requests("POST")[0].json["name"] == "v1"
+    assert recorded["title"] is None
     # A file can go up carrying its kit
     httpserver.clear_log()
-    res = release("-n", "v2", "--kit", "figures/fig.pdf")
+    res = release(
+        "-n", "v2", "--kit", "--title", "Figure draft", "figures/fig.pdf"
+    )
     assert res.exit_code == 0, res.stdout
+    # A given title is used on GitHub and recorded
+    assert get_requests("POST")[0].json["name"] == "Figure draft"
+    assert calkit.load_calkit_info()["releases"]["v2"]["title"] == (
+        "Figure draft"
+    )
     uploads = get_requests("POST")[1:]
     assert [req.args["name"] for req in uploads] == ["fig.pdf"]
     with open(tmp_path / "fig.pdf", "wb") as f:
@@ -2710,6 +2725,8 @@ def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
     uploads = get_requests("POST")[1:]
     assert [req.args["name"] for req in uploads] == ["kit-test-v3.1.zip"]
     assert get_requests("PATCH")[0].json["make_latest"] == "true"
+    # What's released has a title, so GitHub shows it with the name
+    assert get_requests("POST")[0].json["name"] == "Kit test v3.1"
     assert calkit.load_calkit_info()["releases"]["v3.1"]["kind"] == "project"
     httpserver.clear_log()
     res = release("-n", "v3.2", "--no-github-latest", ".")

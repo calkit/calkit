@@ -787,6 +787,7 @@ def test_post_github_release(
     assert release["publisher"] == "github"
     assert release["url"] == release_url
     assert release["path"] == ["paper.pdf", "data/big.csv"]
+    assert "title" not in release
     assert release["description"] == "For review."
     # A name is used once, and an unknown kind is refused
     resp = post({"name": "ws", "paths": ["paper.pdf"]})
@@ -799,12 +800,18 @@ def test_post_github_release(
             "name": "v2",
             "paths": ["paper.pdf"],
             "kind": "publication",
+            "title": "Paper draft",
             "make_latest": True,
         }
     )
     assert resp.status_code == 200
     assert github.patch.call_args.kwargs["json"]["make_latest"] == "true"
+    # It's titled with its name on GitHub unless given a title
+    assert github.post.call_args_list[-2].kwargs["json"]["name"] == (
+        "Paper draft"
+    )
     with open(tmp_path / "calkit.yaml") as f:
         release = ryaml.load(f)["releases"]["v2"]
+    assert release["title"] == "Paper draft"
     assert release["kind"] == "publication"
     assert release["path"] == "paper.pdf"

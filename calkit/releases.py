@@ -635,6 +635,24 @@ def find_artifact(path: str, ck_info: dict) -> tuple[str | None, dict | None]:
     return None, None
 
 
+def get_default_title(
+    name: str, paths: list[str], ck_info: dict
+) -> str | None:
+    """Title a release for where it's published, when none was given, with
+    the title ``calkit.yaml`` gives what's released and the release's name,
+    e.g., "My project v0.1.1".
+
+    Returns ``None`` if nothing titles what's released, e.g., several paths.
+    """
+    if paths == ["."]:
+        title = ck_info.get("title")
+    elif len(paths) == 1:
+        title = (find_artifact(paths[0], ck_info)[1] or {}).get("title")
+    else:
+        title = None
+    return f"{title} {name}" if title else None
+
+
 def get_storage_for_path(path: str, ck_info: dict | None = None) -> str | None:
     """Determine how a path is stored: ``git``, ``dvc``, or ``dvc-zip``.
 

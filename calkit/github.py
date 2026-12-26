@@ -76,10 +76,12 @@ def create_release(
     body: str = "",
     asset_paths: dict[str, str] | None = None,
     make_latest: bool | None = None,
+    title: str | None = None,
 ) -> dict:
     """Create a release for a tag already pushed to ``repo_name``, i.e.,
     ``owner/repo``, with each file in ``asset_paths``, keyed by the name
-    it's downloaded as, and return it.
+    it's downloaded as, and return it. It's titled with its tag unless
+    ``title`` is given.
 
     It's a draft until every file is uploaded, and deleted if one fails, so
     a release is never published with files missing. Unless ``make_latest``
@@ -87,7 +89,9 @@ def create_release(
     """
     release = post(
         f"/repos/{repo_name}/releases",
-        json=dict(tag_name=tag_name, name=tag_name, body=body, draft=True),
+        json=dict(
+            tag_name=tag_name, name=title or tag_name, body=body, draft=True
+        ),
     )
     release_path = f"/repos/{repo_name}/releases/{release['id']}"
     try:

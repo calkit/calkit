@@ -35,6 +35,7 @@ from sqlalchemy.orm import selectinload
 from sqlmodel import select
 
 import app.projects
+import calkit.releases  # type: ignore[import-untyped]
 from app import arxiv, messaging, mixpanel, users
 from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
 from app.config import settings
@@ -881,7 +882,11 @@ def post_github_release(
             json={
                 "tag_name": release_in.name,
                 "target_commitish": git_rev,
-                "name": release_in.name,
+                "name": release_in.title
+                or calkit.releases.get_default_title(
+                    release_in.name, release_in.paths, tree_ck_info or {}
+                )
+                or release_in.name,
                 "body": release_in.description or "",
                 "draft": True,
             },
@@ -957,6 +962,7 @@ def post_github_release(
             if len(release_in.paths) > 1
             else release_in.paths[0]
         ),
+        title=release_in.title,
         git_rev=git_rev,
         publisher="github",
         url=release_url,

@@ -12825,6 +12825,19 @@
           "default": null,
           "title": "Stored Path"
         },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Title given to the release where it's published, if one was given. Otherwise it's titled from what's released and its name.",
+          "title": "Title"
+        },
         "url": {
           "anyOf": [
             {

@@ -482,6 +482,9 @@ class GithubReleasePost(SQLModel):
     # None if the files are of no one kind.
     kind: str | None = None
     paths: list[str] = Field(min_length=1, max_length=20)
+    # If None, GitHub shows the title calkit.yaml gives the one path and the
+    # name, or the name alone.
+    title: str | None = Field(default=None, max_length=255)
     description: str | None = None
     # If None, defaults to the project's default branch HEAD.
     git_ref: str | None = None

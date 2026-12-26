@@ -5113,6 +5113,18 @@ export const GithubReleasePostSchema = {
       minItems: 1,
       title: "Paths",
     },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
     description: {
       anyOf: [
         {

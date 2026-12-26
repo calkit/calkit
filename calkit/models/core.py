@@ -977,6 +977,13 @@ class Release(Model):
         default=None,
         description="A list if more than one path was released.",
     )
+    title: str | None = Field(
+        default=None,
+        description=(
+            "Title given to the release where it's published, if one was "
+            "given. Otherwise it's titled from what's released and its name."
+        ),
+    )
     git_rev: str | None = Field(
         default=None,
         deprecated=True,

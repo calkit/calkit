@@ -5600,6 +5600,18 @@ def new_release(
             )
         ),
     ] = None,
+    release_title: Annotated[
+        str | None,
+        typer.Option(
+            "--title",
+            help=(
+                "Title for the release where it's published. By default, "
+                "an archive's record takes the title of what's released, "
+                "and a GitHub release that title and the release name, or "
+                "the name alone."
+            ),
+        ),
+    ] = None,
     release_description: Annotated[
         str | None,
         typer.Option(
@@ -6176,6 +6188,10 @@ def new_release(
                         name,
                         body=release_description or "",
                         asset_paths=asset_paths,
+                        title=release_title
+                        or calkit.releases.get_default_title(
+                            name, paths or ["."], ck_info
+                        ),
                         # A file's release isn't the project's latest
                         # version, unless that's asked for
                         make_latest=(
@@ -6279,11 +6295,11 @@ def new_release(
                     )
             if title is None:
                 # Nothing in calkit.yaml titles it, so the record is titled
-                # for the project and the path
+                # for the project and the release
                 project_title = ck_info.get(
                     "title"
                 ) or calkit.detect_project_name(prepend_owner=False)
-                title = f"{project_title}: {path}"
+                title = f"{project_title} {name}"
             release_readme = calkit.releases.create_release_readme(
                 release_kind=release_kind,
                 name=name,
@@ -6418,6 +6434,8 @@ def new_release(
                     )
         if not license_ids:
             raise_error("Project has no license(s) defined")
+        if release_title is not None:
+            title = release_title
         invenio_metadata = dict(
             title=title,
             description=invenio_description,
@@ -6653,6 +6671,7 @@ def new_release(
     release = Release(
         kind=release_kind,  # type: ignore
         path=paths if paths and len(paths) > 1 else path,
+        title=release_title,
         git_rev=git_rev,
         calkit_version=calkit.__version__,
         date=release_date,

@@ -324,6 +324,11 @@ calkit new release \
     paper/paper.pdf data/train.parquet
 ```
 
+On GitHub the release is titled with its name,
+or, if `calkit.yaml` gives what's released a title, that title and the name,
+e.g., "My project v0.1.1".
+`--title` gives it another.
+
 A GitHub release has no DOI,
 so nothing is added to the references or `CITATION.cff`,
 and no authors or license are asked for.

@@ -2944,6 +2944,10 @@ export type GithubReleasePost = {
    */
   paths: Array<string>
   /**
+   * Title
+   */
+  title?: string | null
+  /**
    * Description
    */
   description?: string | null

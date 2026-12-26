@@ -187,6 +187,23 @@ def _match_url(url: str) -> re.Match | None:
     return match
 
 
+def is_file_url(url: str) -> bool:
+    """Whether a URL is a Google Workspace file's own, which has to be
+    exported, not one that downloads it, e.g., '.../export?format=csv'.
+    """
+    try:
+        match = _match_url(url)
+    except ValueError:
+        return False
+    return (
+        match is not None
+        and re.fullmatch(
+            r"(/(edit|view|preview)?)?([?#].*)?", url.strip()[match.end() :]
+        )
+        is not None
+    )
+
+
 def get_file_id(url: str) -> str:
     """The ID of a Google Workspace file, from its URL or the ID itself."""
     match = _match_url(url)
@@ -2623,6 +2640,124 @@ def export_file(
         )
 
 
+def export_import(url: str, dest_path: str) -> str:
+    """Export a Google Workspace file to ``dest_path``, without a stage, and
+    return when it was last edited. A document's comments are kept in its
+    Markdown.
+    """
+    file_kind = get_file_kind(url)
+    file_id = get_file_id(url)
+    get_export_mime_type(file_kind, dest_path)
+
+    def get_export(fmt: str) -> bytes:
+        content: bytes = get_file_response(
+            "get",
+            file_id,
+            "/export",
+            params={"format": fmt},
+            as_json=False,
+        ).content
+        return content
+
+    # Read first, so an edit made while exporting is seen as one next time
+    modified_time = str(get_file_response("get", file_id)["modified_time"])
+    ext = posixpath.splitext(dest_path)[1].lower()
+    content = get_export(ext[1:])
+    if ext == ".md":
+        content = add_docx_comments(
+            content.decode("utf-8"), get_export("docx")
+        ).encode("utf-8")
+    if os.path.isfile(dest_path):
+        with open(dest_path, "rb") as existing:
+            if is_same_export(existing.read(), content, dest_path):
+                return modified_time
+    os.makedirs(os.path.dirname(dest_path) or ".", exist_ok=True)
+    with open(dest_path, "wb") as f:
+        f.write(content)
+    return modified_time
+
+
+def import_file_without_stage(
+    info: dict,
+    outputs: list[str],
+    presentation_kind: str | None = None,
+    no_commit: bool = False,
+) -> None:
+    """Export a Google Workspace file to ``outputs`` once, given what the
+    hub said about it, and record each as imported from its URL.
+    """
+    from pydantic import ValidationError
+
+    import calkit.provenance as provenance
+    from calkit.cli import raise_error
+    from calkit.core import ryaml
+    from calkit.models.core import Figure, MiscArtifact, Presentation
+    from calkit.pipeline import get_stage_for_output
+
+    ck_info = calkit.load_calkit_info()
+    # Check them all before writing any
+    entries: list[tuple[str, dict]] = []
+    for out in outputs:
+        problem = provenance.check_project_path(out)
+        if problem:
+            raise_error(problem)
+        try:
+            get_export_mime_type(info["kind"], out)
+        except ValueError as e:
+            raise_error(str(e))
+        stage = get_stage_for_output(out, ck_info)
+        if stage is not None:
+            raise_error(f"{out} is already an output of stage '{stage}'")
+        found = provenance.find_artifact(ck_info, out)
+        if found is not None:
+            raise_error(f"{out} is already in '{found[0]}' in calkit.yaml")
+        if os.path.exists(out):
+            raise_error(f"{out} already exists")
+        entry: dict[str, Any] = {"path": out}
+        if info.get("title"):
+            entry["title"] = info["title"]
+        model: type[Figure | MiscArtifact | Presentation] = MiscArtifact
+        section = "misc"
+        if info["kind"] == "drawing":
+            model, section = Figure, "figures"
+        elif info["kind"] == "presentation" and out.lower().endswith(".pdf"):
+            model, section = Presentation, "presentations"
+            if presentation_kind is not None:
+                entry["kind"] = presentation_kind
+        entry["imported_from"] = {"url": info["url"]}
+        try:
+            model.model_validate(entry)
+        except ValidationError as e:
+            raise_error(f"Invalid entry for {out}: {e}")
+        entries.append((section, entry))
+    locks = {}
+    for section, entry in entries:
+        typer.echo(f"Exporting {entry['path']}")
+        try:
+            _, locks[entry["path"]] = provenance.fetch(
+                entry["imported_from"], dest_path=entry["path"]
+            )
+        except ValueError as e:
+            raise_error(str(e))
+        if not ck_info.get(section):
+            ck_info[section] = []
+        ck_info[section].append(entry)
+    with open("calkit.yaml", "w") as f:
+        ryaml.dump(ck_info, f)
+    for path, lock in locks.items():
+        provenance.write_import_lock(path, lock)
+    typer.echo(f"Imported {info['url']} to {', '.join(outputs)}")
+    link_file(info["id"])
+    paths = [*outputs, "calkit.yaml", provenance.IMPORT_LOCK_FPATH]
+    repo = calkit.git.get_repo()
+    repo.git.add(["--", *paths])
+    if not no_commit:
+        app = FILE_KINDS[info["kind"]].app
+        repo.git.commit(
+            ["-m", f"Import {outputs[0]} from {app}", "--", *paths]
+        )
+
+
 def add_project_file(
     info: dict,
     outputs: list[str],
@@ -2686,14 +2821,23 @@ def import_file(
     no_commit: bool = False,
     no_run: bool = False,
     comments: bool = False,
+    no_stage: bool = False,
 ) -> None:
     """Add the Google Workspace file of a kind, e.g., 'drawing', at a URL
     to the project, with the stage that exports it to ``outputs``, and run
-    it unless ``no_run``.
+    it unless ``no_run``. With ``no_stage``, it's exported once, and only
+    again when asked. An empty ``stage_name`` is the same as none.
     """
     from calkit.cli import raise_error, warn
     from calkit.cli.main.core import run
 
+    if no_stage:
+        if stage_name is not None:
+            raise_error("Use either --stage or --no-stage, not both")
+        if figures:
+            raise_error("--figure can't be used with --no-stage")
+        if no_run:
+            raise_error("--no-run can't be used with --no-stage")
     try:
         if get_file_kind(url) != file_kind:
             app = FILE_KINDS[file_kind].app
@@ -2705,10 +2849,18 @@ def import_file(
         info = get_file_response("get", file_id)
     except Exception as e:
         raise_error(f"Failed to open the file: {e}")
+    if no_stage:
+        import_file_without_stage(
+            info,
+            outputs=outputs,
+            presentation_kind=presentation_kind,
+            no_commit=no_commit,
+        )
+        return
     stage_name = add_project_file(
         info,
         outputs=outputs,
-        stage_name=stage_name,
+        stage_name=stage_name or None,
         figures=figures,
         presentation_kind=presentation_kind,
         no_commit=no_commit,

@@ -645,9 +645,9 @@ def test_importable_artifact_types_come_from_the_models():
     importable = get_importable_artifact_types()
     assert set(importable) <= set(PROVENANCE_ARTIFACT_TYPES)
     # Every kind that is offered can actually record an import, and every
-    # kind that can is offered, so the two can't drift apart. Tables and
-    # presentations don't take 'imported_from' yet; adding it to one should
-    # be all it takes to make it importable.
+    # kind that can is offered, so the two can't drift apart. Tables
+    # don't take 'imported_from' yet; adding it should be all it takes to
+    # make them importable.
     for kind in PROVENANCE_ARTIFACT_TYPES:
         models = [
             arg

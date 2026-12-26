@@ -369,13 +369,14 @@ when `doi` is set, and reads the same on the hub and in the CLI.
 
 #### `Presentation`
 
-| Parameter     | Type                                | Required | Default | Description                                     |
-| ------------- | ----------------------------------- | -------- | ------- | ----------------------------------------------- |
-| `path`        | str                                 | yes      |         | Path to the file, relative to the project root. |
-| `title`       | str \| None                         | no       | null    | A human-readable title.                         |
-| `description` | str \| None                         | no       | null    | A longer description.                           |
-| `stage`       | str \| None                         | no       | null    | Name of the pipeline stage that produces this.  |
-| `kind`        | Literal['slides', 'poster'] \| None | no       | null    | What kind of presentation this is.              |
+| Parameter       | Type                                                                                                                 | Required | Default | Description                                     |
+| --------------- | -------------------------------------------------------------------------------------------------------------------- | -------- | ------- | ----------------------------------------------- |
+| `path`          | str                                                                                                                  | yes      |         | Path to the file, relative to the project root. |
+| `title`         | str \| None                                                                                                          | no       | null    | A human-readable title.                         |
+| `description`   | str \| None                                                                                                          | no       | null    | A longer description.                           |
+| `stage`         | str \| None                                                                                                          | no       | null    | Name of the pipeline stage that produces this.  |
+| `kind`          | Literal['slides', 'poster'] \| None                                                                                  | no       | null    | What kind of presentation this is.              |
+| `imported_from` | _ImportedFromProject \| _ImportedFromUrl \| _ImportedFromDoi \| _ImportedFromGit \| _ImportedFromDescription \| None | no       | null    | Where this came from, if imported.              |
 
 #### `Table`
 

@@ -10,12 +10,12 @@ import os
 import re
 import shutil
 from copy import deepcopy
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 
 import calkit
-from calkit.cli import raise_error, warn
+from calkit.cli import OptionalValueCommand, raise_error, warn
 
 import_app = typer.Typer(no_args_is_help=True)
 
@@ -321,8 +321,9 @@ def import_path(
             "--kind",
             help=(
                 "What kind of artifact this is: 'dataset', 'figure', "
-                "'publication', or 'misc' (default), which is where a path "
-                "that isn't one of the typed artifacts belongs."
+                "'publication', 'presentation', or 'misc' (default), which "
+                "is where a path that isn't one of the typed artifacts "
+                "belongs."
             ),
         ),
     ] = "misc",
@@ -807,23 +808,46 @@ GoogleStageName = Annotated[
     str | None,
     typer.Option(
         "--stage",
-        help="Name of the stage that exports it. Defaults to 'export-' "
+        help="Export it with a stage, so 'calkit run' keeps it up to date, "
+        "which is the default. Takes an optional name, by default 'export-' "
         "and the first output's name.",
     ),
 ]
-
+GoogleNoStage = Annotated[
+    bool,
+    typer.Option(
+        "--no-stage",
+        help="Export it once instead, and again only with 'calkit update "
+        "import --pull'.",
+    ),
+]
 GoogleNoRun = Annotated[
     bool,
     typer.Option("--no-run", help="Don't export it yet."),
 ]
 
 
+class _ImportGoogleCommand(OptionalValueCommand):
+    optional_value_options = {"--stage": ""}
+
+    def parse_args(self, ctx: Any, args: list[str]) -> list[str]:
+        # The URL can come right after a bare --stage, and isn't its name
+        args = [
+            "--stage="
+            if arg == "--stage" and "docs.google.com/" in following
+            else arg
+            for arg, following in zip(args, [*args[1:], ""])
+        ]
+        return super().parse_args(ctx, args)
+
+
 # One command per Google app, as for 'calkit export'
-@import_app.command(name="google-slides")
+@import_app.command(name="google-slides", cls=_ImportGoogleCommand)
 def import_google_slides(
     url: GoogleUrl,
     outputs: GoogleOutputs,
     stage_name: GoogleStageName = None,
+    no_stage: GoogleNoStage = False,
     figures: Annotated[
         list[str],
         typer.Option(
@@ -851,6 +875,7 @@ def import_google_slides(
         "presentation",
         outputs,
         stage_name=stage_name,
+        no_stage=no_stage,
         figures=figures,
         presentation_kind=kind,
         no_commit=no_commit,
@@ -858,11 +883,12 @@ def import_google_slides(
     )
 
 
-@import_app.command(name="google-drawings")
+@import_app.command(name="google-drawings", cls=_ImportGoogleCommand)
 def import_google_drawings(
     url: GoogleUrl,
     outputs: GoogleOutputs,
     stage_name: GoogleStageName = None,
+    no_stage: GoogleNoStage = False,
     no_commit: Annotated[bool, typer.Option("--no-commit")] = False,
     no_run: GoogleNoRun = False,
 ) -> None:
@@ -876,16 +902,18 @@ def import_google_drawings(
         "drawing",
         outputs,
         stage_name=stage_name,
+        no_stage=no_stage,
         no_commit=no_commit,
         no_run=no_run,
     )
 
 
-@import_app.command(name="google-docs")
+@import_app.command(name="google-docs", cls=_ImportGoogleCommand)
 def import_google_docs(
     url: GoogleUrl,
     outputs: GoogleOutputs,
     stage_name: GoogleStageName = None,
+    no_stage: GoogleNoStage = False,
     no_commit: Annotated[bool, typer.Option("--no-commit")] = False,
     no_run: GoogleNoRun = False,
     no_comments: Annotated[
@@ -897,25 +925,31 @@ def import_google_docs(
 ) -> None:
     """Add a Google Docs document to the project, with a stage that exports
     it.
+
+    To edit it in either place, use 'calkit new google-docs-sync' instead.
     """
     from calkit.google import import_file
 
+    if no_stage and no_comments:
+        raise_error("--no-comments can't be used with --no-stage")
     import_file(
         url,
         "document",
         outputs,
         stage_name=stage_name,
+        no_stage=no_stage,
         no_commit=no_commit,
         no_run=no_run,
         comments=not no_comments,
     )
 
 
-@import_app.command(name="google-sheets")
+@import_app.command(name="google-sheets", cls=_ImportGoogleCommand)
 def import_google_sheets(
     url: GoogleUrl,
     outputs: GoogleOutputs,
     stage_name: GoogleStageName = None,
+    no_stage: GoogleNoStage = False,
     no_commit: Annotated[bool, typer.Option("--no-commit")] = False,
     no_run: GoogleNoRun = False,
 ) -> None:
@@ -929,6 +963,7 @@ def import_google_sheets(
         "spreadsheet",
         outputs,
         stage_name=stage_name,
+        no_stage=no_stage,
         no_commit=no_commit,
         no_run=no_run,
     )

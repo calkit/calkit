@@ -160,6 +160,7 @@ _LOCK_FIELDS = (
     "git_rev",
     "etag",
     "last_modified",
+    "modified_time",
     "hash",
     "fetched",
 )
@@ -693,8 +694,8 @@ def get_import_statuses(ck_info: dict, check_git: bool = True) -> list[dict]:
       it was fetched from;
     - ``up-to-date``: the source has the same file, or is pinned to the
       commit it was fetched at;
-    - ``update-available``: a Calkit project has a different file there, or
-      a URL's server says its file has changed;
+    - ``update-available``: a Calkit project has a different file there, a
+      URL's server says its file has changed, or a Google file was edited;
     - ``source-moved``: a Git repo's branch or tag is at a different commit,
       which may or may not have changed the file, since telling would mean
       fetching it;
@@ -712,6 +713,7 @@ def get_import_statuses(ck_info: dict, check_git: bool = True) -> list[dict]:
     from requests.exceptions import ConnectionError, Timeout
 
     import calkit
+    from calkit.google import get_file_id, get_file_response, is_file_url
 
     unreachable = "the source couldn't be reached"
     locks = read_import_locks()
@@ -848,6 +850,32 @@ def get_import_statuses(ck_info: dict, check_git: bool = True) -> list[dict]:
                 else:
                     status["status"] = "source-moved"
                     status["detail"] = f"{wanted} is at {latest[:9]}"
+                continue
+            if source.get("url") and is_file_url(str(source["url"])):
+                if not lock.get("modified_time"):
+                    status["detail"] = "nothing recorded to compare against"
+                    continue
+                try:
+                    info = get_file_response(
+                        "get",
+                        get_file_id(str(source["url"])),
+                        connect=False,
+                        max_retries=0,
+                        allow_login=False,
+                        timeout=(5, 30),
+                    )
+                except (ConnectionError, Timeout):
+                    offline = True
+                    status["detail"] = unreachable
+                    continue
+                except Exception as e:
+                    status["detail"] = f"the source couldn't be read: {e}"
+                    continue
+                if info["modified_time"] == lock["modified_time"]:
+                    status["status"] = "up-to-date"
+                else:
+                    status["status"] = "update-available"
+                    status["detail"] = "edited in Google"
                 continue
             if source.get("url"):
                 etag = lock.get("etag")
@@ -1564,6 +1592,19 @@ def fetch(
     if (url := imported_from.get("url")) is not None:
         import requests
 
+        from calkit.google import export_import, is_file_url
+
+        # A Google file's own URL serves the page it's edited on
+        if is_file_url(url):
+            try:
+                modified_time = export_import(url, dest_path)
+            except Exception as e:
+                raise ValueError(f"Failed to export {url}: {e}")
+            lock = {
+                "source": {"kind": "url", "url": url},
+                "modified_time": modified_time,
+            }
+            return imported_from, get_finished_lock(lock, dest_path)
         # Written beside the destination and moved over it once complete,
         # so a download that dies partway leaves the old file intact.
         # Every failure is reported the same way, including a connection

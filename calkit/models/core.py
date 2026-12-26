@@ -649,6 +649,9 @@ class Presentation(_CalkitObject):
     kind: PresentationKind | None = Field(
         default=None, description="What kind of presentation this is."
     )
+    imported_from: ImportedFromType | None = Field(
+        default=None, description=_IMPORTED_FROM_DESCRIPTION
+    )
 
 
 PublicationKind = Literal[

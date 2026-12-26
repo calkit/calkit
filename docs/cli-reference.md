@@ -3574,7 +3574,7 @@ Options:
 
 | Option              | Type    | Required | Default | Description                                                                                                                                                                                                                                                                                          |
 | ------------------- | ------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--kind`            | str     | no       | misc    | What kind of artifact this is: 'dataset', 'figure', 'publication', or 'misc' (default), which is where a path that isn't one of the typed artifacts belongs.                                                                                                                                         |
+| `--kind`            | str     | no       | misc    | What kind of artifact this is: 'dataset', 'figure', 'publication', 'presentation', or 'misc' (default), which is where a path that isn't one of the typed artifacts belongs.                                                                                                                         |
 | `--git-repo`        | str     | no       |         | Clone URL of a Git repo to take the file from, for a repo that isn't a Calkit project.                                                                                                                                                                                                               |
 | `--git-ref`         | str     | no       |         | Branch, tag, or commit to follow, recorded so 'calkit update import' knows where to look next time, and overriding one read out of the URL. Needed for a URL whose branch name contains a slash. Defaults to the default branch. Either way, the commit fetched is recorded in .calkit/imports.json. |
 | `--title`           | str     | no       |         | Title for the entry. Defaults to the source project's, for a Calkit project source.                                                                                                                                                                                                                  |
@@ -3690,14 +3690,15 @@ Arguments:
 
 Options:
 
-| Option           | Type      | Required | Default | Description                                                                           |
-| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
-| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
-| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
-| `--figure`       | list[str] | no       |         | Project figure to put in it, a PNG, JPEG, or GIF.                                     |
-| `--kind`         | str       | no       |         | Kind of presentation, either 'slides' or 'poster'.                                    |
-| `--no-commit`    | boolean   | no       | False   |                                                                                       |
-| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
+| Option           | Type      | Required | Default | Description                                                                                                                                                  |
+| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'.                                                                        |
+| `--stage`        | str       | no       |         | Export it with a stage, so 'calkit run' keeps it up to date, which is the default. Takes an optional name, by default 'export-' and the first output's name. |
+| `--no-stage`     | boolean   | no       | False   | Export it once instead, and again only with 'calkit update import --pull'.                                                                                   |
+| `--figure`       | list[str] | no       |         | Project figure to put in it, a PNG, JPEG, or GIF.                                                                                                            |
+| `--kind`         | str       | no       |         | Kind of presentation, either 'slides' or 'poster'.                                                                                                           |
+| `--no-commit`    | boolean   | no       | False   |                                                                                                                                                              |
+| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                                                                                         |
 
 <a id="subcommand-import-google-drawings"></a>
 
@@ -3719,18 +3720,21 @@ Arguments:
 
 Options:
 
-| Option           | Type      | Required | Default | Description                                                                           |
-| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
-| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
-| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
-| `--no-commit`    | boolean   | no       | False   |                                                                                       |
-| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
+| Option           | Type      | Required | Default | Description                                                                                                                                                  |
+| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'.                                                                        |
+| `--stage`        | str       | no       |         | Export it with a stage, so 'calkit run' keeps it up to date, which is the default. Takes an optional name, by default 'export-' and the first output's name. |
+| `--no-stage`     | boolean   | no       | False   | Export it once instead, and again only with 'calkit update import --pull'.                                                                                   |
+| `--no-commit`    | boolean   | no       | False   |                                                                                                                                                              |
+| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                                                                                         |
 
 <a id="subcommand-import-google-docs"></a>
 
 #### `calkit import google-docs`
 
 Add a Google Docs document to the project, with a stage that exports it.
+
+To edit it in either place, use 'calkit new google-docs-sync' instead.
 
 Usage:
 
@@ -3746,13 +3750,14 @@ Arguments:
 
 Options:
 
-| Option           | Type      | Required | Default | Description                                                                           |
-| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
-| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
-| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
-| `--no-commit`    | boolean   | no       | False   |                                                                                       |
-| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
-| `--no-comments`  | boolean   | no       | False   | Leave its comments out of Markdown.                                                   |
+| Option           | Type      | Required | Default | Description                                                                                                                                                  |
+| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'.                                                                        |
+| `--stage`        | str       | no       |         | Export it with a stage, so 'calkit run' keeps it up to date, which is the default. Takes an optional name, by default 'export-' and the first output's name. |
+| `--no-stage`     | boolean   | no       | False   | Export it once instead, and again only with 'calkit update import --pull'.                                                                                   |
+| `--no-commit`    | boolean   | no       | False   |                                                                                                                                                              |
+| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                                                                                         |
+| `--no-comments`  | boolean   | no       | False   | Leave its comments out of Markdown.                                                                                                                          |
 
 <a id="subcommand-import-google-sheets"></a>
 
@@ -3774,12 +3779,13 @@ Arguments:
 
 Options:
 
-| Option           | Type      | Required | Default | Description                                                                           |
-| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
-| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
-| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
-| `--no-commit`    | boolean   | no       | False   |                                                                                       |
-| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
+| Option           | Type      | Required | Default | Description                                                                                                                                                  |
+| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'.                                                                        |
+| `--stage`        | str       | no       |         | Export it with a stage, so 'calkit run' keeps it up to date, which is the default. Takes an optional name, by default 'export-' and the first output's name. |
+| `--no-stage`     | boolean   | no       | False   | Export it once instead, and again only with 'calkit update import --pull'.                                                                                   |
+| `--no-commit`    | boolean   | no       | False   |                                                                                                                                                              |
+| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                                                                                         |
 
 <a id="command-group-office"></a>
 

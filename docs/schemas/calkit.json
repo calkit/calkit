@@ -10154,6 +10154,31 @@
           "description": "A longer description.",
           "title": "Description"
         },
+        "imported_from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_ImportedFromProject"
+            },
+            {
+              "$ref": "#/$defs/_ImportedFromUrl"
+            },
+            {
+              "$ref": "#/$defs/_ImportedFromDoi"
+            },
+            {
+              "$ref": "#/$defs/_ImportedFromGit"
+            },
+            {
+              "$ref": "#/$defs/_ImportedFromDescription"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where this came from, if imported.",
+          "title": "Imported From"
+        },
         "kind": {
           "anyOf": [
             {

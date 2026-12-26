@@ -12275,8 +12275,9 @@ export class ReleasesService {
    *
    * Each path is attached to a new GitHub release, tagged at the given ref,
    * and the release is recorded in ``calkit.yaml``, as ``calkit new release
-   * --to github`` does. It's a draft until every file is uploaded, and
-   * deleted if one fails, so a release is never published with files missing.
+   * --to github`` does. It's a draft until every file is uploaded and the
+   * record is pushed, and deleted if either fails, so a release is never
+   * published with files missing or left unrecorded.
    */
   public static postGithubRelease<ThrowOnError extends boolean = true>(
     parameters: {

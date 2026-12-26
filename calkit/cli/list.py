@@ -756,7 +756,10 @@ def list_releases(
         # Figure out if the release is published. Internal releases are never
         # uploaded to an archival service, so skip the lookup for them.
         published = None
-        if not obj.get("internal"):
+        if obj.get("publisher") == "github":
+            # Made as a draft, and published once its files are uploaded
+            published = True
+        elif not obj.get("internal"):
             try:
                 published = calkit.invenio.get(
                     f"/records/{obj.get('record_id')}",

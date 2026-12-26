@@ -828,3 +828,60 @@ def test_batch_sent_to_a_remote_cluster(tmp_dir, monkeypatch):
         batch(["calkit", *forwarded])
     assert checked == ["py"]
     assert os.path.isfile("job.log")
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="TODO: mock scheduler invokes a .sh script directly; not portable to Windows",
+)
+def test_concurrent_scheduler_prepass_skips_gated_stages(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    cases = {"iterate_over": [{"arg_name": "case", "values": ["a", "b"]}]}
+    ck_info = {
+        "environments": {
+            "lab": {"kind": "system", "requirements": ["no-such-app-ck"]},
+            "cluster": {"kind": "slurm", "host": "localhost"},
+        },
+        "pipeline": {
+            "stages": {
+                "sims": {
+                    "kind": "shell-command",
+                    "command": "echo rerun > raw-{case}.txt",
+                    "environment": "lab",
+                    "outputs": [{"path": "raw-{case}.txt", "storage": "git"}],
+                }
+                | cases,
+                "each": {
+                    "kind": "shell-command",
+                    "command": "cat raw-{case}.txt > out-{case}.txt",
+                    "environment": "cluster",
+                    "inputs": ["raw-{case}.txt"],
+                    "outputs": [{"path": "out-{case}.txt", "storage": "git"}],
+                }
+                | cases,
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    for path in ["raw-a.txt", "out-a.txt", "out-b.txt"]:
+        with open(path, "w") as f:
+            f.write("committed\n")
+    subprocess.check_call(["git", "add", "-A"])
+    subprocess.check_call(["git", "commit", "-m", "Add results"])
+    # The item with its input here runs, and neither what makes it, which
+    # can't run here, nor the other item do
+    res = subprocess.run(
+        ["calkit", "run"],
+        env=os.environ | {"CALKIT_MOCK_SCHEDULER": "1"},
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "Submitting 1 'each' jobs" in res.stdout
+    contents = {}
+    for path in ["raw-a.txt", "out-a.txt", "out-b.txt"]:
+        with open(path) as f:
+            contents[path] = f.read()
+    assert contents == dict.fromkeys(contents, "committed\n")
+    assert not os.path.exists("raw-b.txt")

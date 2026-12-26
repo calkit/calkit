@@ -25,6 +25,9 @@ import {
   ModalFooter,
   ModalHeader,
   ModalOverlay,
+  Tag,
+  TagCloseButton,
+  TagLabel,
   Text,
   Textarea,
   useClipboard,
@@ -67,8 +70,9 @@ interface NewReleaseProps {
   onCreated?: (release: ReleasePublic) => void
 }
 
-// Create a new internal release, or import an already-published external one.
-type Mode = "create" | "import"
+// Create a new internal release, import an already-published external one,
+// or release files to the project's GitHub repo.
+type Mode = "create" | "import" | "github"
 
 interface NewReleaseForm {
   name: string
@@ -76,6 +80,8 @@ interface NewReleaseForm {
   description: string
   // Acknowledgement required when the producing stage is stale.
   acknowledge: boolean
+  // "github" mode
+  makeLatest: boolean
   // "import" mode
   lookupUrl: string
   publisher: string
@@ -109,6 +115,11 @@ const NewRelease = ({
   const [fetched, setFetched] = useState(false)
   // Release kind from the parsed URL (e.g., dataset vs publication).
   const [importKind, setImportKind] = useState(kind)
+  // Files to attach to a GitHub release, and where it ended up.
+  const [githubPaths, setGithubPaths] = useState<string[]>([])
+  const [githubUrl, setGithubUrl] = useState<string | null>(null)
+  // What the hub said was stale, which has to be acknowledged to go on.
+  const [staleDetail, setStaleDetail] = useState<string | null>(null)
   const link = created
     ? releasePageUrl(ownerName, projectName, created.name)
     : ""
@@ -127,6 +138,7 @@ const NewRelease = ({
       path: defaultPath ?? "",
       description: "",
       acknowledge: false,
+      makeLatest: false,
       lookupUrl: "",
       publisher: "",
       url: "",
@@ -286,8 +298,49 @@ const NewRelease = ({
     onSettled: invalidate,
   })
 
+  const githubMutation = useMutation({
+    mutationFn: (data: NewReleaseForm) =>
+      ReleasesService.postGithubRelease({
+        owner_name: ownerName,
+        project_name: projectName,
+        githubReleasePost: {
+          name: data.name,
+          // Several files, or one picked here, are of no known kind
+          kind:
+            githubPaths.length === 1 && githubPaths[0] === defaultPath
+              ? kind
+              : null,
+          paths: githubPaths,
+          description: data.description || null,
+          make_latest: data.makeLatest,
+          acknowledge_non_reproducible: data.acknowledge,
+        },
+      }).then((response) => response.data),
+    onSuccess: (data) => {
+      setGithubUrl(data.url)
+      reset()
+    },
+    onError: (err: AxiosError) => {
+      const detail = (err.response?.data as { detail?: unknown } | undefined)
+        ?.detail
+      // A stale file is released only once that's acknowledged
+      if (
+        err.response?.status === 409 &&
+        typeof detail === "string" &&
+        detail.includes("up to date")
+      ) {
+        setStaleDetail(detail)
+        return
+      }
+      handleError(err, showToast)
+    },
+    onSettled: invalidate,
+  })
+
   const onSubmit: SubmitHandler<NewReleaseForm> = (data) => {
-    if (mode === "import") {
+    if (mode === "github") {
+      githubMutation.mutate(data)
+    } else if (mode === "import") {
       if (!fetched) {
         return
       }
@@ -297,9 +350,21 @@ const NewRelease = ({
     }
   }
 
+  // A stale file's acknowledgement goes with the files it was given for
+  const clearStale = () => {
+    setStaleDetail(null)
+    setValue("acknowledge", false)
+  }
+
   const switchMode = (next: Mode) => {
+    if (next === mode) {
+      return
+    }
     setMode(next)
     setFetched(false)
+    clearStale()
+    // Starts from the artifact the dialog was opened for
+    setGithubPaths(next === "github" && defaultPath ? [defaultPath] : [])
   }
 
   const handleClose = () => {
@@ -307,6 +372,9 @@ const NewRelease = ({
     setSharing(false)
     setImportDone(false)
     setFetched(false)
+    setGithubPaths([])
+    setGithubUrl(null)
+    setStaleDetail(null)
     setMode("create")
     reset()
     onClose()
@@ -362,6 +430,25 @@ const NewRelease = ({
             <Button onClick={handleClose}>Done</Button>
           </ModalFooter>
         </ModalContent>
+      ) : githubUrl ? (
+        <ModalContent>
+          <ModalHeader>Released to GitHub</ModalHeader>
+          <ModalCloseButton />
+          <ModalBody pb={6}>
+            <Text>
+              Recorded in <Code>calkit.yaml</Code> and pushed.{" "}
+              <Link isExternal variant="blue" href={githubUrl}>
+                Open on GitHub
+                <Icon as={FiExternalLink} mb="-2px" ml={1} />
+              </Link>
+            </Text>
+          </ModalBody>
+          <ModalFooter>
+            <Button variant="primary" onClick={handleClose}>
+              Done
+            </Button>
+          </ModalFooter>
+        </ModalContent>
       ) : importDone ? (
         <ModalContent>
           <ModalHeader>Release imported</ModalHeader>
@@ -408,9 +495,22 @@ const NewRelease = ({
               >
                 Import from URL
               </Button>
+              <Button
+                type="button"
+                isActive={mode === "github"}
+                onClick={() => switchMode("github")}
+              >
+                GitHub
+              </Button>
             </ButtonGroup>
 
-            {mode === "create" ? (
+            {mode === "github" ? (
+              <Text fontSize="sm" color="gray.600" mb={4}>
+                Attach files to a GitHub release at the latest commit, e.g., a
+                draft for internal review. Nothing is archived, so there's no
+                DOI.
+              </Text>
+            ) : mode === "create" ? (
               <Text fontSize="sm" color="gray.600" mb={4}>
                 Snapshot the project (or a single artifact) at its latest commit
                 and host it on Calkit, so you can share it for review.
@@ -448,7 +548,7 @@ const NewRelease = ({
               </FormControl>
             )}
 
-            {(mode === "create" || fetched) && (
+            {(mode !== "import" || fetched) && (
               <>
                 <FormControl isRequired isInvalid={!!errors.name}>
                   <FormLabel htmlFor="name">
@@ -471,19 +571,87 @@ const NewRelease = ({
                     </FormHelperText>
                   )}
                 </FormControl>
-                <FormControl mt={4}>
-                  <FormLabel htmlFor="path">Path</FormLabel>
-                  <input type="hidden" {...register("path")} />
-                  <PathPicker
-                    ownerName={ownerName}
-                    projectName={projectName}
-                    value={path}
-                    onChange={(p) => setValue("path", p, { shouldDirty: true })}
-                  />
-                  <FormHelperText>
-                    Select a file to release, or release the whole project.
-                  </FormHelperText>
-                </FormControl>
+                {mode === "github" ? (
+                  <FormControl mt={4} isRequired>
+                    <FormLabel>Files</FormLabel>
+                    <HStack wrap="wrap" spacing={2}>
+                      {githubPaths.map((p) => (
+                        <Tag key={p}>
+                          <TagLabel>{p}</TagLabel>
+                          <TagCloseButton
+                            aria-label={`Remove ${p}`}
+                            onClick={() => {
+                              setGithubPaths(githubPaths.filter((g) => g !== p))
+                              clearStale()
+                            }}
+                          />
+                        </Tag>
+                      ))}
+                      <PathPicker
+                        ownerName={ownerName}
+                        projectName={projectName}
+                        value=""
+                        onChange={(p) => {
+                          if (p && !githubPaths.includes(p)) {
+                            setGithubPaths([...githubPaths, p])
+                            clearStale()
+                          }
+                        }}
+                        trigger={
+                          <Button type="button" size="sm">
+                            Add file
+                          </Button>
+                        }
+                      />
+                    </HStack>
+                    <FormHelperText>
+                      Up to 100 MB each. Release folders or bigger files with{" "}
+                      <Code>calkit new release --to github</Code>.
+                    </FormHelperText>
+                  </FormControl>
+                ) : (
+                  <FormControl mt={4}>
+                    <FormLabel htmlFor="path">Path</FormLabel>
+                    <input type="hidden" {...register("path")} />
+                    <PathPicker
+                      ownerName={ownerName}
+                      projectName={projectName}
+                      value={path}
+                      onChange={(p) =>
+                        setValue("path", p, { shouldDirty: true })
+                      }
+                    />
+                    <FormHelperText>
+                      Select a file to release, or release the whole project.
+                    </FormHelperText>
+                  </FormControl>
+                )}
+
+                {mode === "github" && staleDetail && (
+                  <Alert
+                    status="warning"
+                    mt={4}
+                    borderRadius="md"
+                    alignItems="flex-start"
+                    flexDirection="column"
+                  >
+                    <Box display="flex">
+                      <AlertIcon />
+                      <AlertDescription fontSize="sm">
+                        {staleDetail}
+                      </AlertDescription>
+                    </Box>
+                    <Checkbox mt={3} {...register("acknowledge")}>
+                      Release anyway
+                    </Checkbox>
+                  </Alert>
+                )}
+
+                {mode === "github" && (
+                  <Checkbox mt={4} {...register("makeLatest")}>
+                    Mark as latest GitHub release
+                  </Checkbox>
+                )}
 
                 {mode === "create" && !path.trim() && (
                   <Text mt={2} fontSize="sm" color="gray.500">
@@ -639,14 +807,22 @@ const NewRelease = ({
               isLoading={
                 isSubmitting ||
                 createMutation.isPending ||
-                importMutation.isPending
+                importMutation.isPending ||
+                githubMutation.isPending
               }
               isDisabled={
                 (mode === "create" && needsAck) ||
-                (mode === "import" && !fetched)
+                (mode === "import" && !fetched) ||
+                (mode === "github" &&
+                  (githubPaths.length === 0 ||
+                    (staleDetail !== null && !acknowledged)))
               }
             >
-              {mode === "import" ? "Import" : "Save"}
+              {mode === "import"
+                ? "Import"
+                : mode === "github"
+                  ? "Release"
+                  : "Save"}
             </Button>
           </ModalFooter>
         </ModalContent>

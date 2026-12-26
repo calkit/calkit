@@ -111,6 +111,7 @@ def test_list_releases(tmp_dir):
     releases = {
         "v1": {"kind": "project", "internal": True, "published": "bogus"},
         "v2": {"kind": "project", "internal": True, "path": "paper.pdf"},
+        "v3": {"kind": "dataset", "publisher": "github", "path": "a.zip"},
     }
     with open("calkit.yaml", "w") as f:
         calkit.ryaml.dump({"releases": releases}, f)
@@ -121,6 +122,8 @@ def test_list_releases(tmp_dir):
     assert parsed["v1"]["published"] is None
     assert parsed["v2"]["published"] is None
     assert parsed["v2"]["path"] == "paper.pdf"
+    # Nor is one for a GitHub release, which is published when it's made
+    assert parsed["v3"]["published"] is True
     out = subprocess.check_output(["calkit", "list", "releases"], text=True)
     assert "v1:" in out
     assert "    kind: project" in out

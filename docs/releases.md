@@ -225,6 +225,18 @@ calkit new release \
     path/to/the/publication.pdf
 ```
 
+<!-- TODO: needs human review -->
+
+If `calkit.yaml` doesn't declare the path as that kind of artifact yet,
+e.g., under `publications`, the release adds it.
+Without `--kind`, Calkit works the kind out from `calkit.yaml` or the path,
+and a file it can't tell the kind of is released with none.
+
+Files the project's storage has for the current commit but this machine
+doesn't are fetched first,
+both what's released and what checking its pipeline stages reads,
+so there's no need to pull before releasing.
+
 ### Including what reproduces the artifact
 
 By default this releases the artifact on its own.
@@ -286,3 +298,63 @@ Then, in the `new release` command, simply add the `--to caltechdata`
 option.
 Large files are uploaded in parts straight to CaltechDATA's storage, since a
 single request that big would be refused by the proxy in front of its API.
+
+## Releasing to GitHub
+
+<!-- TODO: needs human review -->
+
+To keep a version of something without archiving it,
+e.g., a draft of a paper going out for internal review,
+release it to the project's GitHub repo with `--to github`:
+
+```sh
+calkit new release --name paper-v1 --to github --kit paper/paper.pdf
+```
+
+This creates a GitHub release named for its tag,
+with each file attached for download and each folder zipped,
+and records it in `calkit.yaml` with the project's other releases.
+`--kit` and `--pipeline` work as they do for any release of a file:
+the first embeds what makes the file in the copy that's attached,
+and the second attaches an archive of what builds it beside it.
+
+Several paths can be released at once, but not with `--kit` or `--pipeline`,
+e.g., a paper and its dataset with no code,
+for a challenge to train a better model on the data:
+
+```sh
+calkit new release \
+    --name challenge-v1 \
+    --to github \
+    paper/paper.pdf data/train.parquet
+```
+
+On GitHub the release is titled with its name,
+or, if `calkit.yaml` gives what's released a title, that title and the name,
+e.g., "My project v0.1.1".
+`--title` gives it another.
+
+A GitHub release has no DOI,
+so nothing is added to the references or `CITATION.cff`,
+and no authors or license are asked for.
+When there's something to cite, e.g., at submission,
+release to an archival service as above.
+Only a release of the whole project, i.e., with `.` as the path,
+is marked as the repo's latest release.
+`--github-latest` marks any other, and `--no-github-latest` leaves a
+project release unmarked.
+A release of several paths is recorded with no kind,
+as is any release of a file Calkit can't tell the kind of,
+unless `--kind` gives one.
+
+The release's tag is pushed, then the commit recording it in `calkit.yaml`
+is pushed to the current branch.
+If that branch only takes pull requests,
+run the command from another branch and open one for the record.
+
+Calkit uses the GitHub token from `calkit config set github_token`,
+the `GITHUB_TOKEN` environment variable,
+or your connection to the hub.
+
+On the hub, the **GitHub** option in a project's new release dialog
+does the same for files up to 100 MB each.

@@ -22,7 +22,7 @@ def get_token() -> str:
 
 
 def get_base_url() -> str:
-    return "https://api.github.com"
+    return os.getenv("CALKIT_GITHUB_API_URL") or "https://api.github.com"
 
 
 def _request(
@@ -68,6 +68,68 @@ post = partial(_request, "post")
 patch = partial(_request, "patch")
 put = partial(_request, "put")
 delete = partial(_request, "delete")
+
+
+def create_release(
+    repo_name: str,
+    tag_name: str,
+    body: str = "",
+    asset_paths: dict[str, str] | None = None,
+    make_latest: bool | None = None,
+    title: str | None = None,
+) -> dict:
+    """Create a release for a tag already pushed to ``repo_name``, i.e.,
+    ``owner/repo``, with each file in ``asset_paths``, keyed by the name
+    it's downloaded as, and return it. It's titled with its tag unless
+    ``title`` is given.
+
+    It's a draft until every file is uploaded, and deleted if one fails or
+    the upload is interrupted, so a release is never published with files
+    missing. Unless ``make_latest`` is given, GitHub decides whether it's
+    the repo's latest.
+    """
+    release = post(
+        f"/repos/{repo_name}/releases",
+        json=dict(
+            tag_name=tag_name, name=title or tag_name, body=body, draft=True
+        ),
+    )
+    release_path = f"/repos/{repo_name}/releases/{release['id']}"
+    try:
+        # Given as a URI template, e.g., ending in {?name,label}
+        upload_url = release["upload_url"].split("{")[0]
+        for asset_name, path in (asset_paths or {}).items():
+            with open(path, "rb") as f:
+                resp = requests.post(
+                    upload_url,
+                    params={"name": asset_name},
+                    data=f,
+                    headers={
+                        "Authorization": f"Bearer {get_token()}",
+                        "Content-Type": "application/octet-stream",
+                    },
+                )
+            if resp.status_code >= 400:
+                raise HTTPError(
+                    f"Failed to upload {asset_name}: "
+                    f"{resp.status_code} {resp.text[:200]}"
+                )
+        published: dict = patch(
+            release_path,
+            json=dict(draft=False)
+            | (
+                {}
+                if make_latest is None
+                else {"make_latest": "true" if make_latest else "false"}
+            ),
+        )
+        return published
+    except BaseException:
+        try:
+            delete(release_path, as_json=False)
+        except Exception:
+            pass
+        raise
 
 
 def can_use_ssh(interactive: bool = False) -> bool:

@@ -2951,9 +2951,21 @@ def get_stage_status(stale: list, has_run: bool) -> dict:
 def get_printed_numbers(wdir: str) -> list[dict]:
     """Numbers the pipeline's notebooks printed, by notebook and cell, from
     their saved outputs, or the copy the pipeline ran if they're saved
-    without, which a number typed into a document may have been copied from.
+    without, which a number typed into a document may have been copied
+    from, then those they set variables to, which one may repeat.
     """
     import calkit.notebooks
+
+    def read_notebook(path: str) -> dict | None:
+        fpath = os.path.join(wdir, path)
+        try:
+            if os.path.getsize(fpath) > MAX_VALUE_FILE_BYTES * 5:
+                return None
+            with open(fpath, encoding="utf-8") as f:
+                nb = json.load(f)
+        except (OSError, ValueError):
+            return None
+        return nb if isinstance(nb, dict) else None
 
     ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
@@ -2971,25 +2983,23 @@ def get_printed_numbers(wdir: str) -> list[dict]:
         executed = calkit.notebooks.get_executed_notebook_path(
             stage["notebook_path"], "notebook"
         )
+        where = {"notebook": notebook, "stage": name}
         for path in (
             notebook,
             os.path.join(stage.get("wdir") or "", executed),
         ):
-            fpath = os.path.join(wdir, path)
-            try:
-                if os.path.getsize(fpath) > MAX_VALUE_FILE_BYTES * 5:
-                    continue
-                with open(fpath, encoding="utf-8") as f:
-                    printed = calkit.notebooks.find_printed_numbers(
-                        json.load(f)
-                    )
-            except (OSError, ValueError):
-                continue
+            printed = calkit.notebooks.find_printed_numbers(
+                read_notebook(path) or {}
+            )
             if printed:
-                found += [
-                    {"notebook": notebook, "stage": name} | p for p in printed
-                ]
+                found += [where | p for p in printed]
                 break
+        found += [
+            where | a
+            for a in calkit.notebooks.find_assigned_numbers(
+                read_notebook(notebook) or {}
+            )
+        ]
     return found
 
 
@@ -3547,6 +3557,11 @@ def get_pipeline(wdir: str) -> dict:
     import calkit.dvc
     import calkit.pipeline
 
+    def detects_inputs(name: str) -> bool:
+        # The stage compiling made to detect a stage's inputs
+        parsed = calkit.pipeline.parse_generated_stage_name(name)
+        return parsed is not None and parsed[1] is None
+
     ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
     ck_stages = list((ck_info.get("pipeline") or {}).get("stages") or {})
     prev_wdir = os.getcwd()
@@ -3567,9 +3582,15 @@ def get_pipeline(wdir: str) -> dict:
     finally:
         os.chdir(prev_wdir)
     stage_statuses = {}
-    # One run per iteration is recorded as 'name@item', so each is counted
-    # toward its stage
-    locked_bases = {n.split("@")[0] for n in lock_stages}
+    # Stale stages are as shown, with an item as 'name@item', so each is
+    # counted toward its stage, and one detecting a stage's inputs is
+    # folded into it or its items already
+    ran = {
+        calkit.pipeline.get_shown_stage_name(n)
+        for n in lock_stages
+        if not detects_inputs(n)
+    }
+    locked_bases = {n.split("@")[0] for n in ran}
     for name in ck_stages:
         stale = [
             s
@@ -3579,18 +3600,31 @@ def get_pipeline(wdir: str) -> dict:
         stage_statuses[name] = get_stage_status(
             stale, has_run=name in locked_bases
         )
-    # Keyed as the hub keys them, i.e., by each current entry in dvc.lock,
-    # with stages never run under their own names
+    # Keyed as shown, i.e., by each current entry in dvc.lock, with an
+    # item's own stage as the item, and stages never run under their own
+    # names
     live_lock_stages = calkit.pipeline.get_live_lock_stages(
         lock_stages,
         {n: s for n, s in dvc_stages.items() if isinstance(s, dict)},
     )
-    lock_stage_statuses = {
-        name: get_stage_status([], has_run=False)
-        for name in dvc_stages
-        if not name.startswith("_") and name not in locked_bases
-    }
-    for name in live_lock_stages:
+    lock_stage_statuses = {}
+    for name in dvc_stages:
+        shown_name = calkit.pipeline.get_shown_stage_name(name)
+        if (
+            not name.startswith("_")
+            and not detects_inputs(name)
+            and shown_name not in ran
+            and shown_name not in locked_bases
+        ):
+            lock_stage_statuses[shown_name] = get_stage_status(
+                [], has_run=False
+            )
+    shown_live = [
+        calkit.pipeline.get_shown_stage_name(n)
+        for n in live_lock_stages
+        if not detects_inputs(n)
+    ]
+    for name in shown_live:
         stale_stage = status.stale_stages.get(name)
         lock_stage_statuses[name] = get_stage_status(
             [stale_stage] if stale_stage is not None else [], has_run=True
@@ -3600,7 +3634,7 @@ def get_pipeline(wdir: str) -> dict:
         "stage_statuses": stage_statuses,
         "lock_stage_statuses": lock_stage_statuses,
         "frozen": sorted(
-            n for n in live_lock_stages if n.split("@")[0] in frozen_bases
+            n for n in shown_live if n.split("@")[0] in frozen_bases
         ),
         "status": "stale" if status.is_stale else "up-to-date",
         "error": "; ".join(status.errors) or None,

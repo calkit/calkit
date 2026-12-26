@@ -6143,6 +6143,8 @@ def test_post_project_git_repo_url_validation(
     for good in [
         f"https://www.github.com/repourl{suffix}/proj",
         f"https://GitHub.com/repourl{suffix}/proj/",
+        f"https://github.com/repourl{suffix}/proj.git",
+        f"https://github.com/repourl{suffix}/proj.git/",
     ]:
         resp, get = post(good)
         assert resp.status_code != 400, resp.text

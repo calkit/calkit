@@ -980,6 +980,25 @@ def test_provenance_records(tmp_path: Path) -> None:
     assert get_text(records["ref:liu2025:other"]["provenance"]["summary"]) == (
         "⛔ Not recorded for its reference"
     )
+    # An iterated stage's item is shown by its name, however it compiles,
+    # with its stage's kind, environment, and script
+    stage_defs = ck_info["pipeline"]["stages"]
+    stage_defs["clean"]["iterate_over"] = [{"arg_name": "n", "values": ["a"]}]
+    lock_stages["clean[a]"] = lock_stages.pop("clean")
+    dvc_stages["clean[a]"] = dvc_stages.pop("clean")
+    records = get_records(text, statuses={"clean[a]": stale})["components"]
+    for path in ["figures/plot.svg", "data/clean.csv"]:
+        view = get_text(records[path]["provenance"]["view"])
+        assert "Stage clean@a (python-script), environment py" in view
+        assert "Runs scripts/clean.py" in view
+        assert '[["clean@a"]]' in get_graph(records[path]["provenance"])
+        assert "clean[a]" not in json.dumps(records[path])
+    assert "stage clean@a" in get_text(
+        records["figures/plot.svg"]["provenance"]["view"]
+    )
+    assert get_text(records["data/clean.csv"]["provenance"]["summary"]) == (
+        "⚠️ Out of date: scripts/clean.py modified"
+    )
     # Written where what renders it reads it
     assert calkit.quarto.get_provenance_path("pub/report.qmd") == (
         ".calkit/local/provenance/pub/report.qmd.json"

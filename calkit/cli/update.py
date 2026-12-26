@@ -1902,17 +1902,25 @@ def update_path_storage(
         str,
         typer.Option("--to", "-t", help="Where to store them: git or dvc."),
     ],
+    no_commit: Annotated[
+        bool,
+        typer.Option("--no-commit", help="Do not commit changes to repo."),
+    ] = False,
 ) -> None:
     """Move paths between Git and DVC storage without rerunning anything.
 
     A pipeline output's storage is changed where the pipeline declares it,
     e.g., an output's 'storage' or a LaTeX stage's 'pdf_storage', and a file
     added on its own is added again with the other system. Either way it's
-    untracked from where it was, so it isn't left in both. The tracking
-    changes are staged, and calkit.yaml and dvc.yaml are left to commit.
+    untracked from where it was, so it isn't left in both. The changes are
+    committed, leaving out anything else already staged. With --no-commit,
+    the tracking changes are staged, and calkit.yaml and dvc.yaml are left to
+    commit.
     """
+    import posixpath
     from pathlib import Path
 
+    from git.exc import GitCommandError
     from ruamel.yaml.comments import CommentedMap
 
     import calkit.dvc
@@ -2124,13 +2132,70 @@ def update_path_storage(
     system = "Git" if to == "git" else "DVC"
     for path in [*outputs, *others]:
         typer.echo(f"{path} is now stored in {system}")
-    if outputs:
-        typer.echo(
-            "Commit calkit.yaml and dvc.yaml along with the staged changes"
+    moved = [*outputs, *others]
+    # Git refuses to commit only some paths mid-merge, and committing them
+    # alone would end the merge without the rest
+    merging = any(
+        os.path.exists(os.path.join(repo.git_dir, head))
+        for head in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]
+    )
+    if merging and not no_commit:
+        warn("Not committing since a merge is in progress")
+    if no_commit or merging:
+        if outputs:
+            typer.echo(
+                "Commit calkit.yaml and dvc.yaml along with the staged changes"
+            )
+    else:
+        repo_root = Path(str(repo.working_dir)).resolve()
+
+        def from_root(path: str) -> str:
+            return Path(
+                os.path.relpath(Path(path).resolve(), repo_root)
+            ).as_posix()
+
+        own = {from_root(path) for path in moved}
+        own |= {from_root(f"{path}.dvc") for path in others}
+        if outputs:
+            written = ["calkit.yaml", "dvc.yaml"]
+            # Recording an output in DVC writes its hash
+            if to == "dvc":
+                written.append("dvc.lock")
+            written = [from_root(p) for p in written if os.path.isfile(p)]
+            repo.git.add("--", *written)
+            own.update(written)
+        # Anything else staged isn't part of the move, including a
+        # .gitignore that already had changes. A removal is listed even if
+        # Git sees it as a rename to something else that's staged.
+        staged: str = repo.git.diff(
+            "--staged", "--name-only", "--no-renames", "-z"
         )
+        to_commit = [
+            path
+            for path in staged.split("\0")
+            if path in own
+            or any(path.startswith(f"{p}/") for p in own)
+            or (
+                posixpath.basename(path) == ".gitignore"
+                and path not in gitignores
+            )
+        ]
+        if to_commit:
+            what = moved[0] if len(moved) == 1 else f"{len(moved)} paths"
+            try:
+                calkit.git.commit_staged(
+                    repo, to_commit, f"Move {what} to {system}"
+                )
+            except GitCommandError as e:
+                raise_error(
+                    f"Git commit failed: {(e.stderr or str(e)).strip()}"
+                )
+            typer.echo("Committed changes")
+        else:
+            typer.echo("No changes to commit")
     if to == "dvc":
         typer.echo(
-            "Then 'calkit push' to send them to the project's DVC remote"
+            "Run 'calkit push' to send them to the project's DVC remote"
         )
 
 

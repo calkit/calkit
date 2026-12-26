@@ -2541,8 +2541,9 @@ def get_provenance_records(
         # A state, i.e., 'ok', 'stale', 'waiting', 'missing', or 'not-run',
         # and how it reads
         status = get_status(stage)
+        shown_name = calkit.pipeline.get_shown_stage_name(stage)
         if status["status"] == "not-run":
-            return "not-run", f"stage {stage} not run"
+            return "not-run", f"stage {shown_name} not run"
         if not exists(path):
             return "missing", "missing"
         if status["status"] == "stale":
@@ -2554,8 +2555,8 @@ def get_provenance_records(
                     for p in status["modified_inputs"]
                 )
             if status["modified_command"]:
-                return "stale", f"stage {stage} command modified"
-            return "stale", f"stage {stage} out of date"
+                return "stale", f"stage {shown_name} command modified"
+            return "stale", f"stage {shown_name} out of date"
         if get_waiting(stage):
             return "waiting", "waiting on " + ", ".join(get_waiting(stage))
         return "ok", "up to date"
@@ -2612,7 +2613,9 @@ def get_provenance_records(
         return [make_code(path, path=path)]
 
     def get_environment_nodes(stage: str) -> list[dict]:
-        ck_stage = ck_stages.get(stage.split("@")[0]) or {}
+        ck_stage = (
+            ck_stages.get(calkit.pipeline.get_calkit_stage_name(stage)) or {}
+        )
         env_name = ck_stage.get("environment")
         if not isinstance(env_name, str) or not env_name:
             return []
@@ -2675,7 +2678,8 @@ def get_provenance_records(
 
         for i, name in enumerate(order):
             stage_id = f"s{i}"
-            lines.append(f'  {stage_id}[["{name}"]]')
+            shown_name = calkit.pipeline.get_shown_stage_name(name)
+            lines.append(f'  {stage_id}[["{shown_name}"]]')
             for dep in stages[name][0]:
                 if not is_bookkeeping(dep):
                     lines.append(f"  {get_id(dep)} --> {stage_id}")
@@ -2695,7 +2699,9 @@ def get_provenance_records(
     ) -> list[dict]:
         # One stage on the way to it: what it is, what it runs, where, when
         # it last ran, everything it reads, and what it makes on the way
-        ck_stage = ck_stages.get(name.split("@")[0]) or {}
+        ck_stage = (
+            ck_stages.get(calkit.pipeline.get_calkit_stage_name(name)) or {}
+        )
         run = get_run(name)
         commit_sha = (
             str(run["git_rev"]) if run and run.get("git_rev") else None
@@ -2703,7 +2709,10 @@ def get_provenance_records(
         head = [
             make_strong("Stage"),
             make_text(" "),
-            make_code(name, stage=name.split("@")[0]),
+            make_code(
+                calkit.pipeline.get_shown_stage_name(name),
+                stage=calkit.pipeline.get_calkit_stage_name(name),
+            ),
         ]
         if ck_stage.get("kind"):
             head.append(make_text(f" ({ck_stage['kind']})"))
@@ -2775,7 +2784,10 @@ def get_provenance_records(
             source_nodes = (
                 [
                     make_text("stage "),
-                    make_code(producer, stage=producer.split("@")[0]),
+                    make_code(
+                        calkit.pipeline.get_shown_stage_name(producer),
+                        stage=calkit.pipeline.get_calkit_stage_name(producer),
+                    ),
                 ]
                 if producer is not None
                 else get_origin_nodes(dep, gaps)
@@ -2842,7 +2854,11 @@ def get_provenance_records(
             listdir=listdir,
             read_bytes=read_bytes,
         )
-        stage = prov["stage"] if prov["stage"] in stages else None
+        # Named as shown, e.g., 'fit@a' for the stage 'fit[a]' compiled to
+        dvc_names = {
+            calkit.pipeline.get_shown_stage_name(n): n for n in stages
+        } | {n: n for n in stages}
+        stage = dvc_names.get(prov["stage"])
         if stage is not None and stage == doc_stage:
             return {
                 "state": "ok",
@@ -2865,7 +2881,7 @@ def get_provenance_records(
         if not prov["exists"]:
             state, words = "missing", "missing"
             if stage is not None and get_status(stage)["status"] == "not-run":
-                words += f": stage {stage} not run"
+                words += f": stage {prov['stage']} not run"
         elif stage is not None:
             state, words = get_output_state(path, stage)
         elif get_dvc_file_status(path) == "stale":

@@ -963,6 +963,7 @@ class Release(Model):
         "presentation",
         "software",
         "model",
+        "misc",
     ]
     path: str | None = None
     paths: list[str] | None = Field(

@@ -298,7 +298,6 @@ release them to the project's GitHub repo with `--to github`:
 ```sh
 calkit new release \
     --name workshop/2026 \
-    --kind dataset \
     --to github \
     starter-paper.zip starter-analysis.zip
 ```
@@ -310,7 +309,10 @@ A GitHub release has no DOI,
 so nothing is added to the references or `CITATION.cff`,
 and no authors or license are asked for.
 Unless the whole project is released, i.e., with `.` as the path,
-it isn't marked as the repo's latest release.
+it isn't marked as the repo's latest release;
+add `--github-latest` to mark it.
+Files Calkit can't tell the kind of, or several at once,
+are released with the kind `misc`, unless `--kind` says otherwise.
 
 Calkit uses the GitHub token from `calkit config set github_token`,
 the `GITHUB_TOKEN` environment variable,

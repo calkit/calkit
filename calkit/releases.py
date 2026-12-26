@@ -619,6 +619,7 @@ def find_artifact(path: str, ck_info: dict) -> tuple[str | None, dict | None]:
         "figures": "figure",
         "presentations": "presentation",
         "software": "software",
+        "misc": "misc",
     }
     target = os.path.normpath(path)
     for collection, kind in collections.items():

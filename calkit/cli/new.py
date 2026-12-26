@@ -5707,6 +5707,17 @@ def new_release(
             help="Create draft record with reserved DOI but do not publish.",
         ),
     ] = False,
+    github_latest: Annotated[
+        bool,
+        typer.Option(
+            "--github-latest",
+            help=(
+                "With --to github, mark the release as the repo's latest. "
+                "Otherwise GitHub decides for a project release, and a "
+                "release of files isn't."
+            ),
+        ),
+    ] = False,
     license_ids: Annotated[
         list[str],
         typer.Option(
@@ -5749,6 +5760,8 @@ def new_release(
             )
         if "." in paths:
             raise_error("A project release can't include other paths")
+    if github_latest and not to_github:
+        raise_error("--github-latest only applies with --to github")
     if to_github:
         if draft_only:
             raise_error("A GitHub release can't be a draft")
@@ -5799,12 +5812,16 @@ def new_release(
                 pathlib.Path(path).as_posix(),
             )
         if release_kind is None:
+            # Files of no one kind, or of none Calkit knows, are released
+            # to GitHub as they are; an archive's record needs a kind
+            if to_github and (detected_kind is None or len(paths or []) > 1):
+                detected_kind = "misc"
             if detected_kind is None:
                 raise_error(
                     f"Could not determine release kind for path '{path}'; "
                     "define it in calkit.yaml as a dataset, figure, "
-                    "publication, presentation, or software artifact, or "
-                    "pass --kind"
+                    "publication, presentation, software, or misc artifact, "
+                    "or pass --kind"
                 )
             release_kind = detected_kind
     if release_kind not in [
@@ -5814,6 +5831,7 @@ def new_release(
         "dataset",
         "presentation",
         "software",
+        "misc",
     ]:
         raise_error(f"Unknown release type '{release_kind}'")
     # External (archival) releases require a valid service and access token;
@@ -6097,7 +6115,13 @@ def new_release(
                         asset_paths=asset_paths,
                         # A file's release isn't the project's latest
                         # version, e.g., of a CLI the repo also releases
-                        make_latest=None if path == "." else False,
+                        make_latest=(
+                            True
+                            if github_latest
+                            else None
+                            if path == "."
+                            else False
+                        ),
                     )["html_url"]
                 except Exception as e:
                     repo.git.tag(["-d", name])

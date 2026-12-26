@@ -12753,7 +12753,8 @@
             "figure",
             "presentation",
             "software",
-            "model"
+            "model",
+            "misc"
           ],
           "title": "Kind",
           "type": "string"

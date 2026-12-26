@@ -2559,11 +2559,13 @@ def test_new_github_release(tmp_dir, monkeypatch, httpserver):
     ).respond_with_data("", status=204)
     upload = httpserver.expect_request("/upload", method="POST")
     upload.respond_with_json({"state": "uploaded"}, status=201)
-    release_cmd = ["calkit", "new", "release", "--kind", "dataset"]
-    # Only a GitHub release takes several paths, and it can't skip the push
+    release_cmd = ["calkit", "new", "release"]
+    # Only a GitHub release takes several paths or is marked latest, and it
+    # can't skip the push
     for args in (
         ["starter.zip", "data", "--to", "zenodo", "--name", "ws/2026"],
         ["starter.zip", "--to", "github", "--name", "ws/2026", "--no-push"],
+        ["starter.zip", "--internal", "--name", "x", "--github-latest"],
     ):
         assert subprocess.run([*release_cmd, *args]).returncode != 0
     assert not httpserver.log
@@ -2608,7 +2610,8 @@ def test_new_github_release(tmp_dir, monkeypatch, httpserver):
     assert not get_requests("DELETE")
     ck_info = calkit.load_calkit_info()
     release = ck_info["releases"]["ws/2026"]
-    assert release["kind"] == "dataset"
+    # Files of no kind Calkit knows are released as they are
+    assert release["kind"] == "misc"
     assert release["publisher"] == "github"
     assert release["path"] == "starter.zip"
     assert release["paths"] == ["starter.zip", "data"]
@@ -2622,6 +2625,26 @@ def test_new_github_release(tmp_dir, monkeypatch, httpserver):
     assert "refs/tags/ws/2026" in get_remote_refs()
     assert repo.head.commit.hexsha in get_remote_refs()
     assert not repo.is_dirty()
+    # One can be given a kind and marked as the repo's latest
+    httpserver.clear_log()
+    subprocess.check_call(
+        [
+            *release_cmd,
+            "data",
+            "--to",
+            "github",
+            "--name",
+            "v1",
+            "--kind",
+            "dataset",
+            "--github-latest",
+        ]
+    )
+    assert get_requests("PATCH")[0].json == {
+        "draft": False,
+        "make_latest": "true",
+    }
+    assert calkit.load_calkit_info()["releases"]["v1"]["kind"] == "dataset"
     # If a file fails to upload, the draft, the tag, and the record all go
     httpserver.clear_log()
     upload.respond_with_json({"message": "Too big"}, status=422)

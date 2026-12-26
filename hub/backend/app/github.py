@@ -35,7 +35,7 @@ def _load_app_signing_key() -> bytes:
 # A GitHub repo's URL, as a project's git_repo_url may give it: over HTTPS
 # or HTTP, or SSH in either form, with or without ".git" and a trailing slash
 _GITHUB_REPO_URL = re.compile(
-    r"(?:https?://github\.com/|ssh://git@github\.com(?::22)?/"
+    r"(?:https?://(?:www\.)?github\.com/|ssh://git@github\.com(?::22)?/"
     r"|git@github\.com:)"
     r"([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9._][A-Za-z0-9._-]*?)"
     r"(?:\.git)?/?",

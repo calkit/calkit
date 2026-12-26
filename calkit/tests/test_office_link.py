@@ -462,6 +462,7 @@ def test_get_deck(tmp_path, monkeypatch):
 
 def test_read_file(tmp_path, monkeypatch):
     from calkit.office_link import read_file
+    from calkit.presentations import get_file_source
 
     project = tmp_path / "proj"
     make_project(project, "me", "proj")
@@ -491,16 +492,11 @@ def test_read_file(tmp_path, monkeypatch):
         }
     )
     assert base64.b64decode(reply["result"]["content"]).startswith(b"owner")
-    # The repo a deck already records is kept, since clones' remotes differ
-    repo_info = {"git_repo_url": "https://github.com/me/proj"}
-    reply = get_reply(
-        {
-            "type": "office.repoInfo",
-            "project": "me/proj",
-            "recorded": repo_info,
-        }
-    )
-    assert reply["result"] == repo_info
+    # As is what to record about one, to tell its version by
+    request = {"type": "office.source", "project": "me/proj"}
+    reply = get_reply(request | {"path": "calkit.yaml"})
+    assert reply["result"] == get_file_source("calkit.yaml", str(project))
+    assert not get_reply(request | {"path": "../secret.txt"})["ok"]
     for path, error in [
         ("../secret.txt", "isn't in the project"),
         (str(tmp_path / "secret.txt"), "isn't in the project"),

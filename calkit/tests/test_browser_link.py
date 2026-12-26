@@ -1334,6 +1334,28 @@ def test_get_pipeline(tmp_path):
     assert status["make-a"]["status"] == "stale"
     assert status["make-a"]["modified_command"]
     assert status["make-b"]["status"] == "up-to-date"
+    # A stage detecting its inputs is stale when detecting them is, and the
+    # stage detecting them isn't listed
+    (project / "helper.py").write_text("VALUE = 1\n")
+    (project / "use.py").write_text("import helper\n")
+    stages["use"] = {
+        "kind": "python-script",
+        "script_path": "use.py",
+        "environment": "_system",
+        "detect_inputs": True,
+        "iterate_over": [{"arg_name": "n", "values": ["x"]}],
+    }
+    with open(project / "calkit.yaml", "w") as f:
+        calkit.ryaml.dump({"pipeline": {"stages": stages}}, f)
+    subprocess.check_call(["calkit", "run"], cwd=project)
+    (project / "helper.py").write_text("VALUE = 2\n")
+    res = get_pipeline(str(project))
+    assert res["stage_statuses"]["use"]["status"] == "stale"
+    assert "helper.py" in res["stage_statuses"]["use"]["modified_inputs"]
+    assert res["lock_stage_statuses"]["use@x"]["status"] == "stale"
+    assert not any(
+        "/" in name or "[" in name for name in res["lock_stage_statuses"]
+    )
 
 
 def test_get_provenance(tmp_path, monkeypatch):

@@ -296,6 +296,60 @@ def get_staged_files(
     return [p for p in paths if p]
 
 
+def commit_staged(repo: git.Repo, paths: list[str], message: str) -> str:
+    """Commit what's staged for ``paths``, relative to the repo root, leaving
+    anything else staged as it is, and return Git's output.
+
+    Giving Git the paths instead would take them from the working tree, which
+    would put back a file taken out of Git but kept on disk.
+    """
+    import tempfile
+
+    def get_all_staged() -> list[str]:
+        # Both names of a renamed file
+        listed: str = repo.git.diff(
+            "--staged", "--name-only", "--no-renames", "-z"
+        )
+        return [p for p in listed.split("\0") if p]
+
+    def reset(to_reset: list[str]) -> None:
+        # In chunks to stay under command line length limits
+        for i in range(0, len(to_reset), 100):
+            repo.git.reset(
+                "-q",
+                "--",
+                *[f":(top,literal){p}" for p in to_reset[i : i + 100]],
+            )
+
+    others = set(get_all_staged()) - set(paths)
+    git_index_path = os.path.join(
+        repo.working_dir, repo.git.rev_parse("--git-path", "index")
+    )
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        index_path = os.path.join(tmp_dir, "index")
+        shutil.copy(git_index_path, index_path)
+        with repo.git.custom_environment(GIT_INDEX_FILE=index_path):
+            reset(sorted(others))
+            # Cleaning up after the commit would take what's only staged in
+            # the other index to be unused
+            output: str = repo.git(
+                c=["maintenance.auto=false", "gc.auto=0"]
+            ).commit(["-m", message])
+    # Hooks can change what's committed, which this index would undo
+    committed = repo.git.diff_tree(
+        "--root",
+        "--no-commit-id",
+        "--name-only",
+        "--no-renames",
+        "-r",
+        "-z",
+        "HEAD",
+    ).split("\0")
+    own = set(paths) | (set(committed) - others)
+    reset([p for p in get_all_staged() if p in own])
+    return output
+
+
 def get_changed_files(
     path: str | None = None, repo: git.Repo | None = None
 ) -> list[str]:

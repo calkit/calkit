@@ -30,15 +30,19 @@ the project holding the presentation, e.g.,
 
 Links are written and read by tools, not typed, so they're encoded as any
 URI is, and settings a version doesn't know are kept.
+
+A link with a ``rev`` is locked to that version of its project, e.g., a slide
+kept as it was presented, so updating leaves what its shape shows alone.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import json
 import os
 import posixpath
-from collections.abc import Callable, Iterable, Mapping
-from typing import Any, Literal, cast, get_args
+from collections.abc import Iterable, Mapping
+from typing import Any, Literal, TypeGuard, cast, get_args
 
 TAG_PREFIX = "calkit:"
 TABLE_EXTENSIONS = (".csv", ".tsv")
@@ -46,9 +50,12 @@ TABLE_EXTENSIONS = (".csv", ".tsv")
 # values in its sentences, as PowerPoint keeps tag names, in capitals
 COMPONENT_TAG = "CALKIT_COMPONENT"
 INLINE_VALUES_TAG = "CALKIT_VALUES"
+# And the one recording what each file it shows was when it was put there, by
+# its link, so a slide copied to another deck still says where it's from
+SOURCES_TAG = "CALKIT_SOURCES"
 # The settings a link names its component with, in the order they're
 # written
-SETTINGS = ("kind", "name", "key", "format")
+SETTINGS = ("kind", "name", "key", "format", "rev")
 # What shapes show components as: text for one value, and a table for rows,
 # or either for a result, which can be one value or a set
 TEXT_KINDS = ("value", "result")
@@ -85,6 +92,7 @@ class Component:
     the part of the key that comes from the name.
     ``options`` are settings this version doesn't know, and ``project`` is
     the one the link names, or None for the project holding the presentation.
+    ``rev`` is the version of the project it's locked to, if any.
     """
 
     kind: ComponentKind
@@ -95,6 +103,7 @@ class Component:
     options: tuple[tuple[str, str], ...] = ()
     project: ProjectRef | None = None
     name_key: str | None = None
+    rev: str | None = None
 
     @property
     def tag(self) -> str:
@@ -118,6 +127,7 @@ def get_tag(component: Component) -> str:
             ("name", component.name),
             ("key", key),
             ("format", component.format),
+            ("rev", component.rev),
         )
         if value
     ] + list(component.options)
@@ -168,9 +178,9 @@ def parse_project_uri(uri: str | None) -> ProjectRef | None:
     return ProjectRef(parts[0].lower(), parts[1], parts[2])
 
 
-def is_tag(text: str | None) -> bool:
+def is_tag(text: str | None) -> TypeGuard[str]:
     """Whether text is a Calkit tag, e.g., a field's type."""
-    return bool(text) and text.strip().startswith(TAG_PREFIX)
+    return text is not None and text.strip().startswith(TAG_PREFIX)
 
 
 def get_marker(tag: str) -> str:
@@ -215,8 +225,6 @@ def read_inline_values(text: str | None) -> list[InlineValue]:
     """The values in sentences a shape's tag records, skipping any that
     can't be read.
     """
-    import json
-
     try:
         entries = json.loads(text or "[]")
     except ValueError:
@@ -237,8 +245,6 @@ def read_inline_values(text: str | None) -> list[InlineValue]:
 
 def write_inline_values(values: list[InlineValue]) -> str:
     """The text of a shape's tag recording values in its sentences."""
-    import json
-
     return json.dumps(
         [dataclasses.asdict(v) for v in values], separators=(",", ":")
     )
@@ -306,6 +312,7 @@ def parse_tag(tag: str | None) -> Component:
     name = known.get("name") or None
     key = known.get("key") or None
     fmt = known.get("format") or None
+    rev = known.get("rev") or None
     path = unquote(raw_path)
     # Each kind takes only the settings that say which one and how it shows
     allowed = {
@@ -329,20 +336,28 @@ def parse_tag(tag: str | None) -> Component:
                 f"{tag!r} names a value, which takes no key; only a result's "
                 "name takes one"
             )
-        return Component(kind_, "", key, fmt, name, tuple(options), project)
+        return Component(
+            kind_, "", key, fmt, name, tuple(options), project, rev=rev
+        )
     if kind == "value" and key is None:
         raise ValueError(f"{tag!r} names a value by path without a key")
     norm = posixpath.normpath(path.replace("\\", "/"))
     # Anyone who can edit a presentation can link a shape to any path, so
     # only the project's files are shown
-    if (
-        not path
-        or norm.startswith(("/", "../"))
-        or norm == ".."
-        or (len(norm) > 1 and norm[1] == ":")
-    ):
+    if not path or not _is_in_project(norm):
         raise ValueError(f"{tag!r} doesn't name a file in the project")
-    return Component(kind_, norm, key, fmt, None, tuple(options), project)
+    return Component(
+        kind_, norm, key, fmt, None, tuple(options), project, rev=rev
+    )
+
+
+def _is_in_project(path: str) -> bool:
+    """Whether a normalized path from the project stays in it."""
+    return not (
+        path.startswith(("/", "../"))
+        or path == ".."
+        or (len(path) > 1 and path[1] == ":")
+    )
 
 
 def get_component(
@@ -353,20 +368,36 @@ def get_component(
     """The component a Calkit link names, with a name looked up in
     ``names``, which maps kinds to names to paths and keys.
 
-    A link is to the project holding the presentation if it names no
-    project, or one in ``local``, i.e., what that project is called now,
-    and what it was called when the presentation was last updated, in case
-    it's since been forked or renamed.
+    One ``is_local`` says isn't the project's own is returned as the link has
+    it, since its name is another project's.
 
-    Raises ``ValueError`` as ``parse_tag`` does, for a link to another
-    project, or for a name that isn't declared.
+    Raises ``ValueError`` as ``parse_tag`` does, or for a name that isn't
+    declared.
     """
     component = parse_tag(tag)
-    if component.project is not None and component.project not in set(local):
-        raise ValueError(
-            f"{tag!r} links to another project, {component.project.uri}, "
-            "which isn't supported yet"
-        )
+    if not is_local(component, local):
+        return component
+    return resolve_component(component, names)
+
+
+def is_local(component: Component, local: Iterable[ProjectRef] = ()) -> bool:
+    """Whether a component follows the project holding the presentation,
+    i.e., it isn't locked to a version, and its link names no project, or
+    one in ``local``: what that project is called now, and what it was
+    called when the presentation was last updated, in case it's since been
+    forked or renamed.
+    """
+    return component.rev is None and (
+        component.project is None or component.project in set(local)
+    )
+
+
+def resolve_component(
+    component: Component, names: Names | None = None
+) -> Component:
+    """A component with its name, if it has one, looked up in ``names``,
+    raising ``ValueError`` for one that isn't declared.
+    """
     if component.name is None:
         return component
     found = (names or {}).get(component.kind, {}).get(component.name)
@@ -381,9 +412,14 @@ def get_component(
             + (f", but a {others[0]} is" if others else "")
         )
     path, name_key = found
+    path = posixpath.normpath(path.replace("\\", "/"))
+    if not _is_in_project(path):
+        raise ValueError(
+            f"{component.kind} {component.name!r} is outside the project"
+        )
     return dataclasses.replace(
         component,
-        path=posixpath.normpath(path.replace("\\", "/")),
+        path=path,
         key=".".join(k for k in (name_key, component.key) if k) or None,
         name_key=name_key,
     )
@@ -477,15 +513,13 @@ def get_names(
     return names
 
 
-def get_repo_info(
-    project_dir: str = ".", recorded: Mapping | None = None
-) -> dict[str, str]:
-    """The Git repo a project is in, so a copy kept anywhere leads back to it
+def get_repo_info(project_dir: str = ".") -> dict[str, str]:
+    """The Git repo a project is in, so what's taken from it leads back to it
     without a hub: its ``git_repo_url``, if it's on the web, and the
-    project's ``path`` in it, unless it's at the top, as the hub names them.
+    ``project_path`` in it, unless it's at the top.
 
-    A URL already ``recorded`` for the project is only replaced by one in its
-    calkit.yaml, since clones' remotes differ, e.g., a fork on one machine.
+    The one its calkit.yaml names comes first, since clones' remotes differ,
+    e.g., a fork on one machine.
     """
     import calkit
     import calkit.git
@@ -495,7 +529,7 @@ def get_repo_info(
         ck_info = calkit.load_calkit_info(wdir=project_dir, read_only=True)
     except Exception:
         ck_info = {}
-    url = ck_info.get("git_repo_url") or (recorded or {}).get("git_repo_url")
+    url = ck_info.get("git_repo_url")
     try:
         repo = calkit.git.get_repo(project_dir)
         path = os.path.relpath(
@@ -513,78 +547,267 @@ def get_repo_info(
     if web_url is not None:
         info["git_repo_url"] = web_url
     if path != ".":
-        info["path"] = path.replace(os.sep, "/")
+        info["project_path"] = path.replace(os.sep, "/")
     return info
 
 
-def is_from_project(
-    project: ProjectRef | None, sources: Mapping | None, project_dir: str
-) -> bool:
-    """Whether a copy that says it's from ``project``, filled from
-    ``sources``, is from the one in ``project_dir``, including if that's since
-    been renamed or forked, i.e., it's in the same repo, or one that has the
-    commit the copy was filled at.
+def get_file_source(path: str, project_dir: str = ".") -> dict[str, Any]:
+    """What a file is now, to record on a shape showing it: its ``sha256``,
+    the ``commit`` checked out, None outside a Git repo, whether the file is
+    ``dirty``, i.e., differs from it, None if that can't be told, and the
+    repo, as ``get_repo_info`` gives it.
 
-    One that doesn't say where it's from could be from any.
+    A file DVC tracks is compared with what the commit's ``dvc.lock`` or
+    ``.dvc`` file records, since Git ignores it.
+    """
+    import hashlib
+
+    import calkit.dvc
+    import calkit.git
+
+    full_path = os.path.join(project_dir, *path.split("/"))
+    with open(full_path, "rb") as f:
+        content = f.read()
+    commit_sha = None
+    dirty = None
+    try:
+        repo = calkit.git.get_repo(project_dir)
+        commit_sha = repo.head.commit.hexsha
+        repo_path = os.path.relpath(
+            os.path.join(
+                os.path.realpath(os.path.dirname(full_path)),
+                os.path.basename(full_path),
+            ),
+            os.path.realpath(str(repo.working_tree_dir)),
+        ).replace(os.sep, "/")
+        if calkit.git.read_at_ref(repo, commit_sha, repo_path) is not None:
+            dirty = bool(
+                repo.git.status(
+                    "--porcelain", "--", os.path.abspath(full_path)
+                ).strip()
+            )
+        else:
+            matches = calkit.dvc.matches_tracked_at_ref(
+                repo, commit_sha, repo_path, content
+            )
+            dirty = None if matches is None else not matches
+    except Exception:
+        pass
+    return {
+        "sha256": hashlib.sha256(content).hexdigest(),
+        "commit": commit_sha,
+        "dirty": dirty,
+    } | get_repo_info(project_dir)
+
+
+def get_updated_source(recorded: Mapping | None, current: dict) -> dict | None:
+    """What a shape should record about the file it shows, given what it
+    records already, or None to keep that.
+
+    It's kept while the file has the same content, so an unrelated commit
+    doesn't change a presentation, unless it doesn't say which commit has
+    that, e.g., the file has only been committed since, or which repo.
+    """
+
+    def is_committed(source: Mapping) -> bool:
+        return bool(source.get("commit")) and source.get("dirty") is False
+
+    if not recorded or recorded.get("sha256") != current["sha256"]:
+        return current
+    if is_committed(current) and not is_committed(recorded):
+        return current
+    if current.get("git_repo_url") and not recorded.get("git_repo_url"):
+        return dict(recorded) | {
+            k: current[k]
+            for k in ("git_repo_url", "project_path")
+            if k in current
+        }
+    return None
+
+
+def read_sources(text: str | None) -> dict[str, dict]:
+    """What a shape's hidden tag records about the files it shows, by its
+    links, skipping what it can't read.
+    """
+    try:
+        sources = json.loads(text or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(sources, dict):
+        return {}
+    return {
+        k: v
+        for k, v in sources.items()
+        if isinstance(v, dict) and isinstance(v.get("sha256"), str)
+    }
+
+
+def write_sources(sources: Mapping[str, Mapping]) -> str:
+    return json.dumps(sources, separators=(",", ":"), ensure_ascii=False)
+
+
+@dataclasses.dataclass(frozen=True)
+class Origin:
+    """Where a project's files are read from, to fill in what a presentation
+    shows from it: its checkout, or, if ``commit`` is given, a folder its hub
+    sent only those files to, from that commit, with the ``repo_info`` the
+    hub gave, and ``auth`` if that took logging in.
+    """
+
+    project_dir: str
+    project: ProjectRef | None = None
+    commit: str | None = None
+    repo_info: Mapping[str, str] = dataclasses.field(default_factory=dict)
+    auth: bool = False
+
+    def get_source(self, path: str) -> dict[str, Any]:
+        """What to record about a file from it, as ``get_file_source``
+        does.
+        """
+        source = get_file_source(path, self.project_dir)
+        if self.commit is None:
+            return source
+        return {
+            "sha256": source["sha256"],
+            "commit": self.commit or None,
+            "dirty": False,
+        } | dict(self.repo_info)
+
+    def get_stale_stage(self, path: str, key: str | None = None) -> str | None:
+        """The pipeline stage making a file, if it's out of date, so the
+        file is too, in its own project.
+        """
+        from urllib.parse import quote
+
+        import calkit.hub
+        from calkit.browser_link import get_provenance
+
+        if self.commit is None:
+            info = get_provenance(self.project_dir, path, key)
+        else:
+            assert self.project is not None
+            info = calkit.hub.get(
+                f"/projects/{quote(self.project.owner)}/"
+                f"{quote(self.project.name)}/provenance",
+                params={"path": path} | ({"key": key} if key else {}),
+                auth=self.auth,
+                max_retries=2,
+            )
+        if info.get("stale_reason") != "pipeline":
+            return None
+        return str(info.get("stage"))
+
+
+def is_from_project(
+    project: ProjectRef | None, sources: Iterable[Mapping], project_dir: str
+) -> bool:
+    """Whether what a presentation shows from ``project``, recorded as
+    ``sources``, is from the one in ``project_dir``, including if that's
+    since been renamed or forked, i.e., it's in the same repo, or one that
+    has a commit they're from.
+
+    What doesn't say where it's from could be from any.
     """
     import calkit.git
 
-    sources = sources or {}
-    if project is None and not sources.get("git_repo_url"):
+    sources = list(sources)
+    if project is None and not any(s.get("git_repo_url") for s in sources):
         return True
     if project is not None and project == get_project_ref(project_dir):
         return True
     here = get_repo_info(project_dir)
-    if sources.get("path") != here.get("path"):
-        return False
-    url = here.get("git_repo_url")
-    if url and str(sources.get("git_repo_url")).lower() == url.lower():
+    same_path = [
+        s for s in sources if s.get("project_path") == here.get("project_path")
+    ]
+    url = here.get("git_repo_url", "").lower()
+    if url and any(
+        str(s.get("git_repo_url")).lower() == url for s in same_path
+    ):
         return True
-    try:
-        calkit.git.get_repo(project_dir).commit(str(sources["commit"]))
-    except Exception:
-        return False
-    return bool(sources["commit"])
+    for commit_sha in {s["commit"] for s in same_path if s.get("commit")}:
+        try:
+            calkit.git.get_repo(project_dir).commit(str(commit_sha))
+            return True
+        except Exception:
+            continue
+    return False
 
 
 def find_checkout(
-    project: ProjectRef | None, sources: Mapping | None
+    project: ProjectRef | None, sources: Iterable[Mapping]
 ) -> str | None:
-    """Where the project a copy says it's from is on this machine, by its
-    owner and name or its Git repo, or None if it isn't.
+    """Where the project ``sources`` say they're from is on this machine, by
+    its owner and name, or its Git repo, or None if it isn't.
     """
     import calkit
+    from calkit.browser_link import sort_checkouts
 
+    repos = {
+        (str(s["git_repo_url"]).lower(), s.get("project_path"))
+        for s in sources
+        if s.get("git_repo_url")
+    }
     named = []
     same_repo = []
-    sources = sources or {}
-    url = str(sources.get("git_repo_url") or "").lower()
     for path in calkit.core.find_project_dirs():
         path = os.path.realpath(path)
         if project is not None and get_project_ref(path) == project:
             named.append(path)
-        elif url:
+        elif repos:
             info = get_repo_info(path)
-            if info.get("git_repo_url", "").lower() == url and info.get(
-                "path"
-            ) == sources.get("path"):
+            repo = (
+                info.get("git_repo_url", "").lower(),
+                info.get("project_path"),
+            )
+            if repo in repos:
                 same_repo.append(path)
     found = sorted(set(named or same_repo))
     if project is not None and found:
-        from calkit.browser_link import sort_checkouts
-
         found = sort_checkouts(project.owner, project.name, found)
     return found[0] if found else None
 
 
+def find_origin(
+    project: ProjectRef | None,
+    sources: Iterable[Mapping],
+    dirs: Iterable[str],
+    components: Iterable[Component],
+    tmp_dir: str,
+) -> Origin:
+    """Where to read what a presentation shows from ``project``: the first of
+    ``dirs`` it's from, going by the ``sources`` it records, a checkout
+    elsewhere on this machine, or its hub, with the files ``components``
+    show fetched to ``tmp_dir``.
+
+    Raises ``ValueError`` if it can't be read from any.
+    """
+    sources = list(sources)
+    for path in dirs:
+        if is_from_project(project, sources, path):
+            return Origin(path, get_project_ref(path))
+    checkout = find_checkout(project, sources)
+    if checkout is not None:
+        return Origin(checkout, get_project_ref(checkout))
+    url = next(
+        (s["git_repo_url"] for s in sources if s.get("git_repo_url")), None
+    )
+    why = "not on this machine"
+    if project is not None:
+        try:
+            return fetch_files(project, components, tmp_dir)
+        except ValueError as e:
+            why += f", and {e}"
+    raise ValueError(
+        f"{url if project is None else project.uri} is {why}"
+        + (f"; clone {url} to use it" if url else "")
+    )
+
+
 def fetch_files(
-    project: ProjectRef,
-    get_paths: Callable[[], Iterable[str]],
-    dest_dir: str,
-) -> dict[str, Any]:
-    """Get a project's calkit.yaml, then the files ``get_paths`` gives once
-    that's there to look up names in, from the project's hub, as last pushed,
-    and return the repo and commit they're from, as ``get_sources`` does.
+    project: ProjectRef, components: Iterable[Component], dest_dir: str
+) -> Origin:
+    """Get a project's calkit.yaml, then the files ``components`` show, with
+    their names looked up in that, from the project's hub, as last pushed.
 
     Raises ``ValueError`` if one can't be fetched, or the hub isn't the one
     in use, since a copy can name any, which shouldn't be asked for files, or
@@ -615,7 +838,7 @@ def fetch_files(
             raise ValueError(f"{hub} says {e}") from None
     except requests.RequestException:
         raise ValueError(f"{hub} can't be reached") from None
-    commit_sha = None
+    commit_sha: str | None = None
 
     def fetch_file(path: str) -> str | None:
         item = calkit.hub.get(
@@ -640,62 +863,36 @@ def fetch_files(
     path = "calkit.yaml"
     try:
         commit_sha = fetch_file(path)
-        for path in sorted(set(get_paths()) - {path}):
-            fetch_file(path)
+        names = get_names(dest_dir)
+        paths = set()
+        for component in components:
+            try:
+                paths.add(resolve_component(component, names).path)
+            except ValueError:
+                # Filling it says what's wrong
+                continue
+        for path in sorted(paths - {path}):
+            try:
+                fetch_file(path)
+            except requests.HTTPError as e:
+                if not str(e).startswith("404"):
+                    raise
+                # Filling it says it doesn't exist
     except requests.RequestException as e:
         raise ValueError(f"failed to get {path} from {hub}: {e}") from None
     repo_info = {
         "git_repo_url": calkit.git.get_web_url(
             str(info.get("git_repo_url") or "")
         ),
-        "path": info.get("path"),
+        "project_path": info.get("path"),
     }
-    return {k: v for k, v in repo_info.items() if v} | {
-        "commit": commit_sha,
-        "dirty": False,
-    }
-
-
-def get_sources(
-    paths: Iterable[str],
-    project_dir: str = ".",
-    recorded: Mapping | None = None,
-) -> dict[str, Any]:
-    """What the files a copy shows were when it was filled: each one's
-    SHA-256, so a copy kept anywhere can be checked for staleness against
-    the project, the repo they're in, as ``get_repo_info`` gives it, and the
-    commit they were filled at, for the context, which is ``dirty`` if any
-    of them differed from it, e.g., uncommitted.
-
-    ``recorded`` is what the copy says already, if it's from this project.
-    The commit is None outside a Git repo.
-    """
-    import hashlib
-
-    import calkit.git
-
-    files = {}
-    for path in sorted(set(paths)):
-        with open(os.path.join(project_dir, path), "rb") as f:
-            files[path] = hashlib.sha256(f.read()).hexdigest()
-    commit_sha = None
-    dirty = None
-    try:
-        repo = calkit.git.get_repo(project_dir)
-        commit_sha = repo.head.commit.hexsha
-        full_paths = [
-            os.path.abspath(os.path.join(project_dir, p)) for p in files
-        ]
-        dirty = bool(full_paths) and bool(
-            repo.git.status("--porcelain", "--", *full_paths).strip()
-        )
-    except Exception:
-        pass
-    return get_repo_info(project_dir, recorded) | {
-        "commit": commit_sha,
-        "dirty": dirty,
-        "files": files,
-    }
+    return Origin(
+        dest_dir,
+        project,
+        commit=commit_sha or "",
+        repo_info={k: str(v) for k, v in repo_info.items() if v},
+        auth=auth,
+    )
 
 
 def _get_text(value: Any, fmt: str | None = None) -> str:

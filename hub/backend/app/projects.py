@@ -759,22 +759,28 @@ def get_repo_projects(session: Session, git_repo_url: str) -> list[Project]:
     another owner's, rather than the repo's.
     """
     url = git_repo_url.lower().removesuffix(".git")
-    return list(
-        session.exec(
-            select(Project)
-            .where(
-                sqlalchemy.func.lower(Project.git_repo_url).in_(
-                    [url, f"{url}.git"]
-                )
+    repo = app.github.parse_github_repo(git_repo_url)
+    stored = sqlalchemy.func.lower(Project.git_repo_url)
+    projects = session.exec(
+        select(Project)
+        .where(
+            stored.contains(repo, autoescape=True)
+            if repo
+            else stored.in_([url, f"{url}.git"])
+        )
+        .where(
+            or_(
+                col(Project.superproject_id).is_(None),
+                col(Project.path).is_not(None),
             )
-            .where(
-                or_(
-                    col(Project.superproject_id).is_(None),
-                    col(Project.path).is_not(None),
-                )
-            )
-        ).all()
-    )
+        )
+    ).all()
+    # A GitHub URL is saved in many forms, and SQL can't parse them
+    return [
+        p
+        for p in projects
+        if not repo or app.github.parse_github_repo(p.git_repo_url) == repo
+    ]
 
 
 def top_level_clause() -> Any:

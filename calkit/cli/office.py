@@ -136,8 +136,8 @@ def update_pptx(
         typer.Option(
             "--project-dir",
             help=(
-                "Project the linked files are in (default: current one, or, "
-                "outside of one, the file's own, on this machine or its hub)."
+                "Project the linked files are in (default: each one's own, "
+                "on this machine or its hub)."
             ),
         ),
     ] = None,
@@ -152,32 +152,24 @@ def update_pptx(
         ),
     ] = False,
 ) -> None:
-    import tempfile
+    import os
 
-    from calkit.pptx import find_project, update_components
+    from calkit.pptx import update_components
 
     _check_not_open(source if output is None else output)
     unmatched: list = []
-    fetched = None
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        try:
-            if project_dir is None:
-                project_dir, fetched = find_project(source, tmp_dir)
-                if fetched is not None:
-                    typer.echo(f"Using files last pushed to {fetched[0].uri}")
-                elif project_dir != ".":
-                    typer.echo(f"Using project in {project_dir}")
-            done = update_components(
-                source,
-                output=output,
-                project_dir=project_dir,
-                dpi=dpi,
-                relink=relink,
-                fetched=fetched,
-                unmatched=unmatched,
-            )
-        except (OSError, ValueError) as e:
-            raise_error(str(e))
+    try:
+        done = update_components(
+            source,
+            output=output,
+            project_dir=project_dir,
+            dpi=dpi,
+            relink=relink,
+            skip_errors=True,
+            unmatched=unmatched,
+        )
+    except (OSError, ValueError) as e:
+        raise_error(str(e))
     for where, value in unmatched:
         warn(
             f"{where} no longer shows '{value.text}' where {value.tag} was, "
@@ -185,21 +177,127 @@ def update_pptx(
         )
     if not done:
         typer.echo(
-            f"Nothing in {source} is linked to the project; link a shape by "
+            f"Nothing in {source} is linked to a project; link a shape by "
             "setting its alt text title to, e.g., "
             "'calkit:figures/plot.png?kind=figure'"
         )
         return
+    here = calkit.core.find_project_dir(project_dir or ".")
+    for origin in dict.fromkeys(
+        (o.project_dir, o.project, o.commit)
+        for o in (linked.origin for linked, _ in done)
+        if o is not None
+    ):
+        origin_dir, project, commit = origin
+        if commit is not None and project is not None:
+            typer.echo(f"Using files last pushed to {project.uri}")
+        elif os.path.realpath(origin_dir) != here:
+            typer.echo(f"Using project in {origin_dir}")
+    n_locked = 0
+    uncommitted = []
+    # Why some couldn't be filled, once for those from the same project
+    errors: dict[str, int] = {}
     for linked, changed in done:
+        c = linked.component
+        shown = (c.path or c.name or "") + (f" ({c.key})" if c.key else "")
+        if linked.error is not None:
+            errors[linked.error] = errors.get(linked.error, 0) + 1
+            continue
         if changed:
-            c = linked.component
-            shown = c.path + (f" ({c.key})" if c.key else "")
             typer.echo(f"Updated {shown} on {linked.where}")
+        elif c.rev is not None:
+            n_locked += 1
+            typer.echo(f"Left {shown} on {linked.where}: locked to {c.rev}")
+        if (linked.source or {}).get("dirty"):
+            uncommitted.append(c.path)
     n_changed = sum(changed for _, changed in done)
+    n_followed = len(done) - n_locked
     typer.echo(
-        f"{n_changed} of {len(done)} linked "
-        f"{'shape was' if len(done) == 1 else 'shapes were'} out of date"
+        f"{n_changed} of {n_followed} linked "
+        f"{'shape was' if n_followed == 1 else 'shapes were'} out of date"
+        + (f", and {n_locked} locked" if n_locked else "")
     )
+    if uncommitted:
+        warn(
+            f"Uncommitted: {', '.join(dict.fromkeys(uncommitted))}; save the "
+            "project and update again to record which version is shown"
+        )
+    if errors:
+        raise_error(f"{sum(errors.values())} left as is: " + "; ".join(errors))
+
+
+@office_app.command(name="check-pptx")
+def check_pptx(
+    source: Annotated[str, typer.Argument(help="PowerPoint file to check.")],
+    project_dir: Annotated[
+        str | None,
+        typer.Option(
+            "--project-dir",
+            help=(
+                "Project the linked files are in (default: each one's own, "
+                "on this machine or its hub)."
+            ),
+        ),
+    ] = None,
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print as JSON.")
+    ] = False,
+) -> None:
+    """Show which project and version each figure, value, and table in a
+    PowerPoint file is from, and whether there's a newer one.
+    """
+    from calkit.cli import echo_json
+    from calkit.pptx import check_components
+    from calkit.presentations import parse_project_uri
+
+    try:
+        found = check_components(source, project_dir=project_dir)
+    except (OSError, ValueError) as e:
+        raise_error(str(e))
+    if as_json:
+        echo_json(found)
+        return
+    if not found:
+        typer.echo(f"Nothing in {source} is linked to a project")
+        return
+    for item in found:
+        shown = (item["path"] or item["name"]) + (
+            f" ({item['key']})" if item["key"] else ""
+        )
+        # Where it's from
+        recorded = item["source"] or {}
+        project = parse_project_uri(item["project"])
+        where = (
+            recorded.get("git_repo_url") or "this project"
+            if project is None
+            else f"{project.owner}/{project.name}"
+        )
+        if item["rev"]:
+            version = f"locked to {item['rev']}"
+        elif not recorded:
+            version = "version not recorded"
+        elif not recorded.get("commit"):
+            version = "not in Git"
+        else:
+            version = f"at {recorded['commit'][:7]}"
+            if recorded.get("dirty"):
+                version += " with uncommitted changes"
+        # Whether it can be brought up to date
+        notes = []
+        if item["error"]:
+            notes.append(f"can't check: {item['error']}")
+        elif item["newer"]:
+            notes.append("newer version available")
+        elif item["newer"] is False and not item["stale_stage"]:
+            notes.append("up to date")
+        if item["stale_stage"]:
+            notes.append(
+                f"out of date in its project: run stage {item['stale_stage']}"
+            )
+        calkit.echo(
+            f"Slide {item['slide']}, {item['shape']}: {shown} from {where}, "
+            + ", ".join([version] + notes)
+        )
 
 
 def _check_not_open(path: str) -> None:

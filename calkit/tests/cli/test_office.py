@@ -1,4 +1,5 @@
 import base64
+import json
 import os
 import shutil
 import zipfile
@@ -68,6 +69,7 @@ def test_update_pptx_figures(
 
 def test_update_pptx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from calkit.cli.main.core import app
+    from calkit.pptx import Presentation
 
     def update(*args: str):
         return CliRunner().invoke(app, ["office", "update-pptx", *args])
@@ -93,6 +95,20 @@ def test_update_pptx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert "4 of 4 linked shapes were out of date" in result.output
     result = update("deck.pptx")
     assert "0 of 4" in result.output
+    # One locked to a version is left alone, saying so
+    pres = Presentation("deck.pptx")
+    pres.link(
+        1,
+        pres.get_shape(1, "Picture 1"),
+        "calkit:figures/plot.png?kind=figure&rev=v1",
+    )
+    pres.save("locked.pptx")
+    Image.new("RGB", (600, 200), "blue").save("figures/plot.png")
+    result = update("locked.pptx")
+    assert "Left figures/plot.png on slide 1's 'Picture 1': locked to v1" in (
+        result.output
+    )
+    assert "0 of 3" in result.output and "and 1 locked" in result.output
     # A deck with no links says how to make one
     result = update("plain.pptx")
     assert result.exit_code == 0, result.output
@@ -287,6 +303,7 @@ def test_link(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def test_update_pptx_outside_project(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import calkit.browser_link
     import calkit.hub
     from calkit.cli.main.core import app
     from calkit.pptx import Presentation
@@ -312,14 +329,33 @@ def test_update_pptx_outside_project(
         repo.git.commit("-m", "Add")
 
     def get_sources() -> dict:
-        sources = Presentation("deck.pptx").get_sources()
-        assert sources is not None
-        return sources
+        sources = [
+            s.source for s in Presentation("deck.pptx").get_linked_shapes()
+        ]
+        assert sources and all(sources)
+        # Each is from the same project and commit here
+        first = dict(sources[0] or {})
+        first.pop("sha256")
+        for source in sources:
+            assert (source or {}).items() >= first.items()
+        return first
+
+    def get_sources_by_path() -> dict[str, dict]:
+        return {
+            s.component.path: s.source or {}
+            for s in Presentation("deck.pptx").get_linked_shapes()
+        }
 
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv(calkit.core.USER_HOME_ENV_VAR, str(home))
+
+    def check(*args: str) -> str:
+        result = CliRunner().invoke(app, ["office", "check-pptx", *args])
+        assert result.exit_code == 0, result.output
+        return result.output
+
     hub_files: dict[str, bytes] = {}
     calls: list[tuple[str, bool]] = []
     private = False
@@ -350,7 +386,7 @@ def test_update_pptx_outside_project(
         "owner: me\nname: other\n",
         "https://github.com/me/other",
     )
-    # The deck says which repo it's from too, by its web URL
+    # What it shows says which repo it's from too, by its web URL
     downloads = tmp_path / "downloads"
     downloads.mkdir()
     fixture = os.path.join(
@@ -362,19 +398,26 @@ def test_update_pptx_outside_project(
     monkeypatch.chdir(downloads)
     sources = get_sources()
     assert sources["git_repo_url"] == "https://github.com/me/proj"
-    assert "path" not in sources
+    assert "project_path" not in sources
     # Kept elsewhere, it's updated from its project on this machine
     (proj / "results/stats.json").write_bytes(b'{"gain": 2.5}')
     output = update("deck.pptx")
     assert f"Using project in {os.path.realpath(proj)}" in output
     assert "2 of 4 linked shapes were out of date" in output
+    assert "Uncommitted: results/stats.json; save the project" in output
+    repo = git.Repo(proj)
+    repo.git.commit("-am", "Update")
+    assert "0 of 4" in update("deck.pptx")
+    sources = get_sources_by_path()
+    assert sources["results/stats.json"]["commit"] == (repo.head.commit.hexsha)
+    assert sources["figures/plot.png"]["commit"] != repo.head.commit.hexsha
     # Another project's files can have the same paths, so it's not filled
     # from those unless asked
     original = Path("deck.pptx").read_bytes()
     monkeypatch.chdir(other)
-    output = update(str(downloads / "deck.pptx"), code=1)
-    assert "is from calkit://calkit.io/me/proj, not" in output
-    assert "--relink" in output
+    output = update(str(downloads / "deck.pptx"))
+    assert f"Using project in {os.path.realpath(proj)}" in output
+    assert "0 of 4" in output
     monkeypatch.chdir(downloads)
     output = update("deck.pptx", "--project-dir", str(other), code=1)
     assert "--relink" in output
@@ -393,15 +436,69 @@ def test_update_pptx_outside_project(
     assert Presentation("deck.pptx").get_project() == (
         "calkit://calkit.io/me/renamed"
     )
+    (proj / "calkit.yaml").write_text("owner: me\nname: proj\n")
+    # One can show what's in several projects, each updated from its own,
+    # and told apart by where it's from and at which version
+    Path("deck.pptx").write_bytes(original)
+    pres = Presentation("deck.pptx")
+    pres.link(
+        1,
+        pres.get_shape(1, "Picture 1"),
+        "calkit://calkit.io/me/other/figures/plot.png?kind=figure",
+    )
+    pres.save("both.pptx")
+    Image.new("RGB", (300, 300), "green").save(other / "figures/plot.png")
+    git.Repo(other).git.commit("-am", "Change")
+    before = Path("both.pptx").read_bytes()
+    lines = check("both.pptx").splitlines()
+    assert "figures/plot.png from me/other, version not recorded" in lines[0]
+    stats_sha = sources["results/stats.json"]["commit"][:7]
+    assert f"(gain) from me/proj, at {stats_sha}, up to date" in lines[1]
+    assert Path("both.pptx").read_bytes() == before
+    output = update("both.pptx")
+    assert "1 of 4" in output
+    for path in [proj, other]:
+        assert f"Using project in {os.path.realpath(path)}" in output
+    found = json.loads(check("both.pptx", "--json"))
+    assert [(f["project"], f["newer"], f["error"]) for f in found] == [
+        ("calkit://calkit.io/me/other", False, None)
+    ] + [("calkit://calkit.io/me/proj", False, None)] * 3
+    assert found[0]["source"]["git_repo_url"] == "https://github.com/me/other"
+    # One changed since has a newer version, or, if its stage has to run
+    # first, is out of date there
+    (proj / "results/stats.json").write_bytes(b'{"gain": 4.5}')
+    monkeypatch.setattr(
+        calkit.browser_link,
+        "get_provenance",
+        lambda wdir, path, key=None: {
+            "stage": "fit",
+            "stale_reason": "pipeline" if path.endswith(".csv") else None,
+        },
+    )
+    lines = check("both.pptx").splitlines()
+    assert "up to date" in lines[0]
+    assert "newer version available" in lines[1]
+    assert lines[3].endswith("out of date in its project: run stage fit")
+    # One that can't be found doesn't stop the rest
+    shutil.move(other, tmp_path / "moved")
+    assert (
+        "can't check: calkit://calkit.io/me/other is not on"
+        in (check("both.pptx").splitlines()[0])
+    )
+    output = update("both.pptx", code=1)
+    assert "2 of 4" in output and "1 left as is" in output
+    git.Repo(proj).git.checkout("results/stats.json")
     # Not on this machine, it's read from the hub, without logging in for a
     # public project
     Path("deck.pptx").write_bytes(original)
-    assert not calls
+    calls.clear()
     monkeypatch.setenv("HOME", str(tmp_path / "empty"))
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "empty"))
     monkeypatch.setenv(calkit.core.USER_HOME_ENV_VAR, str(tmp_path / "empty"))
     output = update("deck.pptx", code=1)
-    assert "failed to get calkit.yaml" in output
+    # Said once for the whole project
+    assert output.count("failed to get calkit.yaml") == 1
+    assert "4 left as is" in output
     assert "clone https://github.com/me/proj" in output
     for path in ["figures/plot.png", "results/cases.csv"]:
         hub_files[path] = (proj / path).read_bytes()
@@ -412,9 +509,12 @@ def test_update_pptx_outside_project(
     assert "Using files last pushed to calkit://calkit.io/me/proj" in output
     assert "2 of 4" in output
     assert not any(auth for _, auth in calls)
-    sources = get_sources()
-    assert (sources["commit"], sources["dirty"]) == ("abc123", False)
-    assert sources["git_repo_url"] == "https://github.com/me/proj"
+    sources = get_sources_by_path()
+    source = sources["results/stats.json"]
+    assert (source["commit"], source["dirty"]) == ("abc123", False)
+    assert source["git_repo_url"] == "https://github.com/me/proj"
+    # One with the same content keeps the commit it already had
+    assert sources["figures/plot.png"]["commit"] != "abc123"
     assert Presentation("deck.pptx").get_project() == (
         "calkit://calkit.io/me/proj"
     )

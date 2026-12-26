@@ -291,7 +291,8 @@ def skip_stages(
 
     Keyed by Calkit stage name, which also covers the ``<name>@<item>``
     stages DVC makes from an iterated one and the stages generated from
-    one, e.g., a LaTeX stage's diffs. Only stages in the root ``dvc.yaml``
+    one, e.g., a LaTeX stage's diffs, or the one finding its inputs. Only
+    stages in the root ``dvc.yaml``
     match, so a subproject's stage of the same name isn't skipped. A
     skipped stage is frozen, so its own inputs aren't reproduced on its
     account, and isn't run or recorded in ``dvc.lock``, so it stays out of
@@ -303,6 +304,8 @@ def skip_stages(
     from dvc.stage import Stage
     from dvc.stage.loader import StageLoader
 
+    import calkit.pipeline
+
     def reason_for(stage: Any) -> str | None:
         name = getattr(stage, "name", None)
         dvcfile = getattr(stage, "dvcfile", None)
@@ -310,7 +313,13 @@ def skip_stages(
             return None
         if os.path.normpath(os.path.relpath(dvcfile.path)) != "dvc.yaml":
             return None
-        reason = reasons.get(name, reasons.get(name.split("@")[0]))
+        reason = None
+        for reason_name in (
+            name,
+            calkit.pipeline.get_shown_stage_name(name),
+            calkit.pipeline.get_calkit_stage_name(name),
+        ):
+            reason = reason or reasons.get(reason_name)
         if reason is None:
             # A stage Calkit generated from another says which one
             match = re.match(
@@ -408,6 +417,8 @@ def thaw_stages(names: set[str], force_only: bool = False) -> Iterator[None]:
     import dvc.repo.reproduce
     from dvc.stage.loader import StageLoader
 
+    import calkit.pipeline
+
     original_load = StageLoader.__dict__["load_stage"]
 
     def load_stage(cls: Any, *args: Any, **kwargs: Any) -> Any:
@@ -415,7 +426,7 @@ def thaw_stages(names: set[str], force_only: bool = False) -> Iterator[None]:
         name = getattr(stage, "name", None) or ""
         dvcfile = getattr(stage, "dvcfile", None)
         if (
-            name.split("@")[0] in names
+            calkit.pipeline.get_calkit_stage_name(name) in names
             and dvcfile is not None
             and os.path.normpath(os.path.relpath(dvcfile.path)) == "dvc.yaml"
         ):
@@ -429,7 +440,7 @@ def thaw_stages(names: set[str], force_only: bool = False) -> Iterator[None]:
 
         def repro_thawed_only(stage: Any, **stage_kwargs: Any) -> Any:
             name = getattr(stage, "name", None) or ""
-            if name.split("@")[0] not in names:
+            if calkit.pipeline.get_calkit_stage_name(name) not in names:
                 stage_kwargs["force"] = False
             return repro_fn(stage, **stage_kwargs)
 
@@ -455,10 +466,10 @@ def force_stages(names: Collection[str]) -> Iterator[None]:
     """Run these stages in ``dvc repro`` while active, as ``--force`` would,
     without forcing the rest.
 
-    Keyed by the names DVC runs them under, e.g., ``stage@item``, in the
-    root ``dvc.yaml``. That's how a stage out of date for a reason DVC
-    can't see, e.g., a run with an app version its requirements no longer
-    allow, runs. Forced, its command runs rather than DVC restoring its
+    Keyed by the names DVC runs them under, e.g., ``stage@item``, or for a
+    subproject's, ``sub/dvc.yaml:stage``. That's how a stage out of date for
+    a reason DVC can't see, e.g., a run with an app version its requirements
+    no longer allow, runs. Forced, its command runs rather than DVC restoring its
     outputs from the run cache, since inputs and command are unchanged.
     """
     from dvc.stage import Stage
@@ -466,12 +477,7 @@ def force_stages(names: Collection[str]) -> Iterator[None]:
     original_reproduce = Stage.reproduce
 
     def reproduce(self: Any, *args: Any, **kwargs: Any) -> Any:
-        dvcfile = getattr(self, "dvcfile", None)
-        if (
-            getattr(self, "name", None) in names
-            and dvcfile is not None
-            and os.path.normpath(os.path.relpath(dvcfile.path)) == "dvc.yaml"
-        ):
+        if getattr(self, "name", None) and self.addressing in names:
             kwargs["force"] = True
         return original_reproduce(self, *args, **kwargs)
 
@@ -1271,6 +1277,87 @@ def read_lock_stages_at_ref(ref: str, wdir: str | None = None) -> dict:
     return stages if isinstance(stages, dict) else {}
 
 
+def matches_tracked_at_ref(
+    repo: git.Repo, ref: str, path: str, content: bytes
+) -> bool | None:
+    """Whether a file has the content DVC tracked for it at a Git ref, by
+    the hash in the ``.dvc`` file or ``dvc.lock`` committed there, with
+    ``path`` from the top of the repo.
+
+    None if that isn't known, e.g., it's in a folder whose list of files
+    isn't in the cache, and False if DVC didn't track it.
+    """
+    import calkit.git
+
+    def read_yaml(file_path: str) -> dict:
+        blob = calkit.git.read_at_ref(repo, ref, file_path)
+        if blob is None:
+            return {}
+        try:
+            data = calkit.core._load_yaml_readonly(blob.decode())
+        except Exception:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    root = str(repo.working_dir)
+    # Older versions of DVC hashed text with LF line endings
+    hashes = {
+        hashlib.md5(c).hexdigest()
+        for c in (content, content.replace(b"\r\n", b"\n"))
+    }
+    unknown = False
+    # Tracked by itself or in a folder, by a file at any level above it
+    folder = path
+    while folder:
+        tracked = folder
+        folder = posixpath.dirname(folder)
+        outs = [
+            (posixpath.join(folder, str(out.get("path"))), out)
+            for out in read_yaml(tracked + ".dvc").get("outs") or []
+            if isinstance(out, dict)
+        ]
+        stages = read_yaml(posixpath.join(folder, "dvc.lock")).get("stages")
+        if isinstance(stages, dict):
+            # A lock's paths are from its stage's wdir, which only dvc.yaml
+            # says
+            defined = read_yaml(posixpath.join(folder, "dvc.yaml")).get(
+                "stages"
+            )
+            for name, stage in stages.items():
+                stage_def = (defined or {}).get(str(name).split("@")[0]) or {}
+                wdir = str(stage_def.get("wdir") or "")
+                outs += [
+                    (posixpath.join(folder, wdir, str(out.get("path"))), out)
+                    for out in (stage or {}).get("outs") or []
+                    if isinstance(out, dict)
+                ]
+        for out_path, out in outs:
+            out_path = posixpath.normpath(out_path)
+            md5 = str(out.get("md5") or "")
+            if out_path == path:
+                return md5 in hashes
+            if not path.startswith(out_path + "/"):
+                continue
+            manifest_path = next(
+                (
+                    p
+                    for p in (
+                        cache_path(md5, os.path.join(root, d))
+                        for d in {folder, ""}
+                    )
+                    if p is not None
+                ),
+                None,
+            )
+            if manifest_path is None:
+                unknown = True
+                continue
+            with open(manifest_path, encoding="utf-8") as f:
+                entries = {e["relpath"]: e["md5"] for e in json.load(f)}
+            return entries.get(path[len(out_path) + 1 :]) in hashes
+    return None if unknown else False
+
+
 def cache_path(md5: str, wdir: str | None = None) -> str | None:
     """Where a hash's contents sit in the local cache, if they're there."""
     root = wdir or "."
@@ -2034,6 +2121,7 @@ def get_git_output_paths(  # type: ignore[no-any-unimported]
     """
     import calkit.latex
     import calkit.markdown
+    import calkit.pipeline
     from calkit.models.pipeline import (
         JsonToLatexStage,
         JupyterNotebookStage,
@@ -2048,9 +2136,13 @@ def get_git_output_paths(  # type: ignore[no-any-unimported]
     base = Path(wdir or ".").resolve()
     if ck_info is None:
         ck_info = calkit.load_calkit_info(wdir=wdir)
-    # Markdown stages stand for the stages their blocks declare
+    # Markdown stages stand for the stages their blocks declare, and an
+    # iterated one finding paths for a stage per item
     try:
-        expanded = calkit.markdown.expand_ck_info(ck_info, wdir=wdir).ck_info
+        expanded = calkit.pipeline.expand_found_paths(
+            calkit.markdown.expand_ck_info(ck_info, wdir=wdir).ck_info,
+            wdir=wdir,
+        )
         stages = Pipeline.model_validate(expanded["pipeline"]).stages
     except Exception:
         stages = {}

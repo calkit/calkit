@@ -976,3 +976,152 @@ def test_get_target() -> None:
                 "guest",
                 True,
             )
+
+
+@patch("app.mixpanel.track")
+def test_monorepo_pull_requests(
+    _track: MagicMock, client: TestClient, db: Session
+) -> None:
+    suffix = uuid.uuid4().hex[:8]
+    owner = users.create_user(
+        session=db,
+        user_create=UserCreate(
+            email=f"monopr-{suffix}@example.com",
+            password="ownerpassword123",
+            account_name=f"monopr{suffix}",
+        ),
+    )
+    upstream = f"o/monopr{suffix}"
+    repo_url = f"https://github.com/{upstream}"
+    root = Project(
+        name=f"root{suffix}",
+        title="Root",
+        git_repo_url=repo_url,
+        owner_account_id=owner.account.id,
+        is_public=True,
+    )
+    subfolder = Project(
+        name=f"example{suffix}",
+        title="Example",
+        git_repo_url=repo_url,
+        path="examples/quarto",
+        owner_account_id=owner.account.id,
+        is_public=True,
+    )
+    db.add_all([root, subfolder])
+    db.commit()
+    headers = authentication_token_from_email(
+        client=client, email=owner.email, db=db
+    )
+    fake = FakeGitHub(upstream)
+    fake.external = [
+        {
+            "number": 75,
+            "title": "Matlab auto dependencies",
+            "user": {"login": "becca"},
+            "head": {"ref": "matlab-deps", "repo": {"full_name": upstream}},
+        }
+    ]
+    repo = MagicMock()
+    repo.git.ls_remote.return_value = "m1\trefs/heads/main"
+    root_todos = f"/projects/{owner.account.name}/{root.name}/todos"
+    sub_todos = f"/projects/{owner.account.name}/{subfolder.name}/todos"
+    m = "app.api.routes.projects.suggestions"
+    settings = MagicMock(
+        frontend_host="https://hub.test", emails_enabled=False
+    )
+    with (
+        patch("app.projects._resolve_github_collaborator_access"),
+        patch("app.api.routes.projects.access.settings", settings),
+        patch("app.api.routes.projects.todos.settings", settings),
+        patch(f"{m}.get_repo", return_value=repo),
+        patch(f"{m}.get_default_branch", return_value="main"),
+        patch(f"{m}._github_token_for_repo", return_value="owner-token"),
+        patch("app.github.call_api", fake),
+        patch(f"{m}.expire_shared_read_clone"),
+        patch(f"{m}.STATUS_TTL_SECONDS", 0),
+    ):
+        # Visiting the subfolder project first does not import repo PRs
+        resp = client.get(f"{sub_todos}?kind=suggestion", headers=headers)
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == []
+        # Visiting the root project imports PR 75 once, onto the root
+        resp = client.get(f"{root_todos}?kind=suggestion", headers=headers)
+        assert resp.status_code == 200, resp.text
+        assert [t["pr_number"] for t in resp.json()] == [75]
+        # A suggestion created and submitted on the subfolder project stays
+        # there and is not duplicated on the root project
+        resp = client.post(
+            f"{sub_todos}/suggestions",
+            json={"doc_path": "report.qmd"},
+            headers=headers,
+        )
+        assert resp.status_code == 200, resp.text
+        num = resp.json()["number"]
+        resp = client.post(
+            f"{sub_todos}/{num}/files",
+            json={"path": "report.qmd", "text": "Updated\n", "base": "m1"},
+            headers=headers,
+        )
+        assert resp.status_code == 200, resp.text
+        resp = client.post(
+            f"{sub_todos}/{num}/submission",
+            json={"title": "Fix report"},
+            headers=headers,
+        )
+        assert resp.status_code == 200, resp.text
+        sub_pr = resp.json()["pr_number"]
+        assert sub_pr is not None
+        fake.external.append(
+            {
+                "number": sub_pr,
+                "title": "Fix report",
+                "user": {"login": "owner"},
+                "head": {
+                    "ref": resp.json()["branch"],
+                    "repo": {"full_name": upstream},
+                },
+            }
+        )
+        resp = client.get(f"{root_todos}?kind=suggestion", headers=headers)
+        assert [t["pr_number"] for t in resp.json()] == [75]
+        resp = client.get(f"{sub_todos}?kind=suggestion", headers=headers)
+        assert [t["pr_number"] for t in resp.json()] == [sub_pr]
+        # Global /user/todos lists each PR once, on its own project
+        resp = client.get("/user/todos", headers=headers)
+        pr_rows = [
+            (t["project_name"], t["pr_number"])
+            for t in resp.json()
+            if t["pr_number"] in (75, sub_pr)
+        ]
+        assert sorted(pr_rows) == sorted(
+            [(root.name, 75), (subfolder.name, sub_pr)]
+        )
+        # Rootless monorepo: only the oldest project imports unlinked repo PRs
+        rootless_url = f"https://github.com/o/rootlesspr{suffix}"
+        sub_a = Project(
+            name=f"pa{suffix}",
+            title="Sub A",
+            git_repo_url=rootless_url,
+            path="a",
+            owner_account_id=owner.account.id,
+            is_public=True,
+        )
+        sub_b = Project(
+            name=f"pb{suffix}",
+            title="Sub B",
+            git_repo_url=rootless_url,
+            path="b",
+            owner_account_id=owner.account.id,
+            is_public=True,
+        )
+        db.add_all([sub_a, sub_b])
+        db.commit()
+        for proj, expected in ((sub_b, []), (sub_a, sorted([75, sub_pr]))):
+            resp = client.get(
+                f"/projects/{owner.account.name}/{proj.name}/todos"
+                "?kind=suggestion",
+                headers=headers,
+            )
+            assert resp.status_code == 200, resp.text
+            assert sorted(t["pr_number"] for t in resp.json()) == expected

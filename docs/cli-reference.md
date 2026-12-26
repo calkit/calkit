@@ -3758,6 +3758,7 @@ Work with Microsoft Office.
 | [`word-to-pdf`](#subcommand-office-word-to-pdf)                   | Convert a Word document to PDF.                                                                                                                                      |
 | [`update-pptx-figures`](#subcommand-office-update-pptx-figures)   | Put figures in place of pictures in a PowerPoint file.                                                                                                               |
 | [`update-pptx`](#subcommand-office-update-pptx)                   | Put the figures, values, and tables a PowerPoint file's shapes are linked to in them, e.g., a picture whose alt text title is 'calkit:figures/plot.png?kind=figure'. |
+| [`check-pptx`](#subcommand-office-check-pptx)                     | Show which project and version each figure, value, and table in a PowerPoint file is from, and whether there's a newer one.                                          |
 | [`link-pptx`](#subcommand-office-link-pptx)                       | Link the pictures, tables, and numbers a deck already shows to the project's figures, tables, and results with the same content.                                     |
 | [`link`](#subcommand-office-link)                                 | Let the PowerPoint add-in work with projects on this machine until stopped.                                                                                          |
 | [`install`](#subcommand-office-install)                           | Set up the PowerPoint add-in to work with projects on this machine, starting its link now and at login.                                                              |
@@ -3860,12 +3861,37 @@ Arguments:
 
 Options:
 
-| Option           | Type    | Required | Default | Description                                                                                                             |
-| ---------------- | ------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `--output`, `-o` | str     | no       |         | File to write (default: update in place).                                                                               |
-| `--project-dir`  | str     | no       |         | Project the linked files are in (default: current one, or, outside of one, the file's own, on this machine or its hub). |
-| `--dpi`          | int     | no       | 300     | Resolution of a PDF figure.                                                                                             |
-| `--relink`       | boolean | no       | False   | Link a file from another project to this one instead.                                                                   |
+| Option           | Type    | Required | Default | Description                                                                            |
+| ---------------- | ------- | -------- | ------- | -------------------------------------------------------------------------------------- |
+| `--output`, `-o` | str     | no       |         | File to write (default: update in place).                                              |
+| `--project-dir`  | str     | no       |         | Project the linked files are in (default: each one's own, on this machine or its hub). |
+| `--dpi`          | int     | no       | 300     | Resolution of a PDF figure.                                                            |
+| `--relink`       | boolean | no       | False   | Link a file from another project to this one instead.                                  |
+
+<a id="subcommand-office-check-pptx"></a>
+
+#### `calkit office check-pptx`
+
+Show which project and version each figure, value, and table in a PowerPoint file is from, and whether there's a newer one.
+
+Usage:
+
+```text
+calkit office check-pptx [OPTIONS] SOURCE
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description               |
+| -------- | ---- | -------- | ------- | ------------------------- |
+| `source` | str  | yes      |         | PowerPoint file to check. |
+
+Options:
+
+| Option          | Type    | Required | Default | Description                                                                            |
+| --------------- | ------- | -------- | ------- | -------------------------------------------------------------------------------------- |
+| `--project-dir` | str     | no       |         | Project the linked files are in (default: each one's own, on this machine or its hub). |
+| `--json`        | boolean | no       | False   | Print as JSON.                                                                         |
 
 <a id="subcommand-office-link-pptx"></a>
 
@@ -4819,7 +4845,7 @@ Options:
 
 Move paths between Git and DVC storage without rerunning anything.
 
-A pipeline output's storage is changed where the pipeline declares it, e.g., an output's 'storage' or a LaTeX stage's 'pdf_storage', and a file added on its own is added again with the other system. Either way it's untracked from where it was, so it isn't left in both. The tracking changes are staged, and calkit.yaml and dvc.yaml are left to commit.
+A pipeline output's storage is changed where the pipeline declares it, e.g., an output's 'storage' or a LaTeX stage's 'pdf_storage', and a file added on its own is added again with the other system. Either way it's untracked from where it was, so it isn't left in both. The changes are committed, leaving out anything else already staged. With --no-commit, the tracking changes are staged, and calkit.yaml and dvc.yaml are left to commit.
 
 Usage:
 
@@ -4835,9 +4861,10 @@ Arguments:
 
 Options:
 
-| Option       | Type | Required | Default | Description                      |
-| ------------ | ---- | -------- | ------- | -------------------------------- |
-| `--to`, `-t` | str  | yes      |         | Where to store them: git or dvc. |
+| Option        | Type    | Required | Default | Description                      |
+| ------------- | ------- | -------- | ------- | -------------------------------- |
+| `--to`, `-t`  | str     | yes      |         | Where to store them: git or dvc. |
+| `--no-commit` | boolean | no       | False   | Do not commit changes to repo.   |
 
 <a id="subcommand-update-dataset"></a>
 

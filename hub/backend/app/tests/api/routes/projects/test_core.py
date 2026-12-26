@@ -6143,6 +6143,8 @@ def test_post_project_git_repo_url_validation(
     for good in [
         f"https://www.github.com/repourl{suffix}/proj",
         f"https://GitHub.com/repourl{suffix}/proj/",
+        f"https://github.com/repourl{suffix}/proj.git",
+        f"https://github.com/repourl{suffix}/proj.git/",
     ]:
         resp, get = post(good)
         assert resp.status_code != 400, resp.text
@@ -6650,7 +6652,8 @@ def test_post_project_dataset_provenance(
                 return_value=existing_path,
             ),
             patch("builtins.open", new_callable=lambda: _fake_open),
-            patch("pathlib.Path.write_text"),
+            # calkit.yaml is dumped to a path with this
+            patch("calkit.core.write_text"),
             patch("app.api.routes.projects.core.mixpanel.track"),
         ):
             resp = client.post(url, headers=headers, json=body)

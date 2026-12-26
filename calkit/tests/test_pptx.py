@@ -688,9 +688,11 @@ def test_record_components(tmp_path: Path) -> None:
     assert get_values() == [("+12.25", 6)]
 
 
-def test_projects(tmp_path: Path) -> None:
+def test_projects(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import shutil
 
+    import calkit.core
+    import calkit.hub
     from calkit.pptx import Presentation, get_linked_components
 
     def read_links(path: Path) -> list[str]:
@@ -758,39 +760,27 @@ def test_projects(tmp_path: Path) -> None:
         )
     )
     assert deck.read_bytes() == filled
-    # It records what the files it shows were, so a copy can be checked for
-    # staleness, which an unrelated commit doesn't change
-    sources = Presentation(str(deck)).get_sources()
-    assert sources is not None
-    assert sources["files"] == {
-        "figures/plot.png": hashlib.sha256(
-            (tmp_path / "figures/plot.png").read_bytes()
-        ).hexdigest(),
-        "results/cases.csv": hashlib.sha256(b"a,b\n1,2\n").hexdigest(),
-        "results/stats.json": hashlib.sha256(b'{"gain": 1.5}').hexdigest(),
-    }
-    assert (sources["commit"], sources["dirty"]) == (None, None)
+    # Committing the files records which commit has them, and an unrelated
+    # commit since doesn't change that
     repo = git.Repo.init(tmp_path)
     with repo.config_writer() as config:
         config.set_value("user", "name", "Test")
         config.set_value("user", "email", "test@test.com")
-    repo.git.add(A=True)
-    repo.git.commit("-m", "Add")
-    update_components(str(deck), project_dir=str(tmp_path))
-    assert deck.read_bytes() == filled
-    # Filling from a changed file records it, and the commit it changed
-    # since
-    (tmp_path / "results/stats.json").write_text('{"gain": 2.5}')
-    update_components(str(deck), project_dir=str(tmp_path))
-    sources = Presentation(str(deck)).get_sources()
-    assert sources is not None
-    assert sources["files"]["results/stats.json"] == (
-        hashlib.sha256(b'{"gain": 2.5}').hexdigest()
-    )
-    assert sources["commit"] == repo.head.commit.hexsha
-    assert sources["dirty"] is True
+    commits = []
+    for path in ["calkit.yaml", "figures", "results", "deck.pptx"]:
+        repo.git.add(path)
+        repo.git.commit("-m", "Add")
+        commits.append(repo.head.commit.hexsha)
+        update_components(str(deck), project_dir=str(tmp_path))
+    sources = [
+        s.source or {} for s in Presentation(str(deck)).get_linked_shapes()
+    ]
+    assert [(s["commit"], s["dirty"]) for s in sources] == [
+        (commits[1], False)
+    ] + [(commits[2], False)] * 3
     # In a fork, or after a rename, links to the project the deck was
-    # updated in are its own, and are renamed with it
+    # updated in are its own, since it has the commits they're from, and are
+    # renamed with it
     (tmp_path / "calkit.yaml").write_text(
         "owner: you\nname: fork\nhub: https://staging.calkit.io\n"
     )
@@ -808,16 +798,85 @@ def test_projects(tmp_path: Path) -> None:
     assert read_links(deck)[0] == (
         "calkit://staging.calkit.io/you/fork/figures/plot.png?kind=figure"
     )
-    # A shape linked to another project, e.g., from a slide copied in,
-    # isn't read from this one
+    filled_deck = tmp_path / "filled.pptx"
+    shutil.copy(deck, filled_deck)
+    # A shape linked to another project, e.g., from a slide copied in, is
+    # read from that one, not this one, and isn't something the deck here
+    # depends on
+    bobs = "calkit://calkit.io/bob/other/figures/plot.png?kind=figure"
     pres = Presentation(str(deck))
-    props = pres.get_linked_shapes(
-        local=pres.get_local_projects(str(tmp_path))
-    )[0].element.find(f"./*/{{{P}}}cNvPr")
-    assert props is not None
-    props.set(
-        "title", "calkit://calkit.io/bob/other/figures/plot.png?kind=figure"
-    )
+    pres.link(1, pres.get_shape(1, "Picture 1"), bobs)
     pres.save()
-    with pytest.raises(ValueError, match="another project"):
+    local_paths = ["results/stats.json", "results/cases.csv"]
+    assert [
+        c.path for c in get_linked_components("deck.pptx", str(tmp_path))
+    ] == local_paths
+    assert [c for _, c in Presentation(str(deck)).fill(str(tmp_path))] == [
+        False
+    ] * 4
+    other = tmp_path / "other"
+    (other / "figures").mkdir(parents=True)
+    (other / "calkit.yaml").write_text("owner: bob\nname: other\n")
+    Image.new("RGB", (300, 300), "green").save(other / "figures/plot.png")
+    checkouts: list[str] = []
+    monkeypatch.setattr(calkit.core, "find_project_dirs", lambda: checkouts)
+    monkeypatch.setattr(
+        calkit.hub, "get_hub_url", lambda: "https://hub.example.edu"
+    )
+    (tmp_path / "results/stats.json").write_text('{"gain": 3.5}')
+    before = deck.read_bytes()
+    with pytest.raises(ValueError, match="bob/other is not on this machine"):
         update_components(str(deck), project_dir=str(tmp_path))
+    assert deck.read_bytes() == before
+    # Without it, the rest are still updated, if asked to be
+    done = update_components(
+        str(deck), project_dir=str(tmp_path), skip_errors=True
+    )
+    assert [c for _, c in done] == [False, True, True, False]
+    assert "bob/other" in str(done[0][0].error)
+    assert not any(s.error for s, _ in done[1:])
+    checkouts.append(str(other))
+    done = update_components(str(deck), project_dir=str(tmp_path))
+    assert [c for _, c in done] == [True, False, False, False]
+    assert Presentation(str(deck)).get_project() == (
+        "calkit://staging.calkit.io/you/fork"
+    )
+    # Each records what its own file was
+    shapes = Presentation(str(deck)).get_linked_shapes()
+    assert shapes[0].component.tag == bobs
+    assert [(s.source or {}).get("sha256") for s in shapes] == [
+        hashlib.sha256((folder / path).read_bytes()).hexdigest()
+        for folder, path in [
+            (other, "figures/plot.png"),
+            (tmp_path, "results/stats.json"),
+            (tmp_path, "results/stats.json"),
+            (tmp_path, "results/cases.csv"),
+        ]
+    ]
+    # What a shape no longer shows is no longer recorded
+    pres = Presentation(str(deck))
+    pic = pres.get_shape(1, "Picture 1")
+    assert list(pres.get_sources(1, pic)) == [bobs]
+    pres.link(1, pic, "calkit:figures/plot.png?kind=figure")
+    pres.record_components()
+    assert pres.get_sources(1, pic) == {}
+    # One locked to a version is left as it is, link included, whichever
+    # project it's to, and isn't something the deck depends on
+    locked = "calkit://calkit.io/bob/other/figures/plot.png?kind=figure&rev=v1"
+    pres = Presentation(str(filled_deck))
+    pres.link(1, pres.get_shape(1, "Picture 1"), locked)
+    pres.save(str(deck))
+    Image.new("RGB", (600, 200), "blue").save(tmp_path / "figures/plot.png")
+    (tmp_path / "results/stats.json").write_text('{"gain": 1.5}')
+    before = Presentation(str(deck)).parts
+    done = update_components(str(deck), project_dir=str(tmp_path))
+    assert [(s.component.rev, changed) for s, changed in done][0] == (
+        "v1",
+        False,
+    )
+    pres = Presentation(str(deck))
+    assert pres.parts == before
+    assert read_links(deck)[0] == locked
+    assert [
+        c.path for c in get_linked_components("deck.pptx", str(tmp_path))
+    ] == ["results/stats.json", "results/cases.csv"]

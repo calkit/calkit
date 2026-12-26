@@ -16,7 +16,7 @@ import sys
 import tempfile
 import uuid
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from datetime import date as date_type
 from datetime import datetime, timedelta
@@ -3882,7 +3882,7 @@ def post_project_question(
 def _apply_question_update(
     existing: str | dict,
     req: "QuestionPut",
-    rendered: dict[str, str | None] | None = None,
+    rendered: Mapping[str, str | None] | None = None,
 ) -> str | dict:
     """Apply a QuestionPut to a calkit.yaml question entry.
 

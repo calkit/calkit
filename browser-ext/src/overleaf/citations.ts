@@ -14,6 +14,7 @@ import {
   IGNORE_COMMENT,
   citationProblems,
   citationText,
+  citationsIn,
   notebookOfValuesPath,
   printedNumberMatches,
   roundedLike,
@@ -133,9 +134,13 @@ export async function checkCitations(): Promise<void> {
       try {
         // What's typed is a gap, or could be linked to what the project has
         if (item.typed) {
-          found[i] = [
-            getTypedNumberProblem(item.typed, await projectValues(link)),
-          ];
+          // A whole number has one only where a notebook sets it too
+          const problem = getTypedNumberProblem(
+            item.typed,
+            await projectValues(link),
+            await projectPrintedNumbers(link),
+          );
+          found[i] = problem ? [problem] : [];
         } else if (item.table) {
           found[i] = [
             getTypedTableProblem(
@@ -284,6 +289,7 @@ async function replaceInEditor(
   at: { version: number; index: number },
   text: string,
   endOfLine = false,
+  others: number[] = [],
 ): Promise<string | undefined> {
   const id = `replace-${++replacements}`;
   const error = await new Promise<string | undefined>((resolve) => {
@@ -303,6 +309,7 @@ async function replaceInEditor(
       text,
       usePackage: !endOfLine,
       endOfLine,
+      others,
     });
   });
   if (error) {
@@ -370,12 +377,18 @@ function renderTyped(
   printed: PrintedNumbers[],
   at: { version: number; index: number },
 ): void {
-  const { exact, close } = typedNumberMatches(number, values);
+  const { exact, close } = typedNumberMatches(number, values, printed);
   const fromNotebooks = exact.length
     ? []
     : printedNumberMatches(number, printed);
+  const problem = getTypedNumberProblem(number, values, printed);
   const canWrite = link.current_user_access !== "read";
   const message = el("div", { class: "small", style: { marginTop: "6px" } });
+  // The same number typed elsewhere in the document, which a setting's
+  // other copies are
+  const copies = (editorCitations?.items ?? []).flatMap((item, index) =>
+    index !== at.index && item.typed?.text === number.text ? [index] : [],
+  );
   const use = async (value: ResultValue) => {
     const text = citationText(typedNumberCitation(number, value));
     const error = await replaceInEditor(link, at, text);
@@ -464,11 +477,88 @@ function renderTyped(
       canWrite ? el("div", { class: "row" }, [choice, useIt]) : null,
     ]);
   };
+  // A variable a notebook sets to it is saved as a value and shown from
+  // there in one step, since its name and what it holds are both known
+  const assignedRow = (match: PrintedMatch) => {
+    const [name] = match.variables;
+    const linkIt = async (button: HTMLButtonElement, others: number[]) => {
+      button.disabled = true;
+      try {
+        const saved = await send({
+          type: "project.addCellOutput",
+          owner: link.project_owner_name,
+          project: link.project_name,
+          notebook: match.notebook,
+          stage: match.stage,
+          cell_id: match.cell,
+          variable_name: name,
+        });
+        // Where its values are kept, if not beside the notebook
+        const cited = citationsIn(saved.citations[0] ?? "")[0]?.citation;
+        const error = await replaceInEditor(
+          link,
+          at,
+          citationText(
+            typedNumberCitation(number, {
+              path: cited?.path ?? match.notebook,
+              key: name,
+              value: number.value,
+            }),
+          ),
+          false,
+          others,
+        );
+        if (error) {
+          throw new Error(error);
+        }
+      } catch (e) {
+        button.disabled = false;
+        clear(message).append(
+          errorMessage(e instanceof Error ? e.message : String(e)),
+        );
+      }
+    };
+    return el("div", { class: "row" }, [
+      el("div", { class: "grow" }, [
+        el("div", {
+          class: "small",
+          text: `${match.notebook}: ${name} = ${match.printed}`,
+        }),
+        el("div", { class: "dim small", text: `Cell ${match.cell_index + 1}` }),
+      ]),
+      canWrite
+        ? el("button", {
+            class: "action secondary",
+            text: "Link",
+            title: `Save ${name} on each run and show it here`,
+            onClick: (event) =>
+              void linkIt(event.currentTarget as HTMLButtonElement, []),
+          })
+        : null,
+      canWrite && copies.length
+        ? el("button", {
+            class: "action secondary",
+            text: `Link all ${copies.length + 1}`,
+            title: `Everywhere ${number.text} is typed in the document`,
+            onClick: (event) =>
+              void linkIt(event.currentTarget as HTMLButtonElement, copies),
+          })
+        : null,
+    ]);
+  };
   container.append(
     el("div", { class: "name", text: number.text }),
-    problemLine(getTypedNumberProblem(number, values)),
+    ...(problem ? [problemLine(problem)] : []),
   );
-  if (exact.length) {
+  if (!exact.length && fromNotebooks[0]?.assigned) {
+    container.append(
+      el("div", {
+        class: "dim small",
+        text: "Linked, it changes whenever the notebook's does:",
+      }),
+      ...fromNotebooks.slice(0, 3).map(assignedRow),
+    );
+  } else if (exact.length) {
     container.append(
       el("div", {
         class: "dim small",
@@ -567,7 +657,14 @@ function renderTyped(
     }
   }
   if (canWrite) {
-    container.append(ignoreRow(link, at, message, "a result"));
+    container.append(
+      ignoreRow(
+        link,
+        at,
+        message,
+        fromNotebooks[0]?.assigned ? "the same" : "a result",
+      ),
+    );
   }
   container.append(message);
 }

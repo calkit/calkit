@@ -227,7 +227,6 @@ def test_check_questions(tmp_dir):
                     "kind": "latex",
                     "environment": "tex",
                     "target_path": "paper/main.tex",
-                    "outputs": ["paper/main.pdf"],
                 },
                 "summarize": {
                     "kind": "python-script",

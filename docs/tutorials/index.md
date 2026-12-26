@@ -18,3 +18,4 @@
 - [Declarative, structured prompting to make AI agents work reproducibly](ai-agents.md)
 - [Writing first: let the paper drive the project](writing-first.md)
 - [Peer reviewing a paper](peer-review.md)
+- [Understanding a paper](understanding-a-paper.md)

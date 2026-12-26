@@ -1043,29 +1043,39 @@ def test_flatten(tmp_dir):
         ("paper/main.tex", 5, ""),
     ]
     # The import package's other commands are followed too, where the sub
-    # forms start from the importing file's folder, the rest from the main's
+    # forms start from the importing file's folder, the rest from the main's,
+    # and paths are normalized so .. resolves cleanly
     files = {
-        "paper/main.tex": "\\subimport{../shared}{pkg}\n\\inputfrom*{a/}{b}",
-        "paper/../shared/pkg.tex": (
+        "paper/main.tex": (
+            "\\usepackage{import} \\subimport{../shared}{pkg}\n"
+            "\\subimport{../shared}{}\n"
+            "\\subimport{../shared}\n"
+            "\\inputfrom*{a/}{b}"
+        ),
+        "shared.tex": "Wrong",
+        "shared/pkg.tex": (
             "\\usepackage{calkit}\n"
-            "\\input{opts}\n"
+            "\\input{opts}{\\textbf{kept}}\n"
             "\\subincludefrom{sub}{deep}\n"
             "\\import{a/}{c}"
         ),
-        "paper/../shared/opts.tex": "Opts",
-        "paper/../shared/sub/deep.tex": "\\subinputfrom*{..}{side}",
-        "paper/../shared/sub/../side.tex": "Side",
+        "shared/opts.tex": "Opts",
+        "shared/sub/deep.tex": "\\subinputfrom*{..}{side}",
+        "shared/side.tex": "Side",
         "paper/a/b.tex": "\\includefrom{a}{d}",
         "paper/a/c.tex": "C",
         "paper/a/d.tex": "D",
     }
     lines = calkit.latex.flatten("paper/main.tex", files.get)
-    assert [ln.text for ln in lines] == [
-        "\\usepackage{calkit}",
-        "Opts",
-        "Side",
-        "C",
-        "D",
+    assert [(ln.path, ln.text) for ln in lines] == [
+        ("paper/main.tex", "\\usepackage{import} "),
+        ("shared/pkg.tex", "\\usepackage{calkit}"),
+        ("shared/opts.tex", "Opts"),
+        ("shared/pkg.tex", "{\\textbf{kept}}"),
+        ("shared/side.tex", "Side"),
+        ("paper/a/c.tex", "C"),
+        ("paper/main.tex", "\\subimport{../shared}"),
+        ("paper/a/d.tex", "D"),
     ]
     assert calkit.latex.read_ck_usage("paper/main.tex", files.get)[0]
     # Typst includes a file on its own line, from the including file's

@@ -576,7 +576,9 @@ def get_result(msg: dict) -> Any:
         key = msg.get("key")
         if key is not None and not isinstance(key, str):
             raise ValueError("A key must be a string")
-        result = get_provenance(paths[0], msg.get("path"), key)
+        result = get_provenance(
+            paths[0], msg.get("path"), key, fresh=bool(msg.get("fresh"))
+        )
     elif kind == "project.originSuggestions":
         from calkit.provenance import get_origin_suggestions
 
@@ -3718,10 +3720,12 @@ def get_recent_pipeline(wdir: str) -> dict:
     return pipeline
 
 
-def get_provenance(wdir: str, path: Any, key: str | None = None) -> dict:
+def get_provenance(
+    wdir: str, path: Any, key: str | None = None, fresh: bool = False
+) -> dict:
     """Where a path in a checkout, or one value in a results file, came
     from, as the hub's provenance says it, from the checkout as it is,
-    including what isn't saved yet.
+    including what isn't saved yet, checking the pipeline again if ``fresh``.
     """
     import posixpath
 
@@ -3792,6 +3796,8 @@ def get_provenance(wdir: str, path: Any, key: str | None = None) -> dict:
     ):
         raise ValueError(f"{path} isn't a path in the project")
     root = os.path.realpath(wdir)
+    if fresh:
+        _recent_pipelines.pop(wdir, None)
     pipeline = get_recent_pipeline(wdir)
     dvc_lock = {"stages": calkit.dvc.read_lock_stages(wdir=wdir)}
     lock_outs = [

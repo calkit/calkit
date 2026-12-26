@@ -4,7 +4,7 @@
  * through the hub, later.
  */
 import type { Picture } from "./figures";
-import type { Component, LinkProject } from "./tags";
+import type { Component, FileSource, LinkProject } from "./tags";
 
 /** A shape linked to a project's file, as the app identifies it. */
 export interface LinkedShape {
@@ -23,7 +23,12 @@ export interface LinkedShape {
    * and its text and where, as recorded.
    */
   inline?: { index: number; text: string; start: number };
+  /** What its file was when it was put there, if that's recorded. */
+  source?: FileSource | null;
 }
+
+/** A shape as the app identifies it. */
+export type ShapeId = Pick<LinkedShape, "id" | "slideId">;
 
 /** A shape by where it is, as Calkit's CLI names one. */
 export interface ShapeRef {
@@ -43,25 +48,22 @@ export interface BadLink {
 export interface PresentationHost {
   /** What the app can't do, e.g., an old version, or null if nothing. */
   getMissingSupport(): string | null;
+  findLinkedShapes(): Promise<{ linked: LinkedShape[]; bad: BadLink[] }>;
+  /** Each returns the shape it's in. */
+  insertFigure(tag: string, picture: Picture): Promise<ShapeId>;
+  insertValue(tag: string, text: string): Promise<ShapeId>;
+  insertTable(tag: string, rows: string[][]): Promise<ShapeId>;
   /**
-   * The linked shapes, with links to the projects in `local` read as links
-   * to the one holding the presentation.
-   */
-  findLinkedShapes(
-    local: LinkProject[],
-  ): Promise<{ linked: LinkedShape[]; bad: BadLink[] }>;
-  insertFigure(tag: string, picture: Picture): Promise<void>;
-  insertValue(tag: string, text: string): Promise<void>;
-  /**
-   * Put a value at the cursor in a sentence, returning false if it could
+   * Put a value at the cursor in a sentence, returning null if it could
    * only type a marker there for Calkit to fill in, e.g., on export.
    */
-  insertInlineValue(tag: string, text: string): Promise<boolean>;
-  insertTable(tag: string, rows: string[][]): Promise<void>;
+  insertInlineValue(tag: string, text: string): Promise<ShapeId | null>;
   /** Each returns whether it changed anything. */
   updateFigure(shape: LinkedShape, picture: Picture): Promise<boolean>;
   updateValue(shape: LinkedShape, text: string): Promise<boolean>;
   updateTable(shape: LinkedShape, rows: string[][]): Promise<boolean>;
+  /** Record what the file a shape's link names was, kept with the shape. */
+  recordSource(shape: ShapeId, tag: string, source: FileSource): Promise<void>;
   /**
    * The project the presentation was last updated in, saved with it where
    * anyone reading it can see, e.g., a document property, with an empty
@@ -69,12 +71,6 @@ export interface PresentationHost {
    */
   getProject(): Promise<LinkProject | null>;
   setProject(project: LinkProject | null): Promise<void>;
-  /**
-   * What the files the presentation shows were when it was last filled,
-   * as JSON, as `calkit.presentations.get_sources` gives them, or null.
-   */
-  getSources(): Promise<string | null>;
-  setSources(json: string): Promise<void>;
   /** Where the presentation is saved, e.g., a local path, if it's known. */
   getDocumentUrl(): string | null;
   /** The presentation as it's open, unsaved changes included, base64. */
@@ -86,7 +82,7 @@ export interface PresentationHost {
     inline?: { text: string; start: number },
   ): Promise<void>;
   /** The linked shapes selected now. */
-  getSelectedLinks(local: LinkProject[]): Promise<LinkedShape[]>;
+  getSelectedLinks(): Promise<LinkedShape[]>;
   /** Call back whenever the selection changes. */
   onSelectionChanged(handler: () => void): void;
 }

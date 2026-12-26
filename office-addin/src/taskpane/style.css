@@ -214,6 +214,10 @@ input::placeholder {
   background: var(--subtle);
   overflow-wrap: anywhere;
 }
+.notice > .row {
+  margin-top: 6px;
+}
+
 .notice.error {
   color: var(--error);
   background: var(--error-bg);

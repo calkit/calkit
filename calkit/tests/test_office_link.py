@@ -497,6 +497,25 @@ def test_read_file(tmp_path, monkeypatch):
     reply = get_reply(request | {"path": "calkit.yaml"})
     assert reply["result"] == get_file_source("calkit.yaml", str(project))
     assert not get_reply(request | {"path": "../secret.txt"})["ok"]
+    # And whether a deck's project is this one under another name, by a
+    # commit it's from
+    request = {
+        "type": "office.isFromProject",
+        "project": "me/proj",
+        "linked": "calkit://calkit.io/me/old",
+    }
+    git("add", "calkit.yaml", cwd=project)
+    git("commit", "-qm", "Add", cwd=project)
+    commit = calkit.git.get_repo(str(project)).head.commit.hexsha
+    for linked, sources, from_project in [
+        ("calkit://calkit.io/me/proj", [], True),
+        ("calkit://calkit.io/me/old", None, False),
+        ("calkit://calkit.io/me/old", [{"commit": "1" * 40}, 1], False),
+        ("calkit://calkit.io/me/old", [{"commit": commit}], True),
+    ]:
+        reply = get_reply(request | {"linked": linked, "sources": sources})
+        assert reply["result"] == {"from_project": from_project}
+    assert not get_reply(request | {"linked": 1})["ok"]
     for path, error in [
         ("../secret.txt", "isn't in the project"),
         (str(tmp_path / "secret.txt"), "isn't in the project"),

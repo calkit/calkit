@@ -9,6 +9,7 @@ import {
   NotSignedInError,
 } from "./hub";
 import { listLeaves } from "./leaves";
+import { getHash, HubSource } from "./source";
 
 function memoryStore() {
   const items = new Map<string, string>();
@@ -57,7 +58,13 @@ describe("hub", () => {
       const auth = (init?.headers as Record<string, string>)?.Authorization;
       expect(auth).toBe("Bearer new");
       return new Response(
-        JSON.stringify({ content: btoa("a,b\n"), type: "file" }),
+        JSON.stringify({
+          content: btoa("a,b\n"),
+          type: "file",
+          commit_sha: "abc",
+          git_repo_url: "https://github.com/o/p.git",
+          path: "sub",
+        }),
       );
     }) as typeof fetch;
     const client = new HubClient(
@@ -83,6 +90,16 @@ describe("hub", () => {
       "GET https://api.x/projects/o/p/contents/results/a%20b.csv",
     ]);
     expect(client.getCredentials()?.accessToken).toBe("new");
+    // What's recorded about it is the commit it was read at, and its repo
+    const source = new HubSource(client, { owner: "o", name: "p" });
+    const file = await source.getFile("results/a b.csv");
+    expect(await source.getFileSource("results/a b.csv", file)).toEqual({
+      sha256: await getHash(file),
+      commit: "abc",
+      dirty: false,
+      git_repo_url: "https://github.com/o/p",
+      project_path: "sub",
+    });
   });
 
   it("encodes paths and content", () => {

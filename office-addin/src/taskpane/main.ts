@@ -5,7 +5,7 @@
  */
 import "./style.css";
 
-import type { LinkedShape, PresentationHost } from "../core/host";
+import type { BadLink, LinkedShape, PresentationHost } from "../core/host";
 import {
   getProjectRef,
   getServingHub,
@@ -13,6 +13,7 @@ import {
   NotSignedInError,
   type Figure,
   type ProjectRef,
+  type Provenance,
 } from "../core/hub";
 import { listLeaves } from "../core/leaves";
 import {
@@ -27,13 +28,23 @@ import {
   type LinkSuggestion,
   type Pipeline,
 } from "../core/local";
-import { HubSource, LocalSource, type ProjectSource } from "../core/source";
 import {
+  HubSource,
+  LocalSource,
+  openProject,
+  type ProjectSource,
+} from "../core/source";
+import {
+  findStale,
+  getStaleStages,
+  groupByProject,
+  hasNewer,
   insertComponent,
   insertInlineValue,
   ProjectFiles,
-  updateAll,
-  type SyncReport,
+  updateGroups,
+  type ProjectGroup,
+  type StaleGroup,
 } from "../core/sync";
 import { isContentPath } from "../core/paths";
 import {
@@ -52,6 +63,21 @@ import { button, debounce, el, errorMessage, isDarkColor } from "./ui";
 const RESULT_EXTENSIONS = [".json", ".yaml", ".yml", ".toml"];
 const FIGURE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".gif", ".pdf"];
 
+/** Shapes to update, by project, with those that can't be. */
+interface OpenedShapes {
+  groups: ProjectGroup[];
+  bad: BadLink[];
+  nLocked: number;
+  /** Those asked for, or none for all of the deck's. */
+  only?: LinkedShape[];
+}
+
+/** A project's stages to run before updating what it's shown in. */
+interface ProjectRun {
+  project: ProjectRef;
+  stages: string[];
+}
+
 type Tab = "project" | "figures" | "values" | "tables";
 
 interface State {
@@ -64,7 +90,10 @@ interface State {
   deck: DeckInfo | null;
   email: string | null;
   project: ProjectRef | null;
-  /** The project the deck says it was last updated in, if it says. */
+  /**
+   * The project the deck says it was last updated in, if it says, which is
+   * whose files links naming no project are to.
+   */
   recorded: LinkProject | null;
   /** The project's checkout on this machine, if there is one. */
   checkout: string | null;
@@ -75,6 +104,10 @@ interface State {
   tab: Tab;
   status: string;
   errors: string[];
+  /** What's out of date in its project, to ask whether to run it first. */
+  stale: { groups: StaleGroup[]; opened: OpenedShapes } | null;
+  /** Projects here with files the deck shows that aren't committed. */
+  unsaved: Array<{ project: ProjectRef; paths: string[] }>;
   busy: boolean;
 }
 
@@ -96,6 +129,7 @@ async function act(
     return;
   }
   state.busy = true;
+  state.stale = null;
   setStatus(running);
   try {
     // An action that reports more than a line, e.g., errors, sets it itself
@@ -111,6 +145,7 @@ async function act(
     setStatus("", [errorMessage(e)]);
   } finally {
     state.busy = false;
+    renderStatus();
   }
 }
 
@@ -123,8 +158,73 @@ function renderStatus(): void {
     ...(state.status
       ? [el("div", { class: "notice", text: state.status })]
       : []),
+    ...(state.stale ? [renderStale(state.stale)] : []),
     ...state.errors.map((e) => el("div", { class: "notice error", text: e })),
+    ...(state.unsaved.length && !state.busy ? [renderUnsaved()] : []),
   );
+}
+
+/** What's out of date in its own project, and what to do about it. */
+function renderStale(stale: NonNullable<State["stale"]>): HTMLElement {
+  const runs = stale.groups.flatMap(({ group, stages }) =>
+    group.source?.local ? [{ project: group.source.project, stages }] : [],
+  );
+  return el("div", { class: "notice" }, [
+    ...stale.groups.map(({ group, nStale, stages }) =>
+      el("div", {
+        text:
+          `${nStale} of ${group.shapes.length} out of date in ${group.label}` +
+          (group.source?.local ? "" : ", not on this machine"),
+        title: `Stages to run: ${stages.join(", ")}`,
+      }),
+    ),
+    el("div", { class: "row wrap" }, [
+      ...(runs.length
+        ? [
+            button(
+              "Run & update",
+              () => runAndUpdate(runs, stale.opened.only),
+              {
+                class: "small primary",
+                title: `Run ${runs
+                  .flatMap((r) => r.stages)
+                  .join(", ")}, then update`,
+              },
+            ),
+          ]
+        : []),
+      button(
+        "Update anyway",
+        () => act("Updating", () => finishUpdate(stale.opened)),
+        { class: "small", title: "Use the files as they are" },
+      ),
+      button(
+        "Cancel",
+        () => {
+          state.stale = null;
+          renderStatus();
+        },
+        { class: "link" },
+      ),
+    ]),
+  ]);
+}
+
+function renderUnsaved(): HTMLElement {
+  return el("div", { class: "notice" }, [
+    ...state.unsaved.map(({ project, paths }) =>
+      el("div", {
+        text: `Unsaved in ${getProjectName(project)}: ${paths.join(", ")}`,
+      }),
+    ),
+    el("div", { class: "row" }, [
+      button("Save", () => saveProjects(state.unsaved.map((u) => u.project)), {
+        class: "small primary",
+        title:
+          "Commit and push everything there, so the deck records which version it shows",
+      }),
+    ]),
+  ]);
 }
 
 function signOut(): void {
@@ -208,21 +308,10 @@ function render(): void {
           title: "Sign in to the hub, e.g., for other projects",
         }),
   ]);
-  const update = button(
-    "Update all",
-    () =>
-      act("Updating", async () => {
-        const report = await updateDeck();
-        setStatus(
-          `Updated ${report.nUpdated} of ${report.nLinked}`,
-          report.errors,
-        );
-      }),
-    {
-      class: "primary",
-      title: "Update linked figures, values, and tables in this deck",
-    },
-  );
+  const update = button("Update all", () => updateDeck(), {
+    class: "primary",
+    title: "Update linked figures, values, and tables in this deck",
+  });
   const tabs = el(
     "div",
     { class: "tabs", role: "tablist" },
@@ -359,18 +448,7 @@ function renderProjectPicker(): HTMLElement {
             async () => {
               state.project = getProjectRef(p);
               state.picking = false;
-              const picked = getLinkProject(state.project);
-              // What it shows isn't from the project picked until updated
-              if (
-                (!state.recorded ||
-                  getProjectUri(state.recorded) !== getProjectUri(picked)) &&
-                (await state.host.getSources()) !== null
-              ) {
-                await state.host.setSources(
-                  JSON.stringify({ commit: null, dirty: null, files: {} }),
-                );
-              }
-              state.recorded = picked;
+              state.recorded = getLinkProject(state.project);
               await state.host.setProject(state.recorded);
               await findCheckout();
               render();
@@ -419,9 +497,18 @@ function itemText(title: string, path: string): HTMLElement {
   ]);
 }
 
-function insert(files: ProjectFiles, component: Component): Promise<void> {
+function insert(
+  source: ProjectSource,
+  files: ProjectFiles,
+  component: Component,
+): Promise<void> {
   return act("Inserting", async () => {
-    await insertComponent(state.host, files, withLinkProject(component));
+    await insertComponent(
+      state.host,
+      source,
+      files,
+      withLinkProject(component),
+    );
     return `Inserted ${component.path}`;
   });
 }
@@ -455,7 +542,7 @@ function renderFigures(
           ? button(
               "Insert",
               () =>
-                insert(files, {
+                insert(source, files, {
                   kind: "figure",
                   path: fig.path,
                   key: null,
@@ -649,7 +736,7 @@ function renderValues(
               }),
             ]),
             el("div", { class: "actions" }, [
-              button("Insert", () => insert(files, component), {
+              button("Insert", () => insert(source, files, component), {
                 class: "small",
                 title: "Insert as a text box",
                 ...(bad ? { disabled: "" } : {}),
@@ -660,6 +747,7 @@ function renderValues(
                   act("Inserting", async () =>
                     (await insertInlineValue(
                       state.host,
+                      source,
                       files,
                       withLinkProject(component),
                     ))
@@ -748,7 +836,7 @@ function renderTables(
           button(
             "Insert",
             () =>
-              insert(files, {
+              insert(source, files, {
                 kind: "table",
                 path: item.path,
                 key: null,
@@ -782,14 +870,7 @@ function getSource(project: ProjectRef): ProjectSource {
     : new HubSource(state.client, project);
 }
 
-function getFiles(
-  source: ProjectSource | null = state.project
-    ? getSource(state.project)
-    : null,
-): ProjectFiles {
-  if (source === null) {
-    throw new Error("Select a project");
-  }
+function getFiles(source: ProjectSource): ProjectFiles {
   return new ProjectFiles((path) => source.getFile(path));
 }
 
@@ -845,15 +926,36 @@ function getLinkProject(project: ProjectRef): LinkProject {
   };
 }
 
-/**
- * The projects whose links are the deck's own: its project, and the one it
- * was last updated in, in case it's since been forked or renamed.
- */
-function getLocalProjects(): LinkProject[] {
-  return [
-    ...(state.project ? [getLinkProject(state.project)] : []),
-    ...(state.recorded?.hub ? [state.recorded] : []),
-  ];
+/** The project that links naming none are to. */
+function getHomeProject(): LinkProject | null {
+  const { project, recorded } = state;
+  if (recorded) {
+    // One saved before links named a hub was on the one serving the add-in
+    return recorded.hub ? recorded : getLinkProject(recorded);
+  }
+  return project ? getLinkProject(project) : null;
+}
+
+/** Shapes in the deck, or those given, by the project each is from. */
+async function openShapes(shapes?: LinkedShape[]): Promise<OpenedShapes> {
+  const { linked, bad } = shapes
+    ? { linked: shapes, bad: [] }
+    : await state.host.findLinkedShapes();
+  const project = state.project;
+  const origins = {
+    current: project
+      ? { project: getLinkProject(project), source: getSource(project) }
+      : null,
+    link: state.localVersion ? state.link : null,
+    client: state.client,
+  };
+  const groups = await groupByProject(
+    linked,
+    getHomeProject(),
+    (linkProject, recorded) => openProject(origins, linkProject, recorded),
+  );
+  const nLocked = linked.filter((s) => s.component.rev).length;
+  return { groups, bad, nLocked, only: shapes };
 }
 
 /** A component linked to the deck's project, so links lead back to it. */
@@ -885,43 +987,103 @@ async function runJob(
   );
 }
 
-/** Bring everything the deck shows up to date with its project. */
-function updateDeck(): Promise<SyncReport> {
-  const source = state.project ? getSource(state.project) : null;
-  return updateAll(
-    state.host,
-    getFiles(source),
-    getLocalProjects(),
-    async (recorded) => (source ? source.getRepoInfo(recorded) : null),
-  );
+/**
+ * Bring what the deck shows, or only the shapes given, up to date, each from
+ * its own project, asking first if any of it is out of date there.
+ */
+async function updateDeck(shapes?: LinkedShape[]): Promise<void> {
+  await act("Checking for changes", async () => {
+    const opened = await openShapes(shapes);
+    const { stale, errors } = await findStale(opened.groups);
+    if (stale.length) {
+      state.stale = { groups: stale, opened };
+      setStatus("", errors);
+      return;
+    }
+    await finishUpdate(opened, errors);
+  });
+  refreshLocal();
 }
 
+async function finishUpdate(
+  { groups, bad, nLocked }: OpenedShapes,
+  errors: string[] = [],
+): Promise<void> {
+  setStatus("Updating");
+  const report = await updateGroups(state.host, groups, bad);
+  state.unsaved = report.uncommitted.flatMap(({ group, paths }) =>
+    group.source?.local ? [{ project: group.source.project, paths }] : [],
+  );
+  setStatus(
+    `Updated ${report.nUpdated} of ${report.nLinked}` +
+      (nLocked ? `, and ${nLocked} locked` : ""),
+    [...errors, ...report.errors],
+  );
+  shapeStatuses.clear();
+  await refreshSelection();
+}
+
+/**
+ * Run stages in each project here, then update the deck, or only the shapes
+ * given, leaving what's from a project whose run failed as it is.
+ */
 async function runAndUpdate(
-  project: ProjectRef,
-  stages: string[] | null = null,
+  runs: ProjectRun[],
+  only?: LinkedShape[],
 ): Promise<void> {
   await act("Running", async () => {
-    await runJob(project, "run", "Running", {
-      sync: false,
-      ...(stages ? { stages } : {}),
-    });
-    const report = await updateDeck();
-    setStatus(
-      `Ran, and updated ${report.nUpdated} of ${report.nLinked}`,
-      report.errors,
+    const errors: string[] = [];
+    const failed = new Set<string>();
+    for (const { project, stages } of runs) {
+      const name = getProjectName(project);
+      try {
+        const running = runs.length > 1 ? `Running ${name}` : "Running";
+        await runJob(project, "run", running, { sync: false, stages });
+      } catch (e) {
+        failed.add(name);
+        errors.push(`${name} left as is: ${errorMessage(e)}`);
+      }
+    }
+    // Read again, since running changed the files
+    const opened = await openShapes(only);
+    await finishUpdate(
+      {
+        ...opened,
+        groups: opened.groups.filter((g) => !failed.has(g.label)),
+      },
+      errors,
     );
-    refreshLocal();
   });
+  refreshLocal();
 }
 
-function saveProject(project: ProjectRef): Promise<void> {
-  return act("Saving", async () => {
-    await runJob(project, "save", "Saving", {
-      message: "Save from PowerPoint",
-    });
-    refreshLocal();
-    return "Saved";
+/** Save projects, then record the commits that have what the deck shows. */
+async function saveProjects(projects: ProjectRef[]): Promise<void> {
+  await act("Saving", async () => {
+    const errors: string[] = [];
+    for (const project of projects) {
+      try {
+        await runJob(project, "save", "Saving", {
+          message: "Save from PowerPoint",
+        });
+      } catch (e) {
+        errors.push(`${getProjectName(project)}: ${errorMessage(e)}`);
+      }
+    }
+    // One that failed to push can still have been committed
+    const names = projects.map(getProjectName);
+    const opened = await openShapes();
+    await finishUpdate(
+      {
+        ...opened,
+        bad: [],
+        groups: opened.groups.filter((g) => names.includes(g.label)),
+      },
+      errors,
+    );
+    setStatus(errors.length ? "" : "Saved", state.errors);
   });
+  refreshLocal();
 }
 
 function section(label: string, children: Array<Node | string>): HTMLElement {
@@ -986,8 +1148,16 @@ function renderProject(panel: HTMLElement, project: ProjectRef): void {
     section("Components", [renderFindComponents(project)]),
   );
   panel.replaceChildren(...children);
-  void link.getPipeline(project).then(
-    (p) => pipeline.replaceWith(renderPipeline(project, p)),
+  // Those behind what the deck shows, which are all that running from here
+  // needs to run
+  const behind = openShapes()
+    .then(({ groups }) =>
+      findStale(groups.filter((g) => g.label === getProjectName(project))),
+    )
+    .then(({ stale }) => stale.flatMap((s) => s.stages))
+    .catch(() => []);
+  void Promise.all([link.getPipeline(project), behind]).then(
+    ([p, stages]) => pipeline.replaceWith(renderPipeline(project, p, stages)),
     (e) =>
       pipeline.replaceWith(
         el("div", { class: "error", text: errorMessage(e) }),
@@ -1000,7 +1170,11 @@ function renderProject(panel: HTMLElement, project: ProjectRef): void {
   );
 }
 
-function renderPipeline(project: ProjectRef, pipeline: Pipeline): HTMLElement {
+function renderPipeline(
+  project: ProjectRef,
+  pipeline: Pipeline,
+  behind: string[],
+): HTMLElement {
   if (pipeline.error) {
     return el("div", { class: "error", text: pipeline.error });
   }
@@ -1023,11 +1197,22 @@ function renderPipeline(project: ProjectRef, pipeline: Pipeline): HTMLElement {
           text: `${stale.length} out of date`,
         }),
         el("span", { class: "path mono", text: stale.join(", ") }),
+        ...(behind.length
+          ? []
+          : [el("span", { class: "path", text: "None behind this deck" })]),
       ]),
-      button("Run & update", () => runAndUpdate(project), {
-        class: "small primary",
-        title: "Run the pipeline, then update this deck",
-      }),
+      ...(behind.length
+        ? [
+            button(
+              "Run & update",
+              () => runAndUpdate([{ project, stages: behind }]),
+              {
+                class: "small primary",
+                title: `Run ${behind.join(", ")}, then update this deck`,
+              },
+            ),
+          ]
+        : []),
     ]),
   ]);
 }
@@ -1060,7 +1245,7 @@ function renderChanges(
           ? [el("span", { class: "path", text: `and ${more} more` })]
           : []),
       ]),
-      button("Save", () => saveProject(project), {
+      button("Save", () => saveProjects([project]), {
         class: "small primary",
         title: "Commit and push everything; save the deck in PowerPoint first",
       }),
@@ -1097,7 +1282,7 @@ function renderDeck(project: ProjectRef): HTMLElement {
         }),
       ]),
       stages.length
-        ? button("Run & update", () => runAndUpdate(project, stages), {
+        ? button("Run & update", () => runAndUpdate([{ project, stages }]), {
             class: "small",
             title: "Update this deck, then export it",
           })
@@ -1179,7 +1364,7 @@ function renderSuggestions(
       );
     } else {
       const select = el("select", {}, [
-        el("option", { value: "", text: "Pick one" }),
+        el("option", { value: "", text: "Select one" }),
         ...s.candidates.map((c, i) =>
           el("option", { value: String(i), text: describeComponent(c) }),
         ),
@@ -1231,26 +1416,60 @@ function renderSuggestions(
   );
 }
 
-const provenanceCache = new Map<string, Promise<Record<string, unknown>>>();
+/** What's known about what a shape shows, in its own project. */
+interface ShapeStatus {
+  group: ProjectGroup;
+  provenance: Provenance;
+  newer: boolean | null;
+}
 
-function getProvenance(
-  project: ProjectRef,
-  component: Component,
-): Promise<Record<string, unknown>> {
-  const key = `${component.path}#${component.key ?? ""}`;
-  let found = provenanceCache.get(key);
+const shapeStatuses = new Map<string, Promise<ShapeStatus>>();
+
+function getShapeStatus(shape: LinkedShape): Promise<ShapeStatus> {
+  const key = `${shape.tag} ${shape.source?.sha256 ?? ""}`;
+  let found = shapeStatuses.get(key);
   if (!found) {
-    found = state.link.getProvenance(project, component.path, component.key);
-    provenanceCache.set(key, found);
+    // The first since something could have changed
+    const fresh = !shapeStatuses.size;
+    found = (async () => {
+      const [group] = (await openShapes([shape])).groups;
+      const { source, files } = group;
+      if (!source || !files) {
+        throw new Error(`${group.label}: ${group.error}`);
+      }
+      // A named one's file is the one its name stands for
+      const { path } = await files.resolve(shape.component);
+      const provenance = await source.getProvenance(path, fresh);
+      const newer =
+        provenance.exists === false ? null : await hasNewer(files, shape);
+      return { group, provenance, newer };
+    })();
+    shapeStatuses.set(key, found);
   }
   return found;
+}
+
+/** Which version of its file a shape shows. */
+function describeVersion({ component, source }: LinkedShape): string {
+  if (component.rev) {
+    return `Locked to ${component.rev}`;
+  }
+  if (!source) {
+    return "Version not recorded";
+  }
+  if (!source.commit) {
+    return "Version not in Git";
+  }
+  return (
+    `Version ${source.commit.slice(0, 7)}` +
+    (source.dirty ? " with unsaved changes" : "")
+  );
 }
 
 /** What's selected in the deck, where it's from, and what to do with it. */
 function renderSelection(): void {
   const node = document.getElementById("selection");
-  const project = state.project;
-  if (!node || !project) {
+  if (!node) {
     return;
   }
   const shape = state.selection[0];
@@ -1259,21 +1478,16 @@ function renderSelection(): void {
     return;
   }
   const { component } = shape;
+  const linked = component.project ?? getHomeProject();
+  const here = state.project && getProjectName(state.project);
+  const from = linked && getProjectName(linked) !== here ? linked : null;
+  const version = el("span", { class: "path", text: describeVersion(shape) });
   const detail = el("span", { class: "path" });
   const edit = button("Edit source", () => {}, { class: "small", hidden: "" });
   const run = button("Run & update", () => {}, { class: "small", hidden: "" });
-  const update = button(
-    "Update",
-    () =>
-      act("Updating", async () => {
-        const report = await updateDeck();
-        setStatus(
-          `Updated ${report.nUpdated} of ${report.nLinked}`,
-          report.errors,
-        );
-      }),
-    { class: "small" },
-  );
+  const update = button("Update", () => updateDeck([shape]), {
+    class: "small",
+  });
   node.replaceChildren(
     el("div", { class: "selected" }, [
       el("span", { class: "text" }, [
@@ -1281,38 +1495,51 @@ function renderSelection(): void {
           class: "title mono",
           text: describeComponent(component),
         }),
+        ...(from
+          ? [
+              el("span", {
+                class: "path",
+                text: `From ${getProjectName(from)}`,
+              }),
+            ]
+          : []),
+        version,
         detail,
       ]),
-      el("div", { class: "actions" }, [edit, run, update]),
+      ...(component.rev
+        ? []
+        : [el("div", { class: "actions" }, [edit, run, update])]),
     ]),
   );
-  if (!state.checkout) {
-    detail.textContent = "From the hub";
+  if (component.rev) {
     return;
   }
-  // A named one's file is the one its name stands for
-  const provenance = getFiles()
-    .resolve(component)
-    .then((c) => getProvenance(project, c));
-  void provenance.then(
-    (prov) => {
-      const stage = prov.stage as string | null;
-      const source = prov.source as string | null;
-      const stale = Boolean(prov.stale_reason);
-      if (prov.exists === false) {
+  void getShapeStatus(shape).then(
+    ({ group, provenance, newer }) => {
+      const { stage, source, exists } = provenance;
+      const stages = getStaleStages(provenance);
+      const project = group.source!.project;
+      const isLocal = group.source!.local;
+      if (newer) {
+        version.textContent += " · newer version available";
+        version.classList.add("warn");
+        update.classList.toggle("primary", !stages.length);
+      }
+      if (exists === false) {
         detail.textContent = "Missing from the project";
       } else if (stage) {
-        detail.textContent = `Made by ${stage}${stale ? " · out of date" : ""}`;
-        detail.classList.toggle("warn", stale);
+        detail.textContent =
+          `Made by ${stage}` + (stages.length ? " · out of date" : "");
+        detail.classList.toggle("warn", stages.length > 0);
       } else {
         detail.textContent = "Not made by the pipeline";
       }
-      if (source) {
+      if (source && isLocal) {
         edit.hidden = false;
         edit.title = `Open ${source}`;
         edit.onclick = () =>
           void act("Opening", async () => {
-            if (prov.stage_app) {
+            if (provenance.stage_app) {
               await state.link.openInApp(project, source);
             } else {
               await state.link.open(project, source);
@@ -1320,11 +1547,11 @@ function renderSelection(): void {
             return `Opened ${source}; come back here to update`;
           });
       }
-      if (stage) {
+      if (stages.length && isLocal) {
         run.hidden = false;
-        run.classList.toggle("primary", stale);
-        run.title = `Run ${stage}, then update this deck`;
-        run.onclick = () => void runAndUpdate(project, [stage.split("@")[0]]);
+        run.classList.add("primary");
+        run.title = `Run ${stages.join(", ")}, then update`;
+        run.onclick = () => void runAndUpdate([{ project, stages }], [shape]);
       }
     },
     (e) => {
@@ -1335,7 +1562,7 @@ function renderSelection(): void {
 
 async function refreshSelection(): Promise<void> {
   try {
-    state.selection = await state.host.getSelectedLinks(getLocalProjects());
+    state.selection = await state.host.getSelectedLinks();
   } catch {
     state.selection = [];
   }
@@ -1355,12 +1582,32 @@ async function refreshDeck(): Promise<void> {
   }
 }
 
+/** Whether the project a deck names is the one here, e.g., renamed since. */
+async function isFromHere(
+  here: ProjectRef,
+  saved: LinkProject,
+): Promise<boolean> {
+  try {
+    const { linked } = await state.host.findLinkedShapes();
+    const sources = linked.flatMap(({ component, source }) =>
+      source &&
+      (!component.project ||
+        getProjectUri(component.project) === getProjectUri(saved))
+        ? [source]
+        : [],
+    );
+    return await state.link.isFromProject(here, saved, sources);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Look again at what's here, e.g., on coming back from editing a script or
  * another deck, so what's out of date shows.
  */
 function refreshLocal(): void {
-  provenanceCache.clear();
+  shapeStatuses.clear();
   if (state.tab === "project" && !state.busy) {
     render();
   } else {
@@ -1420,6 +1667,8 @@ Office.onReady(async (info) => {
     tab: "project",
     status: "",
     errors: [],
+    stale: null,
+    unsaved: [],
     busy: false,
   };
   if (host.getMissingSupport()) {
@@ -1437,11 +1686,19 @@ Office.onReady(async (info) => {
   const saved = state.recorded;
   state.project =
     deckProject ?? (saved ? { owner: saved.owner, name: saved.name } : null);
-  // A deck saved in a project says so, for anyone reading it elsewhere
+  // A deck saved in a project says so, for anyone reading it elsewhere,
+  // unless it's from another, whose files links naming no project are to
   if (deckProject) {
     const here = getLinkProject(deckProject);
-    if (!saved || getProjectUri(saved) !== getProjectUri(here)) {
-      void host.setProject(here).catch(() => {});
+    const isHere =
+      !saved?.hub ||
+      getProjectUri(saved) === getProjectUri(here) ||
+      (await isFromHere(deckProject, saved));
+    if (isHere) {
+      state.recorded = here;
+      if (!saved || getProjectUri(saved) !== getProjectUri(here)) {
+        void host.setProject(here).catch(() => {});
+      }
     }
   }
   await findCheckout();

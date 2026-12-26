@@ -1,22 +1,26 @@
 /**
- * Bringing a presentation's linked shapes up to date with a project, and
- * putting new ones in, whichever app the presentation is in.
+ * Bringing a presentation's linked shapes up to date, each with its own
+ * project, saying which are out of date there first, and putting new ones
+ * in, whichever app the presentation is in.
  */
 import { load as loadYaml } from "js-yaml";
 
 import { getPicture, type Picture } from "./figures";
-import type { LinkedShape, PresentationHost } from "./host";
-import type { RepoInfo } from "./hub";
+import type { BadLink, LinkedShape, PresentationHost } from "./host";
+import type { Provenance } from "./hub";
 import { getNames, type ProjectInfo } from "./project";
-import type { ProjectSource } from "./source";
+import { getHash, type ProjectSource } from "./source";
 import { getTableRows, padRows } from "./tables";
 import {
   getLabel,
+  getProjectUri,
   getTag,
+  getUpdatedSource,
   resolveComponent,
   TEXT_KINDS,
   VALUES_KINDS,
   type Component,
+  type FileSource,
   type LinkProject,
 } from "./tags";
 import {
@@ -135,126 +139,251 @@ export class ProjectFiles {
   }
 }
 
+/** The shapes showing one project's files, and where those are read. */
+export interface ProjectGroup {
+  /** The project's `owner/name`, or what stands for one without them. */
+  label: string;
+  shapes: LinkedShape[];
+  /** Null if it can't be reached, for the reason in `error`. */
+  source: ProjectSource | null;
+  files: ProjectFiles | null;
+  error: string | null;
+}
+
+/** Shapes showing files whose stages are out of date in their project. */
+export interface StaleGroup {
+  group: ProjectGroup;
+  nStale: number;
+  /** The stages to run, which are only those behind what's shown. */
+  stages: string[];
+}
+
 export interface SyncReport {
+  /** How many follow their files, so not those locked to a version. */
   nLinked: number;
   nUpdated: number;
   errors: string[];
+  /** Projects with files shown that aren't committed, and which those are. */
+  uncommitted: Array<{ group: ProjectGroup; paths: string[] }>;
 }
 
 function where(shape: { slideNumber: number; name: string }): string {
   return `slide ${shape.slideNumber}'s '${shape.name}'`;
 }
 
+function getMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
 /**
- * Bring every linked shape up to date, carrying on past ones that fail,
- * with links to the projects in `local` read as the presentation's own, and
- * record what it shows, with the repo it's from, as `getRepoInfo` gives it.
+ * Shapes by the project they show files from, `current` for links naming
+ * none, each opened once with `open`, leaving out shapes locked to a version.
  */
-export async function updateAll(
-  host: PresentationHost,
-  files: ProjectFiles,
-  local: LinkProject[],
-  getRepoInfo: ProjectSource["getRepoInfo"] = async () => null,
-): Promise<SyncReport> {
-  const { linked, bad } = await host.findLinkedShapes(local);
-  const report: SyncReport = {
-    nLinked: linked.length,
-    nUpdated: 0,
-    errors: bad.map((b) => `${where(b)}: ${b.error}`),
-  };
+export async function groupByProject(
+  linked: LinkedShape[],
+  current: LinkProject | null,
+  open: (
+    project: LinkProject,
+    recorded: FileSource[],
+  ) => Promise<ProjectSource>,
+): Promise<ProjectGroup[]> {
+  const byUri = new Map<
+    string,
+    { project: LinkProject | null; shapes: LinkedShape[] }
+  >();
   for (const shape of linked) {
+    if (shape.component.rev) {
+      continue;
+    }
+    const project = shape.component.project ?? current;
+    const uri = project ? getProjectUri(project) : "";
+    const found = byUri.get(uri) ?? { project, shapes: [] };
+    found.shapes.push(shape);
+    byUri.set(uri, found);
+  }
+  const groups: ProjectGroup[] = [];
+  for (const { project, shapes } of byUri.values()) {
+    if (project === null) {
+      groups.push({
+        label: "no project",
+        shapes,
+        source: null,
+        files: null,
+        error: "select a project",
+      });
+      continue;
+    }
+    const label = `${project.owner}/${project.name}`;
     try {
-      if (await updateShape(host, files, shape)) {
-        report.nUpdated += 1;
+      const recorded = shapes.flatMap((s) => (s.source ? [s.source] : []));
+      const source = await open(project, recorded);
+      // One that's been renamed is in the same place under both names
+      const same = groups.find((g) => g.source === source);
+      if (same) {
+        same.shapes.push(...shapes);
+        continue;
       }
+      groups.push({
+        label: `${source.project.owner}/${source.project.name}`,
+        shapes,
+        source,
+        files: new ProjectFiles((path) => source.getFile(path)),
+        error: null,
+      });
     } catch (e) {
-      report.errors.push(
-        `${where(shape)}: ${e instanceof Error ? e.message : String(e)}`,
-      );
+      groups.push({
+        label,
+        shapes,
+        source: null,
+        files: null,
+        error: getMessage(e),
+      });
     }
   }
-  // What the files shown were, so a copy can be checked for staleness,
-  // recorded once every shape shows them
-  if (linked.length && !report.errors.length) {
-    const hashes: Record<string, string> = {};
-    for (const shape of linked) {
-      const { path } = await files.resolve(shape.component);
-      hashes[path] ??= await getHash(await files.getBytes(path));
+  return groups;
+}
+
+/** The stages to run for a file to be up to date in its project. */
+export function getStaleStages(provenance: Provenance): string[] {
+  if (provenance.stale_stages) {
+    return provenance.stale_stages;
+  }
+  // A Calkit older than this says only whether the stage making it is
+  return provenance.stale_reason === "pipeline" && provenance.stage
+    ? [provenance.stage.split("@")[0]]
+    : [];
+}
+
+/**
+ * The groups showing files that are out of date in their own project, so
+ * updating would put old ones in, and why any couldn't be checked.
+ */
+export async function findStale(
+  groups: ProjectGroup[],
+): Promise<{ stale: StaleGroup[]; errors: string[] }> {
+  const stale: StaleGroup[] = [];
+  const errors: string[] = [];
+  for (const group of groups) {
+    const { source, files } = group;
+    if (!source || !files) {
+      continue;
     }
-    const recorded = await host.getSources();
-    // Not knowing the repo is no reason to fail, or to drop a known one
-    const repo = await getRepoInfo(readRepoInfo(recorded)).catch(() => null);
-    const sources = getSources(recorded, hashes, repo);
-    if (sources !== null) {
-      await host.setSources(sources);
+    const stagesByPath = new Map<string, string[]>();
+    let nStale = 0;
+    try {
+      for (const shape of group.shapes) {
+        let path: string;
+        try {
+          path = (await files.resolve(shape.component)).path;
+        } catch {
+          // Updating it says why
+          continue;
+        }
+        if (!stagesByPath.has(path)) {
+          const fresh = !stagesByPath.size;
+          stagesByPath.set(
+            path,
+            getStaleStages(await source.getProvenance(path, fresh)),
+          );
+        }
+        nStale += stagesByPath.get(path)!.length ? 1 : 0;
+      }
+    } catch (e) {
+      errors.push(`Couldn't check ${group.label}: ${getMessage(e)}`);
+    }
+    if (nStale) {
+      const stages = [...new Set([...stagesByPath.values()].flat())];
+      stale.push({ group, nStale, stages });
+    }
+  }
+  return { stale, errors };
+}
+
+/** What to record about the file a component shows. */
+async function getFileSource(
+  source: ProjectSource,
+  files: ProjectFiles,
+  component: Component,
+): Promise<FileSource> {
+  const { path } = await files.resolve(component);
+  const bytes = await files.getBytes(path);
+  try {
+    return await source.getFileSource(path, bytes);
+  } catch {
+    // Its content still says whether there's a newer one
+    return { sha256: await getHash(bytes), commit: null, dirty: null };
+  }
+}
+
+/**
+ * Whether there's a newer version of what a shape shows, or null if that
+ * can't be told, since it doesn't record which it shows.
+ */
+export async function hasNewer(
+  files: ProjectFiles,
+  shape: LinkedShape,
+): Promise<boolean | null> {
+  if (!shape.source) {
+    return null;
+  }
+  const { path } = await files.resolve(shape.component);
+  return (await getHash(await files.getBytes(path))) !== shape.source.sha256;
+}
+
+/**
+ * Bring every shape in these groups up to date from its own project,
+ * carrying on past ones that fail, and record which version each shows.
+ */
+export async function updateGroups(
+  host: PresentationHost,
+  groups: ProjectGroup[],
+  bad: BadLink[] = [],
+): Promise<SyncReport> {
+  const report: SyncReport = {
+    nLinked: groups.reduce((n, g) => n + g.shapes.length, 0),
+    nUpdated: 0,
+    errors: bad.map((b) => `${where(b)}: ${b.error}`),
+    uncommitted: [],
+  };
+  for (const group of groups) {
+    const { source, files, shapes } = group;
+    if (!source || !files) {
+      const n = shapes.length;
+      report.errors.push(`${group.label} (${n} left as is): ${group.error}`);
+      continue;
+    }
+    const uncommitted = new Set<string>();
+    // Each file's asked about once, however many shapes show it
+    const sources = new Map<string, FileSource>();
+    for (const shape of shapes) {
+      try {
+        const updated = await updateShape(host, files, shape);
+        report.nUpdated += updated ? 1 : 0;
+        const { path } = await files.resolve(shape.component);
+        const now =
+          sources.get(path) ??
+          (await getFileSource(source, files, shape.component));
+        sources.set(path, now);
+        // An updated picture is a new shape, with nothing recorded yet
+        const record =
+          getUpdatedSource(shape.source ?? null, now) ??
+          (updated ? shape.source : null);
+        if (record) {
+          await host.recordSource(shape, shape.tag, record);
+          shape.source = record;
+        }
+        if (shape.source?.dirty) {
+          uncommitted.add(path);
+        }
+      } catch (e) {
+        report.errors.push(`${where(shape)}: ${getMessage(e)}`);
+      }
+    }
+    if (uncommitted.size) {
+      report.uncommitted.push({ group, paths: [...uncommitted] });
     }
   }
   return report;
-}
-
-async function getHash(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    bytes as Uint8Array<ArrayBuffer>,
-  );
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-/** What a sources record says as an object, or an empty one if unreadable. */
-function readSources(recorded: string | null): Record<string, unknown> {
-  try {
-    const sources = JSON.parse(recorded ?? "null");
-    return sources && typeof sources === "object" ? sources : {};
-  } catch {
-    return {};
-  }
-}
-
-/** The repo a sources record names, or null if it names none. */
-export function readRepoInfo(recorded: string | null): RepoInfo | null {
-  const { git_repo_url: url, path } = readSources(recorded);
-  if (typeof url !== "string" || !url) {
-    return null;
-  }
-  return {
-    git_repo_url: url,
-    ...(typeof path === "string" && path ? { path } : {}),
-  };
-}
-
-/**
- * The sources record to write for files with these hashes from a repo, or
- * from the recorded one if that's null, or null if the recorded one already
- * says that, so its commit, which the add-in can't know, is kept until a
- * file changes.
- */
-export function getSources(
-  recorded: string | null,
-  hashes: Record<string, string>,
-  repo: RepoInfo | null = null,
-): string | null {
-  const files = Object.fromEntries(
-    Object.entries(hashes).sort(([a], [b]) => (a < b ? -1 : 1)),
-  );
-  const before = readSources(recorded);
-  const known = repo ?? readRepoInfo(recorded) ?? {};
-  const sameFiles = JSON.stringify(before.files) === JSON.stringify(files);
-  if (
-    sameFiles &&
-    before.git_repo_url === known.git_repo_url &&
-    before.path === known.path
-  ) {
-    return null;
-  }
-  // The commit still holds if only the repo is new
-  return JSON.stringify({
-    ...known,
-    commit: (sameFiles && before.commit) || null,
-    dirty: sameFiles ? before.dirty ?? null : null,
-    files,
-  });
 }
 
 function updateShape(
@@ -275,21 +404,28 @@ function updateShape(
   return files.getTableRows(c).then((r) => host.updateTable(shape, r));
 }
 
-/** Put a new shape showing a component on the current slide. */
+/**
+ * Put a new shape showing a component on the current slide, recording which
+ * version it shows.
+ */
 export async function insertComponent(
   host: PresentationHost,
+  source: ProjectSource,
   files: ProjectFiles,
   component: Component,
 ): Promise<void> {
   const tag = getTag(component);
+  let shape;
   if (component.kind === "figure") {
     const { path } = await files.resolve(component);
-    await host.insertFigure(tag, await files.getPicture(path));
+    shape = await host.insertFigure(tag, await files.getPicture(path));
   } else if (await files.isTable(component)) {
-    await host.insertTable(tag, await files.getTableRows(component));
+    shape = await host.insertTable(tag, await files.getTableRows(component));
   } else {
-    await host.insertValue(tag, await files.getValueText(component));
+    shape = await host.insertValue(tag, await files.getValueText(component));
   }
+  const record = await getFileSource(source, files, component);
+  await host.recordSource(shape, tag, record);
 }
 
 /**
@@ -298,11 +434,19 @@ export async function insertComponent(
  */
 export async function insertInlineValue(
   host: PresentationHost,
+  source: ProjectSource,
   files: ProjectFiles,
   component: Component,
 ): Promise<boolean> {
-  return host.insertInlineValue(
-    getTag(component),
+  const tag = getTag(component);
+  const shape = await host.insertInlineValue(
+    tag,
     await files.getValueText(component),
   );
+  if (shape === null) {
+    return false;
+  }
+  const record = await getFileSource(source, files, component);
+  await host.recordSource(shape, tag, record);
+  return true;
 }

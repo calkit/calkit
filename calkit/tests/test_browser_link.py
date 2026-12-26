@@ -1422,6 +1422,20 @@ def test_get_provenance(tmp_path, monkeypatch):
     for path in ["results.png", "results.pdf"]:
         assert not get_provenance(str(project), path)["exists"]
     assert len(checks) == 1
+    # Unless it's asked to be checked again, e.g., since an input changed
+    # moments ago
+    request = {
+        "type": "project.provenance",
+        "project": "me/proj",
+        "path": "results.json",
+    }
+    (project / "data.csv").write_text("x\n2\n")
+    for fresh, stale_stages in [(False, []), (True, ["summarize"])]:
+        reply = get_reply(request | {"fresh": fresh})
+        assert reply["result"]["stale_stages"] == stale_stages
+    assert len(checks) == 2
+    (project / "data.csv").write_text("x\n1\n")
+    get_provenance(str(project), "results.json", fresh=True)
     # The stage that makes it here, its value, how fresh it is, and the
     # data nothing records the origin of, as the hub says them
     res = get_provenance(str(project), "results.json", key="n")

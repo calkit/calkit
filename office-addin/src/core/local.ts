@@ -3,8 +3,14 @@
  * serves on localhost, so a deck can work with the project it's saved in:
  * its files as they are here, its status, and running, opening, and saving.
  */
-import { decodeBase64, type ProjectRef, type RepoInfo } from "./hub";
-import type { Component, ComponentKind } from "./tags";
+import { decodeBase64, type ProjectRef, type Provenance } from "./hub";
+import {
+  getProjectUri,
+  type Component,
+  type ComponentKind,
+  type FileSource,
+  type LinkProject,
+} from "./tags";
 
 export const LOCAL_LINK_URL = "https://localhost:43117/";
 
@@ -170,13 +176,13 @@ export class LocalLink {
   getProvenance(
     project: ProjectRef,
     path: string,
-    key: string | null = null,
-  ): Promise<Record<string, unknown>> {
-    return this.request("project.provenance", {
-      project: getProjectName(project),
-      path,
-      key,
-    });
+    fresh = false,
+  ): Promise<Provenance> {
+    return this.request(
+      "project.provenance",
+      { project: getProjectName(project), path, fresh },
+      120_000,
+    );
   }
 
   async listFigures(
@@ -202,15 +208,32 @@ export class LocalLink {
     return decodeBase64(result.content);
   }
 
-  /** The repo the project is in, keeping one already recorded for it. */
-  getRepoInfo(
-    project: ProjectRef,
-    recorded: RepoInfo | null,
-  ): Promise<RepoInfo> {
-    return this.request("office.repoInfo", {
+  /** What to record on a shape showing a file. */
+  getFileSource(project: ProjectRef, path: string): Promise<FileSource> {
+    return this.request("office.source", {
       project: getProjectName(project),
-      recorded,
+      path,
     });
+  }
+
+  /**
+   * Whether what a presentation shows from a project named `linked`,
+   * recorded as `sources`, is from the one here, e.g., it's been renamed.
+   */
+  async isFromProject(
+    project: ProjectRef,
+    linked: LinkProject,
+    sources: FileSource[],
+  ): Promise<boolean> {
+    const result = await this.request<{ from_project: boolean }>(
+      "office.isFromProject",
+      {
+        project: getProjectName(project),
+        linked: getProjectUri(linked),
+        sources,
+      },
+    );
+    return result.from_project;
   }
 
   /** Open the project in its editor, e.g., VS Code, at a file if given. */

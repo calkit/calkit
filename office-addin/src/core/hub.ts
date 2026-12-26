@@ -35,12 +35,25 @@ export interface Project {
 }
 
 /**
- * The Git repo a project is in, as a presentation records it: its web URL,
- * and the project's folder in it, unless it's at the top.
+ * The Git repo a project is in, as a shape records it: its web URL, and the
+ * project's folder in it, unless it's at the top.
  */
 export interface RepoInfo {
   git_repo_url?: string;
-  path?: string;
+  project_path?: string;
+}
+
+/** Where a file came from, as the hub and the local link both say it. */
+export interface Provenance {
+  exists?: boolean;
+  stage?: string | null;
+  /** The app its stage exports with, e.g., Inkscape. */
+  stage_app?: string | null;
+  /** What to open to change it. */
+  source?: string | null;
+  /** Stages to run for it to be up to date, including ones it's made from. */
+  stale_stages?: string[];
+  stale_reason?: "pipeline" | "frozen" | null;
 }
 
 export interface Figure {
@@ -377,8 +390,14 @@ export class HubClient {
     const url = getWebUrl(info.git_repo_url ?? "");
     return {
       ...(url ? { git_repo_url: url } : {}),
-      ...(info.path ? { path: info.path } : {}),
+      ...(info.path ? { project_path: info.path } : {}),
     };
+  }
+
+  getProvenance(project: ProjectRef, path: string): Promise<Provenance> {
+    return this.request(`${this.projectPath(project)}/provenance`, {
+      query: { path },
+    });
   }
 
   /** Every file path in the project, for files nothing declares. */
@@ -391,23 +410,33 @@ export class HubClient {
    * storage URL it gives.
    */
   async getFile(project: ProjectRef, path: string): Promise<Uint8Array> {
+    return (await this.getFileAtCommit(project, path)).bytes;
+  }
+
+  /** A file's bytes, and the commit the hub read it at. */
+  async getFileAtCommit(
+    project: ProjectRef,
+    path: string,
+  ): Promise<{ bytes: Uint8Array; commit: string | null }> {
     const item = await this.request<{
       content?: string | null;
       url?: string | null;
       type?: string | null;
+      commit_sha?: string | null;
     }>(`${this.projectPath(project)}/contents/${encodePath(path)}`);
     if (item.type === "dir") {
       throw new Error(`${path} is a folder`);
     }
+    const commit = item.commit_sha ?? null;
     if (item.content) {
-      return decodeBase64(item.content);
+      return { bytes: decodeBase64(item.content), commit };
     }
     if (item.url) {
       const resp = await this.fetchFn(item.url);
       if (!resp.ok) {
         throw new ApiError(resp.status, `Failed to download ${path}`);
       }
-      return new Uint8Array(await resp.arrayBuffer());
+      return { bytes: new Uint8Array(await resp.arrayBuffer()), commit };
     }
     throw new Error(`${path} isn't in the project's storage; push it`);
   }

@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   getComponent,
+  getSourceKey,
+  getUpdatedSource,
+  readSources,
   resolveComponent,
   locateInlineValue,
   readInlineValues,
@@ -51,6 +54,7 @@ describe("tags", () => {
       name: null,
       options: [],
       project: null,
+      rev: null,
     });
     expect(getTag(getComponent(tag))).toBe(tag);
     expect(getComponent("calkit:./t.TSV?kind=table")).toMatchObject({
@@ -118,27 +122,37 @@ describe("tags", () => {
     expect(
       getComponent("calkit:results/wake.json?kind=values&key=case"),
     ).toMatchObject({ kind: "values", path: "results/wake.json", key: "case" });
-    // A link names its project, and is read as the deck's own only if
-    // that's what its project is called, or was
+    // A link names its project, whichever that is
     const here = { hub: "calkit.io", owner: "alice", name: "wake" };
     const absolute = getFigureTag("figures/a.png", here);
     expect(absolute).toBe(
       "calkit://calkit.io/alice/wake/figures/a.png?kind=figure",
     );
-    expect(getComponent(absolute, [here])).toMatchObject({
+    expect(getComponent(absolute)).toMatchObject({
       kind: "figure",
       path: "figures/a.png",
       project: here,
     });
-    expect(getTag(getComponent(absolute, [here]))).toBe(absolute);
+    expect(getTag(getComponent(absolute))).toBe(absolute);
     expect(
-      getComponent("calkit://Calkit.IO/alice/wake/figures/a.png?kind=figure", [
-        here,
-      ]).path,
+      getComponent("calkit://Calkit.IO/alice/wake/figures/a.png?kind=figure")
+        .path,
     ).toBe("figures/a.png");
-    expect(() => getComponent(absolute)).toThrow("another project");
+    // One locked to a version says so last, before settings not known here
+    const locked = getComponent(absolute + "&x=1&rev=v1");
+    expect(locked).toMatchObject({ rev: "v1", options: [["x", "1"]] });
+    expect(getTag(locked)).toBe(absolute + "&rev=v1&x=1");
+    expect(getSourceKey("calkit:./a.png?name=&kind=figure")).toBe(
+      "calkit:a.png?kind=figure",
+    );
+    expect(getSourceKey("not a link")).toBe("not a link");
+    expect(() =>
+      resolveComponent(getComponent("calkit:?kind=figure&name=a"), {
+        figure: { a: ["../a.png", null] },
+      }),
+    ).toThrow("outside the project");
     const namedHere = "calkit://calkit.io/alice/wake?kind=result&name=w";
-    expect(getTag(getComponent(namedHere, [here]))).toBe(namedHere);
+    expect(getTag(getComponent(namedHere))).toBe(namedHere);
     expect(parseProjectUri(getProjectUri(here))).toEqual(here);
     for (const uri of [null, "", "calkit://calkit.io/alice", "calkit:a/w"]) {
       expect(parseProjectUri(uri)).toBeNull();
@@ -170,10 +184,34 @@ describe("tags", () => {
       "calkit:r.json?kind=result&name=wake",
       "calkit:?kind=parameters",
     ]) {
-      expect(() => getComponent(bad, [here]), bad).toThrow();
+      expect(() => getComponent(bad), bad).toThrow();
     }
     expect(normPath("a/./b/../c")).toBe("a/c");
     expect(normPath("../a/../../b")).toBe("../../b");
+  });
+
+  it("record what a shape shows was, as Python does", () => {
+    const committed = { sha256: "1", commit: "abc", dirty: false };
+    const dirty = { ...committed, dirty: true };
+    const later = { ...committed, commit: "def" };
+    expect(getUpdatedSource(null, dirty)).toEqual(dirty);
+    expect(getUpdatedSource(committed, later)).toBeNull();
+    expect(getUpdatedSource(committed, { ...later, dirty: true })).toBeNull();
+    expect(getUpdatedSource(dirty, { ...dirty, commit: "def" })).toBeNull();
+    expect(getUpdatedSource(dirty, later)).toEqual(later);
+    const changed = { ...dirty, sha256: "2" };
+    expect(getUpdatedSource(committed, changed)).toEqual(changed);
+    const repo = { git_repo_url: "https://github.com/a/b", project_path: "s" };
+    expect(getUpdatedSource(committed, { ...later, ...repo })).toEqual({
+      ...committed,
+      ...repo,
+    });
+    expect(getUpdatedSource({ ...committed, ...repo }, later)).toBeNull();
+    const text = JSON.stringify({ "calkit:a.png?kind=figure": committed });
+    expect(readSources(text)).toEqual(JSON.parse(text));
+    for (const bad of [null, "", "[]", "{", '{"a":1,"b":{"commit":"c"}}']) {
+      expect(readSources(bad)).toEqual({});
+    }
   });
 
   it("are read from the alt text title only", () => {

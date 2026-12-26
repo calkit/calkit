@@ -20,6 +20,7 @@ import type {
   BadLink,
   LinkedShape,
   PresentationHost,
+  ShapeId,
   ShapeRef,
 } from "../core/host";
 import {
@@ -32,6 +33,10 @@ import {
   locateInlineValue,
   readInlineValues,
   COMPONENT_TAG,
+  getSourceKey,
+  readSources,
+  SOURCES_TAG,
+  type FileSource,
   readTag,
   shiftInlineValues,
   writeInlineValues,
@@ -49,7 +54,6 @@ const SETTINGS_PROJECT = "calkit.project";
 // The document property naming the project the deck was last updated in,
 // e.g., 'calkit://calkit.io/owner/name', which the CLI writes too
 const PROJECT_PROPERTY = "calkit-project";
-const SOURCES_PROPERTY = "calkit-sources";
 const SHAPE_PROPS =
   "items/id,items/name,items/type,items/altTextTitle,items/altTextDescription";
 // The picture's content hash, so an update can skip one already current
@@ -343,6 +347,11 @@ function readShapeTag(
   );
 }
 
+/** What a shape's hidden tag records about the files it shows, once synced. */
+function readShapeSources(item: PowerPoint.Tag): Record<string, FileSource> {
+  return item.isNullObject ? {} : readSources(item.value);
+}
+
 export class PowerPointHost implements PresentationHost {
   getMissingSupport(): string | null {
     if (
@@ -353,9 +362,10 @@ export class PowerPointHost implements PresentationHost {
     return null;
   }
 
-  async findLinkedShapes(
-    local: LinkProject[],
-  ): Promise<{ linked: LinkedShape[]; bad: BadLink[] }> {
+  async findLinkedShapes(): Promise<{
+    linked: LinkedShape[];
+    bad: BadLink[];
+  }> {
     return PowerPoint.run(async (context) => {
       const slides = context.presentation.slides;
       slides.load("items/id");
@@ -371,6 +381,7 @@ export class PowerPointHost implements PresentationHost {
         shape: PowerPoint.Shape;
         link: PowerPoint.Tag;
         item: PowerPoint.Tag | null;
+        recorded: PowerPoint.Tag;
       }> = [];
       // Groups are opened level by level, as they're found
       let level: Array<{
@@ -400,14 +411,18 @@ export class PowerPointHost implements PresentationHost {
               ? shape.tags.getItemOrNullObject(INLINE_VALUES_TAG)
               : null;
             item?.load("value");
-            tagged.push({ slideId, slideNumber, shape, link, item });
+            const recorded = shape.tags.getItemOrNullObject(SOURCES_TAG);
+            recorded.load("value");
+            tagged.push({ slideId, slideNumber, shape, link, item, recorded });
           }
         }
         level = next;
       }
       await context.sync();
-      for (const { slideId, slideNumber, shape, link, item } of tagged) {
+      for (const row of tagged) {
+        const { slideId, slideNumber, shape, link, item } = row;
         const tag = readShapeTag(shape, link);
+        const sources = readShapeSources(row.recorded);
         if (tag === null) {
           if (item === null || item.isNullObject) {
             continue;
@@ -415,7 +430,7 @@ export class PowerPointHost implements PresentationHost {
           readInlineValues(item.value).forEach((value, index) => {
             const found = { slideNumber, name: shape.name };
             try {
-              const component = getComponent(value.tag, local);
+              const component = getComponent(value.tag);
               if (!TEXT_KINDS.includes(component.kind)) {
                 throw new Error(
                   `shows ${getLabel(component)} in its text, not a value`,
@@ -428,6 +443,7 @@ export class PowerPointHost implements PresentationHost {
                 tag: value.tag,
                 component,
                 inline: { index, text: value.text, start: value.start },
+                source: sources[getSourceKey(value.tag)] ?? null,
               });
             } catch (e) {
               bad.push({ ...found, error: (e as Error).message });
@@ -438,7 +454,7 @@ export class PowerPointHost implements PresentationHost {
         const found = { slideNumber, name: shape.name };
         let component;
         try {
-          component = getComponent(tag, local);
+          component = getComponent(tag);
         } catch (e) {
           bad.push({ ...found, error: (e as Error).message });
           continue;
@@ -480,13 +496,14 @@ export class PowerPointHost implements PresentationHost {
           tag,
           component,
           isTable,
+          source: sources[getSourceKey(tag)] ?? null,
         });
       }
       return { linked, bad };
     });
   }
 
-  async insertFigure(tag: string, picture: Picture): Promise<void> {
+  async insertFigure(tag: string, picture: Picture): Promise<ShapeId> {
     // In place of an empty placeholder selected, as big as fits in it
     const placeholder = await PowerPoint.run(getEmptyPlaceholder);
     const fills = placeholder && FIGURE_PLACEHOLDERS.includes(placeholder.type);
@@ -507,10 +524,11 @@ export class PowerPointHost implements PresentationHost {
       }
       await context.sync();
     });
+    return { id, slideId };
   }
 
-  async insertValue(tag: string, text: string): Promise<void> {
-    await PowerPoint.run(async (context) => {
+  async insertValue(tag: string, text: string): Promise<ShapeId> {
+    return PowerPoint.run(async (context) => {
       // In an empty text placeholder selected, which keeps its style
       const placeholder = await getEmptyPlaceholder(context);
       if (placeholder && VALUE_PLACEHOLDERS.includes(placeholder.type)) {
@@ -520,7 +538,7 @@ export class PowerPointHost implements PresentationHost {
         shape.textFrame.textRange.text = text;
         await setLink(context, shape, tag);
         await context.sync();
-        return;
+        return { id: placeholder.id, slideId: placeholder.slideId };
       }
       const slideId = await getSelectedSlideId(context);
       const shape = context.presentation.slides
@@ -532,11 +550,13 @@ export class PowerPointHost implements PresentationHost {
           height: 40,
         });
       await setLink(context, shape, tag);
+      shape.load("id");
       await context.sync();
+      return { id: shape.id, slideId };
     });
   }
 
-  async insertInlineValue(tag: string, text: string): Promise<boolean> {
+  async insertInlineValue(tag: string, text: string): Promise<ShapeId | null> {
     const target = await PowerPoint.run(async (context) => {
       const range = context.presentation.getSelectedTextRangeOrNullObject();
       range.load("start,length");
@@ -561,7 +581,7 @@ export class PowerPointHost implements PresentationHost {
     // Without its shape, it can't be recorded, so Calkit fills it later
     if (target === null) {
       await insertText(getMarker(tag));
-      return false;
+      return null;
     }
     await insertText(text);
     await PowerPoint.run(async (context) => {
@@ -584,11 +604,11 @@ export class PowerPointHost implements PresentationHost {
       );
       await context.sync();
     });
-    return true;
+    return { id: target.shapeId, slideId: target.slideId };
   }
 
-  async insertTable(tag: string, rows: string[][]): Promise<void> {
-    await PowerPoint.run(async (context) => {
+  async insertTable(tag: string, rows: string[][]): Promise<ShapeId> {
+    return PowerPoint.run(async (context) => {
       // In place of an empty placeholder selected, as wide as it
       const placeholder = await getEmptyPlaceholder(context);
       const fills =
@@ -604,9 +624,40 @@ export class PowerPointHost implements PresentationHost {
         width: fills ? placeholder.box.width : NEW_WIDTH * 1.5,
       });
       await setLink(context, shape, tag);
+      shape.load("id");
       if (fills) {
         shapes.getItem(placeholder.id).delete();
       }
+      await context.sync();
+      return { id: shape.id, slideId };
+    });
+  }
+
+  async recordSource(
+    { id, slideId }: ShapeId,
+    tag: string,
+    source: FileSource,
+  ): Promise<void> {
+    await PowerPoint.run(async (context) => {
+      const shape = context.presentation.slides
+        .getItem(slideId)
+        .shapes.getItem(id);
+      shape.load("altTextTitle");
+      const link = shape.tags.getItemOrNullObject(COMPONENT_TAG);
+      const recorded = shape.tags.getItemOrNullObject(SOURCES_TAG);
+      link.load("value");
+      recorded.load("value");
+      const values = await readShapeValues(context, shape);
+      // What it no longer shows needs no source
+      const shown = [readShapeTag(shape, link), ...values.map((v) => v.tag)];
+      const keys = shown.flatMap((t) => (t === null ? [] : [getSourceKey(t)]));
+      const sources = Object.fromEntries(
+        Object.entries(readShapeSources(recorded)).filter(([key]) =>
+          keys.includes(key),
+        ),
+      );
+      sources[getSourceKey(tag)] = source;
+      shape.tags.add(SOURCES_TAG, JSON.stringify(sources));
       await context.sync();
     });
   }
@@ -818,31 +869,6 @@ export class PowerPointHost implements PresentationHost {
     return null;
   }
 
-  async getSources(): Promise<string | null> {
-    return PowerPoint.run(async (context) => {
-      const prop =
-        context.presentation.properties.customProperties.getItemOrNullObject(
-          SOURCES_PROPERTY,
-        );
-      prop.load("value");
-      await context.sync();
-      return prop.isNullObject ? null : String(prop.value);
-    });
-  }
-
-  async setSources(json: string): Promise<void> {
-    await PowerPoint.run(async (context) => {
-      const props = context.presentation.properties.customProperties;
-      const prop = props.getItemOrNullObject(SOURCES_PROPERTY);
-      await context.sync();
-      if (!prop.isNullObject) {
-        prop.delete();
-      }
-      props.add(SOURCES_PROPERTY, json);
-      await context.sync();
-    });
-  }
-
   async setProject(project: LinkProject | null): Promise<void> {
     await PowerPoint.run(async (context) => {
       const props = context.presentation.properties.customProperties;
@@ -917,7 +943,7 @@ export class PowerPointHost implements PresentationHost {
     });
   }
 
-  async getSelectedLinks(local: LinkProject[]): Promise<LinkedShape[]> {
+  async getSelectedLinks(): Promise<LinkedShape[]> {
     return PowerPoint.run(async (context) => {
       const slides = context.presentation.slides;
       slides.load("items/id");
@@ -933,9 +959,13 @@ export class PowerPointHost implements PresentationHost {
       const links = shapes.items.map((shape) =>
         shape.tags.getItemOrNullObject(COMPONENT_TAG).load("value"),
       );
+      const recorded = shapes.items.map((shape) =>
+        shape.tags.getItemOrNullObject(SOURCES_TAG).load("value"),
+      );
       await context.sync();
       for (const [i, shape] of shapes.items.entries()) {
         const tag = readShapeTag(shape, links[i]);
+        const sources = readShapeSources(recorded[i]);
         if (tag === null) {
           if (!TEXT_SHAPE_TYPES.includes(shape.type)) {
             continue;
@@ -960,8 +990,9 @@ export class PowerPointHost implements PresentationHost {
                 slideNumber,
                 name: shape.name,
                 tag: value.tag,
-                component: getComponent(value.tag, local),
+                component: getComponent(value.tag),
                 inline: { index, text: value.text, start: at },
+                source: sources[getSourceKey(value.tag)] ?? null,
               });
             } catch {
               // A bad link shows when updating, with why
@@ -976,8 +1007,9 @@ export class PowerPointHost implements PresentationHost {
             slideNumber,
             name: shape.name,
             tag,
-            component: getComponent(tag, local),
+            component: getComponent(tag),
             isTable: shape.type === "Table",
+            source: sources[getSourceKey(tag)] ?? null,
           });
         } catch {
           // A bad link shows when updating, with why

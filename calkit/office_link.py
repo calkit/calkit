@@ -45,6 +45,7 @@ REQUEST_TYPES = (
     "office.deck",
     "office.readFile",
     "office.source",
+    "office.isFromProject",
     "office.addExportStage",
     "office.addPresentation",
     "office.findComponents",
@@ -68,6 +69,7 @@ CONCURRENT_REQUEST_TYPES = (
     "office.deck",
     "office.readFile",
     "office.source",
+    "office.isFromProject",
     "office.findComponents",
 )
 # How long a connection may sit idle, or take to start TLS
@@ -423,6 +425,9 @@ def get_reply(msg: dict) -> dict:
     - ``office.source``: what to record on a shape showing the file at
       ``path`` in a ``project``'s checkout, as
       ``calkit.presentations.get_file_source`` gives it.
+    - ``office.isFromProject``: whether what a deck shows from the project
+      ``linked`` names, by its URI, recorded as ``sources``, is from
+      ``project``'s checkout, e.g., since it was renamed.
     - ``office.addExportStage``: add a stage exporting the deck at ``path``
       to a PDF beside it.
     - ``office.addPresentation``: list the deck at ``path`` in the
@@ -463,6 +468,22 @@ def get_reply(msg: dict) -> dict:
             result = get_file_source(
                 get_project_path(wdir, msg.get("path"), "file"), wdir
             )
+        elif kind == "office.isFromProject":
+            from calkit.presentations import is_from_project, parse_project_uri
+
+            linked = parse_project_uri(str(msg.get("linked") or ""))
+            if linked is None:
+                raise ValueError("A project is needed")
+            sources = msg.get("sources")
+            result = {
+                "from_project": is_from_project(
+                    linked,
+                    [s for s in sources if isinstance(s, dict)]
+                    if isinstance(sources, list)
+                    else [],
+                    get_checkout_path(msg.get("project")),
+                )
+            }
         elif kind == "office.findComponents":
             result = find_deck_links(
                 get_checkout_path(msg.get("project")), msg.get("content")

@@ -1982,8 +1982,8 @@ def get_path_provenance(
 
     def get_stale_stages(stage: str) -> list[str]:
         # DVC only calls a stage out of date when its own inputs changed, so
-        # those it depends on are checked too, back to any that's frozen,
-        # which a run leaves alone
+        # one that depends on an out-of-date one is too, back to any that's
+        # frozen, which a run leaves alone
         makers: dict[str, set[str]] = {}
         reads: dict[str, list[str]] = {}
         for name in dict.fromkeys(list(lock_stages) + list(yaml_stages)):
@@ -2003,41 +2003,58 @@ def get_path_provenance(
                     else:
                         reads.setdefault(name, []).append(item)
         ck_stages = (ck_info.get("pipeline") or {}).get("stages") or {}
-        found = []
-        seen: set[str] = set()
-        todo = [
-            name
-            for name in dict.fromkeys(list(lock_stages) + list(yaml_stages))
-            if stage
-            in (
-                calkit.pipeline.get_shown_stage_name(name),
-                calkit.pipeline.get_calkit_stage_name(name),
-            )
-        ] or [stage]
-        while todo:
-            name = todo.pop(0)
-            if name in seen:
-                continue
-            seen.add(name)
+        # Whether each is, in the order they'd run
+        checked: dict[str, bool] = {}
+
+        def is_stale(name: str) -> bool:
             base = calkit.pipeline.get_calkit_stage_name(name)
             if (get_ck_stage(base) or {}).get("frozen"):
-                continue
+                return False
+            if name in checked:
+                return checked[name]
+            # Until it's known, in case one reads a folder it writes in
+            checked[name] = False
+            needed = {
+                maker
+                for dep in reads.get(name, [])
+                for made, names in makers.items()
+                if made == dep
+                or dep.startswith(made + "/")
+                or made.startswith(dep + "/")
+                for maker in names
+            }
+            stale_needed = [n for n in sorted(needed) if is_stale(n)]
             status = stage_statuses.get(
                 calkit.pipeline.get_shown_stage_name(name)
             )
-            if (status or {}).get("status") in ("stale", "not-run"):
-                # By the name it's run with, e.g., the Markdown stage for its
-                # PDF's
-                found.append(base if base in ck_stages else base.split("/")[0])
-            for dep in reads.get(name, []):
-                for made, names in makers.items():
-                    if (
-                        made == dep
-                        or dep.startswith(made + "/")
-                        or made.startswith(dep + "/")
-                    ):
-                        todo += sorted(names)
-        return list(dict.fromkeys(found))
+            stale = bool(stale_needed) or (status or {}).get("status") in (
+                "stale",
+                "not-run",
+            )
+            del checked[name]
+            checked[name] = stale
+            return stale
+
+        for name in dict.fromkeys(list(lock_stages) + list(yaml_stages)):
+            if stage in (
+                calkit.pipeline.get_shown_stage_name(name),
+                calkit.pipeline.get_calkit_stage_name(name),
+            ):
+                is_stale(name)
+        if not checked:
+            is_stale(stage)
+        # By the names they're run with, e.g., the Markdown stage for its
+        # PDF's
+        bases = [
+            calkit.pipeline.get_calkit_stage_name(name)
+            for name, stale in checked.items()
+            if stale
+        ]
+        return list(
+            dict.fromkeys(
+                b if b in ck_stages else b.split("/")[0] for b in bases
+            )
+        )
 
     def get_value() -> tuple[object, str | None]:
         try:
@@ -2100,7 +2117,8 @@ def get_path_provenance(
         "used_in": [],
         "stage_status": None,
         "stale_reason": None,
-        # Those to run for it to be up to date, including ones it's made from
+        # Those to run for it to be up to date, first to last, including ones
+        # it's made from
         "stale_stages": [],
         "copied_from": None,
         "copy_stage": None,

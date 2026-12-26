@@ -41,7 +41,7 @@ export const TABLE_KINDS: readonly ComponentKind[] = ["table", ...VALUES_KINDS];
 export type Names = Record<string, Record<string, [string, string | null]>>;
 
 /** The settings a link names its component with, in the order written. */
-export const SETTINGS = ["kind", "name", "key", "format"];
+export const SETTINGS = ["kind", "name", "key", "format", "rev"];
 
 /** A project as links name it: its hub's host, owner, and name. */
 export interface LinkProject {
@@ -77,8 +77,8 @@ export function isSameProject(a: LinkProject, b: LinkProject): boolean {
  * A figure, table, value, values, or result a link names, with a `name`
  * instead of a path until it's looked up, the part of its key that comes
  * from its name in `nameKey`, settings this version doesn't know in
- * `options`, and the project it names, or none for the one holding the
- * presentation.
+ * `options`, the project it names, or none for the one holding the
+ * presentation, and the version it's locked to in `rev`, if any.
  */
 export interface Component {
   kind: ComponentKind;
@@ -89,6 +89,7 @@ export interface Component {
   options?: [string, string][];
   project?: LinkProject | null;
   nameKey?: string | null;
+  rev?: string | null;
 }
 
 /** What a component is called in messages: its path, or else its name. */
@@ -120,6 +121,16 @@ export function normPath(path: string): string {
     return "/" + joined;
   }
   return joined || ".";
+}
+
+/** Whether a normalized path from the project stays in it. */
+function isInProject(path: string): boolean {
+  return !(
+    path.startsWith("/") ||
+    path.startsWith("../") ||
+    path === ".." ||
+    (path.length > 1 && path[1] === ":")
+  );
 }
 
 export function getExtension(path: string): string {
@@ -154,6 +165,7 @@ function getQuery(component: Component): string {
     ["name", component.name],
     ["key", key],
     ["format", component.format],
+    ["rev", component.rev],
   ];
   const parts = settings
     .filter((s): s is [string, string] => Boolean(s[1]))
@@ -201,15 +213,10 @@ export function getValueTag(
 
 /**
  * The component a link names, throwing for one that isn't Calkit's, one
- * without a kind, one to a project not in `local`, i.e., the one holding
- * the presentation, as it's called now or was when last updated, or a path
- * that leaves the project, since anyone who can edit a presentation can
- * link a shape.
+ * without a kind, or a path that leaves the project, since anyone who can
+ * edit a presentation can link a shape.
  */
-export function getComponent(
-  tag: string | null | undefined,
-  local: LinkProject[] = [],
-): Component {
+export function getComponent(tag: string | null | undefined): Component {
   const text = (tag ?? "").trim();
   if (!text.startsWith(TAG_PREFIX)) {
     throw new Error(`'${tag ?? ""}' isn't a Calkit link`);
@@ -254,6 +261,7 @@ export function getComponent(
   const name = known.name || null;
   const key = known.key || null;
   const format = known.format || null;
+  const rev = known.rev || null;
   // Each kind takes only the settings that say which one and how it shows
   const allowed = {
     figure: ["name"],
@@ -275,13 +283,6 @@ export function getComponent(
       `'${tag}' is a ${kind}, which takes no ${extra.join(" or ")}`,
     );
   }
-  if (project !== null && !local.some((p) => isSameProject(p, project!))) {
-    throw new Error(
-      `'${tag}' links to another project, ${getProjectUri(
-        project,
-      )}, which isn't supported yet`,
-    );
-  }
   let path: string;
   try {
     path = decodeURIComponent(rawPath);
@@ -298,19 +299,13 @@ export function getComponent(
           "name takes one",
       );
     }
-    return { kind: kind_, path: "", key, format, name, options, project };
+    return { kind: kind_, path: "", key, format, name, options, project, rev };
   }
   if (kind_ === "value" && key === null) {
     throw new Error(`'${tag}' names a value by path without a key`);
   }
   const norm = normPath(path.replace(/\\/g, "/"));
-  if (
-    !path ||
-    norm.startsWith("/") ||
-    norm.startsWith("../") ||
-    norm === ".." ||
-    (norm.length > 1 && norm[1] === ":")
-  ) {
+  if (!path || !isInProject(norm)) {
     throw new Error(`'${tag}' doesn't name a file in the project`);
   }
   return {
@@ -321,6 +316,7 @@ export function getComponent(
     name: null,
     options,
     project,
+    rev,
   };
 }
 
@@ -344,9 +340,15 @@ export function resolveComponent(
     );
   }
   const [path, nameKey] = found;
+  const norm = normPath(path.replace(/\\/g, "/"));
+  if (!isInProject(norm)) {
+    throw new Error(
+      `${component.kind} '${component.name}' is outside the project`,
+    );
+  }
   return {
     ...component,
-    path: normPath(path.replace(/\\/g, "/")),
+    path: norm,
     key: [nameKey, component.key].filter(Boolean).join(".") || null,
     nameKey,
   };
@@ -382,6 +384,89 @@ export const COMPONENT_TAG = "CALKIT_COMPONENT";
  * them, and which Calkit turns into fields, and fields into, on update.
  */
 export const INLINE_VALUES_TAG = "CALKIT_VALUES";
+
+/**
+ * The hidden shape tag recording what each file a shape shows was when it
+ * was put there, by its link, so a slide copied to another presentation
+ * still says where it's from.
+ */
+export const SOURCES_TAG = "CALKIT_SOURCES";
+
+/**
+ * What a file was when a shape showed it, as
+ * `calkit.presentations.get_file_source` gives it: its hash, the commit it's
+ * from, whether it differed from that, null if that isn't known, and the
+ * repo it's in, with the project's folder there, unless it's at the top.
+ */
+export interface FileSource {
+  sha256: string;
+  commit: string | null;
+  dirty: boolean | null;
+  git_repo_url?: string;
+  project_path?: string;
+}
+
+/** The sources a shape's tag records, by link, skipping bad ones. */
+export function readSources(
+  text: string | null | undefined,
+): Record<string, FileSource> {
+  let sources: unknown;
+  try {
+    sources = JSON.parse(text || "{}");
+  } catch {
+    return {};
+  }
+  if (
+    typeof sources !== "object" ||
+    sources === null ||
+    Array.isArray(sources)
+  ) {
+    return {};
+  }
+  return Object.fromEntries(
+    Object.entries(sources).filter(
+      ([, s]) =>
+        typeof s === "object" && s !== null && typeof s.sha256 === "string",
+    ),
+  );
+}
+
+/** A link as sources are recorded by, however it was written. */
+export function getSourceKey(tag: string): string {
+  try {
+    return getTag(getComponent(tag));
+  } catch {
+    return tag;
+  }
+}
+
+/**
+ * What a shape should record about the file it shows, given what it records
+ * already, or null to keep that, as
+ * `calkit.presentations.get_updated_source` decides it: it's kept while the
+ * content is the same, unless it doesn't say which commit or repo has it.
+ */
+export function getUpdatedSource(
+  recorded: FileSource | null,
+  current: FileSource,
+): FileSource | null {
+  const isCommitted = (s: FileSource) => Boolean(s.commit) && s.dirty === false;
+  if (recorded === null || recorded.sha256 !== current.sha256) {
+    return current;
+  }
+  if (isCommitted(current) && !isCommitted(recorded)) {
+    return current;
+  }
+  if (current.git_repo_url && !recorded.git_repo_url) {
+    const { git_repo_url, project_path } = current;
+    return {
+      ...recorded,
+      git_repo_url,
+      ...(project_path ? { project_path } : {}),
+    };
+  }
+  return null;
+}
 
 /**
  * A value in a sentence: its tag, the text it shows, and where that starts,

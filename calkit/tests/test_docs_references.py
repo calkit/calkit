@@ -58,7 +58,7 @@ def test_pipeline_reference_documents_nested_types(
     # Descriptions are what make the tables worth reading, so a model whose
     # fields have them must not render an empty column
     assert "Path to the output file or directory." in doc
-    assert "Name of a stage whose outputs are inputs to this one." in doc
+    assert "Name of a stage whose outputs are inputs to this one," in doc
 
 
 def test_descriptions_fall_back_to_the_base_class(

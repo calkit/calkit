@@ -292,6 +292,22 @@ def test_sync_google_docs_conflict(hub):
     assert "One dos three." in git("show", f"HEAD:{PATH}")
 
 
+def test_sync_google_docs_line_breaks(hub):
+    # A paragraph split with line breaks in Google Docs is exported as
+    # several, so taking one out is refused, saying why
+    hub.doc = FakeDoc(
+        ["# Methods", "One two.\x0b\x0bThree four.\x0b", "The end."]
+    )
+    run("new", "google-docs-sync", URL, PATH)
+    assert "One two.\n\nThree four.\n" in read()
+    before = hub.doc.to_markdown()
+    write(read().replace("Three four.\n", ""))
+    out = " ".join(run("sync", exit_code=1).split())
+    assert "(Three four.): it's part of a paragraph split with" in out, out
+    assert "(Shift+Enter)" in out
+    assert hub.doc.to_markdown() == before
+
+
 def test_sync_google_docs_refused(hub):
     """What stops a sync changes nothing on either side."""
     run("new", "google-docs-sync", URL, PATH)
@@ -972,7 +988,7 @@ def test_new_google_docs_sync(hub):
     }
 
     def save():
-        with open("calkit.yaml", "w") as f:
+        with open("calkit.yaml", "w", newline="\n") as f:
             calkit.ryaml.dump(ck_info, f)
         git("add", ".")
         git("commit", "-qm", "Add stage")
@@ -989,6 +1005,9 @@ def test_new_google_docs_sync(hub):
     out = run("new", "google-docs-sync", URL, PATH, "--overwrite")
     assert "Took docs/methods.md out of stage 'export'" in out
     assert "One two" in read()
+    # calkit.yaml keeps its LF endings, which on Windows it lost
+    with open("calkit.yaml", "rb") as f:
+        assert b"\r" not in f.read()
     info = calkit.load_calkit_info()
     assert info["pipeline"]["stages"]["export"]["outputs"] == [
         "docs/methods.pdf"

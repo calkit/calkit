@@ -91,65 +91,65 @@
     }
   },
   "latex-word-round-trip": {
-    "start_time": "2026-12-26T16:29:41.875000",
-    "end_time": "2026-12-26T16:30:18.441000",
+    "start_time": "2026-12-26T18:28:02.053000",
+    "end_time": "2026-12-26T18:28:20.505000",
     "environment": "pipeline",
-    "git_rev": "ab53b18be473845484304b1e0a75db102577fd24",
+    "git_rev": "e6a5882266506216d7571202a5d1ad5cb499b6ac",
     "git_dirty": false,
-    "dvc_lock_hash": "sha256:f752c6011475caa3b0fff4002a5b34ff5c1005a8f5e1f52bdf78b75fedc27525",
-    "calkit_version": "0.57.1.dev7+gab53b18be",
-    "calkit_git_rev": "ab53b18be473845484304b1e0a75db102577fd24",
+    "dvc_lock_hash": "sha256:93dcbb57c9646cb013cddb42cf31cb69c26fd71b8a8e95c794eb0bb1d30861d6",
+    "calkit_version": "0.57.1.dev17+ge6a588226",
+    "calkit_git_rev": "e6a5882266506216d7571202a5d1ad5cb499b6ac",
     "system": {
-      "machine_id": "5ccdd1910c0641b2af53aac32049f007",
-      "os": "Linux",
-      "os_version": "7.0.0-1024-azure",
-      "machine": "x86_64",
-      "processor": "",
-      "cpu_count": 4,
-      "memory_gb": 15.6
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.3.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
     },
     "requirements": {
       "apps": {
-        "libreoffice": "26.2.7.3",
-        "pandoc": "3.13"
+        "libreoffice": "26.8.3.1",
+        "pandoc": "3.14"
       }
     }
   },
   "latex-word-round-trip-docx-pdf": {
-    "start_time": "2026-12-22T19:18:07.371000",
-    "end_time": "2026-12-22T19:18:08.618000",
+    "start_time": "2026-12-26T18:28:20.505000",
+    "end_time": "2026-12-26T18:28:23.880000",
     "environment": "libreoffice",
-    "git_rev": "dc5203d75fcb619bbfbdf2379e94d6b2b2167b29",
+    "git_rev": "e6a5882266506216d7571202a5d1ad5cb499b6ac",
     "git_dirty": false,
-    "dvc_lock_hash": "sha256:4325ddfd7c6af178e9c07c374035190d25a05d01ddc654c66dbc0b9b66cfb9d7",
-    "calkit_version": "0.55.6.dev7+gdc5203d75",
-    "calkit_git_rev": "dc5203d75fcb619bbfbdf2379e94d6b2b2167b29",
+    "dvc_lock_hash": "sha256:ec22adcf203677393dc260a370c65e1bfa2da5b92699a11e506070fb7ea17f18",
+    "calkit_version": "0.57.1.dev17+ge6a588226",
+    "calkit_git_rev": "e6a5882266506216d7571202a5d1ad5cb499b6ac",
     "system": {
-      "machine_id": "5ccdd1910c0641b2af53aac32049f007",
-      "os": "Linux",
-      "os_version": "7.0.0-1024-azure",
-      "machine": "x86_64",
-      "processor": "",
-      "cpu_count": 4,
-      "memory_gb": 15.6
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.3.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
     }
   },
   "latex-word-round-trip-figure": {
-    "start_time": "2026-12-22T19:18:08.618000",
-    "end_time": "2026-12-22T19:18:10.401000",
-    "git_rev": "dc5203d75fcb619bbfbdf2379e94d6b2b2167b29",
+    "start_time": "2026-12-26T18:28:23.880000",
+    "end_time": "2026-12-26T18:28:24.955000",
+    "git_rev": "e6a5882266506216d7571202a5d1ad5cb499b6ac",
     "git_dirty": false,
-    "dvc_lock_hash": "sha256:52078d3f52a4b8dd5035288bfec5f8a35439603179cd437ef19255b82e06bb99",
-    "calkit_version": "0.55.6.dev7+gdc5203d75",
-    "calkit_git_rev": "dc5203d75fcb619bbfbdf2379e94d6b2b2167b29",
+    "dvc_lock_hash": "sha256:126fa943022a67121cf8506d4b1e82915ebe6ddbcb8e2fd186ef8494ce77b0da",
+    "calkit_version": "0.57.1.dev17+ge6a588226",
+    "calkit_git_rev": "e6a5882266506216d7571202a5d1ad5cb499b6ac",
     "system": {
-      "machine_id": "5ccdd1910c0641b2af53aac32049f007",
-      "os": "Linux",
-      "os_version": "7.0.0-1024-azure",
-      "machine": "x86_64",
-      "processor": "",
-      "cpu_count": 4,
-      "memory_gb": 15.6
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.3.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
     }
   },
   "one-pager-font": {

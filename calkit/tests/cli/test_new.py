@@ -2565,6 +2565,7 @@ def test_new_internal_release(tmp_dir):
 
 def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
     import shutil
+    import stat
 
     import calkit.dvc.zip
     import calkit.kits
@@ -2583,6 +2584,13 @@ def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
     def check_archive(zip_path: str, **kwargs) -> None:
         with zipfile.ZipFile(zip_path) as zipf:
             checked.append(zipf.namelist())
+
+    def remove_dir(dir_path: str) -> None:
+        # DVC's cache is read-only, which Windows won't delete
+        for root, _, file_names in os.walk(dir_path):
+            for file_name in file_names:
+                os.chmod(os.path.join(root, file_name), stat.S_IWRITE)
+        shutil.rmtree(dir_path)
 
     # A local repo stands in for the one on GitHub
     remote_dir = str(tmp_path / "remote.git")
@@ -2782,7 +2790,7 @@ def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
     for missing_path in ["data/raw.csv", small_zip_path]:
         os.remove(missing_path)
     for missing_dir in ["figures", ".dvc/cache"]:
-        shutil.rmtree(missing_dir)
+        remove_dir(missing_dir)
     res = release("-n", "v4.1", "figures/fig.pdf")
     assert res.exit_code == 0, res.stdout + res.stderr
     assert "Fetching files" in res.stdout
@@ -2798,7 +2806,7 @@ def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
     httpserver.clear_log()
     os.remove("data/raw.csv")
     for missing_dir in ["small", "figures", ".dvc/cache"]:
-        shutil.rmtree(missing_dir)
+        remove_dir(missing_dir)
     res = release("-n", "v4.2", "data", "small")
     assert res.exit_code == 0, res.stdout + res.stderr
     assert len(os.listdir("figures")) == 4
@@ -2810,7 +2818,7 @@ def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
     # One that isn't in the project's storage stops the release
     httpserver.clear_log()
     os.remove("data/raw.csv")
-    shutil.rmtree(".dvc/cache")
+    remove_dir(".dvc/cache")
     assert os.listdir("small") == ["a.txt"]
     shutil.move(str(tmp_path / "dvc-remote"), str(tmp_path / "dvc-remote-off"))
     res = release("-n", "v4.3", "data/raw.csv")

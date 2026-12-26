@@ -11744,6 +11744,17 @@ export const QuestionPublicSchema = {
       ],
       title: "Approach",
     },
+    rationale: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Rationale",
+    },
     answer: {
       anyOf: [
         {
@@ -11819,6 +11830,17 @@ export const QuestionPutSchema = {
         },
       ],
       title: "Approach",
+    },
+    rationale: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Rationale",
     },
     answer: {
       anyOf: [

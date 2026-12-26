@@ -280,6 +280,7 @@ def test_show_question(tmp_dir):
             "name": "effect",
             "hypothesis": "It improves performance.",
             "approach": "Score it.",
+            "rationale": "F1 agrees ({f1}).",
             "answer": "Accuracy is {acc}.",
             "evidence": [
                 {"kind": "figure", "path": "figures/performance.png"},
@@ -330,6 +331,10 @@ def test_show_question(tmp_dir):
     assert out == show("2")
     assert out.startswith("# 2. What is the effect?\n\n`H A V -`\n\n")
     assert "**Stages:** `metrics`\n\n**Answer:** Accuracy is 0.9.\n" in out
+    # Why the approach was chosen, rendered from the evidence like the rest
+    assert (
+        "**Approach:** Score it.\n\n**Rationale:** F1 agrees (0.8).\n" in out
+    )
     assert "## Evidence\n\n- Figure `figures/performance.png` *(missing" in out
     assert ": See the results section. *(missing" in out
     # A result's values are listed under it, with what they read

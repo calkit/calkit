@@ -507,7 +507,7 @@ def named_keys(ev: dict) -> dict[str, str]:
     return {}
 
 
-TEMPLATED_FIELDS = ("hypothesis", "approach", "answer", "notes")
+TEMPLATED_FIELDS = ("hypothesis", "approach", "rationale", "answer", "notes")
 
 
 def render_question(
@@ -581,7 +581,14 @@ def render_question(
 
 
 #: The parts of a question a document can quote.
-LATEX_FIELDS = ("question", "hypothesis", "approach", "answer", "notes")
+LATEX_FIELDS = (
+    "question",
+    "hypothesis",
+    "approach",
+    "rationale",
+    "answer",
+    "notes",
+)
 
 
 def latex_values(ck_info: dict, wdir: str | None = None) -> dict[str, str]:
@@ -922,6 +929,7 @@ _PROSE_FIELDS = (
     "question",
     "hypothesis",
     "approach",
+    "rationale",
     "answer",
     "notes",
     "explanation",

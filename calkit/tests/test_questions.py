@@ -1153,6 +1153,9 @@ def test_sign_offs_and_stages(tmp_dir):
         ("question", "Does  it?\n", "current", "current", None),
         ("approach", "Fit it.", "stale", "stale", "approach was edited"),
         ("approach", "Fit\n  it.", "current", "current", None),
+        # Why the approach was chosen is part of what a validation covers
+        ("rationale", "Faster.", "current", "stale", "question was edited"),
+        ("rationale", "Faster.\n", "current", "current", None),
         ("answer", "It\n\ndoes.", "current", "stale", "question was edited"),
         ("evidence", [explained, figure], "current", "stale", "was edited"),
         (
@@ -1444,6 +1447,7 @@ def test_latex_values(tmp_dir):
                 "name": "staging",
                 "question": "Does staging help?",
                 "hypothesis": "Where the surrogate\n  fits poorly.",
+                "rationale": "Its p is {p:.3f}.",
                 "answer": {
                     "if gain > 0": "Yes, by {gain:+.3f} (p {p:.3f}).",
                     "else": "No.",
@@ -1463,6 +1467,7 @@ def test_latex_values(tmp_dir):
     assert values["1.answer"] == values["staging.answer"]
     assert values["staging.answer"] == "Yes, by +0.253 (p 0.007)."
     assert values["staging.hypothesis"] == "Where the surrogate fits poorly."
+    assert values["staging.rationale"] == "Its p is 0.007."
     assert values["2.question"] == "Is this a bare question?"
     # Absent fields are left out rather than exposed as empty
     assert "3.answer" not in values and values["3.notes"] == "Needs a run."

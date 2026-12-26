@@ -16,7 +16,7 @@ import sys
 import tempfile
 import uuid
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from datetime import date as date_type
 from datetime import datetime, timedelta
@@ -3714,6 +3714,7 @@ def _build_questions_public(
     for number, q_ck in enumerate(questions_ck, start=1):
         hypothesis = q_ck.get("hypothesis") if isinstance(q_ck, dict) else None
         approach = q_ck.get("approach") if isinstance(q_ck, dict) else None
+        rationale = q_ck.get("rationale") if isinstance(q_ck, dict) else None
         answer = q_ck.get("answer") if isinstance(q_ck, dict) else None
         # Templates are filled from the question's own value evidence, so a
         # number in an answer is read out of the results file rather than
@@ -3728,6 +3729,7 @@ def _build_questions_public(
         )
         hypothesis = _render_template(hypothesis, values)
         approach = _render_template(approach, values)
+        rationale = _render_template(rationale, values)
         answer = _render_template(answer, values)
         evidence = _build_question_evidence(
             project=project,
@@ -3752,6 +3754,7 @@ def _build_questions_public(
                 question=app.index.extract_question_text(q_ck),
                 hypothesis=hypothesis,
                 approach=approach,
+                rationale=rationale,
                 answer=answer,
                 evidence=evidence,
                 verifications=[
@@ -3879,7 +3882,7 @@ def post_project_question(
 def _apply_question_update(
     existing: str | dict,
     req: "QuestionPut",
-    rendered_answer: str | None = None,
+    rendered: Mapping[str, str | None] | None = None,
 ) -> str | dict:
     """Apply a QuestionPut to a calkit.yaml question entry.
 
@@ -3887,10 +3890,12 @@ def _apply_question_update(
     empty hypothesis/answer/evidence so calkit.yaml stays clean), and collapses
     back to a bare string when only the question text remains.
 
-    ``rendered_answer`` is what the editor was shown for a conditional
-    answer; sending it back unchanged keeps the conditional rather than
-    freezing it to the branch that currently holds.
+    ``rendered`` maps a templated field, e.g., ``answer`` or ``rationale``,
+    to the text the editor was shown for it. Sending that back unchanged
+    keeps the template, e.g., ``{beta:.2f}`` or a conditional answer, rather
+    than freezing it to the values or branch that hold today.
     """
+    rendered = rendered or {}
     if isinstance(existing, str):
         question: dict = {"question": existing}
     elif isinstance(existing, dict):
@@ -3899,21 +3904,19 @@ def _apply_question_update(
         raise HTTPException(422, "Invalid question entry")
     if req.question:
         question["question"] = req.question
-    if req.hypothesis:
-        question["hypothesis"] = req.hypothesis
-    else:
+    if not req.hypothesis:
         question.pop("hypothesis", None)
-    if "approach" in req.model_fields_set:
-        if req.approach:
-            question["approach"] = req.approach
-        else:
-            question.pop("approach", None)
-    unchanged = calkit.questions.is_conditional(question.get("answer")) and (
-        req.answer == rendered_answer
-    )
+    elif req.hypothesis != rendered.get("hypothesis"):
+        question["hypothesis"] = req.hypothesis
+    for field in ("approach", "rationale"):
+        if field in req.model_fields_set:
+            if not getattr(req, field):
+                question.pop(field, None)
+            elif getattr(req, field) != rendered.get(field):
+                question[field] = getattr(req, field)
     if not req.answer:
         question.pop("answer", None)
-    elif not unchanged:
+    elif req.answer != rendered.get("answer"):
         question["answer"] = req.answer
     evidence = []
     for ev in req.evidence:
@@ -3982,22 +3985,36 @@ def put_project_question(
         raise HTTPException(404, "Question not found")
     idx = number - 1
     existing = ck_questions[idx]
-    rendered_answer = None
-    if isinstance(existing, dict) and calkit.questions.is_conditional(
-        existing.get("answer")
-    ):
-        rendered_answer = _render_template(
-            existing["answer"],
-            _evidence_values(
-                project=project,
-                repo=repo,
-                ref=None,
-                evidence_ck=existing.get("evidence") or [],
-                cache={},
-            ),
+    # What the editor was shown for each templated field, so one sent back
+    # unchanged keeps its template
+    templated = (
+        {
+            field: existing[field]
+            for field in ("hypothesis", "approach", "rationale", "answer")
+            if isinstance(existing.get(field), dict)
+            or "{" in str(existing.get(field) or "")
+        }
+        if isinstance(existing, dict)
+        else {}
+    )
+    values = (
+        _evidence_values(
+            project=project,
+            repo=repo,
+            ref=None,
+            evidence_ck=existing.get("evidence") or [],
+            cache={},
         )
+        if templated
+        else {}
+    )
     ck_questions[idx] = _apply_question_update(
-        existing, req, rendered_answer=rendered_answer
+        existing,
+        req,
+        rendered={
+            field: _render_template(text, values)
+            for field, text in templated.items()
+        },
     )
     ck_info["questions"] = ck_questions
     ryaml.dump(ck_info, Path(repo.working_dir, "calkit.yaml"))

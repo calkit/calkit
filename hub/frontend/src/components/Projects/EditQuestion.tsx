@@ -82,6 +82,7 @@ interface EditQuestionForm {
   question: string
   hypothesis: string
   approach: string
+  rationale: string
   answer: string
   evidence: EvidenceRow[]
 }
@@ -165,6 +166,7 @@ const EditQuestion = ({
       question: "",
       hypothesis: "",
       approach: "",
+      rationale: "",
       answer: "",
       evidence: [],
     },
@@ -182,6 +184,7 @@ const EditQuestion = ({
       question: question.question,
       hypothesis: question.hypothesis ?? "",
       approach: question.approach ?? "",
+      rationale: question.rationale ?? "",
       answer: question.answer ?? "",
       evidence: (question.evidence ?? []).map((ev) => ({
         selection:
@@ -211,6 +214,7 @@ const EditQuestion = ({
           question: data.question,
           hypothesis: data.hypothesis,
           approach: data.approach,
+          rationale: data.rationale,
           answer: data.answer,
           evidence: data.evidence.flatMap((row): QuestionEvidencePost[] => {
             const parsed = parseSelection(row.selection)
@@ -333,6 +337,14 @@ const EditQuestion = ({
               id="approach"
               {...register("approach")}
               placeholder="How the question is answered, in one sentence"
+            />
+          </FormControl>
+          <FormControl mb={4}>
+            <FormLabel htmlFor="rationale">Rationale</FormLabel>
+            <Textarea
+              id="rationale"
+              {...register("rationale")}
+              placeholder="Why this approach over the alternatives, citing their results"
             />
           </FormControl>
           <FormControl mb={4}>

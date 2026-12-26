@@ -179,7 +179,10 @@ def show_question(
             lines.append("**Stages:** " + ", ".join(f"`{s}`" for s in v))
         elif k == "name":
             lines.append(f"**Name:** `{v}`")
-        elif k in ("hypothesis", "approach", "answer") and v is not None:
+        elif (
+            k in ("hypothesis", "approach", "rationale", "answer")
+            and v is not None
+        ):
             sep = "\n\n" if isinstance(v, dict) else " "
             lines.append(f"**{k.capitalize()}:**{sep}{text(v)}")
     evidence = [ev for ev in out.get("evidence") or [] if isinstance(ev, dict)]

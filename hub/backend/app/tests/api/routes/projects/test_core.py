@@ -2396,6 +2396,7 @@ def test_get_project_questions_checks_sign_offs(
     question = {
         "question": "Does it work?",
         "approach": "Run it.",
+        "rationale": "Nothing else runs.",
         "answer": "Yes.",
         "verifications": [
             {"by": ada, "date": "2026-10-04", "notes": "Read run.py."}
@@ -2427,6 +2428,7 @@ def test_get_project_questions_checks_sign_offs(
     # Editing the answer makes the validation stale, but not the
     # verification, since the approach and stages didn't change
     assert now["approach"] == "Run it."
+    assert now["rationale"] == "Nothing else runs."
     assert [s["status"] for s in now["verifications"]] == ["current"]
     assert now["verifications"][0]["by"] == "Ada"
     assert now["verifications"][0]["notes"] == "Read run.py."
@@ -2732,11 +2734,11 @@ def test_apply_question_update_builds_object() -> None:
     conditional = {"if p < 0.05": "yes", "else": "no"}
     existing = {"question": "q?", "answer": conditional}
     out = _apply_question_update(
-        existing, QuestionPut(answer="no"), rendered_answer="no"
+        existing, QuestionPut(answer="no"), rendered={"answer": "no"}
     )
     assert isinstance(out, dict) and out["answer"] == conditional
     out = _apply_question_update(
-        existing, QuestionPut(answer="maybe"), rendered_answer="no"
+        existing, QuestionPut(answer="maybe"), rendered={"answer": "no"}
     )
     assert isinstance(out, dict) and out["answer"] == "maybe"
     # The approach is kept when not sent, so an older client can't clear
@@ -2753,6 +2755,41 @@ def test_apply_question_update_builds_object() -> None:
     assert isinstance(out, dict) and out["approach"] == "Fit it."
     out = _apply_question_update(signed, QuestionPut(approach=""))
     assert isinstance(out, dict) and "approach" not in out
+    # The rationale too
+    reasoned = {**signed, "rationale": "Detrending gives the same."}
+    out = _apply_question_update(reasoned, QuestionPut())
+    assert isinstance(out, dict)
+    assert out["rationale"] == "Detrending gives the same."
+    out = _apply_question_update(reasoned, QuestionPut(rationale="Faster."))
+    assert isinstance(out, dict) and out["rationale"] == "Faster."
+    out = _apply_question_update(reasoned, QuestionPut(rationale=""))
+    assert isinstance(out, dict) and "rationale" not in out
+    # A templated rationale sent back as it rendered keeps its template,
+    # e.g., after an unrelated edit, while an edited one replaces it, as do
+    # the other templated fields
+    templated = {
+        "question": "q?",
+        "hypothesis": "Above {beta:.1f}",
+        "rationale": "Detrending gives {beta:.2f}",
+        "answer": "Yes, {beta:.2f}",
+    }
+    shown = {
+        "hypothesis": "Above 1.0",
+        "rationale": "Detrending gives 1.05",
+        "answer": "Yes, 1.05",
+    }
+    out = _apply_question_update(
+        templated, QuestionPut(question="q, fixed?", **shown), rendered=shown
+    )
+    assert isinstance(out, dict) and out["question"] == "q, fixed?"
+    for field in ("hypothesis", "rationale", "answer"):
+        assert out[field] == templated[field]
+    edited = {**shown, "rationale": "Detrending gives 1.1"}
+    out = _apply_question_update(
+        templated, QuestionPut(**edited), rendered=shown
+    )
+    assert isinstance(out, dict) and out["rationale"] == "Detrending gives 1.1"
+    assert out["answer"] == templated["answer"]
 
 
 def test_apply_question_update_figure_evidence_drops_key() -> None:

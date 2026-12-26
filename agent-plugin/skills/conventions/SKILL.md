@@ -335,6 +335,35 @@ Research in a Calkit project is organized around the `questions` list in
 
 See the Calkit docs on questions for the full evidence schema.
 
+<!-- TODO: needs human review -->
+
+### Keeping the analysis checkable
+
+Work an agent does is hard to check when its choices and results live
+only in the conversation. So:
+
+- **Record questions as they come up.** When the user asks something in
+  the session that the analysis answers, e.g., "is the result the same with
+  another dataset?", record it with `calkit new question`, answer it from
+  pipeline evidence, and don't leave the answer only in the chat.
+- **Run alternatives in the pipeline, and say why one won.** When choosing
+  between methods, datasets, or settings, run each as a stage, e.g., with
+  `iterate_over`, and write the question's `rationale`: why the approach was
+  chosen over the alternatives, citing their results with placeholders.
+  Promote a one-off check to a stage before citing it.
+- **Write every derived number to a results file.** Answers and papers
+  can't do arithmetic, so a stage should write each number they cite,
+  e.g., a ratio, a share as a fraction, or a trend per decade, to JSON,
+  not only to formatted Markdown.
+- **Cite numbers in documents rather than typing them.** Use
+  `\ckvalue` in LaTeX, e.g., `\ckvalue[.2f]{results/metrics.json}{rmse}`,
+  so the document follows the pipeline, and every number in it leads to the
+  stage that computed it.
+- **Keep `CLAUDE.md` or `AGENTS.md` for orientation.** Say how to
+  understand the project and where its status lives, e.g., `calkit status`,
+  `calkit list questions`, and `calkit show question`, rather than copying
+  results into it, where they go stale.
+
 ## Version control conventions
 
 - Source code and small outputs: tracked with Git

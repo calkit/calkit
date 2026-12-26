@@ -211,9 +211,10 @@ def from_questions(
 ) -> None:
     """Write the project's questions and answers as a LaTeX command.
 
-    Each question's text, hypothesis, answer, and notes are rendered from
-    their evidence and exposed as, e.g., ``\\questions[staging.answer]``,
-    keyed by the question's ``name`` or its 1-based position.
+    Each question's text, hypothesis, approach, rationale, answer, and notes
+    are rendered from their evidence and exposed as, e.g.,
+    ``\\questions[staging.answer]``, keyed by the question's ``name`` or its
+    1-based position.
     """
     import json2latex
 

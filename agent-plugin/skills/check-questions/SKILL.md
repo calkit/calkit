@@ -46,8 +46,8 @@ Deterministic, done by `calkit check questions` — never re-derive by hand:
   question's stages, their definitions or what `dvc.lock` lists as their
   dependencies, has changed since the commit that added it;
 - no validation is stale, i.e., neither the question, its hypothesis,
-  approach, or answer, nor its evidence has changed since the commit that
-  added it;
+  approach, rationale, or answer, nor its evidence has changed since the
+  commit that added it;
 - which pipeline stages are behind each question's evidence, upstream
   first, listed by `calkit check questions --verbose` and
   `calkit show question <n>`;
@@ -59,6 +59,8 @@ Deterministic, done by `calkit check questions` — never re-derive by hand:
   reported as `unattributed` and does not fail the check. A file inside a
   directory a stage lists as an output is produced by that stage.
 
+<!-- TODO: needs human review: the rationale item of this list -->
+
 Judgment, done here — the check reads paths and hashes, and cannot read a
 sentence:
 
@@ -66,6 +68,9 @@ sentence:
   this skill exists and what a validation vouches for;
 - **does the `approach` describe what the stages implement**, which is what
   a verification vouches for;
+- **does the `rationale` rest on evidence**, i.e., are the alternatives it
+  compares the approach with run by the pipeline and cited, or only
+  described;
 - does the answer still follow from the evidence, given what changed;
 - are numbers retyped into the prose that should be `{name}` placeholders;
 - does a claim resting on a threshold use a conditional answer, with a

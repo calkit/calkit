@@ -5265,7 +5265,11 @@ def run(
                     raise_error(f"Pipeline compilation failed: {e}")
             _warn_rewritten_line_endings()
         # Initialize DVC repo if necessary
-        from dvc.exceptions import NotDvcRepoError
+        from dvc.exceptions import (
+            NotDvcRepoError,
+            OutputDuplicationError,
+            OverlappingOutputPathsError,
+        )
 
         # With nothing for DVC to run, e.g., a project with no pipeline
         # whose Markdown only shows values, it needn't become a DVC repo
@@ -5298,6 +5302,15 @@ def run(
             # A DVC repo can hold pipelines Calkit doesn't declare, e.g., a
             # nested dvc.yaml, which DVC still runs
             nothing_for_dvc = False
+        if single_item and not (pipeline or all_pipelines or nothing_for_dvc):
+            # DVC skips the graph for a single item. Still check that its
+            # expanded outputs do not collide, without planning any stages.
+            try:
+                with calkit.dvc.get_dvc_repo() as repo:
+                    _ = repo.index.outs_trie
+            except (OutputDuplicationError, OverlappingOutputPathsError) as e:
+                os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
+                raise_error(str(e))
         # The pipeline as just compiled can reach stages the last one
         # didn't, e.g., through an input just added
         if gate_stage_names is not None and not nothing_for_dvc:

@@ -2938,7 +2938,7 @@ export type GithubReleasePost = {
   /**
    * Kind
    */
-  kind?: string
+  kind?: string | null
   /**
    * Paths
    */
@@ -7226,7 +7226,7 @@ export type ReleaseListItem = {
   /**
    * Path
    */
-  path?: string | null
+  path?: string | Array<string> | null
   /**
    * Description
    */

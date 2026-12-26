@@ -287,32 +287,46 @@ option.
 Large files are uploaded in parts straight to CaltechDATA's storage, since a
 single request that big would be refused by the proxy in front of its API.
 
-## Releasing files to GitHub
+## Releasing to GitHub
 
 <!-- TODO: needs human review -->
 
-To share specific versions of files without archiving them,
-e.g., starter files for a workshop,
-release them to the project's GitHub repo with `--to github`:
+To keep a version of something without archiving it,
+e.g., a draft of a paper going out for internal review,
+release it to the project's GitHub repo with `--to github`:
 
 ```sh
-calkit new release \
-    --name workshop/2026 \
-    --to github \
-    starter-paper.zip starter-analysis.zip
+calkit new release --name paper-v1 --to github --kit paper/paper.pdf
 ```
 
 This creates a GitHub release named for its tag,
 with each file attached for download and each folder zipped,
 and records it in `calkit.yaml` with the project's other releases.
+`--kit` and `--pipeline` work as they do for any release of a file:
+the first embeds what makes the file in the copy that's attached,
+and the second attaches an archive of what builds it beside it.
+
+Several paths can be released at once, but not with `--kit` or `--pipeline`,
+e.g., a paper and its dataset with no code,
+for a challenge to train a better model on the data:
+
+```sh
+calkit new release \
+    --name challenge-v1 \
+    --to github \
+    paper/paper.pdf data/train.parquet
+```
+
 A GitHub release has no DOI,
 so nothing is added to the references or `CITATION.cff`,
 and no authors or license are asked for.
+When there's something to cite, e.g., at submission,
+release to an archival service as above.
 Unless the whole project is released, i.e., with `.` as the path,
 it isn't marked as the repo's latest release;
 add `--github-latest` to mark it.
-Files Calkit can't tell the kind of, or several at once,
-are released with the kind `misc`, unless `--kind` says otherwise.
+A release of several paths, or of a file Calkit can't tell the kind of,
+is recorded with no kind, unless `--kind` gives one.
 
 Calkit uses the GitHub token from `calkit config set github_token`,
 the `GITHUB_TOKEN` environment variable,

@@ -701,13 +701,13 @@ def test_post_github_release(
     )
     repo = SimpleNamespace(working_dir=str(tmp_path))
     contents = {
-        "starter.zip": ContentsItem(
-            name="starter.zip",
-            path="starter.zip",
+        "paper.pdf": ContentsItem(
+            name="paper.pdf",
+            path="paper.pdf",
             type="file",
             size=6,
             in_repo=True,
-            content=base64.b64encode(b"zipped").decode(),
+            content=base64.b64encode(b"%PDF").decode(),
         ),
         "data/big.csv": ContentsItem(
             name="big.csv",
@@ -744,7 +744,7 @@ def test_post_github_release(
     assert not github.post.called
     # If a file fails to upload, the draft is deleted and nothing recorded
     uploads_work = False
-    resp = post({"name": "ws", "paths": ["starter.zip"]})
+    resp = post({"name": "ws", "paths": ["paper.pdf"]})
     assert resp.status_code == 502
     assert github.delete.call_args.args[0].endswith("/releases/7")
     assert not github.patch.called
@@ -757,8 +757,8 @@ def test_post_github_release(
     resp = post(
         {
             "name": "ws",
-            "paths": ["starter.zip", "data/big.csv"],
-            "description": "Starter files.",
+            "paths": ["paper.pdf", "data/big.csv"],
+            "description": "For review.",
         }
     )
     assert resp.status_code == 200
@@ -768,11 +768,11 @@ def test_post_github_release(
         "tag_name": "ws",
         "target_commitish": "a" * 40,
         "name": "ws",
-        "body": "Starter files.",
+        "body": "For review.",
         "draft": True,
     }
     assert [(u.kwargs["params"], u.kwargs["data"]) for u in uploads] == [
-        ({"name": "starter.zip"}, b"zipped"),
+        ({"name": "paper.pdf"}, b"%PDF"),
         ({"name": "big.csv"}, b"a,b"),
     ]
     assert github.patch.call_args.kwargs["json"] == {
@@ -783,18 +783,28 @@ def test_post_github_release(
     assert commit.called
     with open(tmp_path / "calkit.yaml") as f:
         release = ryaml.load(f)["releases"]["ws"]
-    assert release["kind"] == "misc"
+    assert "kind" not in release
     assert release["publisher"] == "github"
     assert release["url"] == release_url
-    assert release["path"] == "starter.zip"
-    assert release["paths"] == ["starter.zip", "data/big.csv"]
-    assert release["description"] == "Starter files."
+    assert release["path"] == ["paper.pdf", "data/big.csv"]
+    assert release["description"] == "For review."
     # A name is used once, and an unknown kind is refused
-    resp = post({"name": "ws", "paths": ["starter.zip"]})
+    resp = post({"name": "ws", "paths": ["paper.pdf"]})
     assert resp.status_code == 409
-    resp = post({"name": "v2", "paths": ["starter.zip"], "kind": "nope"})
+    resp = post({"name": "v2", "paths": ["paper.pdf"], "kind": "nope"})
     assert resp.status_code == 422
-    # One can be marked as the repo's latest
-    resp = post({"name": "v2", "paths": ["starter.zip"], "make_latest": True})
+    # One can be given a kind and marked as the repo's latest
+    resp = post(
+        {
+            "name": "v2",
+            "paths": ["paper.pdf"],
+            "kind": "publication",
+            "make_latest": True,
+        }
+    )
     assert resp.status_code == 200
     assert github.patch.call_args.kwargs["json"]["make_latest"] == "true"
+    with open(tmp_path / "calkit.yaml") as f:
+        release = ryaml.load(f)["releases"]["v2"]
+    assert release["kind"] == "publication"
+    assert release["path"] == "paper.pdf"

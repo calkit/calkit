@@ -93,7 +93,6 @@ ReleaseKind = Literal[
     "presentation",
     "software",
     "model",
-    "misc",
 ]
 
 
@@ -781,7 +780,9 @@ def post_github_release(
         raise HTTPException(
             400, "This project isn't connected to a GitHub repository."
         )
-    if release_in.kind not in get_args(ReleaseKind):
+    if release_in.kind is not None and release_in.kind not in get_args(
+        ReleaseKind
+    ):
         raise HTTPException(422, f"Unknown release kind '{release_in.kind}'")
     existing = session.exec(
         select(Release)
@@ -950,9 +951,12 @@ def post_github_release(
         )
     release_url = published.json().get("html_url")
     releases[release_in.name] = CkRelease(
-        kind=cast(ReleaseKind, release_in.kind),
-        path=release_in.paths[0],
-        paths=release_in.paths if len(release_in.paths) > 1 else None,
+        kind=cast(ReleaseKind | None, release_in.kind),
+        path=(
+            release_in.paths
+            if len(release_in.paths) > 1
+            else release_in.paths[0]
+        ),
         git_rev=git_rev,
         publisher="github",
         url=release_url,

@@ -5752,6 +5752,8 @@ def new_release(
     to = to.lower()
     path = paths[0] if paths else "."
     to_github = to == "github" and not internal_release
+    # An archival service gives a DOI to cite, and needs a record to match
+    archived = not internal_release and not to_github
     if paths and len(paths) > 1:
         if not to_github:
             raise_error(
@@ -5760,6 +5762,8 @@ def new_release(
             )
         if "." in paths:
             raise_error("A project release can't include other paths")
+        if include_pipeline or embed_kit:
+            raise_error("--pipeline and --kit take one path")
     if github_latest and not to_github:
         raise_error("--github-latest only applies with --to github")
     if to_github:
@@ -5770,10 +5774,6 @@ def new_release(
         # GitHub makes a release from a tag it has
         if no_push and not dry_run:
             raise_error("A GitHub release pushes its tag; drop --no-push")
-        if include_pipeline or embed_kit:
-            raise_error(
-                "--pipeline and --kit aren't supported for GitHub releases"
-            )
     dotenv.load_dotenv()
     ck_info = calkit.load_calkit_info()
     releases = ck_info.get("releases", {})
@@ -5812,26 +5812,26 @@ def new_release(
                 pathlib.Path(path).as_posix(),
             )
         if release_kind is None:
-            # Files of no one kind, or of none Calkit knows, are released
-            # to GitHub as they are; an archive's record needs a kind
-            if to_github and (detected_kind is None or len(paths or []) > 1):
-                detected_kind = "misc"
-            if detected_kind is None:
+            # Several paths are of no one kind
+            if len(paths or []) > 1:
+                detected_kind = None
+            # A file of no kind Calkit knows is only released to GitHub,
+            # as it is
+            if detected_kind is None and not to_github:
                 raise_error(
                     f"Could not determine release kind for path '{path}'; "
                     "define it in calkit.yaml as a dataset, figure, "
-                    "publication, presentation, software, or misc artifact, "
-                    "or pass --kind"
+                    "publication, presentation, or software artifact, or "
+                    "pass --kind"
                 )
             release_kind = detected_kind
-    if release_kind not in [
+    if release_kind is not None and release_kind not in [
         "project",
         "publication",
         "figure",
         "dataset",
         "presentation",
         "software",
-        "misc",
     ]:
         raise_error(f"Unknown release type '{release_kind}'")
     # External (archival) releases require a valid service and access token;
@@ -6001,7 +6001,7 @@ def new_release(
             if include_pipeline:
                 typer.echo(f"Pruning project to what builds {path}")
                 try:
-                    overrides, paths = calkit.releases.prune_for_stage(
+                    overrides, zipped_paths = calkit.releases.prune_for_stage(
                         ck_info, pipeline_stage
                     )
                 except Exception as e:
@@ -6010,14 +6010,16 @@ def new_release(
                         f"'{pipeline_stage}': {e}"
                     )
             elif is_zip:
-                paths = calkit.releases.ls_files() if path == "." else [path]
+                zipped_paths = (
+                    calkit.releases.ls_files() if path == "." else [path]
+                )
             else:
-                paths = []
+                zipped_paths = []
             if is_zip:
                 typer.echo(f"Archiving {path} to {stored_path_posix}")
                 calkit.releases.zip_paths(
                     stored_path,
-                    paths,
+                    zipped_paths,
                     overrides=overrides
                     | {"CALKIT-RELEASE.md": release_readme},
                 )
@@ -6054,7 +6056,7 @@ def new_release(
             add_to_repo([stored_path], to=storage)
     elif to_github:
         # Only the record is kept in the project: files go to GitHub as they
-        # are, and folders zipped
+        # are, or carrying a kit, and folders zipped
         project_name = calkit.detect_project_name(prepend_owner=False)
         url = f"{github_url}/releases/tag/{name}"
         with tempfile.TemporaryDirectory() as asset_dir:
@@ -6079,6 +6081,20 @@ def new_release(
                 elif os.path.isfile(release_path):
                     asset_name = os.path.basename(release_path)
                     asset_path = release_path
+                    if embed_kit:
+                        asset_path = os.path.join(asset_dir, asset_name)
+                        if not dry_run:
+                            typer.echo(f"Embedding kit in {asset_name}")
+                            try:
+                                calkit.kits.write_copy(
+                                    release_path,
+                                    asset_path,
+                                    up_to_date=True,
+                                    ck_info=ck_info,
+                                    allow_uncommitted=False,
+                                )
+                            except ValueError as e:
+                                raise_error(str(e))
                 else:
                     raise_error(
                         f"Release path '{release_path}' does not exist"
@@ -6088,6 +6104,46 @@ def new_release(
                         "More than one released path would be named "
                         f"'{asset_name}' on GitHub"
                     )
+                asset_paths[asset_name] = asset_path
+            # What builds the path goes up beside it, checked by running it
+            if include_pipeline:
+                asset_name = (
+                    f"{project_name}-{name}".replace("/", "-") + ".zip"
+                )
+                if asset_name in asset_paths:
+                    raise_error(
+                        f"'{path}' and its pipeline would both be named "
+                        f"'{asset_name}' on GitHub"
+                    )
+                asset_path = os.path.join(asset_dir, asset_name)
+                if not dry_run:
+                    typer.echo(f"Pruning project to what builds {path}")
+                    try:
+                        (
+                            pipeline_overrides,
+                            pipeline_paths,
+                        ) = calkit.releases.prune_for_stage(
+                            ck_info, pipeline_stage
+                        )
+                    except Exception as e:
+                        raise_error(
+                            f"Failed to prune project for stage "
+                            f"'{pipeline_stage}': {e}"
+                        )
+                    typer.echo(f"Archiving pipeline to {asset_name}")
+                    calkit.releases.zip_paths(
+                        asset_path,
+                        pipeline_paths,
+                        overrides=pipeline_overrides
+                        | {"CALKIT-RELEASE.md": release_readme},
+                    )
+                    typer.echo("Checking extracted release archive")
+                    try:
+                        calkit.releases.check_project_release_archive(
+                            asset_path, verbose=verbose
+                        )
+                    except Exception as e:
+                        raise_error(str(e))
                 asset_paths[asset_name] = asset_path
             if dry_run:
                 typer.echo(
@@ -6200,9 +6256,9 @@ def new_release(
                 shutil.copy2(path, release_files_dir)
             # Check that this artifact actually exists
             artifact_key = (
-                release_kind + "s"
-                if release_kind != "software"
-                else release_kind
+                "software"
+                if release_kind == "software"
+                else f"{release_kind}s"
             )
             artifacts = ck_info.get(artifact_key, [])
             title = None
@@ -6586,8 +6642,7 @@ def new_release(
 
     release = Release(
         kind=release_kind,  # type: ignore
-        path=path,
-        paths=paths if paths and len(paths) > 1 else None,
+        path=paths if paths and len(paths) > 1 else path,
         git_rev=git_rev,
         calkit_version=calkit.__version__,
         date=release_date,
@@ -6604,7 +6659,6 @@ def new_release(
     ck_info["releases"] = releases
     # Create/update CITATION.cff file, preserving existing authors
     # A GitHub release has no DOI to cite
-    archived = not internal_release and not to_github
     if release_kind == "project" and archived:
         cff = calkit.releases.create_citation_cff(
             ck_info=ck_info,
@@ -6704,8 +6758,9 @@ def new_release(
     else:
         typer.echo(f"Would have created release:\n{release}")
     # Commit with Git
+    kind_text = f"{release_kind} " if release_kind else ""
     if not dry_run and calkit.git.get_staged_files() and not no_commit:
-        repo.git.commit(["-m", f"Create new {release_kind} release {name}"])
+        repo.git.commit(["-m", f"Create new {kind_text}release {name}"])
     # Push with Git
     if will_push:
         repo.git.push(["origin", repo.active_branch.name, "--tags"])
@@ -6726,7 +6781,7 @@ def new_release(
             )
             typer.echo(f"Created GitHub release at: {resp['url']}")
             # TODO: Upload assets for GitHub release if they're not too big?
-    typer.echo(f"New {release_kind} release {name} successfully created")
+    typer.echo(f"New {kind_text}release {name} successfully created")
     return release
 
 

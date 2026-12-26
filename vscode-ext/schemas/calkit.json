@@ -12746,22 +12746,17 @@
           "type": "boolean"
         },
         "kind": {
-          "enum": [
-            "project",
-            "publication",
-            "dataset",
-            "figure",
-            "presentation",
-            "software",
-            "model",
-            "misc"
-          ],
-          "title": "Kind",
-          "type": "string"
-        },
-        "path": {
           "anyOf": [
             {
+              "enum": [
+                "project",
+                "publication",
+                "dataset",
+                "figure",
+                "presentation",
+                "software",
+                "model"
+              ],
               "type": "string"
             },
             {
@@ -12769,10 +12764,14 @@
             }
           ],
           "default": null,
-          "title": "Path"
+          "description": "What the release is of, if one kind of thing, e.g., not several files.",
+          "title": "Kind"
         },
-        "paths": {
+        "path": {
           "anyOf": [
+            {
+              "type": "string"
+            },
             {
               "items": {
                 "type": "string"
@@ -12784,8 +12783,8 @@
             }
           ],
           "default": null,
-          "description": "Every released path, for a release of more than one, e.g., to GitHub; ``path`` is the first.",
-          "title": "Paths"
+          "description": "A list if more than one path was released.",
+          "title": "Path"
         },
         "publisher": {
           "anyOf": [
@@ -12839,9 +12838,6 @@
           "title": "Url"
         }
       },
-      "required": [
-        "kind"
-      ],
       "title": "Release",
       "type": "object"
     },

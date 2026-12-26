@@ -90,7 +90,10 @@ def create_bibtex(
 
 
 def create_release_readme(
-    release_kind: str, name: str, git_rev: str, title: str | None = None
+    release_kind: str | None,
+    name: str,
+    git_rev: str,
+    title: str | None = None,
 ) -> str:
     """Describe a release and what produced it, for whoever opens it later.
 
@@ -102,6 +105,8 @@ def create_release_readme(
     # artifact separately when the release is of something more specific
     if release_kind == "project":
         what = f"This is project release {name}"
+    elif release_kind is None:
+        what = f"This is from project release {name}"
     else:
         what = f"This is the {release_kind} from project release {name}"
     return (
@@ -619,7 +624,6 @@ def find_artifact(path: str, ck_info: dict) -> tuple[str | None, dict | None]:
         "figures": "figure",
         "presentations": "presentation",
         "software": "software",
-        "misc": "misc",
     }
     target = os.path.normpath(path)
     for collection, kind in collections.items():

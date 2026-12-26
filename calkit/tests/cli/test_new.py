@@ -2504,7 +2504,9 @@ def test_new_internal_release(tmp_dir):
     assert "Cannot tell if release" not in result.stderr
 
 
-def test_new_github_release(tmp_dir, monkeypatch, httpserver):
+def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
+    import calkit.kits
+
     def get_requests(method: str) -> list:
         return [req for req, _ in httpserver.log if req.method == method]
 
@@ -2513,37 +2515,30 @@ def test_new_github_release(tmp_dir, monkeypatch, httpserver):
             ["git", "ls-remote", remote_dir], text=True
         )
 
+    def release(*args: str):
+        return runner.invoke(app, ["new", "release", "--to", "github", *args])
+
+    def check_archive(zip_path: str, **kwargs) -> None:
+        with zipfile.ZipFile(zip_path) as zipf:
+            checked.append(zipf.namelist())
+
     # A local repo stands in for the one on GitHub
-    remote_dir = os.path.abspath("../remote.git")
-    subprocess.check_call(
-        [
-            "calkit",
-            "new",
-            "project",
-            ".",
-            "--title",
-            "Test project",
-            "--name",
-            "test-project",
-        ]
-    )
-    with open("starter.zip", "wb") as f:
-        f.write(b"zipped starter")
-    os.makedirs("data/raw")
-    with open("data/raw/values.csv", "w") as f:
-        f.write("a,b\n1,2\n")
-    subprocess.check_call(["git", "add", "-A"])
-    subprocess.check_call(["git", "commit", "-m", "Add files"])
-    subprocess.check_call(["git", "init", "--bare", remote_dir])
+    remote_dir = str(tmp_path / "remote.git")
     github_url = "https://github.com/test-owner/test-project"
-    subprocess.check_call(["git", "remote", "add", "origin", github_url])
-    subprocess.check_call(
-        ["git", "config", f"url.{remote_dir}.insteadOf", github_url]
-    )
+    for cmd in [
+        ["git", "init", "-q", "--bare", remote_dir],
+        ["git", "remote", "set-url", "origin", github_url],
+        ["git", "config", f"url.{remote_dir}.insteadOf", github_url],
+    ]:
+        subprocess.check_call(cmd)
     monkeypatch.setenv(
         "CALKIT_GITHUB_API_URL", httpserver.url_for("").rstrip("/")
     )
     monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+    checked: list[list[str]] = []
+    monkeypatch.setattr(
+        calkit.releases, "check_project_release_archive", check_archive
+    )
     releases_path = "/repos/test-owner/test-project/releases"
     httpserver.expect_request(releases_path, method="POST").respond_with_json(
         {
@@ -2553,113 +2548,117 @@ def test_new_github_release(tmp_dir, monkeypatch, httpserver):
     )
     httpserver.expect_request(
         f"{releases_path}/7", method="PATCH"
-    ).respond_with_json({"html_url": f"{github_url}/releases/tag/ws/2026"})
+    ).respond_with_json({"html_url": f"{github_url}/releases/tag/some-tag"})
     httpserver.expect_request(
         f"{releases_path}/7", method="DELETE"
     ).respond_with_data("", status=204)
     upload = httpserver.expect_request("/upload", method="POST")
     upload.respond_with_json({"state": "uploaded"}, status=201)
-    release_cmd = ["calkit", "new", "release"]
-    # Only a GitHub release takes several paths or is marked latest, and it
-    # can't skip the push
+    # Only a GitHub release takes several paths or is marked latest; it
+    # can't skip the push, and a kit or pipeline goes with one path
     for args in (
-        ["starter.zip", "data", "--to", "zenodo", "--name", "ws/2026"],
-        ["starter.zip", "--to", "github", "--name", "ws/2026", "--no-push"],
-        ["starter.zip", "--internal", "--name", "x", "--github-latest"],
+        ["--to", "zenodo", "-n", "v0", "scripts/make.py", "figures"],
+        ["-n", "v0", "--no-push", "scripts/make.py"],
+        ["--internal", "-n", "v0", "--github-latest", "scripts/make.py"],
+        ["-n", "v0", "--kit", "figures/fig.pdf", "figures/fig.svg"],
+        ["-n", "v0", "--pipeline", "figures/fig.pdf", "figures/fig.svg"],
     ):
-        assert subprocess.run([*release_cmd, *args]).returncode != 0
+        assert release(*args).exit_code != 0
     assert not httpserver.log
     # A dry run doesn't tag, push, or upload
-    subprocess.check_call(
-        [*release_cmd, "starter.zip", "--to", "github", "-n", "x", "--dry-run"]
-    )
+    res = release("-n", "v0", "--dry-run", "scripts/make.py")
+    assert res.exit_code == 0, res.stdout
     assert not httpserver.log
     assert not git.Repo().tags
     # A file is uploaded as it is and a folder zipped, to a draft that's
     # published once both are there, without becoming the repo's latest
-    subprocess.check_call(
-        [
-            *release_cmd,
-            "starter.zip",
-            "data",
-            "--to",
-            "github",
-            "--name",
-            "ws/2026",
-            "--desc",
-            "Starter files.",
-        ]
+    res = release(
+        "-n", "review/1", "--desc", "For review.", "scripts/make.py", "figures"
     )
+    assert res.exit_code == 0, res.stdout
     created = get_requests("POST")[0]
     assert created.json == {
-        "tag_name": "ws/2026",
-        "name": "ws/2026",
-        "body": "Starter files.",
+        "tag_name": "review/1",
+        "name": "review/1",
+        "body": "For review.",
         "draft": True,
     }
     uploads = get_requests("POST")[1:]
-    assert [req.args["name"] for req in uploads] == ["starter.zip", "data.zip"]
-    assert uploads[0].data == b"zipped starter"
+    assert [req.args["name"] for req in uploads] == ["make.py", "figures.zip"]
+    with open("scripts/make.py", "rb") as f:
+        assert uploads[0].data == f.read()
     assert uploads[0].headers["Authorization"] == "Bearer test-token"
     with zipfile.ZipFile(io.BytesIO(uploads[1].data)) as zipf:
-        assert "data/raw/values.csv" in zipf.namelist()
+        assert "figures/fig.pdf" in zipf.namelist()
     assert get_requests("PATCH")[0].json == {
         "draft": False,
         "make_latest": "false",
     }
     assert not get_requests("DELETE")
     ck_info = calkit.load_calkit_info()
-    release = ck_info["releases"]["ws/2026"]
-    # Files of no kind Calkit knows are released as they are
-    assert release["kind"] == "misc"
-    assert release["publisher"] == "github"
-    assert release["path"] == "starter.zip"
-    assert release["paths"] == ["starter.zip", "data"]
-    assert release["url"] == f"{github_url}/releases/tag/ws/2026"
-    assert release["doi"] is None
+    recorded = ck_info["releases"]["review/1"]
+    # Several paths are of no one kind, and are recorded as a list
+    assert recorded["kind"] is None
+    assert recorded["path"] == ["scripts/make.py", "figures"]
+    assert recorded["publisher"] == "github"
+    assert recorded["url"] == f"{github_url}/releases/tag/some-tag"
+    assert recorded["doi"] is None
     # Nothing to cite, so no reference or citation file
     assert "references" not in ck_info
     assert not os.path.exists("CITATION.cff")
     # The tag and the commit recording the release are both pushed
     repo = git.Repo()
-    assert "refs/tags/ws/2026" in get_remote_refs()
+    assert "refs/tags/review/1" in get_remote_refs()
     assert repo.head.commit.hexsha in get_remote_refs()
     assert not repo.is_dirty()
-    # One can be given a kind and marked as the repo's latest
+    # A file of no kind Calkit knows is released with none, and a release
+    # can be marked as the repo's latest
     httpserver.clear_log()
-    subprocess.check_call(
-        [
-            *release_cmd,
-            "data",
-            "--to",
-            "github",
-            "--name",
-            "v1",
-            "--kind",
-            "dataset",
-            "--github-latest",
-        ]
-    )
+    res = release("-n", "v1", "--github-latest", "scripts/make.py")
+    assert res.exit_code == 0, res.stdout
     assert get_requests("PATCH")[0].json == {
         "draft": False,
         "make_latest": "true",
     }
-    assert calkit.load_calkit_info()["releases"]["v1"]["kind"] == "dataset"
+    recorded = calkit.load_calkit_info()["releases"]["v1"]
+    assert recorded["kind"] is None
+    assert recorded["path"] == "scripts/make.py"
+    # A file can go up carrying its kit
+    httpserver.clear_log()
+    res = release("-n", "v2", "--kit", "figures/fig.pdf")
+    assert res.exit_code == 0, res.stdout
+    uploads = get_requests("POST")[1:]
+    assert [req.args["name"] for req in uploads] == ["fig.pdf"]
+    with open(tmp_path / "fig.pdf", "wb") as f:
+        f.write(uploads[0].data)
+    assert calkit.kits.read(str(tmp_path / "fig.pdf")) is not None
+    assert calkit.kits.read("figures/fig.pdf") is None
+    assert calkit.load_calkit_info()["releases"]["v2"]["kind"] == "figure"
+    # Or beside an archive of what builds it, checked before it's uploaded
+    httpserver.clear_log()
+    res = release("-n", "v3", "--pipeline", "figures/fig.pdf")
+    assert res.exit_code == 0, res.stdout
+    uploads = get_requests("POST")[1:]
+    assert [req.args["name"] for req in uploads] == [
+        "fig.pdf",
+        "kit-test-v3.zip",
+    ]
+    assert len(checked) == 1
+    assert {"calkit.yaml", "scripts/make.py"} <= set(checked[0])
+    with zipfile.ZipFile(io.BytesIO(uploads[1].data)) as zipf:
+        assert zipf.namelist() == checked[0]
+    assert calkit.load_calkit_info()["releases"]["v3"]["includes_pipeline"]
     # If a file fails to upload, the draft, the tag, and the record all go
     httpserver.clear_log()
     upload.respond_with_json({"message": "Too big"}, status=422)
-    failed = subprocess.run(
-        [*release_cmd, "starter.zip", "--to", "github", "--name", "ws/2027"],
-        capture_output=True,
-        text=True,
-    )
-    assert failed.returncode != 0
-    assert "Failed to upload starter.zip" in failed.stderr
+    res = release("-n", "v4", "scripts/make.py")
+    assert res.exit_code != 0
+    assert "Failed to upload make.py" in res.stdout + res.stderr
     assert len(get_requests("DELETE")) == 1
     assert not get_requests("PATCH")
-    assert "ws/2027" not in [t.name for t in git.Repo().tags]
-    assert "ws/2027" not in get_remote_refs()
-    assert "ws/2027" not in calkit.load_calkit_info()["releases"]
+    assert "v4" not in [t.name for t in git.Repo().tags]
+    assert "v4" not in get_remote_refs()
+    assert "v4" not in calkit.load_calkit_info()["releases"]
 
 
 def test_new_release_publish_empty_pids(tmp_dir, monkeypatch, httpserver):

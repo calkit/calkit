@@ -405,7 +405,8 @@ class ReleaseListItem(BaseModel):
     source: Literal["hub", "calkit"]
     name: str
     kind: str | None = None
-    path: str | None = None
+    # A list if more than one path was released.
+    path: str | list[str] | None = None
     description: str | None = None
     git_ref: str | None = None
     git_rev: str | None = None
@@ -478,7 +479,8 @@ class GithubReleasePost(SQLModel):
     """
 
     name: str = Field(min_length=1, max_length=255)
-    kind: str = "misc"
+    # None if the files are of no one kind.
+    kind: str | None = None
     paths: list[str] = Field(min_length=1, max_length=20)
     description: str | None = None
     # If None, defaults to the project's default branch HEAD.

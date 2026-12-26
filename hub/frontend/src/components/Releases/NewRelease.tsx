@@ -305,11 +305,11 @@ const NewRelease = ({
         project_name: projectName,
         githubReleasePost: {
           name: data.name,
-          // Several files, or one picked here, are of no one kind
+          // Several files, or one picked here, are of no known kind
           kind:
             githubPaths.length === 1 && githubPaths[0] === defaultPath
               ? kind
-              : "misc",
+              : null,
           paths: githubPaths,
           description: data.description || null,
           make_latest: data.makeLatest,
@@ -497,8 +497,9 @@ const NewRelease = ({
 
             {mode === "github" ? (
               <Text fontSize="sm" color="gray.600" mb={4}>
-                Attach files to a GitHub release at the latest commit, to hand
-                out specific versions. Nothing is archived, so there's no DOI.
+                Attach files to a GitHub release at the latest commit, e.g., a
+                draft for internal review. Nothing is archived, so there's no
+                DOI.
               </Text>
             ) : mode === "create" ? (
               <Text fontSize="sm" color="gray.600" mb={4}>

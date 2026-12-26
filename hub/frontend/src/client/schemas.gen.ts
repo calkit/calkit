@@ -5094,9 +5094,15 @@ export const GithubReleasePostSchema = {
       title: "Name",
     },
     kind: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Kind",
-      default: "misc",
     },
     paths: {
       items: {
@@ -12642,6 +12648,12 @@ export const ReleaseListItemSchema = {
       anyOf: [
         {
           type: "string",
+        },
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
         },
         {
           type: "null",

@@ -369,7 +369,7 @@ def create_citation_cff(
     # Get DOIs from ck_info releases
     ids = []
     for rname, release in ck_info.get("releases", {}).items():
-        if release.get("kind") == "project" and "doi" in release:
+        if release.get("kind") == "project" and release.get("doi"):
             ids.append(
                 {
                     "description": f"Release {rname}",
@@ -957,10 +957,13 @@ def prune_for_stage(
     for the project files that describe the pipeline, since those need their
     dropped stages removed rather than being copied verbatim.
     """
+    import copy
     import io
 
     import calkit.pipeline
 
+    # Only the archive's copy of the project is pruned, not the caller's
+    ck_info = copy.deepcopy(ck_info)
     required_stages = calkit.pipeline.get_upstream_stages(stage_name)
 
     def is_required(name: str) -> bool:

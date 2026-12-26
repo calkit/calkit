@@ -5895,6 +5895,7 @@ def new_release(
     if (
         kind_given
         and artifact is None
+        and path != "."
         and len(paths or []) == 1
         and release_kind
         in ["publication", "dataset", "figure", "presentation"]
@@ -5924,9 +5925,7 @@ def new_release(
     # A project archive with no pipeline isn't run, as in
     # check_project_release_archive, so its requirements don't matter here.
     has_pipeline = bool(ck_info.get("pipeline")) or os.path.isfile("dvc.yaml")
-    if include_pipeline or (
-        path == "." and not internal_release and has_pipeline
-    ):
+    if include_pipeline or (path == "." and archived and has_pipeline):
         typer.echo("Checking project requirements")
         # Variables the project sets itself can meet its requirements, as
         # they do for 'calkit run'
@@ -6180,8 +6179,10 @@ def new_release(
                         release_description or f"Release {name}",
                     ]
                 )
+                tag_pushed = False
                 try:
                     repo.git.push(["origin", f"refs/tags/{name}"])
+                    tag_pushed = True
                     typer.echo("Creating GitHub release")
                     url = calkit.github.create_release(
                         "/".join(str(github_url).rstrip("/").split("/")[-2:]),
@@ -6200,11 +6201,21 @@ def new_release(
                             else github_latest
                         ),
                     )["html_url"]
-                except Exception as e:
+                except BaseException as e:
                     repo.git.tag(["-d", name])
-                    repo.git.push(
-                        ["origin", f":refs/tags/{name}"], with_exceptions=False
-                    )
+                    # A tag already on the remote, which the push above
+                    # was refused for, isn't this release's to remove
+                    if tag_pushed:
+                        try:
+                            repo.git.push(["origin", f":refs/tags/{name}"])
+                        except Exception:
+                            warn(
+                                f"Couldn't remove tag {name} from the "
+                                "remote; delete it before trying again"
+                            )
+                    # An interrupt cleans up like a failure, then stops
+                    if not isinstance(e, Exception):
+                        raise
                     raise_error(f"Failed to create GitHub release: {e}")
                 typer.echo(f"Created GitHub release at: {url}")
     else:
@@ -6285,7 +6296,9 @@ def new_release(
                     else f"{release_kind}s"
                 )
                 for a in ck_info.get(artifact_key, []):
-                    if a.get("path") == path:
+                    if os.path.normpath(a.get("path", "")) == os.path.normpath(
+                        path
+                    ):
                         artifact = a
                         title = artifact.get("title")
                         break
@@ -6792,7 +6805,17 @@ def new_release(
     if not dry_run and calkit.git.get_staged_files() and not no_commit:
         repo.git.commit(["-m", f"Create new {kind_text}release {name}"])
     # Push with Git
-    if will_push:
+    if will_push and to_github:
+        # Its tag is already up, and no other local tag is its to push
+        try:
+            repo.git.push(["origin", repo.active_branch.name])
+        except Exception as e:
+            warn(
+                f"Released to GitHub, but couldn't push the commit recording "
+                f"it to {repo.active_branch.name}: {e}\nPush it, e.g., "
+                "through a pull request if the branch is protected."
+            )
+    elif will_push:
         repo.git.push(["origin", repo.active_branch.name, "--tags"])
         # Now create GitHub release (external releases only)
         if archived and not no_github_release:

@@ -83,9 +83,10 @@ def create_release(
     it's downloaded as, and return it. It's titled with its tag unless
     ``title`` is given.
 
-    It's a draft until every file is uploaded, and deleted if one fails, so
-    a release is never published with files missing. Unless ``make_latest``
-    is given, GitHub decides whether it's the repo's latest.
+    It's a draft until every file is uploaded, and deleted if one fails or
+    the upload is interrupted, so a release is never published with files
+    missing. Unless ``make_latest`` is given, GitHub decides whether it's
+    the repo's latest.
     """
     release = post(
         f"/repos/{repo_name}/releases",
@@ -123,7 +124,7 @@ def create_release(
             ),
         )
         return published
-    except Exception:
+    except BaseException:
         try:
             delete(release_path, as_json=False)
         except Exception:

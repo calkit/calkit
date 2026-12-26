@@ -2615,20 +2615,33 @@ def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
     upload.respond_with_json({"state": "uploaded"}, status=201)
     # Only a GitHub release takes several paths or is marked latest; it
     # can't skip the push, and a kit or pipeline goes with one path
-    for args in (
-        ["--to", "zenodo", "-n", "v0", "scripts/make.py", "figures"],
-        ["-n", "v0", "--no-push", "scripts/make.py"],
-        ["--internal", "-n", "v0", "--github-latest", "scripts/make.py"],
-        ["-n", "v0", "--kit", "figures/fig.pdf", "figures/fig.svg"],
-        ["-n", "v0", "--pipeline", "figures/fig.pdf", "figures/fig.svg"],
+    two_figures = ["figures/fig.pdf", "figures/fig.svg"]
+    for args, message in (
+        (
+            ["--to", "zenodo", "-n", "v0", "scripts/make.py", "figures"],
+            "takes more than one path",
+        ),
+        (["-n", "v0", "--no-push", "scripts/make.py"], "drop --no-push"),
+        (
+            ["--internal", "-n", "v0", "--github-latest", "scripts/make.py"],
+            "only applies with --to github",
+        ),
+        (["-n", "v0", "--kit", *two_figures], "take one path"),
+        (["-n", "v0", "--pipeline", *two_figures], "take one path"),
     ):
-        assert release(*args).exit_code != 0
+        res = release(*args)
+        assert res.exit_code != 0
+        assert message in " ".join((res.stdout + res.stderr).split())
     assert not httpserver.log
-    # A dry run doesn't tag, push, or upload
-    res = release("-n", "v0", "--dry-run", "scripts/make.py")
+    # A dry run doesn't tag, push, upload, or change the project
+    res = release(
+        "-n", "v0", "--dry-run", "--kind", "dataset", "scripts/make.py"
+    )
     assert res.exit_code == 0, res.stdout
     assert not httpserver.log
     assert not git.Repo().tags
+    assert not git.Repo().is_dirty()
+    assert "releases" not in calkit.load_calkit_info()
     # A file is uploaded as it is and a folder zipped, to a draft that's
     # published once both are there, without becoming the repo's latest
     res = release(
@@ -2729,11 +2742,11 @@ def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
     assert get_requests("POST")[0].json["name"] == "Kit test v3.1"
     assert calkit.load_calkit_info()["releases"]["v3.1"]["kind"] == "project"
     httpserver.clear_log()
-    res = release("-n", "v3.2", "--no-github-latest", ".")
+    res = release("-n", "v3.2", "--no-github-latest", "--kind", "dataset", ".")
     assert res.exit_code == 0, res.stdout
     assert get_requests("PATCH")[0].json["make_latest"] == "false"
     # Several paths can be given a kind, but which one is of that kind
-    # can't be told, so none is declared as one
+    # can't be told, so none is declared as one, and neither is the project
     res = release(
         "-n", "v4", "--kind", "dataset", "scripts/make.py", "figures"
     )
@@ -2741,17 +2754,49 @@ def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
     ck_info = calkit.load_calkit_info()
     assert ck_info["releases"]["v4"]["kind"] == "dataset"
     assert "datasets" not in ck_info
-    # If a file fails to upload, the draft, the tag, and the record all go
+    # If a file fails to upload, the draft, the tag, and the record all go,
+    # and the path it was given a kind for isn't declared
     httpserver.clear_log()
     upload.respond_with_json({"message": "Too big"}, status=422)
-    res = release("-n", "v5", "scripts/make.py")
+    res = release("-n", "v5", "--kind", "dataset", "scripts/make.py")
     assert res.exit_code != 0
     assert "Failed to upload make.py" in res.stdout + res.stderr
     assert len(get_requests("DELETE")) == 1
     assert not get_requests("PATCH")
     assert "v5" not in [t.name for t in git.Repo().tags]
     assert "v5" not in get_remote_refs()
-    assert "v5" not in calkit.load_calkit_info()["releases"]
+    ck_info = calkit.load_calkit_info()
+    assert "v5" not in ck_info["releases"]
+    assert "datasets" not in ck_info
+    upload.respond_with_json({"state": "uploaded"}, status=201)
+    # A tag someone else put on the remote stops the release, and is left
+    # there
+    httpserver.clear_log()
+    head_sha = git.Repo().head.commit.hexsha
+    subprocess.check_call(
+        ["git", "--git-dir", remote_dir, "tag", "v6", head_sha]
+    )
+    res = release("-n", "v6", "scripts/make.py")
+    assert res.exit_code != 0
+    assert not httpserver.log
+    assert "refs/tags/v6" in get_remote_refs()
+    assert "v6" not in [t.name for t in git.Repo().tags]
+    # If the branch can't be pushed, e.g., it's behind or protected, the
+    # release is still published and recorded here, with a warning, and
+    # only its own tag goes up
+    subprocess.check_call(["git", "commit", "--allow-empty", "-m", "Other"])
+    branch = git.Repo().active_branch.name
+    subprocess.check_call(["git", "push", "-q", "origin", branch])
+    subprocess.check_call(["git", "reset", "-q", "--hard", "HEAD~1"])
+    subprocess.check_call(["git", "tag", "private-backup"])
+    res = release("-n", "v7", "scripts/make.py")
+    assert res.exit_code == 0, res.stdout
+    assert "couldn't push" in res.stdout + res.stderr
+    assert get_requests("PATCH")[0].json["draft"] is False
+    assert "v7" in calkit.load_calkit_info()["releases"]
+    assert "refs/tags/v7" in get_remote_refs()
+    assert "private-backup" not in get_remote_refs()
+    assert git.Repo().head.commit.hexsha not in get_remote_refs()
 
 
 def test_new_release_publish_empty_pids(tmp_dir, monkeypatch, httpserver):
@@ -3508,6 +3553,13 @@ def test_release_with_pipeline(tmp_dir):
         assert len(zip_names) == 1
         zip_path = os.path.join(".calkit/releases/v1", zip_names[0])
         assert checked == [zip_path]
+        # Only the archive's copy of the project is pruned, not the project
+        stages = calkit.load_calkit_info()["pipeline"]["stages"]
+        assert set(stages) == {"upstream", "target", "unrelated"}
+        assert set(calkit.load_calkit_info()["environments"]) == {
+            "used",
+            "unused",
+        }
         # --pipeline on a project release is redundant, not an error
         res = runner.invoke(
             app,

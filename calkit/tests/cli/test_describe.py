@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 from unittest.mock import MagicMock, patch
 
 from typer.testing import CliRunner
@@ -435,3 +436,234 @@ def test_describe_file(kit_project, tmp_path):
         res = runner.invoke(app, ["describe", "file", path])
         assert res.exit_code != 0
         assert message in res.stdout + str(res.stderr)
+
+
+def test_describe_file_stages(tmp_dir):
+    import dvc.repo
+
+    import calkit.dvc
+
+    def describe(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["calkit", "describe", "file", "--all", *args],
+            capture_output=True,
+            text=True,
+        )
+
+    def write_stages() -> None:
+        ck_info = calkit.load_calkit_info()
+        ck_info["pipeline"] = {"stages": stages}
+        with open("calkit.yaml", "w") as f:
+            calkit.ryaml.dump(ck_info, f)
+
+    subprocess.check_call(["calkit", "init"])
+    with open("data.csv", "w") as f:
+        f.write("x\n1\n")
+    # The same in Windows' shell as in others
+    py = f'"{sys.executable}" -c'
+    stages: dict = {
+        "clean": {
+            "kind": "command",
+            "environment": "_system",
+            "command": (
+                f"{py} \"open('clean.csv', 'w').write(open('data.csv')"
+                '.read())"'
+            ),
+            "inputs": ["data.csv"],
+            "outputs": ["clean.csv"],
+        },
+        "summarize": {
+            "kind": "command",
+            "environment": "_system",
+            "command": (
+                f'{py} "import json; '
+                "json.dump({'n': 1}, open('results.json', 'w'))\""
+            ),
+            "inputs": ["clean.csv"],
+            "outputs": ["results.json"],
+        },
+        "each": {
+            "kind": "command",
+            "environment": "_system",
+            "command": f"{py} \"open('{{n}}.txt', 'w').write('{{n}}')\"",
+            "iterate_over": [{"arg_name": "n", "values": ["x", "y"]}],
+            "outputs": ["{n}.txt"],
+        },
+    }
+    write_stages()
+    subprocess.check_call(["calkit", "run"])
+    # The value, that it's current, and each stage behind it, nearest first,
+    # down to the data nothing records the origin of
+    res = describe("results.json", "--key", "n")
+    assert res.returncode == 0, res.stderr
+    out = res.stdout
+    assert out.startswith(
+        "results.json: not declared in calkit.yaml\nn = 1\n"
+        "Made by stage: summarize\nUp to date\n"
+    )
+    assert out.index("Stage summarize") < out.index("Stage clean")
+    assert "Makes: clean.csv" in out
+    assert "Inputs:\n    clean.csv: from stage clean" in out
+    assert "data.csv: origin not defined" in out
+    assert " UTC, " in out
+    # Only its own stage is described without --all
+    out = subprocess.check_output(
+        ["calkit", "describe", "file", "results.json"], text=True
+    )
+    assert "Stage summarize" in out and "Stage clean" not in out
+    assert "Stages upstream (add --all to describe them):\n  clean\n" in out
+    # Complete for agents, with nothing else on stdout
+    chain = json.loads(describe("results.json", "-k", "n", "--json").stdout)
+    assert chain["value"] == 1 and chain["up_to_date"] is True
+    assert chain["status_error"] is None
+    assert [s["name"] for s in chain["stages"]] == ["summarize", "clean"]
+    assert chain["stages"][1]["last_run"]["git_rev"]
+    # A key that isn't there is an error naming those that are
+    res = describe("results.json", "--key", "nope")
+    assert res.returncode != 0
+    assert "No key 'nope' in results.json; it has n" in res.stderr
+    # An iteration's command is as it ran
+    out = describe("x.txt").stdout
+    assert "Stage each@x (command)" in out
+    assert "write('x')" in out and "{n}" not in out
+    assert "Command: calkit" not in out
+    # What a stage's source is, or reads it, rather than what makes it
+    out = describe("data.csv").stdout
+    assert "Read by stage: clean" in out
+    # Whether it's up to date isn't said if it can't be checked, e.g., while
+    # another process holds DVC's lock
+    with open("data.csv", "w") as f:
+        f.write("x\n2\n")
+    dvc_repo = calkit.dvc.get_dvc_repo()
+    try:
+        with dvc.repo.lock_repo(dvc_repo):
+            res = describe("results.json")
+            chain = json.loads(describe("results.json", "--json").stdout)
+    finally:
+        dvc_repo.close()
+    assert "Couldn't check whether it's up to date" in res.stderr
+    assert "Status unknown" in res.stdout and "Up to date" not in res.stdout
+    assert chain["up_to_date"] is None and chain["status_error"]
+    # A change upstream says what changed, and what's waiting on it
+    out = describe("results.json").stdout
+    assert "\nOut of date: waiting on clean.csv\n" in out
+    assert "  Out of date: data.csv modified" in out
+    assert "data.csv: origin not defined; modified" in out
+    # Something read now that wasn't when it last ran is new, not modified,
+    # and the stage making it is followed
+    stages["summarize"]["inputs"].append("x.txt")
+    write_stages()
+    out = describe("results.json").stdout
+    assert "Out of date: x.txt new since last run" in out
+    assert "x.txt: from stage each@x; new since last run" in out
+    assert "Stage each@x" in out
+    stages["summarize"]["inputs"].remove("x.txt")
+    # A frozen stage whose inputs changed says what did, and that running
+    # the pipeline won't remake it, and so does what's made after it
+    stages["clean"]["frozen"] = True
+    write_stages()
+    out = describe("results.json").stdout
+    assert (
+        "\nOut of date: made from outputs of frozen stage clean, which "
+        "`calkit run` won't remake without --force\n"
+    ) in out
+    assert (
+        "  Frozen: inputs changed since its outputs were made (data.csv); "
+        "only `calkit run clean --force` remakes them"
+    ) in out
+    assert "waiting on" not in out
+    chain = json.loads(describe("results.json", "--json").stdout)
+    summarize, clean = chain["stages"]
+    assert summarize["after_frozen"] == ["clean"] and not summarize["frozen"]
+    assert clean["frozen"] and clean["frozen_changes"] == ["data.csv"]
+    del stages["clean"]["frozen"]
+    write_stages()
+    subprocess.check_call(["calkit", "run"])
+    # An output that isn't here may only need pulling
+    os.remove("clean.csv")
+    out = describe("clean.csv").stdout
+    assert "Missing: clean.csv; `calkit pull` may be all it needs" in out
+    # So may a frozen stage's, whose inputs haven't changed, so --force isn't
+    # what it needs
+    stages["clean"]["frozen"] = True
+    write_stages()
+    out = describe("clean.csv").stdout
+    assert "Missing: clean.csv; `calkit pull` may be all it needs" in out
+    assert "--force" not in out
+    assert "--force" not in describe("results.json").stdout
+    del stages["clean"]["frozen"]
+    # Only what changed in a folder is modified, not all that's in it
+    os.makedirs("src/more")
+    for name in ["src/a.py", "src/b.py"]:
+        with open(name, "w") as f:
+            f.write("x = 1\n")
+    stages["clean"]["inputs"] += ["src", "src/a.py", "src/b.py"]
+    write_stages()
+    subprocess.check_call(["calkit", "run"])
+    with open("src/a.py", "w") as f:
+        f.write("x = 2\n")
+    out = describe("clean.csv").stdout
+    assert "    src: modified\n" in out
+    assert "    src/a.py: modified\n" in out
+    assert "    src/b.py\n" in out
+    # The project is found from a folder in it
+    res = subprocess.run(
+        ["calkit", "describe", "file", "../../clean.csv", "--json"],
+        capture_output=True,
+        text=True,
+        cwd="src/more",
+    )
+    assert json.loads(res.stdout)["path"] == "clean.csv"
+    # Something that isn't there, and nothing makes, is an error
+    res = describe("typo.json")
+    assert res.returncode != 0
+    assert "doesn't exist" in res.stderr
+
+
+def test_describe_file_environment(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    os.makedirs("env")
+    spec = (
+        '[project]\nname = "e"\nversion = "0"\n'
+        'requires-python = ">=3.10"\ndependencies = []\n'
+    )
+    with open("env/pyproject.toml", "w") as f:
+        f.write(spec)
+    ck_info: dict = {
+        "environments": {"main": {"kind": "uv", "path": "env/pyproject.toml"}},
+        "pipeline": {
+            "stages": {
+                "make": {
+                    "kind": "shell-command",
+                    "command": "echo 1 > a.txt",
+                    "environment": "main",
+                    "outputs": [{"path": "a.txt", "storage": "git"}],
+                }
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    subprocess.check_call(["calkit", "run"])
+
+    def describe() -> dict:
+        res = subprocess.run(
+            ["calkit", "describe", "file", "a.txt", "--json"],
+            capture_output=True,
+            text=True,
+        )
+        assert res.returncode == 0, res.stderr
+        return json.loads(res.stdout)
+
+    assert describe()["up_to_date"]
+    # Editing the environment's spec puts what's made in it out of date,
+    # though its lock file hasn't been updated yet
+    with open("env/pyproject.toml", "w") as f:
+        f.write(spec.replace(">=3.10", ">=3.11"))
+    assert describe()["up_to_date"] is False
+    # One that can't be created leaves whether it's up to date unknown
+    with open("env/pyproject.toml", "w") as f:
+        f.write("not toml")
+    described = describe()
+    assert described["up_to_date"] is None
+    assert "'main' failed its check" in described["status_error"]

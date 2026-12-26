@@ -3291,16 +3291,16 @@ Options:
 
 Describe things.
 
-| Command                                                             | Description                                                        |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| [`system`](#subcommand-describe-desc-system)                        | Describe the system.                                               |
-| [`environment\|env`](#subcommand-describe-desc-environment-env)     | Describe a single environment, including spec and lock file paths. |
-| [`environments\|envs`](#subcommand-describe-desc-environments-envs) | Describe all environments, including spec and lock file paths.     |
-| [`subprojects`](#subcommand-describe-desc-subprojects)              | Describe subprojects, including nested ones.                       |
-| [`storage`](#subcommand-describe-desc-storage)                      | Describe project's Git and DVC storage.                            |
-| [`schema`](#subcommand-describe-desc-schema)                        | Print the JSON schema for calkit.yaml.                             |
-| [`connections`](#subcommand-describe-desc-connections)              | Describe components and connections between them.                  |
-| [`file`](#subcommand-describe-desc-file)                            | Describe a file, what made it, and whether it's reproducible.      |
+| Command                                                             | Description                                                                        |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| [`system`](#subcommand-describe-desc-system)                        | Describe the system.                                                               |
+| [`environment\|env`](#subcommand-describe-desc-environment-env)     | Describe a single environment, including spec and lock file paths.                 |
+| [`environments\|envs`](#subcommand-describe-desc-environments-envs) | Describe all environments, including spec and lock file paths.                     |
+| [`subprojects`](#subcommand-describe-desc-subprojects)              | Describe subprojects, including nested ones.                                       |
+| [`storage`](#subcommand-describe-desc-storage)                      | Describe project's Git and DVC storage.                                            |
+| [`schema`](#subcommand-describe-desc-schema)                        | Print the JSON schema for calkit.yaml.                                             |
+| [`connections`](#subcommand-describe-desc-connections)              | Describe components and connections between them.                                  |
+| [`file`](#subcommand-describe-desc-file)                            | Describe a file, or a value in it, how it was made, and whether it's reproducible. |
 
 <a id="subcommand-describe-desc-system"></a>
 
@@ -3443,9 +3443,11 @@ Options:
 
 #### `calkit describe|desc file`
 
-Describe a file, what made it, and whether it's reproducible.
+Describe a file, or a value in it, how it was made, and whether it's reproducible.
 
-Says what kind of artifact it is, which stage makes it, whether that's up to date, and which inputs have no recorded origin. Reads the kit embedded in it, if it has one, so this works for a file shared from another project; otherwise, describes it as part of this project.
+Says what kind of artifact it is, which stage makes it, whether that's up to date, and if not, why, and which inputs have no recorded origin. Then describes the stage that makes it: its source or command, environment, last run, and inputs. Stages upstream, nearest first, back to raw data and imports, are listed, or with --all, described too.
+
+Reads the kit embedded in it, if it has one, so this works for a file shared from another project; otherwise, describes it as part of this project.
 
 Usage:
 
@@ -3461,9 +3463,11 @@ Arguments:
 
 Options:
 
-| Option   | Type    | Required | Default | Description    |
-| -------- | ------- | -------- | ------- | -------------- |
-| `--json` | boolean | no       | False   | Print as JSON. |
+| Option        | Type    | Required | Default | Description                                                                                                                        |
+| ------------- | ------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `--key`, `-k` | str     | no       |         | Describe one value in a results file, dotted as a question's evidence writes it, e.g., `fit.rmse`, or one a notebook's cells save. |
+| `--all`, `-a` | boolean | no       | False   | Describe every stage behind it, not only the one making it.                                                                        |
+| `--json`      | boolean | no       | False   | Print as JSON.                                                                                                                     |
 
 <a id="command-group-import"></a>
 

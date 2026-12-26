@@ -285,7 +285,7 @@ DVC handles:
 | `calkit list questions`         | List questions with what each has and lacks             |
 | `calkit show question <n>`      | Show a question with its answer rendered from evidence  |
 | `calkit check questions`        | Check answers against current evidence                  |
-| `calkit describe file <file>`   | What made a file, whether it's reproducible             |
+| `calkit describe file <file>`   | How a file or value was made, back to its sources       |
 | `calkit new kit <file>`         | Copy of a figure or document with a kit embedded        |
 | `calkit check kit <file>`       | Unpack, rerun, and check the file comes out the same    |
 | `calkit open kit <file> <dir>`  | Unpack a kit's project and open it; `--unpack-only`     |
@@ -380,6 +380,13 @@ inputs and process definition.
 Imported artifacts should have attribution.
 Primary artifacts should have attestation, including AI-generated content,
 though the human is considered the author and AI is noted with a `with_ai` field.
+
+<!-- TODO: needs human review -->
+
+When asked "How did you calculate it?" about a result, figure, table, or
+value, run `calkit describe file <path>` (with `--key <key>` for one value,
+and `--json` for every field) and start from what it prints, not from
+memory, then read the source it names for the method.
 
 ## Sharing figures and documents
 

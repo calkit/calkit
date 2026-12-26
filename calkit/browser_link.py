@@ -126,8 +126,6 @@ MAX_JOBS_KEPT = 20
 # How much of a PDF goes in each message, which base64 makes a third
 # bigger, keeping it well under the browser's limit
 PDF_CHUNK_BYTES = 600_000
-# A results file bigger than this isn't read for a value, as on the hub
-MAX_VALUE_FILE_BYTES = 10 * 1024 * 1024
 # The most of a LaTeX file read for the extension, which no paper's comes near
 SOURCE_MAX_BYTES = 1_000_000
 # Scripts a stage runs that can be edited beside what they make, and the
@@ -561,11 +559,13 @@ def get_result(msg: dict) -> Any:
         else:
             result = add_export_stage(paths[0], msg)
     elif kind == "project.pipeline":
+        from calkit.pipeline import get_summary
+
         owner, name = split_project(msg.get("project"))
         paths = get_checkout_paths(owner, name)
         if not paths:
             raise ValueError(f"{owner}/{name} isn't on this machine")
-        result = get_pipeline(paths[0])
+        result = get_summary(paths[0])
     elif kind == "project.provenance":
         owner, name = split_project(msg.get("project"))
         paths = get_checkout_paths(owner, name)
@@ -2921,39 +2921,13 @@ def get_figures(wdir: str) -> dict:
     return {"items": items, "total": len(items)}
 
 
-def get_stage_status(stale: list, has_run: bool) -> dict:
-    """A stage's status, as the hub gives it, from DVC's stale entries for
-    it, i.e., one per iteration that's out of date.
-    """
-    if not has_run:
-        state = "not-run"
-    elif not stale:
-        state = "up-to-date"
-    elif all(s.always_run for s in stale):
-        state = "always-run"
-    else:
-        state = "stale"
-    return {
-        "status": state,
-        "modified_command": any(s.modified_command for s in stale),
-        "modified_inputs": list(
-            dict.fromkeys(p for s in stale for p in s.modified_inputs)
-        ),
-        "modified_outputs": list(
-            dict.fromkeys(p for s in stale for p in s.modified_outputs)
-        ),
-        "missing_outputs": list(
-            dict.fromkeys(p for s in stale for p in s.stale_outputs)
-        ),
-    }
-
-
 def get_printed_numbers(wdir: str) -> list[dict]:
     """Numbers the pipeline's notebooks printed, by notebook and cell, from
     their saved outputs, or the copy the pipeline ran if they're saved
     without, which a number typed into a document may have been copied from.
     """
     import calkit.notebooks
+    import calkit.provenance
 
     ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
@@ -2977,7 +2951,10 @@ def get_printed_numbers(wdir: str) -> list[dict]:
         ):
             fpath = os.path.join(wdir, path)
             try:
-                if os.path.getsize(fpath) > MAX_VALUE_FILE_BYTES * 5:
+                if (
+                    os.path.getsize(fpath)
+                    > calkit.provenance.MAX_VALUE_FILE_BYTES * 5
+                ):
                     continue
                 with open(fpath, encoding="utf-8") as f:
                     printed = calkit.notebooks.find_printed_numbers(
@@ -3536,118 +3513,21 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
     return out | {"name": stage_name, "stage": stage, "saved": True}
 
 
-def get_pipeline(wdir: str) -> dict:
-    """A checkout's pipeline as the hub summarizes one: the stages in
-    calkit.yaml's order, each one's status here, and the compiled DVC
-    stages, with what each runs, reads, and makes.
-
-    Environments aren't checked, since that can build them, which a look
-    at the pipeline shouldn't do.
-    """
-    import calkit.dvc
-    import calkit.pipeline
-
-    def detects_inputs(name: str) -> bool:
-        # The stage compiling made to detect a stage's inputs
-        parsed = calkit.pipeline.parse_generated_stage_name(name)
-        return parsed is not None and parsed[1] is None
-
-    ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
-    ck_stages = list((ck_info.get("pipeline") or {}).get("stages") or {})
-    prev_wdir = os.getcwd()
-    try:
-        os.chdir(wdir)
-        status = calkit.pipeline.get_status(
-            ck_info=ck_info,
-            check_environments=False,
-            clean_notebooks=True,
-            compile_to_dvc=True,
-            quiet_environment_checks=True,
-        )
-        dvc_stages = calkit.dvc.read_pipeline().get("stages", {})
-        lock_stages = calkit.dvc.read_lock_stages()
-        frozen_bases = calkit.pipeline.frozen_tainted_stage_names(
-            ck_info=ck_info, wdir="."
-        )
-    finally:
-        os.chdir(prev_wdir)
-    stage_statuses = {}
-    # Stale stages are as shown, with an item as 'name@item', so each is
-    # counted toward its stage, and one detecting a stage's inputs is
-    # folded into it or its items already
-    ran = {
-        calkit.pipeline.get_shown_stage_name(n)
-        for n in lock_stages
-        if not detects_inputs(n)
-    }
-    locked_bases = {n.split("@")[0] for n in ran}
-    for name in ck_stages:
-        stale = [
-            s
-            for key, s in status.stale_stages.items()
-            if key.split("@")[0] == name
-        ]
-        stage_statuses[name] = get_stage_status(
-            stale, has_run=name in locked_bases
-        )
-    # Keyed as shown, i.e., by each current entry in dvc.lock, with an
-    # item's own stage as the item, and stages never run under their own
-    # names
-    live_lock_stages = calkit.pipeline.get_live_lock_stages(
-        lock_stages,
-        {n: s for n, s in dvc_stages.items() if isinstance(s, dict)},
-    )
-    lock_stage_statuses = {}
-    for name in dvc_stages:
-        shown_name = calkit.pipeline.get_shown_stage_name(name)
-        if (
-            not name.startswith("_")
-            and not detects_inputs(name)
-            and shown_name not in ran
-            and shown_name not in locked_bases
-        ):
-            lock_stage_statuses[shown_name] = get_stage_status(
-                [], has_run=False
-            )
-    shown_live = [
-        calkit.pipeline.get_shown_stage_name(n)
-        for n in live_lock_stages
-        if not detects_inputs(n)
-    ]
-    for name in shown_live:
-        stale_stage = status.stale_stages.get(name)
-        lock_stage_statuses[name] = get_stage_status(
-            [stale_stage] if stale_stage is not None else [], has_run=True
-        )
-    return {
-        "ck_stages": ck_stages,
-        "stage_statuses": stage_statuses,
-        "lock_stage_statuses": lock_stage_statuses,
-        "frozen": sorted(
-            n for n in shown_live if n.split("@")[0] in frozen_bases
-        ),
-        "status": "stale" if status.is_stale else "up-to-date",
-        "error": "; ".join(status.errors) or None,
-        "dvc_stages": {
-            name: stage
-            for name, stage in dvc_stages.items()
-            if isinstance(stage, dict)
-        },
-    }
-
-
 # Each checkout's pipeline, as last read for provenance, with when and the
 # modification times of the files it was read from
 _recent_pipelines: dict[str, tuple[float, list[float], dict]] = {}
 
 
 def get_recent_pipeline(wdir: str) -> dict:
-    """``get_pipeline``'s answer, reused for ``PIPELINE_REUSE_SECONDS``
-    while calkit.yaml, dvc.yaml, and dvc.lock are unchanged, since a
-    figure's provenance is asked for once for each file it could be, and
-    each check of the pipeline's status takes a while.
+    """``calkit.pipeline.get_summary``'s answer, reused for
+    ``PIPELINE_REUSE_SECONDS`` while calkit.yaml, dvc.yaml, and dvc.lock
+    are unchanged, since a figure's provenance is asked for once for each
+    file it could be, and each check of the pipeline's status takes a
+    while.
     """
     import time
+
+    import calkit.pipeline
 
     stamp = [
         os.path.getmtime(p) if os.path.isfile(p) else 0.0
@@ -3663,7 +3543,7 @@ def get_recent_pipeline(wdir: str) -> dict:
         and recent[1] == stamp
     ):
         return recent[2]
-    pipeline = get_pipeline(wdir)
+    pipeline = calkit.pipeline.get_summary(wdir)
     _recent_pipelines[wdir] = (time.time(), stamp, pipeline)
     return pipeline
 
@@ -3675,62 +3555,7 @@ def get_provenance(wdir: str, path: Any, key: str | None = None) -> dict:
     """
     import posixpath
 
-    import calkit.dvc
     import calkit.provenance
-
-    def get_full_path(p: str) -> str | None:
-        # None for one a symlink takes outside the project
-        full_path = os.path.join(wdir, *p.split("/"))
-        real_path = os.path.realpath(full_path)
-        if real_path != root and not real_path.startswith(root + os.sep):
-            return None
-        return full_path
-
-    def read_bytes(p: str) -> bytes:
-        full_path = get_full_path(p)
-        if full_path is None:
-            raise ValueError(f"{p} isn't in the project")
-        if os.path.getsize(full_path) > MAX_VALUE_FILE_BYTES:
-            raise ValueError(f"{p} is too big to read")
-        with open(full_path, "rb") as f:
-            return f.read()
-
-    def listdir(p: str) -> list[str]:
-        full_path = get_full_path(p)
-        return os.listdir(full_path) if full_path is not None else []
-
-    def is_file(p: str) -> bool:
-        full_path = get_full_path(p)
-        return full_path is not None and os.path.isfile(full_path)
-
-    def is_dir(p: str) -> bool:
-        full_path = get_full_path(p)
-        return full_path is not None and os.path.isdir(full_path)
-
-    def get_dir_relpaths(md5: str) -> set[str] | None:
-        # What a folder output holds, from its manifest in the DVC cache, if
-        # it's there
-        manifest_path = os.path.join(
-            wdir, ".dvc", "cache", "files", "md5", md5[:2], md5[2:]
-        )
-        try:
-            with open(manifest_path) as f:
-                entries = json.load(f)
-            return {e["relpath"] for e in entries}
-        except Exception:
-            return None
-
-    def is_dvc_output(p: str) -> bool:
-        # E.g., a file in a folder a stage makes that isn't pulled here
-        for out in lock_outs:
-            out_path = out["path"].rstrip("/")
-            if not p.startswith(out_path + "/"):
-                continue
-            md5 = out.get("md5") or out.get("hash") or ""
-            relpaths = get_dir_relpaths(md5) if md5.endswith(".dir") else None
-            if relpaths is None or p[len(out_path) + 1 :] in relpaths:
-                return True
-        return False
 
     if not isinstance(path, str):
         raise ValueError("A path must be a string")
@@ -3741,28 +3566,10 @@ def get_provenance(wdir: str, path: Any, key: str | None = None) -> dict:
         or re.match(r"^[A-Za-z]:", path)
     ):
         raise ValueError(f"{path} isn't a path in the project")
-    root = os.path.realpath(wdir)
-    pipeline = get_recent_pipeline(wdir)
-    dvc_lock = {"stages": calkit.dvc.read_lock_stages(wdir=wdir)}
-    lock_outs = [
-        out
-        for stage in dvc_lock["stages"].values()
-        for out in (stage or {}).get("outs") or []
-        if isinstance(out, dict) and isinstance(out.get("path"), str)
-    ]
     return calkit.provenance.get_path_provenance(
         path,
         key=key,
-        ck_info=calkit.load_calkit_info(wdir=wdir, read_only=True),
-        dvc_yaml={"stages": pipeline["dvc_stages"]},
-        dvc_lock=dvc_lock,
-        stage_statuses=pipeline["lock_stage_statuses"],
-        frozen=set(pipeline["frozen"]),
-        is_file=is_file,
-        is_dir=is_dir,
-        listdir=listdir,
-        read_bytes=read_bytes,
-        is_dvc_output=is_dvc_output,
+        **calkit.provenance.get_checkout_args(wdir, get_recent_pipeline(wdir)),
     )
 
 

@@ -77,6 +77,58 @@ def title_from_path(path: str) -> str:
     return stem.replace("_", " ").replace("-", " ").capitalize()
 
 
+def get_title_from_text(text: str, path: str) -> str | None:
+    """A document's title as it gives it: front matter's ``title`` or its
+    first heading in Markdown or Quarto, ``\\title`` in LaTeX, or Typst's
+    ``#set document(title: ...)`` or first heading, or None.
+    """
+    import json
+
+    ext = posixpath.splitext(path)[1].lower()
+    title: str | None = None
+    if ext in (".md", ".markdown", ".qmd"):
+        front = re.match(r"---\r?\n(.*?)\r?\n---\s*\n", text, re.S)
+        if front:
+            try:
+                data = ryaml.load(front.group(1))
+            except Exception:
+                data = None
+            if isinstance(data, dict) and isinstance(data.get("title"), str):
+                title = data["title"]
+        if title is None:
+            body = text[front.end() :] if front else text
+            heading = re.search(r"^#\s+(.+?)\s*#*\s*$", body, re.M)
+            title = heading.group(1) if heading else None
+    elif ext == ".tex":
+        start = re.search(r"\\title\s*(?:\[[^\]]*\])?\s*\{", text)
+        if start:
+            depth, i = 1, start.end()
+            while i < len(text) and depth:
+                depth += {"{": 1, "}": -1}.get(text[i], 0)
+                i += 1
+            if not depth:
+                raw = text[start.end() : i - 1]
+                # Without line breaks, escapes, commands, or braces
+                raw = re.sub(r"\\\\(\[[^\]]*\])?", " ", raw)
+                raw = re.sub(r"\\([%&_#$])", r"\1", raw)
+                raw = re.sub(r"\\[a-zA-Z]+\*?", "", raw)
+                title = re.sub(r"[{}~]", " ", raw)
+    elif ext == ".typ":
+        set_title = re.search(
+            r'#set\s+document\([^)]*?title:\s*("(?:[^"\\]|\\.)*")', text
+        )
+        if set_title:
+            try:
+                title = json.loads(set_title.group(1))
+            except ValueError:
+                title = None
+        if title is None:
+            heading = re.search(r"^=\s+(.+?)\s*$", text, re.M)
+            title = heading.group(1) if heading else None
+    title = " ".join((title or "").split())
+    return title or None
+
+
 CATEGORIES_SINGULAR_TO_PLURAL = {
     "figure": "figures",
     "dataset": "datasets",
@@ -101,15 +153,25 @@ INVALID_ACCOUNT_NAMES = [
     "browse",
     "calcs",
     "calculations",
+    "checkout",
     "checks",
     "cloud",
     "clouds",
+    # Collaboration across projects, and its vocabulary
+    "collab",
+    "collaborate",
+    "collaboration",
+    "comments",
     # The user's own machines, workspaces, and sessions
     "compute",
     "create",
     "data",
     "datasets",
     "delete",
+    "discussion",
+    "discussions",
+    "docs",
+    "documents",
     "email",
     "environments",
     "envs",
@@ -123,7 +185,10 @@ INVALID_ACCOUNT_NAMES = [
     "history",
     "hub",
     "hubs",
+    "join",
     "latex",
+    # Access links, at /links#{token}
+    "links",
     "login",
     # Kept for pages about the machines users link to the hub
     "machines",
@@ -138,6 +203,7 @@ INVALID_ACCOUNT_NAMES = [
     "projects",
     "publications",
     "pubs",
+    "recover-password",
     "references",
     "register",
     "replicate",
@@ -147,21 +213,29 @@ INVALID_ACCOUNT_NAMES = [
     "reproduce",
     "reproductions",
     "research",
+    "reset-password",
     "results",
     "science",
     "search",
     "settings",
     "signup",
+    # Kept for short links
+    "sl",
     "software",
     "sw",
+    "task",
     "tasks",
     "teams",
     "templates",
     # The hub's terms of service
     "terms",
+    "todo",
+    "todos",
     "update",
     "user",
     "users",
+    "verify-email",
+    "work",
     "workflows",
     # Kept for pages about machines' workspaces
     "workspaces",

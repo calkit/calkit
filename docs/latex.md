@@ -170,10 +170,11 @@ The error falls to \ckvalue[.2f]{results/metrics.json}{rmse}.
 \cktable{tables/summary.tex}
 ```
 
+<!-- TODO: needs human review -->
+
 - `\ckvalue[format]{path}{key}` prints a value from a JSON, YAML, or TOML
   file.
   Keys are separated by dots to reach into nested values, e.g., `fit.slope`.
-  <!-- TODO: needs human review -->
   For a value saved from a notebook cell, use the notebook's path,
   e.g., `\ckvalue[.3f]{fit-rates.ipynb}{k_25}`.
   See [saving values from cells](notebooks.md#saving-values-figures-and-tables-from-cells)
@@ -266,6 +267,8 @@ The options are:
   an empty one keeping the file's.
   One with a comma goes in braces.
 - `colspec`: the `tabular` column spec, e.g., `lrr`.
+- `rows`: how many rows to show, 100 by default, or `all`,
+  with a note under the table when it's cut short.
 
 Rules are `booktabs`' if the document loads it, else `\hline`.
 Calkit writes the table's cells to `_calkit/values.tex`,
@@ -293,8 +296,12 @@ or siunitx options:
 | `+.3f`, `+.0\%`, etc.                  | Sign shown for positive too  | 0.13 → +0.130             |
 | `round-mode=places, round-precision=1` | siunitx options              | 0.123456 → 0.1            |
 
+<!-- TODO: needs human review -->
+
 As in Python, digits are only grouped with a comma,
 and `g` switches to scientific notation for very large or small numbers.
+A format not in the table, e.g., `.2q`, prints the number unformatted,
+with a warning when Calkit brings the document's components in.
 Unlike Python, it keeps zeros left by rounding, e.g., 2.501 → 2.50.
 
 <!-- TODO: needs human review -->
@@ -662,6 +669,10 @@ The metadata a thread can have:
   that the thread is about, and `occ`, which occurrence of that text it is.
   Without a highlight, a thread is about the whole paragraph.
 - `issue`: the URL of an issue that mirrors the thread, e.g., on GitHub.
+<!-- TODO: needs human review -->
+- `assignee`: the one person who should address it,
+by email or Calkit account name, e.g., from a comment assigned in Word or
+Google Docs.
 <!-- TODO: needs human review -->
 - `overleaf`: the ID of the Overleaf comment thread it's kept in step with,
   set by the [browser extension](browser-ext/index.md#comments-on-the-pdf).

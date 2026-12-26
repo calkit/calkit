@@ -130,6 +130,7 @@ const NewOrg = ({ isOpen, onClose }: NewOrgProps) => {
             )}
           </ModalBody>
           <ModalFooter gap={3}>
+            <Button onClick={onClose}>Cancel</Button>
             {!needsGitHub && (
               <Button
                 variant="primary"
@@ -139,7 +140,6 @@ const NewOrg = ({ isOpen, onClose }: NewOrgProps) => {
                 Save
               </Button>
             )}
-            <Button onClick={onClose}>Cancel</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>

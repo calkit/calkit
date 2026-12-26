@@ -19,25 +19,38 @@ export const encodeBase64Utf8 = (text: string): string => {
   return btoa(bin)
 }
 
-// Drop a leading Markdown H1, whose text the surrounding page already shows.
+// Drop a leading Markdown H1, whose text the surrounding page already shows,
+// including one under blank lines or HTML comments.
 // Only a heading is removed: a README can just as well open with an HTML
 // block, e.g., a logo centered with `<p align="center">`, and splicing out that
 // line would orphan the markup and break the layout.
 export const removeLeadingHeading = (text: string): string => {
   const lines = text.split("\n")
+  // Past blank lines and HTML comments, which don't show, e.g., a note to
+  // whoever edits the file
+  let k = 0
+  let inComment = false
+  for (; k < lines.length; k++) {
+    const line = lines[k].trim()
+    if (inComment) {
+      inComment = !line.includes("-->")
+    } else if (line.startsWith("<!--")) {
+      const end = line.indexOf("-->")
+      if (end < 0) inComment = true
+      else if (line.slice(end + 3).trim()) break
+    } else if (line) {
+      break
+    }
+  }
   // ATX, with up to three leading spaces (four or more is an indented code
   // block, whose `#` is content). The trailing `#`s and the space before
   // them are optional, so a bare `#` counts too.
-  if (/^ {0,3}#(\s|$)/.test(lines[0] ?? "")) {
-    return lines.slice(1).join("\n")
+  if (/^ {0,3}#(\s|$)/.test(lines[k] ?? "")) {
+    return [...lines.slice(0, k), ...lines.slice(k + 1)].join("\n")
   }
   // Setext: a paragraph line underlined by a run of `=`
-  if (
-    lines[0]?.trim() &&
-    lines.length > 1 &&
-    /^ {0,3}=+\s*$/.test(lines[1] ?? "")
-  ) {
-    return lines.slice(2).join("\n")
+  if (lines[k]?.trim() && /^ {0,3}=+\s*$/.test(lines[k + 1] ?? "")) {
+    return [...lines.slice(0, k), ...lines.slice(k + 2)].join("\n")
   }
   return lines.join("\n")
 }
@@ -118,9 +131,15 @@ export const confirmPasswordRules = (
  * already there. Trailing whitespace is load-bearing in more formats than it
  * looks -- a Markdown hard line break, a `verbatim` block, an empty trailing
  * CSV field -- so a one-word edit shouldn't quietly rewrite the rest of the
- * file. Omit it to trim everything.
+ * file. Omit it to trim everything. Pass `markdown` to keep a new line's
+ * hard break too, i.e., two or more spaces after text, as pre-commit's
+ * `--markdown-linebreak-ext` does.
  */
-export const trimForSave = (text: string, original?: string): string => {
+export const trimForSave = (
+  text: string,
+  original?: string,
+  opts?: { markdown?: boolean },
+): string => {
   const keep = new Set(
     original === undefined
       ? []
@@ -128,7 +147,13 @@ export const trimForSave = (text: string, original?: string): string => {
   )
   const trimmed = text
     .split("\n")
-    .map((line) => (keep.has(line) ? line : line.replace(/[ \t\r]+$/, "")))
+    .map((line) =>
+      keep.has(line)
+        ? line
+        : opts?.markdown && /\S {2,}\r?$/.test(line)
+          ? line.replace(/\r$/, "")
+          : line.replace(/[ \t\r]+$/, ""),
+    )
     .join("\n")
     .replace(/\n+$/, "")
   // An empty document stays empty rather than becoming a lone newline.

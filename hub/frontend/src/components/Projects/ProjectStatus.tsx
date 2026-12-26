@@ -131,6 +131,7 @@ const ProjectStatus = ({ project, isOpen, onClose }: ProjectStatusProps) => {
             </FormControl>
           </ModalBody>
           <ModalFooter gap={3}>
+            <Button onClick={onClose}>Cancel</Button>
             <Button
               variant="primary"
               type="submit"
@@ -138,7 +139,6 @@ const ProjectStatus = ({ project, isOpen, onClose }: ProjectStatusProps) => {
             >
               Save
             </Button>
-            <Button onClick={onClose}>Cancel</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>

@@ -299,7 +299,20 @@ def resolve_key(data: Any, key: str) -> Any:
         if not parts:
             return node
         if isinstance(node, dict):
-            for end in range(len(parts), 0, -1):
+            # Only runs no longer than its longest key, so a key of many
+            # parts isn't joined at every length
+            longest = max(
+                (len(k) for k in node if isinstance(k, str)), default=0
+            )
+            n_parts = 0
+            size = -1
+            while (
+                n_parts < len(parts)
+                and size + 1 + len(parts[n_parts]) <= longest
+            ):
+                size += 1 + len(parts[n_parts])
+                n_parts += 1
+            for end in range(n_parts, 0, -1):
                 name = ".".join(parts[:end])
                 if name in node:
                     try:
@@ -681,18 +694,20 @@ def expand_questions_stages(ck_info: dict) -> dict:
 def stage_for_path(path: str, ck_info: dict) -> str | None:
     """The stage that produces ``path``, counting the files a stage makes
     without listing them as outputs: a Markdown stage's target and a LaTeX
-    stage's PDF."""
-    from calkit.models.pipeline import LatexStage
+    or Typst stage's PDF."""
+    from calkit.models.pipeline import LatexStage, TypstStage
     from calkit.pipeline import get_stage_for_output
 
     def implicit_output(st: dict) -> str | None:
         if st.get("kind") == "markdown":
             return st.get("target_path")
-        if st.get("kind") == "latex":
-            try:
+        try:
+            if st.get("kind") == "latex":
                 return LatexStage.model_validate(st).pdf_path
-            except Exception:
-                return None
+            if st.get("kind") == "typst":
+                return TypstStage.model_validate(st).resolved_output_path
+        except Exception:
+            return None
         return None
 
     stage = get_stage_for_output(path, ck_info)
@@ -723,7 +738,8 @@ def question_stages(question: str | dict, ck_info: dict) -> list[str]:
         seen.add(name)
         for i in stages[name].get("inputs") or []:
             if isinstance(i, dict) and i.get("from_stage_outputs"):
-                upstream = i["from_stage_outputs"]
+                # One item's outputs can be named, like 'stage@item'
+                upstream = i["from_stage_outputs"].split("@")[0]
             else:
                 # Relative to the stage's wdir, like its other paths
                 path = i if isinstance(i, str) else (i or {}).get("path")
@@ -1010,6 +1026,8 @@ def _lock_hash(
     hash, unless ``exact``. Change detection for that file is then as coarse
     as the directory: any file in it changing counts.
     """
+    from calkit.pipeline import get_calkit_stage_name
+
     try:
         lock = _load_calkit_yaml_text(lock_text)
     except Exception:
@@ -1017,7 +1035,9 @@ def _lock_hash(
     target = posixpath.normpath(Path(path).as_posix())
     containing: tuple[int, str | None] | None = None
     for name, stage in (lock.get("stages") or {}).items():
-        stage_wdir = (stage_wdirs or {}).get(str(name).split("@")[0], "")
+        stage_wdir = (stage_wdirs or {}).get(
+            get_calkit_stage_name(str(name)), ""
+        )
         for out in (stage or {}).get("outs") or []:
             if not isinstance(out, dict) or not out.get("path"):
                 continue
@@ -1659,6 +1679,7 @@ def check_sign_offs(
     ``ck_info`` are read from. Without a repo they're left unchecked.
     """
     from calkit.models.pipeline import Pipeline
+    from calkit.pipeline import get_calkit_stage_name
 
     def validated_part(q: dict) -> dict:
         return {
@@ -1666,7 +1687,7 @@ def check_sign_offs(
         }
 
     def lock_stages(lock_text: str | None) -> dict[str, dict]:
-        # Including each 'name@item' of a stage that iterates
+        # Including each item of a stage that iterates
         assert stages is not None
         try:
             lock = _load_calkit_yaml_text(lock_text or "")
@@ -1675,7 +1696,7 @@ def check_sign_offs(
         return {
             str(k): v
             for k, v in (lock.get("stages") or {}).items()
-            if isinstance(v, dict) and str(k).split("@")[0] in stages
+            if isinstance(v, dict) and get_calkit_stage_name(str(k)) in stages
         }
 
     def sign_off_commit(
@@ -1848,7 +1869,7 @@ def check_sign_offs(
             ).items():
                 for d in entry.get("deps") or []:
                     if isinstance(d, dict) and d.get("path"):
-                        base = name.split("@")[0]
+                        base = get_calkit_stage_name(name)
                         stage_wdir = stage_wdirs.get(base, "")
                         deps[posixpath.join(stage_wdir, str(d["path"]))] = None
         # Every sign-off is written into calkit.yaml, and what a stage reads

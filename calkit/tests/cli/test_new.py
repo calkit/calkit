@@ -2357,7 +2357,7 @@ def test_new_release(tmp_dir, monkeypatch, httpserver):
         if (body := request.get_json(silent=True)) and "metadata" in body
     ]
     assert metadata_sent[0]["resource_type"] == {"id": "other"}
-    assert metadata_sent[0]["title"].endswith(" notes-v1")
+    assert metadata_sent[0]["title"].endswith(": notes.txt")
     # Given a kind, it's declared as one in calkit.yaml and archived as one,
     # and a title given for the record is used and kept
     httpserver.clear_log()

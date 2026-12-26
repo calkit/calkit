@@ -6295,11 +6295,12 @@ def new_release(
                     )
             if title is None:
                 # Nothing in calkit.yaml titles it, so the record is titled
-                # for the project and the release
+                # for the project and the path, and not the release's name,
+                # which is the record's version
                 project_title = ck_info.get(
                     "title"
                 ) or calkit.detect_project_name(prepend_owner=False)
-                title = f"{project_title} {name}"
+                title = f"{project_title}: {path}"
             release_readme = calkit.releases.create_release_readme(
                 release_kind=release_kind,
                 name=name,

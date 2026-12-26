@@ -965,6 +965,13 @@ class Release(Model):
         "model",
     ]
     path: str | None = None
+    paths: list[str] | None = Field(
+        default=None,
+        description=(
+            "Every released path, for a release of more than one, e.g., to "
+            "GitHub; ``path`` is the first."
+        ),
+    )
     git_rev: str | None = Field(
         default=None,
         deprecated=True,

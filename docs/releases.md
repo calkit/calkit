@@ -286,3 +286,32 @@ Then, in the `new release` command, simply add the `--to caltechdata`
 option.
 Large files are uploaded in parts straight to CaltechDATA's storage, since a
 single request that big would be refused by the proxy in front of its API.
+
+## Releasing files to GitHub
+
+<!-- TODO: needs human review -->
+
+To share specific versions of files without archiving them,
+e.g., starter files for a workshop,
+release them to the project's GitHub repo with `--to github`:
+
+```sh
+calkit new release \
+    --name workshop/2026 \
+    --kind dataset \
+    --to github \
+    starter-paper.zip starter-analysis.zip
+```
+
+This creates a GitHub release named for its tag,
+with each file attached for download and each folder zipped,
+and records it in `calkit.yaml` with the project's other releases.
+A GitHub release has no DOI,
+so nothing is added to the references or `CITATION.cff`,
+and no authors or license are asked for.
+Unless the whole project is released, i.e., with `.` as the path,
+it isn't marked as the repo's latest release.
+
+Calkit uses the GitHub token from `calkit config set github_token`,
+the `GITHUB_TOKEN` environment variable,
+or your connection to the hub.

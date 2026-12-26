@@ -5591,10 +5591,15 @@ def new_release(
             ),
         ),
     ] = None,
-    path: Annotated[
-        str,
-        typer.Argument(help="The path to release; '.' for a project release."),
-    ] = ".",
+    paths: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help=(
+                "The path to release; '.' for a project release. "
+                "A GitHub release can take several."
+            )
+        ),
+    ] = None,
     release_description: Annotated[
         str | None,
         typer.Option(
@@ -5686,8 +5691,10 @@ def new_release(
         typer.Option(
             "--to",
             help=(
-                "Archival service to use for external releases (zenodo or "
-                "caltechdata); ignored for --internal releases. "
+                "Where to release to: an archival service (zenodo or "
+                "caltechdata), or github, for a GitHub release with the "
+                "paths as its files and no DOI; ignored for --internal "
+                "releases. "
                 "If not specified, default_archival_service from the config "
                 "will be used."
             ),
@@ -5721,14 +5728,39 @@ def new_release(
     ] = False,
 ):
     """Create a new release."""
+    import tempfile
+
     import dotenv
 
+    import calkit.github
     import calkit.kits
     import calkit.pipeline
 
     if to is None:
         to = calkit.config.read().default_archival_service
     to = to.lower()
+    path = paths[0] if paths else "."
+    to_github = to == "github" and not internal_release
+    if paths and len(paths) > 1:
+        if not to_github:
+            raise_error(
+                "Only a GitHub release, i.e., --to github, takes more than "
+                "one path"
+            )
+        if "." in paths:
+            raise_error("A project release can't include other paths")
+    if to_github:
+        if draft_only:
+            raise_error("A GitHub release can't be a draft")
+        if no_github_release:
+            raise_error("--no-github can't be used with --to github")
+        # GitHub makes a release from a tag it has
+        if no_push and not dry_run:
+            raise_error("A GitHub release pushes its tag; drop --no-push")
+        if include_pipeline or embed_kit:
+            raise_error(
+                "--pipeline and --kit aren't supported for GitHub releases"
+            )
     dotenv.load_dotenv()
     ck_info = calkit.load_calkit_info()
     releases = ck_info.get("releases", {})
@@ -5786,13 +5818,23 @@ def new_release(
         raise_error(f"Unknown release type '{release_kind}'")
     # External (archival) releases require a valid service and access token;
     # internal releases are stored locally and need neither.
+    github_url = None
     if internal_release:
         to = "none"
+    elif to_github:
+        github_url = calkit.detect_project_github_url()
+        if github_url is None:
+            raise_error("Project has no GitHub remote to release to")
+        typer.echo("Checking for GitHub token")
+        try:
+            calkit.github.get_token()
+        except Exception as e:
+            raise_error(f"No access to GitHub: {e}")
     else:
         if to not in calkit.releases.SERVICES:
             raise_error(
-                f"Unknown archival service '{to}'; "
-                f"choose from: {list(calkit.releases.SERVICES.keys())}"
+                f"Unknown release destination '{to}'; choose from: "
+                f"{[*calkit.releases.SERVICES.keys(), 'github']}"
             )
         publisher_name = calkit.releases.SERVICES[to]["name"]
         # Check that we have access to the service
@@ -5824,6 +5866,11 @@ def new_release(
         # A project release carries the whole pipeline already
         typer.echo("Project releases already include the pipeline")
         include_pipeline = False
+    # With several paths, each one's stage is checked
+    for other_path in (paths or [])[1:]:
+        other_stage = calkit.pipeline.get_stage_for_output(other_path, ck_info)
+        if other_stage is not None and other_stage not in (targets or []):
+            targets = [*(targets or []), other_stage]
     if embed_kit and include_pipeline:
         raise_error("Use --kit or --pipeline, not both")
     if embed_kit:
@@ -5987,6 +6034,78 @@ def new_release(
                 path, ck_info=ck_info
             )
             add_to_repo([stored_path], to=storage)
+    elif to_github:
+        # Only the record is kept in the project: files go to GitHub as they
+        # are, and folders zipped
+        project_name = calkit.detect_project_name(prepend_owner=False)
+        url = f"{github_url}/releases/tag/{name}"
+        with tempfile.TemporaryDirectory() as asset_dir:
+            asset_paths: dict[str, str] = {}
+            for release_path in paths or ["."]:
+                if release_path == "." or os.path.isdir(release_path):
+                    asset_name = (
+                        f"{project_name}-{name}".replace("/", "-")
+                        if release_path == "."
+                        else os.path.basename(os.path.normpath(release_path))
+                    ) + ".zip"
+                    asset_path = os.path.join(asset_dir, asset_name)
+                    if not dry_run:
+                        typer.echo(f"Archiving {release_path} to {asset_name}")
+                        calkit.releases.zip_paths(
+                            asset_path,
+                            calkit.releases.ls_files()
+                            if release_path == "."
+                            else [release_path],
+                            overrides={"CALKIT-RELEASE.md": release_readme},
+                        )
+                elif os.path.isfile(release_path):
+                    asset_name = os.path.basename(release_path)
+                    asset_path = release_path
+                else:
+                    raise_error(
+                        f"Release path '{release_path}' does not exist"
+                    )
+                if asset_name in asset_paths:
+                    raise_error(
+                        "More than one released path would be named "
+                        f"'{asset_name}' on GitHub"
+                    )
+                asset_paths[asset_name] = asset_path
+            if dry_run:
+                typer.echo(
+                    f"Would have created GitHub release {name} with: "
+                    + ", ".join(asset_paths)
+                )
+            else:
+                # The tag goes up first, for GitHub to make the release
+                # from, and comes back down if that fails
+                repo.git.tag(
+                    [
+                        "-a",
+                        name,
+                        "-m",
+                        release_description or f"Release {name}",
+                    ]
+                )
+                try:
+                    repo.git.push(["origin", f"refs/tags/{name}"])
+                    typer.echo("Creating GitHub release")
+                    url = calkit.github.create_release(
+                        "/".join(str(github_url).rstrip("/").split("/")[-2:]),
+                        name,
+                        body=release_description or "",
+                        asset_paths=asset_paths,
+                        # A file's release isn't the project's latest
+                        # version, e.g., of a CLI the repo also releases
+                        make_latest=None if path == "." else False,
+                    )["html_url"]
+                except Exception as e:
+                    repo.git.tag(["-d", name])
+                    repo.git.push(
+                        ["origin", f":refs/tags/{name}"], with_exceptions=False
+                    )
+                    raise_error(f"Failed to create GitHub release: {e}")
+                typer.echo(f"Created GitHub release at: {url}")
     else:
         release_files_dir = release_dir + "/files"
         os.makedirs(release_files_dir, exist_ok=True)
@@ -6428,7 +6547,10 @@ def new_release(
     git_tag_message = release_description
     if git_tag_message is None:
         git_tag_message = f"Release {name}"
-    if not dry_run and not draft_only:
+    if to_github and not dry_run:
+        # Tagged above
+        pass
+    elif not dry_run and not draft_only:
         repo.git.tag(["-a", name, "-m", git_tag_message])
     else:
         typer.echo(
@@ -6441,6 +6563,7 @@ def new_release(
     release = Release(
         kind=release_kind,  # type: ignore
         path=path,
+        paths=paths if paths and len(paths) > 1 else None,
         git_rev=git_rev,
         calkit_version=calkit.__version__,
         date=release_date,
@@ -6456,7 +6579,9 @@ def new_release(
     releases[name] = release
     ck_info["releases"] = releases
     # Create/update CITATION.cff file, preserving existing authors
-    if release_kind == "project" and not internal_release:
+    # A GitHub release has no DOI to cite
+    archived = not internal_release and not to_github
+    if release_kind == "project" and archived:
         cff = calkit.releases.create_citation_cff(
             ck_info=ck_info,
             release_name=name,
@@ -6470,7 +6595,7 @@ def new_release(
             with open("CITATION.cff", "w", encoding="utf-8") as f:
                 calkit.ryaml.dump(cff, f)
             repo.git.add("CITATION.cff")
-    if not internal_release:
+    if archived:
         # Add to references so it can be cited
         typer.echo("Adding BibTeX entry to references")
         reference_collections = ck_info.get("references", [])
@@ -6561,7 +6686,7 @@ def new_release(
     if will_push:
         repo.git.push(["origin", repo.active_branch.name, "--tags"])
         # Now create GitHub release (external releases only)
-        if not internal_release and not no_github_release:
+        if archived and not no_github_release:
             typer.echo("Creating GitHub release")
             release_body = ""
             if doi_md is not None:

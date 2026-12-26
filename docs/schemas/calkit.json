@@ -12770,6 +12770,22 @@
           "default": null,
           "title": "Path"
         },
+        "paths": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Every released path, for a release of more than one, e.g., to GitHub; ``path`` is the first.",
+          "title": "Paths"
+        },
         "publisher": {
           "anyOf": [
             {

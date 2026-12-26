@@ -1,5 +1,6 @@
 """Tests for ``cli.new``."""
 
+import io
 import json
 import os
 import re
@@ -2501,6 +2502,141 @@ def test_new_internal_release(tmp_dir):
     )
     assert "v0" in result.stdout
     assert "Cannot tell if release" not in result.stderr
+
+
+def test_new_github_release(tmp_dir, monkeypatch, httpserver):
+    def get_requests(method: str) -> list:
+        return [req for req, _ in httpserver.log if req.method == method]
+
+    def get_remote_refs() -> str:
+        return subprocess.check_output(
+            ["git", "ls-remote", remote_dir], text=True
+        )
+
+    # A local repo stands in for the one on GitHub
+    remote_dir = os.path.abspath("../remote.git")
+    subprocess.check_call(
+        [
+            "calkit",
+            "new",
+            "project",
+            ".",
+            "--title",
+            "Test project",
+            "--name",
+            "test-project",
+        ]
+    )
+    with open("starter.zip", "wb") as f:
+        f.write(b"zipped starter")
+    os.makedirs("data/raw")
+    with open("data/raw/values.csv", "w") as f:
+        f.write("a,b\n1,2\n")
+    subprocess.check_call(["git", "add", "-A"])
+    subprocess.check_call(["git", "commit", "-m", "Add files"])
+    subprocess.check_call(["git", "init", "--bare", remote_dir])
+    github_url = "https://github.com/test-owner/test-project"
+    subprocess.check_call(["git", "remote", "add", "origin", github_url])
+    subprocess.check_call(
+        ["git", "config", f"url.{remote_dir}.insteadOf", github_url]
+    )
+    monkeypatch.setenv(
+        "CALKIT_GITHUB_API_URL", httpserver.url_for("").rstrip("/")
+    )
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+    releases_path = "/repos/test-owner/test-project/releases"
+    httpserver.expect_request(releases_path, method="POST").respond_with_json(
+        {
+            "id": 7,
+            "upload_url": httpserver.url_for("/upload") + "{?name,label}",
+        }
+    )
+    httpserver.expect_request(
+        f"{releases_path}/7", method="PATCH"
+    ).respond_with_json({"html_url": f"{github_url}/releases/tag/ws/2026"})
+    httpserver.expect_request(
+        f"{releases_path}/7", method="DELETE"
+    ).respond_with_data("", status=204)
+    upload = httpserver.expect_request("/upload", method="POST")
+    upload.respond_with_json({"state": "uploaded"}, status=201)
+    release_cmd = ["calkit", "new", "release", "--kind", "dataset"]
+    # Only a GitHub release takes several paths, and it can't skip the push
+    for args in (
+        ["starter.zip", "data", "--to", "zenodo", "--name", "ws/2026"],
+        ["starter.zip", "--to", "github", "--name", "ws/2026", "--no-push"],
+    ):
+        assert subprocess.run([*release_cmd, *args]).returncode != 0
+    assert not httpserver.log
+    # A dry run doesn't tag, push, or upload
+    subprocess.check_call(
+        [*release_cmd, "starter.zip", "--to", "github", "-n", "x", "--dry-run"]
+    )
+    assert not httpserver.log
+    assert not git.Repo().tags
+    # A file is uploaded as it is and a folder zipped, to a draft that's
+    # published once both are there, without becoming the repo's latest
+    subprocess.check_call(
+        [
+            *release_cmd,
+            "starter.zip",
+            "data",
+            "--to",
+            "github",
+            "--name",
+            "ws/2026",
+            "--desc",
+            "Starter files.",
+        ]
+    )
+    created = get_requests("POST")[0]
+    assert created.json == {
+        "tag_name": "ws/2026",
+        "name": "ws/2026",
+        "body": "Starter files.",
+        "draft": True,
+    }
+    uploads = get_requests("POST")[1:]
+    assert [req.args["name"] for req in uploads] == ["starter.zip", "data.zip"]
+    assert uploads[0].data == b"zipped starter"
+    assert uploads[0].headers["Authorization"] == "Bearer test-token"
+    with zipfile.ZipFile(io.BytesIO(uploads[1].data)) as zipf:
+        assert "data/raw/values.csv" in zipf.namelist()
+    assert get_requests("PATCH")[0].json == {
+        "draft": False,
+        "make_latest": "false",
+    }
+    assert not get_requests("DELETE")
+    ck_info = calkit.load_calkit_info()
+    release = ck_info["releases"]["ws/2026"]
+    assert release["kind"] == "dataset"
+    assert release["publisher"] == "github"
+    assert release["path"] == "starter.zip"
+    assert release["paths"] == ["starter.zip", "data"]
+    assert release["url"] == f"{github_url}/releases/tag/ws/2026"
+    assert release["doi"] is None
+    # Nothing to cite, so no reference or citation file
+    assert "references" not in ck_info
+    assert not os.path.exists("CITATION.cff")
+    # The tag and the commit recording the release are both pushed
+    repo = git.Repo()
+    assert "refs/tags/ws/2026" in get_remote_refs()
+    assert repo.head.commit.hexsha in get_remote_refs()
+    assert not repo.is_dirty()
+    # If a file fails to upload, the draft, the tag, and the record all go
+    httpserver.clear_log()
+    upload.respond_with_json({"message": "Too big"}, status=422)
+    failed = subprocess.run(
+        [*release_cmd, "starter.zip", "--to", "github", "--name", "ws/2027"],
+        capture_output=True,
+        text=True,
+    )
+    assert failed.returncode != 0
+    assert "Failed to upload starter.zip" in failed.stderr
+    assert len(get_requests("DELETE")) == 1
+    assert not get_requests("PATCH")
+    assert "ws/2027" not in [t.name for t in git.Repo().tags]
+    assert "ws/2027" not in get_remote_refs()
+    assert "ws/2027" not in calkit.load_calkit_info()["releases"]
 
 
 def test_new_release_publish_empty_pids(tmp_dir, monkeypatch, httpserver):

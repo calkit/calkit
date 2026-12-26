@@ -4279,15 +4279,18 @@ calkit update release [OPTIONS]
 
 Options:
 
-| Option           | Type    | Required | Default | Description                                |
-| ---------------- | ------- | -------- | ------- | ------------------------------------------ |
-| `--name`, `-n`   | str     | no       |         | Release name.                              |
-| `--latest`       | boolean | no       | False   | Update latest release.                     |
-| `--delete`       | boolean | no       | False   | Delete release.                            |
-| `--publish`      | boolean | no       | False   | Publish the release.                       |
-| `--reupload`     | boolean | no       | False   | Reupload files.                            |
-| `--no-github`    | boolean | no       | False   | Do not create a release on GitHub.         |
-| `--no-push-tags` | boolean | no       | False   | Do not push Git tags to remote repository. |
+| Option                                  | Type    | Required | Default | Description                                                                                     |
+| --------------------------------------- | ------- | -------- | ------- | ----------------------------------------------------------------------------------------------- |
+| `--name`, `-n`                          | str     | no       |         | Release name.                                                                                   |
+| `--latest`                              | boolean | no       | False   | Update latest release.                                                                          |
+| `--delete`                              | boolean | no       | False   | Delete release.                                                                                 |
+| `--publish`                             | boolean | no       | False   | Publish the release.                                                                            |
+| `--reupload`                            | boolean | no       | False   | Reupload files.                                                                                 |
+| `--no-github`                           | boolean | no       | False   | Do not create a release on GitHub.                                                              |
+| `--no-push-tags`                        | boolean | no       | False   | Do not push Git tags to remote repository.                                                      |
+| `--drafts`                              | boolean | no       | False   | Publish every release drafted for GitHub, e.g., after merging their records.                    |
+| `--github-latest`, `--no-github-latest` | boolean | no       |         | Whether GitHub draft is published as repo's latest release. Only project release is by default. |
+| `--verbose`, `-v`                       | boolean | no       | False   | Print verbose output when publishing.                                                           |
 
 <a id="subcommand-update-vscode-config"></a>
 

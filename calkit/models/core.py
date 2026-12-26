@@ -1011,6 +1011,8 @@ class Release(Model):
     # Whether the release bundles the pipeline and inputs needed to
     # rebuild its path, rather than just the artifact itself.
     includes_pipeline: bool = False
+    # Whether the released file carries its kit.
+    includes_kit: bool = False
 
 
 class StaticHtmlApp(Model):

@@ -96,6 +96,14 @@ branch cache if the current branch cache doesn't exist yet.
 For a repo that holds several projects, set `working_directory` to the folder
 of the one to run, using the action once for each.
 
+<!-- TODO: needs human review -->
+
+On a push to the default branch, the action also publishes any release
+drafted for GitHub with `calkit new release --to github --draft`,
+from the commit that brought its record there.
+Set `publish_releases: false` to publish them yourself with
+`calkit update release --publish`.
+
 ## System dependencies
 
 System dependencies like `uv`, `pixi`, `conda`, `juliaup` will be installed

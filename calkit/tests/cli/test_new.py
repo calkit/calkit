@@ -2644,6 +2644,15 @@ def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
     assert not git.Repo().tags
     assert not git.Repo().is_dirty()
     assert "releases" not in calkit.load_calkit_info()
+    # Neither does a draft, which only records what will be released
+    res = release("-n", "d0", "--draft", "--kind", "dataset", "data/raw.csv")
+    assert res.exit_code == 0, res.stdout
+    assert not httpserver.log
+    assert not git.Repo().tags
+    ck_info = calkit.load_calkit_info()
+    assert ck_info["releases"]["d0"]["git_rev"] is None
+    assert {"path": "data/raw.csv"} in ck_info["datasets"]
+    subprocess.check_call(["git", "reset", "-q", "--hard", "HEAD~1"])
     # A file is uploaded as it is and a folder zipped, to a draft that's
     # published once both are there, without becoming the repo's latest
     res = release(

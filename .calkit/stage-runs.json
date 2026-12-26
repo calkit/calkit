@@ -90,6 +90,68 @@
       "memory_gb": 15.6
     }
   },
+  "latex-word-round-trip": {
+    "start_time": "2026-12-26T00:30:52.035000",
+    "end_time": "2026-12-26T00:31:13.269000",
+    "environment": "pipeline",
+    "git_rev": "e05ea98fc05e2a5781f29ec98adb89e566d1bae6",
+    "git_dirty": false,
+    "dvc_lock_hash": "sha256:0effad0f59aa98d37273a50568abe4d9aa4303d2c3bd138d188e26914ac7880a",
+    "calkit_version": "0.57.1.dev9+ge05ea98fc",
+    "calkit_git_rev": "e05ea98fc05e2a5781f29ec98adb89e566d1bae6",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.3.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    },
+    "requirements": {
+      "apps": {
+        "libreoffice": "26.8.3.1",
+        "pandoc": "3.14"
+      }
+    }
+  },
+  "latex-word-round-trip-docx-pdf": {
+    "start_time": "2026-12-26T00:31:13.269000",
+    "end_time": "2026-12-26T00:31:17.227000",
+    "environment": "libreoffice",
+    "git_rev": "e05ea98fc05e2a5781f29ec98adb89e566d1bae6",
+    "git_dirty": false,
+    "dvc_lock_hash": "sha256:3e1148d4f7cec7daa993516a20f35a61ce945b0ea945d44c67492732ee5ee92f",
+    "calkit_version": "0.57.1.dev9+ge05ea98fc",
+    "calkit_git_rev": "e05ea98fc05e2a5781f29ec98adb89e566d1bae6",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.3.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    }
+  },
+  "latex-word-round-trip-figure": {
+    "start_time": "2026-12-26T00:31:17.227000",
+    "end_time": "2026-12-26T00:31:18.346000",
+    "git_rev": "e05ea98fc05e2a5781f29ec98adb89e566d1bae6",
+    "git_dirty": false,
+    "dvc_lock_hash": "sha256:a5f4a4a36aafd6e05536e6ac7b6592007013b047e8e3961829578b5928c546bc",
+    "calkit_version": "0.57.1.dev9+ge05ea98fc",
+    "calkit_git_rev": "e05ea98fc05e2a5781f29ec98adb89e566d1bae6",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.3.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    }
+  },
   "one-pager-font": {
     "start_time": "2026-11-27T14:35:53.860000",
     "end_time": "2026-11-27T14:35:54.644000",

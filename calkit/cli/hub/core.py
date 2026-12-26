@@ -138,6 +138,7 @@ def login(
         try:
             calkit.hub.get("/user")
             calkit.echo("Authenticated successfully ✅")
+            calkit.usage.ask()
             return
         except (ValueError, HTTPError) as e:
             # Any auth failure (no token, 401, 403) falls through to the
@@ -166,3 +167,4 @@ def login(
         calkit.hub.run_device_flow()
     except calkit.hub.DeviceLoginError as e:
         raise_error(str(e))
+    calkit.usage.ask()

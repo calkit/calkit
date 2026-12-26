@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 2026-12-04
+Last updated: 2026-12-15
 
 This covers the Calkit hub at [calkit.io](https://calkit.io), the Calkit
 command line tool and Python package, and the Calkit browser extension.
@@ -170,8 +170,11 @@ information is transferred to and processed in the United States.
 
 ## The command line tool and Python package
 
-The `calkit` CLI and Python package do not collect any usage information and
-do not send anything to Calkit on their own. They contact a Calkit hub only
+<!-- TODO: needs human review -->
+
+The `calkit` CLI and Python package do not send usage information to Calkit
+unless you turn that on, as described [below](#sharing-usage-from-the-cli).
+Otherwise they contact a Calkit hub only
 when you run a command that uses one, such as signing in or pushing data to
 hub storage, and contact other services, like GitHub, only when you
 configure and use them. The same goes for the Calkit VS Code and JupyterLab
@@ -187,10 +190,55 @@ agents were started, never what was run or where.
 The hub keeps these as usage information only if you allowed it, as
 described [above](#usage-information).
 
-We may later add a way to opt in to sharing usage information from the CLI,
-to help decide which features to improve or remove as described
-[above](#how-usage-information-is-used). If we do, it will be off unless
-you turn it on, and this page will describe exactly what it sends.
+### Sharing usage from the CLI
+
+<!-- TODO: needs human review -->
+
+You can choose to share which commands you use, to help decide which
+features to improve or remove as described
+[above](#how-usage-information-is-used).
+It's off unless you turn it on.
+Calkit asks once, when you run `calkit hub login` or
+`calkit browser-link install` in a terminal,
+and allowing usage information on the hub doesn't turn it on.
+
+If you do, about once a day Calkit sends calkit.io,
+whichever hub you use, a count of:
+
+- Each command's name, e.g., `new figure` or `run`,
+  and whether it succeeded, failed, or was interrupted.
+- How long they took, altogether.
+- Whether they were run from a terminal, VS Code, the browser extension,
+  a coding agent, or CI.
+- For `calkit run`, the kinds of stages in the pipeline,
+  e.g., `python-script`.
+- A few things done from the browser extension through Calkit on your
+  computer, e.g., opening a terminal on Overleaf.
+
+With those go the day, Calkit's version, your operating system's name,
+and a random ID made for this,
+which tells one installation apart from another.
+The ID isn't linked to your account, and your IP address isn't passed on to
+our analytics provider.
+It never includes a command's arguments, or the names or contents of your
+files, projects, or stages, or error messages.
+
+Until it's sent, what's been counted is in `~/.calkit/usage.jsonl`,
+where you can read it.
+
+To turn it on or off:
+
+```sh
+calkit config set share_usage true
+calkit config set share_usage false
+```
+
+Turning it off deletes the ID and anything not yet sent.
+Setting `DO_NOT_TRACK=1` or `CALKIT_SHARE_USAGE=false` in the environment
+also keeps anything from being counted,
+as does turning off telemetry in VS Code for what its extension runs.
+
+### Tools Calkit runs
 
 Calkit runs other tools on your behalf, which have their own policies. In
 particular, [DVC](https://dvc.org/doc/user-guide/analytics) sends anonymous
@@ -206,6 +254,9 @@ The [browser extension](browser-ext/index.md) exists to connect the sites
 where research work happens to a Calkit hub you already have an account on.
 It collects no usage information and has no advertising. Nothing is sent
 anywhere for Calkit's own purposes.
+If it's connected to Calkit on your computer, and you chose to
+[share usage from the CLI](#sharing-usage-from-the-cli),
+Calkit there counts some of what the extension asks it to do.
 
 ### What is kept on your device
 

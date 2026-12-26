@@ -570,6 +570,13 @@ def test_get_hub_stats(
             )
             for minute in (0, 1)
         ],
+        *[
+            (
+                "Used CLI",
+                {"distinct_id": "cli:0", "cli": True, "time": at(2, minute)},
+            )
+            for minute in (0, 1)
+        ],
         (
             "Clicked",
             {"distinct_id": "$device:old", "time": now_ts - 40 * 86400},

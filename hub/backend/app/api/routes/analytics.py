@@ -1,4 +1,4 @@
-"""Receive anonymous page views.
+"""Receive anonymous page views, and usage the CLI shares.
 
 Page views are counted here rather than in the browser so that nothing has to
 be stored on the visitor's device, which is what lets them be collected
@@ -10,6 +10,8 @@ day without being linkable across days; the raw values are never kept.
 import hashlib
 import hmac
 import re
+from datetime import date
+from typing import Annotated, Literal
 
 from fastapi import (
     APIRouter,
@@ -18,7 +20,7 @@ from fastapi import (
     Request,
     Response,
 )
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
 from app import cache, mixpanel
 from app.config import settings
@@ -192,5 +194,60 @@ async def post_pageviews(
         payload.views,
         _is_bot(payload.signals, user_agent),
         payload.signals.interacted,
+    )
+    return Response(status_code=204)
+
+
+# A command or stage kind, which Calkit names, so it can't hold much else
+CliName = Annotated[
+    str,
+    StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._-]*$", max_length=60),
+]
+
+
+class CliUsageRow(BaseModel):
+    """How often an install ran a command in a day, among the runs that
+    started and ended the same way.
+    """
+
+    day: date
+    command: CliName
+    outcome: Literal["ok", "error", "interrupted"]
+    # Not a literal, so a newer CLI can add one
+    source: CliName
+    count: int = Field(ge=1, le=100_000)
+    # Altogether
+    seconds: float = Field(ge=0)
+    # In the pipeline, for 'calkit run'
+    stage_kinds: list[CliName] = Field(default=[], max_length=50)
+
+
+class CliUsagePost(BaseModel):
+    # Made up by the CLI, so it says installs apart but not whose they are
+    install_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    version: str = Field(max_length=50)
+    platform: str = Field(max_length=20)
+    rows: list[CliUsageRow] = Field(max_length=100)
+
+
+@router.post("/cli-usage", status_code=204, include_in_schema=False)
+def post_cli_usage(
+    req: CliUsagePost, request: Request, background_tasks: BackgroundTasks
+) -> Response:
+    """Record what an install of the CLI was used for.
+
+    Only sent by people who turned it on there. Unauthenticated, so it isn't
+    linked to an account.
+    """
+    if not settings.MIXPANEL_TOKEN:
+        return Response(status_code=204)
+    if _rate_limited(_client_ip(request)):
+        raise HTTPException(429, "Too many requests")
+    background_tasks.add_task(
+        mixpanel.track_cli_usage,
+        install_id=req.install_id,
+        version=req.version,
+        platform=req.platform,
+        rows=[row.model_dump(mode="json") for row in req.rows],
     )
     return Response(status_code=204)

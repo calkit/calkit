@@ -144,3 +144,71 @@ def test_pageviews_do_nothing_without_a_token(client: TestClient) -> None:
         resp = _post(client, [{"path": "/"}])
     assert resp.status_code == 204
     mp_track.assert_not_called()
+
+
+def test_cli_usage(client: TestClient) -> None:
+    body: dict = {
+        "install_id": "0" * 32,
+        "version": "0.50.0",
+        "platform": "darwin",
+        "rows": [
+            {
+                "day": "2026-12-15",
+                "command": "run",
+                "outcome": "ok",
+                "source": "terminal",
+                "count": 3,
+                "seconds": 12.5,
+                "stage_kinds": ["python-script"],
+            },
+            {
+                "day": "2026-12-15",
+                "command": "browser-link shell.open",
+                "outcome": "error",
+                "source": "browser",
+                "count": 1,
+                "seconds": 0,
+            },
+        ],
+    }
+
+    def post(ip: str = "1.2.3.5", **changes):
+        return client.post(
+            "/cli-usage",
+            json=body | changes,
+            headers={"cf-connecting-ip": ip},
+        )
+
+    with patch.object(mixpanel.mp, "track") as mp_track:
+        assert post().status_code == 204
+        assert mp_track.call_count == 2
+        call = mp_track.call_args_list[0]
+        assert call.args == ("cli:" + "0" * 32,)
+        assert call.kwargs["event_name"] == "Used CLI"
+        assert call.kwargs["properties"] == body["rows"][0] | {
+            "version": "0.50.0",
+            "platform": "darwin",
+            "cli": True,
+            "$ip": "0",
+        }
+        mp_track.reset_mock()
+        # Anything that could hold more than Calkit's own names is refused
+        row = body["rows"][0]
+        for bad_row in [
+            row | {"command": "run /home/alice/data.csv"},
+            row | {"command": "x" * 61},
+            row | {"outcome": "Traceback"},
+            row | {"stage_kinds": ["a/b"]},
+            row | {"count": 0},
+        ]:
+            assert post(rows=[bad_row]).status_code == 422
+        assert post(rows=[row] * 101).status_code == 422
+        assert post(install_id="alice@example.com").status_code == 422
+        mp_track.assert_not_called()
+        with patch.object(settings, "MIXPANEL_TOKEN", ""):
+            assert post().status_code == 204
+        mp_track.assert_not_called()
+        if cache.get_client() is not None:
+            with patch.object(analytics, "RATE_LIMIT_REQUESTS", 1):
+                assert post(ip="1.2.3.6", rows=[]).status_code == 204
+                assert post(ip="1.2.3.6", rows=[]).status_code == 429

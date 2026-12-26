@@ -4642,7 +4642,9 @@ def test_run_offers_git_install(monkeypatch: pytest.MonkeyPatch) -> None:
     def fail() -> None:
         raise error
 
-    monkeypatch.setattr("calkit.cli._only_invoked", lambda app, args: fail)
+    monkeypatch.setattr(
+        "calkit.cli._only_invoked", lambda app, args, found: fail
+    )
     monkeypatch.setattr(sys, "argv", ["calkit", "config", "github-ssh"])
     # Where it can be installed, it's offered, then the command runs again,
     # unless Git still doesn't run, which would only offer it again

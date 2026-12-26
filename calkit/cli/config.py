@@ -69,6 +69,13 @@ def _check_hub_key(key: str) -> None:
         )
 
 
+def _forget_usage_if_off(key: str, cfg: calkit.config.Settings) -> None:
+    from calkit import usage
+
+    if key == "share_usage" and not cfg.share_usage:
+        usage.forget()
+
+
 def _set_config_value(key: str, value: str) -> None:
     from calkit import config
 
@@ -78,6 +85,7 @@ def _set_config_value(key: str, value: str) -> None:
     except Exception as e:
         raise_error(f"Failed to set {key} in config: {e}")
     cfg.write()
+    _forget_usage_if_off(key, cfg)
 
 
 def _get_config_value(key: str) -> None:
@@ -101,6 +109,7 @@ def _unset_config_value(key: str) -> None:
     except Exception as e:
         raise_error(f"Failed to unset {key} in config: {e}")
     cfg.write()
+    _forget_usage_if_off(key, cfg)
 
 
 @config_app.command(name="set")

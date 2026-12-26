@@ -33,7 +33,15 @@ USER_PATH="$PATH"
 # Check if uv is installed
 if ! command -v uv >/dev/null 2>&1; then
     echo "Installing uv"
-    curl -LsSf https://astral.sh/uv/install.sh | sh
+    # On Git Bash, uv's installer for sh needs unzip, which some versions of
+    # Git for Windows don't include, so use its PowerShell one without it,
+    # keeping that from reading the rest of this script when piped to sh
+    if command -v cygpath >/dev/null 2>&1 && ! command -v unzip >/dev/null 2>&1; then
+        powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex" </dev/null \
+            && PATH="$(cygpath -u "$USERPROFILE")/.local/bin:$PATH"
+    else
+        curl -LsSf https://astral.sh/uv/install.sh | sh
+    fi
     if [ $? -ne 0 ]; then
         echo "❌ Failed to install uv; Please install it manually"
         exit 1

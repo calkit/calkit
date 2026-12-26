@@ -17,7 +17,7 @@ This page covers what they share, and where they differ.
 
 Calkit finds a project's documents without them being listed in `calkit.yaml`:
 the source of each stage that builds a document,
-e.g., `paper/paper.tex` for a LaTeX stage,
+e.g., `paper/main.tex` for a LaTeX stage,
 Markdown and Quarto files in a `docs`, `documentation`, or `notes` folder,
 and the project's README.
 Each takes its title from the document itself,
@@ -30,7 +30,7 @@ with `calkit new publication` or `calkit new presentation`,
 or Label as on the hub,
 lists it under `publications` or `presentations` with its type.
 A document a stage builds into one file is listed by that file,
-the one it'd be exported as, e.g., `paper/paper.pdf`,
+the one it'd be exported as, e.g., `paper/main.pdf`,
 with the stage that builds it;
 one built into a site, e.g., with Quarto or MyST, is listed by its source.
 

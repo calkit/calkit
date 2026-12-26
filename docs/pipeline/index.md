@@ -59,7 +59,7 @@ pipeline:
         - figures/fig1.png
     build-paper:
       kind: latex
-      target_path: paper/paper.tex
+      target_path: paper/main.tex
       environment: latex
       inputs:
         - figures/fig1.png

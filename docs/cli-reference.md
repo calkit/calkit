@@ -5772,9 +5772,9 @@ calkit overleaf|ol sync [OPTIONS] [PATHS...]
 
 Arguments:
 
-| Argument | Type      | Required | Default | Description                                                                                                      |
-| -------- | --------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------- |
-| `paths`  | list[str] | no       |         | Paths to sync with Overleaf, e.g., 'paper/paper.pdf'. If not provided, all Overleaf publications will be synced. |
+| Argument | Type      | Required | Default | Description                                                                                                     |
+| -------- | --------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------- |
+| `paths`  | list[str] | no       |         | Paths to sync with Overleaf, e.g., 'paper/main.pdf'. If not provided, all Overleaf publications will be synced. |
 
 Options:
 
@@ -6463,9 +6463,9 @@ calkit sync overleaf [OPTIONS] [PATHS...]
 
 Arguments:
 
-| Argument | Type      | Required | Default | Description                                                                                                      |
-| -------- | --------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------- |
-| `paths`  | list[str] | no       |         | Paths to sync with Overleaf, e.g., 'paper/paper.pdf'. If not provided, all Overleaf publications will be synced. |
+| Argument | Type      | Required | Default | Description                                                                                                     |
+| -------- | --------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------- |
+| `paths`  | list[str] | no       |         | Paths to sync with Overleaf, e.g., 'paper/main.pdf'. If not provided, all Overleaf publications will be synced. |
 
 Options:
 

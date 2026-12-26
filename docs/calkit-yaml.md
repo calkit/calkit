@@ -170,7 +170,7 @@ showcase:
   - figure: figures/my-figure.png
   - text: There is a figure above.
   - markdown: "### This is a Markdown heading"
-  - publication: paper/paper.pdf
+  - publication: paper/main.pdf
 ```
 
 [This project](https://calkit.io/petebachant/strava-analysis)

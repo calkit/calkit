@@ -513,7 +513,7 @@ the text will need to be merged together manually.
 [VS Code](https://code.visualstudio.com/) has a built-in merge conflict
 resolution tool, but there are many to choose from.
 
-In the file, e.g., `paper.tex`, you'll see something like:
+In the file, e.g., `main.tex`, you'll see something like:
 
 ```tex
 <<<<<<< HEAD

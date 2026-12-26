@@ -91,6 +91,11 @@ The restore step first looks for the
 most recent cache for the current branch and then falls back to the default
 branch cache if the current branch cache doesn't exist yet.
 
+<!-- TODO: needs human review -->
+
+For a repo that holds several projects, set `working_directory` to the folder
+of the one to run, using the action once for each.
+
 ## System dependencies
 
 System dependencies like `uv`, `pixi`, `conda`, `juliaup` will be installed
@@ -98,6 +103,13 @@ automatically if missing, and if the project has an environment with the
 corresponding kind.
 If you'd like control over which versions are used, you can add setup steps
 before the Calkit Action, and Calkit will detect and skip installation.
+
+<!-- TODO: needs human review -->
+
+With `install_requirements: true`, `calkit run` installs what the project
+and the stages it runs need without asking,
+e.g., fonts, apps Calkit has an installer for,
+and the `setup_command` of a `setup` requirement.
 
 ## Development
 

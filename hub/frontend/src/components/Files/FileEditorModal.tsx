@@ -311,6 +311,7 @@ const FileEditorModal = ({
             />
           </ModalBody>
           <ModalFooter gap={3}>
+            <Button onClick={commitModal.onClose}>Cancel</Button>
             <Button
               variant="primary"
               type="submit"
@@ -318,7 +319,6 @@ const FileEditorModal = ({
             >
               Save
             </Button>
-            <Button onClick={commitModal.onClose}>Cancel</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>

@@ -18,12 +18,13 @@ minutes and the threadpool is what serves requests.
 import time
 from typing import Any, Callable
 
+from fastapi import HTTPException
 from sqlmodel import Session, col, select
 
 from app import cache
 from app.core import logger
 from app.db import engine
-from app.models import Account, Project, User, UserOrgMembership
+from app.models import Project, User, UserOrgMembership
 
 
 def warm_project(
@@ -35,16 +36,13 @@ def warm_project(
     that fails costs a slow page, not a failed request, and the queue should
     not retry forever over a project that is simply broken.
     """
+    import app.projects
+
     started = time.perf_counter()
     done: list[str] = []
     failed: list[str] = []
     with Session(engine) as session:
-        project = session.exec(
-            select(Project)
-            .join(Account, Account.id == Project.owner_account_id)  # type: ignore[arg-type]
-            .where(Account.name == owner_name.lower())
-            .where(Project.name == project_name.lower())
-        ).first()
+        project = app.projects.find_project(session, owner_name, project_name)
         if project is None:
             logger.warning(f"Nothing to warm: {owner_name}/{project_name}")
             return {"project": f"{owner_name}/{project_name}", "found": False}
@@ -88,6 +86,20 @@ def warm_project(
 
         slug = f"{owner_name}/{project_name}".lower()
         warmed_key = cache.make_key("warmed", slug)
+        # The clone below reads with the project's credentials, so whoever
+        # it's warmed as has to be able to read it, e.g., a submodule nested
+        # in their project, whose repo GitHub may not let them read
+        try:
+            app.projects.get_project(
+                session=session,
+                owner_name=owner_name,
+                project_name=project_name,
+                current_user=user,
+                min_access_level="read",
+            )
+        except HTTPException:
+            logger.warning(f"Can't warm {slug}, which it can't read")
+            return {"project": slug, "unreadable": True}
         try:
             # Read-only, so this warms the checkout readers land on.
             repo = get_repo(
@@ -164,7 +176,7 @@ def _steps() -> list[
     ) -> None:
         routes.get_project_pipeline(
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             current_user=user,
             session=session,
             ref=None,
@@ -176,7 +188,7 @@ def _steps() -> list[
         # Query object rather than its value, and a Query object is truthy.
         routes.get_project_figures(
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             current_user=user,
             session=session,
             ref=None,
@@ -192,7 +204,7 @@ def _steps() -> list[
     ) -> None:
         routes.get_project_references(
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             current_user=user,
             session=session,
             ref=None,
@@ -203,14 +215,14 @@ def _steps() -> list[
     ) -> None:
         routes.get_project_questions(
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             current_user=user,
             session=session,
             ref=None,
         )
 
     def index(project: Project, user: User | None, session: Session) -> None:
-        # The one step that writes rather than warms a cache. It is what
+        # One of the steps that write rather than warm a cache. It is what
         # lets one query find an artifact across every project, and it runs
         # here so no page load pays for it. Everything a project's own pages
         # show is read from calkit.yaml, so this lagging costs nothing but a
@@ -231,15 +243,68 @@ def _steps() -> list[
         app.index.index_project(
             session=session,
             project=project,
-            ck_info=app.projects.get_ck_info_from_repo(repo, read_only=True),
+            ck_info=app.projects.get_ck_info_from_repo(
+                repo, read_only=True, path=project.path
+            ),
         )
+
+    def overleaf_links(
+        project: Project, user: User | None, session: Session
+    ) -> None:
+        # Another step that writes: which Overleaf projects this one syncs
+        # with, so finding the Calkit projects an Overleaf project is in is
+        # one query, rather than reading each project's calkit.yaml when
+        # someone asks
+        import app.projects
+        from app.git import get_repo
+
+        repo = get_repo(
+            project=project,
+            user=user,
+            session=session,
+            ttl=routes.DEFAULT_REPO_TTL,
+            read_only=True,
+        )
+        app.projects.record_overleaf_links(
+            session=session, project=project, repo=repo
+        )
+
+    def repo_projects(
+        project: Project, user: User | None, session: Session
+    ) -> None:
+        # The repo is the source of truth for which projects it holds and
+        # what they're called, so the hub's rows are refreshed on each push
+        import app.projects
+        import app.tasks
+        from app.git import get_repo
+
+        repo = get_repo(
+            project=project,
+            user=user,
+            session=session,
+            ttl=routes.DEFAULT_REPO_TTL,
+            read_only=True,
+        )
+        result = app.projects.sync_repo_projects(
+            session=session, project=project, repo=repo
+        )
+        owner = project.owner_account_name
+        for name in result.added:
+            app.tasks.enqueue_warm(owner, name)
+        if result.lead_name is not None:
+            # Only the lead adds projects, and a push from the CLI only
+            # warms the project it was made from. The lead can belong to
+            # another account, e.g., a collaborator's copy of the repo.
+            app.tasks.enqueue_warm(
+                result.lead_owner or owner, result.lead_name
+            )
 
     def datasets(
         project: Project, user: User | None, session: Session
     ) -> None:
         routes.get_project_datasets(
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             current_user=user,
             session=session,
             ref=None,
@@ -250,7 +315,7 @@ def _steps() -> list[
     ) -> None:
         routes.get_project_publications(
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             current_user=user,
             session=session,
             ref=None,
@@ -264,5 +329,7 @@ def _steps() -> list[
         ("publications", publications),
         ("questions", questions),
         ("index", index),
+        ("overleaf-links", overleaf_links),
         ("datasets", datasets),
+        ("repo-projects", repo_projects),
     ]

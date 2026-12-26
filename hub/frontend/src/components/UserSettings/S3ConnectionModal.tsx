@@ -126,6 +126,7 @@ const S3ConnectionModal = ({
           />
         </ModalBody>
         <ModalFooter gap={3}>
+          <Button onClick={onClose}>Cancel</Button>
           <Button
             variant="primary"
             type="submit"
@@ -133,7 +134,6 @@ const S3ConnectionModal = ({
           >
             Save
           </Button>
-          <Button onClick={onClose}>Cancel</Button>
         </ModalFooter>
       </ModalContent>
     </Modal>

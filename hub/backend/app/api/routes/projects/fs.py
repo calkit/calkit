@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, StringConstraints
 import app
 import app.projects
 from app import mixpanel, storage
-from app.api.deps import CurrentUserOptional, SessionDep
+from app.api.deps import CurrentUserOptionalDvcScope, SessionDep
 from app.config import settings
 from app.storage import get_object_url
 
@@ -210,7 +210,7 @@ def post_project_fs_op(
     project_name: str,
     req: FsOpRequest,
     session: SessionDep,
-    current_user: CurrentUserOptional,
+    current_user: CurrentUserOptionalDvcScope,
 ) -> FsOpResponse:
     """Endpoint for the fsspec client to know how to perform operations on a
     given path within the project.
@@ -569,7 +569,7 @@ def post_project_fs_batch_op(
     project_name: str,
     req: FsOpBatchRequest,
     session: SessionDep,
-    current_user: CurrentUserOptional,
+    current_user: CurrentUserOptionalDvcScope,
 ) -> FsOpBatchResponse:
     """Endpoint for batch file system operations for multiple paths."""
 

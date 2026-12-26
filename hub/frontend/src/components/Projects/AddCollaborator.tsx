@@ -1,3 +1,7 @@
+/**
+ * Adding a GitHub user as a collaborator on a project's repo; others are
+ * invited with a request.
+ */
 import {
   Button,
   FormControl,
@@ -28,7 +32,6 @@ interface AddCollabProps {
 }
 
 interface AddCollabForm {
-  // A GitHub username, or an email to add a GitHub-less collaborator.
   identifier: string
 }
 
@@ -51,23 +54,12 @@ const AddCollaborator = ({ isOpen, onClose }: AddCollabProps) => {
   })
 
   const mutation = useMutation({
-    mutationFn: (data: AddCollabForm) => {
-      const value = data.identifier.trim()
-      // An email adds a GitHub-less collaborator (native access); anything
-      // else is treated as a GitHub username (repo collaborator).
-      if (value.includes("@")) {
-        return ProjectsService.postProjectCollaboratorByEmail({
-          owner_name: accountName,
-          project_name: projectName,
-          nativeCollaboratorPost: { email: value },
-        }).then((response) => response.data)
-      }
-      return ProjectsService.putProjectCollaborator({
-        github_username: value,
+    mutationFn: (data: AddCollabForm) =>
+      ProjectsService.putProjectCollaborator({
+        github_username: data.identifier.trim().replace(/^@/, ""),
         owner_name: accountName,
         project_name: projectName,
-      }).then((response) => response.data)
-    },
+      }).then((response) => response.data),
     onSuccess: () => {
       showToast("Success!", "Collaborator added successfully.", "success")
       reset()
@@ -98,28 +90,26 @@ const AddCollaborator = ({ isOpen, onClose }: AddCollabProps) => {
       >
         <ModalOverlay />
         <ModalContent as="form" onSubmit={handleSubmit(onSubmit)}>
-          <ModalHeader>Add collaborator</ModalHeader>
+          <ModalHeader>Add GitHub collaborator</ModalHeader>
           <ModalCloseButton />
           <ModalBody pb={6}>
             <FormControl isRequired isInvalid={!!errors.identifier}>
-              <FormLabel htmlFor="identifier">
-                GitHub username or email
-              </FormLabel>
+              <FormLabel htmlFor="identifier">GitHub username</FormLabel>
               <Input
                 id="identifier"
                 {...register("identifier", {
-                  required: "A GitHub username or email is required",
+                  required: "GitHub username required",
+                  validate: (v) =>
+                    !v.includes("@") || "Invite people by email instead",
                 })}
-                placeholder="octocat or user@example.com"
+                placeholder="octocat"
                 type="string"
                 autoComplete="off"
                 data-form-type="other"
                 data-lpignore="true"
               />
               <FormHelperText>
-                Enter an email to add a collaborator without a GitHub account.
-                They must already have a Calkit account; otherwise send them an
-                invite link.
+                Invite people without GitHub from Invite
               </FormHelperText>
               {errors.identifier && (
                 <FormErrorMessage>{errors.identifier.message}</FormErrorMessage>
@@ -127,6 +117,7 @@ const AddCollaborator = ({ isOpen, onClose }: AddCollabProps) => {
             </FormControl>
           </ModalBody>
           <ModalFooter gap={3}>
+            <Button onClick={onClose}>Cancel</Button>
             <Button
               variant="primary"
               type="submit"
@@ -134,7 +125,6 @@ const AddCollaborator = ({ isOpen, onClose }: AddCollabProps) => {
             >
               Save
             </Button>
-            <Button onClick={onClose}>Cancel</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>

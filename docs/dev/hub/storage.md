@@ -278,6 +278,39 @@ which only make sense to DVC.
 - Pasting what an OSN allocation's page in ColdFront shows,
   i.e., endpoint, bucket, and keys, in one go.
 
+### Google Drive
+
+<!-- TODO: needs human review -->
+
+Drive has no token that reaches one folder only.
+Box's can be downscoped to a project's folder; Google's can't,
+and the `drive.file` scope the hub asks for covers every file Calkit
+made or was given in that account, across all of its projects.
+None of what follows about Drive has been tried yet.
+
+- **The owner's own machine** can get a short-lived token from their own
+  connection, and transfer directly with Drive.
+- **A public project** can have its folder shared with anyone who has
+  the link, as its Google files can be, so anyone downloads its objects
+  from Google without a token, and without going through the hub.
+  Only that project's folder is shared, so the owner's other projects
+  can stay private.
+  Google limits how often a public file is downloaded,
+  and asks for confirmation before large ones, which clients must handle.
+- **A private project's collaborators** can't be given the owner's token,
+  which would reach the owner's other projects,
+  and sharing the folder with them in Drive doesn't let their own
+  connection to Calkit read it, since `drive.file` is per user.
+  Their downloads would go through the hub.
+  Uploads may not need to:
+  the hub can start an upload session and hand over its URL,
+  if Drive's works without a token as Cloud Storage's does.
+
+What goes through the hub costs it bandwidth and compute,
+so that part, i.e., collaborators on a private project,
+would be a paid feature, as for anything that raises the hub's costs
+significantly.
+
 ### Git storage
 
 A project's Git repo should be pluggable the same way,

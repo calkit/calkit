@@ -17,12 +17,21 @@ and lets a plain bulleted list declare an environment's dependencies::
     <!-- calkit environment name=main python=3.13 -->
     - numpy
     - matplotlib
+
+An image can be exported from a Google Workspace file, e.g., a drawing,
+by a stage Calkit adds for it, which goes out of date when the file is
+edited::
+
+    <!-- calkit google-drawings-export https://docs.google.com/drawings/d/.../edit -->
+    ![Setup](img/setup.png)
 """
 
 from __future__ import annotations
 
 import os
 import re
+import unicodedata
+import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -30,7 +39,14 @@ from typing import Any, Literal
 import ruamel.yaml
 from pydantic import BaseModel
 
-DirectiveKind = Literal["stage", "environment", "output", "value", "values"]
+from calkit.google import STAGE_KINDS, FigureExport
+
+DirectiveKind = Literal[
+    "stage", "environment", "output", "value", "values", "image-source"
+]
+# The stage kinds that can make the image after them, each its own
+# directive, e.g., ``calkit google-drawings-export``
+IMAGE_SOURCE_KEYWORDS = STAGE_KINDS
 # ``output`` blocks are written to, never read: a stage's extracted script
 # must not include what that stage printed, or injecting output would make
 # the stage stale, which would rerun it, which would inject again.
@@ -42,8 +58,9 @@ DIRECTIVE_KINDS: tuple[str, ...] = (
     "output",
     "value",
     "values",
+    *IMAGE_SOURCE_KEYWORDS,
 )
-BlockSource = Literal["fence", "list"]
+BlockSource = Literal["fence", "list", "image"]
 
 # A fence is at least three backticks or tildes, optionally indented. Only
 # the run of fence characters and the info string that follows are captured;
@@ -54,6 +71,13 @@ _FENCE_RE = re.compile(
     r"^(?P<indent>[ ]{0,3})(?P<fence>`{3,}|~{3,})(?P<info>.*)$"
 )
 _LIST_ITEM_RE = re.compile(r"^[ ]{0,3}[-*+][ ]+(?P<item>.*?)\s*$")
+# An image, which may be a link, e.g., to its source, or an HTML <img>
+_SOURCED_IMAGE_RE = re.compile(
+    r"^\s*\[?!\[[^\]]*\]\(\s*(?:<(?P<angled>[^>]+)>|(?P<path>[^)\s]+))"
+    r"(?:\s+[\"'(].*)?\)"
+    r"|^\s*<img\b[^>]*\bsrc=[\"'](?P<src>[^\"']+)[\"']",
+    re.IGNORECASE,
+)
 _COMMENT_OPEN_RE = re.compile(r"^[ ]{0,3}<!--\s*(?P<body>.*)$")
 
 _yaml = ruamel.yaml.YAML(typ="safe")
@@ -63,6 +87,7 @@ class MarkdownParseError(ValueError):
     """Raised when a Calkit annotation in a Markdown file can't be read."""
 
     def __init__(self, message: str, path: str | None = None, line: int = 0):
+        self.message = message
         self.path = path
         self.line = line
         where = f"{path}:{line}" if path else f"line {line}"
@@ -186,6 +211,10 @@ def parse_attrs(text: str) -> dict[str, Any]:
     return attrs
 
 
+# An attribute given by name, e.g., ``storage=dvc``
+_ATTR_START_RE = re.compile(r"[A-Za-z_][\w-]*=")
+
+
 def parse_annotation(text: str) -> tuple[DirectiveKind, dict[str, Any]] | None:
     """Parse a ``calkit <kind> ...`` annotation, if ``text`` is one.
 
@@ -214,9 +243,27 @@ def parse_annotation(text: str) -> tuple[DirectiveKind, dict[str, Any]] | None:
         kind = "output"
     elif parts[0] == "value":
         kind = "value"
+    elif parts[0] in IMAGE_SOURCE_KEYWORDS:
+        kind = "image-source"
     else:
         kind = "values"
-    return kind, parse_attrs(parts[1] if len(parts) > 1 else "")
+    attrs_text = parts[1].strip() if len(parts) > 1 else ""
+    if kind != "image-source":
+        return kind, parse_attrs(attrs_text)
+    # Where an image comes from may come first without its name, as in
+    # Python, and a URL may itself contain '=', e.g., '#slide=id.p'
+    attrs = {}
+    if attrs_text and not _ATTR_START_RE.match(attrs_text):
+        raw, i = _split_value(attrs_text, 0)
+        attrs_text = attrs_text[i:]
+        attrs["url"] = _yaml.load(raw)
+    named = parse_attrs(attrs_text)
+    if "url" in attrs and "url" in named:
+        raise ValueError("URL is given twice")
+    # The stage kind it names, which nothing else may set
+    if "kind" in named:
+        raise ValueError(f"'calkit {parts[0]}' doesn't take kind")
+    return kind, attrs | named | {"kind": parts[0]}
 
 
 def _parse_fence_info(
@@ -328,6 +375,21 @@ def parse_markdown(text: str, path: str | None = None) -> list[MarkdownBlock]:
                     path=path,
                     line=i + 1,
                 )
+            source = next(
+                (
+                    a[1]["kind"]
+                    for a in (annotation, pending)
+                    if a is not None and a[0] == "image-source"
+                ),
+                None,
+            )
+            if source is not None:
+                raise MarkdownParseError(
+                    f"'calkit {source}' goes before an image, "
+                    "not a code block",
+                    path=path,
+                    line=pending_line if pending is not None else i + 1,
+                )
             if annotation is not None or pending is not None:
                 try:
                     kind, attrs = _merge(pending, annotation)
@@ -348,6 +410,33 @@ def parse_markdown(text: str, path: str | None = None) -> list[MarkdownBlock]:
             continue
         if pending is not None:
             if not line.strip():
+                i += 1
+                continue
+            if pending[0] == "image-source":
+                image = _SOURCED_IMAGE_RE.match(line)
+                if image is None:
+                    raise MarkdownParseError(
+                        f"'calkit {pending[1]['kind']}' must be followed by "
+                        "an image, e.g., '![Setup](img/setup.png)'",
+                        path=path,
+                        line=pending_line,
+                    )
+                blocks.append(
+                    MarkdownBlock(
+                        kind="image-source",
+                        attrs=pending[1],
+                        # A link's path, as renderers read it, e.g., with
+                        # '%20' for a space
+                        content=urllib.parse.unquote(
+                            image.group("angled")
+                            or image.group("path")
+                            or image.group("src")
+                        ),
+                        source="image",
+                        line=pending_line,
+                    )
+                )
+                pending = None
                 i += 1
                 continue
             items, end = _read_list_items(lines, i)
@@ -385,8 +474,10 @@ def parse_markdown(text: str, path: str | None = None) -> list[MarkdownBlock]:
         i = max(end, i + 1)
     if pending is not None:
         raise MarkdownParseError(
-            "A Calkit directive comment must be followed by a fenced code "
-            "block or a bulleted list",
+            f"'calkit {pending[1]['kind']}' must be followed by an image"
+            if pending[0] == "image-source"
+            else "A Calkit directive comment must be followed by a fenced "
+            "code block or a bulleted list",
             path=path,
             line=pending_line,
         )
@@ -711,6 +802,91 @@ def extract_stages(
     return specs
 
 
+def extract_image_sources(
+    blocks: list[MarkdownBlock], markdown_path: str
+) -> dict[str, FigureExport]:
+    """Group the images a Markdown file includes by the Google Workspace
+    file they're exported from, each named for its first image unless it
+    has a ``name``.
+
+    Image paths are relative to the Markdown file, as it shows them, and
+    are stored with Git unless ``storage=dvc`` or ``storage=none``, so they
+    show wherever the file is rendered, e.g., on GitHub. A presentation's
+    URL open at a slide, e.g., ``.../edit#slide=id.g2c3a1b9_0_12``, or a
+    ``slide``, exports that slide alone.
+    """
+    import posixpath
+
+    import calkit.google
+
+    path = Path(markdown_path).as_posix()
+    md_dir = posixpath.dirname(path)
+    figures = []
+    for block in blocks:
+        if block.kind != "image-source":
+            continue
+
+        def fail(message: str) -> MarkdownParseError:
+            return MarkdownParseError(message, path=path, line=block.line)
+
+        stage_kind = block.attrs["kind"]
+        unknown = set(block.attrs) - {
+            "kind",
+            "url",
+            "storage",
+            "name",
+            "slide",
+        }
+        if unknown:
+            raise fail(
+                f"'calkit {stage_kind}' doesn't take "
+                + ", ".join(sorted(unknown))
+            )
+        url = block.attrs.get("url")
+        if not isinstance(url, str) or not url:
+            raise fail(
+                f"'calkit {stage_kind}' needs the URL of the file the image "
+                "is exported from"
+            )
+        try:
+            file_kind = calkit.google.FILE_KINDS[
+                calkit.google.get_file_kind(url)
+            ]
+        except ValueError as e:
+            raise fail(str(e))
+        if file_kind.stage_kind != stage_kind:
+            raise fail(
+                f"{url} is a {file_kind.app} URL, so its images come from "
+                f"'calkit {file_kind.stage_kind}'"
+            )
+        image = block.content
+        if "://" in image or image.startswith("/"):
+            raise fail(f"The image must be a file in the project, not {image}")
+        # 'none' leaves the image untracked, i.e., made where it's needed
+        storage = block.attrs.get("storage", "git")
+        slide = block.attrs.get("slide")
+        if (
+            slide is not None
+            and file_kind.stage_kind != "google-slides-export"
+        ):
+            raise fail(f"Only a presentation has slides, not {url}")
+        name = block.attrs.get("name")
+        figures.append(
+            calkit.google.Figure(
+                url=url,
+                path=posixpath.join(md_dir, image),
+                slide=None if slide is None else str(slide),
+                storage=None if storage == "none" else storage,
+                name=None if name is None else str(name),
+                line=block.line,
+            )
+        )
+    try:
+        return calkit.google.get_figure_exports(figures)
+    except calkit.google.FigureError as e:
+        raise MarkdownParseError(str(e), path=path, line=e.line)
+
+
 def write_stage_scripts(
     specs: dict[str, MarkdownStageSpec], wdir: str | None = None
 ) -> list[str]:
@@ -750,7 +926,13 @@ def get_stage_names(
     """
     blocks = parse_markdown_file(markdown_path)
     specs = extract_stages(blocks, Path(markdown_path).as_posix())
-    names = [stage_name + STAGE_NAME_SEPARATOR + name for name in specs]
+    image_sources = extract_image_sources(
+        blocks, Path(markdown_path).as_posix()
+    )
+    names = [
+        stage_name + STAGE_NAME_SEPARATOR + name
+        for name in list(specs) + list(image_sources)
+    ]
     if pdf:
         names.append(stage_name + STAGE_NAME_SEPARATOR + "pdf")
     return names
@@ -774,6 +956,24 @@ def get_markdown_stages(ck_info: dict) -> dict[str, str]:
         # Not a valid stage otherwise; expansion reports that properly
         and cfg.get("target_path")
     }
+
+
+def get_image_source_stages(
+    ck_info: dict, wdir: str | None = None
+) -> dict[str, dict]:
+    """The stages exporting what markdown stages' files include, by name,
+    found without writing anything, e.g., to check their sources for edits.
+    """
+    stages = {}
+    for stage_name, md_path in get_markdown_stages(ck_info).items():
+        read_path = os.path.join(wdir, md_path) if wdir else md_path
+        if not os.path.isfile(read_path):
+            continue
+        blocks = parse_markdown_file(read_path)
+        for source in extract_image_sources(blocks, md_path).values():
+            name = stage_name + STAGE_NAME_SEPARATOR + source.name
+            stages[name] = source.stage
+    return stages
 
 
 class MarkdownDocument(BaseModel):
@@ -925,6 +1125,7 @@ def render_env_spec(
     python: str | None = None,
     local_package: tuple[str | None, str] | None = None,
     wdir: str | None = None,
+    spec_path: str | None = None,
 ) -> str:
     """Render a Markdown environment block into its spec file's content.
 
@@ -939,7 +1140,12 @@ def render_env_spec(
     other things, in which case the package comes from the working tree
     rather than a registry---read inside the repo, that is what the
     install command means.
+
+    ``spec_path`` is where the spec is written, relative to ``wdir``,
+    whose current content can save looking things up again.
     """
+    import toml  # type: ignore[import-untyped]
+
     import calkit.environments
 
     if kind == "uv-venv":
@@ -981,8 +1187,17 @@ def render_env_spec(
             spec += f"Remotes: local::{local_package[1]}\n"
         return spec
     if kind == "julia":
+        # The spec written last time already has its packages' UUIDs, which
+        # otherwise need Julia, and without it would be written as names
+        known_uuids: dict[str, str] = {}
+        if spec_path is not None:
+            full = os.path.join(wdir, spec_path) if wdir else spec_path
+            try:
+                known_uuids = dict(toml.load(full).get("deps", {}))
+            except (OSError, toml.TomlDecodeError):
+                pass
         spec = calkit.environments.create_julia_project_file_content(
-            deps, project_name=env_name
+            deps, project_name=env_name, known_uuids=known_uuids
         )
         if local_package is not None and local_package[0] is not None:
             uuid = local_package_uuid(wdir=wdir)
@@ -1206,6 +1421,7 @@ def resolve_environments(
                 python=python,
                 local_package=(local_pkg, _rel_root_from_spec(env["path"])),
                 wdir=wdir,
+                spec_path=env["path"],
             )
             env["kind"] = kind
             if python is not None and kind == "uv":
@@ -1240,7 +1456,12 @@ def resolve_environments(
             env["_spec_content"] = env["_content"]
         else:
             env["_spec_content"] = render_env_spec(
-                kind, env["_content"], name, python=python
+                kind,
+                env["_content"],
+                name,
+                python=python,
+                wdir=wdir,
+                spec_path=env["path"],
             )
         if env["_spec_content"] is not None:
             # Say where this came from in the environment itself rather
@@ -1320,7 +1541,9 @@ class MarkdownExpansion:
 def expand_ck_info(
     ck_info: dict, wdir: str | None = None
 ) -> MarkdownExpansion:
-    """Return project info with markdown stages replaced by what they declare.
+    """Return project info with markdown stages replaced by what they
+    declare, and stages added to export the figures other documents show
+    from Google files.
 
     A markdown stage stands in for however many stages and environments
     its file declares. Expanding here rather than at compile time means
@@ -1337,6 +1560,8 @@ def expand_ck_info(
     """
     from copy import deepcopy
 
+    import calkit.google
+
     stages = ck_info.get("pipeline", {}).get("stages", {})
     if not isinstance(stages, dict):
         return MarkdownExpansion(ck_info=ck_info)
@@ -1345,11 +1570,23 @@ def expand_ck_info(
         for name, cfg in stages.items()
         if isinstance(cfg, dict) and cfg.get("kind") == "markdown"
     ]
-    if not md_stage_names:
+    figure_stages = calkit.google.get_figure_stages(ck_info, wdir=wdir)
+    if not md_stage_names and not figure_stages:
         return MarkdownExpansion(ck_info=ck_info)
     out = deepcopy(ck_info)
     out_stages = out["pipeline"]["stages"]
-    out_envs = out.setdefault("environments", {})
+    for name, stage in figure_stages.items():
+        # The same stage is this expansion's own, e.g., expanding again
+        if name in out_stages and out_stages[name] != stage:
+            raise ValueError(
+                f"Stage '{name}', which exports a figure a document shows, "
+                "conflicts with an existing pipeline stage"
+            )
+        out_stages[name] = stage
+    # A key with nothing under it is none
+    if out.get("environments") is None:
+        out["environments"] = {}
+    out_envs = out["environments"]
     if not isinstance(out_envs, dict):
         raise ValueError("Project 'environments' must be a mapping")
     result = MarkdownExpansion(ck_info=out)
@@ -1383,11 +1620,14 @@ def expand_ck_info(
         blocks = parse_markdown_file(read_path)
         envs = extract_environments(blocks, md_path)
         specs = extract_stages(blocks, md_path)
-        if not specs and md_stage.pdf is None:
+        image_sources = extract_image_sources(blocks, md_path)
+        if not specs and not image_sources and md_stage.pdf is None:
             raise ValueError(
                 f"Markdown stage '{stage_name}' declares no stages; "
                 "annotate a code block with 'calkit stage name=<name>' "
-                "to define one, or build the file into a PDF with 'pdf'"
+                "to define one, give an image's Google source, e.g., with "
+                "'calkit google-drawings-export', or build the file into a "
+                "PDF with 'pdf'"
             )
         # A file declaring exactly one environment shouldn't have to name
         # it on every block.
@@ -1483,6 +1723,22 @@ def expand_ck_info(
             if spec.stage_kind == "shell-script" and "shell" not in sub:
                 sub["shell"] = "sh" if spec.language == "sh" else spec.language
             out_stages[sub_name] = sub
+        # Each Google file whose exports it shows is exported by its own
+        # stage, which goes out of date when the file is edited
+        for source in image_sources.values():
+            sub_name = stage_name + STAGE_NAME_SEPARATOR + source.name
+            if sub_name in out_stages:
+                raise ValueError(
+                    f"Stage '{sub_name}' from '{md_path}' conflicts with an "
+                    "existing pipeline stage"
+                )
+            sub = source.stage
+            # Freezing the file, or always running it, applies to its
+            # exports too, but its inputs and scheduler are for its code
+            for key in ("always_run", "frozen"):
+                if md_cfg.get(key) is not None:
+                    sub[key] = md_cfg[key]
+            out_stages[sub_name] = sub
         if md_stage.pdf is not None:
             pdf_name = stage_name + STAGE_NAME_SEPARATOR + "pdf"
             if pdf_name in out_stages:
@@ -1493,22 +1749,18 @@ def expand_ck_info(
             pdf = md_stage.pdf
             with open(read_path, encoding="utf-8") as f:
                 text = f.read()
-            # What it shows, and calkit.yaml for the questions its values
-            # link to, and for the values it quotes from references, so not
-            # the file Calkit writes those to, which isn't there without any
+            # What it shows, but not the file of values quoted from
+            # references, which isn't there without any: those, and the
+            # questions its values link to, are in its part of calkit.yaml
             from calkit.references.values import is_values_path
 
-            inputs = (
-                list(md_cfg.get("inputs") or [])
-                + [
-                    p
-                    for p in pdf_inputs(
-                        text, md_path, results=results_by_name(ck_info)
-                    )
-                    if not is_values_path(p)
-                ]
-                + ["calkit.yaml"]
-            )
+            inputs = list(md_cfg.get("inputs") or []) + [
+                p
+                for p in pdf_inputs(
+                    text, md_path, results=results_by_name(ck_info)
+                )
+                if not is_values_path(p)
+            ]
             sub = {
                 "kind": "markdown-pdf",
                 "environment": pdf.environment,
@@ -2156,7 +2408,12 @@ def detect_environments(
         env: dict[str, Any] = {
             "kind": kind,
             "path": get_env_spec_path(candidate, kind=kind),
-            "_spec_content": render_env_spec(kind, "\n".join(deps), candidate),
+            "_spec_content": render_env_spec(
+                kind,
+                "\n".join(deps),
+                candidate,
+                spec_path=get_env_spec_path(candidate, kind=kind),
+            ),
         }
         if kind == "uv":
             # Pin the interpreter rather than letting it float above the
@@ -2639,6 +2896,140 @@ def _value_attrs(attrs_text: str, path: str | None, line: int) -> dict:
         raise MarkdownParseError(str(e), path=path, line=line)
 
 
+def get_project_url(ck_info: dict) -> str | None:
+    """The project's page on its hub, if ``calkit.yaml`` says whose it is."""
+    if not (ck_info.get("owner") and ck_info.get("name")):
+        return None
+    hub = str(ck_info.get("hub") or "calkit.io").rstrip("/")
+    if "://" not in hub:
+        hub = "https://" + hub
+    return f"{hub}/{ck_info['owner']}/{ck_info['name']}"
+
+
+def get_question_url(
+    value: MarkdownValue, ck_info: dict, project_url: str | None
+) -> str | None:
+    """The page of the question whose evidence cites a value, or failing
+    that, the first to cite its file."""
+    if project_url is None:
+        return None
+    first = None
+    for n, q in enumerate(ck_info.get("questions") or [], start=1):
+        evidence = q.get("evidence") if isinstance(q, dict) else None
+        for ev in evidence or []:
+            if not isinstance(ev, dict) or ev.get("path") != value.path:
+                continue
+            keys = [ev.get("key"), *(ev.get("values") or {}).values()]
+            if value.key in keys:
+                return f"{project_url}/questions/{n}"
+            first = first or n
+    return f"{project_url}/questions/{first}" if first else None
+
+
+# What each Markdown file shows, by its path, with its size and time and
+# the results it was read against, so compiling the pipeline, which happens
+# on every 'calkit status', doesn't read a file that hasn't changed
+SHOWN_VALUES_FPATH = os.path.join(".calkit", "local", "markdown-values.json")
+
+
+def get_shown_values(
+    fpath: str,
+    markdown_path: str,
+    ck_info: dict,
+    project_dir: str | None = None,
+) -> list[tuple[str, str | None]]:
+    """Return each value the Markdown file at *fpath* shows, as the file
+    it's from and, for one quoted from a reference, its citation key.
+
+    Read again only when the file's size or time changes, or the results
+    its compact markers name do.
+    """
+    import json
+
+    from calkit.core import ensure_local_dir
+
+    cache_fpath = os.path.join(project_dir or ".", SHOWN_VALUES_FPATH)
+    results = results_by_name(ck_info)
+    try:
+        stat = os.stat(fpath)
+        signature = [stat.st_size, stat.st_mtime_ns, results]
+    except OSError:
+        return []
+    try:
+        with open(cache_fpath, encoding="utf-8") as f:
+            cache = json.load(f)
+    except (OSError, ValueError):
+        cache = {}
+    entry = cache.get(markdown_path) if isinstance(cache, dict) else None
+    if isinstance(entry, dict) and entry.get("signature") == signature:
+        return [(v[0], v[1]) for v in entry.get("values") or []]
+    try:
+        with open(fpath, encoding="utf-8") as f:
+            text = f.read()
+        text, _ = heal_markers(text)
+        found = extract_values(text, markdown_path, results=results)
+    except Exception:
+        # The build says what's wrong
+        found = []
+    values = [(v.path, v.ref[0] if v.ref is not None else None) for v in found]
+    if not isinstance(cache, dict):
+        cache = {}
+    cache[markdown_path] = {"signature": signature, "values": values}
+    try:
+        ensure_local_dir(project_dir)
+        with open(cache_fpath, "w", encoding="utf-8") as f:
+            json.dump(cache, f, sort_keys=True)
+    except OSError:
+        pass
+    return values
+
+
+def get_pdf_file_parts(
+    fpath: str,
+    markdown_path: str,
+    ck_info: dict,
+    project_dir: str | None = None,
+    uses_template: bool = False,
+) -> list[str]:
+    """The parts of ``calkit.yaml`` building the Markdown file at *fpath*
+    into a PDF reads: the questions citing the files its values show, which
+    they link to, the values it quotes from references, and whose project it
+    is, for its URL, when a value links to a question or a template, which
+    gets the URL, is used."""
+    import calkit.file_parts as file_parts
+    from calkit.references.values import get_values_by_key, get_values_path
+
+    values = get_shown_values(fpath, markdown_path, ck_info, project_dir)
+    source = file_parts.CALKIT_YAML
+    parts: list[str] = []
+    links_to_questions = False
+    shown = {path for path, _ in values}
+    for n, q in enumerate(ck_info.get("questions") or [], start=1):
+        evidence = q.get("evidence") if isinstance(q, dict) else None
+        if any(
+            isinstance(ev, dict) and ev.get("path") in shown
+            for ev in evidence or []
+        ):
+            item = file_parts.get_question_item(n, q)
+            parts.append(file_parts.get_path(source, "questions", item))
+            links_to_questions = True
+    # Only references with values have a part, and adding one adds it here
+    quoted = get_values_by_key(ck_info)
+    for _, key in values:
+        if key is not None and key in quoted:
+            path = get_values_path(key)
+            if path not in parts:
+                parts.append(path)
+    # Pandoc's own template doesn't use the URL, so without a link to a
+    # question it's in the PDF only through a template
+    if links_to_questions or uses_template:
+        parts = [
+            file_parts.get_path(source, key)
+            for key in ("owner", "name", "hub")
+        ] + parts
+    return parts
+
+
 def results_by_name(ck_info: dict) -> dict[str, str]:
     """A project's declared results keyed by name, for the compact markers
     that refer to one.
@@ -2649,12 +3040,13 @@ def results_by_name(ck_info: dict) -> dict[str, str]:
     the order entries happen to sit in.
     """
     out: dict[str, str] = {}
-    for entry in ck_info.get("results") or []:
+    entries = ck_info.get("results")
+    for entry in entries if isinstance(entries, list) else []:
         if not isinstance(entry, dict):
             continue
         name = entry.get("name")
         path = entry.get("path")
-        if not name or not path:
+        if not name or not isinstance(name, str) or not path:
             continue
         if name in out and out[name] != path:
             raise ValueError(
@@ -2974,18 +3366,28 @@ def extract_values(
     return values
 
 
-def format_value(value: Any, fmt: str | None = None) -> str:
+def format_value(
+    value: Any,
+    fmt: str | None = None,
+    math_style: Literal["markdown", "unicode", "marked"] = "markdown",
+) -> str:
     """Render a value the way it should read in prose.
 
     ``fmt`` is a Python format string applied to the value, e.g.
-    ``{:.3f}`` or ``{value:,}``. Without one, a number is written as
-    JSON would write it, so the file shows exactly what the results file
-    holds.
+    ``{:.3f}`` or ``{value:,}``, whose specs can also take ``r`` for
+    significant figures without exponents, e.g., ``{:.2r}``, or ``m`` for
+    scientific notation as inline math, e.g., ``$1.23 \\times 10^{4}$``
+    with ``{:.2m}``, or as ``math_style`` says, as for
+    ``calkit.results.format_with_spec``. Without one, a number is written
+    as JSON would write it, so the file shows exactly what the results
+    file holds.
     """
     import json
 
+    from calkit.results import SpecFormatter
+
     if fmt is not None:
-        return fmt.format(value, value=value)
+        return SpecFormatter(math_style).format(fmt, value, value=value)
     if isinstance(value, str):
         return value
     return json.dumps(value)
@@ -3283,6 +3685,102 @@ def image_prefix_filter(prefix: str) -> str:
         "  end\n"
         "  return el\n"
         "end\n"
+    )
+
+
+# What pdfLaTeX has no definition for, as what draws it in math mode
+_LATEX_MATH = dict(
+    pair.split(" ")
+    for pair in (
+        r"Γ \Gamma|Δ \Delta|Θ \Theta|Λ \Lambda|Ξ \Xi|Π \Pi|Σ \Sigma"
+        r"|Υ \Upsilon|Φ \Phi|Ψ \Psi|Ω \Omega|α \alpha|β \beta|γ \gamma"
+        r"|δ \delta|ε \varepsilon|ζ \zeta|η \eta|θ \theta|ι \iota"
+        r"|κ \kappa|λ \lambda|μ \mu|ν \nu|ξ \xi|π \pi|ρ \rho"
+        r"|ς \varsigma|σ \sigma|τ \tau|υ \upsilon|φ \varphi|χ \chi"
+        r"|ψ \psi|ω \omega|ϑ \vartheta|ϕ \phi|ϵ \epsilon"
+        r"|⁰ ^0|⁴ ^4|⁵ ^5|⁶ ^6|⁷ ^7|⁸ ^8|⁹ ^9|⁺ ^+|⁻ ^-|ⁿ ^n"
+        r"|₀ _0|₁ _1|₂ _2|₃ _3|₄ _4|₅ _5|₆ _6|₇ _7|₈ _8|₉ _9|₊ _+|₋ _-"
+        r"|′ ^\prime|″ ^{\prime\prime}|ℓ \ell|ℝ \mathbb{R}|ℏ \hbar"
+        r"|↔ \leftrightarrow|↦ \mapsto|⇌ \rightleftharpoons"
+        r"|⇐ \Leftarrow|⇒ \Rightarrow|⇔ \Leftrightarrow|⟶ \longrightarrow"
+        r"|∀ \forall|∂ \partial|∃ \exists|∅ \emptyset|∇ \nabla|∈ \in"
+        r"|∉ \notin|∏ \prod|∑ \sum|− -|∓ \mp|∘ \circ|∙ \bullet"
+        r"|√ \surd|∝ \propto|∞ \infty|∠ \angle|∥ \parallel|∧ \wedge"
+        r"|∨ \vee|∩ \cap|∪ \cup|∫ \int|∴ \therefore|∼ \sim|≃ \simeq"
+        r"|≅ \cong|≈ \approx|≠ \neq|≡ \equiv|≤ \leq|≥ \geq|≪ \ll|≫ \gg"
+        r"|≲ \lesssim|≳ \gtrsim|⊂ \subset|⊆ \subseteq|⊕ \oplus"
+        r"|⊗ \otimes|⊥ \perp|⋅ \cdot|⋯ \cdots|□ \square|■ \blacksquare"
+        r"|▲ \blacktriangle|△ \triangle|◆ \blacklozenge|◇ \lozenge"
+        r"|○ \bigcirc|● \bullet|★ \bigstar|☆ \star|☐ \square"
+        r"|☒ \boxtimes|✓ \checkmark|✔ \checkmark"
+        r"|✗ \times|✘ \times|⟨ \langle|⟩ \rangle"
+    ).split("|")
+)
+# Zero-width spaces and what joins or changes the emoji beside it, e.g., a
+# skin tone, which are left out
+_LATEX_INVISIBLE = {
+    *"\u200b\u200d\u2060\ufe0e\ufe0f\ufeff",
+    *map(chr, range(0x1F3FB, 0x1F400)),
+}
+
+
+def declare_unicode(tex: str) -> str:
+    """Define the characters some LaTeX uses that pdfLaTeX would stop at,
+    e.g., math symbols and emoji, unless something else in it does.
+
+    Ones there's nothing to draw with, e.g., Chinese, are left for LaTeX to
+    report rather than taken out. Other engines take any character, so for
+    them this does nothing.
+    """
+    head, begin, body = tex.partition("\n\\begin{document}")
+    if not begin:
+        return tex
+    packages: set[str] = set()
+    lines: list[str] = []
+    for c in sorted(set(tex)):
+        n = ord(c)
+        code = f"{n:04X}"
+        condition = ""
+        if c in _LATEX_MATH:
+            packages.add("amssymb")
+            math = _LATEX_MATH[c]
+            # On nothing, so there can be several in a row
+            math = "{}" + math if math[0] in "^_" else math
+            drawn = rf"\ensuremath{{{math}}}"
+        elif c in _LATEX_INVISIBLE:
+            drawn = ""
+        elif 0x2500 <= n < 0x25A0:
+            # Which defines them itself
+            packages.add("pmboxdraw")
+            continue
+        elif (0x2300 <= n < 0x2C00 or n >= 0x1F000) and (
+            unicodedata.category(c) == "So"
+        ):
+            packages.add("twemojis")
+            drawn = rf"\texttwemoji{{{n:x}}}"
+            condition = rf"\ifcsname twemoji {n:x}\endcsname"
+        else:
+            continue
+        # In a PDF's bookmarks, it's only text
+        if drawn:
+            drawn = rf'\texorpdfstring{{{drawn}}}{{\unichar{{"{code}}}}}'
+        end = r"\fi" if condition else ""
+        lines.append(
+            rf"\ifcsname u8:\detokenize{{{c}}}\endcsname\else{condition}"
+            rf"\DeclareUnicodeCharacter{{{code}}}{{{drawn}}}{end}\fi"
+        )
+    if not lines and not packages:
+        return tex
+    return "\n".join(
+        [
+            head,
+            "% Characters pdfLaTeX doesn't have",
+            r"\ifdefined\DeclareUnicodeCharacter",
+            *(rf"\usepackage{{{p}}}" for p in sorted(packages)),
+            r"\providecommand{\texorpdfstring}[2]{#1}",
+            *lines,
+            r"\fi" + begin + body,
+        ]
     )
 
 

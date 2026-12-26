@@ -100,8 +100,16 @@ jobs:
     if: needs.changes.outputs.cli == 'true'
     strategy:
       fail-fast: false
+      # The suite runs in parts at once, so it's done sooner, in more of
+      # them on Windows, where the same tests take about twice as long
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - { os: ubuntu-latest, shard: 1, shards: 2 }
+          - { os: ubuntu-latest, shard: 2, shards: 2 }
+          - { os: windows-latest, shard: 1, shards: 4 }
+          - { os: windows-latest, shard: 2, shards: 4 }
+          - { os: windows-latest, shard: 3, shards: 4 }
+          - { os: windows-latest, shard: 4, shards: 4 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -117,7 +125,7 @@ jobs:
           git config --global init.defaultBranch main
           git config --global push.autoSetupRemote true
       - name: Setup uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # The tests build many uv environments; a cold
           # cache re-downloads every wheel each run
@@ -131,7 +139,7 @@ jobs:
           auto-activate-base: true
           conda-remove-defaults: true
       - name: Setup Pixi
-        uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
         with:
           run-install: false
       - name: Install Juliaup
@@ -167,8 +175,10 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: "20"
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - name: Setup R
-        uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
+        uses: r-lib/actions/setup-r@1e03434f9fdf4224c0fdecbfa86c12cc9505979a # v2
         with:
           r-version: latest
       # For exporting slides, with fonts metric-compatible with Office's
@@ -218,6 +228,7 @@ jobs:
       - name: Run tests
         env:
           CALKIT_TEST_TEXLIVE_HOME: ${{ runner.temp }}/texlive-home
+          CALKIT_TEST_SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
         run: |
           pixi --version
           conda --version
@@ -244,7 +255,7 @@ jobs:
           git config --global user.email 41898282+github-actions[bot]@users.noreply.github.com
           git config --global init.defaultBranch main
       - name: Setup uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # The tests build many uv environments; a cold
           # cache re-downloads every wheel each run

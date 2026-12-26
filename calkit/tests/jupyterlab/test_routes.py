@@ -220,3 +220,51 @@ async def test_environments(
     assert response.code == 200, response.body
     env = calkit.load_calkit_info()["environments"]["tex"]
     assert env["packages"] == ["siunitx", "booktabs"]
+
+
+async def test_pipeline_status(
+    jp_fetch: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    import calkit
+
+    monkeypatch.chdir(tmp_path)
+    # The server's test fixtures leave Git without anyone to commit as
+    subprocess.check_call(["calkit", "init", "--no-commit"])
+    for name in ["sim", "fit_a", "fit_b", "old_a"]:
+        with open(f"{name}.py", "w") as f:
+            f.write("print(1)\n")
+    stage = {
+        "kind": "python-script",
+        "environment": "_system",
+        "detect_inputs": True,
+    }
+    calkit.save_calkit_info(
+        {
+            "pipeline": {
+                "stages": {
+                    "sim": stage | {"script_path": "sim.py"},
+                    "fit": stage
+                    | {
+                        "script_path": "fit_{n}.py",
+                        "iterate_over": [
+                            {"arg_name": "n", "values": ["a", "b"]}
+                        ],
+                    },
+                    "old": stage
+                    | {
+                        "script_path": "old_{n}.py",
+                        "iterate_over": [{"arg_name": "n", "values": ["a"]}],
+                        "frozen": True,
+                    },
+                }
+            }
+        }
+    )
+    # Named as they're shown, with one detecting a stage's inputs as that
+    # stage, and without frozen ones
+    response = await jp_fetch("calkit", "pipeline", "status")
+    status = json.loads(response.body)
+    assert status["is_outdated"]
+    assert set(status["stale_stages"]) == {"sim", "fit", "fit@a", "fit@b"}

@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from "react"
 import { FaDatabase, FaFlask, FaSearch, FaUsers } from "react-icons/fa"
 
 import { MiscService, type SearchResults } from "../../client"
+import { formatProjectName } from "../../lib/subprojects"
 
 type SearchResultItem = SearchResults["results"][number]
 
@@ -271,8 +272,9 @@ export default function GlobalSearch() {
                         />
                         <Box minW={0}>
                           <Text fontSize="sm" fontWeight="medium" noOfLines={1}>
+                            {/* A subproject as "owner/parent › name" */}
                             {item.kind === "project"
-                              ? `${item.owner_name}/${item.name}`
+                              ? `${item.owner_name}/${formatProjectName(item.name)}`
                               : item.title ?? item.name}
                           </Text>
                           {item.kind === "project" && item.title && (

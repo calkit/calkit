@@ -35,6 +35,8 @@ class Exporter:
     source_app: str | None = None
     # Where it is when it's found some other way, e.g., the Windows registry
     locate: Callable[[], str | None] | None = None
+    # What runs it in an environment, if it can run in one
+    env_command: str | None = None
 
     def find_executable(self) -> str | None:
         """Its executable here, if it's installed."""
@@ -49,12 +51,31 @@ class Exporter:
                 return candidate
         return self.locate() if self.locate is not None else None
 
-    def version(self) -> str | None:
-        """The version installed here, if it's installed and says."""
+    def version(self, env_name: str | None = None) -> str | None:
+        """The version installed here, or in an environment, if it's
+        installed and says.
+        """
         import subprocess
 
         from calkit.core import extract_version
 
+        if env_name is not None:
+            if self.env_command is None:
+                return None
+            try:
+                result = subprocess.run(
+                    ["calkit", "xenv", "-n", env_name, "--no-check", "--"]
+                    + [self.env_command, "--version"],
+                    capture_output=True,
+                    text=True,
+                    timeout=300,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                return None
+            # One that fails may still print something with a number in it
+            if result.returncode != 0:
+                return None
+            return extract_version(result.stdout or "")
         exe = self.find_executable()
         if exe is None:
             return None
@@ -116,6 +137,7 @@ INKSCAPE = Exporter(
         "/Applications/Inkscape.app/Contents/MacOS/inkscape",
         r"C:\Program Files\Inkscape\bin\inkscape.exe",
     ],
+    env_command="inkscape",
 )
 GIMP = Exporter(
     name="gimp",
@@ -134,6 +156,7 @@ GIMP = Exporter(
         r"C:\Program Files\GIMP 3\bin\gimp-console-3.0.exe",
         r"C:\Program Files\GIMP 2\bin\gimp-console-2.10.exe",
     ],
+    env_command="gimp-console",
 )
 # Slides can be exported by either; which one is up to the environment
 LIBREOFFICE = Exporter(
@@ -150,6 +173,7 @@ LIBREOFFICE = Exporter(
         r"C:\Program Files\LibreOffice\program\soffice.exe",
     ],
     source_app="PowerPoint",
+    env_command="soffice",
 )
 POWERPOINT = Exporter(
     name="powerpoint",
@@ -165,6 +189,89 @@ POWERPOINT = Exporter(
 # fonts pinned together, and the release a new one starts from
 LIBREOFFICE_IMAGE = "ghcr.io/calkit/libreoffice"
 LIBREOFFICE_IMAGE_VERSION = "0.1.0"
+
+
+# Drawn by the Mermaid CLI in an npm or Bun environment, rather than by an
+# app installed on the system, so it isn't an exporter
+MERMAID_SOURCE_EXTS = frozenset({".mmd", ".mermaid"})
+MERMAID_EXPORT_EXTS = frozenset({".pdf", ".png", ".svg"})
+MERMAID_CLI_PACKAGE = "@mermaid-js/mermaid-cli"
+
+
+def get_mermaid_font_family(
+    source_path: str, config_path: str | None = None
+) -> str | None:
+    """Get the font family a Mermaid diagram is drawn in, if it names one,
+    e.g., 'Charis SIL', from the config in its frontmatter, or else its
+    config file.
+
+    That's the first in its ``fontFamily``, the one Chrome draws it in if
+    it's installed. A generic family, e.g., 'serif', names none.
+    """
+    import json
+
+    import yaml
+
+    def get_family(config: object) -> str | None:
+        """Get the first family a config's ``fontFamily`` lists."""
+        if not isinstance(config, dict):
+            return None
+        theme_vars = config.get("themeVariables")
+        families = (
+            theme_vars.get("fontFamily")
+            if isinstance(theme_vars, dict)
+            else None
+        ) or config.get("fontFamily")
+        if not isinstance(families, str):
+            return None
+        m = re.match(r"""\s*(?:"([^"]*)"|'([^']*)'|([^,]*))""", families)
+        if m is None:
+            return None
+        quoted = m[1] or m[2]
+        family = (quoted or m[3] or "").strip()
+        # Unquoted, these let the browser pick
+        generic = {"serif", "sans-serif", "monospace", "cursive", "fantasy"}
+        if not family or (not quoted and family.casefold() in generic):
+            return None
+        return family
+
+    try:
+        with open(source_path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return None
+    m = re.match(r"---\s*\n(.*?\n)---\s*\n", text, flags=re.S)
+    if m is not None:
+        try:
+            front = yaml.safe_load(m[1])
+        except yaml.YAMLError:
+            front = None
+        if isinstance(front, dict) and (
+            family := get_family(front.get("config"))
+        ):
+            return family
+    if config_path is None:
+        return None
+    try:
+        with open(config_path, encoding="utf-8") as f:
+            return get_family(json.load(f))
+    except (OSError, ValueError):
+        return None
+
+
+def check_mermaid_paths(source: str, output: str) -> None:
+    """Raise ``ValueError`` unless the Mermaid CLI can draw ``output`` from
+    ``source``.
+    """
+    if os.path.splitext(source)[1].lower() not in MERMAID_SOURCE_EXTS:
+        raise ValueError(
+            f"Mermaid draws from a .mmd or .mermaid file, not '{source}'"
+        )
+    if os.path.splitext(output)[1].lower() not in MERMAID_EXPORT_EXTS:
+        raise ValueError(
+            "Mermaid can export to "
+            f"{', '.join(sorted(MERMAID_EXPORT_EXTS))}, not '{output}'"
+        )
 
 
 def exporters() -> list[Exporter]:
@@ -275,23 +382,7 @@ def get_slide_exporter_version(
     """The version of the app that exports slides, which in a Docker
     environment is the one in its image.
     """
-    import subprocess
-
-    from calkit.core import extract_version
-
-    if docker_env is None:
-        return exporter.version()
-    try:
-        result = subprocess.run(
-            ["calkit", "xenv", "-n", docker_env, "--no-check", "--"]
-            + ["soffice", "--version"],
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return extract_version(result.stdout or "")
+    return exporter.version(docker_env)
 
 
 def exporter_for(

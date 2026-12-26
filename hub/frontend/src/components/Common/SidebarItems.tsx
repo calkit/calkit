@@ -1,5 +1,8 @@
+/** The project's sidebar navigation, with less-used pages under More. */
+import { ChevronDownIcon, ChevronRightIcon } from "@chakra-ui/icons"
 import {
   Box,
+  Collapse,
   Flex,
   Icon,
   Spinner,
@@ -7,13 +10,21 @@ import {
   useColorModeValue,
 } from "@chakra-ui/react"
 import { useQuery } from "@tanstack/react-query"
-import { Link, getRouteApi, useSearch } from "@tanstack/react-router"
+import {
+  Link,
+  getRouteApi,
+  useRouterState,
+  useSearch,
+} from "@tanstack/react-router"
+import { useEffect, useState } from "react"
 import type { IconType } from "react-icons"
 import { FaCubes } from "react-icons/fa"
 import {
   FiBarChart2,
   FiBookOpen,
+  FiCheckSquare,
   FiDatabase,
+  FiFileText,
   FiFolder,
   FiGitBranch,
   FiGrid,
@@ -21,8 +32,9 @@ import {
   FiHome,
   FiImage,
   FiMonitor,
-  FiSettings,
+  FiMoreHorizontal,
   FiServer,
+  FiSettings,
   FiTag,
   FiUsers,
 } from "react-icons/fi"
@@ -41,43 +53,62 @@ export interface ProjectNavItem {
   path: string
   // Hidden from the sidebar and command palette when logged out.
   requiresLogin?: boolean
+  // Under More in the sidebar, since few people look at it
+  more?: boolean
+  // Indented under the item above, being a view of it, e.g., Publications
+  // under Documents
+  nested?: boolean
 }
 
 // The project's navigable sections, shared with the Cmd+K command palette.
 export const projectNavItems: ProjectNavItem[] = [
   { icon: FiHome, title: "Project home", path: "" },
-  { icon: MdOutlineDashboard, title: "Apps", path: "/apps" },
+  { icon: MdOutlineDashboard, title: "Apps", path: "/apps", more: true },
   { icon: TiFlowMerge, title: "Pipeline", path: "/pipeline" },
-  { icon: FaCubes, title: "Environments", path: "/environments" },
-  { icon: FiDatabase, title: "Datasets", path: "/datasets" },
+  { icon: FaCubes, title: "Environments", path: "/environments", more: true },
+  { icon: FiDatabase, title: "Datasets", path: "/datasets", more: true },
   { icon: FiImage, title: "Figures", path: "/figures" },
   { icon: FiGrid, title: "Tables", path: "/tables" },
-  { icon: FiBarChart2, title: "Results", path: "/results" },
-  { icon: FiBookOpen, title: "Publications", path: "/publications" },
-  { icon: FiMonitor, title: "Presentations", path: "/presentations" },
-  { icon: SiJupyter, title: "Notebooks", path: "/notebooks" },
+  { icon: FiBarChart2, title: "Results", path: "/results", more: true },
+  { icon: FiFileText, title: "Documents", path: "/documents" },
+  {
+    icon: FiBookOpen,
+    title: "Publications",
+    path: "/publications",
+    nested: true,
+  },
+  {
+    icon: FiMonitor,
+    title: "Presentations",
+    path: "/presentations",
+    nested: true,
+  },
+  { icon: SiJupyter, title: "Notebooks", path: "/notebooks", more: true },
+  { icon: IoLibraryOutline, title: "References", path: "/references" },
   { icon: FiGitBranch, title: "History", path: "/history" },
-  { icon: FiTag, title: "Releases", path: "/releases" },
-  { icon: FiHardDrive, title: "Software", path: "/software" },
+  { icon: FiCheckSquare, title: "To-do", path: "/todo" },
   {
     icon: FiUsers,
     title: "Collaborators",
     path: "/collaborators",
     requiresLogin: true,
   },
-  { icon: IoLibraryOutline, title: "References", path: "/references" },
+  { icon: FiTag, title: "Releases", path: "/releases", more: true },
+  { icon: FiHardDrive, title: "Software", path: "/software", more: true },
   { icon: FiFolder, title: "All files", path: "/files" },
   {
     icon: FiServer,
     title: "Workspaces",
     path: "/workspaces",
     requiresLogin: true,
+    more: true,
   },
   {
     icon: FiSettings,
     title: "Settings",
     path: "/settings",
     requiresLogin: true,
+    more: true,
   },
 ]
 
@@ -148,7 +179,24 @@ const SidebarItems = ({ onClose, basePath }: SidebarItemsProps) => {
   })
   const pipelineIsRunning = isRunGoing(runsRequest.data?.runs?.[0])
 
-  const listItems = finalItems.map(({ icon, title, path, requiresLogin }) => {
+  // More is open on one of its pages and closed elsewhere, following
+  // navigation, and can be toggled either way
+  const pathname = useRouterState({
+    select: (state) => state.location.pathname,
+  })
+  const onMorePage = finalItems.some(
+    (item) => item.more && pathname.startsWith(basePath + item.path),
+  )
+  const [moreOpen, setMoreOpen] = useState(onMorePage)
+  useEffect(() => {
+    setMoreOpen(onMorePage)
+  }, [onMorePage])
+  const lineColor = useColorModeValue("gray.300", "gray.600")
+  const renderItem = (
+    { icon, title, path, requiresLogin, nested }: ProjectNavItem,
+    index: number,
+    items: ProjectNavItem[],
+  ) => {
     if (requiresLogin && !user) {
       return null
     }
@@ -166,6 +214,38 @@ const SidebarItems = ({ onClose, basePath }: SidebarItemsProps) => {
         search={currentRef ? ({ ref: currentRef } as any) : undefined}
         w="100%"
         p={2}
+        pl={nested ? 7 : 2}
+        position={nested ? "relative" : undefined}
+        // A nested item hangs off a thin line down from the one above, like
+        // a leaf on a branch
+        _before={
+          nested
+            ? {
+                content: '""',
+                position: "absolute",
+                left: "15px",
+                top: 0,
+                bottom: items[index + 1]?.nested ? 0 : "50%",
+                borderLeftWidth: "1px",
+                borderLeftStyle: "solid",
+                borderColor: lineColor,
+              }
+            : undefined
+        }
+        _after={
+          nested
+            ? {
+                content: '""',
+                position: "absolute",
+                left: "15px",
+                top: "50%",
+                width: "8px",
+                borderTopWidth: "1px",
+                borderTopStyle: "solid",
+                borderColor: lineColor,
+              }
+            : undefined
+        }
         activeOptions={{ exact: !isApps, includeSearch: false }}
         activeProps={{
           style: {
@@ -228,12 +308,33 @@ const SidebarItems = ({ onClose, basePath }: SidebarItemsProps) => {
         ) : null}
       </Flex>
     )
-  })
-
+  }
   return (
-    <>
-      <Box>{listItems}</Box>
-    </>
+    <Box>
+      {finalItems.filter((item) => !item.more).map(renderItem)}
+      <Flex
+        as="button"
+        w="100%"
+        p={2}
+        color={textColor}
+        onClick={() => setMoreOpen(!moreOpen)}
+        aria-expanded={moreOpen}
+      >
+        <Icon as={FiMoreHorizontal} alignSelf="center" />
+        <Text ml={2}>More</Text>
+        <Icon
+          as={moreOpen ? ChevronDownIcon : ChevronRightIcon}
+          ml="auto"
+          mr={1}
+          alignSelf="center"
+        />
+      </Flex>
+      <Collapse in={moreOpen} animateOpacity>
+        <Box pl={2}>
+          {finalItems.filter((item) => item.more).map(renderItem)}
+        </Box>
+      </Collapse>
+    </Box>
   )
 }
 

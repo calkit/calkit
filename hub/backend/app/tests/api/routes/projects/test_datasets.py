@@ -29,11 +29,17 @@ def test_get_project_dataset_csv(client: TestClient, tmp_path) -> None:
     pl.DataFrame(
         {"u": [1.5, 2.5, None], "name": ["a", "b", "c"]}
     ).write_parquet(d / "wind.parquet")
+    (d / "repos.jsonl").write_text(
+        '{"name": "b", "owner": {"login": "x"}, "topics": ["ocean"]}\n'
+        '{"name": "a", "owner": {"login": "y"}, "topics": []}\n'
+    )
     (d / "notes.txt").write_text("not a table\n")
     repo.git.add(all=True)
     repo.git.commit("-m", "Data")
     fake_project = SimpleNamespace(
+        path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         owner_github_name="o",
         git_repo_url="https://github.com/o/p",
@@ -69,6 +75,21 @@ def test_get_project_dataset_csv(client: TestClient, tmp_path) -> None:
         resp = client.get(f"{BASE}/data/wind.parquet")
         assert resp.status_code == 200, resp.text
         assert _csv(resp).splitlines() == ["u,name", "1.5,a", "2.5,b", ",c"]
+        # Nested values come back as JSON, and search and sort see it
+        resp = client.get(
+            f"{BASE}/data/repos.jsonl", params={"q": '"y"', "sort_col": 0}
+        )
+        assert resp.status_code == 200, resp.text
+        assert _csv(resp).splitlines() == [
+            "name,owner,topics",
+            'a,"{""login"":""y""}",[]',
+        ]
+        resp = client.get(f"{BASE}/data/repos.jsonl", params={"sort_col": 1})
+        assert [row.split(",")[0] for row in _csv(resp).splitlines()] == [
+            "name",
+            "b",
+            "a",
+        ]
         # Not a table format, and not a file
         assert client.get(f"{BASE}/data/notes.txt").status_code == 415
         assert client.get(f"{BASE}/data/missing.csv").status_code == 404
@@ -88,6 +109,28 @@ def test_get_project_dataset_csv(client: TestClient, tmp_path) -> None:
             f"{BASE}/data/raw.csv", params={"col_offset": 2, "row_limit": 1}
         )
         assert _csv(resp).splitlines() == ["label", "row0"]
+        # Search and sort cover the whole table, before the window is cut,
+        # and the size reported is of what matched
+        resp = client.get(
+            f"{BASE}/data/raw.csv",
+            params={"q": "ROW24", "sort_col": 1, "descending": True},
+        )
+        body = resp.json()
+        assert body["n_rows"] == 11
+        assert _csv(resp).splitlines()[1:3] == [
+            "249,62001,row249",
+            "248,61504,row248",
+        ]
+        resp = client.get(
+            f"{BASE}/data/raw.csv",
+            params={"sort_col": 0, "descending": True, "row_limit": 1},
+        )
+        assert _csv(resp).splitlines() == ["x,y,label", "249,62001,row249"]
+        # A column that isn't there leaves the order alone
+        resp = client.get(
+            f"{BASE}/data/raw.csv", params={"sort_col": 9, "row_limit": 1}
+        )
+        assert _csv(resp).splitlines() == ["x,y,label", "0,0,row0"]
         assert (
             client.get(
                 f"{BASE}/data/raw.csv", params={"row_limit": 99999}
@@ -120,7 +163,9 @@ def test_get_project_dataset_hdf5(client: TestClient, tmp_path) -> None:
     repo.git.add(all=True)
     repo.git.commit("-m", "Data")
     fake_project = SimpleNamespace(
+        path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         owner_github_name="o",
         git_repo_url="https://github.com/o/p",
@@ -207,7 +252,9 @@ def test_imported_dataset_reads_from_source_project(
     repo.git.add(all=True)
     repo.git.commit("-m", "Pointer")
     fake_project = SimpleNamespace(
+        path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         owner_github_name="o",
         git_repo_url="https://github.com/o/p",
@@ -287,7 +334,9 @@ def test_post_project_dataset_fetches_imports(
 ) -> None:
     repo, origin = _repo(tmp_path)
     fake_project = SimpleNamespace(
+        path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         id=uuid.uuid4(),
         owner_github_name="o",

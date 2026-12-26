@@ -7,7 +7,6 @@ type Child = Node | string | null | undefined | false;
 interface ElementOptions {
   class?: string;
   text?: string;
-  html?: string;
   title?: string;
   href?: string;
   type?: string;
@@ -27,7 +26,6 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   const node = document.createElement(tag);
   if (options.class) node.className = options.class;
   if (options.text !== undefined) node.textContent = options.text;
-  if (options.html !== undefined) node.innerHTML = options.html;
   if (options.title) node.title = options.title;
   if (options.href && node instanceof HTMLAnchorElement) {
     node.href = options.href;
@@ -634,6 +632,29 @@ function makeDraggable(host: HTMLElement, handle: HTMLElement): void {
     document.addEventListener("mouseup", onUp);
     event.preventDefault();
   });
+}
+
+/**
+ * Put an element in a parent where its last copy was, or else among its
+ * siblings in the order their IDs are given, before the first that comes
+ * after it.
+ */
+export function placeInOrder(
+  parent: HTMLElement,
+  element: HTMLElement,
+  existing: HTMLElement | null,
+  order: string[],
+): void {
+  if (existing?.parentElement === parent) {
+    existing.replaceWith(element);
+    return;
+  }
+  existing?.remove();
+  const rank = order.indexOf(element.id);
+  const next = [...parent.children].find(
+    (child) => order.indexOf(child.id) > rank,
+  );
+  parent.insertBefore(element, next ?? null);
 }
 
 export function loading(text = "Loading"): HTMLElement {

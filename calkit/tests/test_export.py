@@ -1,4 +1,6 @@
+import subprocess
 import sys
+from typing import Any
 
 import pytest
 
@@ -91,16 +93,62 @@ def test_exporter_here(tmp_path, monkeypatch):
     assert inkscape.version() == "1.3.2"
     # and what a run of its stage records
     stage = InkscapeExportStage(source_path="a.svg", outputs=["a.png"])
-    assert stage.run_properties() == {"inkscape_version": "1.3.2"}
+    assert stage.get_app_versions() == {"inkscape": "1.3.2"}
     # A stage that runs no such app records nothing more
-    assert ManualStepStage(message="Do it").run_properties() == {}
+    assert ManualStepStage(message="Do it").get_app_versions() == {}
     # Not installed
     monkeypatch.setattr(
         inkscape, "executables", ["calkit-test-no-such-inkscape"]
     )
     assert inkscape.find_executable() is None
     assert inkscape.version() is None
-    assert stage.run_properties() == {"inkscape_version": None}
+    assert stage.get_app_versions() == {"inkscape": None}
+    # In an environment, it's the one there, whatever machine the stage
+    # also names, but in a machine alone it's still the system's
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "calkit.yaml").write_text(
+        "environments:\n"
+        "  img: {kind: docker, image: inkscape}\n"
+        "  here: {kind: system}\n"
+    )
+    cmds = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        cmds.append(cmd)
+        return subprocess.CompletedProcess(
+            cmd, 0, stdout="Inkscape 1.4.2 (ebf0e940d0, 2025-05-08)\n"
+        )
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    for env_name in ["img", "here:img"]:
+        stage = InkscapeExportStage(
+            source_path="a.svg", outputs=["a.png"], environment=env_name
+        )
+        assert stage.get_app_versions() == {"inkscape": "1.4.2"}
+    assert (
+        cmds
+        == [
+            ["calkit", "xenv", "-n", "img", "--no-check", "--"]
+            + ["inkscape", "--version"]
+        ]
+        * 2
+    )
+    stage = InkscapeExportStage(
+        source_path="a.svg", outputs=["a.png"], environment="here"
+    )
+    assert stage.get_app_versions() == {"inkscape": None}
+    assert len(cmds) == 2
+    # An app that can't run in one has no version there, nor does one whose
+    # version command fails, whatever it prints
+    assert calkit.export.POWERPOINT.version(env_name="img") is None
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda cmd, **kwargs: subprocess.CompletedProcess(
+            cmd, 1, stdout="Inkscape 1.4.2\n"
+        ),
+    )
+    assert inkscape.version(env_name="img") is None
 
 
 def test_get_slide_environment() -> None:
@@ -168,3 +216,41 @@ def test_get_local_slide_environment(monkeypatch) -> None:
         calkit.export.get_local_slide_environment({"environments": envs})[0]
         == "powerpoint-2"
     )
+
+
+def test_get_mermaid_font_family(tmp_path) -> None:
+    diagram = tmp_path / "flow.mmd"
+    config = tmp_path / "mermaid.json"
+    get = calkit.export.get_mermaid_font_family
+    # The first family the diagram's frontmatter lists, unless it lets the
+    # browser pick
+    for front, family in [
+        (
+            "themeVariables:\n    fontFamily: '\"Charis SIL\", serif'",
+            "Charis SIL",
+        ),
+        ("fontFamily: Charis SIL, serif", "Charis SIL"),
+        ("fontFamily: \"'Libertinus Serif'\"", "Libertinus Serif"),
+        ("fontFamily: serif", None),
+        ("theme: base", None),
+    ]:
+        diagram.write_text(
+            f"---\nconfig:\n  {front}\n---\nflowchart LR\n  A --> B\n"
+        )
+        assert get(str(diagram)) == family
+    # Or else its config file's
+    config.write_text('{"themeVariables": {"fontFamily": "Charis SIL"}}')
+    assert get(str(diagram), str(config)) == "Charis SIL"
+    diagram.write_text(
+        "---\nconfig:\n  fontFamily: Gentium\n---\nflowchart LR\n"
+    )
+    assert get(str(diagram), str(config)) == "Gentium"
+    diagram.write_text("flowchart LR\n  A --> B\n")
+    assert get(str(diagram), str(config)) == "Charis SIL"
+    # Nothing it can't read names one
+    assert get(str(diagram)) is None
+    assert get(str(tmp_path / "missing.mmd")) is None
+    config.write_text("{not json")
+    assert get(str(diagram), str(config)) is None
+    diagram.write_text("---\nconfig: [\n---\nflowchart LR\n")
+    assert get(str(diagram)) is None

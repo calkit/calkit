@@ -662,3 +662,49 @@ def test_read_project_env(tmp_dir, monkeypatch):
     assert config.read().default_editor == "from-project"
     # A process working in projects reads only the machine's settings
     assert config.read(project_env=False).default_editor != "from-project"
+
+
+def test_forget_secret(monkeypatch):
+    import keyring
+
+    import calkit.config
+
+    stored = {"value": None}
+    monkeypatch.setattr(calkit.config, "_uses_security_tool", lambda: False)
+    monkeypatch.setattr(
+        keyring, "get_password", lambda service, username: stored["value"]
+    )
+    calkit.config.forget_secret("overleaf_session")
+    assert calkit.config.get_secret("overleaf_session") is None
+    # Another process stores it, which isn't seen until it's read again
+    stored["value"] = "abc"
+    assert calkit.config.get_secret("overleaf_session") is None
+    calkit.config.forget_secret("overleaf_session")
+    assert calkit.config.get_secret("overleaf_session") == "abc"
+    calkit.config.forget_secret("overleaf_session")
+
+
+def test_settings_dotenv(tmp_path):
+    import subprocess
+    import sys
+
+    (tmp_path / ".env").write_text("CALKIT_TEST_AUTO_UPGRADE=no-check\n")
+    code = "from calkit import config; print(config.read().auto_upgrade)"
+
+    def read(env: dict[str, str]) -> str:
+        return subprocess.check_output(
+            [sys.executable, "-c", code],
+            cwd=tmp_path,
+            env={
+                **os.environ,
+                "CALKIT_ENV": "test",
+                "CALKIT_USER_HOME": str(tmp_path / "home"),
+                **env,
+            },
+            text=True,
+        ).strip()
+
+    # Read from a project's .env, unless the hub, which runs the CLI in
+    # checkouts someone else wrote, says not to
+    assert read({}) == "no-check"
+    assert read({"CALKIT_NO_DOTENV": "1"}) == "True"

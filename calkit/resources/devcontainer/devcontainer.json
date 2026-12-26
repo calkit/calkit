@@ -11,6 +11,7 @@
       "extensions": [
         "Calkit.calkit-vscode",
         "james-yu.latex-workshop",
+        "myriad-dreamin.tinymist",
         "esbenp.prettier-vscode",
         "ms-python.python",
         "ms-python.vscode-pylance",

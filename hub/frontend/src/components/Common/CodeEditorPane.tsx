@@ -2,6 +2,7 @@
 // project files, and pipeline stages). Owns its document once mounted, so
 // callers change files by remounting it with a different `key`.
 import { Box } from "@chakra-ui/react"
+import { markdown } from "@codemirror/lang-markdown"
 import {
   HighlightStyle,
   StreamLanguage,
@@ -83,6 +84,10 @@ const atomOneDarkHighlightStyle = HighlightStyle.define([
 // edits fine, just without highlighting.
 export function languageExtension(path: string) {
   const name = path.toLowerCase().split("/").pop() ?? ""
+  // Quarto and Markdown, with headings, emphasis, and code fences
+  if (/\.(qmd|md|markdown)$/.test(name)) {
+    return [markdown()]
+  }
   const mode = name.endsWith(".py")
     ? python
     : name.endsWith(".yaml") || name.endsWith(".yml") || name === "dvc.lock"

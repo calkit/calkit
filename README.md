@@ -23,7 +23,7 @@
 
 ![Calkit connected to Overleaf](https://docs.calkit.org/img/calkit-overleaf.png)
 
-Calkit connects calculations to documents, and to collaborators.
+Calkit connects calculations to content and collaborators.
 
 Are you tired of copying and pasting figures and results from Jupyter
 Notebooks into Overleaf, worrying if you missed anything?

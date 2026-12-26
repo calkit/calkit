@@ -211,6 +211,11 @@ export interface CitationProblem {
   path: string;
 }
 
+/** Whether a problem is only that something's out of date. */
+export function isOutdated(problem: CitationProblem): boolean {
+  return problem.kind === "stale" || problem.kind === "update";
+}
+
 /**
  * What's wrong with what a command shows, worst first.
  *
@@ -227,7 +232,10 @@ export function citationProblems(
   const path = provenance.path;
   const problems: CitationProblem[] = [];
   const missing = !provenance.exists && !provenance.stage;
-  if (citation.kind === "value" && provenance.value_error) {
+  // A results file nothing makes yet is missing, as a figure would be,
+  // unless it's a notebook's values, which the notebook's stage saves
+  const readable = !missing || /\.ipynb$/i.test(citation.path);
+  if (citation.kind === "value" && provenance.value_error && readable) {
     problems.push({
       severity: "error",
       kind: "value",
@@ -319,13 +327,15 @@ export function citationProblems(
 
 /**
  * A value as the document shows it, by its Python format spec, e.g.,
- * `.2f`, as far as that's simple to follow, else to 6 significant figures.
+ * `.2f`, `.2r` for significant figures without exponents, or `.2m` for
+ * scientific notation as math, e.g., 1.23 × 10⁴, as far as that's simple
+ * to follow, else to 6 significant figures.
  */
 export function getShownValue(value: unknown, format: string): string {
   if (typeof value !== "number") {
     return typeof value === "string" ? value : JSON.stringify(value);
   }
-  const spec = /^(,)?(?:\.(\d+))?([fFeEgG%d])?$/.exec(format.trim());
+  const spec = /^(,)?(?:\.(\d+))?([fFeEgGmr%d])?$/.exec(format.trim());
   const digits = spec?.[2] === undefined ? undefined : Number(spec[2]);
   const kind = spec?.[3];
   if (spec && (kind || spec[1])) {
@@ -336,8 +346,76 @@ export function getShownValue(value: unknown, format: string): string {
       // Python writes at least two digits of exponent
       return value.toExponential(digits ?? 6).replace(/e([+-])(\d)$/, "e$10$2");
     }
+    if (kind === "m") {
+      // As Python writes non-finite numbers, else as math, in Unicode
+      if (!Number.isFinite(value)) {
+        return Number.isNaN(value) ? "nan" : value > 0 ? "inf" : "-inf";
+      }
+      const [mantissa, exponent] = value.toExponential(digits ?? 6).split("e");
+      const superscripts = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+      return (
+        (Object.is(value, -0) ? "\u2212" : "") +
+        mantissa.replace(/^-/, "\u2212") +
+        " × 10" +
+        String(Number(exponent))
+          .replace("-", "⁻")
+          .replace(/\d/g, (d) => superscripts[Number(d)])
+      );
+    }
     if (kind === "g" || kind === "G") {
       return String(Number(value.toPrecision(digits || 6)));
+    }
+    if (kind === "r") {
+      // Rounded half up from the shortest digits that read back as it, as
+      // Python's repr writes them, then written in full, with the zeros
+      // that are significant
+      if (!Number.isFinite(value)) {
+        return Number.isNaN(value) ? "nan" : value > 0 ? "inf" : "-inf";
+      }
+      if (value === 0) {
+        // Only a float is negative zero
+        return Object.is(value, -0) ? "-0.0" : "0";
+      }
+      const figures = digits === undefined ? 6 : Math.max(digits, 1);
+      const sign = value < 0 ? "-" : "";
+      const [mantissa, exponentText] = Math.abs(value)
+        .toExponential()
+        .split("e");
+      let exponent = Number(exponentText);
+      let figureText = mantissa.replace(".", "").replace(/0+$/, "");
+      if (figureText.length > figures) {
+        const up = Number(figureText[figures]) >= 5;
+        figureText = figureText.slice(0, figures);
+        if (up) {
+          const kept = figureText.replace(/9+$/, "");
+          if (kept) {
+            figureText = (
+              kept.slice(0, -1) + String(Number(kept.at(-1)) + 1)
+            ).padEnd(figures, "0");
+          } else {
+            // Rounding up to a power of 10, e.g., 9.96 to 10
+            figureText = "1".padEnd(figures, "0");
+            exponent += 1;
+          }
+        }
+      }
+      figureText = figureText.padEnd(figures, "0");
+      let whole: string;
+      let fraction: string;
+      if (exponent >= figures - 1) {
+        whole = figureText.padEnd(exponent + 1, "0");
+        fraction = "";
+      } else if (exponent >= 0) {
+        whole = figureText.slice(0, exponent + 1);
+        fraction = figureText.slice(exponent + 1);
+      } else {
+        whole = "0";
+        fraction = "0".repeat(-exponent - 1) + figureText;
+      }
+      if (spec[1]) {
+        whole = whole.replace(/\B(?=(\d{3})+$)/g, ",");
+      }
+      return sign + whole + (fraction ? `.${fraction}` : "");
     }
     if (kind === "d") {
       return Math.round(value).toLocaleString("en-US", {
@@ -788,18 +866,26 @@ export function roundedLike(number: TypedNumber, value: number): string {
     : fixed;
 }
 
+// A typed number or table nothing in the project shows yet, which is a gap
+// until something makes it, or it's marked as not a result
+const NOT_LINKED: CitationProblem = {
+  severity: "warning",
+  kind: "typed",
+  message: "Typed; not linked to what makes it",
+  path: "",
+};
+
 /**
  * The result a typed number could be linked to, so it stays current, or
- * null if none matches, which isn't marked, since plenty of numbers in a
- * paper aren't the project's results.
+ * that it's not linked to anything.
  */
-export function getTypedNumberLink(
+export function getTypedNumberProblem(
   number: TypedNumber,
   values: ResultValue[],
-): CitationProblem | null {
+): CitationProblem {
   const [first] = typedNumberMatches(number, values).exact;
   if (!first) {
-    return null;
+    return NOT_LINKED;
   }
   return {
     severity: "link",
@@ -818,9 +904,25 @@ export interface TableFile {
 
 /**
  * The numbers in a table file, or null if `\\cktable` can't replace a
- * typed table with it, i.e., it has no table, or wraps it in a float.
+ * typed table with it, i.e., it has no table, or wraps it in a float, or
+ * it's a CSV or TSV without numbers.
  */
 export function tableFile(path: string, text: string): TableFile | null {
+  // \\cktable lays out a CSV or TSV itself, cell by cell
+  const delimiter = /\.csv$/i.test(path)
+    ? ","
+    : /\.tsv$/i.test(path)
+    ? "\t"
+    : null;
+  if (delimiter) {
+    const numbers = text
+      .split(/\r?\n/)
+      .flatMap((row) => row.split(delimiter))
+      .flatMap((cell) =>
+        typedNumbersIn(cell.trim().replace(/^"|"$/g, "")).map((m) => m.number),
+      );
+    return numbers.length ? { path, numbers } : null;
+  }
   if (!TABLE_RE.test(text) || /\\begin\s*\{table\*?\}/.test(text)) {
     return null;
   }
@@ -857,16 +959,16 @@ export function typedTableMatches(
 }
 
 /**
- * The table file a typed table could be linked to, or null if none
- * matches, as for a typed number.
+ * The table file a typed table could be linked to, or that it's not linked
+ * to anything, as for a typed number.
  */
-export function getTypedTableLink(
+export function getTypedTableProblem(
   table: Pick<TypedTable, "numbers">,
   files: TableFile[],
-): CitationProblem | null {
+): CitationProblem {
   const [best] = typedTableMatches(table, files);
   if (!best) {
-    return null;
+    return NOT_LINKED;
   }
   return {
     severity: "link",

@@ -8,6 +8,7 @@ import typer
 from pydantic import ValidationError
 
 import calkit
+import calkit.file_parts
 from calkit.models.core import Procedure, ProjectInfo
 from calkit.procedures import load
 
@@ -261,19 +262,27 @@ def test_procedure_pipeline_stage(tmp_dir):
         "data/raw.csv": {"cache": True, "persist": False}
     }
     # A change to what the person is asked to do means the old run no
-    # longer stands for it
-    assert dvc["deps"] == ["calkit.yaml"]
+    # longer stands for it, but not a change to the rest of calkit.yaml,
+    # so the stage depends on its procedure's part of calkit.yaml
+    part = ".calkit/local/file-parts/calkit.yaml/procedures/measure-rig.json"
+    ck_info = {
+        "description": "A rig",
+        "procedures": {"measure-rig": {"title": "Measure", "steps": []}},
+    }
+    assert pipeline.set_file_parts(ck_info) == [part]
+    assert stage.to_dvc()["deps"] == [part]
+    data = calkit.file_parts.get_calkit_yaml_data(
+        ck_info, "procedures", "measure-rig"
+    )
+    assert data == {"title": "Measure", "steps": []}
     pipeline.resolve_procedure_paths(
         {"measure-rig": {"path": "procedures/measure-rig.yaml"}}
     )
-    assert stage.to_dvc()["deps"] == [
-        "calkit.yaml",
-        "procedures/measure-rig.yaml",
-    ]
+    assert stage.to_dvc()["deps"] == ["procedures/measure-rig.yaml", part]
     # A procedure moved back inline has nothing extra to depend on, and
     # must not leave the stage depending on a file that is no longer there
     pipeline.resolve_procedure_paths({"measure-rig": {"title": "x"}})
-    assert stage.to_dvc()["deps"] == ["calkit.yaml"]
+    assert stage.to_dvc()["deps"] == [part]
     # Declaring the log directory as an output is redundant but harmless;
     # it must not end up in the compiled stage twice
     declared = Pipeline.model_validate(

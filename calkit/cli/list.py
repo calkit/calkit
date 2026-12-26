@@ -178,6 +178,70 @@ def list_results(
     _list_artifacts("results", json_output, declared_only, status)
 
 
+@list_app.command(name="documents|docs")
+def list_documents(
+    status: Annotated[
+        bool,
+        typer.Option(
+            "--status",
+            "-s",
+            help="Also say whether each document's stage is up to date.",
+        ),
+    ] = False,
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Output result as JSON.")
+    ] = False,
+) -> None:
+    """List documents in the project, including publications and
+    presentations, each with which it is, and those synced with, e.g.,
+    Google Docs.
+    """
+    import posixpath
+
+    import calkit.pipeline
+    from calkit.models.pipeline import get_document_paths
+
+    ck_info = calkit.load_calkit_info()
+    documents = [
+        {**obj, "type": doc_type}
+        for section, doc_type in (
+            ("publications", "publication"),
+            ("presentations", "presentation"),
+            ("documents", "document"),
+        )
+        for obj in ck_info.get(section) or []
+        if isinstance(obj, dict)
+    ]
+    # One synced with something is a document without being declared, unless
+    # it's listed already, by itself or as what its stage builds
+    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    by_path: dict[str, dict] = {}
+    for document in documents:
+        source = get_document_paths(stages.get(document.get("stage")))[0]
+        for path in [source, document.get("path")]:
+            if isinstance(path, str):
+                by_path[posixpath.normpath(path)] = document
+    for sync in ck_info.get("syncs") or []:
+        if not isinstance(sync, dict) or not isinstance(sync.get("path"), str):
+            continue
+        path = posixpath.normpath(sync["path"])
+        if path not in by_path:
+            by_path[path] = {"path": path, "type": "document"}
+            documents.append(by_path[path])
+        by_path[path]["synced_with"] = sync.get("url")
+    try:
+        calkit.pipeline.annotate_artifacts(
+            documents, ck_info=ck_info, status=status
+        )
+    except RuntimeError as e:
+        raise_error(f"Failed to determine status: {e}")
+    if json_output:
+        echo_json(documents)
+        return
+    for document in documents:
+        _echo_object(document)
+
+
 @list_app.command(name="presentations|pres")
 def list_presentations(
     json_output: Annotated[
@@ -308,7 +372,7 @@ def list_comments(
         typer.Argument(
             help="Document to list threads from, including files it inputs, "
             "or a PDF, to list its review file's comments. Defaults to every "
-            "document the pipeline builds into a PDF."
+            "document the pipeline builds or calkit.yaml declares."
         ),
     ] = None,
     unresolved: Annotated[
@@ -319,7 +383,8 @@ def list_comments(
         bool, typer.Option("--json", help="Output result as JSON.")
     ] = False,
 ) -> None:
-    """List review comment threads in LaTeX and Markdown documents."""
+    """List review comment threads in LaTeX, Typst, Markdown, and Quarto
+    documents."""
     import os
 
     import calkit.latex
@@ -348,18 +413,27 @@ def list_comments(
                 typer.echo(f'  On "{c["highlight"]["text"]}"')
             typer.echo(f"  {c['messages'][0]['text']}")
         return
-    docs = (
-        [path]
-        if path is not None
-        else calkit.latex.comment_documents(calkit.load_calkit_info())
-    )
+    if path is not None:
+        docs = [path]
+    else:
+        import calkit.quarto
+
+        ck_info = calkit.load_calkit_info()
+        docs = calkit.latex.comment_documents(ck_info)
+        docs += calkit.quarto.comment_documents(ck_info)
     # Documents can input the same files
     out = []
     seen = set()
     for doc in docs:
         if not os.path.isfile(doc):
             continue
-        for c in calkit.latex.list_comments(doc):
+        if doc.lower().endswith(".qmd"):
+            import calkit.quarto
+
+            threads = calkit.quarto.list_comments(doc)
+        else:
+            threads = calkit.latex.list_comments(doc)
+        for c in threads:
             key = (c["path"], c["line"])
             if key not in seen and not (unresolved and c["resolved"]):
                 seen.add(key)
@@ -532,6 +606,65 @@ def list_templates(
             for key in ("title", "description"):
                 if entry[key]:
                     typer.echo(f"    {entry[key]}")
+
+
+@list_app.command(name="installed")
+def list_installed(
+    show_all: Annotated[
+        bool,
+        typer.Option("--all", help="Include apps that aren't installed."),
+    ] = False,
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Output result as JSON.")
+    ] = False,
+) -> None:
+    """List apps installed on this machine that Calkit can install.
+
+    What's reported is whether the app is on this machine, not whether
+    Calkit put it there, since an app installed another way satisfies a
+    requirement just the same. ``installed_by_calkit`` says which ones
+    Calkit installed, so this doubles as a record of what it changed here.
+    The resolved path is reported rather than a yes, because which copy is
+    found is usually the thing worth seeing, e.g., a system Julia ahead of
+    the one a project's environment loads.
+    """
+    # Fonts are recorded as 'font:<name>', and aren't apps
+    installed_at: dict[str, str] = {
+        rec["app"]: rec["installed_at"]
+        for rec in calkit.install.read_install_log()
+        if not rec["app"].startswith("font:")
+    }
+    # The log can name an app the registry no longer carries, which is
+    # still worth reporting, since Calkit installed it
+    names = sorted(set(calkit.install.INSTALLERS) | set(installed_at))
+    apps: list[tuple[str, str | None, str | None]] = []
+    for name in names:
+        path = calkit.install.find(name)
+        if path is None and not show_all:
+            continue
+        apps.append((name, path, installed_at.get(name)))
+    if json_output:
+        echo_json(
+            [
+                {
+                    "name": name,
+                    "installed": path is not None,
+                    "path": path,
+                    "installed_by_calkit": at,
+                }
+                for name, path, at in apps
+            ]
+        )
+        return
+    if not apps:
+        typer.echo("No apps installed")
+        return
+    width = max(len(name) for name, _, _ in apps)
+    for name, path, at in apps:
+        line = f"{name:<{width}}  " + (path or "not installed")
+        if at:
+            line += f"  [installed by Calkit {at}]"
+        typer.echo(line)
 
 
 @list_app.command(name="installers")
@@ -837,3 +970,33 @@ def list_imports(
         # mapping, so a listing can be skimmed for where things came from
         obj["source"] = source
         _echo_object(obj)
+
+
+@list_app.command(name="kits")
+def list_kits(
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print as JSON.")
+    ] = False,
+) -> None:
+    """List the kits created from this project, newest first.
+
+    Read from the tags 'calkit new kit' records, so fetch tags first,
+    e.g., with 'git fetch --tags', to see those others created.
+    """
+    import calkit.kits
+
+    records = calkit.kits.get_records()
+    if as_json:
+        echo_json(records)
+        return
+    if not records:
+        typer.echo("No kits recorded")
+        return
+    for r in records:
+        created = str(r.get("created", ""))[:10]
+        commit_sha = str(r.get("commit_sha", ""))[:7]
+        stale = "" if r.get("up_to_date", True) else " (out of date)"
+        typer.echo(
+            f"{created}  {r.get('artifact_path')} at {commit_sha}{stale}  "
+            f"{r['name']}"
+        )

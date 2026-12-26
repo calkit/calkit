@@ -107,6 +107,7 @@ const UpdateOverleafToken = ({ isOpen, onClose }: UpdateOverleafTokenProps) => {
             </FormControl>
           </ModalBody>
           <ModalFooter gap={3}>
+            <Button onClick={onClose}>Cancel</Button>
             <Button
               variant="primary"
               type="submit"
@@ -114,7 +115,6 @@ const UpdateOverleafToken = ({ isOpen, onClose }: UpdateOverleafTokenProps) => {
             >
               Save
             </Button>
-            <Button onClick={onClose}>Cancel</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>

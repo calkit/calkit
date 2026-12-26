@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Annotated
 
 import typer
@@ -64,6 +65,47 @@ def get(
         raise_error(str(e))
 
 
+@hub_app.command(name="git-credential", hidden=True)
+def git_credential(
+    operation: Annotated[
+        str, typer.Argument(help="What Git asks: get, store, or erase.")
+    ],
+) -> None:
+    """Give Git a GitHub token from the hub, for repos set up with
+    ``calkit.git.configure_github_credentials``.
+    """
+    import sys
+
+    from calkit.cli import warn
+
+    attrs = {}
+    for line in sys.stdin:
+        if not line.strip():
+            break
+        key, _, value = line.rstrip("\n").partition("=")
+        attrs[key] = value
+    # Storing and erasing are for helpers that keep what they're given
+    if (
+        operation != "get"
+        or attrs.get("protocol") != "https"
+        or attrs.get("host") != "github.com"
+    ):
+        return
+    try:
+        # Not long, since Git waits on it
+        resp = calkit.hub.get(
+            "/user/github-token",
+            allow_login=False,
+            max_retries=2,
+            timeout=(5, 30),
+        )
+    except Exception as e:
+        # Git carries on without, e.g., asking for a password
+        warn(f"Couldn't get GitHub token from hub: {e}", err=True)
+        return
+    typer.echo(f"username=x-access-token\npassword={resp['access_token']}")
+
+
 @hub_app.command(name="login")
 def login(
     hub: Annotated[
@@ -88,7 +130,10 @@ def login(
     """
     from requests.exceptions import HTTPError
 
+    from calkit.core import is_tty
+
     _use_hub(hub)
+    reason = None
     if not force:
         try:
             calkit.hub.get("/user")
@@ -102,6 +147,21 @@ def login(
                 code in str(e) for code in ("401", "403")
             ):
                 raise_error(str(e))
+            reason = str(e)
+            # A token a GitHub Actions run got for a collaborator outside
+            # the repo owner's org is refused here, but works for the repo's
+            # projects
+            if "Token only works for" in reason:
+                calkit.echo("Authenticated successfully ✅")
+                typer.echo(reason.removeprefix("403: "))
+                return
+    # Nobody is there to authorize a device in CI, where the flow would wait
+    # until its code expired
+    in_ci = os.getenv("CI", "").lower() not in ("", "0", "false")
+    if in_ci and not is_tty():
+        if reason and "hub login" not in reason:
+            raise_error(f"Can't log in interactively in CI: {reason}")
+        raise_error("Can't log in interactively in CI; set CALKIT_TOKEN")
     try:
         calkit.hub.run_device_flow()
     except calkit.hub.DeviceLoginError as e:

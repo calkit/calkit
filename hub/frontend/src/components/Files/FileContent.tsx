@@ -20,6 +20,8 @@ interface FileContentProps {
    * some lines. Shows a Markdown file as its source, since that's what the
    * line numbers count. */
   highlightLines?: [number, number]
+  /** Show a file that renders, e.g., Markdown, as its source. */
+  raw?: boolean
 }
 
 // Render a Quarto/R Markdown source as Markdown while keeping the leading
@@ -59,6 +61,7 @@ export function getLanguage(name: string): string {
   if (n.endsWith(".css")) return "css"
   if (n.endsWith(".html")) return "html"
   if (n.endsWith(".tex")) return "latex"
+  if (n.endsWith(".md") || n.endsWith(".qmd")) return "markdown"
   return "text"
 }
 
@@ -68,6 +71,7 @@ function FileContent({
   projectName,
   gitRef,
   highlightLines,
+  raw = false,
 }: FileContentProps) {
   const { name, content, url } = item
   const textRef = useRef<HTMLDivElement>(null)
@@ -144,7 +148,8 @@ function FileContent({
   if (
     (lowerName.endsWith(".md") || lowerName.endsWith(".qmd")) &&
     content &&
-    !highlightLines
+    !highlightLines &&
+    !raw
   ) {
     const decoded = decodeBase64Utf8(content)
     return (

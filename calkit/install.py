@@ -134,16 +134,34 @@ _R_INSTALLER: dict[Platform, Installer] = {
     },
 }
 
-# Through pixi everywhere: Linux packages of Node are often old, and version
-# managers like nvm only put it on PATH in shells set up for them
-_NODE_VIA_PIXI: Installer = {
-    "script": "pixi global install nodejs",
-    "path_add": "~/.pixi/bin",
-    "requires": ["pixi"],
-}
+# Each platform's usual way, which puts it where shells look; on Linux nvm,
+# as nodejs.org recommends, since distributions' packages are often old,
+# and its installer adds it to the shell's startup file. nvm installs into
+# NVM_DIR, or under XDG_CONFIG_HOME, before ~/.nvm.
 _NODE_INSTALLER: dict[Platform, Installer] = {
-    "unix": _NODE_VIA_PIXI,
-    "windows": _NODE_VIA_PIXI,
+    "mac": {
+        "script": "brew install node",
+        "path_add": _BREW_BINS,
+        "requires": ["brew"],
+    },
+    "linux": {
+        "script": (
+            "curl -fsSL "
+            "https://raw.githubusercontent.com/nvm-sh/nvm/v0.41.0/install.sh"
+            " | bash && bash -c '"
+            'export NVM_DIR="${NVM_DIR:-${XDG_CONFIG_HOME:+$XDG_CONFIG_HOME/nvm}}"; '
+            '. "${NVM_DIR:=$HOME/.nvm}/nvm.sh" && nvm install --lts\''
+        ),
+        "path_add": [
+            "$NVM_DIR/versions/node/*/bin",
+            "$XDG_CONFIG_HOME/nvm/versions/node/*/bin",
+            "~/.nvm/versions/node/*/bin",
+        ],
+    },
+    "windows": {
+        "script": _WINGET + "OpenJS.NodeJS.LTS --source winget",
+        "path_add": "%ProgramFiles%\\nodejs",
+    },
 }
 
 
@@ -173,6 +191,20 @@ INSTALLERS: dict[str, dict[Platform, Installer]] = {
                 '"irm https://astral.sh/uv/install.ps1 | iex"'
             ),
             "path_add": "~/.local/bin",
+        },
+    },
+    # Installs the R version an environment needs, as juliaup does Julia's
+    "rig": {
+        "unix": {
+            "script": "curl -LsSf https://r-lib.github.io/rig/install.sh | sh",
+            "path_add": "~/.local/bin",
+        },
+        "windows": {
+            "script": (
+                "powershell -ExecutionPolicy ByPass -c "
+                '"irm https://r-lib.github.io/rig/install.ps1 | iex"'
+            ),
+            "path_add": "~\\.local\\bin",
         },
     },
     "rustup": _RUSTUP_INSTALLER,
@@ -215,10 +247,16 @@ INSTALLERS: dict[str, dict[Platform, Installer]] = {
         },
     },
     "git": {
+        # Apple's, which needs no Homebrew, waiting up to half an hour for
+        # the dialog it opens, which installs it after this returns, or one
+        # already open, checking without git, which would open another
         "mac": {
-            "script": "brew install git",
-            "path_add": _BREW_BINS,
-            "requires": ["brew"],
+            "script": (
+                "xcode-select --install; n=0; "
+                "until xcode-select -p >/dev/null 2>&1; do "
+                "n=$((n + 1)); [ $n -gt 360 ] && exit 1; sleep 5; done"
+            ),
+            "path_add": "/usr/bin",
         },
         "windows": {
             "script": _WINGET + "Git.Git --source winget",
@@ -240,6 +278,63 @@ INSTALLERS: dict[str, dict[Platform, Installer]] = {
         "windows": {
             "script": _WINGET + "GitHub.cli --source winget",
             "path_add": "%ProgramFiles%\\GitHub CLI",
+        },
+    },
+    # A single binary, which a project can also take from conda-forge in a
+    # Pixi or Conda environment, pinning its version
+    "typst": {
+        "mac": {
+            "script": "brew install typst",
+            "path_add": _BREW_BINS,
+            "requires": ["brew"],
+        },
+        "linux": {
+            "script": "pixi global install typst",
+            "path_add": "~/.pixi/bin",
+            "requires": ["pixi"],
+        },
+        "windows": {
+            "script": _WINGET + "Typst.Typst --source winget",
+            "path_add": "%LOCALAPPDATA%\\Microsoft\\WinGet\\Links",
+        },
+    },
+    # Buildkite's CLI. Homebrew's core formula named ``bk`` is an
+    # unrelated EPUB reader, and its ``buildkite`` formula installs the
+    # command as ``buildkite``, so macOS takes Buildkite's own tap.
+    "bk": {
+        "mac": {
+            "script": "brew install buildkite/buildkite/bk@3",
+            "path_add": _BREW_BINS,
+            "requires": ["brew"],
+        },
+        # Not packaged for conda-forge, so this takes the release binary,
+        # which is static and needs no runtime. The asset name carries the
+        # version, so the tag comes from GitHub's redirect to the latest
+        # release rather than being guessed.
+        "linux": {
+            "script": (
+                'mkdir -p "$HOME/.local/bin" && d="$(mktemp -d)" && '
+                "tag=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "
+                "https://github.com/buildkite/cli/releases/latest "
+                "| sed 's#.*/tag/##') && "
+                'case "$(uname -m)" in '
+                "x86_64) arch=amd64 ;; "
+                "aarch64|arm64) arch=arm64 ;; "
+                '*) echo "No bk release for $(uname -m)" >&2; exit 1 ;; '
+                "esac && "
+                'curl -fsSL -o "$d/bk.tar.gz" '
+                '"https://github.com/buildkite/cli/releases/download/$tag'
+                '/bk_${tag#v}_linux_$arch.tar.gz" && '
+                'tar -xzf "$d/bk.tar.gz" -C "$d" --strip-components=1 && '
+                'install -m 0755 "$d/bk" "$HOME/.local/bin/bk" && '
+                'rm -rf "$d"'
+            ),
+            "path_add": "~/.local/bin",
+        },
+        "windows": {
+            "script": _WINGET + "Buildkite.CLI",
+            # Where winget links a portable package's command alias
+            "path_add": "%LOCALAPPDATA%\\Microsoft\\WinGet\\Links",
         },
     },
     # Comes with the developer tools on macOS and Linux
@@ -304,12 +399,15 @@ INSTALLERS: dict[str, dict[Platform, Installer]] = {
     },
     "code": {
         # VS Code's own download, unzipped where its installer would put it,
-        # so it doesn't take Homebrew
+        # so it doesn't take Homebrew, or into the user's own Applications
+        # where they can't write to that, e.g., on a managed Mac
         "mac": {
             "script": (
+                "apps=/Applications; [ -w $apps ] || "
+                'apps="$HOME/Applications"; mkdir -p "$apps" && '
                 'zip="$(mktemp)" && curl -fsSL -o "$zip" '
                 "https://update.code.visualstudio.com/latest/darwin-universal/"
-                'stable && ditto -xk "$zip" /Applications && rm "$zip"'
+                'stable && ditto -xk "$zip" "$apps" && rm "$zip"'
             ),
             # Also where one dragged into the user's own Applications runs
             "path_add": [
@@ -327,6 +425,19 @@ INSTALLERS: dict[str, dict[Platform, Installer]] = {
     "conda": _MINIFORGE_INSTALLER,
     "R": _R_INSTALLER,
     "node": _NODE_INSTALLER,
+    "bun": {
+        "unix": {
+            "script": "curl -fsSL https://bun.com/install | bash",
+            "path_add": "~/.bun/bin",
+        },
+        "windows": {
+            "script": (
+                'powershell -ExecutionPolicy ByPass -c "irm bun.sh/install.ps1'
+                ' | iex"'
+            ),
+            "path_add": "~\\.bun\\bin",
+        },
+    },
     # Converts LaTeX documents to Word without Word, with its Math
     # component, which Linux distributions package separately and without
     # which equations come out empty
@@ -448,10 +559,20 @@ INSTALLERS["npm"] = _NODE_INSTALLER
 INSTALLERS["npx"] = _NODE_INSTALLER
 # Names an app goes by that aren't a binary it provides, which is what an
 # install is checked for afterward
-NAME_ALIASES = {"nodejs": "node", "vscode": "code"}
+NAME_ALIASES = {
+    "nodejs": "node",
+    "vscode": "code",
+    "buildkite-cli": "bk",
+}
 # Apps whose presence means another is present too, e.g., R ships Rscript,
 # so declaring the first covers an implied requirement on the second
 PROVIDES = {"R": ["Rscript"], "juliaup": ["julia"]}
+
+
+# What to say is missing, for apps that only install what a project needs
+MISSING_MESSAGES = {
+    "rig": "The version of R this project needs is not installed.",
+}
 
 
 # Apps that are known to be unsupported on a given platform, mapped to the
@@ -570,7 +691,9 @@ def get_installer(app: str) -> Installer | None:
 
 
 def get_install_log_path() -> str:
-    return os.path.join(os.path.expanduser("~"), ".calkit", "installed.json")
+    from calkit.core import get_user_home
+
+    return os.path.join(get_user_home(), ".calkit", "installed.json")
 
 
 def read_install_log() -> list[dict]:
@@ -627,7 +750,8 @@ def _add_to_path(entry: Installer) -> None:
     paths = entry["path_add"]
     if isinstance(paths, str):
         paths = [paths]
-    for path in paths:
+    # Last to first, so the first listed ends up first, as find looks
+    for path in reversed(paths):
         path_add = _expand_path(path)
         if not os.path.isdir(path_add):
             continue
@@ -885,6 +1009,7 @@ def install(app: str, entry: Installer | None = None) -> bool:
         entry = get_installer(app)
     if entry is None:
         return False
+    path_before = os.environ.get("PATH", "").split(os.pathsep)
     for req in entry.get("requires", []):
         if not add_installed_to_path(req) and not install(req):
             return False
@@ -894,10 +1019,17 @@ def install(app: str, entry: Installer | None = None) -> bool:
     if result.returncode != 0:
         return False
     _add_to_path(entry)
-    ok = shutil.which(entry.get("binary", app)) is not None
-    if ok:
-        record_install(app, entry)
-    return ok
+    found = shutil.which(entry.get("binary", app))
+    if found is None:
+        return False
+    record_install(app, entry)
+    # Later steps of a GitHub Actions job only see it on PATH through this
+    github_path = os.environ.get("GITHUB_PATH")
+    folder = os.path.dirname(found)
+    if github_path and folder not in path_before:
+        with open(github_path, "a") as f:
+            f.write(folder + "\n")
+    return True
 
 
 def prompt_and_install(
@@ -911,6 +1043,8 @@ def prompt_and_install(
     expected to surface the missing dep so the user can install it
     themselves.
     """
+    from calkit.core import confirm
+
     registered = entry is None
     if entry is None:
         entry = get_installer(app)
@@ -949,11 +1083,7 @@ def prompt_and_install(
     # command you haven't been shown isn't agreeing to much, and this is
     # often the first thing Calkit asks anyone
     print(f"  {entry['script']}")
-    try:
-        answer = input(f"Run this to install '{app}'? [Y/n] ").strip().lower()
-    except EOFError:
-        answer = "n"
-    if answer not in ("", "y", "yes"):
+    if not confirm(f"Run this to install '{app}'?"):
         # Only the registry's way can be run later by name
         later = f"calkit install {app}" if registered else entry["script"]
         print(f"  Skipped. Run '{later}' when you want it.")

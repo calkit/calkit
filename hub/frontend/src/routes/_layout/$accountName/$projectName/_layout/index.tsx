@@ -1,8 +1,6 @@
 import { ExternalLinkIcon } from "@chakra-ui/icons"
 import {
-  Badge,
   Box,
-  Checkbox,
   Flex,
   FormControl,
   FormLabel,
@@ -31,32 +29,24 @@ import {
 } from "@tanstack/react-router"
 import { useEffect, useRef, useState } from "react"
 import { FaPlus } from "react-icons/fa"
-import {
-  GoGitPullRequest,
-  GoGitPullRequestClosed,
-  GoIssueClosed,
-  GoIssueOpened,
-} from "react-icons/go"
 import { MdEdit } from "react-icons/md"
 import { z } from "zod"
 
-import { ReleasesService } from "../../../../../client"
+import { ProjectsService, ReleasesService } from "../../../../../client"
 import Markdown from "../../../../../components/Common/Markdown"
-import Tooltip from "../../../../../components/Common/Tooltip"
 import FileEditorModal from "../../../../../components/Files/FileEditorModal"
 import ProjectChecklist from "../../../../../components/Onboarding/ProjectChecklist"
-import CreateIssue from "../../../../../components/Projects/CreateIssue"
 import CreateQuestion from "../../../../../components/Projects/CreateQuestion"
 import ProjectShowcase from "../../../../../components/Projects/ProjectShowcase"
 import QuestionStatusLetters from "../../../../../components/Projects/QuestionStatus"
 import RecentChanges from "../../../../../components/Projects/RecentChanges"
+import TodoModal from "../../../../../components/Projects/TodoModal"
+import Todos from "../../../../../components/Projects/Todos"
 import LatexEditor from "../../../../../components/Publications/LatexEditor"
 import NewRelease from "../../../../../components/Releases/NewRelease"
 import useProject, {
-  useProjectIssues,
   useProjectQuestions,
   useProjectReadme,
-  useProjectResults,
 } from "../../../../../hooks/useProject"
 import {
   formatReleaseDate,
@@ -66,7 +56,6 @@ import {
 import {
   decodeBase64Utf8,
   removeLeadingHeading,
-  safeHref,
 } from "../../../../../lib/strings"
 
 export const Route = createFileRoute(
@@ -90,6 +79,12 @@ export const Route = createFileRoute(
         // Path of the file open in the text editor (README.md or
         // calkit.yaml from the cards here), so a refresh keeps it open.
         edit_file: z.string().optional(),
+        // The to-do open from the list here, with what's shown over it,
+        // e.g., a figure, and the comment a document opens on
+        todo: z.coerce.number().optional(),
+        show: z.string().optional(),
+        show_as: z.string().optional(),
+        comment: z.string().optional(),
       })
       .parse(search),
 })
@@ -109,32 +104,31 @@ function ProjectView() {
     projectName,
     ref,
   )
-  const { issuesRequest, issueStateMutation, registerCreatedIssue } =
-    useProjectIssues(accountName, projectName)
-  const visibleIssues = issuesRequest.data?.filter(
-    (issue) => showClosedTodos || issue.state === "open",
-  )
-  // The home page shows the top of the list; the full list, with labels,
-  // milestones, and search, is GitHub's own issues page.
+  // The home page shows the top of the list; the To-dos page has it all.
+  // GitHub issues are among them, for the project's writers.
   const HOME_TODOS_LIMIT = 5
-  const topIssues = visibleIssues?.slice(0, HOME_TODOS_LIMIT)
-  const issuesUrl = projectRequest.data?.git_repo_url
-    ? `${projectRequest.data.git_repo_url}/issues${
-        showClosedTodos ? "?q=is%3Aissue" : ""
-      }`
-    : null
+  const todosStatus = showClosedTodos ? "all" : "open"
+  const todosRequest = useQuery({
+    queryKey: [
+      "projects",
+      accountName,
+      projectName,
+      "todos",
+      { status: todosStatus },
+    ],
+    queryFn: () =>
+      ProjectsService.getProjectTodos({
+        owner_name: accountName,
+        project_name: projectName,
+        status: todosStatus,
+      }).then((response) => response.data),
+  })
+  const topTodos = (todosRequest.data ?? []).slice(0, HOME_TODOS_LIMIT)
   const { readmeRequest } = useProjectReadme(accountName, projectName, ref)
   const { questionsRequest } = useProjectQuestions(
     accountName,
     projectName,
     ref,
-  )
-  const { resultsRequest } = useProjectResults(accountName, projectName, ref)
-  // One row per file, since several results can be keys into the same one
-  const HOME_RESULTS_LIMIT = 5
-  const resultFiles = (resultsRequest.data ?? []).filter(
-    (result, index, all) =>
-      all.findIndex((other) => other.path === result.path) === index,
   )
   // Shares its cache with the History page's Releases tab (same query key), so
   // creating a release refreshes both.
@@ -157,15 +151,7 @@ function ProjectView() {
   const onClosedTodosSwitch = (e: any) => {
     setShowClosedTodos(e.target.checked)
   }
-  const onTodoCheckbox = (e: any) => {
-    issueStateMutation.mutate({
-      // e.target.id is the DOM id string; coerce it to a number so it
-      // matches issue.number when updating the cache.
-      issueNumber: Number(e.target.id),
-      state: e.target.checked ? "closed" : "open",
-    })
-  }
-  const newIssueModal = useDisclosure()
+  const newTodoModal = useDisclosure()
   const newQuestionModal = useDisclosure()
   // New release modal open state lives in the URL so a link can reopen it.
   const navigate = Route.useNavigate()
@@ -180,15 +166,9 @@ function ProjectView() {
   } = Route.useSearch()
   const setEditFile = (path?: string) =>
     navigate({ search: (prev) => ({ ...prev, edit_file: path }) })
-  // The editor open state (which .tex) lives in the URL; deps are a best-effort
-  // optimization captured when the button is clicked (absent on a cold link).
+  // The editor open state (which .tex) lives in the URL, from links made
+  // before the showcase opened documents on the Documents page
   const latexDepsRef = useRef<string[] | null | undefined>(undefined)
-  const openLatexEditor = (texPath: string, deps?: string[] | null) => {
-    latexDepsRef.current = deps
-    navigate({
-      search: (prev) => ({ ...prev, editor_open: true, editor_tex: texPath }),
-    })
-  }
   const closeLatexEditor = () =>
     navigate({
       search: (prev) => ({
@@ -283,9 +263,8 @@ function ProjectView() {
                     ownerName={accountName}
                     projectName={projectName}
                     gitRef={ref}
-                    onEditLatex={
-                      userHasWriteAccess && !ref ? openLatexEditor : undefined
-                    }
+                    docLinks
+                    canEdit={userHasWriteAccess && !ref}
                   />
                 </Box>
               ) : null}
@@ -301,7 +280,14 @@ function ProjectView() {
                       ml={1.5}
                       icon={<MdEdit />}
                       size={"xs"}
-                      onClick={() => setEditFile("README.md")}
+                      onClick={() =>
+                        // With preview and comments, like any document
+                        navigate({
+                          to: "/$accountName/$projectName/documents",
+                          params: { accountName, projectName },
+                          search: { path: "README.md", editor_open: true },
+                        } as any)
+                      }
                     />
                   ) : (
                     ""
@@ -416,53 +402,7 @@ function ProjectView() {
               </Text>
             )}
           </Box>
-          {/* Results, with whether each is out of date */}
-          <Box py={4} px={6} mb={4} borderRadius="lg" bg={secBgColor}>
-            <Heading size="md" mb={2}>
-              <Link
-                as={RouterLink}
-                to={`/${accountName}/${projectName}/results`}
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                search={{ ref } as any}
-              >
-                Results
-              </Link>
-            </Heading>
-            {resultsRequest.isPending ? (
-              <SkeletonText noOfLines={3} spacing={2} skeletonHeight="14px" />
-            ) : resultFiles.length ? (
-              <Box>
-                {resultFiles.slice(0, HOME_RESULTS_LIMIT).map((result) => (
-                  <Flex key={result.path} align="center" py={1} gap={2}>
-                    <Link
-                      as={RouterLink}
-                      to={`/${accountName}/${projectName}/results`}
-                      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                      search={{ ref, path: result.path } as any}
-                      noOfLines={1}
-                    >
-                      {result.title}
-                    </Link>
-                    {result.stage_status?.status === "stale" ? (
-                      <Badge colorScheme="orange" fontSize="2xs">
-                        Stale
-                      </Badge>
-                    ) : null}
-                  </Flex>
-                ))}
-                {resultFiles.length > HOME_RESULTS_LIMIT ? (
-                  <Text fontSize="sm" color="gray.500">
-                    and {resultFiles.length - HOME_RESULTS_LIMIT} more
-                  </Text>
-                ) : null}
-              </Box>
-            ) : (
-              <Text fontSize="sm" color="gray.500">
-                No results yet.
-              </Text>
-            )}
-          </Box>
-          {/* To-dos (issues) */}
+          {/* To-dos */}
           <Box py={4} px={6} mb={4} borderRadius="lg" bg={secBgColor}>
             <Flex width="full" alignItems="center" mb={2}>
               <Box>
@@ -471,19 +411,23 @@ function ProjectView() {
                   {userHasWriteAccess ? (
                     <>
                       <IconButton
-                        aria-label="Add to-do"
+                        aria-label="New to-do"
                         height="25px"
                         width="28px"
                         ml={1.5}
                         icon={<FaPlus />}
                         size={"xs"}
-                        onClick={newIssueModal.onOpen}
+                        onClick={newTodoModal.onOpen}
                       />
-                      <CreateIssue
-                        isOpen={newIssueModal.isOpen}
-                        onClose={newIssueModal.onClose}
-                        onCreated={registerCreatedIssue}
-                      />
+                      {newTodoModal.isOpen && (
+                        <TodoModal
+                          isOpen
+                          onClose={newTodoModal.onClose}
+                          ownerName={accountName}
+                          projectName={projectName}
+                          isPublic={Boolean(projectRequest.data?.is_public)}
+                        />
+                      )}
                     </>
                   ) : (
                     ""
@@ -504,94 +448,25 @@ function ProjectView() {
                 </FormControl>
               </Box>
             </Flex>
-            {issuesRequest.isPending ? (
+            {todosRequest.isPending ? (
               <SkeletonText noOfLines={3} spacing={2} skeletonHeight="14px" />
             ) : (
               <>
-                {topIssues?.map((issue) => {
-                  const routeMap: Record<string, string> = {
-                    figure: "figures",
-                    publication: "publications",
-                    notebook: "notebooks",
-                    file: "files",
-                  }
-                  const artifactRoute = issue.artifact_type
-                    ? routeMap[issue.artifact_type] ?? "files"
-                    : null
-                  const artifactHref =
-                    artifactRoute && issue.artifact_path
-                      ? `/${accountName}/${projectName}/${artifactRoute}?path=${encodeURIComponent(issue.artifact_path)}`
-                      : null
-                  const isOpen = issue.state === "open"
-                  // GitHub's icons and colors, though closed pull requests
-                  // are grey since this doesn't know if they were merged
-                  const kindIcon = issue.is_pull_request
-                    ? isOpen
-                      ? GoGitPullRequest
-                      : GoGitPullRequestClosed
-                    : isOpen
-                      ? GoIssueOpened
-                      : GoIssueClosed
-                  const kindColor = isOpen
-                    ? "green.500"
-                    : issue.is_pull_request
-                      ? "gray.500"
-                      : "purple.500"
-                  return (
-                    <Flex key={issue.number} alignItems={"flex-start"}>
-                      {/* Checking off a pull request would close it without
-                          merging it, so its checkbox is disabled */}
-                      <Checkbox
-                        isChecked={!isOpen}
-                        onChange={onTodoCheckbox}
-                        id={String(issue.number)}
-                        isDisabled={
-                          !userHasWriteAccess || issue.is_pull_request
-                        }
-                        mt={1}
-                      />
-                      <Text ml={2}>
-                        {" "}
-                        {artifactHref ? (
-                          <Link as={RouterLink} to={artifactHref as any}>
-                            {issue.title}
-                          </Link>
-                        ) : (
-                          issue.title
-                        )}{" "}
-                        (
-                        <Link isExternal href={safeHref(issue.url)}>
-                          <Tooltip
-                            label={
-                              issue.is_pull_request ? "Pull request" : "Issue"
-                            }
-                          >
-                            <span>
-                              <Icon
-                                as={kindIcon}
-                                color={kindColor}
-                                verticalAlign="-0.125em"
-                                mr={0.5}
-                              />
-                            </span>
-                          </Tooltip>
-                          #{issue.number}
-                        </Link>
-                        )
-                      </Text>
-                    </Flex>
-                  )
-                })}
-                {issuesUrl && (visibleIssues?.length ?? 0) > 0 ? (
+                <Todos
+                  todos={topTodos}
+                  isLoading={false}
+                  checklist
+                  emptyText="Nothing to do"
+                />
+                {(todosRequest.data?.length ?? 0) > 0 ? (
                   <Link
-                    isExternal
-                    href={safeHref(issuesUrl)}
+                    as={RouterLink}
+                    to={`/${accountName}/${projectName}/todo` as any}
                     fontSize="sm"
                     display="inline-block"
                     mt={2}
                   >
-                    {/* No count: this is GitHub's first page, not all */}
-                    See all on GitHub <Icon as={ExternalLinkIcon} mb={0.5} />
+                    See all
                   </Link>
                 ) : null}
               </>

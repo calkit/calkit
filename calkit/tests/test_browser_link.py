@@ -8,6 +8,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 from unittest.mock import Mock
 
 import pytest
@@ -131,6 +132,13 @@ def test_get_reply(tmp_path, monkeypatch):
     ]:
         reply = get_reply({"type": "projects.find", "project": project})
         assert not reply["ok"] and "owner/name" in reply["error"]
+    # Its components and their connections, as 'calkit describe
+    # connections' gives them
+    reply = get_reply({"type": "project.connections", "project": "me/near"})
+    assert reply["ok"], reply
+    assert {"nodes", "edges"} <= set(reply["result"])
+    reply = get_reply({"type": "project.connections", "project": "me/gone"})
+    assert reply["error"] == "me/gone isn't on this machine"
     # Opening one runs 'calkit open project', which says what went wrong,
     # and never clones
     reply = get_reply({"type": "project.open", "project": "me/gone", "id": 3})
@@ -226,6 +234,81 @@ def test_get_reply(tmp_path, monkeypatch):
         assert get_editor_info() == expected
 
 
+def test_overleaf_session_request(tmp_path, monkeypatch):
+    import calkit.browser_link
+    import calkit.config
+    import calkit.overleaf
+
+    home = tmp_path / "home"
+    os.makedirs(home)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("CALKIT_USER_HOME", str(home))
+    accepted = []
+
+    class Client:
+        def __init__(self, session):
+            self.session = session
+
+        @property
+        def csrf_token(self):
+            if self.session == "signed-out":
+                raise calkit.overleaf.AuthError("Not signed in")
+            accepted.append(self.session)
+            return "tok"
+
+    saved = []
+
+    class Config:
+        overleaf_session: str | None = None
+        overleaf_token: str | None = None
+
+        def write(self):
+            saved.append(str(self.overleaf_session))
+
+    monkeypatch.setattr(calkit.overleaf, "WebClient", Client)
+    config = Config()
+    monkeypatch.setattr(calkit.config, "read", lambda: config)
+    monkeypatch.setattr(
+        calkit.config, "KeyringOptionalSecret", lambda value: value
+    )
+    # Whether there are credentials here, of either kind
+    has_saved = {"type": "overleaf.credentialsSaved"}
+    assert get_reply(has_saved)["result"] == {"saved": False}
+    config.overleaf_token = "token"
+    assert get_reply(has_saved)["result"] == {"saved": True}
+    config.overleaf_token = None
+    config.overleaf_session = "session"
+    assert get_reply(has_saved)["result"] == {"saved": True}
+    config.overleaf_session = None
+    wanted = {"type": "overleaf.sessionWanted"}
+    # Nothing's handed over unless a command here asked
+    assert get_reply(wanted)["result"] == {"wanted": False}
+    reply = get_reply({"type": "overleaf.saveSession", "session": "abc"})
+    assert not reply["ok"]
+    assert saved == []
+    calkit.browser_link.request_overleaf_session()
+    assert get_reply(wanted)["result"] == {"wanted": True}
+    # A browser that isn't signed in yet leaves the request open
+    reply = get_reply(
+        {"type": "overleaf.saveSession", "session": "signed-out"}
+    )
+    assert not reply["ok"]
+    assert get_reply(wanted)["result"] == {"wanted": True}
+    assert not calkit.browser_link.overleaf_session_given()
+    # Once it is, the session is stored, and no longer asked for
+    reply = get_reply({"type": "overleaf.saveSession", "session": "abc"})
+    assert reply["result"] == {"saved": True}
+    assert (saved, accepted) == (["abc"], ["abc"])
+    assert get_reply(wanted)["result"] == {"wanted": False}
+    assert calkit.browser_link.overleaf_session_given()
+    # A request nobody answered stops being one, and isn't an answer
+    calkit.browser_link.request_overleaf_session()
+    monkeypatch.setattr(calkit.browser_link.time, "time", lambda: 4102444800.0)
+    assert get_reply(wanted)["result"] == {"wanted": False}
+    assert not calkit.browser_link.overleaf_session_given()
+
+
 def test_install_host(tmp_path, monkeypatch):
     if os.name == "nt":
         pytest.skip("Windows registers hosts in the registry")
@@ -258,6 +341,49 @@ def test_install_host(tmp_path, monkeypatch):
         "dev@calkit.io",
     ]
     assert get_manifest("chrome")["path"] == chrome["path"]
+    # The extension is found in a browser's profile, or as one registered
+    # by hand, e.g., unpacked, and only where profiles can be read
+    import calkit.browser_link as browser_link
+
+    assert browser_link.host_installed()
+    assert browser_link.find_extension_browsers() == ["chrome"]
+    install_host()
+    assert browser_link.find_extension_browsers() == []
+    os.makedirs(
+        home
+        / ".config"
+        / "google-chrome"
+        / "Profile 1"
+        / "Extensions"
+        / "idhdomgapfolnpffanajdckdaojencal"
+    )
+    assert browser_link.find_extension_browsers() == ["chrome"]
+    # Firefox keeps one from its store as a file in a profile
+    firefox_extensions = (
+        home / ".mozilla" / "firefox" / "a.default" / "extensions"
+    )
+    os.makedirs(firefox_extensions)
+    (firefox_extensions / "browser-ext@calkit.io.xpi").write_bytes(b"")
+    assert browser_link.find_extension_browsers() == ["chrome", "firefox"]
+    # Each is sent to its own store, the others to Chrome's
+    assert "addons.mozilla.org" in browser_link.get_extension_url("firefox")
+    assert "chromewebstore" in browser_link.get_extension_url("edge")
+    assert "chromewebstore" in browser_link.get_extension_url(None)
+    monkeypatch.setenv("CALKIT_USER_HOME", str(tmp_path / "nobody"))
+    assert browser_link.find_extension_browsers() is None
+    assert not browser_link.host_installed()
+    monkeypatch.setenv("CALKIT_USER_HOME", str(home))
+    # The default browser is named as the others are, where it's known
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            subprocess,
+            "run",
+            lambda *args, **kwargs: subprocess.CompletedProcess(
+                args, 0, stdout="google-chrome.desktop\n"
+            ),
+        )
+        assert browser_link.get_default_browser() == "chrome"
+    install_host(extension_ids=["abc", "dev@calkit.io"])
     # The launcher starts the host with this Python, which answers
     assert os.access(chrome["path"], os.X_OK)
     msg = json.dumps({"type": "ping", "id": 7}).encode()
@@ -725,7 +851,38 @@ def test_start_job(tmp_path, monkeypatch):
         + ["paper", "--kind", "journal-article"],
         calkit_cmd + ["save", "-a", "-m", "Add files from this machine"],
     ]
+    # With what each is doing, for the extension to show
+    assert creating["steps"] == [
+        "Signing in",
+        "Creating project",
+        "Importing paper",
+        "Saving",
+    ]
     os.remove(calkit.browser_link.get_job_path(creating["id"]))
+    # Trying again where an earlier try made the project picks up where it
+    # stopped, e.g., before the paper could be imported
+    subprocess.check_call(["git", "init", "-q", str(analysis)])
+    (analysis / "calkit.yaml").write_text("owner: me\nname: dye\n")
+    resumed = start_job(create)
+    assert resumed["then"] == creating["then"][1:]
+    assert resumed["steps"] == ["Signing in", "Importing paper", "Saving"]
+    os.remove(calkit.browser_link.get_job_path(resumed["id"]))
+    (analysis / "calkit.yaml").write_text(
+        "owner: me\nname: dye\noverleaf_sync:\n  paper: {}\n"
+    )
+    # One imported, whose first sync may be what failed, is synced again
+    resumed = start_job(create)
+    assert resumed["then"] == [
+        calkit_cmd
+        + ["overleaf", "sync", "paper", "--allow-stale", "--any-branch"],
+        creating["then"][2],
+    ]
+    os.remove(calkit.browser_link.get_job_path(resumed["id"]))
+    # But not in a repo of another project
+    (analysis / "calkit.yaml").write_text("owner: me\nname: other\n")
+    with pytest.raises(ValueError, match="already a Git repo"):
+        start_job(create)
+    (analysis / "calkit.yaml").write_text("owner: me\nname: dye\n")
     for bad, error in [
         ({"location": str(project)}, "already a Git repo"),
         ({"location": str(analysis / "fit.py")}, "isn't a folder"),
@@ -801,6 +958,8 @@ def test_start_job(tmp_path, monkeypatch):
     )
     assert chained["status"] == "failed" and chained["returncode"] == 3
     assert chained["output"] == "One\nTwo"
+    # Which it stopped at
+    assert chained["step"] == 2
     done = run("print('Ran it')")
     assert done["status"] == "succeeded" and done["output"] == "Ran it"
     assert "progress" not in done and not done["log_path"]
@@ -845,6 +1004,19 @@ def test_start_job(tmp_path, monkeypatch):
         "raise SystemExit(1)"
     )
     assert failed["error_status"] == 401
+    # One with several steps says which failed
+    with open(job_path) as f:
+        record = json.load(f)
+    with open(job_path, "w") as f:
+        json.dump(record | {"steps": ["Signing in", "Saving"]}, f)
+    failed = run(
+        "print('In')", then=["print('Error: No'); raise SystemExit(1)"]
+    )
+    assert failed["error"] == "Saving failed: No"
+    with open(job_path) as f:
+        record = json.load(f)
+    with open(job_path, "w") as f:
+        json.dump(record | {"steps": None}, f)
     # One whose process died without saying so has failed
     with open(job_path) as f:
         record = json.load(f)
@@ -1618,6 +1790,272 @@ def test_choose_folder(tmp_path, monkeypatch):
         choose_folder("Select")
 
 
+def test_open_in_app(tmp_path, monkeypatch):
+    from calkit.browser_link import open_in_app
+
+    proj = tmp_path / "proj"
+    (proj / "figures").mkdir(parents=True)
+    deck = proj / "figures" / "setup.pptx"
+    deck.write_bytes(b"")
+    (proj / "figures" / "logo.svg").write_text("<svg/>")
+    (proj / "run.command").write_text("echo hi")
+    (tmp_path / "out.pptx").write_bytes(b"")
+    calls = []
+    returncode = 0
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, returncode, "", "no app")
+
+    monkeypatch.setattr("subprocess.run", run)
+    powerpoint: list[str | None] = [None]
+    monkeypatch.setattr(
+        "calkit.office.find_app_path", lambda app: powerpoint[0]
+    )
+    # Slides open in PowerPoint when it's here, else in whatever opens them
+    monkeypatch.setattr(sys, "platform", "darwin")
+    powerpoint[0] = "/Applications/Microsoft PowerPoint.app"
+    assert open_in_app(str(proj), "figures/setup.pptx") == "PowerPoint"
+    assert calls[-1] == ["open", "-a", powerpoint[0], os.path.realpath(deck)]
+    powerpoint[0] = None
+    assert open_in_app(str(proj), "figures/setup.pptx") is None
+    assert calls[-1] == ["open", os.path.realpath(deck)]
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert open_in_app(str(proj), "figures/logo.svg") is None
+    assert calls[-1] == [
+        "xdg-open",
+        os.path.realpath(proj / "figures" / "logo.svg"),
+    ]
+    # Only what an app exports from, in the project, and here
+    n_calls = len(calls)
+    for path, error in [
+        ("run.command", "Can't open run.command"),
+        ("../out.pptx", "isn't in the project"),
+        ("figures/gone.pptx", "isn't on this machine"),
+        (None, "must be a string"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            open_in_app(str(proj), path)
+    assert len(calls) == n_calls
+    # Says why when it couldn't be opened
+    returncode = 1
+    with pytest.raises(ValueError, match="no app"):
+        open_in_app(str(proj), "figures/setup.pptx")
+    # A project that isn't here can't be opened
+    monkeypatch.setattr(
+        "calkit.browser_link.get_checkout_paths", lambda owner, name: []
+    )
+    reply = get_reply(
+        {"type": "project.openInApp", "project": "me/gone", "path": "a.pptx"}
+    )
+    assert reply["error"] == "me/gone isn't on this machine"
+    monkeypatch.setattr(
+        "calkit.browser_link.get_checkout_paths",
+        lambda owner, name: [str(proj)],
+    )
+    returncode = 0
+    reply = get_reply(
+        {
+            "type": "project.openInApp",
+            "project": "me/proj",
+            "path": "figures/setup.pptx",
+        }
+    )
+    assert reply["result"] == {"app": None}
+
+
+def test_drafts(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    import calkit.browser_link
+    from calkit.browser_link import (
+        cancel_draft,
+        discard_draft,
+        end_draft,
+        get_draft_dir,
+        get_file_chunk,
+        open_draft,
+        run_draft,
+    )
+
+    home = tmp_path / "home"
+    os.makedirs(home)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("CALKIT_USER_HOME", str(home))
+    monkeypatch.setattr(
+        calkit.browser_link, "get_login_shell_env", lambda: None
+    )
+    proj = tmp_path / "proj"
+    make_project(proj, "me", "proj")
+    with open(proj / "calkit.yaml", "a") as f:
+        f.write(
+            "pipeline:\n  stages:\n"
+            "    plot:\n      kind: python-script\n"
+            "      script_path: scripts/plot.py\n"
+            "    export:\n      kind: pptx-export\n"
+            "      source_path: setup.pptx\n      output_path: setup.pdf\n"
+        )
+    python = sys.executable.replace("\\", "/")
+    with open(proj / "dvc.yaml", "w") as f:
+        f.write(
+            "stages:\n  plot:\n"
+            f"    cmd: '\"{python}\" scripts/plot.py'\n"
+            "    deps: [scripts/plot.py]\n"
+            "    outs: [figures/plot.txt, {figures/new.txt: {cache: false}}]\n"
+            "  export:\n    cmd: echo\n"
+        )
+    (proj / "scripts").mkdir()
+    (proj / "figures").mkdir()
+    script = proj / "scripts" / "plot.py"
+    original = "open('figures/plot.txt', 'w').write('one')\r\n"
+    script.write_bytes(original.encode())
+    # An output DVC links to its cache, which a run mustn't write into
+    cache = tmp_path / "cache"
+    cache.write_text("one")
+    if os.name != "nt":
+        os.symlink(cache, proj / "figures" / "plot.txt")
+    else:
+        (proj / "figures" / "plot.txt").write_text("one")
+    opened = open_draft(str(proj), "plot")
+    assert opened == {
+        "script_path": "scripts/plot.py",
+        "language": "python",
+        "outputs": ["figures/plot.txt", "figures/new.txt"],
+        "text": original.replace("\r\n", "\n"),
+        "resumed": False,
+    }
+    # A run writes the script, keeping its line endings, and runs the stage
+    draft = (
+        "open('figures/plot.txt', 'w').write('two')\n"
+        "open('figures/new.txt', 'w').write('new')\n"
+    )
+    assert run_draft(str(proj), "plot", draft) == {"ok": True, "log": ""}
+    assert script.read_bytes() == draft.replace("\n", "\r\n").encode()
+    assert (proj / "figures" / "plot.txt").read_text() == "two"
+    assert cache.read_text() == "one"
+    assert not os.path.islink(proj / "figures" / "plot.txt")
+    # A failing one says why
+    ran = run_draft(str(proj), "plot", "raise ValueError('nope')\n")
+    assert not ran["ok"] and "ValueError: nope" in ran["log"]
+    # A newer draft stops one still running, as cancelling does, and
+    # nothing's running to cancel after
+    slow = "import time\ntime.sleep(60)\n"
+    started = time.time()
+    with ThreadPoolExecutor() as pool:
+        first = pool.submit(run_draft, str(proj), "plot", slow)
+        while not script.read_bytes().startswith(b"import time"):
+            time.sleep(0.05)
+        time.sleep(0.5)
+        second = pool.submit(run_draft, str(proj), "plot", slow)
+        time.sleep(0.5)
+        assert cancel_draft(str(proj), "plot")
+        assert (
+            first.result()
+            == second.result()
+            == {
+                "ok": False,
+                "cancelled": True,
+                "log": "",
+            }
+        )
+    assert time.time() - started < 30
+    assert not cancel_draft(str(proj), "plot")
+    ran = run_draft(str(proj), "plot", "raise ValueError('nope')\n")
+    assert not ran["ok"] and "ValueError: nope" in ran["log"]
+    # Opened again, it's the draft, still to save or discard
+    assert open_draft(str(proj), "plot")["resumed"]
+    assert (
+        open_draft(str(proj), "plot")["text"] == "raise ValueError('nope')\n"
+    )
+    # Discarding puts everything back, removing what wasn't there
+    assert discard_draft(str(proj), "plot") == {
+        "text": original.replace("\r\n", "\n")
+    }
+    assert script.read_bytes() == original.encode()
+    assert (proj / "figures" / "plot.txt").read_text() == "one"
+    assert not (proj / "figures" / "new.txt").exists()
+    assert not os.path.exists(get_draft_dir(str(proj), "plot"))
+    with pytest.raises(ValueError, match="no draft"):
+        discard_draft(str(proj), "plot")
+    # Saved, it's kept, and there's nothing to go back to
+    run_draft(str(proj), "plot", draft)
+    end_draft(str(proj), "plot")
+    assert (proj / "figures" / "new.txt").read_text() == "new"
+    assert not os.path.exists(get_draft_dir(str(proj), "plot"))
+    # Only a stage running a script
+    for stage, error in [
+        ("export", "doesn't run a script"),
+        ("gone", "no stage named"),
+        (None, "must be a string"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            open_draft(str(proj), stage)
+    # Figures are read a part at a time, only those that can be shown
+    (proj / "figures" / "fig.png").write_bytes(b"png")
+    chunk = get_file_chunk(str(proj), "figures/fig.png", 1)
+    assert (chunk["size"], chunk["offset"], chunk["data"]) == (3, 1, "bmc=")
+    for path, error in [
+        ("scripts/plot.py", "Can't show"),
+        ("../cache.png", "isn't in the project"),
+        ("figures/gone.png", "isn't on this machine"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            get_file_chunk(str(proj), path, 0)
+    # Through the host, for a project here
+    monkeypatch.setattr(
+        calkit.browser_link,
+        "get_checkout_paths",
+        lambda owner, name: [str(proj)] if name == "proj" else [],
+    )
+    reply = get_reply(
+        {"type": "draft.open", "project": "me/proj", "stage": "plot"}
+    )
+    assert reply["result"]["script_path"] == "scripts/plot.py"
+    reply = get_reply(
+        {"type": "draft.end", "project": "me/proj", "stage": "plot"}
+    )
+    assert reply["result"] == {}
+    # A new script is written only where there's none
+    reply = get_reply(
+        {
+            "type": "project.newScript",
+            "project": "me/proj",
+            "path": "scripts/new/fit.py",
+            "text": "print(1)\n",
+        }
+    )
+    assert reply["ok"], reply
+    assert (proj / "scripts" / "new" / "fit.py").read_text() == "print(1)\n"
+    for path, error in [
+        ("scripts/new/fit.py", "already exists"),
+        ("notes.txt", "has to end in"),
+        ("../fit.py", "isn't in the project"),
+    ]:
+        reply = get_reply(
+            {
+                "type": "project.newScript",
+                "project": "me/proj",
+                "path": path,
+                "text": "",
+            }
+        )
+        assert error in reply["error"]
+    assert (proj / "scripts" / "new" / "fit.py").read_text() == "print(1)\n"
+    reply = get_reply(
+        {"type": "draft.run", "project": "me/gone", "stage": "x"}
+    )
+    assert reply["error"] == "me/gone isn't on this machine"
+    reply = get_reply(
+        {
+            "type": "project.fileChunk",
+            "project": "me/proj",
+            "path": "figures/fig.png",
+        }
+    )
+    assert reply["result"]["data"] == "cG5n"
+
+
 def test_get_printed_numbers(tmp_path):
     from calkit.browser_link import get_printed_numbers
 
@@ -1667,3 +2105,188 @@ def test_get_printed_numbers(tmp_path):
         {"notebook": "fit.ipynb", "stage": "fit"} | found,
         {"notebook": "clean.ipynb", "stage": "clean"} | found,
     ]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Policies in registry")
+def test_get_policy_blocks(tmp_path, monkeypatch):
+    import getpass
+    import plistlib
+
+    from calkit.browser_link import get_policy_blocks
+
+    monkeypatch.setattr(
+        calkit.browser_link,
+        "POLICY_PATHS",
+        {
+            platform.system(): {
+                "chrome": [str(tmp_path / "chrome" / "*.json")],
+                "edge": [str(tmp_path / "{user}" / "edge.plist")],
+            }
+        },
+    )
+    (tmp_path / "chrome").mkdir()
+    # Nothing set, or hosts allowed, blocks nothing
+    assert get_policy_blocks() == {}
+    policy = tmp_path / "chrome" / "policy.json"
+    policy.write_text(json.dumps({"NativeMessagingBlocklist": ["other"]}))
+    assert get_policy_blocks() == {}
+    # Blocking every host, unless Calkit's is allowed
+    policy.write_text(json.dumps({"NativeMessagingBlocklist": ["*"]}))
+    assert "NativeMessagingAllowlist" in get_policy_blocks()["chrome"]
+    policy.write_text(
+        json.dumps(
+            {
+                "NativeMessagingBlocklist": ["*"],
+                "NativeMessagingAllowlist": ["io.calkit.native"],
+            }
+        )
+    )
+    assert get_policy_blocks() == {}
+    # Only allowing hosts installed for every user, from a Mac's managed
+    # preferences for this user
+    user_dir = tmp_path / getpass.getuser()
+    user_dir.mkdir()
+    with open(user_dir / "edge.plist", "wb") as f:
+        plistlib.dump({"NativeMessagingUserLevelHosts": False}, f)
+    assert get_policy_blocks() == {
+        "edge": "only hosts installed for all users allowed"
+    }
+
+
+@pytest.mark.skipif(os.name == "nt", reason="No terminals on Windows yet")
+def test_shells(tmp_path, monkeypatch):
+    import base64
+    import socket
+    import threading
+
+    from calkit.browser_link import get_reply
+
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    monkeypatch.setenv("CALKIT_USER_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(
+        calkit.browser_link, "get_login_shell_env", lambda: None
+    )
+    monkeypatch.setattr(
+        calkit.browser_link,
+        "get_checkout_paths",
+        lambda owner, name: [str(tmp_path)],
+    )
+    n_asked = 0
+
+    def ask(kind: str, **fields) -> dict:
+        # Through the messages the browser sends, each numbered by its id,
+        # as the extension numbers them
+        nonlocal n_asked
+        n_asked += 1
+        reply = get_reply({"type": kind, "id": n_asked, **fields})
+        assert reply["id"] == n_asked
+        if not reply["ok"]:
+            raise ValueError(reply["error"])
+        return reply["result"]
+
+    # Started in the project, with a command typed in but not run
+    shell = ask(
+        "shell.open",
+        project="me/proj",
+        cols=80,
+        rows=24,
+        command="echo typed",
+    )["id"]
+    output = ""
+
+    def read_until(text: str) -> None:
+        nonlocal output
+        for _ in range(50):
+            read = ask("shell.read", shell=shell)
+            output += base64.b64decode(read["data"]).decode(errors="replace")
+            if text in output or read["exited"]:
+                return
+
+    ask("shell.write", shell=shell, data="-$((40 + 2))\n")
+    read_until("typed-42")
+    assert "typed-42" in output
+    ask("shell.write", shell=shell, data="pwd; stty size\n")
+    # The size, printed after the folder, since its name is in the prompt
+    read_until("24 80")
+    assert str(tmp_path.resolve()) in output or str(tmp_path) in output
+
+    # What's in front is told apart, e.g., an agent from the shell, once
+    # the shell has the terminal back from the last command
+    def read_program(name: str) -> str | None:
+        for _ in range(10):
+            program = ask("shell.read", shell=shell)["program"]
+            if program == name:
+                break
+        return program
+
+    assert read_program("sh") == "sh"
+    ask("shell.write", shell=shell, data="sleep 3\n")
+    assert read_program("sleep") == "sleep"
+    ask("shell.write", shell=shell, data="\x03")
+    assert read_program("sh") == "sh"
+    ask("shell.resize", shell=shell, cols=100, rows=30)
+    output = ""
+    ask("shell.write", shell=shell, data="stty size\n")
+    read_until("30 100")
+    assert "30 100" in output
+    with pytest.raises(ValueError):
+        ask("shell.resize", shell=shell, cols=0, rows=30)
+    # It runs apart from the host, so a terminal opened later, e.g., once
+    # its page reloads, finds it by its project, with the name it was given,
+    # and shows what it printed from the start
+    ask("shell.rename", shell=shell, name="Fit")
+    other = ask("shell.open", project="me/other", cols=80, rows=24)["id"]
+    listed = ask("shells.list", project="me/proj")
+    assert [(s["id"], s["name"], s["program"]) for s in listed] == [
+        (shell, "Fit", "sh")
+    ]
+    replayed = ask("shell.read", shell=shell, since=0)
+    assert "typed-42" in base64.b64decode(replayed["data"]).decode()
+    assert replayed["offset"] > 0
+    assert not ask("shell.read", shell=shell, since=replayed["offset"])["data"]
+    # Asked from past its end, it carries on from the end
+    ahead = ask("shell.read", shell=shell, since=replayed["offset"] + 1000)
+    assert ahead["offset"] == replayed["offset"]
+    with pytest.raises(ValueError):
+        ask("shell.read", shell=shell, since=-1)
+    # Only what has its token is answered
+    record = calkit.browser_link.get_shell_record(shell)
+    calkit.browser_link.write_shell_record(record | {"token": "wrong"})
+    with pytest.raises(ValueError, match="didn't answer"):
+        ask("shell.write", shell=shell, data="echo no\n")
+    calkit.browser_link.write_shell_record(record)
+    # Closing ends one, leaving the other
+    ask("shell.close", shell=other)
+    assert ask("shells.list", project="me/other") == []
+    # Exiting ends it, and it's gone after
+    ask("shell.write", shell=shell, data="exit\n")
+    for _ in range(50):
+        if ask("shell.read", shell=shell).get("exited"):
+            break
+    with pytest.raises(ValueError, match="closed"):
+        for _ in range(50):
+            ask("shell.read", shell=shell)
+    assert ask("shells.list", project="me/proj") == []
+    ask("shell.close", shell=shell)
+    # One asked just as it ends, whose connection is dropped, has closed too
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen()
+    ending = {
+        "id": "0123456789ab",
+        "pid": os.getpid(),
+        "port": server.getsockname()[1],
+        "token": "t",
+    }
+    calkit.browser_link.write_shell_record(ending)
+
+    def end() -> None:
+        time.sleep(0.3)
+        calkit.browser_link.remove_shell_record(ending["id"])
+        server.close()
+
+    thread = threading.Thread(target=end)
+    thread.start()
+    with pytest.raises(ValueError, match="closed"):
+        ask("shell.read", shell=ending["id"])
+    thread.join()

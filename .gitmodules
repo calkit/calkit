@@ -7,3 +7,6 @@
 [submodule "examples/julia"]
 	path = examples/julia
 	url = https://github.com/calkit/example-julia.git
+[submodule "examples/matlab"]
+	path = examples/matlab
+	url = https://github.com/calkit/example-matlab.git

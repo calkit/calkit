@@ -58,20 +58,22 @@ Every pipeline stage must reference a named environment defined in
 `environments`. Calkit enforces this to ensure reproducibility. Supported
 kinds:
 
-| Kind      | Spec file                               |
-| --------- | --------------------------------------- |
-| `uv`      | `pyproject.toml` (with `uv.lock`)       |
-| `uv-venv` | `requirements.txt`                      |
-| `venv`    | `requirements.txt`                      |
-| `conda`   | `environment.yml`                       |
-| `pixi`    | `pixi.toml`                             |
-| `docker`  | (image name, no local spec file needed) |
-| `texlive` | (TeX Live packages, listed in the env)  |
-| `renv`    | `renv.lock`                             |
-| `julia`   | `Project.toml`                          |
-| `matlab`  | (no spec file)                          |
-| `ssh`     | (remote host config)                    |
-| `slurm`   | (HPC cluster config)                    |
+| Kind      | Spec file                                 |
+| --------- | ----------------------------------------- |
+| `uv`      | `pyproject.toml` (with `uv.lock`)         |
+| `uv-venv` | `requirements.txt`                        |
+| `venv`    | `requirements.txt`                        |
+| `conda`   | `environment.yml`                         |
+| `pixi`    | `pixi.toml`                               |
+| `docker`  | (image name, no local spec file needed)   |
+| `texlive` | (TeX Live packages, listed in the env)    |
+| `renv`    | `renv.lock`                               |
+| `julia`   | `Project.toml`                            |
+| `npm`     | `package.json` (with `package-lock.json`) |
+| `bun`     | `package.json` (with `bun.lock`)          |
+| `matlab`  | (no spec file)                            |
+| `ssh`     | (remote host config)                      |
+| `slurm`   | (HPC cluster config)                      |
 
 For Python, default to a `uv` project environment, created with
 `calkit new uv-env -n <name> <packages>`, which writes `pyproject.toml` and
@@ -84,6 +86,15 @@ For Python, default to a `uv` project environment, created with
 For LaTeX, default to a `texlive` environment, created with
 `calkit new texlive-env`, which needs no Docker. A build adds the packages
 a document needs to the environment's lock.
+
+<!-- TODO: needs human review -->
+
+For Mermaid diagrams, use a `mermaid-export` stage, added with
+`calkit new mermaid-stage -n <name> --source <file>.mmd -o <file>.pdf`,
+which creates an npm environment with the Mermaid CLI, rather than Docker.
+For a specific font, set `fontFamily` to its family name, e.g., `Charis SIL`,
+in the diagram; the stage then requires it, and a project-level `font`
+requirement with that name and its files' `path` lets Calkit install it.
 
 Example environment definitions:
 
@@ -274,6 +285,11 @@ DVC handles:
 | `calkit list questions`         | List questions with what each has and lacks             |
 | `calkit show question <n>`      | Show a question with its answer rendered from evidence  |
 | `calkit check questions`        | Check answers against current evidence                  |
+| `calkit describe file <file>`   | How a file or value was made, back to its sources       |
+| `calkit new kit <file>`         | Copy of a figure or document with a kit embedded        |
+| `calkit check kit <file>`       | Unpack, rerun, and check the file comes out the same    |
+| `calkit open kit <file> <dir>`  | Unpack a kit's project and open it; `--unpack-only`     |
+| `calkit list kits`              | List kits created from this project                     |
 
 ## `calkit xr`: The fastest path to a reproducible stage
 
@@ -368,6 +384,27 @@ though the human is considered the author and AI is noted with a `with_ai` field
 <!-- TODO: needs human review -->
 
 When asked "How did you calculate it?" about a result, figure, table, or
-value, run `calkit show provenance <path>` (with `--key <key>` for one value,
+value, run `calkit describe file <path>` (with `--key <key>` for one value,
 and `--json` for every field) and start from what it prints, not from
 memory, then read the source it names for the method.
+
+## Sharing figures and documents
+
+<!-- TODO: needs human review -->
+
+When a figure, PDF, SVG, or HTML page is going to a person, e.g., pasted into
+a chat or emailed, offer to share a copy made with `calkit new kit <file>`
+rather than the bare file.
+The copy carries a kit: the stages, scripts, environments, and small data
+that make it, so the recipient can run `calkit describe file` on it to see how it
+was made, `calkit open kit <copy> <dir>` to get a project, and
+`calkit check kit` to check it reproduces.
+As an agent, use `--unpack-only`, so no editor opens.
+Ask before creating one from a private project, since everything in the
+kit goes with the file; `calkit describe file <copy>` lists what's in it.
+When given a file from someone else, run `calkit describe file` on it before
+reasoning about where it came from.
+When someone comments on a shared copy, e.g., that a figure looks off, run
+`calkit describe file <copy>` in the project it came from: it says whether the
+file has been remade since, and which commits changed its pipeline, so you
+can tell whether it's already fixed.

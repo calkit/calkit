@@ -9,6 +9,7 @@ import {
   Box,
   Button,
   ButtonGroup,
+  Checkbox,
   Code,
   Divider,
   Flex,
@@ -34,6 +35,7 @@ import {
   Tabs,
   Text,
   VStack,
+  useColorMode,
   useColorModeValue,
 } from "@chakra-ui/react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
@@ -65,12 +67,16 @@ import useAuth from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import useProject from "../../hooks/useProject"
 import { httpStatus } from "../../lib/api"
+import { getSourcePath } from "../../lib/documents"
 import { handleError } from "../../lib/errors"
 import {
   canBeCreatedByPerson,
   declaredInputs,
+  getCalkitStageName,
   matchDepsToDatasets,
 } from "../../lib/provenance"
+import { decodeBase64Utf8, safeHref } from "../../lib/strings"
+import DatasetViewer, { type ViewedData } from "../Datasets/DatasetViewer"
 import {
   IMPORTED_FROM_DEFAULTS,
   type ImportSource,
@@ -94,7 +100,6 @@ import InputsRow, { type InputLink } from "./InputsRow"
 import Markdown from "./Markdown"
 import PdfCanvas from "./PdfCanvas"
 import PdfDocumentViewer from "./PdfDocumentViewer"
-import { safeHref } from "../../lib/strings"
 const IpynbRenderer = lazy(() =>
   import("react-ipynb-renderer").then(async (m) => {
     await import("react-ipynb-renderer/dist/styles/monokai.css")
@@ -106,7 +111,7 @@ const IpynbRenderer = lazy(() =>
 export type ArtifactKind = "figure" | "publication" | "notebook" | "file"
 
 /** How two versions of a publication are compared. */
-export type CompareView = "side-by-side" | "latex-diff"
+export type CompareView = "side-by-side" | "latex-diff" | "source"
 
 interface CommitHistory {
   hash: string
@@ -139,6 +144,10 @@ interface ArtifactCompareModalProps {
   /** Unset opens on the LaTeX diff when there is one, else side by side. */
   compareView?: CompareView
   onCompareViewChange?: (view: CompareView) => void
+  /** What a file is built from, to diff as text, e.g., a document's source. */
+  sourcePath?: string
+  /** The comment to open on: the one with this GitHub issue, by number. */
+  focusedIssue?: number
 }
 
 /** Render the artifact content for a given kind/data. */
@@ -148,10 +157,13 @@ function ArtifactContent({
   data,
   missing,
   atRef,
+  renderHtml,
 }: {
   kind: ArtifactKind
   path: string
   data: Figure | Publication | Notebook | ContentsItem | undefined
+  /** Whether HTML shows as the page rather than its text. */
+  renderHtml?: boolean
   /** Whether the hub said there's nothing at this path. */
   missing?: boolean
   /** The version shown, when it isn't the current one. */
@@ -169,6 +181,18 @@ function ArtifactContent({
     const item = data as ContentsItem
     if (!item.content && !item.url)
       return <Text color="gray.500">No content found for this version.</Text>
+    if (renderHtml && path.endsWith(".html"))
+      return (
+        <Box height="70vh">
+          <SandboxedHtml
+            title={path}
+            content={item.content}
+            url={item.url}
+            path={path}
+            scrollSync
+          />
+        </Box>
+      )
     return <FileContent item={item} />
   }
 
@@ -192,17 +216,39 @@ function ArtifactContent({
 
   if (kind === "publication") {
     const pub = data as Publication
-    if (!pub.url)
-      return <Text color="gray.500">No URL for this publication.</Text>
-    if (path.endsWith(".pdf") || pub.url?.includes(".pdf")) {
+    // A small build in Git comes inline rather than as a link
+    if (path.endsWith(".html") && (pub.content || pub.url))
+      return (
+        <Box height="70vh">
+          <SandboxedHtml
+            title={path}
+            content={pub.content}
+            url={pub.url}
+            path={path}
+            scrollSync
+          />
+        </Box>
+      )
+    const url =
+      pub.url ??
+      (pub.content && path.endsWith(".pdf")
+        ? `data:application/pdf;base64,${pub.content}`
+        : null)
+    if (!url)
+      return <Text color="gray.500">No content found for this version.</Text>
+    if (path.endsWith(".pdf") || url.includes(".pdf")) {
       return (
         <Box height="75vh" width="100%">
-          <PdfDocumentViewer url={pub.url} source="compare" />
+          <PdfDocumentViewer
+            url={url}
+            source="compare"
+            defaultScale="page-width"
+          />
         </Box>
       )
     }
     return (
-      <Link href={safeHref(pub.url)} isExternal color="blue.500">
+      <Link href={safeHref(url)} isExternal color="blue.500">
         Open publication
       </Link>
     )
@@ -420,6 +466,8 @@ function FigureInfo({
   const exportedFrom = exportApp ? provenanceQuery.data?.source : null
   const manualStep =
     stageKind === "manual-step" ? provenanceQuery.data?.message : null
+  // Data opens over the figure, with what else is made from it
+  const [viewedData, setViewedData] = useState<ViewedData | null>(null)
   const dataLinks: InputLink[] = []
   if (figure.stage && pipelineQuery.data && datasetsQuery.data) {
     const deps = declaredInputs(
@@ -437,6 +485,7 @@ function FigureInfo({
         label: dataset.title || dataset.path,
         tooltipPath: dataset.title ? dataset.path : undefined,
         code: !dataset.title,
+        onClick: () => setViewedData(dataset),
       })
     }
     for (const path of inputs.other) {
@@ -446,6 +495,7 @@ function FigureInfo({
         search: { path, ref: gitRef },
         label: path,
         code: true,
+        onClick: () => setViewedData({ path }),
       })
     }
   }
@@ -501,10 +551,10 @@ function FigureInfo({
             <Link
               as={RouterLink}
               to={pipelineTo}
-              search={{ stage, ref: gitRef } as any}
+              search={{ stage: getCalkitStageName(stage), ref: gitRef } as any}
             >
               <Code fontSize="xs" cursor="pointer">
-                {stage}
+                {getCalkitStageName(stage)}
               </Code>
             </Link>
             {exportedFrom ? (
@@ -545,6 +595,16 @@ function FigureInfo({
         />
       ) : null}
       <InputsRow label="Data" items={dataLinks} />
+      {viewedData ? (
+        <DatasetViewer
+          isOpen
+          onClose={() => setViewedData(null)}
+          ownerName={ownerName}
+          projectName={projectName}
+          dataset={viewedData}
+          gitRef={gitRef}
+        />
+      ) : null}
       {/* Back into the code that made it, when there is some: last, after
           the facts, and set off from them */}
       <FigureEditLauncher
@@ -1166,11 +1226,13 @@ function FigureComments({
   path,
   gitRef,
   fetchEnabled = true,
+  focusedIssue,
 }: {
   ownerName: string
   projectName: string
   path: string
   gitRef?: string | undefined
+  focusedIssue?: number
   /** False while the carousel is still settling; see `pathSettled`. */
   fetchEnabled?: boolean
 }) {
@@ -1239,8 +1301,19 @@ function FigureComments({
     onSuccess: invalidate,
   })
   const comments = commentsQuery.data ?? []
+  // The one it was opened on, e.g., from its to-do, shown even if resolved
+  const focused = focusedIssue
+    ? comments.find((c) =>
+        c.external_url?.replace(/\/$/, "").endsWith(`/issues/${focusedIssue}`),
+      )
+    : undefined
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once it's listed
+  useEffect(() => {
+    if (focused?.resolved) setShowResolved(true)
+  }, [focused?.id])
   return (
     <SharedCommentsPanel
+      focusedId={focused?.id}
       comments={comments.map(projectCommentToPanelComment)}
       isLoading={commentsQuery.isPending}
       canComment={!!user}
@@ -1289,8 +1362,11 @@ export function ArtifactCompareModal({
   onEditOpenChange,
   compareView,
   onCompareViewChange,
+  sourcePath: builtFrom,
+  focusedIssue,
 }: ArtifactCompareModalProps) {
   const borderColor = useColorModeValue("gray.200", "gray.600")
+  const { colorMode } = useColorMode()
   const hoverBg = useColorModeValue("gray.50", "gray.700")
   const selectedBg = useColorModeValue("blue.50", "blue.900")
 
@@ -1426,6 +1502,83 @@ export function ArtifactCompareModal({
   // being compared are where to look for one between them
   const pub1 = displayData1 as Publication | undefined
   const pub2 = artifact2Query.data as Publication | undefined
+  // What a publication's built from, to diff as text, when that's a file
+  // other than the publication itself
+  const pubSource =
+    kind === "publication" && (pub1 ?? initialArtifact)
+      ? getSourcePath((pub1 ?? initialArtifact) as Publication)
+      : null
+  const source = pubSource ?? builtFrom
+  const sourcePath = source && source !== path ? source : null
+  const showSource =
+    isComparing && Boolean(sourcePath) && compareView === "source"
+  // Markdown reads rendered side by side, or as a diff of its text
+  const isMarkdown =
+    kind === "file" && !sourcePath && /\.(md|markdown|qmd)$/i.test(path)
+  const showTextDiff =
+    kind === "file" && !sourcePath && (!isMarkdown || compareView === "source")
+  const readSource = (ref: string | undefined) => ({
+    queryKey: ["projects", ownerName, projectName, "contents", sourcePath, ref],
+    queryFn: () =>
+      ProjectsService.getProjectContents({
+        owner_name: ownerName,
+        project_name: projectName,
+        path: sourcePath!,
+        ref,
+      }).then((response) =>
+        response.data.content ? decodeBase64Utf8(response.data.content) : "",
+      ),
+    enabled: isOpen && showSource,
+    staleTime: Number.POSITIVE_INFINITY,
+  })
+  const source1Query = useQuery(readSource(ref1))
+  const source2Query = useQuery(readSource(ref2))
+  // Scrolling one side of a side-by-side comparison scrolls the other to
+  // the same fraction of the way through
+  const [syncScroll, setSyncScroll] = useState(true)
+  const side1Ref = useRef<HTMLDivElement>(null)
+  const side2Ref = useRef<HTMLDivElement>(null)
+  const syncingRef = useRef(false)
+  const onSideScroll =
+    (other: React.RefObject<HTMLDivElement>) =>
+    (e: React.UIEvent<HTMLElement>) => {
+      if (!syncScroll || syncingRef.current) return
+      const from = e.target as HTMLElement
+      const to = Array.from(
+        other.current?.querySelectorAll<HTMLElement>("*") ?? [],
+      ).find(
+        (el) =>
+          el.scrollHeight > el.clientHeight + 1 &&
+          ["auto", "scroll"].includes(getComputedStyle(el).overflowY),
+      )
+      if (!to || from.scrollHeight <= from.clientHeight) return
+      const fraction =
+        from.scrollTop / Math.max(1, from.scrollHeight - from.clientHeight)
+      syncingRef.current = true
+      to.scrollTop = fraction * (to.scrollHeight - to.clientHeight)
+      to.scrollLeft = from.scrollLeft
+      requestAnimationFrame(() => {
+        syncingRef.current = false
+      })
+    }
+  // A page in a frame scrolls inside it, so it says how far, and the other
+  // side's is sent there
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (!syncScroll || typeof event.data?.ckScroll !== "number") return
+      const frames = [side1Ref, side2Ref].map((r) =>
+        r.current?.querySelector("iframe"),
+      )
+      const i = frames.findIndex((f) => f?.contentWindow === event.source)
+      if (i < 0) return
+      frames[1 - i]?.contentWindow?.postMessage(
+        { ckScrollTo: event.data.ckScroll },
+        "*",
+      )
+    }
+    window.addEventListener("message", onMessage)
+    return () => window.removeEventListener("message", onMessage)
+  }, [syncScroll])
   const hasLatexDiffs =
     kind === "publication" &&
     isComparing &&
@@ -1476,7 +1629,10 @@ export function ArtifactCompareModal({
     hasLatexDiffs && ref1 && ref2
       ? findLatexDiff(pub2, ref1, ref2) ?? findLatexDiff(pub1, ref2, ref1)
       : undefined
-  const showLatexDiff = Boolean(latexDiff) && compareView !== "side-by-side"
+  const showLatexDiff =
+    Boolean(latexDiff) &&
+    compareView !== "side-by-side" &&
+    !(compareView === "source" && sourcePath)
 
   // Figure metadata (title/description/stage) for the info panel, sourced from
   // the figure at the displayed ref, falling back to the one we opened with.
@@ -1722,27 +1878,57 @@ export function ArtifactCompareModal({
               display="flex"
               flexDirection="column"
             >
-              {isComparing && latexDiff && onCompareViewChange && (
-                <ButtonGroup
-                  size="xs"
-                  isAttached
-                  variant="outline"
-                  mb={2}
-                  flexShrink={0}
-                >
-                  <Button
-                    onClick={() => onCompareViewChange("side-by-side")}
-                    isActive={!showLatexDiff}
-                  >
-                    Side by side
-                  </Button>
-                  <Button
-                    onClick={() => onCompareViewChange("latex-diff")}
-                    isActive={showLatexDiff}
-                  >
-                    LaTeX diff
-                  </Button>
-                </ButtonGroup>
+              {isComparing && (kind !== "file" || sourcePath || isMarkdown) && (
+                <Flex align="center" gap={4} mb={2} flexShrink={0}>
+                  {(latexDiff || sourcePath || isMarkdown) &&
+                    onCompareViewChange && (
+                      <ButtonGroup size="xs" isAttached variant="outline">
+                        <Button
+                          onClick={() => onCompareViewChange("side-by-side")}
+                          isActive={
+                            !showLatexDiff &&
+                            !showSource &&
+                            !(isMarkdown && showTextDiff)
+                          }
+                        >
+                          Side by side
+                        </Button>
+                        {latexDiff && (
+                          <Tooltip
+                            label={`Built by the project: ${latexDiff.path}`}
+                          >
+                            <Button
+                              onClick={() => onCompareViewChange("latex-diff")}
+                              isActive={showLatexDiff}
+                            >
+                              Built diff
+                            </Button>
+                          </Tooltip>
+                        )}
+                        {(sourcePath || isMarkdown) && (
+                          <Tooltip label={sourcePath ?? path}>
+                            <Button
+                              onClick={() => onCompareViewChange("source")}
+                              isActive={
+                                showSource || (isMarkdown && showTextDiff)
+                              }
+                            >
+                              Source diff
+                            </Button>
+                          </Tooltip>
+                        )}
+                      </ButtonGroup>
+                    )}
+                  {!showLatexDiff && !showSource && !showTextDiff && (
+                    <Checkbox
+                      size="sm"
+                      isChecked={syncScroll}
+                      onChange={(e) => setSyncScroll(e.target.checked)}
+                    >
+                      Sync scrolling
+                    </Checkbox>
+                  )}
+                </Flex>
               )}
               {isComparing ? (
                 <Box
@@ -1750,7 +1936,36 @@ export function ArtifactCompareModal({
                   minH={0}
                   overflow={kind === "figure" ? "hidden" : "auto"}
                 >
-                  {showLatexDiff && latexDiff ? (
+                  {showSource ? (
+                    source1Query.isPending || source2Query.isPending ? (
+                      <Spinner color="ui.main" />
+                    ) : (
+                      <ReactDiffViewer
+                        oldValue={source1Query.data ?? ""}
+                        newValue={source2Query.data ?? ""}
+                        leftTitle={
+                          <Flex align="center" gap={1}>
+                            <Badge colorScheme="blue">A</Badge>
+                            <Code fontSize="xs">{ref1}</Code>
+                            <Text fontSize="xs">{sourcePath}</Text>
+                          </Flex>
+                        }
+                        rightTitle={
+                          <Flex align="center" gap={1}>
+                            <Badge colorScheme="purple">B</Badge>
+                            <Code fontSize="xs">{ref2}</Code>
+                          </Flex>
+                        }
+                        compareMethod={DiffMethod.WORDS}
+                        useDarkTheme={colorMode === "dark"}
+                        styles={{
+                          variables: {
+                            dark: { gutterBackground: "#1a202c" },
+                          },
+                        }}
+                      />
+                    )
+                  ) : showLatexDiff && latexDiff ? (
                     <Box height="75vh" width="100%">
                       <PdfDocumentViewer
                         url={
@@ -1761,7 +1976,7 @@ export function ArtifactCompareModal({
                         source="compare"
                       />
                     </Box>
-                  ) : kind === "file" && displayData1 && artifact2Query.data ? (
+                  ) : showTextDiff && displayData1 && artifact2Query.data ? (
                     (() => {
                       const decode = (
                         d: Figure | Publication | Notebook | ContentsItem,
@@ -1798,7 +2013,12 @@ export function ArtifactCompareModal({
                     })()
                   ) : (
                     <Flex gap={4} align="flex-start" height="100%">
-                      <Box flex={1} minH={0}>
+                      <Box
+                        flex={1}
+                        minH={0}
+                        ref={side1Ref}
+                        onScrollCapture={onSideScroll(side2Ref)}
+                      >
                         <Flex align="center" gap={2} mb={2}>
                           <Badge colorScheme="blue">A</Badge>
                           <Code fontSize="sm">{ref1}</Code>
@@ -1812,11 +2032,17 @@ export function ArtifactCompareModal({
                             data={displayData1}
                             missing={missing1}
                             atRef={ref1}
+                            renderHtml={Boolean(sourcePath)}
                           />
                         )}
                       </Box>
                       <Divider orientation="vertical" />
-                      <Box flex={1} minH={0}>
+                      <Box
+                        flex={1}
+                        minH={0}
+                        ref={side2Ref}
+                        onScrollCapture={onSideScroll(side1Ref)}
+                      >
                         <Flex align="center" gap={2} mb={2}>
                           <Badge colorScheme="purple">B</Badge>
                           <Code fontSize="sm">{ref2}</Code>
@@ -1830,6 +2056,7 @@ export function ArtifactCompareModal({
                             data={artifact2Query.data}
                             missing={missing2}
                             atRef={ref2}
+                            renderHtml={Boolean(sourcePath)}
                           />
                         )}
                       </Box>
@@ -1883,6 +2110,7 @@ export function ArtifactCompareModal({
                           data={displayData1}
                           missing={missing1}
                           atRef={ref1}
+                          renderHtml={Boolean(sourcePath)}
                         />
                       )}
                     </Box>
@@ -1935,6 +2163,7 @@ export function ArtifactCompareModal({
                   path={path}
                   gitRef={ref1}
                   fetchEnabled={pathSettled}
+                  focusedIssue={focusedIssue}
                 />
               </Box>
             )}

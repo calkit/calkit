@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 from unittest import mock
@@ -16,6 +17,7 @@ from typer.testing import CliRunner
 
 import calkit
 import calkit.environments.texlive
+import calkit.latex
 import calkit.schema
 from calkit.cli.main.core import app
 from calkit.environments import get_env_lock_fpath
@@ -361,6 +363,391 @@ def test_new_presentation(tmp_dir):
     pres = ck_info["presentations"]
     assert pres[0]["path"] == "slides/talk.pdf"
     assert pres[0]["stage"] == "build-slides"
+    # A template starts its source, with a stage that builds it, and gives
+    # its kind, in a folder given or at the path given
+    res = runner.invoke(
+        app,
+        ["new", "pres", "beamer", "--title", "Talk", "-t", "latex/beamer"],
+    )
+    assert res.exit_code == 0, res.output
+    res = runner.invoke(
+        app,
+        ["new", "pres", "p/p.typ", "--title", "P", "-t", "typst/poster"],
+    )
+    assert res.exit_code == 0, res.output
+    ck_info = calkit.load_calkit_info()
+    assert ck_info["presentations"][1:] == [
+        # Declared by the PDF its stage builds, as it'd be exported
+        {
+            "path": "beamer/slides.pdf",
+            "title": "Talk",
+            "kind": "slides",
+            "stage": "beamer",
+        },
+        {"path": "p/p.pdf", "title": "P", "kind": "poster", "stage": "p"},
+    ]
+    assert "\\documentclass{beamer}" in open("beamer/slides.tex").read()
+    assert os.path.isfile("p/calkit.typ")
+    assert ck_info["pipeline"]["stages"]["p"]["kind"] == "typst"
+    # Not one for a publication, or the wrong kind
+    for args, message in [
+        (["x", "-t", "latex/article"], "not for a presentation"),
+        (["x", "-t", "latex/beamer", "--kind", "poster"], "not poster"),
+        (["x.pdf", "-e", "_system"], "only applies when creating"),
+    ]:
+        res = runner.invoke(app, ["new", "pres", *args, "--title", "T"])
+        assert res.exit_code != 0, args
+        assert message in res.output, res.output
+    assert not os.path.exists("x")
+
+
+def test_new_document(tmp_dir):
+    def new_document(*args: str, command: str = "document"):
+        return runner.invoke(app, ["new", command, *args])
+
+    repo = git.Repo.init()
+    repo.git.config(["user.email", "test@example.com"])
+    repo.git.config(["user.name", "Calkit Test"])
+    with open("calkit.yaml", "w") as f:
+        f.write(
+            "name: docs\n"
+            "publications:\n"
+            "  - path: old/paper.pdf\n"
+            "    kind: journal-article\n"
+        )
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Start"])
+    # LaTeX, with the title escaped, folders created, a stage named for its
+    # folder, in a new TeX Live environment, and committed
+    res = new_document(
+        "drafts/main.tex", "--title", "50% of R&D", "--description", "Notes"
+    )
+    assert res.exit_code == 0, res.output
+    with open("drafts/main.tex") as f:
+        tex = f.read()
+    assert "\\documentclass{article}" in tex
+    assert "\\title{50\\% of R\\&D}" in tex
+    assert "\\maketitle" in tex
+    assert tex.rstrip().endswith("\\end{document}")
+    # Declared by the PDF its stage builds, as it'd be exported
+    assert calkit.load_calkit_info()["documents"] == [
+        {
+            "path": "drafts/main.pdf",
+            "title": "50% of R&D",
+            "description": "Notes",
+            "stage": "drafts",
+        }
+    ]
+    assert calkit.load_calkit_info()["pipeline"]["stages"]["drafts"] == {
+        "kind": "latex",
+        "environment": "tex",
+        "target_path": "drafts/main.tex",
+    }
+    assert calkit.load_calkit_info()["environments"]["tex"] == (
+        calkit.environments.texlive.DEFAULT_ENVIRONMENT
+    )
+    assert repo.head.commit.message.strip() == "Add document drafts/main.tex"
+    assert not repo.is_dirty(untracked_files=True)
+    # Quarto gets YAML front matter with the title quoted
+    res = new_document("talk/talk.qmd", "--title", 'Results: a "first" look')
+    assert res.exit_code == 0, res.output
+    with open("talk/talk.qmd") as f:
+        assert f.read() == '---\ntitle: "Results: a \\"first\\" look"\n---\n\n'
+    # Typst gets Calkit's library beside it, committed with it
+    res = new_document("paper/paper.typ", "--title", 'A "Typst" paper')
+    assert res.exit_code == 0, res.output
+    with open("paper/paper.typ") as f:
+        assert f.read() == (
+            '#import "calkit.typ": *\n\n'
+            '#set document(title: "A \\"Typst\\" paper")\n\n'
+            '#align(center, text(17pt, weight: "bold", '
+            '"A \\"Typst\\" paper"))\n\n'
+            "Start writing here.\n"
+        )
+    assert os.path.isfile("paper/calkit.typ")
+    assert not repo.is_dirty(untracked_files=True)
+    # MyST gets front matter, and plain Markdown a heading
+    res = new_document("notes/myst.md", "--title", "MyST doc", "--myst")
+    assert res.exit_code == 0, res.output
+    with open("notes/myst.md") as f:
+        assert f.read() == '---\ntitle: "MyST doc"\n---\n\n'
+    res = new_document("notes/plain.md", "--title", "Plain", "--no-commit")
+    assert res.exit_code == 0, res.output
+    with open("notes/plain.md") as f:
+        assert f.read() == "# Plain\n"
+    assert repo.is_dirty(untracked_files=True)
+    assert repo.head.commit.message.strip() == "Add document notes/myst.md"
+    # Only the one with a description is declared, since the others are
+    # found by the stages building them or, in notes/, their folder, which
+    # gives neither Markdown document a stage, MyST having no myst.yml
+    ck_info = calkit.load_calkit_info()
+    assert [d["path"] for d in ck_info["documents"]] == ["drafts/main.pdf"]
+    assert {
+        name: s["target_path"]
+        for name, s in ck_info["pipeline"]["stages"].items()
+    } == {
+        "drafts": "drafts/main.tex",
+        "talk": "talk/talk.qmd",
+        "paper": "paper/paper.typ",
+    }
+    # Refusals: unknown extension, --myst on a non-Markdown file, a path
+    # already declared anywhere, an existing file, and a path outside
+    for args, message in [
+        (["notes/doc.docx"], "Unknown document format"),
+        (["notes/doc.tex", "--myst"], "--myst only applies"),
+        (["drafts/main.tex", "-f"], "already declared as a document"),
+        (["talk/talk.qmd", "-f"], "already built by stage 'talk'"),
+        (["notes/README"], "Unknown document format"),
+        (["../outside.md"], "inside the project"),
+    ]:
+        res = new_document(*args, "--title", "T")
+        assert res.exit_code != 0
+        assert message in res.output
+    os.makedirs("paper", exist_ok=True)
+    with open("paper/paper.tex", "w") as f:
+        f.write("keep")
+    res = new_document("paper/paper.tex", "--title", "T")
+    assert res.exit_code != 0
+    assert "already exists" in res.output
+    with open("paper/paper.tex") as f:
+        assert f.read() == "keep"
+    # Overwriting replaces the file
+    res = new_document("paper/paper.tex", "--title", "T", "--overwrite")
+    assert res.exit_code == 0, res.output
+    with open("paper/paper.tex") as f:
+        assert "\\title{T}" in f.read()
+    # Its folder's name taken, its stage's is numbered
+    stages = calkit.load_calkit_info()["pipeline"]["stages"]
+    assert stages["paper-2"]["target_path"] == "paper/paper.tex"
+    # So is a path declared as a publication or presentation
+    with open("calkit.yaml") as f:
+        ck_yaml = f.read()
+    with open("calkit.yaml", "w") as f:
+        f.write(
+            ck_yaml
+            + "presentations:\n  - path: slides/slides.qmd\n    kind: slides\n"
+        )
+    res = new_document("slides/slides.qmd", "--title", "T")
+    assert res.exit_code != 0
+    assert "already declared as a presentation" in res.output
+    # A kind declares it a publication or presentation, and a template of
+    # its format brings its files, with its document at the path given
+    res = new_document(
+        "jfm/main.tex",
+        "--title",
+        "Flow & drag",
+        "--kind",
+        "journal-article",
+        "--template",
+        "latex/jfm",
+        command="publication",
+    )
+    assert res.exit_code == 0, res.output
+    with open("jfm/main.tex") as f:
+        assert "\\title{Flow \\& drag}" in f.read()
+    assert sorted(os.listdir("jfm")) == sorted(
+        ["main.tex", "jfm.bst", "jfm.cls", "lineno-FLM.sty", "upmath.sty"]
+    )
+    res = new_document(
+        "ieee/paper.typ", "--title", "Drag", "--template", "typst/ieee"
+    )
+    assert res.exit_code == 0, res.output
+    with open("ieee/paper.typ") as f:
+        typ = f.read()
+    assert '  title: "Drag",\n' in typ
+    assert '#import "calkit.typ": *' in typ
+    assert os.path.isfile("ieee/calkit.typ")
+    res = new_document(
+        "deck/deck.qmd", "--title", "Talk", "--kind", "slides", command="pres"
+    )
+    assert res.exit_code == 0, res.output
+    ck_info = calkit.load_calkit_info()
+    assert ck_info["publications"][-1] == {
+        "path": "jfm/main.pdf",
+        "title": "Flow & drag",
+        "kind": "journal-article",
+        "stage": "jfm",
+    }
+    assert ck_info["presentations"][-1] == {
+        "path": "deck/deck.qmd",
+        "title": "Talk",
+        "kind": "slides",
+        "stage": "deck",
+    }
+    assert ck_info["documents"][-1]["path"] == "drafts/main.pdf"
+    assert ck_info["pipeline"]["stages"]["ieee"]["target_path"] == (
+        "ieee/paper.typ"
+    )
+    assert not [
+        p
+        for p in repo.untracked_files
+        if p.startswith(("jfm/", "ieee/", "deck/"))
+    ]
+    for args, message in [
+        (["x/x.qmd", "--template", "latex/jfm"], "No .qmd template"),
+        (["x/x.typ", "--template", "latex/jfm"], "No .typ template"),
+        (["x/x.tex", "--template", "latex/nope"], "No .tex template"),
+        (["x/calkit.typ"], "Calkit's Typst library"),
+        (["x/x.md", "--stage", "x"], "Plain Markdown has no stage"),
+        (["x/x.md", "--myst", "--stage", "x"], "needs a myst.yml"),
+        (["x/x.typ", "--stage", "x", "-e", "nope"], "'nope' does not exist"),
+        (["x/x.typ", "-e", "nope"], "'nope' does not exist"),
+        (["x/x.typ", "--stage", "x", "--no-stage"], "only one of"),
+        # Building into a PDF already declared
+        (["old/paper.typ"], "old/paper.pdf is already declared"),
+    ]:
+        res = new_document(*args, "--title", "T")
+        assert res.exit_code != 0
+        assert message in res.output
+    # A kind is given by creating a publication or presentation, which
+    # checks it against the template
+    for command, args, message in [
+        ("document", ["x/x.tex", "--kind", "slides"], "--kind"),
+        ("pub", ["x/x.tex", "--kind", "novel"], "Unknown publication kind"),
+        (
+            "pub",
+            ["x/x.tex", "--kind", "journal-article", "-t", "latex/beamer"],
+            "is for slides, not journal-article",
+        ),
+        (
+            "pres",
+            ["x/x.typ", "--kind", "poster", "--template", "typst/slides"],
+            "not poster",
+        ),
+        ("pres", ["x/x.typ"], "--kind is required"),
+        ("pres", ["x/x.pdf", "--myst"], "--myst only"),
+        ("pub", ["x/x.pdf", "--kind", "report", "--myst"], "--myst only"),
+    ]:
+        res = new_document(*args, "--title", "T", command=command)
+        assert res.exit_code != 0, args
+        # Without colors, which split an option's name on CI
+        output = re.sub(r"\x1b\[[0-9;]*m", "", res.output)
+        assert message in output, output
+    assert not os.path.exists("x")
+    # Nothing is written through a symlink out of the project, or into Git's
+    # folder
+    outside = tempfile.mkdtemp()
+    os.symlink(outside, "linked")
+    os.makedirs("typ-dir")
+    os.symlink(os.path.join(outside, "calkit.typ"), "typ-dir/calkit.typ")
+    os.makedirs("tpl")
+    os.symlink(os.path.join(outside, "jfm.cls"), "tpl/jfm.cls")
+    for args, message in [
+        (["linked/doc.md"], "outside the project"),
+        (["linked/paper.typ"], "outside the project"),
+        (["typ-dir/paper.typ"], "outside the project"),
+        (["tpl/main.tex", "--template", "latex/jfm"], "outside the project"),
+        ([".git/doc.md"], "inside the project"),
+    ]:
+        res = new_document(*args, "--title", "T")
+        assert res.exit_code != 0, args
+        assert message in res.output
+    assert os.listdir(outside) == []
+    assert not os.path.exists("tpl/main.tex")
+    # Slides and posters start from their format's starter, and a title
+    # that isn't ASCII is written as UTF-8 everywhere
+    res = new_document(
+        "beam/talk.tex", "--title", "Café", "--kind", "slides", command="pres"
+    )
+    assert res.exit_code == 0, res.output
+    with open("beam/talk.tex", encoding="utf-8") as f:
+        tex = f.read()
+    assert "\\documentclass{beamer}" in tex and "\\title{Café}" in tex
+    res = new_document(
+        "tslides/s.typ", "--title", "Café", "--kind", "slides", command="pres"
+    )
+    assert res.exit_code == 0, res.output
+    with open("tslides/s.typ", encoding="utf-8") as f:
+        typ = f.read()
+    assert 'paper: "presentation-16-9"' in typ and '"Café"' in typ
+    assert os.path.isfile("tslides/calkit.typ")
+    with open("deck/deck.qmd", encoding="utf-8") as f:
+        assert "format: revealjs\n" in f.read()
+    res = new_document(
+        "poster/poster.tex",
+        "--title",
+        "P",
+        "--kind",
+        "poster",
+        "--template",
+        "latex/beamerposter",
+        command="pres",
+    )
+    assert res.exit_code == 0, res.output
+    with open("calkit.yaml", encoding="utf-8") as f:
+        assert "title: Café" in f.read()
+    # An existing source, with no template, is only declared, as before
+    # documents could be created, kept as it is
+    os.makedirs("mine")
+    for name in ["mine.tex", "talk.typ"]:
+        with open(f"mine/{name}", "w") as f:
+            f.write("Mine.\n")
+    for command, args in [
+        (
+            "pub",
+            ["mine/mine.tex", "--kind", "journal-article", "--stage", "mine"],
+        ),
+        ("pres", ["mine/talk.typ"]),
+    ]:
+        res = new_document(*args, "--title", "M", command=command)
+        assert res.exit_code == 0, res.output
+    ck_info = calkit.load_calkit_info()
+    assert {
+        "path": "mine/mine.tex",
+        "kind": "journal-article",
+        "title": "M",
+        "stage": "mine",
+    } in ck_info["publications"]
+    assert {"path": "mine/talk.typ", "title": "M"} in [
+        {k: v for k, v in p.items() if v is not None}
+        for p in ck_info["presentations"]
+    ]
+    assert "mine" not in ck_info["pipeline"]["stages"]
+    for name in ["mine.tex", "talk.typ"]:
+        with open(f"mine/{name}") as f:
+            assert f.read() == "Mine.\n"
+    # With a stage that builds it, in this machine's environment by
+    # default, which the document's entry names
+    res = new_document(
+        "built/paper.typ", "--title", "Built", "--stage", "built-paper"
+    )
+    assert res.exit_code == 0, res.output
+    ck_info = calkit.load_calkit_info()
+    assert ck_info["pipeline"]["stages"]["built-paper"] == {
+        "kind": "typst",
+        "environment": "_system",
+        "target_path": "built/paper.typ",
+    }
+    assert ck_info["documents"][-1]["path"] == "drafts/main.pdf"
+    res = new_document(
+        "built/talk.qmd", "--title", "T", "--stage", "built-paper"
+    )
+    assert res.exit_code != 0
+    assert "already exists" in res.output
+    os.makedirs("site", exist_ok=True)
+    with open("site/myst.yml", "w") as f:
+        f.write("version: 1\n")
+    res = new_document(
+        "site/index.md", "--title", "Site", "--myst", "--stage", "site"
+    )
+    assert res.exit_code == 0, res.output
+    assert calkit.load_calkit_info()["pipeline"]["stages"]["site"] == {
+        "kind": "myst",
+        "environment": "_system",
+        "target_path": "site/index.md",
+    }
+    # .markdown is Markdown too
+    res = new_document("notes/other.markdown", "--title", "Other")
+    assert res.exit_code == 0, res.output
+    with open("notes/other.markdown") as f:
+        assert f.read() == "# Other\n"
+    # One nothing else would find is declared
+    res = new_document("loose/plain.md", "--title", "Loose")
+    assert res.exit_code == 0, res.output
+    assert calkit.load_calkit_info()["documents"][-1] == {
+        "path": "loose/plain.md",
+        "title": "Loose",
+    }
 
 
 def test_new_publication(tmp_dir):
@@ -475,6 +862,256 @@ def test_new_publication(tmp_dir):
     # The article template needs nothing beyond its own .tex
     article_stage = ck_info["pipeline"]["stages"]["build-latex-article"]
     assert article_stage.get("inputs", []) == []
+    # The PNAS template brings its class, article type style, and
+    # bibliography, and its environment gets the TeX Live packages the class
+    # loads that a build may not detect
+    subprocess.check_call(
+        [
+            "calkit",
+            "new",
+            "publication",
+            "pnas-paper",
+            "--template",
+            "latex/pnas",
+            "--kind",
+            "journal-article",
+            "--title",
+            "A PNAS paper",
+            "--stage",
+            "build-pnas-paper",
+            "--environment",
+            "pnas-tex",
+            "--dep",
+            "figures/fig.pdf",
+        ]
+    )
+    for fname in [
+        "pnas-new.cls",
+        "pnasresearcharticle.sty",
+        "pnas-new.bst",
+        "jabbrv.sty",
+        "jabbrv-ltwa-all.ldf",
+        "jabbrv-ltwa-en.ldf",
+        "references.bib",
+        ".gitignore",
+    ]:
+        assert os.path.isfile(os.path.join("pnas-paper", fname))
+    with open("pnas-paper/paper.tex") as f:
+        pnas_tex = f.read()
+    assert "\\title{A PNAS paper}\n" in pnas_tex
+    assert "\\setboolean{displaywatermark}{false}" in pnas_tex
+    ck_info = calkit.load_calkit_info()
+    assert ck_info["environments"]["pnas-tex"]["packages"] == [
+        "babel-english",
+        "helvetic",
+        "ragged2e",
+        "dvips",
+    ]
+    assert ck_info["publications"][-1]["path"] == "pnas-paper/paper.pdf"
+    stage = ck_info["pipeline"]["stages"]["build-pnas-paper"]
+    assert stage["environment"] == "pnas-tex"
+    assert stage["inputs"] == [
+        "figures/fig.pdf",
+        "pnas-paper/jabbrv-ltwa-all.ldf",
+        "pnas-paper/jabbrv-ltwa-en.ldf",
+        "pnas-paper/jabbrv.sty",
+        "pnas-paper/pnas-new.bst",
+        "pnas-paper/pnas-new.cls",
+        "pnas-paper/pnasresearcharticle.sty",
+        "pnas-paper/references.bib",
+    ]
+    assert "pnas-paper/paper.tex" in subprocess.check_output(
+        ["git", "ls-files", "pnas-paper"], text=True
+    )
+
+
+@pytest.mark.needs("npm", "bun")
+def test_new_js_env(tmp_dir, monkeypatch):
+    subprocess.check_call(["calkit", "init"])
+    ck_info = calkit.load_calkit_info()
+    ck_info["environments"] = {"py": {"kind": "uv", "path": "pyproject.toml"}}
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    subprocess.check_call(
+        [
+            "calkit",
+            "new",
+            "npm-env",
+            "-n",
+            "js",
+            "--description",
+            "For diagrams.",
+            "semver@7.6.3",
+        ]
+    )
+    # In the project directory, where scripts anywhere find its packages,
+    # though another environment is defined
+    env = calkit.load_calkit_info()["environments"]["js"]
+    assert env == {
+        "kind": "npm",
+        "path": "package.json",
+        "description": "For diagrams.",
+    }
+    with open("package.json") as f:
+        assert json.load(f)["dependencies"] == {"semver": "^7.6.3"}
+    repo = git.Repo()
+    assert {"package.json", "package-lock.json"} <= set(
+        repo.git.ls_files().split()
+    )
+    # node_modules is left out of Git without the project ignoring it
+    assert os.path.isdir("node_modules/semver")
+    assert not repo.is_dirty(untracked_files=True)
+    assert not repo.ignored("package.json")
+    # Another goes in its own folder, as does one with no packages
+    subprocess.check_call(
+        ["calkit", "new", "bun-env", "-n", "bun-js", "semver@7.6.3"]
+    )
+    env = calkit.load_calkit_info()["environments"]["bun-js"]
+    assert env == {"kind": "bun", "path": ".calkit/envs/bun-js/package.json"}
+    assert os.path.isfile(".calkit/envs/bun-js/bun.lock")
+    assert ".calkit/envs/bun-js/bun.lock" in repo.git.ls_files().split()
+    assert not repo.is_dirty(untracked_files=True)
+    subprocess.check_call(["calkit", "new", "npm-env", "-n", "empty"])
+    with open(".calkit/envs/empty/package.json") as f:
+        assert json.load(f) == {"name": "empty", "private": True}
+    # npm makes no node_modules for it, but it's installed, so it isn't
+    # checked again
+    assert os.path.isdir(".calkit/envs/empty/node_modules")
+    for n in range(2):
+        res = subprocess.run(
+            ["calkit", "xenv", "-n", "empty", "-v", "--", "node", "-e", "0"],
+            capture_output=True,
+            text=True,
+        )
+        assert res.returncode == 0, res.stderr
+    assert "install" not in res.stdout + res.stderr
+    # Packages added without a check are left out of Git too
+    subprocess.check_call(
+        ["calkit", "new", "npm-env", "-n", "nc", "--path", "nc/package.json"]
+        + ["--no-check", "semver@7.6.3"]
+    )
+    assert os.path.isfile("nc/node_modules/.gitignore")
+    assert not repo.is_dirty(untracked_files=True)
+    # Only a package.json, and one no other environment uses
+    for args, msg in [
+        (["-n", "x", "--path", "x/requirements.txt"], "must be a"),
+        (["-n", "x", "--path", "x/my-package.json"], "must be a"),
+        (["-n", "x", "--path", "package.json"], "already uses"),
+        (["-n", "js"], "already exists"),
+    ]:
+        res = subprocess.run(
+            ["calkit", "new", "npm-env"] + args, capture_output=True, text=True
+        )
+        assert res.returncode != 0
+        assert msg in res.stderr + res.stdout
+    # Its package manager is offered before anything is written
+    from calkit.cli.main.core import app
+
+    offered = []
+    monkeypatch.setattr(
+        "calkit.install.add_installed_to_path", lambda app: False
+    )
+    monkeypatch.setattr(
+        "calkit.install.prompt_and_install",
+        lambda app, interactive: offered.append(app),
+    )
+    cli_res = CliRunner().invoke(app, ["new", "bun-env", "-n", "b2", "semver"])
+    assert cli_res.exit_code != 0
+    assert "bun isn't installed" in cli_res.output
+    assert offered == ["bun"]
+    assert not os.path.exists(".calkit/envs/b2")
+    assert "b2" not in calkit.load_calkit_info()["environments"]
+
+
+def test_new_scheduler_env(tmp_dir, tmp_path, monkeypatch):
+    import calkit.core
+    import calkit.workspace as ws
+
+    subprocess.check_call(["calkit", "init"])
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    config_path = home / ".ssh" / "config"
+    # SSH is faked: a check passes once a connection has been opened, and
+    # an entry shares connections once written
+    opened: list[list[str]] = []
+    real_run = subprocess.run
+
+    def run(argv, *args, **kwargs):
+        if argv[0] != "ssh":
+            return real_run(argv, *args, **kwargs)
+        if "BatchMode=yes" not in argv:
+            opened.append(argv)
+            return subprocess.CompletedProcess(argv, 0)
+        if opened:
+            return subprocess.CompletedProcess(argv, 0)
+        raise subprocess.CalledProcessError(
+            255, argv, stderr=b"Permission denied (keyboard-interactive)."
+        )
+
+    def ssh_config(argv, **kwargs):
+        shared = config_path.is_file() and "ControlMaster" in (
+            config_path.read_text()
+        )
+        return f"user pete\ncontrolmaster {'auto' if shared else 'false'}\n".encode()
+
+    monkeypatch.setattr(ws.subprocess, "run", run)
+    monkeypatch.setattr(ws.subprocess, "check_output", ssh_config)
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: False)
+    # This machine's scheduler isn't connected to, nor is one when asked
+    # not to
+    for kind, args in [
+        ("slurm-env", ["-n", "local"]),
+        ("pbs-env", ["-n", "skipped", "--host", "c2", "--no-check-host"]),
+    ]:
+        res = runner.invoke(app, ["new", kind, "--no-commit"] + args)
+        assert res.exit_code == 0, res.output
+    assert "Can't reach" not in res.output
+    # Without a terminal, one that can't be reached is still added, with a
+    # warning saying what to write and run
+    res = runner.invoke(
+        app,
+        ["new", "slurm-env", "-n", "cluster", "--host", "c1"]
+        + ["--no-commit"],
+    )
+    assert res.exit_code == 0, res.output
+    assert "Can't reach host 'c1' yet" in res.output
+    assert "Host c1" in res.output and "ControlMaster auto" in res.output
+    assert "HostName <address>" in res.output
+    assert "ssh c1" in res.output
+    assert calkit.load_calkit_info()["environments"]["cluster"] == {
+        "kind": "slurm",
+        "host": "c1",
+    }
+    assert not config_path.exists() and opened == []
+    # On a terminal, an entry sharing connections is offered, then opening
+    # one, and the check passes after
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: True)
+    answers = iter(["y", "login.example.edu", "me", "y", "y"])
+    monkeypatch.setattr("builtins.input", lambda *a: next(answers))
+    res = runner.invoke(
+        app, ["new", "pbs-env", "-n", "c2", "--host", "c2", "--no-commit"]
+    )
+    assert res.exit_code == 0, res.output
+    assert "Connected to 'c2'" in res.output
+    assert "ssh c2" in res.output
+    assert opened == [["ssh", "c2", "true"]]
+    written = config_path.read_text()
+    assert "Host c2\n    HostName login.example.edu\n    User me\n" in written
+    assert "ControlPath ~/.ssh/cm-%C" in written
+    if sys.platform != "win32":
+        assert oct(config_path.stat().st_mode)[-3:] == "600"
+    # An existing entry is left alone, and once connected nothing is asked
+    monkeypatch.setattr(
+        "builtins.input", lambda *a: pytest.fail("asked again")
+    )
+    res = runner.invoke(
+        app,
+        ["new", "pbs-env", "-n", "c2", "--host", "c2", "-f", "--no-commit"],
+    )
+    assert res.exit_code == 0, res.output
+    assert config_path.read_text() == written
 
 
 def test_new_uv_env(tmp_dir):
@@ -621,9 +1258,52 @@ def test_new_texlive_env(tmp_dir, texlive_user_home, monkeypatch):
     # A name already taken is refused unless overwriting it
     cmd = ["calkit", "new", "texlive-env", "--no-check", "--release", "2024"]
     assert subprocess.run(cmd, capture_output=True).returncode != 0
-    subprocess.check_call(cmd + ["-f"])
+    subprocess.check_call(cmd + ["-f", "--pandoc", "3.12"])
     env = calkit.load_calkit_info()["environments"]["tex"]
-    assert env == {"kind": "texlive", "release": 2024}
+    assert env == {"kind": "texlive", "release": 2024, "pandoc": "3.12"}
+
+
+def test_new_matlab_env(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    # The release is written as MathWorks does
+    cmd = ["calkit", "new", "matlab-env", "--no-check", "-r", "r2025B"]
+    subprocess.check_call(
+        cmd
+        + ["chebfun", "cvx@2.2.2", "-p", "Optimization Toolbox"]
+        + ["--add-path", "src"]
+    )
+    env = calkit.load_calkit_info()["environments"]["matlab"]
+    assert env == {
+        "kind": "matlab",
+        "release": "R2025b",
+        "products": ["Optimization Toolbox"],
+        "add_path": ["src"],
+        "packages": ["chebfun", "cvx@2.2.2"],
+    }
+    repo = git.Repo()
+    assert repo.head.commit.message.strip() == "Add MATLAB environment matlab"
+    # A name already taken is refused unless overwriting it, and a release
+    # that isn't one is said
+    assert subprocess.run(cmd, capture_output=True).returncode != 0
+    out = subprocess.run(
+        cmd[:-1] + ["2025b", "-f"], capture_output=True, text=True
+    )
+    assert out.returncode != 0 and "isn't a MATLAB release" in out.stderr
+
+
+def test_new_octave_env(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    cmd = ["calkit", "new", "octave-env", "--no-check", "--octave", "10.3.0"]
+    subprocess.check_call(cmd + ["signal", "control@4.3.0"])
+    env = calkit.load_calkit_info()["environments"]["octave"]
+    assert env == {
+        "kind": "octave",
+        "octave": "10.3.0",
+        "packages": ["signal", "control@4.3.0"],
+    }
+    repo = git.Repo()
+    assert repo.head.commit.message.strip() == "Add Octave environment octave"
+    assert subprocess.run(cmd, capture_output=True).returncode != 0
 
 
 def test_new_uv_venv(tmp_dir):
@@ -642,7 +1322,7 @@ def test_new_uv_venv(tmp_dir):
     ck_info = calkit.load_calkit_info_object()
     envs = ck_info.environments
     env = envs["my-uv-venv"]
-    assert isinstance(env, calkit.models.UvVenvEnvironment)
+    assert isinstance(env, calkit.models.environments.UvVenvEnvironment)
     assert env.path == "requirements.txt"
     # No prefix is pinned by default; it is resolved on the fly to .venv
     assert env.prefix is None
@@ -665,7 +1345,7 @@ def test_new_uv_venv(tmp_dir):
     ck_info = calkit.load_calkit_info_object()
     envs = ck_info.environments
     env = envs["my-uv-venv2"]
-    assert isinstance(env, calkit.models.UvVenvEnvironment)
+    assert isinstance(env, calkit.models.environments.UvVenvEnvironment)
     assert env.path == "requirements-2.txt"
     assert env.prefix == ".venv2"
     assert env.kind == "uv-venv"
@@ -814,6 +1494,21 @@ def test_new_project_cloud(tmp_dir, monkeypatch, httpserver):
     repo = git.Repo()
     assert repo.remotes.origin.url == "https://github.com/test-user/my-project"
     assert not repo.is_dirty(untracked_files=True)
+    # Git gets GitHub credentials from the hub
+    helpers = repo.git.config(
+        "--local", "--get-all", calkit.git.GITHUB_CREDENTIAL_KEY
+    ).split("\n")
+    assert helpers[-1].endswith(" hub git-credential")
+    # In a folder of the repo, creating on the hub would nest a second repo,
+    # so it says to connect the folder's project instead, asking nothing
+    result = subprocess.run(
+        ["calkit", "new", "project", "sub", "--title", "Sub", "--cloud"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "calkit update hub" in result.stderr + result.stdout
+    assert not os.path.exists("sub")
     # Test 403: remote owner is an org not in Calkit hub; error should
     # surface the detected org name and a helpful hint
     httpserver.expect_ordered_request(
@@ -846,6 +1541,20 @@ def test_new_project_cloud(tmp_dir, monkeypatch, httpserver):
     assert result.returncode != 0
     assert "some-org" in result.stderr
     assert "organization exists on the hub" in result.stderr
+    # Without the GitHub App, the error says where to install it
+    httpserver.expect_ordered_request(
+        "/projects", method="POST"
+    ).respond_with_json(
+        {"detail": "Calkit GitHub App not enabled for this account or repo."},
+        status=422,
+    )
+    result = subprocess.run(
+        ["calkit", "new", "project", ".", "--title", "My Project", "--cloud"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "settings?tab=connected-accounts" in result.stderr
     # Test that a non-'origin' remote name is handled correctly
     httpserver.expect_ordered_request(
         "/projects", method="POST"
@@ -953,6 +1662,147 @@ def test_new_python_script_stage(tmp_dir):
     ]
 
 
+def test_new_document_stages(tmp_dir):
+    def new(*args: str):
+        return runner.invoke(app, ["new", *args, "--no-commit"])
+
+    repo = git.Repo.init()
+    repo.git.config(["user.email", "test@example.com"])
+    repo.git.config(["user.name", "Calkit Test"])
+    with open("calkit.yaml", "w") as f:
+        f.write(
+            "environments:\n  py:\n    kind: uv\n    path: pyproject.toml\n"
+        )
+    os.makedirs("site", exist_ok=True)
+    with open("site/myst.yml", "w") as f:
+        f.write("version: 1\n")
+    # This machine's environment needs no definition
+    res = new(
+        "typst-stage",
+        "-n",
+        "paper",
+        "-e",
+        "_system",
+        "--target",
+        "paper/paper.typ",
+        "--pdf",
+        "build/paper.pdf",
+        "--typst-arg",
+        "--input",
+        "--typst-arg",
+        "draft=true",
+    )
+    assert res.exit_code == 0, res.output
+    res = new(
+        "quarto-stage",
+        "-n",
+        "report",
+        "-e",
+        "py",
+        "--target",
+        "report.qmd",
+        "--to",
+        "pdf",
+    )
+    assert res.exit_code == 0, res.output
+    res = new(
+        "myst-stage",
+        "-n",
+        "site",
+        "-e",
+        "_system",
+        "--target",
+        "site",
+        "--myst-arg",
+        "--html",
+    )
+    assert res.exit_code == 0, res.output
+    stages = calkit.load_calkit_info()["pipeline"]["stages"]
+    assert stages == {
+        "paper": {
+            "kind": "typst",
+            "environment": "_system",
+            "target_path": "paper/paper.typ",
+            "output_path": "build/paper.pdf",
+            "args": ["--input", "draft=true"],
+        },
+        "report": {
+            "kind": "quarto",
+            "environment": "py",
+            "target_path": "report.qmd",
+            "to": "pdf",
+        },
+        "site": {
+            "kind": "myst",
+            "environment": "_system",
+            "target_path": "site",
+            "args": ["--html"],
+        },
+    }
+    # Refused without a myst.yml, or an environment that isn't defined
+    res = new("myst-stage", "-n", "x", "-e", "_system", "--target", "notes")
+    assert res.exit_code != 0 and "no myst.yml" in res.output
+    res = new("typst-stage", "-n", "x", "-e", "nope", "--target", "x.typ")
+    assert res.exit_code != 0 and "nope does not exist" in res.output
+    # A Markdown file's PDF builds in a TeX Live environment with pandoc:
+    # a new one when the project has none, else the project's, given pandoc
+    from calkit.environments.texlive import (
+        DEFAULT_PANDOC_VERSION,
+        DEFAULT_RELEASE,
+    )
+
+    res = new("markdown-stage", "-n", "notes", "--target", "notes.md")
+    assert res.exit_code == 0, res.output
+    res = new(
+        "markdown-stage",
+        "-n",
+        "readme",
+        "--target",
+        "README.md",
+        "--pdf",
+        "--pdf-path",
+        "build/README.pdf",
+    )
+    assert res.exit_code == 0, res.output
+    ck_info = calkit.load_calkit_info()
+    assert ck_info["environments"]["tex"] == {
+        "kind": "texlive",
+        "release": DEFAULT_RELEASE,
+        "description": "TeX Live, installed by Calkit.",
+        "pandoc": DEFAULT_PANDOC_VERSION,
+    }
+    assert ck_info["pipeline"]["stages"]["notes"] == {
+        "kind": "markdown",
+        "target_path": "notes.md",
+    }
+    assert ck_info["pipeline"]["stages"]["readme"] == {
+        "kind": "markdown",
+        "target_path": "README.md",
+        "pdf": {"environment": "tex", "output_path": "build/README.pdf"},
+    }
+    del ck_info["environments"]["tex"]["pandoc"]
+    calkit.save_calkit_info(ck_info)
+    res = new("markdown-stage", "-n", "n2", "--target", "n2.md", "--pdf")
+    assert res.exit_code == 0, res.output
+    ck_info = calkit.load_calkit_info()
+    assert ck_info["environments"]["tex"]["pandoc"] == DEFAULT_PANDOC_VERSION
+    assert ck_info["pipeline"]["stages"]["n2"]["pdf"] == {"environment": "tex"}
+    # Saying which stages rerun for it
+    assert "its stages will rerun once: readme" in res.output
+    # Refused, leaving calkit.yaml as it was
+    with open("calkit.yaml") as f:
+        before = f.read()
+    for args, message in [
+        (["-n", "readme", "--target", "x.md", "--pdf"], "already exists"),
+        (["-n", "x", "--target", "x.md", "--pdf-env", "tex"], "need --pdf"),
+        (["-n", "x", "--target", "x.md", "--pdf", "--pdf-env", "no"], "no "),
+    ]:
+        res = new("markdown-stage", *args)
+        assert res.exit_code != 0 and message in res.output, res.output
+    with open("calkit.yaml") as f:
+        assert f.read() == before
+
+
 def test_new_latex_stage(tmp_dir):
     subprocess.check_call(["calkit", "init"])
     with open("paper.tex", "w") as f:
@@ -1011,10 +1861,18 @@ def test_new_latex_stage(tmp_dir):
         f.write("\\usepackage{mystyle}\n")
     with open("mystyle.sty", "w") as f:
         f.write("% nothing\n")
+    # What Calkit writes beside a document for calkit.sty isn't an input
+    os.makedirs("_calkit", exist_ok=True)
+    with open("calkit.sty", "w") as f:
+        f.write("% nothing\n")
+    with open("_calkit/values.tex", "w") as f:
+        f.write("% nothing\n")
     with open("paper2.tex", "w") as f:
         f.write(
             "\\documentclass{myclass}\n"
             "\\usepackage{graphicx}\n"
+            "\\usepackage{calkit}\n"
+            "\\input{_calkit/values}\n"
             "% \\includegraphics{figures/commented}\n"
             "\\bibliography{refs}\n"
             "\\includegraphics[width=0.5\\textwidth]{figures/fig}\n"
@@ -1136,8 +1994,10 @@ def test_new_matlab_script_stage(tmp_dir):
     )
     subprocess.check_call(["calkit", "check", "pipeline", "--compile"])
     pipeline = calkit.dvc.read_pipeline()
+    # The image's MATLAB, found by name
     assert pipeline["stages"]["run-script1"]["cmd"] == (
-        "calkit xenv -n matlab1 --no-check -- \"run('scripts/script.m');\""
+        "calkit xenv -n matlab1 --no-check -- matlab -noFigureWindows -batch "
+        "\"run('scripts/script.m');\""
     )
     env_lock_fpath = get_env_lock_fpath(
         calkit.load_calkit_info()["environments"]["matlab1"],
@@ -1227,6 +2087,7 @@ def test_new_release(tmp_dir, monkeypatch, httpserver):
     version_record_id = "test-record-def456"
     any_record_id = f"(?:{record_id}|{version_record_id})"
     doi = "10.5072/zenodo.test123"
+    version_doi = "10.5072/zenodo.test456"
     # Point the Zenodo base URL at the local mock server and provide a dummy
     # token so no real credentials are needed.  Both env vars are inherited
     # by every subprocess started by this test.
@@ -1254,10 +2115,10 @@ def test_new_release(tmp_dir, monkeypatch, httpserver):
         method="POST",
     ).respond_with_json({"key": "file", "status": "completed"})
     # POST /records/{id}/draft/pids/doi – reserve a DOI for a draft
-    httpserver.expect_request(
-        re.compile(rf"^/records/{any_record_id}/draft/pids/doi$"),
-        method="POST",
-    ).respond_with_json({"pids": {"doi": {"identifier": doi}}})
+    for rid, reserved in [(record_id, doi), (version_record_id, version_doi)]:
+        httpserver.expect_request(
+            re.compile(rf"^/records/{rid}/draft/pids/doi$"), method="POST"
+        ).respond_with_json({"pids": {"doi": {"identifier": reserved}}})
     # GET /records/{id}/draft/files – list files already in the draft
     # (used by --reupload to decide which files to delete first)
     httpserver.expect_request(
@@ -1293,6 +2154,14 @@ def test_new_release(tmp_dir, monkeypatch, httpserver):
             }
         }
     )
+    # GET /records/{new_id} – a draft isn't served as a published record, and
+    # DELETE /records/{new_id}/draft – delete it
+    httpserver.expect_request(
+        re.compile(rf"^/records/{version_record_id}$"), method="GET"
+    ).respond_with_json({"message": "Not registered"}, status=404)
+    httpserver.expect_request(
+        re.compile(rf"^/records/{version_record_id}/draft$"), method="DELETE"
+    ).respond_with_data("", status=204)
     subprocess.check_call(
         [
             "calkit",
@@ -1441,11 +2310,26 @@ def test_new_release(tmp_dir, monkeypatch, httpserver):
     expected_rights = [{"id": "mit"}, {"id": "cc-by-4.0"}]
     assert len(rights_sent) >= 2
     assert rights_sent == [expected_rights] * len(rights_sent)
-    # TODO: Test that we can delete the release
-    # This will fail if it's not a draft
-    # subprocess.check_call(
-    #     ["calkit", "update", "release", "--name", "v0.1.0", "--delete"]
-    # )
+    # The draft can be deleted, which leaves the project citing the release
+    # before it; the published one can't
+    assert version_doi in (tmp_dir / "README.md").read_text()
+    subprocess.check_call(["calkit", "rm", "release", "v0.2.0"])
+    assert list(calkit.load_calkit_info()["releases"]) == ["v0.1.0"]
+    references = (tmp_dir / "references.bib").read_text()
+    assert doi in references
+    assert version_doi not in references
+    readme = (tmp_dir / "README.md").read_text()
+    assert badge_link in readme
+    assert version_doi not in readme
+    with open("CITATION.cff") as f:
+        cff = calkit.ryaml.load(f)
+    assert cff["version"] == "v0.1.0"
+    assert [i["value"] for i in cff["identifiers"]] == [doi]
+    assert not os.path.exists(".calkit/releases/v0.2.0")
+    assert not repo.git.status(["--porcelain"])
+    result = subprocess.run(["calkit", "rm", "release", "v0.1.0"])
+    assert result.returncode != 0
+    assert list(calkit.load_calkit_info()["releases"]) == ["v0.1.0"]
 
 
 def test_new_internal_release(tmp_dir):
@@ -1821,6 +2705,8 @@ def test_new_release_zenodo_sandbox(tmp_dir, monkeypatch):
     publishes, because a published sandbox record cannot be removed via the
     API and would litter the account.
     """
+    from requests.exceptions import HTTPError
+
     _setup_zenodo_sandbox_project(monkeypatch)
     record_id = None
     try:
@@ -1870,6 +2756,13 @@ def test_new_release_zenodo_sandbox(tmp_dir, monkeypatch):
         subprocess.check_call(
             ["calkit", "update", "release", "--name", "v0.1.0", "--reupload"]
         )
+        # So should deleting it, which asks the real API whether the record
+        # was published
+        subprocess.check_call(["calkit", "rm", "release", "v0.1.0"])
+        assert "v0.1.0" not in calkit.load_calkit_info().get("releases", {})
+        with pytest.raises(HTTPError):
+            calkit.invenio.get(f"/records/{record_id}/draft")
+        record_id = None
     finally:
         # Always clean up the draft so we don't accumulate records on the
         # sandbox, even if an assertion above failed.
@@ -2199,11 +3092,55 @@ def test_new_project_from_a_known_template_skips_the_hub(tmp_dir, monkeypatch):
     assert known is not None
     assert known.git_repo_url == "https://github.com/calkit/example-r"
     assert asked == []
+    # One of Calkit's own examples is a folder of its repo, which is what
+    # gets copied
+    known = calkit.templates.find_project_template("calkit/example-quarto")
+    assert known is not None
+    assert (known.git_repo_url, known.subdir) == (
+        "https://github.com/calkit/calkit",
+        "examples/quarto",
+    )
     # Something unregistered still has to be asked about, which is the
     # path that keeps any other project usable as a template
     assert calkit.templates.find_template(
         "someone/theirs", kind="project"
     ) is (None)
+
+
+def test_new_project_from_a_template_drops_its_owner_and_hub(tmp_dir):
+    tpl = os.path.abspath("tpl")
+    os.makedirs(tpl)
+    with open(os.path.join(tpl, "calkit.yaml"), "w") as f:
+        f.write(
+            "owner: someone\nname: example-thing\ntitle: Example\n"
+            "hub: https://calkit.io\n"
+        )
+    for args in [
+        ["init", "-q"],
+        ["config", "user.email", "test@test.com"],
+        ["config", "user.name", "Test"],
+        ["add", "-A"],
+        ["commit", "-q", "-m", "Init"],
+    ]:
+        subprocess.check_call(["git", *args], cwd=tpl)
+    subprocess.check_call(
+        [
+            "calkit",
+            "new",
+            "project",
+            "mine",
+            "--from",
+            f"file://{tpl}",
+            "--title",
+            "Mine",
+        ]
+    )
+    ck_info = calkit.load_calkit_info(wdir="mine")
+    assert ck_info["name"] == "mine"
+    assert ck_info["title"] == "Mine"
+    assert "owner" not in ck_info
+    assert "hub" not in ck_info
+    assert ck_info["derived_from"]["project"] == f"file://{tpl}"
 
 
 def test_release_with_pipeline(tmp_dir):
@@ -2756,7 +3693,63 @@ def test_new_comment(tmp_dir):
         assert f.read().startswith(
             f'# Note\n\n<!-- COMMENT id={added["id"]} highlight={{text: "Some"}}\n'
         )
+    # In Typst, as line comments, below its setup
+    with open("paper.typ", "w") as f:
+        f.write('#import "calkit.typ": *\n= Intro\nSome *bold* text.\n')
+    added = json.loads(
+        ck(
+            "new",
+            "comment",
+            "paper.typ",
+            "-l",
+            "1",
+            "-m",
+            "Hm.",
+            "--author",
+            "B",
+            "--json",
+        )
+    )
+    # Where it is with the thread above it
+    assert added["anchor"] == {"line": 5, "end_line": 5, "text": "Intro"}
+    with open("paper.typ") as f:
+        assert f.read().split("\n")[1:5] == [
+            f"// COMMENT id={added['id']}",
+            "//   B (" + added["messages"][0]["date"] + "):",
+            "//     Hm.",
+            "= Intro",
+        ]
+    # Front matter is left whole, with threads only below it
+    with open("fm.md", "w") as f:
+        f.write("---\ntitle: T\n---\n\nText.\n")
+    ck("new", "comment", "fm.md", "-l", "5", "-m", "Hm.", "--author", "B")
+    with open("fm.md") as f:
+        assert f.read().startswith("---\ntitle: T\n---\n\n<!-- COMMENT ")
+    # Including with text right below it, and a MyST directive is one block
+    with open("fm2.md", "w") as f:
+        f.write("---\ntitle: T\n---\nText.\n\n:::{note}\nA.\n\nB.\n:::\n")
+    for line in ["4", "9"]:
+        ck(
+            "new",
+            "comment",
+            "fm2.md",
+            "-l",
+            line,
+            "-m",
+            "Hm.",
+            "--author",
+            "B",
+        )
+    with open("fm2.md") as f:
+        lines = f.read().split("\n")
+    assert lines[3].startswith("<!-- COMMENT ")
+    assert lines[9].startswith("<!-- COMMENT ")
+    assert lines[13] == ":::{note}"
+    # A line is needed, except for a PDF
     for args in [
+        ["new", "comment", "main.tex", "-m", "Overall.", "--author", "C"],
+        ["new", "comment", "main.tex", "-m", "x", "--highlight", "First"],
+        ["new", "comment", "fm.md", "-l", "2", "-m", "x", "--author", "A"],
         ["new", "comment", "main.tex", "-l", "99", "-m", "x", "--author", "A"],
         [
             "new",
@@ -2772,6 +3765,87 @@ def test_new_comment(tmp_dir):
     ]:
         res = subprocess.run(["calkit", *args], capture_output=True)
         assert res.returncode != 0, args
+    # A highlight's column says which time it appears in its paragraph,
+    # counted across lines with spacing ignored
+    for name, comment in [
+        ("col.tex", "% COMMENT"),
+        ("col.md", "<!-- COMMENT"),
+        ("col.typ", "// COMMENT"),
+    ]:
+        with open(name, "w") as f:
+            f.write("Intro.\n\nA wake and a\nwake, then a wake.\n")
+        added = json.loads(
+            ck(
+                "new",
+                "comment",
+                name,
+                "-l",
+                "4",
+                "--column",
+                "11",
+                "-m",
+                "Hm.",
+                "--highlight",
+                "a wake",
+                "--author",
+                "B",
+                "--json",
+            )
+        )
+        assert added["highlight"] == {"text": "a wake", "occ": 1}, name
+        with open(name) as f:
+            assert f.read().split("\n")[2].startswith(comment), name
+    # In Quarto, among the places on the line a highlight can go, and
+    # dropped where it can't, e.g., in code
+    # Listing Calkit's filter already, so a comment doesn't add front matter
+    with open("col.qmd", "w") as f:
+        f.write(
+            "---\nfilters:\n  - calkit\n---\n"
+            "Use `wake` and wake, or wake.\n\n```\nwake\n```\n"
+        )
+    added = json.loads(
+        ck(
+            "new",
+            "comment",
+            "col.qmd",
+            "-l",
+            "5",
+            "--column",
+            "24",
+            "-m",
+            "Hm.",
+            "--highlight",
+            "wake",
+            "--author",
+            "B",
+            "--json",
+        )
+    )
+    with open("col.qmd") as f:
+        text = f.read()
+    assert text.split("\n")[4].startswith("Use `wake` and wake, or [!! wake]")
+    line = text.split("\n")[4]
+    assert line[added["column"] : added["end_column"]].startswith("[!! wake]")
+    assert line[added["end_column"] :] == "."
+    added = json.loads(
+        ck(
+            "new",
+            "comment",
+            "col.qmd",
+            "-l",
+            "5",
+            "--column",
+            "5",
+            "-m",
+            "Code?",
+            "--highlight",
+            "wake",
+            "--author",
+            "B",
+            "--json",
+        )
+    )
+    assert added["highlight"] is None
     # A comment on a PDF goes in its review file, made and listed if it's
     # not, and is listed and deleted through the PDF
     os.makedirs("paper")
@@ -2842,3 +3916,276 @@ def test_new_comment(tmp_dir):
             capture_output=True,
         )
         assert res.returncode != 0, args
+
+
+def test_new_release_kit(kit_project):
+    import calkit.kits
+
+    # Uncommitted changes are refused, as 'new kit' does, since a calkit
+    # records the commit it came from
+    with open(".dvcignore", "a") as f:
+        f.write("something\n")
+    res = runner.invoke(
+        app,
+        [
+            "new",
+            "release",
+            "-n",
+            "v0",
+            "--internal",
+            "--no-push",
+            "--kit",
+            "figures/fig.svg",
+        ],
+    )
+    assert res.exit_code != 0
+    assert "Uncommitted changes" in res.stdout + res.stderr
+    subprocess.check_call(["git", "checkout", "--", ".dvcignore"])
+    # A release can carry a calkit, but not of the whole project, and not
+    # with --pipeline as well
+    res = runner.invoke(
+        app,
+        [
+            "new",
+            "release",
+            "-n",
+            "v1",
+            "--internal",
+            "--no-push",
+            "--kit",
+            "figures/fig.svg",
+        ],
+    )
+    assert res.exit_code == 0, res.stdout
+    stored = [
+        os.path.join(".calkit/releases/v1", f)
+        for f in os.listdir(".calkit/releases/v1")
+        if f.endswith(".svg")
+    ]
+    assert len(stored) == 1
+    kit = calkit.kits.read(stored[0])
+    assert kit is not None
+    assert kit.artifact_unchanged
+    for args in [
+        ["--kit", "."],
+        ["--kit", "--pipeline", "figures/fig.svg"],
+        ["--kit", "data/raw.csv"],
+        ["--kit", "figures"],
+        ["--kit", "figures/missing.png"],
+    ]:
+        res = runner.invoke(
+            app,
+            ["new", "release", "-n", "v2", "--internal", "--no-push", *args],
+        )
+        assert res.exit_code != 0
+
+
+def test_new_kit(kit_project, monkeypatch, tmp_path):
+    import hashlib
+
+    import calkit.kits
+
+    remote = tmp_path / "remote.git"
+    subprocess.check_call(["git", "init", "-q", "--bare", str(remote)])
+    subprocess.check_call(["git", "remote", "set-url", "origin", str(remote)])
+    head_sha = git.Repo().head.commit.hexsha
+    # Written beside where it's run, leaving the original alone
+    res = runner.invoke(app, ["new", "kit", "figures/fig.png"])
+    assert res.exit_code == 0, res.stdout
+    assert "Wrote fig.calkit.png (calkit:" in res.stdout
+    kit = calkit.kits.read("fig.calkit.png")
+    assert kit is not None
+    assert kit.manifest.source.up_to_date
+    assert calkit.kits.read("figures/fig.png") is None
+    # It's recorded as a tag at its commit, pushed with that commit, without
+    # changing the project's files
+    assert "Recorded as tag kit/figures/fig.png/" in res.stdout
+    records = calkit.kits.get_records()
+    assert len(records) == 1
+    assert records[0]["artifact_path"] == "figures/fig.png"
+    assert records[0]["commit_sha"] == head_sha
+    assert records[0]["calkit_sha256"] == hashlib.sha256(kit.kit).hexdigest()
+    tag_name = records[0]["name"]
+    assert git.Repo().commit(tag_name).hexsha == head_sha
+    assert not git.Repo().is_dirty()
+    remote_tags = subprocess.check_output(
+        ["git", "ls-remote", "--tags", str(remote)], text=True
+    )
+    assert f"refs/tags/{tag_name}" in remote_tags
+    res = runner.invoke(app, ["new", "kit", "figures/fig.svg", "--no-record"])
+    assert res.exit_code == 0, res.stdout
+    assert len(calkit.kits.get_records()) == 1
+    # Changes elsewhere in the project, even to calkit.yaml, don't stop a
+    # calkit being created and recorded, but changes to what's in it do
+    ck_info = calkit.load_calkit_info()
+    ck_info["title"] = "New title"
+    ck_info["pipeline"]["stages"]["other"] = {
+        "kind": "command",
+        "environment": "_system",
+        "command": "echo hi > other.txt",
+        "outputs": ["other.txt"],
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    with open("notes.md", "w") as f:
+        f.write("Notes\n")
+    subprocess.check_call(["git", "add", "notes.md"])
+    res = runner.invoke(app, ["new", "kit", "figures/fig.svg"])
+    assert res.exit_code == 0, res.stdout
+    assert "Recorded as tag kit/figures/fig.svg/" in res.stdout
+    kit = calkit.kits.read("fig.calkit.svg")
+    assert kit is not None
+    assert kit.manifest.source.uncommitted_paths == []
+    with open(".dvcignore", "a") as f:
+        f.write("# changed\n")
+    res = runner.invoke(app, ["new", "kit", "figures/fig.svg"])
+    assert res.exit_code != 0
+    assert "Uncommitted changes: .dvcignore" in res.stdout + str(res.stderr)
+    subprocess.check_call(
+        ["git", "checkout", "calkit.yaml", "dvc.yaml", ".dvcignore"]
+    )
+    subprocess.check_call(["git", "rm", "-q", "--cached", "notes.md"])
+    # Data that doesn't fit is left out and reported
+    res = runner.invoke(
+        app,
+        [
+            "new",
+            "kit",
+            "figures/fig.pdf",
+            "-o",
+            "small.pdf",
+            "--max-size",
+            "1KB",
+        ],
+    )
+    assert res.exit_code == 0, res.stdout
+    assert "Left out 4 files" in res.stdout
+    res = runner.invoke(
+        app, ["new", "kit", "figures/fig.pdf", "--max-size", "big"]
+    )
+    assert res.exit_code != 0
+    assert "Invalid size" in res.stdout + str(res.stderr)
+    # An out-of-date pipeline needs --force, and the calkit says so
+    with open("data/raw.csv", "a") as f:
+        f.write("1,1\n")
+    args = ["new", "kit", "figures/fig.png", "-o", "a.png"]
+    res = runner.invoke(app, args)
+    assert res.exit_code != 0
+    assert "Out of date: make" in res.stdout + str(res.stderr)
+    res = runner.invoke(app, [*args, "--force"])
+    assert res.exit_code == 0, res.stdout
+    kit = calkit.kits.read("a.png")
+    assert kit is not None
+    assert not kit.manifest.source.up_to_date
+    assert "isn't recorded" in res.stdout + str(res.stderr)
+    # Only the calkits created normally are recorded
+    paths = [r["artifact_path"] for r in calkit.kits.get_records()]
+    assert sorted(paths) == [
+        "figures/fig.pdf",
+        "figures/fig.png",
+        "figures/fig.svg",
+    ]
+    subprocess.check_call(["dvc", "checkout", "-q", "--force", "data/raw.csv"])
+    # Copied to the clipboard as a file
+    copied = []
+    monkeypatch.setattr(
+        "calkit.kits.copy_to_clipboard", lambda path: copied.append(path)
+    )
+    res = runner.invoke(
+        app, ["new", "kit", "figures/fig.svg", "--to-clipboard"]
+    )
+    assert res.exit_code == 0, res.stdout
+    assert "Couldn't record" not in res.stdout + str(res.stderr)
+    assert "Recorded as tag kit/figures/fig.svg/" in res.stdout
+    assert copied == ["fig.calkit.svg"]
+    assert "Copied fig.calkit.svg to clipboard" in res.stdout
+    # Modifying the DVC-tracked artifact itself marks it uncommitted so
+    # --force leaves it unrecorded
+    with open("figures/fig.png", "ab") as f:
+        f.write(b"x")
+    res = runner.invoke(
+        app, ["new", "kit", "figures/fig.png", "-o", "mod.png", "--force"]
+    )
+    assert res.exit_code == 0, res.stdout
+    mod_kit = calkit.kits.read("mod.png")
+    assert mod_kit is not None
+    assert "figures/fig.png" in mod_kit.manifest.source.uncommitted_paths
+    assert "isn't recorded" in res.stdout + str(res.stderr)
+    subprocess.check_call(
+        ["dvc", "checkout", "-q", "--force", "figures/fig.png"]
+    )
+    # Only what a stage makes can carry a calkit
+    res = runner.invoke(app, ["new", "kit", "scripts/make.py"])
+    assert res.exit_code != 0
+    assert "No pipeline stage makes" in res.stdout + str(res.stderr)
+
+
+def test_new_subproject(tmp_dir):
+    def new_subproject(*args: str):
+        return runner.invoke(app, ["new", "subproject", *args])
+
+    repo = git.Repo.init()
+    repo.git.config(["user.email", "test@example.com"])
+    repo.git.config(["user.name", "Calkit Test"])
+    with open("calkit.yaml", "w") as f:
+        f.write("name: parent\ntitle: Parent\n")
+    os.makedirs("existing")
+    with open(os.path.join("existing", "calkit.yaml"), "w") as f:
+        f.write("# Kept as written\nname: keep-me\ntitle: Kept\n")
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Start"])
+    # A new folder gets a calkit.yaml named for it, and is listed and
+    # committed, with nothing else
+    res = new_subproject("studies/sub_1/")
+    assert res.exit_code == 0, res.output
+    sub_info = calkit.load_calkit_info(wdir="studies/sub_1")
+    assert sub_info["name"] == "sub-1"
+    assert sub_info["title"] == "Sub 1"
+    assert "hub" not in sub_info
+    with open("studies/sub_1/calkit.yaml") as f:
+        assert f.readline().startswith("# yaml-language-server")
+    assert calkit.load_calkit_info()["subprojects"] == [
+        {"path": "studies/sub_1"}
+    ]
+    assert repo.head.commit.message.strip() == "Add subproject studies/sub_1"
+    assert not repo.is_dirty(untracked_files=True)
+    # Listing it twice, or a folder outside the project, is refused
+    for path in ["studies/sub_1", "../outside", "."]:
+        res = new_subproject(path)
+        assert res.exit_code != 0, path
+    # A folder that already holds a project keeps its calkit.yaml, apart
+    # from what's given, and the description goes in the listing too
+    res = new_subproject("existing", "-d", "Already here", "--no-commit")
+    assert res.exit_code == 0, res.output
+    with open(os.path.join("existing", "calkit.yaml")) as f:
+        text = f.read()
+    assert "# Kept as written" in text
+    sub_info = calkit.load_calkit_info(wdir="existing")
+    assert sub_info["name"] == "keep-me"
+    assert sub_info["description"] == "Already here"
+    assert calkit.load_calkit_info()["subprojects"][-1] == {
+        "path": "existing",
+        "description": "Already here",
+    }
+    assert repo.head.commit.message.strip() == "Add subproject studies/sub_1"
+    assert repo.is_dirty()
+    # Run outside a project, there's nothing to add it to
+    os.chdir("studies")
+    res = new_subproject("other")
+    assert res.exit_code != 0
+    assert "No calkit.yaml here" in res.output
+    # From a project in a folder of the repo, its files are committed, and
+    # a name too short for a hub has to be given
+    repo.git.commit(["-am", "Keep existing"])
+    os.chdir("sub_1")
+    res = new_subproject("ab")
+    assert res.exit_code != 0
+    assert "--name" in res.output
+    assert not os.path.exists("ab")
+    res = new_subproject("ab", "--name", "abc")
+    assert res.exit_code == 0, res.output
+    assert repo.head.commit.message.strip() == "Add subproject ab"
+    assert sorted(
+        repo.git.show("--name-only", "--format=", "HEAD").split()
+    ) == ["studies/sub_1/ab/calkit.yaml", "studies/sub_1/calkit.yaml"]
+    assert not repo.is_dirty(untracked_files=True)

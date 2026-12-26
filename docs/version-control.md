@@ -185,26 +185,46 @@ Options:
 
 ### `sync`
 
-`calkit sync` is a group of commands for syncing with different systems.
-The available targets are:
+<!-- TODO: needs human review -->
+
+`calkit sync` makes the project the same everywhere it can be edited:
+on Git and DVC remotes, in [Google Docs](google-workspace.md#editing-a-document-in-the-project-too),
+and on [Overleaf](overleaf.md).
+It:
+
+1. Commits edits to files synced with Google Docs.
+2. Pulls from Git and DVC.
+3. Merges in edits made in Google Docs and on Overleaf,
+   and sends them the project's.
+4. Pushes to Git and DVC.
+
+What isn't set up is skipped.
+It doesn't update results,
+so a document that shows out-of-date ones isn't sent.
+A paper changed on Overleaf is rebuilt, though, so its PDF matches.
+[Imports](provenance.md) aren't updated either;
+they only change when asked to, with `calkit sync import`.
+
+To only sync one file or folder, give its path:
+
+```sh
+calkit sync docs/methods.md
+```
+
+To see which synced documents and folders have edits first:
+
+```sh
+calkit status -c syncs
+```
+
+`calkit status` shows this too, but only checks for new edits on Google Docs
+and Overleaf every five minutes.
+
+One system can also be synced on its own:
 
 - `calkit sync git`: sync files stored in Git by pulling and then pushing.
 - `calkit sync dvc`: sync files stored in DVC by pulling and then pushing.
 - `calkit sync overleaf`: sync folders linked to Overleaf projects.
-- `calkit sync all`: sync all registered systems,
-  reporting any that are not set up.
-
-For example, to sync the Git repository only:
-
-```sh
-calkit sync git
-```
-
-To sync every configured system at once:
-
-```sh
-calkit sync all
-```
 
 ### `add`
 
@@ -219,6 +239,17 @@ Figures, i.e., PNG, JPEG, PDF, and SVG files, go in Git unless they're over
 1 MB, so a clone has them.
 If a figure stored in Git grows past that,
 `calkit save` asks to move it to DVC.
+
+<!-- TODO: needs human review -->
+
+Office documents, e.g., `.docx`, `.xlsx`, and `.pptx` files, go in DVC,
+since each saved version would stay in Git's history at about full size.
+A directory headed for Git is sorted file by file,
+so a slide deck in a folder of notes still goes to DVC.
+The lock files Office (`~$*`) and LibreOffice (`.~lock.*#`) keep
+beside an open document are ignored rather than added,
+along with other files Calkit ignores automatically,
+unless `--no-auto-ignore` is passed.
 
 Options:
 
@@ -263,6 +294,13 @@ If a stage's inputs changed on both sides,
 e.g., you both edited its script,
 the merged inputs match neither run,
 so it will rerun either way.
+
+<!-- TODO: needs human review -->
+
+For a stage that [detects its inputs](pipeline/index.md#detecting-inputs),
+what it found isn't asked about or left in conflict:
+if it changed on both sides,
+the next `calkit run` detects again from the merged files.
 
 Choices can also be given up front:
 

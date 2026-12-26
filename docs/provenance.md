@@ -31,13 +31,15 @@ To answer "How did you calculate it?" for a figure, table, results file, or
 one value in it, ask the project:
 
 ```sh
-calkit show provenance results/fit.json --key rmse
+calkit describe file results/fit.json --key rmse
 ```
 
 It says whether the value is up to date, and if not, why, then shows the
 stage that makes it, with its source or command, environment, last run, and
-inputs, and does the same for each stage upstream, down to the data it
-started from and anything whose origin isn't defined.
+inputs.
+The stages upstream, back to the data it started from, are listed after it;
+add `--all` to describe them too.
+Anything whose origin isn't defined is pointed out.
 Add `--json` for all of it in a form a coding agent can read.
 
 ## Data

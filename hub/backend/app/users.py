@@ -1,19 +1,22 @@
 """Functionality for working with users."""
 
+import base64
 import hmac
 import json
 import logging
 import secrets
 import uuid
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Callable, Iterator, NoReturn
 
 import requests
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from requests.exceptions import JSONDecodeError
 from sqlmodel import Session, col, func, select
 
 import app.stripe
+import calkit.google
 from app import utcnow
 from app.config import settings
 from app.core import (
@@ -35,6 +38,7 @@ from app.messaging import (
 from app.models import (
     Account,
     DeviceAuth,
+    GoogleDocumentEditsPost,
     RefreshToken,
     User,
     UserCreate,
@@ -1002,6 +1006,11 @@ def get_overleaf_auth(session: Session, user: User) -> str | WebClient:
         raise HTTPException(401, "Overleaf token not found")
 
 
+# What Google Drive and Slides access needs, for files the hub creates or
+# the user opens with it
+GOOGLE_DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
+
+
 def get_google_token(session: Session, user: User) -> str:
     """Get a user's decrypted Google access token, automatically refreshing if
     necessary.
@@ -1114,6 +1123,12 @@ def save_google_token(
             pass
     if verified_email is None and existing_cred is not None:
         verified_email = existing_cred.provider_account_id
+    # Every Google authorization asks for the scopes granted before too, so
+    # one token holds them all, and a response that doesn't list its scopes
+    # keeps the ones recorded
+    scopes = google_resp.get("scope")
+    if scopes is None and existing_cred is not None:
+        scopes = existing_cred.scopes
     payload = json.dumps(
         {
             "access_token": google_resp["access_token"],
@@ -1126,9 +1141,188 @@ def save_google_token(
         provider="google",
         secret_payload=payload,
         credential_type="oauth2",
+        scopes=scopes,
         provider_account_id=verified_email,
         expires=expires,
     )
+
+
+def get_google_scopes(session: Session, user: User) -> set[str]:
+    """The scopes a user has granted the hub's Google token, e.g.,
+    ``GOOGLE_DRIVE_SCOPE``, which signing in with Google alone doesn't.
+    """
+
+    def get_credential() -> UserExternalCredential | None:
+        return get_external_credential(
+            session=session, user=user, provider="google", label="default"
+        )
+
+    credential = get_credential()
+    if credential is None:
+        return set()
+    # One saved before the hub recorded scopes has them looked up once,
+    # refreshing it first if needed, which records them itself
+    if not credential.scopes:
+        token = get_google_token(session=session, user=user)
+        credential = get_credential()
+        if credential is not None and not credential.scopes:
+            try:
+                resp = requests.get(
+                    "https://oauth2.googleapis.com/tokeninfo",
+                    params={"access_token": token},
+                    timeout=15,
+                )
+                scopes = resp.json().get("scope") if resp.ok else None
+            except (requests.RequestException, ValueError):
+                scopes = None
+            if scopes:
+                credential.scopes = scopes
+                session.add(credential)
+                session.commit()
+    if credential is None or not credential.scopes:
+        return set()
+    return set(credential.scopes.split())
+
+
+def get_google_client(session: Session, user: User) -> calkit.google.Client:
+    """A client for the user's Google Workspace files, which needs Drive
+    connected, not just signing in with Google.
+
+    Not being connected is a 403, since the CLI takes a 401 to mean its own
+    login expired.
+    """
+    try:
+        token = get_google_token(session=session, user=user)
+    except HTTPException:
+        raise HTTPException(403, calkit.google.CONNECT_ADVICE)
+    if GOOGLE_DRIVE_SCOPE not in get_google_scopes(session=session, user=user):
+        raise HTTPException(403, calkit.google.CONNECT_ADVICE)
+    return calkit.google.Client(token)
+
+
+def get_google_file_export(
+    client: calkit.google.Client, file_id: str, format: str
+) -> Response:
+    """A Google Workspace file exported to the extension ``format``, e.g.,
+    'png', which must be one its kind can be exported to.
+    """
+    try:
+        kind = client.get_file_info(file_id)["kind"]
+        mime_type = calkit.google.get_export_mime_type(kind, f"x.{format}")
+        content = client.export_file(file_id, mime_type)
+    except calkit.google.GoogleError as e:
+        raise_google_error(e)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    return Response(content=content, media_type=mime_type)
+
+
+@contextmanager
+def host_google_images(images: dict[str, bytes], kind: str) -> Iterator[dict]:
+    """Give Google Slides or Docs URLs to copy images from, by path, which
+    only work until this is done.
+
+    They can't be guessed, and Google can't copy an image any other way.
+    """
+    import posixpath
+
+    from app import storage
+
+    try:
+        mime_types = {
+            path: calkit.google.get_figure_mime_type(path, kind)
+            for path in images
+        }
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    if not images:
+        yield {}
+        return
+    fs = storage.get_object_fs()
+    folder = (
+        f"{storage.get_storage_root()}/{storage.GOOGLE_SLIDES_FIGURES_DIR}"
+    )
+    fpaths = {
+        path: f"{folder}/{uuid.uuid4().hex}/{posixpath.basename(path)}"
+        for path in images
+    }
+    written = []
+    try:
+        urls = {}
+        for path, content in images.items():
+            fpath = fpaths[path]
+            storage.write_object(fpath, content, mime_types[path], fs=fs)
+            written.append(fpath)
+            urls[path] = storage.get_object_url(fpath, expires=600, fs=fs)
+        yield urls
+    except calkit.google.GoogleError as e:
+        # Google can't fetch from object storage on a developer's machine
+        if settings.ENVIRONMENT == "local":
+            e.args = (
+                f"{e} Google can't reach a local hub's object storage, so "
+                "try this on staging.",
+            )
+        raise_google_error(e)
+    finally:
+        for fpath in written:
+            fs.rm(fpath)
+
+
+def edit_google_document(
+    get_client: Callable[[], calkit.google.Client],
+    document_id: str,
+    req: GoogleDocumentEditsPost,
+) -> dict[str, Any]:
+    """Edit a Google Docs document, returning what
+    ``calkit.google.Client.edit_document`` does.
+    """
+    try:
+        images = {
+            path: base64.b64decode(content, validate=True)
+            for path, content in req.images.items()
+        }
+    except ValueError:
+        raise HTTPException(422, "Images must be in base64")
+    client = get_client()
+    try:
+        with host_google_images(images, "document") as urls:
+            return dict(
+                client.edit_document(
+                    document_id, req.requests, req.revision_id, urls
+                )
+            )
+    except calkit.google.GoogleError as e:
+        raise_google_error(e)
+
+
+def put_google_slides_figure(
+    get_client: Callable[[], calkit.google.Client],
+    presentation_id: str,
+    path: str,
+    content: bytes,
+) -> dict[str, Any]:
+    """Put the latest version of a project figure in a Google Slides
+    presentation, returning what ``calkit.google.Client.put_figure`` does.
+
+    The client is made only once the figure is known to be one Slides can
+    show, since making it can refresh the Google token.
+    """
+    try:
+        calkit.google.get_figure_mime_type(path)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    client = get_client()
+    with host_google_images({path: content}, "presentation") as urls:
+        return dict(client.put_figure(presentation_id, path, urls[path]))
+
+
+def raise_google_error(e: calkit.google.GoogleError) -> NoReturn:
+    # Google's own 5xx is the hub failing to reach something upstream, and
+    # its 401 is the Google connection, not the user's login
+    status_code = 502 if e.status_code >= 500 else e.status_code
+    if status_code == 401:
+        status_code = 403
+    raise HTTPException(status_code, str(e))
 
 
 def check_external_account_unclaimed(
@@ -1508,7 +1702,11 @@ def revoke_box_token(credential: UserExternalCredential) -> None:
     """Revoke a Box connection's tokens at Box, so they stop working there
     too. Best effort, since the connection is being removed either way.
     """
-    tokens = json.loads(decrypt_secret(credential.secret_payload))
+    try:
+        tokens = json.loads(decrypt_secret(credential.secret_payload))
+    except ValueError as e:
+        logger.warning(f"Failed to read Box token to revoke: {e}")
+        return
     for token in (tokens.get("refresh_token"), tokens.get("access_token")):
         if not token:
             continue
@@ -1524,6 +1722,33 @@ def revoke_box_token(credential: UserExternalCredential) -> None:
             )
         except requests.RequestException as e:
             logger.warning(f"Failed to revoke Box token: {e}")
+
+
+def revoke_google_token(credential: UserExternalCredential) -> None:
+    """Revoke Calkit's access to a Google account at Google, so it's gone
+    from the user's third-party connections there too. Best effort, since
+    the credential is being removed either way.
+    """
+    try:
+        tokens = json.loads(decrypt_secret(credential.secret_payload))
+    except ValueError as e:
+        logger.warning(f"Failed to read Google token to revoke: {e}")
+        return
+    # Revoking the refresh token revokes the whole grant, access tokens too
+    token = tokens.get("refresh_token") or tokens.get("access_token")
+    if not token:
+        return
+    try:
+        resp = requests.post(
+            "https://oauth2.googleapis.com/revoke",
+            data={"token": token},
+            timeout=15,
+        )
+    except requests.RequestException as e:
+        logger.warning(f"Failed to revoke Google token: {e}")
+        return
+    if not resp.ok:
+        logger.warning(f"Failed to revoke Google token: {resp.status_code}")
 
 
 def save_zotero_request_token(

@@ -4,6 +4,12 @@
  * draws is in the other modules here; editor.ts runs separately, inside
  * Overleaf's own page.
  */
+import {
+  INFO_PATH,
+  type OverleafHome,
+  getHomes,
+  getHubProject,
+} from "../core/calkit-yaml";
 import { getOverleafProjectId } from "../core/detect";
 import calkitLogo from "../../public/icons/calkit.svg?raw";
 import {
@@ -76,6 +82,7 @@ import {
   watchReview,
   watchPdfSwitch,
   mountPdfSwitch,
+  recompileOverleaf,
 } from "./pdf-viewer";
 import {
   RAIL_TAB_ID,
@@ -90,6 +97,7 @@ import {
   refreshRailPipeline,
   drawRail,
 } from "./sidebar";
+import { refreshShown } from "./visual";
 
 const PANEL_ID = "calkit-overleaf-panel";
 const LAUNCHER_ID = "calkit-overleaf-launcher";
@@ -206,10 +214,20 @@ export function projectValues(
     return cached.values;
   }
   const values = (async () => {
-    const results = await send({ type: "project.results", owner, project });
-    const paths = [...new Set(results.map((result) => result.path))].filter(
-      (path) => /\.(json|ya?ml|toml)$/i.test(path),
-    );
+    // A notebook's saved values are under .calkit, which the hub doesn't
+    // list as results, so on this machine, each notebook's are looked for
+    const [results, printed] = await Promise.all([
+      send({ type: "project.results", owner, project }),
+      link.local_path ? projectPrintedNumbers(link) : [],
+    ]);
+    const paths = [
+      ...new Set([
+        ...results.map((result) => result.path),
+        ...printed.map(
+          (p) => `.calkit/notebooks/outputs/${p.notebook}/values.json`,
+        ),
+      ]),
+    ].filter((path) => /\.(json|ya?ml|toml)$/i.test(path));
     const files = await Promise.all(
       paths.map((path) => provenanceFor(link, path).catch(() => null)),
     );
@@ -266,9 +284,19 @@ export function projectTables(link: OverleafLinkPublic): Promise<TableFile[]> {
   }
   const tables = (async () => {
     const listed = await send({ type: "project.tables", owner, project });
-    const paths = [...new Set(listed.map((table) => table.path))].filter(
-      (path) => /\.tex$/i.test(path),
-    );
+    // A CSV or TSV only if a stage makes it, since raw data has so many
+    // numbers that some would match any table
+    const paths = [
+      ...new Set(
+        listed
+          .filter(
+            (table) =>
+              /\.tex$/i.test(table.path) ||
+              (/\.(csv|tsv)$/i.test(table.path) && table.stage),
+          )
+          .map((table) => table.path),
+      ),
+    ];
     const files = await Promise.all(
       paths.map(async (path) => {
         try {
@@ -496,9 +524,15 @@ function afterSync(): void {
   checkingAfterSync = true;
   drawStatusParts();
   drawRail();
-  // What was just built and synced, rather than what was
+  // Overleaf's editor may hear of what was synced a little after
+  void refreshShown();
+  setTimeout(() => void refreshShown(), 5000);
+  // What was just built and synced, rather than what was, here or on
+  // Overleaf, whose PDF otherwise stays on its last build
   if (localPdf) {
     showLocalPdf(localPdf.link, localPdf.path);
+  } else {
+    recompileOverleaf();
   }
   // A run or sync changes which stages are out of date
   if (currentLink?.local_path) {
@@ -555,7 +589,10 @@ export function syncNow(
  * Start the pipeline on this machine, saving and syncing after if chosen,
  * or else on GitHub Actions, which syncs here when it's done.
  */
-export async function startRun(link: OverleafLinkPublic): Promise<void> {
+export async function startRun(
+  link: OverleafLinkPublic,
+  location?: "local" | "github-actions",
+): Promise<void> {
   const key = linkKey(link);
   starting = { key, busy: true };
   drawRuns();
@@ -565,6 +602,7 @@ export async function startRun(link: OverleafLinkPublic): Promise<void> {
       owner: link.project_owner_name,
       project: link.project_name,
       sync: true,
+      location,
     });
     starting = null;
     // Listed as soon as it's recorded, before GitHub lists it
@@ -587,6 +625,87 @@ export async function startRun(link: OverleafLinkPublic): Promise<void> {
     await runsRequest?.promise;
     await refreshRuns(link);
   }
+}
+
+/**
+ * Run pipeline and sync, on this machine or on GitHub Actions, as two
+ * buttons so it's clear where it runs, for an actions row. Running here
+ * asks to connect this machine first when the extension isn't connected.
+ * The runs listed, if known, say whether one can start where they ran.
+ */
+export function renderRunButtons(
+  link: OverleafLinkPublic,
+  options: { runs?: PipelineRuns; detail?: string; disabled?: boolean } = {},
+): HTMLElement {
+  const local = Boolean(link.local_path);
+  const writable = canWrite(link);
+  const off =
+    !writable ||
+    Boolean(options.disabled) ||
+    Boolean(starting?.key === linkKey(link) && starting.busy);
+  const blocked =
+    options.runs && !options.runs.can_start
+      ? options.runs.cannot_start_reason ?? "Can't start a run now"
+      : null;
+  const titled = (text: string) =>
+    !writable
+      ? "You need write access to this project to run it"
+      : options.detail
+      ? `${text}. ${options.detail}`
+      : text;
+  const message = el("div", { class: "small line-message" });
+  const runLocally = el("button", {
+    class: "action",
+    text: "Run locally and sync",
+    disabled: off || Boolean(local && blocked),
+    title:
+      (local && blocked) ||
+      titled("Run pipeline on this machine, save, and sync"),
+    onClick: async () => {
+      if (!local) {
+        const status = await send({ type: "local.status" }).catch(
+          (): LocalStatus => ({ permitted: false }),
+        );
+        if (!status.version) {
+          clear(message).append(
+            el("span", {
+              text: status.permitted
+                ? `${status.error ?? "Calkit on this machine didn't answer"}. `
+                : "Connect this machine to run here. ",
+            }),
+            el("button", {
+              class: "action secondary",
+              text: "Connect",
+              onClick: () => void send({ type: "local.openConnect" }),
+            }),
+          );
+          return;
+        }
+      }
+      clear(message);
+      void startRun(link, "local");
+    },
+  });
+  const runOnGithub = el("button", {
+    class: "action secondary",
+    text: "Run with GitHub Actions",
+    disabled: off || Boolean(!local && blocked),
+    title:
+      (!local && blocked) ||
+      titled(
+        "Run pipeline on GitHub Actions from what's pushed, and sync its " +
+          "outputs here",
+      ),
+    onClick: () => {
+      clear(message);
+      void startRun(link, "github-actions");
+    },
+  });
+  return el("div", { style: { display: "contents" } }, [
+    runLocally,
+    runOnGithub,
+    message,
+  ]);
 }
 
 /** Bring what a finished run made into this paper. */
@@ -729,20 +848,8 @@ export function drawRuns(): void {
       continue;
     }
     const mine = starting?.key === linkKey(link) ? starting : null;
-    const start = el("button", {
-      class: "action",
-      text: "Run and sync",
-      disabled: !canWrite(link) || !runs.can_start || Boolean(mine?.busy),
-      title: !canWrite(link)
-        ? "You need write access to this project to run it"
-        : runs.cannot_start_reason ??
-          (link.local_path
-            ? "Run pipeline on this machine, save, and sync"
-            : "Run pipeline on GitHub Actions and sync its outputs here"),
-      onClick: () => void startRun(link),
-    });
     box.append(
-      el("div", { class: "actions" }, [start]),
+      el("div", { class: "actions" }, [renderRunButtons(link, { runs })]),
       mine?.busy
         ? loading("Starting")
         : mine?.error
@@ -921,7 +1028,7 @@ export function renderOpenLocally(
         el("button", {
           class: "action secondary",
           text: "Connect",
-          onClick: () => void send({ type: "local.openOptions" }),
+          onClick: () => void send({ type: "local.openConnect" }),
         }),
       );
       return;
@@ -987,7 +1094,7 @@ function renderLocalChanges(
           el("button", {
             class: "action secondary",
             text: "Connect",
-            onClick: () => void send({ type: "local.openOptions" }),
+            onClick: () => void send({ type: "local.openConnect" }),
           }),
         ]),
       );
@@ -1543,38 +1650,47 @@ async function getOverleafFiles(projectId: string): Promise<{
   try {
     await Promise.all(
       tree.docs.map(async (doc) => {
-        // Typing changes only the open one, so the rest are read again
-        // only once they may have been changed by someone else
-        const cached = overleafDocs.get(doc.id);
-        if (
-          cached &&
-          doc.id !== tree.openDocId &&
-          Date.now() - cached.at < DOC_CACHE_MS
-        ) {
-          shas[doc.path] = cached.sha;
-          texts[doc.path] = cached.text;
-          return;
-        }
-        const response = await fetch(
-          `/project/${projectId}/doc/${doc.id}/download`,
+        const read = await getOverleafDoc(
+          projectId,
+          doc,
+          doc.id !== tree.openDocId,
         );
-        if (!response.ok) {
-          throw new Error(`Couldn't read ${doc.path} (${response.status})`);
-        }
-        const data = new Uint8Array(await response.arrayBuffer());
-        shas[doc.path] = await getGitBlobSha(data);
-        texts[doc.path] = new TextDecoder().decode(data);
-        overleafDocs.set(doc.id, {
-          at: Date.now(),
-          sha: shas[doc.path],
-          text: texts[doc.path],
-        });
+        shas[doc.path] = read.sha;
+        texts[doc.path] = read.text;
       }),
     );
   } catch {
     return null;
   }
   return { shas, texts };
+}
+
+/**
+ * One of Overleaf's documents' Git hash and text. Typing changes only the
+ * open one, so another that was just read may be taken as it was then,
+ * since only someone else could have changed it.
+ */
+export async function getOverleafDoc(
+  projectId: string,
+  doc: { id: string; path: string },
+  cachedOk: boolean,
+): Promise<{ sha: string; text: string }> {
+  const cached = overleafDocs.get(doc.id);
+  if (cached && cachedOk && Date.now() - cached.at < DOC_CACHE_MS) {
+    return cached;
+  }
+  const response = await fetch(`/project/${projectId}/doc/${doc.id}/download`);
+  if (!response.ok) {
+    throw new Error(`Couldn't read ${doc.path} (${response.status})`);
+  }
+  const data = new Uint8Array(await response.arrayBuffer());
+  const read = {
+    at: Date.now(),
+    sha: await getGitBlobSha(data),
+    text: new TextDecoder().decode(data),
+  };
+  overleafDocs.set(doc.id, read);
+  return read;
 }
 
 // What each Overleaf document held when last read, by ID, and for how long
@@ -1971,13 +2087,7 @@ function renderStatus(
             ])
           : null,
         status.in_sync && staleStages.length
-          ? el("button", {
-              class: "action",
-              text: "Run and sync",
-              title: `Run pipeline, save, and sync. ${stagesText}`,
-              disabled: !canWrite(link) || running,
-              onClick: () => void startRun(link),
-            })
+          ? renderRunButtons(link, { detail: stagesText, disabled: running })
           : null,
         // Its button in this row, and anything it says below it
         openLocally,
@@ -2015,6 +2125,24 @@ async function renderPicker(
   overleafProjectId: string,
   reload: () => void,
 ): Promise<void> {
+  /** The projects the paper says it's in, e.g., for a coauthor of it. */
+  const readHomes = async (): Promise<OverleafHome[]> => {
+    const doc = (await getOverleafTree())?.docs.find(
+      (d) => d.path === INFO_PATH,
+    );
+    if (!doc) {
+      return [];
+    }
+    try {
+      return getHomes(
+        (await getOverleafDoc(overleafProjectId, doc, true)).text,
+      );
+    } catch {
+      return [];
+    }
+  };
+  clear(body).append(loading());
+  const homes = await readHomes();
   clear(body);
   const back = (text: string) =>
     el("div", { class: "actions" }, [
@@ -2025,15 +2153,47 @@ async function renderPicker(
       }),
     ]);
   const attachContainer = el("div");
+  /** A row for a home: Open for a project on this hub, else a link. */
+  const homeRow = (home: OverleafHome) => {
+    const project = getHubProject(home, hubWebUrl);
+    if (project) {
+      return el("div", { class: "row" }, [
+        el("div", { class: "grow", text: `${project.owner}/${project.name}` }),
+        el("button", {
+          class: "action",
+          text: "Open",
+          onClick: () =>
+            void chooseProject({
+              owner_account_name: project.owner,
+              name: project.name,
+              title: "",
+            }),
+        }),
+      ]);
+    }
+    const url = new URL((home.projectUrl ?? home.gitRepoUrl) as string);
+    return el("div", { class: "row" }, [
+      el("a", {
+        text: `${url.host}${url.pathname.replace(/\/$/, "")}`,
+        href: url.href,
+        attrs: { target: "_blank" },
+      }),
+    ]);
+  };
   const start = el("div", {}, [
     el("div", {
       class: "dim small",
-      text: "This paper isn't part of a Calkit project yet.",
+      text: homes.length
+        ? "This paper is in:"
+        : "This paper isn't part of a Calkit project yet.",
     }),
+    ...homes.map(homeRow),
     el("div", { class: "actions" }, [
       el("button", {
-        class: "action",
-        text: "Make this paper reproducible",
+        class: homes.length ? "action secondary" : "action",
+        text: homes.length
+          ? "Create another project"
+          : "Make this paper reproducible",
         onClick: () => {
           start.remove();
           existing.remove();
@@ -2061,7 +2221,7 @@ async function renderPicker(
     results,
   ]);
   const chosen = el("div", { class: "stack" });
-  const chooseProject = async (project: ProjectPublic) => {
+  const chooseProject = async (project: ProjectNamed) => {
     start.remove();
     existing.remove();
     const message = el("div", { class: "small" }, [loading("Checking")]);
@@ -2073,7 +2233,7 @@ async function renderPicker(
           style: { borderLeft: "3px solid var(--ck-main)" },
         },
         [
-          el("div", { class: "dim small", text: "Adding this paper to" }),
+          el("div", { class: "dim small", text: "Selected project" }),
           el("div", {
             text: `${project.owner_account_name}/${project.name}`,
           }),
@@ -2158,6 +2318,12 @@ async function renderPicker(
   await runSearch();
 }
 
+/** What it takes to name a project to someone, and ask the hub for it. */
+type ProjectNamed = Pick<
+  ProjectPublic,
+  "owner_account_name" | "name" | "title"
+>;
+
 /** The name Overleaf shows for this project. */
 function overleafProjectTitle(): string {
   const meta = document.querySelector<HTMLMetaElement>(
@@ -2215,6 +2381,7 @@ async function renderAttachForm(
     );
   clear(container).append(loading("Checking your GitHub connection"));
   let githubName: string;
+  let overleafOnHub = false;
   try {
     const auth = await send({ type: "auth.state" });
     if (!auth.user?.github_username) {
@@ -2235,6 +2402,14 @@ async function renderAttachForm(
       );
       return;
     }
+    // Before the project's made, rather than when its paper is imported,
+    // which leaves it half done
+    const overleaf = await send({ type: "overleaf.connected" });
+    if (!overleaf.hub && !overleaf.local) {
+      renderTokenForm(clear(container), "", retry);
+      return;
+    }
+    overleafOnHub = overleaf.hub;
   } catch (e) {
     // The hub's GitHub token can be expired or revoked even with a GitHub
     // username on the account, which reconnecting fixes
@@ -2415,21 +2590,49 @@ async function renderAttachForm(
       if (existsOnGithub.checked && !chosenRepo) {
         throw new Error("Select a GitHub repo");
       }
+      // The hub imports a project it makes, so it needs its own
+      if (!analysisFolder && !overleafOnHub) {
+        renderTokenForm(clear(container), "", retry);
+        return;
+      }
       // Made on this machine, which signs in to the hub if it needs to
       if (analysisFolder) {
         clear(message).append(loading("Creating project"));
-        const made = await send({
-          type: "local.createProject",
-          owner: githubName,
-          name,
-          title: titleInput.value.trim() || name,
-          isPublic: isPublic.checked,
-          folder: analysisFolder,
-          overleafProjectUrl: `https://www.overleaf.com/project/${overleafProjectId}`,
-          path: doc.folder(),
-          kind: doc.kind.value,
-          hubUrl: hubWebUrl,
-        });
+        // Each step as it starts, since it can take minutes
+        const showStep = async () => {
+          const step = await send({
+            type: "local.createProgress",
+            owner: githubName,
+            name,
+          }).catch(() => null);
+          if (step && attach.disabled) {
+            clear(message).append(
+              loading(
+                step === "Signing in"
+                  ? "Signing in: authorize in the tab that opened"
+                  : step,
+              ),
+            );
+          }
+        };
+        const stepTimer = setInterval(() => void showStep(), 2000);
+        let made: { path: string; project: string };
+        try {
+          made = await send({
+            type: "local.createProject",
+            owner: githubName,
+            name,
+            title: titleInput.value.trim() || name,
+            isPublic: isPublic.checked,
+            folder: analysisFolder,
+            overleafProjectUrl: `https://www.overleaf.com/project/${overleafProjectId}`,
+            path: doc.folder(),
+            kind: doc.kind.value,
+            hubUrl: hubWebUrl,
+          });
+        } finally {
+          clearInterval(stepTimer);
+        }
         await send({
           type: "settings.set",
           update: { activeProject: made.project },
@@ -2611,7 +2814,7 @@ function documentFields(onChange: () => void = () => {}): {
 }
 
 function renderImportForm(
-  project: ProjectPublic,
+  project: ProjectNamed,
   overleafProjectId: string,
   reload: () => void,
 ): HTMLElement[] {
@@ -3041,6 +3244,7 @@ function shutdown(): void {
   for (const id of [
     "calkit-pdf-switch",
     "calkit-comments-toggle",
+    "calkit-highlight-toggle",
     "calkit-integration",
     "calkit-insert-divider",
     RAIL_TAB_ID,
@@ -3345,6 +3549,25 @@ function watchContextMenu(): void {
   observePage(addItem, null);
 }
 
+/**
+ * Look again at what the paper shows on coming back to Overleaf, e.g., from
+ * editing a figure's source in its app on this machine, so it shows out of
+ * date.
+ */
+function watchFocus(): void {
+  window.addEventListener(
+    "focus",
+    () => {
+      if (!currentLink?.local_path) {
+        return;
+      }
+      provenanceCache.clear();
+      void checkCitations();
+    },
+    { signal: watching.signal },
+  );
+}
+
 runContentScript({
   id: "overleaf",
   watch: () => {
@@ -3356,6 +3579,7 @@ runContentScript({
     watchContextMenu();
     watchPdfSwitch();
     watchReview();
+    watchFocus();
   },
   sync,
   teardown: shutdown,
@@ -3364,8 +3588,10 @@ runContentScript({
       return;
     }
     const overleafProjectId = currentProjectId;
-    // What the last session found says nothing about this one
+    // What the last session found says nothing about this one, including
+    // whether this machine's connected
     loadGeneration++;
+    localStatus = null;
     lastSyncNeeded = false;
     lastTokenProblem = false;
     lastUnlinked = false;

@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 import pytest
 
+import calkit.pipeline
 from calkit.markdown import (
     MarkdownParseError,
+    get_shown_values,
     parse_attrs,
     parse_markdown,
 )
@@ -495,6 +500,20 @@ def test_expand_ck_info(tmp_path, monkeypatch):
     assert result.environment_sources["main"] == "README.md"
     spec = (tmp_path / ".calkit/envs/main/pyproject.toml").read_text()
     assert "numpy" in spec and "3.12" in spec
+    # A block's stage can detect its inputs, as one in calkit.yaml can
+    (tmp_path / "README.md").write_text(
+        "<!-- calkit environment name=main python=3.12 -->\n"
+        "- numpy\n\n"
+        "```python calkit stage name=demo detect_inputs=true\n"
+        "pass\n```\n"
+    )
+    stages = calkit.pipeline.expand_found_paths(
+        expand_ck_info(ck_info).ck_info
+    )["pipeline"]["stages"]
+    assert list(stages) == ["README.md/demo/detect-inputs", "README.md/demo"]
+    assert stages["README.md/demo"]["inputs"] == [
+        ".calkit/detected-inputs/README.md/demo.json"
+    ]
 
 
 def test_markdown_pdf(tmp_path, monkeypatch):
@@ -557,9 +576,61 @@ def test_markdown_pdf(tmp_path, monkeypatch):
         "docs/img/p.png",
         "docs/doc/plots/p.png",
         "docs/img/q.png",
-        "calkit.yaml",
     ]
-    compiled = Pipeline.model_validate({"stages": stages}).stages["doc/pdf"]
+    pipeline = Pipeline.model_validate({"stages": stages})
+    compiled = pipeline.stages["doc/pdf"]
+    # Rather than all of calkit.yaml, it depends on the parts it reads:
+    # whose project it is, for links to it, and the questions citing what
+    # its values show, which they link to, so editing, e.g., the
+    # description doesn't make it stale, but a question citing a value does
+    info = {
+        "owner": "o",
+        "name": "p",
+        "description": "A project",
+        "questions": [
+            "Unrelated?",
+            {
+                "name": "speed",
+                "question": "Faster?",
+                "evidence": [{"path": "results/r.json", "key": "gain"}],
+            },
+        ],
+    }
+    parts = ".calkit/local/file-parts/calkit.yaml"
+    assert pipeline.set_file_parts(info, project_dir=str(tmp_path)) == [
+        f"{parts}/owner.json",
+        f"{parts}/name.json",
+        f"{parts}/hub.json",
+        f"{parts}/questions/speed.json",
+    ]
+    assert f"{parts}/questions/speed.json" in compiled.dvc_deps
+    assert "calkit.yaml" not in compiled.dvc_deps
+    # Whose project it is only matters for a link to it, from a value to a
+    # question citing it or through a template, since pandoc's own doesn't
+    # use it
+    from calkit.markdown import get_pdf_file_parts
+
+    no_links = {"owner": "o", "name": "p", "questions": ["Unrelated?"]}
+    md_path = str(tmp_path / "docs/doc/main.md")
+    assert get_pdf_file_parts(md_path, "docs/doc/main.md", no_links) == []
+    assert get_pdf_file_parts(
+        md_path, "docs/doc/main.md", no_links, uses_template=True
+    ) == [f"{parts}/owner.json", f"{parts}/name.json", f"{parts}/hub.json"]
+    # An unchanged file isn't read again when the pipeline is compiled: one
+    # edited without changing its size or time keeps what was found
+    md = tmp_path / "docs/doc/main.md"
+    stat = md.stat()
+    md.write_text(text.replace("results/r.json", "results/x.json"))
+    os.utime(md, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert f"{parts}/questions/speed.json" in compiled.get_file_parts(
+        info, project_dir=str(tmp_path)
+    )
+    # While one whose time changed is
+    os.utime(md, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10**9))
+    assert f"{parts}/questions/speed.json" not in compiled.get_file_parts(
+        info, project_dir=str(tmp_path)
+    )
+    md.write_text(text)
     assert compiled.dvc_cmd.startswith(
         "calkit latex from-markdown docs/doc/main.md -o docs/doc/main.pdf"
         " -e tex --no-check --template docs/doc/template.tex"
@@ -584,6 +655,38 @@ def test_markdown_pdf(tmp_path, monkeypatch):
     lua = image_prefix_filter("../../docs/doc")
     assert 'local prefix = "../../docs/doc"' in lua
     assert 'el.src = prefix .. "/" .. el.src' in lua
+
+
+def test_declare_unicode():
+    from calkit.markdown import declare_unicode
+
+    def get_tex(text: str) -> str:
+        return (
+            "\\documentclass{article}\n\\begin{document}\n"
+            f"{text}\n\\end{{document}}\n"
+        )
+
+    # What pdfLaTeX already has, or nothing does, is left alone
+    for text in ["Plain", "Caf\u00e9 \u201cquoted\u201d \u00b0", "\u4e2d"]:
+        assert declare_unicode(get_tex(text)) == get_tex(text)
+    assert declare_unicode("No document \U0001f389") == (
+        "No document \U0001f389"
+    )
+    # An emoji with a skin tone, math, and a line of a folder tree
+    text = "\U0001f389 \U0001f44d\U0001f3fd \u2264 5 m\u207b\u00b9 \u2514\u2500\u2500"
+    tex = declare_unicode(get_tex(text))
+    head, body = tex.split("\n\\begin{document}")
+    assert body == get_tex(text).split("\n\\begin{document}")[1]
+    for package in ["amssymb", "pmboxdraw", "twemojis"]:
+        assert f"\\usepackage{{{package}}}" in head
+    assert r"\texttwemoji{1f389}" in head
+    assert r"\DeclareUnicodeCharacter{1F3FD}{}" in head
+    assert r"\ensuremath{\leq}" in head
+    # On nothing, since two in a row would otherwise be an error
+    assert r"\ensuremath{{}^-}" in head
+    assert "\u00b9" not in head
+    # Only what's there needs to be found
+    assert "twemojis" not in declare_unicode(get_tex("\u2264"))
 
 
 def test_expand_ck_info_env_conflict(tmp_path, monkeypatch):
@@ -1213,6 +1316,29 @@ def test_installing_the_projects_own_package_is_a_dev_install(
     assert 'WaveTools = "d9262b48-0000-0000-0000-8f5f0e1d6a54"' in spec
     assert '[sources]\nWaveTools = {path = "../../.."}' in spec
     assert "CSV" in spec
+    # Without Julia, UUIDs the spec already has are kept rather than
+    # written as names in a comment, and aren't looked up again
+    import calkit.environments.core
+
+    looked_up: list[list[str]] = []
+    monkeypatch.setattr(
+        calkit.environments.core,
+        "_resolve_julia_package_uuids",
+        lambda names: looked_up.append(names) or {},
+    )
+    csv_uuid = "336ed68f-0bac-5ca0-87d4-7b16caf5d00b"
+    spec_path = tmp_path / ".calkit" / "envs" / "jl" / "Project.toml"
+    spec_path.parent.mkdir(parents=True)
+    spec_path.write_text(f'name = "jl"\n\n[deps]\nCSV = "{csv_uuid}"\n')
+    envs = resolve_environments(
+        extract_environments(blocks, "README.md"),
+        extract_stages(blocks, "README.md"),
+        "README.md",
+    )
+    spec = envs["jl"]["_spec_content"]
+    assert f'CSV = "{csv_uuid}"' in spec
+    assert "Pkg.add" not in spec
+    assert looked_up == []
 
 
 def test_parse_markdown_skips_commented_out_content():
@@ -1506,6 +1632,12 @@ def test_values(tmp_path, monkeypatch):
     assert format_value(3) == "3"
     assert format_value(None) == "null"
     assert format_value(1234.5, "{value:,.1f}") == "1,234.5"
+    # Significant figures without exponents, as calkit.sty writes them
+    assert format_value(868.37, "{value:.2r} kg/h") == "870 kg/h"
+    # Scientific notation as inline math
+    assert format_value(-0.000123456, "{value:.2m} m/s") == (
+        r"$-1.23 \times 10^{-4}$ m/s"
+    )
     # Errors name the line
     marker = "<!-- calkit value {} -->x<!-- /calkit value -->"
     for bad, match in [
@@ -1786,6 +1918,9 @@ def test_compact_value_markers(tmp_path, monkeypatch):
         {"results": [{"path": "a.json"}, {"name": "b", "path": "b.json"}]}
     ) == {"b": "b.json"}
     assert results_by_name({}) == {}
+    # As are results in a shape calkit.yaml doesn't allow, written by hand
+    for results in [5, "a.json", [{"name": ["x"], "path": "a.json"}]]:
+        assert results_by_name({"results": results}) == {}
     # One name for two files would make which is quoted depend on order
     with pytest.raises(ValueError, match="Two results are named"):
         results_by_name(
@@ -1869,3 +2004,238 @@ def test_refval_markers(tmp_path):
             "doc.md",
             wdir=str(tmp_path),
         )
+
+
+def test_image_sources(tmp_path, monkeypatch):
+    from calkit.markdown import (
+        MarkdownParseError,
+        expand_ck_info,
+        get_image_source_stages,
+        get_stage_names,
+        parse_markdown,
+    )
+    from calkit.models.pipeline import Pipeline
+
+    monkeypatch.chdir(tmp_path)
+    url = "https://docs.google.com/drawings/d/abc123/edit"
+    deck = "https://docs.google.com/presentation/d/deck1/edit"
+    (tmp_path / "docs").mkdir()
+    # The URL may be given by name or first without it, as in Python, and
+    # a blank line, as Prettier adds, may come before the image
+    (tmp_path / "docs" / "guide.md").write_text(
+        f"<!-- calkit google-drawings-export {url} -->\n\n"
+        "![Setup](img/setup.png)\n\n"
+        "The same drawing, as a linked SVG kept with DVC:\n\n"
+        f"<!-- calkit google-drawings-export {url} storage=dvc -->\n"
+        f'[![Setup](img/setup.svg "Setup")]({url})\n\n'
+        "<!-- calkit google-sheets-export "
+        "url=https://docs.google.com/spreadsheets/d/s1/edit name=table -->\n"
+        '<img src="../data/table.pdf" width="50%">\n\n'
+        # A presentation's URL open at a slide exports that slide
+        f"<!-- calkit google-slides-export '{deck}#slide=id.g2c_0_12' -->\n"
+        "![Rig](<img/rig.png>)\n\n"
+        f"<!-- calkit google-slides-export {deck}?slide=id.p#slide=id.p -->\n"
+        "![Title](img/title.pdf)\n\n"
+        # Or with its ID, as Google names it, with or without a URL's 'id.'
+        f"<!-- calkit google-slides-export {deck} slide=id.g9 -->\n"
+        "![Notes](img/notes.png)\n\n"
+        f"<!-- calkit google-drawings-export {url} storage=none -->\n"
+        "![Setup](img/setup.jpg)\n\n"
+        # A link's path is read as renderers read it
+        f"<!-- calkit google-drawings-export {url} storage=none -->\n"
+        "![Setup](img/my%20setup.jpeg)\n\n"
+        # Examples in code blocks aren't declarations
+        "```markdown\n"
+        "<!-- calkit google-drawings-export url=https://docs.google.com/drawings/d/x/edit -->\n"
+        "![Example](example.png)\n"
+        "```\n"
+    )
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                "docs": {"kind": "markdown", "target_path": "docs/guide.md"}
+            }
+        }
+    }
+    # Each Google file is exported by one stage, named for its first image
+    stages = expand_ck_info(ck_info).ck_info["pipeline"]["stages"]
+    assert stages == {
+        "docs/setup": {
+            "kind": "google-drawings-export",
+            "url": url,
+            "outputs": [
+                {"path": "docs/img/setup.png", "storage": "git"},
+                {"path": "docs/img/setup.svg", "storage": "dvc"},
+                {"path": "docs/img/setup.jpg", "storage": None},
+                {"path": "docs/img/my setup.jpeg", "storage": None},
+            ],
+        },
+        "docs/table": {
+            "kind": "google-sheets-export",
+            "url": "https://docs.google.com/spreadsheets/d/s1/edit",
+            "outputs": [{"path": "data/table.pdf", "storage": "git"}],
+        },
+        "docs/rig": {
+            "kind": "google-slides-export",
+            "url": deck,
+            "outputs": [
+                {
+                    "path": "docs/img/rig.png",
+                    "storage": "git",
+                    "slide": "g2c_0_12",
+                },
+                {"path": "docs/img/title.pdf", "storage": "git", "slide": "p"},
+                {
+                    "path": "docs/img/notes.png",
+                    "storage": "git",
+                    "slide": "g9",
+                },
+            ],
+        },
+    }
+    assert get_image_source_stages(ck_info) == stages
+    # Exporting only slides, its stage leaves what the deck shows to one
+    # exporting it whole, so both can be in the pipeline
+    whole = {"kind": "google-slides-export", "url": deck, "outputs": ["d.pdf"]}
+    both = expand_ck_info(
+        {
+            "pipeline": {
+                "stages": ck_info["pipeline"]["stages"] | {"deck": whole}
+            }
+        }
+    ).ck_info["pipeline"]["stages"]
+    out_paths = [
+        o if isinstance(o, str) else next(iter(o))
+        for s in Pipeline.model_validate({"stages": both}).stages.values()
+        for o in s.dvc_outs
+    ]
+    assert ".calkit/google/deck1-components.json" in out_paths
+    assert len(out_paths) == len(set(out_paths))
+    # Freezing the file freezes its exports, but its inputs and scheduler
+    # are for its code
+    md_cfg = ck_info["pipeline"]["stages"]["docs"] | {
+        "frozen": True,
+        "always_run": False,
+        "inputs": ["data/raw.csv"],
+        "scheduler": {"kind": "slurm"},
+    }
+    frozen = expand_ck_info({"pipeline": {"stages": {"docs": md_cfg}}})
+    for name in ["docs/setup", "docs/table", "docs/rig"]:
+        stage = frozen.ck_info["pipeline"]["stages"][name]
+        assert stage == stages[name] | {"frozen": True, "always_run": False}
+    assert get_stage_names("docs/guide.md", "docs") == [
+        "docs/setup",
+        "docs/table",
+        "docs/rig",
+    ]
+    # Editing the drawing puts its stage out of date
+    stage = Pipeline.model_validate({"stages": stages}).stages["docs/setup"]
+    assert stage.dvc_deps == [".calkit/google/abc123.json"]
+    assert stage.dvc_cmd == (
+        f"calkit export google-drawings {url} -o docs/img/setup.png "
+        "-o docs/img/setup.svg -o docs/img/setup.jpg "
+        '-o "docs/img/my setup.jpeg"'
+    )
+    stage = Pipeline.model_validate({"stages": stages}).stages["docs/rig"]
+    assert stage.dvc_cmd.startswith(
+        f"calkit export google-slides {deck} --slide docs/img/rig.png=g2c_0_12 "
+        "--slide docs/img/title.pdf=p"
+    )
+    # Mistakes are reported where they're written
+    for text, match in [
+        (
+            f"<!-- calkit google-drawings-export url={url} -->\nSome text\n",
+            "followed by",
+        ),
+        (f"<!-- calkit google-drawings-export url={url} -->\n", "followed by"),
+        (
+            f"<!-- calkit google-drawings-export url={url} -->\n```python\npass\n```\n",
+            "not a code block",
+        ),
+    ]:
+        with pytest.raises(MarkdownParseError, match=match):
+            parse_markdown(text, path="doc.md")
+    for image, attrs, match in [
+        ("a.png", "", "needs the URL"),
+        ("a.png", "url=https://example.com/a.png", "Not a Google"),
+        (
+            "a.png",
+            "url=https://example.com/drawings/d/abc123/edit",
+            "Not a Google",
+        ),
+        (
+            "a.png",
+            "url=https://docs.google.com/drawings/d/e/2PACX-1vT/pub",
+            "published copy",
+        ),
+        ("a.docx", f"url={url}", "can't export"),
+        ("../../a.png", f"url={url}", "a file in the project"),
+        ("a.png", f"url={url} storage=s3", "'git', 'dvc', or 'none'"),
+        ("a.png", f"url={url} slide=g1", "Only a presentation"),
+        ("a.png", f"url={url} width=3", "doesn't take width"),
+        ("a.png", f"{url} width=3", "doesn't take width"),
+        ("a.png", f"{url} url={url}", "given twice"),
+        ("a.png", "storage=dvc", "needs the URL"),
+        # A whole presentation can't be an image, only a slide of it
+        ("a.png", f"url={deck}", "can't export"),
+        ("a.svg", f"url={deck}#slide=id.p", "must be .pdf or .png"),
+    ]:
+        word = (
+            "google-slides-export"
+            if "presentation" in attrs
+            else "google-drawings-export"
+        )
+        (tmp_path / "docs" / "guide.md").write_text(
+            f"<!-- calkit {word} {attrs} -->\n![A]({image})\n"
+        )
+        with pytest.raises(MarkdownParseError, match=match):
+            expand_ck_info(ck_info)
+    # The directive names the kind of file, which its URL must be
+    (tmp_path / "docs" / "guide.md").write_text(
+        f"<!-- calkit google-drawings-export {deck}#slide=id.p -->\n![A](a.png)\n"
+    )
+    with pytest.raises(
+        MarkdownParseError,
+        match="so its images come from 'calkit google-slides",
+    ):
+        expand_ck_info(ck_info)
+    (tmp_path / "docs" / "guide.md").write_text(
+        f"<!-- calkit google-drawings-export {url} kind=x -->\n![A](a.png)\n"
+    )
+    with pytest.raises(MarkdownParseError, match="doesn't take kind"):
+        expand_ck_info(ck_info)
+    # Two files can't export to stages of the same name
+    (tmp_path / "docs" / "guide.md").write_text(
+        f"<!-- calkit google-drawings-export url={url} -->\n![A](a.png)\n\n"
+        "<!-- calkit google-drawings-export url=https://docs.google.com/drawings/d/b/edit"
+        " -->\n![A](other/a.png)\n"
+    )
+    with pytest.raises(MarkdownParseError, match="both named 'a'"):
+        expand_ck_info(ck_info)
+    # Nor can one image come from two places
+    (tmp_path / "docs" / "guide.md").write_text(
+        f"<!-- calkit google-slides-export url={deck}#slide=id.p -->\n![A](a.png)\n\n"
+        f"<!-- calkit google-slides-export url={deck}#slide=id.q -->\n![A](a.png)\n"
+    )
+    with pytest.raises(MarkdownParseError, match="two different sources"):
+        expand_ck_info(ck_info)
+
+
+def test_get_shown_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # The cache's directory keeps itself out of Git, in the working
+    # directory or another project's, even if it was there already
+    monkeypatch.chdir(tmp_path)
+    fpath = tmp_path / "README.md"
+    fpath.write_text("# Hi\n")
+    for project_dir in [None, str(tmp_path / "sub")]:
+        local_dir = Path(project_dir or ".") / ".calkit" / "local"
+        for exists in [False, True]:
+            if exists:
+                (local_dir / ".gitignore").unlink()
+                (local_dir / "markdown-values.json").unlink()
+            assert (
+                get_shown_values(str(fpath), "README.md", {}, project_dir)
+                == []
+            )
+            assert (local_dir / "markdown-values.json").is_file()
+            assert (local_dir / ".gitignore").read_text() == "*\n"

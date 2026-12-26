@@ -338,15 +338,21 @@ export function mergeSubprojectDvcYaml(
       if (!isObject(stage)) {
         continue;
       }
-      const base =
-        typeof stage.wdir === "string" ? path.posix.join(dir, stage.wdir) : dir;
-      const rebased: DvcStage = {
-        ...stage,
-        deps: rebaseDvcPaths(base, stage.deps),
-        outs: rebaseDvcPaths(base, stage.outs),
+      const rebase = (body: DvcStage): DvcStage => {
+        const base =
+          typeof body.wdir === "string" ? path.posix.join(dir, body.wdir) : dir;
+        const rebased: DvcStage = {
+          ...body,
+          deps: rebaseDvcPaths(base, body.deps),
+          outs: rebaseDvcPaths(base, body.outs),
+        };
+        delete rebased.wdir;
+        return rebased;
       };
-      delete rebased.wdir;
-      stages[qualifyName(dir, name)] = rebased;
+      // A stage iterating over a table keeps its body under `do`
+      stages[qualifyName(dir, name)] = isObject(stage.do)
+        ? { ...stage, do: rebase(stage.do) }
+        : rebase(stage);
     }
   }
   return { ...root, stages };

@@ -15,7 +15,7 @@ import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import toml
 import yaml
@@ -25,7 +25,7 @@ from sqlitedict import SqliteDict
 import calkit
 
 if TYPE_CHECKING:
-    from calkit.models.core import SwitchOption
+    from calkit.models.environments import SwitchOption
 
 DOCKER_ARCHS = [
     "amd64",
@@ -222,8 +222,10 @@ SWITCH_KIND = "switch"
 # they're given, so another environment's programs can be put on PATH for
 # it with ``with``
 COMPOSABLE_HOST_KINDS = [
+    "bun",
     "conda",
     "julia",
+    "npm",
     "pixi",
     "renv",
     "uv",
@@ -424,7 +426,7 @@ def language_from_env(env: dict) -> str | None:
         return "julia"
     if kind == "renv":
         return "r"
-    if kind == "matlab":
+    if kind in ("matlab", "matlab-docker", "octave"):
         return "matlab"
     if kind in ["conda", "pixi", "uv", "uv-venv", "venv"]:
         return "python"
@@ -566,6 +568,39 @@ def get_docker_arch() -> str:
     return mach
 
 
+def get_docker_platform_arch(platform: str | None) -> str | None:
+    """Return the lock architecture a Docker platform string pins, if any.
+
+    ``platform`` is what an image is pulled and run as, e.g., 'linux/amd64'
+    or 'linux/arm64/v8'. None means it pins nothing a lock is kept for,
+    i.e., it's unset or isn't a Linux platform.
+    """
+    from calkit import docker as ck_docker
+
+    if not platform:
+        return None
+    parts = platform.strip().lower().split("/")
+    # Docker takes these as other names for the same architectures
+    aliases = {"x86_64": "amd64", "x86-64": "amd64", "aarch64": "arm64"}
+    if len(parts) > 1:
+        parts[1] = aliases.get(parts[1], parts[1])
+    # Docker takes arm64 alone to mean v8, and this machine's architecture
+    # is named without it, so naming it mustn't give an image another lock
+    if parts[1:] == ["arm64", "v8"]:
+        parts = parts[:2]
+    return ck_docker.platform_to_arch_name("/".join(parts))
+
+
+def get_docker_lock_arch(env: dict) -> str:
+    """Return the architecture a Docker environment's lock is kept for.
+
+    An environment that pins a ``platform`` runs the same image on every
+    machine, so it's locked for that platform's architecture wherever it's
+    checked. One that doesn't runs, and is locked for, this machine's.
+    """
+    return get_docker_platform_arch(env.get("platform")) or get_docker_arch()
+
+
 def get_all_conda_lock_fpaths(
     env_name: str,
     wdir: str | None = None,
@@ -671,7 +706,7 @@ def get_env_lock_fpath(
             lock_fpath += ".json"
         else:
             lock_fpath = os.path.join(
-                env_lock_dir, env_name, get_docker_arch() + ".json"
+                env_lock_dir, env_name, get_docker_lock_arch(env) + ".json"
             )
             if for_dvc:
                 lock_fpath = os.path.dirname(lock_fpath)
@@ -687,6 +722,10 @@ def get_env_lock_fpath(
             lock_fpath = os.path.join(env_dir, "pixi.lock")
         else:
             lock_fpath = "pixi.lock"
+    elif env_kind in ("npm", "bun"):
+        from calkit.environments import javascript
+
+        lock_fpath = os.path.normpath(javascript.get_lock_fpath(env))
     elif env_kind in ["venv", "uv-venv"]:
         if legacy:
             lock_fpath += ".txt"
@@ -709,7 +748,7 @@ def get_env_lock_fpath(
             )
             if for_dvc:
                 lock_fpath = os.path.dirname(lock_fpath)
-    elif env_kind in ("matlab", "texlive"):
+    elif env_kind in ("matlab", "matlab-docker", "octave", "texlive"):
         # A TeX Live lock covers every platform it was locked for, so
         # there's one
         lock_fpath += ".json"
@@ -1076,7 +1115,7 @@ def get_uv_extras(env: dict) -> list[str]:
     """
     from pydantic import ValidationError
 
-    from calkit.models.core import UvExtra
+    from calkit.models.environments import UvExtra
 
     extras = []
     for extra in env.get("extras") or []:
@@ -1181,7 +1220,7 @@ def _load_switch(env_name: str, envs: dict) -> list["SwitchOption"]:
     """A switch's options, validated."""
     from pydantic import ValidationError
 
-    from calkit.models.core import SwitchEnvironment
+    from calkit.models.environments import SwitchEnvironment
 
     try:
         return SwitchEnvironment.model_validate(envs.get(env_name)).switch
@@ -1199,7 +1238,7 @@ def check_condition(condition: object) -> bool:
     """Check whether a switch condition, e.g., ``os_is: linux``, holds on
     this machine.
     """
-    from calkit.models.core import (
+    from calkit.models.environments import (
         AppExistsCondition,
         EnvVarEqualsCondition,
         EnvVarExistsCondition,
@@ -1382,9 +1421,13 @@ def write_switch_env_lock(
                 specs[Path(path).as_posix()] = content_md5(full)
         # Locks resolved from a spec, which are the same everywhere
         if option_env.get("kind") not in (
+            "bun",
             "conda",
             "julia",
+            "matlab",
             "nix",
+            "npm",
+            "octave",
             "pixi",
             "renv",
             "texlive",
@@ -1630,6 +1673,8 @@ def remove_built_env(env_name: str, envs: dict) -> str | None:
         target = os.path.join(spec_dir, ".venv")
     elif kind == "pixi":
         target = os.path.join(spec_dir, ".pixi", "envs")
+    elif kind in ("npm", "bun"):
+        target = os.path.join(spec_dir, "node_modules")
     elif kind == "renv":
         env_dir = spec_dir if path.endswith("DESCRIPTION") else path
         target = os.path.join(env_dir, "renv", "library")
@@ -2049,6 +2094,33 @@ def read_env_spec_hash(lock_fpath: str, wdir: str | None = None) -> str | None:
     return None
 
 
+def spec_changed_since_lock(
+    env_name: str, env: dict, wdir: str | None = None
+) -> bool:
+    """Whether an env's spec changed since its lock was resolved from it.
+
+    Read from the hash recorded when it was locked, which is committed, so
+    this is known on any machine without checking the env. Only conda and
+    venv envs record one; a lock with no record isn't taken as changed.
+    """
+    kind = env.get("kind")
+    if kind not in ("conda", "venv", "uv-venv") or not env.get("path"):
+        return False
+    lock_fpath = get_env_lock_fpath(env=env, env_name=env_name)
+    recorded = read_env_spec_hash(str(lock_fpath), wdir=wdir)
+    if recorded is None:
+        return False
+    spec_fpath = os.path.join(wdir or "", os.path.expandvars(env["path"]))
+    # As the env's check hashes it
+    python = env.get("python") if kind != "conda" else None
+    try:
+        return env_spec_hash(spec_fpath, python=python) != recorded
+    except Exception:
+        # E.g., deleted, or YAML that isn't a mapping, so no longer what it
+        # was locked from, and status mustn't fail over it
+        return True
+
+
 def write_env_spec_hash(
     lock_fpath: str, spec_hash: str, wdir: str | None = None
 ) -> None:
@@ -2345,6 +2417,14 @@ def check_cache(
             image = None
         if image and not image_exists(image):
             return False
+    # Likewise a JavaScript environment's packages, which aren't hashed
+    if env.get("kind") in ("npm", "bun"):
+        from calkit.environments import javascript
+
+        if not os.path.isdir(
+            os.path.join(wdir, javascript.get_modules_dir(env))
+        ):
+            return False
     # Check if this environment is up-to-date
     current_data = calc_data_for_env(env_name=env_name, env=env, wdir=wdir)
     if env.get("kind") == SWITCH_KIND and not current_data["hashes"].get(
@@ -2376,33 +2456,49 @@ def save_cache(
 
 
 def check_inner_env_there(argv: list[str]) -> list[str]:
-    """Drop ``--no-check`` from an inner ``calkit xenv`` sent elsewhere.
+    """Drop ``--no-check`` from an inner ``calkit xenv`` sent elsewhere, or
+    ``--no-env-check`` from an inner ``calkit matlab``.
 
     A compiled stage skips the inner check because it ran up front, but
     that was here; the machine the command is sent to has to build the
     environment itself.
     """
     for i in range(len(argv) - 1):
-        if argv[i] == "calkit" and argv[i + 1] in ("xenv", "runenv"):
-            rest = argv[i + 2 :]
+        if argv[i] != "calkit":
+            continue
+        rest = argv[i + 2 :]
+        if argv[i + 1] in ("xenv", "runenv"):
             end = rest.index("--") if "--" in rest else len(rest)
             options = [a for a in rest[:end] if a != "--no-check"]
             return argv[: i + 2] + options + rest[end:]
+        # Nothing separates its options from what it runs
+        if argv[i + 1] == "matlab":
+            return argv[: i + 2] + [a for a in rest if a != "--no-env-check"]
     return argv
 
 
 def inner_env_name(argv: list[str]) -> str | None:
-    """The env an inner ``calkit xenv`` in a command runs in, if any."""
+    """The env an inner ``calkit xenv`` or ``calkit matlab`` in a command
+    runs in, if any.
+    """
     for i in range(len(argv) - 1):
-        if argv[i] == "calkit" and argv[i + 1] in ("xenv", "runenv"):
-            rest = argv[i + 2 :]
+        if argv[i] != "calkit":
+            continue
+        rest = argv[i + 2 :]
+        if argv[i + 1] in ("xenv", "runenv"):
             options = rest[: rest.index("--")] if "--" in rest else rest
-            for j, arg in enumerate(options):
-                if arg in ("-n", "--name") and j + 1 < len(options):
-                    return options[j + 1]
-                if arg.startswith("--name="):
-                    return arg.removeprefix("--name=")
-            return None
+            short, long = "-n", "--name"
+        elif argv[i + 1] == "matlab":
+            options = rest
+            short, long = "-e", "--environment"
+        else:
+            continue
+        for j, arg in enumerate(options):
+            if arg in (short, long) and j + 1 < len(options):
+                return options[j + 1]
+            if arg.startswith(long + "="):
+                return arg.removeprefix(long + "=")
+        return None
     return None
 
 
@@ -2415,6 +2511,7 @@ STAGE_KINDS_SENT_TO_OUTER_ENV = frozenset(
         "julia-script",
         "matlab-command",
         "matlab-script",
+        "mermaid-export",
         "python-script",
         "quarto",
         "r-script",
@@ -2435,17 +2532,98 @@ def runs_elsewhere(env: dict) -> bool:
 
 
 # The app each kind of environment is built and run with, which a stage
-# using one needs whether or not the project says so. Docker and MATLAB
-# aren't here, since Docker offers itself when it's needed.
+# using one needs whether or not the project says so. renv isn't here, since
+# its app depends on the R version, nor are MATLAB and Octave, whose checks
+# find and describe the version they need.
 KIND_APPS = {
+    "bun": "bun",
     "conda": "conda",
+    "docker": "docker",
     "julia": "julia",
+    "matlab-docker": "docker",
     "nix": "nix",
+    "npm": "npm",
     "pixi": "pixi",
-    "renv": "Rscript",
     "uv": "uv",
     "uv-venv": "uv",
 }
+# The app each kind of stage runs from the system, which it needs here
+# whatever machine it names
+STAGE_KIND_APPS = {
+    "gimp-export": "gimp",
+    "inkscape-export": "inkscape",
+    "word-to-pdf": "word",
+}
+# Those that run their app in their environment instead, unless it's only
+# a machine
+STAGE_KINDS_RUN_IN_ENV = frozenset({"gimp-export", "inkscape-export"})
+# The app each kind of stage needs installed on this machine only when its
+# environment is `_system`, e.g., a Typst stage in a Docker environment gets
+# Typst from the image instead
+SYSTEM_ENV_STAGE_KIND_APPS = {"typst": "typst"}
+
+
+def get_stage_app_env_name(stage: dict, envs: dict) -> str | None:
+    """Get the name of the environment a stage runs its kind's app in,
+    rather than from the system, if it's in one, e.g., a Docker one.
+    """
+    if stage.get("kind") not in STAGE_KINDS_RUN_IN_ENV:
+        return None
+    # The inner one, since the app runs here whatever machine it names
+    names = str(stage.get("environment") or "_system").split(COMPOSITE_ENV_SEP)
+    name = names[-1]
+    if get_env(name, envs) is None or env_can_be_outer(name, envs):
+        return None
+    return name
+
+
+def describe_missing_app(env_name: str, app: str, env: dict) -> str:
+    """Why an environment can't be built without an app it needs."""
+    from calkit.environments.renv import get_wanted_r_version
+
+    if app == "rig":
+        # What's missing is R; rig only installs it
+        wanted = get_wanted_r_version(
+            os.path.dirname(str(env.get("path") or "")) or ".", env.get("r")
+        )
+        return (
+            f"environment '{env_name}' needs R {wanted}, which isn't installed"
+        )
+    return (
+        f"environment '{env_name}' is built with {app}, which isn't installed"
+    )
+
+
+def get_declared_app_names(
+    stage: dict, used: list[tuple[str, dict]], project_requirements: list
+) -> set[str]:
+    """Get the names of the apps declared where a stage runs, and of those
+    they provide, e.g., ``Rscript`` with ``R``.
+
+    That's the project's, and the stage's and its environments' unless one
+    is another machine.
+    """
+    from calkit.core import _normalize_requirement
+    from calkit.install import NAME_ALIASES, PROVIDES
+
+    declared = list(project_requirements)
+    if not any(runs_elsewhere(env) for _, env in used):
+        declared += stage.get("requirements") or []
+        for _, env in used:
+            declared += env.get("requirements") or []
+    names: set[str] = set()
+    for raw in declared:
+        try:
+            req = _normalize_requirement(raw)
+        except ValueError:
+            # Reported where it's checked
+            continue
+        if req["kind"] != "app":
+            continue
+        name = NAME_ALIASES.get(req["name"], req["name"])
+        names.add(name)
+        names.update(PROVIDES.get(name, []))
+    return names
 
 
 def get_implied_requirements(
@@ -2457,35 +2635,20 @@ def get_implied_requirements(
     ``used`` is the stage's environments, with what a switch picks here. A
     Python script's own environment, named by the script's path, needs uv.
     A stage sent to another machine needs none here. An app declared where
-    the stage runs, i.e., by the project, or by the stage or its
-    environments unless one is another machine, is left out, so it's
-    checked and offered as declared, e.g., with a ``version_spec``. So is
-    one a declared app provides, e.g., ``Rscript`` with ``R``.
+    the stage runs is left out, so it's checked and offered as declared,
+    e.g., with a ``version_spec``, as is one a declared app provides.
     """
-    from calkit.core import _normalize_requirement
     from calkit.environments.inline import get_stage_script_path
-    from calkit.install import NAME_ALIASES, PROVIDES
+    from calkit.environments.renv import get_required_app
+
+    def get_app(env: dict) -> str | None:
+        kind = str(env.get("kind"))
+        return get_required_app(env) if kind == "renv" else KIND_APPS.get(kind)
 
     elsewhere = any(runs_elsewhere(env) for _, env in used)
     if elsewhere and stage.get("kind") in STAGE_KINDS_SENT_TO_OUTER_ENV:
         return {}
-    declared = list(project_requirements)
-    if not elsewhere:
-        declared += stage.get("requirements") or []
-        for _, env in used:
-            declared += env.get("requirements") or []
-    declared_names: set[str] = set()
-    for raw in declared:
-        try:
-            req = _normalize_requirement(raw)
-        except ValueError:
-            # Reported where it's checked
-            continue
-        if req["kind"] != "app":
-            continue
-        name = NAME_ALIASES.get(req["name"], req["name"])
-        declared_names.add(name)
-        declared_names.update(PROVIDES.get(name, []))
+    declared_names = get_declared_app_names(stage, used, project_requirements)
     # Those composed in with 'with' are TeX Live, which Calkit installs
     built = list(used)
     script_path = get_stage_script_path(stage)
@@ -2494,9 +2657,36 @@ def get_implied_requirements(
     return {
         env_name: app
         for env_name, env in built
-        if (app := KIND_APPS.get(str(env.get("kind"))))
-        and app not in declared_names
+        if (app := get_app(env)) and app not in declared_names
     }
+
+
+def get_implied_stage_app(
+    stage: dict, used: list[tuple[str, dict]], project_requirements: list
+) -> str | None:
+    """Get the app a stage's kind runs here from the system, e.g., Word,
+    or Typst with the `_system` environment, unless it's declared here, or
+    runs in the stage's environment, e.g., Inkscape in a Docker one.
+
+    Such a stage runs here whatever machine it names, so what's declared
+    for another machine doesn't count.
+    """
+    kind = str(stage.get("kind"))
+    app = STAGE_KIND_APPS.get(kind)
+    if app is None and str(stage.get("environment") or "_system") == "_system":
+        app = SYSTEM_ENV_STAGE_KIND_APPS.get(kind)
+    if app is None:
+        return None
+    # A switch counts as what it picks, which is among those used
+    machine_kinds = (*VALID_OUTER_ENV_KINDS, SWITCH_KIND)
+    if kind in STAGE_KINDS_RUN_IN_ENV and any(
+        env.get("kind") not in machine_kinds for _, env in used
+    ):
+        return None
+    here = [(n, env) for n, env in used if not runs_elsewhere(env)]
+    if app in get_declared_app_names(stage, here, project_requirements):
+        return None
+    return app
 
 
 def get_pipeline_env_names(
@@ -2510,7 +2700,21 @@ def get_pipeline_env_names(
     """
     import calkit
     import calkit.markdown
-    from calkit.pipeline import get_stage_items
+    from calkit.pipeline import (
+        get_detect_from_paths,
+        get_shown_stage_name,
+        get_stage_items,
+        parse_generated_stage_name,
+    )
+
+    def reads_matlab(stage: Any) -> bool:
+        # What detecting its inputs reads, which takes MATLAB
+        if not isinstance(stage, dict):
+            return False
+        detect_from = get_detect_from_paths(stage)
+        if detect_from:
+            return any(p.lower().endswith(".m") for p in detect_from)
+        return str(stage.get("kind")).startswith("matlab-")
 
     @functools.cache
     def outer_runs_elsewhere(env_name: str) -> bool:
@@ -2536,10 +2740,23 @@ def get_pipeline_env_names(
         for k, v in stages.items()
         if not (isinstance(v, dict) and v.get("frozen"))
     }
+    # Stages named as DVC has them are those they're compiled from, except
+    # that detecting a stage's inputs only takes its environment, or each
+    # item's, for MATLAB code
+    any_named = bool(targets)
+    shown_targets = []
+    for target in targets or []:
+        parsed = parse_generated_stage_name(target)
+        if parsed is not None and parsed[1] is None:
+            if reads_matlab(stages.get(parsed[0])):
+                shown_targets.append(parsed[0])
+        else:
+            shown_targets.append(get_shown_stage_name(target))
+    targets = shown_targets
     # An item named runs in its own environment, not its siblings'
-    item_targets = {t for t in targets or [] if "@" in t}
-    stage_targets = set(targets or []) - item_targets
-    if targets:
+    item_targets = {t for t in targets if "@" in t}
+    stage_targets = set(targets) - item_targets
+    if any_named:
         # Split targets by "@" to handle sub-stages from iterations
         targets = [t.split("@")[0] for t in targets]
         # A target naming a markdown stage covers every stage its file
@@ -2624,6 +2841,8 @@ def get_cached_env_states(
     Checking an environment can build it, which runs whatever its spec says,
     so this only reads the record of the last check: when it was, whether it
     passed, and whether the spec, lock file, or prefix has changed since.
+    Whether the spec changed since it was locked is known without that
+    record, so it's under ``spec_changed`` too.
     """
     names, ck_info, _ = get_pipeline_env_names(
         ck_info=ck_info, wdir=wdir, targets=targets
@@ -2636,11 +2855,14 @@ def get_cached_env_states(
             continue
         with get_cache_db() as db:
             cached = db.get(make_cache_key(env_name=env_name, wdir=wdir))
+        # Known without a check here, e.g., in CI
+        spec_changed = spec_changed_since_lock(env_name, env, wdir=wdir)
         if cached is None:
             states[env_name] = {
                 "checked_at": None,
                 "success": None,
-                "changed": None,
+                "changed": True if spec_changed else None,
+                "spec_changed": spec_changed,
             }
             continue
         checked_at = cached.get("checked_at")
@@ -2652,7 +2874,9 @@ def get_cached_env_states(
             "success": cached.get("success", False),
             # Whether anything it was checked against has changed since,
             # e.g., its spec or lock file
-            "changed": not up_to_date if cached.get("success") else None,
+            "changed": spec_changed
+            or (not up_to_date if cached.get("success") else None),
+            "spec_changed": spec_changed,
         }
     return states
 
@@ -2757,8 +2981,13 @@ def check_all_in_pipeline(
         if env.get("kind") in KINDS_NO_CHECK:
             continue
         if not force:
-            up_to_date = cacheable(env) and check_cache(
-                env_name=env_name, env=env, wdir=wdir
+            # Not up to date if what it was locked from says otherwise, e.g.,
+            # after a merge took the other side's spec hashes, which status
+            # would then report as stale
+            up_to_date = (
+                cacheable(env)
+                and check_cache(env_name=env_name, env=env, wdir=wdir)
+                and not spec_changed_since_lock(env_name, env, wdir=wdir)
             )
             if up_to_date:
                 res[env_name] = {"success": True, "cached": True}
@@ -2924,11 +3153,17 @@ def get_venv_activate_cmd(prefix: str, system: str | None = None) -> str:
     of a switch, so it takes ``.calkit/envs/x/.venv`` for a command named
     ``.calkit``. Hand Windows native separators instead.
     """
+    import shlex
+
     if system is None:
         system = platform.system()
     if system == "Windows":
-        return prefix.replace("/", "\\") + "\\Scripts\\activate"
-    return f". {prefix}/bin/activate"
+        script_path = prefix.replace("/", "\\") + "\\Scripts\\activate"
+        # Quoted only when needed, e.g., a project in "My Drive"
+        if any(c in script_path for c in " &()^"):
+            return f'"{script_path}"'
+        return script_path
+    return f". {shlex.quote(prefix + '/bin/activate')}"
 
 
 def env_from_name_or_path(
@@ -3083,6 +3318,19 @@ def env_from_name_or_path(
                     "kind": "pixi",
                     "path": env_path,
                 },
+                exists=False,
+            )
+        elif env_path.endswith("package.json"):
+            # Bun's if it's been locked with Bun
+            env_dir = os.path.dirname(env_path)
+            kind = (
+                "bun"
+                if os.path.isfile(os.path.join(env_dir, "bun.lock"))
+                else "npm"
+            )
+            return EnvDetectResult(
+                name=make_env_name(env_path, all_env_names, kind=kind),
+                env={"kind": kind, "path": env_path},
                 exists=False,
             )
         elif env_path.endswith("Project.toml"):
@@ -3589,6 +3837,7 @@ def create_conda_environment_content(
 def create_julia_project_file_content(
     dependencies: list[str],
     project_name: str = "environment",
+    known_uuids: dict[str, str] | None = None,
 ) -> str:
     """Generate Julia Project.toml file content from a list of dependencies.
 
@@ -3598,21 +3847,28 @@ def create_julia_project_file_content(
         List of package names.
     project_name : str
         Name of the Julia project.
+    known_uuids : dict[str, str], optional
+        UUIDs already known by package name, e.g., from the existing
+        Project.toml, which aren't looked up again.
 
     Returns
     -------
     str
         The Project.toml file content with [deps] section populated
-        with UUIDs if Julia is available. Otherwise, includes package
-        names in comments.
+        with UUIDs if they're known or Julia is available. Otherwise,
+        includes package names in comments.
     """
     content = f'name = "{project_name}"\n'
     version = "0.1.0"
     content += f'version = "{version}"\n\n'
     if not dependencies:
         return content
-    # Try to resolve UUIDs using Julia's Pkg registry
-    uuids = _resolve_julia_package_uuids(dependencies)
+    # A package's UUID never changes, so only unknown ones are looked up
+    # in Julia's Pkg registry, which needs Julia and is slow to start
+    uuids = {p: u for p, u in (known_uuids or {}).items() if p in dependencies}
+    unknown = [p for p in dependencies if p not in uuids]
+    if unknown:
+        uuids |= _resolve_julia_package_uuids(unknown)
     if uuids:
         # We have UUIDs, create proper [deps] section
         content += "[deps]\n"
@@ -3974,7 +4230,7 @@ def detect_env_for_stage(
         "python": ["uv", "uv-venv", "venv", "conda", "pixi"],
         "r": ["renv", "conda", "pixi"],
         "julia": ["julia"],
-        "matlab": ["matlab"],
+        "matlab": ["matlab", "matlab-docker", "octave"],
         "latex": ["docker", "texlive"],
         "shell": ["system"],
     }
@@ -4371,6 +4627,13 @@ def relock(env_name: str, env: dict) -> None:
         upgrade_cmd = ["pixi", "update"]
         if spec_path:
             upgrade_cmd += ["--manifest-path", os.path.abspath(spec_path)]
+    elif kind in ("npm", "bun"):
+        from calkit.environments import javascript
+
+        try:
+            upgrade_cmd = javascript.get_relock_cmd(env)
+        except RuntimeError as e:
+            raise_error(f"Environment '{env_name}': {e}")
     elif kind == "nix":
         upgrade_cmd = [
             "nix",

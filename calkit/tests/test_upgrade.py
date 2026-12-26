@@ -179,6 +179,7 @@ def test_get_dev_upgrade_cmds(tmp_path, monkeypatch):
             "uv",
             "tool",
             "install",
+            "--force",
             "--python",
             python,
             "--reinstall-package",

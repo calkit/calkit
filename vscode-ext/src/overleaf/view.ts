@@ -419,6 +419,125 @@ export function registerOverleaf(
     }
   };
   schedule();
+  // What to run first so the browser extension, which works with a
+  // document on Overleaf from then on, can reach Calkit here, saying so if
+  // the extension itself isn't in the browser links open in
+  const getBrowserLinkSteps = async (root: string): Promise<string[][]> => {
+    const status = await new Promise<{
+      installed?: boolean;
+      extension_browsers?: string[] | null;
+      default_browser?: string | null;
+      extension_url?: string;
+    }>((resolve) =>
+      execFile(
+        "calkit",
+        ["browser-link", "status", "--json"],
+        { cwd: root, timeout: 30_000 },
+        (error, stdout) => {
+          try {
+            resolve(error ? {} : JSON.parse(stdout));
+          } catch {
+            // An older Calkit, which can't say
+            resolve({});
+          }
+        },
+      ),
+    );
+    const found = status.extension_browsers;
+    const url = status.extension_url;
+    const browser = status.default_browser;
+    const missing =
+      found?.length === 0
+        ? "Calkit browser extension not installed"
+        : found && browser && !found.includes(browser)
+        ? `Calkit browser extension not installed in default browser (${browser})`
+        : undefined;
+    if (missing && url) {
+      const get = "Get extension";
+      void vscode.window.showWarningMessage(missing, get).then((picked) => {
+        if (picked === get) {
+          void vscode.env.openExternal(vscode.Uri.parse(url));
+        }
+      });
+    }
+    return status.installed === false ? [["browser-link", "install"]] : [];
+  };
+  // Link a document in the project to an Overleaf project, new or existing,
+  // pushing its folder's files there
+  const linkDocument = async (
+    root: string,
+    target: string,
+    mode?: "new" | "existing",
+  ): Promise<void> => {
+    const name = path.posix.basename(target);
+    const folder = path.posix.dirname(target);
+    const title = `Link ${name} to Overleaf`;
+    if (!mode) {
+      const picked = await vscode.window.showQuickPick(
+        [
+          { id: "new" as const, label: "New Overleaf project" },
+          { id: "existing" as const, label: "Existing Overleaf project" },
+        ],
+        { title, placeHolder: "Its folder's files are pushed there" },
+      );
+      if (!picked) {
+        return;
+      }
+      mode = picked.id;
+    }
+    // A document at the top of the project shares its folder with
+    // everything else, all of which would go to Overleaf, which is only
+    // wanted when the project is the document
+    if (folder === ".") {
+      const files = await new Promise<string[]>((resolve) =>
+        execFile("git", ["ls-files"], { cwd: root }, (error, stdout) =>
+          resolve(error ? [] : stdout.split("\n").filter(Boolean)),
+        ),
+      );
+      const other = files.find((f) => !f.endsWith(".tex") && f.includes("/"));
+      const proceed = "Sync whole project";
+      const answer = await vscode.window.showWarningMessage(
+        `${name} is at top of project, so whole project syncs with Overleaf`,
+        {
+          modal: true,
+          detail:
+            `All ${files.length} saved files go there` +
+            (other ? `, e.g., ${other}` : "") +
+            ". To sync only the document, move it and what it shows into " +
+            "its own folder, e.g., paper, first.",
+        },
+        proceed,
+      );
+      if (answer !== proceed) {
+        return;
+      }
+    }
+    let project = ["--new"];
+    if (mode === "existing") {
+      const url = await vscode.window.showInputBox({
+        title,
+        prompt: "Overleaf project URL",
+        placeHolder: "https://www.overleaf.com/project/...",
+        ignoreFocusOut: true,
+        validateInput: (value) =>
+          /overleaf\.com\/project\/\w+/.test(value)
+            ? undefined
+            : "Paste the URL of an Overleaf project",
+      });
+      if (!url) {
+        return;
+      }
+      project = [url.trim()];
+    }
+    await runSteps(
+      root,
+      [
+        ...(await getBrowserLinkSteps(root)),
+        ["overleaf", "link", folder, ...project, "--target", name],
+      ],
+      [],
+    );
+  };
   const withRoot =
     (run: (root: string, item?: SidebarItem) => unknown) =>
     (item?: SidebarItem) => {
@@ -512,6 +631,102 @@ export function registerOverleaf(
       }),
     ),
     vscode.commands.registerCommand(
+      "calkit-vscode.linkOverleaf",
+      // Takes the document's path in the project, or else the open one's
+      (texPath?: string) =>
+        withRoot(async (root) => {
+          const active = vscode.window.activeTextEditor?.document.uri.fsPath;
+          const target =
+            typeof texPath === "string"
+              ? texPath
+              : active?.endsWith(".tex")
+              ? path.relative(root, active).replace(/\\/g, "/")
+              : undefined;
+          if (!target) {
+            void vscode.window.showInformationMessage(
+              "Open LaTeX document to link",
+            );
+            return;
+          }
+          await linkDocument(root, target);
+        })(),
+    ),
+    vscode.commands.registerCommand(
+      "calkit-vscode.addOverleaf",
+      withRoot(async (root) => {
+        // Three different things, depending on where the document is now
+        const picked = await vscode.window.showQuickPick(
+          [
+            {
+              id: "new",
+              label: "$(add) New Overleaf project from document here",
+              description: "Push its folder to Overleaf",
+            },
+            {
+              id: "import",
+              label: "$(cloud-download) Existing Overleaf project, new here",
+              description: "Import its files into new folder",
+            },
+            {
+              id: "existing",
+              label: "$(link) Existing Overleaf project, for document here",
+              description: "Push its folder there",
+            },
+          ],
+          { title: "Add Overleaf project" },
+        );
+        if (!picked) {
+          return;
+        }
+        if (picked.id === "import") {
+          await vscode.commands.executeCommand("calkit-vscode.importOverleaf");
+          return;
+        }
+        // Documents, not the files they input
+        const found = await vscode.workspace.findFiles(
+          new vscode.RelativePattern(root, "**/*.tex"),
+          "**/{.calkit,_calkit,node_modules,.venv}/**",
+          500,
+        );
+        const documents = found
+          .map((uri) => path.relative(root, uri.fsPath).replace(/\\/g, "/"))
+          .filter((rel) => {
+            try {
+              return fs
+                .readFileSync(path.join(root, rel), "utf8")
+                .includes("\\documentclass");
+            } catch {
+              return false;
+            }
+          })
+          .sort();
+        if (documents.length === 0) {
+          void vscode.window.showInformationMessage(
+            "No LaTeX documents in project",
+          );
+          return;
+        }
+        const document = await vscode.window.showQuickPick(
+          documents.map((rel) => ({
+            label: path.posix.basename(rel),
+            description:
+              path.posix.dirname(rel) === "."
+                ? "top of project"
+                : path.posix.dirname(rel),
+            rel,
+          })),
+          { title: "Add Overleaf project", placeHolder: "Select document" },
+        );
+        if (document) {
+          await linkDocument(
+            root,
+            document.rel,
+            picked.id === "new" ? "new" : "existing",
+          );
+        }
+      }),
+    ),
+    vscode.commands.registerCommand(
       "calkit-vscode.importOverleaf",
       withRoot(async (root) => {
         const url = await vscode.window.showInputBox({
@@ -538,7 +753,10 @@ export function registerOverleaf(
         }
         await runSteps(
           root,
-          [["overleaf", "import", url.trim(), folder.trim()]],
+          [
+            ...(await getBrowserLinkSteps(root)),
+            ["overleaf", "import", url.trim(), folder.trim()],
+          ],
           [],
         );
       }),

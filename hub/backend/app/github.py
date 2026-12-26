@@ -5,6 +5,7 @@ import re
 import threading
 import time
 from datetime import datetime
+from typing import Any
 
 import jwt
 import requests
@@ -34,7 +35,7 @@ def _load_app_signing_key() -> bytes:
 # A GitHub repo's URL, as a project's git_repo_url may give it: over HTTPS
 # or HTTP, or SSH in either form, with or without ".git" and a trailing slash
 _GITHUB_REPO_URL = re.compile(
-    r"(?:https?://github\.com/|ssh://git@github\.com(?::22)?/"
+    r"(?:https?://(?:www\.)?github\.com/|ssh://git@github\.com(?::22)?/"
     r"|git@github\.com:)"
     r"([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9._][A-Za-z0-9._-]*?)"
     r"(?:\.git)?/?",
@@ -51,6 +52,42 @@ def parse_github_repo(url: str) -> str | None:
     if match is None or not match.group(2).strip("."):
         return None
     return f"{match.group(1)}/{match.group(2)}".lower()
+
+
+def repo_is_public(repo: str) -> bool | None:
+    """Whether anyone can read the GitHub repo *repo*, as "owner/repo", or
+    None if GitHub couldn't say.
+
+    Asked as Git asks, with no credentials, which the API's limit on
+    anonymous requests doesn't apply to, and cached briefly, since it's
+    asked on reads.
+    """
+    from app import cache
+
+    key = cache.make_key("github-repo-public", repo.lower())
+    cached = cache.get_json(key)
+    if isinstance(cached, bool):
+        return cached
+    try:
+        with requests.get(
+            f"https://github.com/{repo}.git/info/refs",
+            params={"service": "git-upload-pack"},
+            timeout=10,
+            stream=True,
+        ) as resp:
+            status = resp.status_code
+    except requests.RequestException:
+        return None
+    # GitHub answers a private repo as it does a missing one, asking for
+    # credentials
+    if status == 200:
+        public = True
+    elif status in (401, 403, 404):
+        public = False
+    else:
+        return None
+    cache.set_json(key, public, ttl=600)
+    return public
 
 
 def create_app_token() -> str:
@@ -266,3 +303,48 @@ def resolve_email(access_token: str) -> tuple[str, bool]:
     if not email:
         raise HTTPException(400, "Your GitHub account has no email address")
     return email, bool(chosen.get("verified"))
+
+
+API_URL = "https://api.github.com"
+
+
+def call_api(
+    method: str, path: str, token: str, **kwargs: Any
+) -> requests.Response:
+    """Call GitHub's REST API, raising a 502 if it can't be reached."""
+    try:
+        return requests.request(
+            method,
+            f"{API_URL}{path}",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json",
+            },
+            timeout=20,
+            **kwargs,
+        )
+    except requests.RequestException as e:
+        raise HTTPException(502, f"Couldn't reach GitHub: {e}")
+
+
+def get_app_write_token(repo: str) -> str:
+    """A token from Calkit's GitHub App that can write only contents and
+    pull requests to a repo, e.g., for someone without a GitHub account
+    sent a link, or a 409 saying why there isn't one."""
+    owner, name = repo.split("/", 1)
+    try:
+        return get_app_installation_token(
+            owner,
+            name,
+            permissions={"contents": "write", "pull_requests": "write"},
+        )
+    except GitHubAppNotConfigured:
+        raise HTTPException(409, "Saving isn't set up on this hub")
+    except HTTPException as e:
+        if "returned 404" in str(e.detail):
+            raise HTTPException(
+                409, f"Calkit's GitHub App isn't installed on {repo}"
+            )
+        raise HTTPException(
+            409, f"Calkit's GitHub App can't write pull requests to {repo}"
+        )

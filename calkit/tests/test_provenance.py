@@ -69,6 +69,8 @@ def test_source_from_location():
         "doi:10.5281/zenodo.18038227",
         "https://doi.org/10.5281/zenodo.18038227",
         "https://dx.doi.org/10.5281/zenodo.18038227",
+        "https://www.doi.org/10.5281/zenodo.18038227",
+        "doi: 10.5281/zenodo.18038227",
     ]:
         assert source_from_location(written) == {
             "doi": "10.5281/zenodo.18038227"
@@ -209,8 +211,16 @@ def test_zenodo_record_urls_are_read_as_dois():
         "http://zenodo.org/records/18038227",
         "https://www.zenodo.org/records/18038227",
         "https://zenodo.org/records/18038227/files/data.csv",
+        "https://zenodo.org/records/18038227?preview=1",
+        "zenodo.org/record/18038227",
+        # Links to all versions, which redirect to the latest
+        "https://zenodo.org/doi/10.5281/zenodo.18038227",
     ]:
         assert source_from_location(url) == doi, url
+    # A record ID is all digits
+    assert source_from_location("https://zenodo.org/records/123abc") == {
+        "url": "https://zenodo.org/records/123abc"
+    }
     # Written as a DOI it already worked, and still does
     assert source_from_location("https://doi.org/10.5281/zenodo.18038227") == (
         doi
@@ -960,6 +970,12 @@ def test_has_provenance():
     )
     assert not has_provenance({"path": "figures/plot.pdf"})
     assert has_provenance({"path": "figures/plot.png", "stage": "plot"})
+    # Or the stage is found from the pipeline's outputs
+    ck_info = {
+        "pipeline": {"stages": {"plot": {"outputs": ["figures/a.pdf"]}}}
+    }
+    assert has_provenance({"path": "figures/a.pdf"}, ck_info)
+    assert not has_provenance({"path": "figures/b.pdf"}, ck_info)
     assert has_provenance(
         {"path": "figures/plot.png", "imported_from": {"doi": "10.1/x"}}
     )
@@ -1218,6 +1234,17 @@ def test_get_import_info():
     assert get_import_info({"git_repo_url": "git@github.com:a/b"}) == {
         "git_repo_url": "git@github.com:a/b"
     }
+    # A bare domain is a website, as people write one, but a word isn't
+    assert get_import_info({"url": "example.com/data.csv"}) == {
+        "url": "https://example.com/data.csv"
+    }
+    assert get_import_info({"url": "data"}) == {}
+    # Nor is a file name
+    for path in ["data.csv", "results/fit.json", "Figure.PNG", "a.b.tar"]:
+        assert get_import_info({"url": path}) == {}, path
+    assert get_import_info({"url": "data.example.org"}) == {
+        "url": "https://data.example.org"
+    }
 
 
 def test_get_path_provenance():
@@ -1282,6 +1309,11 @@ def test_get_path_provenance():
                         }
                     ],
                 },
+                "notes": {
+                    "kind": "markdown",
+                    "target_path": "docs/notes.md",
+                    "pdf": {"environment": "tex"},
+                },
             }
         },
     }
@@ -1312,12 +1344,33 @@ def test_get_path_provenance():
                 "deps": ["figures/plot.png"],
                 "outs": ["paper/figures/plot.png"],
             },
+            # What the Markdown stage generates for its PDF
+            "notes/pdf": {
+                "cmd": "calkit latex from-markdown docs/notes.md",
+                "deps": ["docs/notes.md"],
+                "outs": ["docs/notes.pdf"],
+            },
             "fit": {
                 "cmd": "calkit nb execute nbs/fit.ipynb",
                 "deps": [".calkit/notebooks/cleaned/nbs/fit.ipynb"],
                 "outs": [
                     ".calkit/notebooks/outputs/nbs/fit.ipynb/values.json"
                 ],
+            },
+            # What compiling makes for an iterated stage detecting its
+            # inputs
+            "each/detect-inputs": {
+                "cmd": "calkit detect stage-inputs each",
+                "deps": ["scripts/each.py", "data/downloaded"],
+                "outs": [".calkit/detected-inputs/each/a.json"],
+            },
+            "each[a]": {
+                "cmd": "python scripts/each.py a",
+                "deps": [
+                    ".calkit/detected-inputs/each/a.json",
+                    "scripts/each.py",
+                ],
+                "outs": ["figures/each/a.png"],
             },
         }
     }
@@ -1343,6 +1396,7 @@ def test_get_path_provenance():
                 "analyze": {"status": "up-to-date"},
                 "copy-figs": {"status": "up-to-date"},
                 "fit": {"status": "up-to-date"},
+                "each@a": {"status": "stale"},
             },
             is_file=lambda p: p in files,
             is_dir=lambda p: p == "data/downloaded",
@@ -1361,6 +1415,11 @@ def test_get_path_provenance():
     assert metrics["inputs"] == ["data/raw.csv", "data/downloaded"]
     assert metrics["stage_status"] == {"status": "up-to-date"}
     assert [g["path"] for g in metrics["gaps"]] == ["data/raw.csv"]
+    # One an item's own stage makes is made by the item
+    each = get("figures/each/a.png")
+    assert each["stage"] == "each@a"
+    assert each["stage_status"] == {"status": "stale"}
+    assert each["inputs"] == ["scripts/each.py"]
     # Nor the environment a script declares
     assert get("results/plot.json")["inputs"] == ["data/raw.csv"]
     assert get("results/metrics.json", key="nope")["value_error"] == (
@@ -1398,7 +1457,21 @@ def test_get_path_provenance():
     imported = get("data/downloaded/a.csv")
     assert imported["origin_url"] == "https://x.org/d"
     assert imported["origin_path"] == "data/downloaded"
-    assert imported["input_to_stages"] == ["analyze"]
+    # What detecting a stage's inputs reads, the stage does
+    assert imported["input_to_stages"] == ["analyze", "each"]
+    # What the stages reading it make, e.g., a figure from this data, but
+    # not the inputs they're detected to read
+    assert imported["used_in"] == [
+        {"path": "results/metrics.json", "stage": "analyze"},
+        {"path": "figures/plot.png", "stage": "analyze"},
+        {"path": "figures/each/a.png", "stage": "each"},
+    ]
+    assert get("results/plot.json")["used_in"] == []
+    # A generated stage's output is described by the stage it's from
+    notes = get("docs/notes.pdf")
+    assert notes["stage"] == "notes/pdf"
+    assert notes["stage_kind"] == "markdown"
+    assert notes["source"] == "docs/notes.md"
     # Something nothing makes or records is a gap itself
     assert [g["path"] for g in get("data/raw.csv")["gaps"]] == ["data/raw.csv"]
     assert not get("missing.png")["exists"]

@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 from pathlib import Path
 from unittest import mock
@@ -25,11 +26,12 @@ def test_set_env_vars_keeps_user_home(monkeypatch, tmp_path):
     # Registered so they're restored afterwards, since set_env_vars writes
     # to os.environ directly
     monkeypatch.delenv(calkit.config.USER_HOME_ENV_VAR, raising=False)
+    monkeypatch.delenv("DOCKER_CONFIG", raising=False)
     monkeypatch.setenv("HOME", os.environ.get("HOME", user_home))
     monkeypatch.setenv("USERPROFILE", os.environ.get("USERPROFILE", user_home))
     monkeypatch.setenv("CALKIT_TEST_OTHER", "0")
     # A project pointing the home directory elsewhere doesn't move Calkit's
-    # own config with it
+    # own config with it, or Docker's
     calkit.set_env_vars(
         {"env_vars": {"HOME": project_home, "USERPROFILE": project_home}}
     )
@@ -38,8 +40,34 @@ def test_set_env_vars_keeps_user_home(monkeypatch, tmp_path):
     assert calkit.config.get_config_yaml_fpath().startswith(user_home)
     # Env vars that leave the home directory alone don't set it
     monkeypatch.delenv(calkit.config.USER_HOME_ENV_VAR)
+    monkeypatch.delenv("DOCKER_CONFIG", raising=False)
+    monkeypatch.setenv("HOME", user_home)
+    monkeypatch.setenv("USERPROFILE", user_home)
     calkit.set_env_vars({"env_vars": {"CALKIT_TEST_OTHER": "1"}})
     assert calkit.config.USER_HOME_ENV_VAR not in os.environ
+    assert "DOCKER_CONFIG" not in os.environ
+    # Docker's config stays with the user too, if they have one and haven't
+    # pointed Docker elsewhere
+    for name, has_docker, preset in [
+        ("a", False, None),
+        ("b", True, None),
+        ("c", True, "/elsewhere"),
+    ]:
+        fake_home = str(tmp_path / name)
+        docker_config = os.path.join(fake_home, ".docker")
+        os.makedirs(docker_config if has_docker else fake_home)
+        monkeypatch.setenv("HOME", fake_home)
+        monkeypatch.setenv("USERPROFILE", fake_home)
+        monkeypatch.delenv(calkit.config.USER_HOME_ENV_VAR, raising=False)
+        if preset is None:
+            monkeypatch.delenv("DOCKER_CONFIG", raising=False)
+        else:
+            monkeypatch.setenv("DOCKER_CONFIG", preset)
+        calkit.set_env_vars(
+            {"env_vars": {"HOME": project_home, "USERPROFILE": project_home}}
+        )
+        expected = preset or (docker_config if has_docker else None)
+        assert os.environ.get("DOCKER_CONFIG") == expected
 
 
 def test_find_project_dirs():
@@ -245,6 +273,26 @@ def test_is_tty(monkeypatch: pytest.MonkeyPatch) -> None:
     if sys.platform != "win32":
         monkeypatch.setattr(sys, "stdin", tty)
         assert calkit.core.is_tty()
+    # A calkit run stage's output reaches the terminal through a pipe, which
+    # counts when run says so, but not when the stage sends it elsewhere
+    if sys.platform == "win32":
+        return
+    monkeypatch.delenv(calkit.core.RUN_TERMINAL_ENV, raising=False)
+    read_fd, write_fd = os.pipe()
+    with (
+        os.fdopen(read_fd),
+        os.fdopen(write_fd, "w") as pipe,
+        open(os.devnull, "w") as file,
+    ):
+        monkeypatch.setattr(sys, "stdout", pipe)
+        assert not calkit.core.is_tty()
+        monkeypatch.setenv(calkit.core.RUN_TERMINAL_ENV, "1")
+        assert calkit.core.is_tty()
+        monkeypatch.setattr(sys, "stdout", file)
+        assert not calkit.core.is_tty()
+        monkeypatch.setattr(sys, "stdout", pipe)
+        monkeypatch.setattr(sys, "stdin", file)
+        assert not calkit.core.is_tty()
 
 
 def test_is_mintty() -> None:
@@ -279,6 +327,24 @@ def test_is_mintty() -> None:
                 assert calkit.core.is_mintty(client) is expected, name
         finally:
             _winapi.CloseHandle(server)
+
+
+def test_save_calkit_info_keeps_line_endings(tmp_dir):
+    # On Windows, writing calkit.yaml in text mode turned an LF file's
+    # every line into CRLF, so the whole file showed as changed
+    info = {"name": "p", "owner": "o"}
+    for newline in (b"\n", b"\r\n"):
+        with open("calkit.yaml", "wb") as f:
+            f.write(b"name: p" + newline)
+        calkit.save_calkit_info(info)
+        with open("calkit.yaml", "rb") as f:
+            raw = f.read()
+        assert raw.replace(b"\r\n", b"\n").count(b"\n") == 2
+        if newline == b"\n":
+            assert b"\r" not in raw
+        else:
+            assert raw.count(b"\r\n") == 2
+        assert calkit.load_calkit_info() == info
 
 
 def test_save_calkit_info_preserves_unicode(tmp_dir):
@@ -700,6 +766,213 @@ def test_check_requirements_checks_machine_properties(tmp_dir):
     assert calkit.check_system_deps is calkit.check_requirements
 
 
+def test_check_requirements_reports_how_each_is_met(
+    tmp_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shutil
+
+    import calkit.conda
+    import calkit.matlab
+
+    # Conda off the PATH, where Calkit finds it anyway
+    home = tmp_dir / "home"
+    conda_path = home / "miniforge3" / "bin" / "conda"
+    conda_path.parent.mkdir(parents=True)
+    conda_path.touch()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setattr(
+        calkit.conda, "find_conda_exe", lambda: str(conda_path)
+    )
+    # LibreOffice on the PATH, as a binary named otherwise
+    bin_dir = tmp_dir / "bin"
+    bin_dir.mkdir()
+    soffice_path = bin_dir / (
+        "soffice.bat" if sys.platform == "win32" else "soffice"
+    )
+    soffice_path.touch(mode=0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    soffice = calkit.docx.find_soffice()
+    assert soffice is not None
+    path_root = tmp_dir / "app"
+    path_root.mkdir()
+    monkeypatch.setenv("CK_SECRET", "hunter2")
+    monkeypatch.setenv("CK_APP_ROOT", str(path_root))
+    # A MATLAB release with a product, installed where Calkit finds it
+    matlab_root = tmp_dir / "MATLAB_R2025b"
+    (matlab_root / "appdata" / "products").mkdir(parents=True)
+    (matlab_root / "VersionInfo.xml").write_text(
+        "<x>\n  <release>R2025b</release>\n</x>\n"
+    )
+    (
+        matlab_root
+        / "appdata"
+        / "products"
+        / "Optimization Toolbox 25.2 common.xml"
+    ).touch()
+    monkeypatch.setattr(
+        calkit.matlab, "find_installs", lambda: {"R2025b": str(matlab_root)}
+    )
+    # The one on the PATH, which is what a stage running 'matlab' gets
+    monkeypatch.setattr(
+        calkit.matlab, "get_path_root", lambda: str(matlab_root)
+    )
+    monkeypatch.setattr(
+        calkit.matlab,
+        "get_product_names",
+        lambda release: {"Optimization_Toolbox", "Simulink"},
+    )
+    system_info = {
+        "cpu_count": 8,
+        "memory_gb": 15.5,
+        "os": "Linux",
+        "machine_id": "abc123",
+        "git_version": "git version 2.39.5",
+    }
+    requirements = [
+        "calkit>=0.1",
+        "conda",
+        "libreoffice",
+        "git>=2.30",
+        {"kind": "env-var", "name": "CK_SECRET"},
+        {"kind": "env-var-path", "name": "CK_APP_ROOT"},
+        {"kind": "cpu-count", "min": 2},
+        {"kind": "memory-gb", "min": 8, "max": 64},
+        {"kind": "os", "equals": ["linux", "darwin"]},
+        {"kind": "machine-id", "equals": "abc123"},
+        {"kind": "setup", "name": "ok", "check_command": "true"},
+        {
+            "kind": "matlab",
+            "release": "r2025B",
+            "products": ["Optimization Toolbox"],
+        },
+    ]
+
+    def check(checked: dict | None = None) -> list[str]:
+        lines: list[str] = []
+        calkit.check_requirements(
+            requirements=requirements,
+            system_info=system_info,
+            interactive=False,
+            checked=checked,
+            report=lines.append,
+        )
+        return lines
+
+    lines = check()
+    assert lines == [
+        "cpu-count: 8 (min 2)",
+        "memory-gb: 15.5 (min 8, max 64)",
+        "os: Linux (equals 'linux' or 'darwin')",
+        "machine-id: matches",
+        "CK_SECRET: set",
+        f"CK_APP_ROOT: {path_root}",
+        f"calkit: {calkit.__version__}",
+        "conda: "
+        + os.path.join("~", "miniforge3", "bin", "conda")
+        + " (not on PATH)",
+        f"libreoffice: {soffice}",
+        f"git: {shutil.which('git')} (2.39.5)",
+        "matlab: R2025b with Optimization Toolbox",
+        "ok: passed",
+    ]
+    # A secret's value is never shown, nor a machine's raw ID
+    assert not any("hunter2" in line or "abc123" in line for line in lines)
+    # A setup step's last pass is reused from the cache
+    cached = check()[-1]
+    assert cached.startswith("ok: passed ") and cached.endswith(
+        " ago (cached)"
+    )
+    # One checked before, e.g., for another stage, says so
+    checked: dict = {}
+    assert check(checked) == lines[:-1] + [cached]
+    assert check(checked) == [
+        f"{name}: checked above"
+        for name in [
+            "cpu-count",
+            "memory-gb",
+            "os",
+            "machine-id",
+            "CK_SECRET",
+            "CK_APP_ROOT",
+            "calkit",
+            "conda",
+            "libreoffice",
+            "git",
+            "matlab",
+            "ok",
+        ]
+    ]
+    # MATLAB without a release or product needed is said, as are a release
+    # and products on another kind
+    for req, message in [
+        (
+            {"kind": "matlab", "release": "R2019a"},
+            "MATLAB on the PATH is R2025b, not R2019a",
+        ),
+        (
+            {"kind": "matlab", "products": ["Simulink"]},
+            "MATLAB R2025b on the PATH doesn't have Simulink",
+        ),
+        ({"name": "git", "release": "R2025b"}, "only a 'matlab' one"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            calkit.check_requirements(
+                requirements=[req], system_info=system_info, interactive=False
+            )
+    # Products named in any case are found when they can't be checked,
+    # e.g., offline
+    monkeypatch.setattr(calkit.matlab, "get_product_names", lambda r: None)
+    calkit.check_requirements(
+        requirements=[
+            {"kind": "matlab", "products": ["optimization toolbox"]}
+        ],
+        system_info=system_info,
+        interactive=False,
+    )
+    # A wrapper script is asked its release, and its products trusted
+    wrapper_root = tmp_dir / "wrapper"
+    monkeypatch.setattr(
+        calkit.matlab, "get_path_root", lambda: str(wrapper_root)
+    )
+    monkeypatch.setattr(
+        calkit.matlab, "ask_release", lambda exe, use_cache=True: "R2024b"
+    )
+    calkit.check_requirements(
+        requirements=[
+            {"kind": "matlab", "release": "R2024b", "products": ["Simulink"]}
+        ],
+        system_info=system_info,
+        interactive=False,
+    )
+    # One installed elsewhere doesn't count, though where it is is said
+    monkeypatch.setattr(calkit.matlab, "get_path_root", lambda: None)
+    with pytest.raises(ValueError) as e:
+        calkit.check_requirements(
+            requirements=[{"kind": "matlab"}],
+            system_info={},
+            interactive=False,
+        )
+    assert "MATLAB isn't on the PATH; add " + str(matlab_root / "bin") in str(
+        e.value
+    )
+    # Git, which a project always needs, isn't checked twice when declared,
+    # however it's written
+    for git_req in [
+        "git>=2.30",
+        {"kind": "app", "name": "git", "version_spec": ">=2.30"},
+        {"git": {"version_spec": ">=2.30"}},
+    ]:
+        lines = []
+        calkit.check_requirements(
+            ck_info={"requirements": [git_req]},
+            system_info=system_info,
+            interactive=False,
+            report=lines.append,
+        )
+        assert lines == [f"git: {shutil.which('git')} (2.39.5)"]
+
+
 @pytest.mark.skipif(
     sys.platform == "win32", reason="Fakes an app with a shell script"
 )
@@ -882,6 +1155,19 @@ def test_check_app_version():
     check_app_version("git", "2.39.5", system_info=info)
     with pytest.raises(ValueError, match="but '>=3' is required"):
         check_app_version("git", ">=3", system_info=info)
+    # A recorded version is judged against a spec the same way, with None
+    # for one that can't be compared
+    assert calkit.version_meets("3.14", ">=3.8")
+    assert calkit.version_meets("3.1", ">=3.8") is False
+    assert calkit.version_meets("2.39.5", "2.39.5")
+    assert calkit.version_meets("found", ">=1") is None
+    # A development build meets what its release does, and what names it
+    assert calkit.version_meets("0.55.1.dev5+gd338009f0", ">=0.38")
+    assert calkit.version_meets("0.53.2.dev3", "==0.53.2.dev3")
+    assert calkit.version_meets("0.53.2.dev3", "0.53.2")
+    assert calkit.version_meets("0.53.2.dev3", ">=0.54") is False
+    with pytest.raises(ValueError):
+        calkit.version_meets("1.0", ">>1")
     # An unreadable version is reported rather than failed, since plenty of
     # tools don't answer --version in any parseable way
     check_app_version("mystery", ">=1", system_info={}, probe_locally=False)
@@ -895,7 +1181,7 @@ def test_check_app_version():
         calls.append((cmd, kwargs))
         if cmd[0] == "hangs":
             raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
-        if cmd[0] == "java":
+        if "java" in cmd:
             return subprocess.CompletedProcess(
                 cmd, 0, stdout="", stderr='java version "1.8.0_402"\n'
             )
@@ -903,7 +1189,11 @@ def test_check_app_version():
             cmd, 0, stdout="25.1.0.2943329 (R2025a)\n"
         )
 
-    with mock.patch("calkit.core.subprocess.run", fake_run):
+    path_root = "calkit.matlab.get_path_root"
+    with (
+        mock.patch("calkit.core.subprocess.run", fake_run),
+        mock.patch(path_root, lambda: None),
+    ):
         assert calkit.get_dep_version("matlab") == "25.1.0.2943329 (R2025a)"
         assert calkit.get_dep_version("hangs") is None
         # Some tools print their version to stderr
@@ -911,8 +1201,33 @@ def test_check_app_version():
         check_app_version("matlab", ">=25", system_info={})
     assert calls[0][0] == ["matlab", "-batch", "disp(version)"]
     assert calls[1][0] == ["hangs", "--version"]
+    # One in an environment is asked there, without reading this machine's
+    xenv = ["calkit", "xenv", "-n", "img", "--no-check", "--"]
+    with (
+        mock.patch("calkit.core.subprocess.run", fake_run),
+        mock.patch(path_root, lambda: "/nowhere"),
+    ):
+        assert calkit.get_dep_version("java", env_name="img") == (
+            'java version "1.8.0_402"'
+        )
+        assert calkit.get_dep_version("matlab", env_name="img") == (
+            "25.1.0.2943329 (R2025a)"
+        )
+    assert calls[-2][0] == xenv + ["java", "--version"]
+    assert calls[-1][0] == xenv + ["matlab", "-batch", "disp(version)"]
     assert all(kw["stdin"] is subprocess.DEVNULL for _, kw in calls)
     assert all(kw["timeout"] for _, kw in calls)
+    # MATLAB installed is read where it's installed, without starting it
+    with tempfile.TemporaryDirectory() as root:
+        with open(os.path.join(root, "VersionInfo.xml"), "w") as f:
+            f.write(
+                "<x><version>25.2.0.3177638</version><release>R2025b"
+                "</release><description>Update 5</description></x>"
+            )
+        with mock.patch(path_root, lambda: root):
+            assert calkit.get_dep_version("matlab") == (
+                "25.2.0.3177638 (R2025b) Update 5"
+            )
 
 
 def test_check_dep_exists_conda_off_path(monkeypatch, tmp_path):
@@ -936,7 +1251,11 @@ def test_check_dep_exists_conda_off_path(monkeypatch, tmp_path):
     import calkit.office
 
     for found in [True, False]:
-        monkeypatch.setattr(calkit.office, "app_installed", lambda app: found)
+        monkeypatch.setattr(
+            calkit.office,
+            "find_app_path",
+            lambda app: f"/Applications/{app}.app" if found else None,
+        )
         monkeypatch.setattr(
             calkit.docx,
             "find_soffice",
@@ -1344,6 +1663,16 @@ def test_get_auto_ignore_path():
     )
     assert calkit.get_auto_ignore_path("notebooks/fade.ipynb") is None
     assert calkit.get_auto_ignore_path("notes/.ipynb_checkpoints.md") is None
+    # Office and LibreOffice lock files take one line wherever they are
+    assert calkit.get_auto_ignore_path("~$paper.docx") == "~$*"
+    assert calkit.get_auto_ignore_path("talks/a/~$deck.pptx") == "~$*"
+    assert (
+        calkit.get_auto_ignore_path("data/.~lock.results.xlsx#") == ".~lock.*#"
+    )
+    assert calkit.get_auto_ignore_path("talks/deck.pptx") is None
+    assert calkit.get_auto_ignore_path("notes/a~$b.txt") is None
+    assert calkit.get_auto_ignore_path("~$dir/deck.pptx") is None
+    assert calkit.get_auto_ignore_path("data/.~lock.results.xlsx") is None
 
 
 def _git(*args: str, cwd: str = ".") -> str:
@@ -1684,3 +2013,20 @@ def test_write_text(tmp_dir):
     calkit.write_text("lf.md", "é\n")
     with open("lf.md", "rb") as f:
         assert f.read() == "é\n".encode("utf-8")
+
+
+def test_normalize_git_url():
+    # Every way of writing a GitHub repo, credentials and all, is its plain
+    # HTTPS URL
+    for url in [
+        "git@github.com:o/r.git",
+        "ssh://git@github.com/o/r.git",
+        "git://github.com/o/r.git/",
+        "https://x-access-token:abc@github.com/o/r.git",
+        "http://www.github.com/o/r/",
+        "https://github.com/o/r",
+    ]:
+        assert calkit.normalize_git_url(url) == "https://github.com/o/r", url
+    # Another host's is left as it is
+    url = "https://gitlab.com/o/r.git"
+    assert calkit.normalize_git_url(url) == url

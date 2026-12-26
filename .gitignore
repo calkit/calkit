@@ -9,7 +9,7 @@ site
 .coverage*
 coverage.xml
 import.log
-tsconfig.tsbuildinfo
+*.tsbuildinfo
 jupyterlab-ext/lib
 node_modules
 .yarn

@@ -285,7 +285,7 @@ def test_check_env_kernel_julia(tmp_dir):
         ],
         capture_output=True,
     )
-    assert res.returncode == 0
+    assert res.returncode == 0, res.stderr.decode()[-3000:]
 
 
 @pytest.mark.xdist_group("texlive")

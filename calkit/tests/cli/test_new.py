@@ -2331,6 +2331,33 @@ def test_new_release(tmp_dir, monkeypatch, httpserver):
     result = subprocess.run(["calkit", "rm", "release", "v0.1.0"])
     assert result.returncode != 0
     assert list(calkit.load_calkit_info()["releases"]) == ["v0.1.0"]
+    # A file of no kind Calkit can tell is archived with none, titled for
+    # the project and its path
+    with open("notes.txt", "w") as f:
+        f.write("hello\n")
+    subprocess.check_call(["git", "add", "notes.txt"])
+    subprocess.check_call(["git", "commit", "-m", "Add notes"])
+    httpserver.clear_log()
+    subprocess.check_call(
+        [
+            "calkit",
+            "new",
+            "release",
+            "notes.txt",
+            "--name",
+            "notes-v1",
+            "--draft",
+            "--no-github",
+        ]
+    )
+    assert calkit.load_calkit_info()["releases"]["notes-v1"]["kind"] is None
+    metadata_sent = [
+        body["metadata"]
+        for request, _ in httpserver.log
+        if (body := request.get_json(silent=True)) and "metadata" in body
+    ]
+    assert metadata_sent[0]["resource_type"] == {"id": "other"}
+    assert metadata_sent[0]["title"].endswith(": notes.txt")
 
 
 def test_new_internal_release(tmp_dir):
@@ -2453,10 +2480,12 @@ def test_new_internal_release(tmp_dir):
     release = calkit.load_calkit_info()["releases"]["v3"]
     assert release["kind"] == "figure"
     assert release["stored_path"] == ".calkit/releases/v3/test-project-v3.png"
-    # A path that isn't a defined artifact should fail kind detection
+    # A path of no kind Calkit can tell is released with none
     with open("notes.txt", "w") as f:
         f.write("hello\n")
-    result = subprocess.run(
+    subprocess.check_call(["git", "add", "notes.txt"])
+    subprocess.check_call(["git", "commit", "-m", "Add notes"])
+    subprocess.check_call(
         [
             "calkit",
             "new",
@@ -2466,15 +2495,12 @@ def test_new_internal_release(tmp_dir):
             "--name",
             "v4",
             "--no-push",
-        ],
-        capture_output=True,
-        text=True,
+        ]
     )
-    assert result.returncode != 0
-    assert "Could not determine release kind" in result.stderr
-    # ...but passing --kind explicitly bypasses detection for such paths
-    subprocess.check_call(["git", "add", "notes.txt"])
-    subprocess.check_call(["git", "commit", "-m", "Add notes"])
+    release = calkit.load_calkit_info()["releases"]["v4"]
+    assert release["kind"] is None
+    assert release["stored_path"] == ".calkit/releases/v4/test-project-v4.txt"
+    # ...unless --kind gives one
     subprocess.check_call(
         [
             "calkit",

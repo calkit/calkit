@@ -5812,18 +5812,10 @@ def new_release(
                 pathlib.Path(path).as_posix(),
             )
         if release_kind is None:
-            # Several paths are of no one kind
+            # Several paths are of no one kind, and neither is one Calkit
+            # can't tell the kind of
             if len(paths or []) > 1:
                 detected_kind = None
-            # A file of no kind Calkit knows is only released to GitHub,
-            # as it is
-            if detected_kind is None and not to_github:
-                raise_error(
-                    f"Could not determine release kind for path '{path}'; "
-                    "define it in calkit.yaml as a dataset, figure, "
-                    "publication, presentation, or software artifact, or "
-                    "pass --kind"
-                )
             release_kind = detected_kind
     if release_kind is not None and release_kind not in [
         "project",
@@ -6254,26 +6246,33 @@ def new_release(
             else:
                 typer.echo(f"Copying {path} into {release_files_dir}")
                 shutil.copy2(path, release_files_dir)
-            # Check that this artifact actually exists
-            artifact_key = (
-                "software"
-                if release_kind == "software"
-                else f"{release_kind}s"
-            )
-            artifacts = ck_info.get(artifact_key, [])
             title = None
             artifact = None
-            for a in artifacts:
-                if a.get("path") == path:
-                    artifact = a
-                    title = artifact.get("title")
-                    break
-            if artifact is None:
-                raise_error(
-                    f"{release_kind} at {path} not defined in calkit.yaml"
+            if release_kind is None:
+                # Not an artifact calkit.yaml gives a title, so the record
+                # is titled for the project and the path
+                project_title = ck_info.get(
+                    "title"
+                ) or calkit.detect_project_name(prepend_owner=False)
+                title = f"{project_title}: {path}"
+            else:
+                # Check that this artifact actually exists
+                artifact_key = (
+                    "software"
+                    if release_kind == "software"
+                    else f"{release_kind}s"
                 )
-            if title is None:
-                raise_error(f"{release_kind} at {path} has no title")
+                for a in ck_info.get(artifact_key, []):
+                    if a.get("path") == path:
+                        artifact = a
+                        title = artifact.get("title")
+                        break
+                if artifact is None:
+                    raise_error(
+                        f"{release_kind} at {path} not defined in calkit.yaml"
+                    )
+                if title is None:
+                    raise_error(f"{release_kind} at {path} has no title")
             release_readme = calkit.releases.create_release_readme(
                 release_kind=release_kind,
                 name=name,

@@ -325,8 +325,9 @@ release to an archival service as above.
 Unless the whole project is released, i.e., with `.` as the path,
 it isn't marked as the repo's latest release;
 add `--github-latest` to mark it.
-A release of several paths, or of a file Calkit can't tell the kind of,
-is recorded with no kind, unless `--kind` gives one.
+A release of several paths is recorded with no kind,
+as is any release of a file Calkit can't tell the kind of,
+unless `--kind` gives one.
 
 Calkit uses the GitHub token from `calkit config set github_token`,
 the `GITHUB_TOKEN` environment variable,

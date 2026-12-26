@@ -313,21 +313,21 @@ so a deck in a fork, a renamed project,
 or a project started from a template still shows its own files,
 and updating it rewrites them,
 along with any relative ones, to name the project as it is now.
-Exporting always reads the project the stage is in,
-but updating the deck itself first checks that it's from that project,
+A project is taken for the one a link names if it has that name,
+is in the same repo, or has a commit the shape is from,
 since paths like `figures/plot.png` are common to many projects.
 
-A deck updated outside its project is filled from a checkout of it,
-or else from its hub, but only if that's the one in use,
+A deck can show things from several projects, each updated from its own:
+the project the deck is in or updated from, if that's the one,
+or else a checkout on this machine,
+or else its hub, but only if that's the one in use,
 since anyone can make a deck that names any hub.
-
-Links to other projects are refused until they're built.
-In a project, they'd be read through an `imported_from` entry pinning the
-other project at a commit, made when the component is inserted,
-so the pin shows in `calkit.yaml` rather than inside the deck,
-and staleness shows across projects as it does for any import.
-A deck in no project would read the latest from a local checkout
-or the hub, as one kept outside its project does.
+One that can't be reached is left as it is and named,
+without stopping the rest.
+An export fills in only what's from the stage's own project,
+and leaves the rest as the deck shows it,
+so a `calkit run` never depends on another project being at hand;
+the deck itself, committed, is the pinned copy.
 
 ### Where a PowerPoint link is kept
 
@@ -382,6 +382,37 @@ the number.
 An entry whose text can't be found, e.g., edited away,
 is kept and reported rather than dropped.
 
+### Each shape records its version
+
+<!-- TODO: needs human review -->
+
+What each file was when a shape showed it is recorded on the shape,
+in a hidden `CALKIT_SOURCES` tag, a JSON object keyed by link, with:
+
+- `sha256`, the file's hash,
+  which is what says whether there's a newer version.
+  It isn't DVC's MD5, since the add-in's WebCrypto has no MD5.
+- `commit`, and `dirty`, whether the file differed from it,
+  by Git, or for a file DVC tracks,
+  by the hash in that commit's `dvc.lock` or `.dvc` file.
+- `git_repo_url` and `project_path`, the project's folder in the repo,
+  so it's found without a hub.
+
+It's on the shape, not the deck,
+since slides get copied between decks,
+and one deck can show several projects at different versions.
+It's rewritten only when the content changes,
+or a commit first has that content,
+so an unrelated commit doesn't change the deck.
+
+A newer version and an out-of-date file are different things:
+the first is fixed by updating the deck,
+and the second by running the project's pipeline,
+so they're shown apart.
+DVC calls a stage out of date only when its own inputs changed,
+so provenance's `stale_stages` lists every stage from the first
+out-of-date one to the file, which is what has to run.
+
 ### Updating doesn't happen behind the person's back
 
 The deck is a source, often open in PowerPoint while the pipeline runs,
@@ -391,6 +422,7 @@ a `pptx-export` stage fills a copy before exporting,
 so its PDF is always current,
 and depends on the linked files, read from the deck and cached by its
 size and time, as a LaTeX stage reads its document.
+Nor does updating a deck run a pipeline without asking.
 Updating the deck itself is asked for:
 `calkit office update-pptx`, with the deck closed,
 or the add-in's update, with it open.
@@ -413,9 +445,9 @@ so one listed in `presentations`,
 or kept in Git or DVC with at least one link,
 is a component of its own, `deck:<path>`, with no stage,
 read through the same cache as the pipeline.
-It has no staleness, since nothing records when it was last filled;
-telling would mean filling a copy, as `update-pptx` does,
-which is too slow for the graph.
+It has no staleness in the graph,
+since telling means reading every file it shows,
+which `calkit office check-pptx` does.
 
 ### Components and links
 
@@ -462,8 +494,12 @@ It's a web page in PowerPoint's task pane, using Office.js.
   **In text** puts a value in a sentence and shows it right away,
   recorded in `CALKIT_VALUES` as above.
 - **Updating.**
-  Update all refreshes every linked shape,
+  Update all refreshes every linked shape from its own project,
   keeping each figure's position and width.
+  It first asks each project whether what's shown is out of date there,
+  and offers to run only the stages behind it,
+  one project at a time, so one failing leaves only its shapes as they are.
+  Projects not on this machine are checked on the hub, but not run.
   A figure's content hash is kept in a `CALKIT_FIGURE_SHA256` tag,
   so unchanged figures are skipped.
 - **Finding components.**
@@ -477,8 +513,9 @@ It's a web page in PowerPoint's task pane, using Office.js.
   Editing a figure means leaving the deck for its source,
   e.g., a notebook, or another deck it's exported from,
   and coming back to it updated, as with Overleaf.
-  Selecting a linked shape shows the stage that makes it and whether
-  it's stale, with Edit source, Run & update, and Update;
+  Selecting a linked shape shows its version, whether there's a newer
+  one, the stage that makes it, and whether that's out of date,
+  with Edit source, Run & update, and Update;
   a Project tab shows stale stages and unsaved files,
   with Save, which commits and pushes,
   and Add to pipeline, which adds a `pptx-export` stage for the deck.
@@ -559,6 +596,7 @@ which is still open.
 Not yet built:
 serving the add-in from the hub,
 which changes how the frontend image is built;
-telling which shapes in a deck are out of date without updating it,
-which needs the version each shows recorded on the shape;
+running another machine's projects, e.g., on GitHub Actions,
+to bring a deck up to date;
+locking a shape to a version from the add-in;
 and SVG figures, which need a PNG beside them for PowerPoint.

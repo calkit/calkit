@@ -319,6 +319,9 @@ Nothing is sent anywhere for Calkit's own purposes.
   `calkit://calkit.io/owner/name/figures/gain.png?kind=figure`, and for a
   picture,
   a hash of its contents, so an update can skip it if it's current.
+  They also record which version of the file it shows:
+  a hash of the file, and the commit and URL of the Git repo it's from,
+  without any credentials.
 
 ### What is sent, and where
 
@@ -329,6 +332,8 @@ which is calkit.io unless you chose another instance.
   the hub, signed in there.
 - **When you browse or update**: which projects you have, and the
   project's figures, values, and tables, asked for by project and path.
+  Updating also asks whether what the deck shows is out of date in its
+  project.
   Files are downloaded from the object storage your hub uses (Amazon S3 or
   Google Cloud Storage), using a short-lived signed link the hub issued.
 

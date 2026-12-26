@@ -100,8 +100,9 @@ so a named result isn't found as a value.
 Settings are encoded as in any URI, e.g., a format of `+.2f` is
 `format=%2B.2f`, and ones Calkit doesn't know are kept.
 Updating a deck rewrites its links to name its project as it is then.
-Links to other projects, e.g., from a slide copied out of another
-project's deck, aren't supported yet.
+A deck can show things from several projects,
+e.g., on a slide copied from another project's deck,
+and each is updated from its own.
 The same links work in [Google Slides](google-workspace.md).
 
 <!-- TODO: needs human review -->
@@ -122,6 +123,12 @@ calkit office update-pptx slides/deck.pptx
 
 which lists each linked shape it updated,
 and leaves the file alone if everything is already up to date.
+Each shape also records which version of its file it shows,
+i.e., the commit and Git repo it's from,
+so a deck, or one slide copied from it, can be traced from anywhere.
+Files with uncommitted changes are listed,
+since no commit has what the deck shows;
+save the project and update again to record one that does.
 Linked files that don't exist yet,
 e.g., because the stage making them hasn't run,
 are reported by name and slide.
@@ -129,17 +136,38 @@ are reported by name and slide.
 <!-- TODO: needs human review -->
 
 A deck kept outside its project, e.g., one that was emailed,
-is updated the same way, from any folder that isn't in a project.
-It's filled from its project on your machine, if it's there,
+is updated the same way, from any folder.
+Each shape is filled from its own project on your machine, if it's there,
 or else with what was last pushed to its hub,
 if that's the hub you use, logging in if the project isn't public.
-If neither has it, clone the project and run it again.
+Shapes from a project that neither has are left as they are, and listed;
+clone the project and run it again.
 
 A deck from another project isn't filled from the one you're in,
 since their files can have the same paths.
 To link a deck to the current project instead,
 e.g., in a fork, after renaming the project,
 or for a deck started from a template, use `--relink`.
+
+## Checking a deck
+
+<!-- TODO: needs human review -->
+
+To see where everything in a deck is from without changing it, run:
+
+```sh
+calkit office check-pptx slides/deck.pptx
+```
+
+For each linked shape, it shows the project and version it's from and:
+
+- **Newer version available**, if its file has changed since,
+  so updating the deck would change it.
+- **Out of date in its project**, with the stages to run,
+  if the file itself is behind what it's made from,
+  so its project's pipeline should run before the deck is updated.
+
+`--json` prints the same as JSON.
 
 ## Linking what a deck already shows
 
@@ -192,6 +220,19 @@ In the Calkit add-in's task pane:
   <!-- TODO: needs human review -->
   If its text is edited, Update says so rather than write over the edit;
   insert it again to link it.
+- **Update all** updates each shape from its own project,
+  as `calkit office update-pptx` does.
+  It first checks whether anything shown is out of date in its project,
+  e.g., "3 of 8 out of date in alice/wake".
+  **Run & update** runs only the stages behind those shapes,
+  in each project on this machine, and then updates the deck,
+  and **Update anyway** uses the files as they are.
+  Nothing runs without asking.
+  If what's shown isn't committed afterwards, **Save** saves its project
+  and records the commit.
+- Selecting a linked shape shows its project, version, and the stage that
+  makes it, whether there's a newer version,
+  and whether it's out of date in its project.
 - **Find components**, with a project on this machine, finds what the deck
   shows from the project as `calkit office link-pptx` does,
   for the deck as it's open, unsaved changes included,
@@ -219,6 +260,7 @@ so the PDF is exported again after any of them change,
 and they're put in place before it's exported,
 so it always shows the latest,
 even if the deck itself wasn't updated.
+Shapes from other projects are exported as the deck shows them.
 
 <!-- TODO: needs human review -->
 
@@ -234,8 +276,8 @@ as missing.
 A deck no stage exports is shown too, as edited in PowerPoint,
 if it's listed in `calkit.yaml`'s `presentations`,
 or kept in Git or DVC with at least one link.
-Whether such a deck's values are current isn't shown,
-since nothing records when it was last updated.
+Whether such a deck's values are current isn't shown;
+`calkit office check-pptx` says.
 
 <!-- TODO: needs human review -->
 

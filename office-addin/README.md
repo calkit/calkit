@@ -19,6 +19,8 @@ since Office.js can't make or read fields,
 and Calkit turns it into a field when it updates or exports the deck.
 With `calkit office link` running, it also works with projects on this
 machine, unpushed changes included.
+A deck can show several projects, each updated from its own checkout or the
+hub, and each shape's `CALKIT_SOURCES` tag records which version it shows.
 
 It needs PowerPoint with PowerPointApi 1.10, i.e., PowerPoint on the web
 or Microsoft 365 PowerPoint, version 2601 or later on Windows

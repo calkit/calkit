@@ -13,6 +13,7 @@ creator's GitHub token, so private repos can be shared via a link without
 granting repo access.
 """
 
+import base64
 import hashlib
 import logging
 import os
@@ -22,7 +23,7 @@ import uuid
 import xml.etree.ElementTree as ET
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal, cast, get_args
 from urllib.parse import quote
 
 import git
@@ -47,6 +48,7 @@ from app.git import (
 from app.models import (
     ContentsItem,
     ExternalReleasePost,
+    GithubReleasePost,
     Message,
     Project,
     Release,
@@ -91,6 +93,7 @@ ReleaseKind = Literal[
     "presentation",
     "software",
     "model",
+    "misc",
 ]
 
 
@@ -745,6 +748,239 @@ def post_external_release(
         },
     )
     return Message(message="success")
+
+
+# The most the hub relays to GitHub per file; bigger ones are released with
+# the CLI, which uploads from the machine they're on
+GITHUB_RELEASE_MAX_FILE_SIZE = 100 * 1024**2
+
+
+@router.post("/projects/{owner_name}/{project_name}/releases/github")
+def post_github_release(
+    owner_name: str,
+    project_name: str,
+    release_in: GithubReleasePost,
+    current_user: CurrentUser,
+    session: SessionDep,
+) -> ReleaseGithubResult:
+    """Release files to the project's GitHub repo, with no archive.
+
+    Each path is attached to a new GitHub release, tagged at the given ref,
+    and the release is recorded in ``calkit.yaml``, as ``calkit new release
+    --to github`` does. It's a draft until every file is uploaded, and
+    deleted if one fails, so a release is never published with files missing.
+    """
+    project = app.projects.get_project(
+        session=session,
+        owner_name=owner_name,
+        project_name=project_name,
+        current_user=current_user,
+        min_access_level="write",
+    )
+    if not project.github_repo:
+        raise HTTPException(
+            400, "This project isn't connected to a GitHub repository."
+        )
+    if release_in.kind not in get_args(ReleaseKind):
+        raise HTTPException(422, f"Unknown release kind '{release_in.kind}'")
+    existing = session.exec(
+        select(Release)
+        .where(Release.project_id == project.id)
+        .where(Release.name == release_in.name)
+    ).first()
+    repo = get_repo(
+        project=project, user=current_user, session=session, ttl=None
+    )
+    ck_path = os.path.join(repo.working_dir, "calkit.yaml")
+    ck_info: dict[str, Any] = {}
+    if os.path.exists(ck_path):
+        with open(ck_path) as f:
+            ck_info = ryaml.load(f) or {}
+    releases = ck_info.get("releases") or {}
+    if existing is not None or release_in.name in releases:
+        raise HTTPException(
+            409, f"A release named '{release_in.name}' already exists"
+        )
+    git_rev = resolve_commit_sha(repo, release_in.git_ref)
+    if git_rev is None:
+        raise HTTPException(
+            400, f"Could not resolve Git ref '{release_in.git_ref}'"
+        )
+    # Each file as it was at that commit, from Git or the project's storage
+    tree = get_repo_tree_for_ref(repo, git_rev, path=project.path)
+    (
+        tree_ck_info,
+        dvc_lock_outs,
+        zip_path_map,
+        _,
+    ) = app.projects.get_ck_info_and_dvc_outs_from_tree(project, tree)
+    items: dict[str, ContentsItem] = {}
+    for path in release_in.paths:
+        try:
+            item = app.projects.get_contents_from_tree(
+                project=project,
+                tree=tree,
+                path=path,
+                ck_info=tree_ck_info,
+                dvc_lock_outs=dvc_lock_outs,
+                zip_path_map=zip_path_map,
+            )
+        except Exception:
+            raise HTTPException(
+                404, f"Path '{path}' not found at the given ref"
+            )
+        if item.type != "file":
+            raise HTTPException(
+                400,
+                f"'{path}' is a folder, and only files can be released to "
+                "GitHub from here. Release it with "
+                "'calkit new release --to github'.",
+            )
+        if (item.size or 0) > GITHUB_RELEASE_MAX_FILE_SIZE:
+            raise HTTPException(
+                400,
+                f"'{path}' is over 100 MB. Release it with "
+                "'calkit new release --to github'.",
+            )
+        if item.name in items:
+            raise HTTPException(
+                400,
+                f"More than one path would be named '{item.name}' on GitHub",
+            )
+        items[item.name] = item
+    if not release_in.acknowledge_non_reproducible:
+        for path in release_in.paths:
+            staleness = _get_pipeline_output_staleness(
+                repo,
+                git_rev,
+                path,
+                project.owner_account_name,
+                project.address,
+                storage_locations=(
+                    app.projects.get_storage_locations_for_project(project)
+                ),
+                project_path=project.path,
+            )
+            if not staleness.up_to_date:
+                raise HTTPException(
+                    409,
+                    f"The pipeline stage that produces '{path}' is not up "
+                    "to date, so it may not be reproducible. Re-run the "
+                    "pipeline, or acknowledge to release it anyway.",
+                )
+    token = users.get_github_token(session=session, user=current_user)
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+    }
+    api_base = f"https://api.github.com/repos/{project.github_repo}/releases"
+    try:
+        resp = requests.post(
+            api_base,
+            json={
+                "tag_name": release_in.name,
+                "target_commitish": git_rev,
+                "name": release_in.name,
+                "body": release_in.description or "",
+                "draft": True,
+            },
+            headers=headers,
+            timeout=10,
+        )
+    except Exception as exc:
+        logger.warning(f"GitHub release creation failed: {exc}")
+        raise HTTPException(
+            502, "Couldn't reach GitHub to create the release."
+        )
+    if not resp.ok:
+        logger.warning(
+            f"GitHub release creation failed for {project.github_repo}: "
+            f"{resp.status_code} {resp.text}"
+        )
+        raise HTTPException(
+            502,
+            "Couldn't create the GitHub release. Check that you have push "
+            "access to the repository.",
+        )
+    draft = resp.json()
+    try:
+        # Given as a URI template, e.g., ending in {?name,label}
+        upload_url = draft["upload_url"].split("{")[0]
+        for asset_name, item in items.items():
+            if item.content is not None:
+                data = base64.b64decode(item.content)
+            elif item.url is None:
+                raise ValueError(f"No content found for {item.path}")
+            else:
+                fetched = requests.get(item.url, timeout=60)
+                fetched.raise_for_status()
+                data = fetched.content
+            uploaded = requests.post(
+                upload_url,
+                params={"name": asset_name},
+                data=data,
+                headers=headers | {"Content-Type": "application/octet-stream"},
+                timeout=300,
+            )
+            uploaded.raise_for_status()
+        published = requests.patch(
+            f"{api_base}/{draft['id']}",
+            json={
+                "draft": False,
+                "make_latest": "true" if release_in.make_latest else "false",
+            },
+            headers=headers,
+            timeout=10,
+        )
+        published.raise_for_status()
+    except Exception as exc:
+        logger.warning(
+            f"GitHub release upload failed for {project.github_repo}: {exc}"
+        )
+        try:
+            requests.delete(
+                f"{api_base}/{draft['id']}", headers=headers, timeout=10
+            )
+        except Exception:
+            pass
+        raise HTTPException(
+            502,
+            "Couldn't upload the files to GitHub, so the release wasn't "
+            "created.",
+        )
+    release_url = published.json().get("html_url")
+    releases[release_in.name] = CkRelease(
+        kind=cast(ReleaseKind, release_in.kind),
+        path=release_in.paths[0],
+        paths=release_in.paths if len(release_in.paths) > 1 else None,
+        git_rev=git_rev,
+        publisher="github",
+        url=release_url,
+        date=date.today().isoformat(),
+        description=release_in.description or None,
+    ).model_dump(exclude_none=True, exclude_defaults=True)
+    ck_info["releases"] = releases
+    ryaml.dump(ck_info, Path(ck_path))
+    _commit_calkit_change(
+        project,
+        repo,
+        f"Release {release_in.name} to GitHub",
+        error_detail=(
+            "Released to GitHub, but couldn't record it in calkit.yaml. "
+            "Check that you have push access to the repository."
+        ),
+    )
+    mixpanel.track(
+        current_user,
+        "Released files to GitHub",
+        {
+            "owner_name": owner_name,
+            "project_name": project_name,
+            "kind": release_in.kind,
+            "n_paths": len(release_in.paths),
+        },
+    )
+    return ReleaseGithubResult(url=release_url, created=True)
 
 
 # External lookups time out rather than hang the request on a slow venue.

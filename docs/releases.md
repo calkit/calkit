@@ -317,3 +317,6 @@ are released with the kind `misc`, unless `--kind` says otherwise.
 Calkit uses the GitHub token from `calkit config set github_token`,
 the `GITHUB_TOKEN` environment variable,
 or your connection to the hub.
+
+On the hub, the **GitHub** option in a project's new release dialog
+does the same for files up to 100 MB each.

@@ -5085,6 +5085,68 @@ export const GithubPullRequestSchema = {
   title: "GithubPullRequest",
 } as const
 
+export const GithubReleasePostSchema = {
+  properties: {
+    name: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Name",
+    },
+    kind: {
+      type: "string",
+      title: "Kind",
+      default: "misc",
+    },
+    paths: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      maxItems: 20,
+      minItems: 1,
+      title: "Paths",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    git_ref: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Git Ref",
+    },
+    make_latest: {
+      type: "boolean",
+      title: "Make Latest",
+      default: false,
+    },
+    acknowledge_non_reproducible: {
+      type: "boolean",
+      title: "Acknowledge Non Reproducible",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["name", "paths"],
+  title: "GithubReleasePost",
+  description:
+    "A release of files to the project's GitHub repo, with no archive.\n\nGitHub hosts the files, attached to a release named for its tag, and\n``calkit.yaml`` records it, as ``calkit new release --to github`` does.",
+} as const
+
 export const GoogleComponentSchema = {
   properties: {
     kind: {

@@ -470,6 +470,29 @@ class ExternalReleasePost(SQLModel):
         return validate_release_name(v)
 
 
+class GithubReleasePost(SQLModel):
+    """A release of files to the project's GitHub repo, with no archive.
+
+    GitHub hosts the files, attached to a release named for its tag, and
+    ``calkit.yaml`` records it, as ``calkit new release --to github`` does.
+    """
+
+    name: str = Field(min_length=1, max_length=255)
+    kind: str = "misc"
+    paths: list[str] = Field(min_length=1, max_length=20)
+    description: str | None = None
+    # If None, defaults to the project's default branch HEAD.
+    git_ref: str | None = None
+    # Whether GitHub marks it as the repo's latest release.
+    make_latest: bool = False
+    acknowledge_non_reproducible: bool = False
+
+    @field_validator("name")
+    @classmethod
+    def _validate_name(cls, v: str) -> str:
+        return validate_release_name(v)
+
+
 class ReleaseUrlImport(SQLModel):
     """Request to look up an already-published release from a URL or DOI."""
 

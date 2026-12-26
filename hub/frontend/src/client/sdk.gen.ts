@@ -369,6 +369,7 @@ import type {
   GetUserZenodoTokenResponses,
   GetWorkspacesErrors,
   GetWorkspacesResponses,
+  GithubReleasePost,
   GitHubReleasePost,
   GitHubTokenReq,
   GlobalSearchErrors,
@@ -455,6 +456,8 @@ import type {
   PostFeatureVoteResponses,
   PostFeedbackErrors,
   PostFeedbackResponses,
+  PostGithubReleaseErrors,
+  PostGithubReleaseResponses,
   PostLoginDeviceAuthorizeErrors,
   PostLoginDeviceAuthorizeResponses,
   PostLoginDeviceErrors,
@@ -12255,6 +12258,58 @@ export class ReleasesService {
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
       url: "/projects/{owner_name}/{project_name}/releases/external",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Github Release
+   *
+   * Release files to the project's GitHub repo, with no archive.
+   *
+   * Each path is attached to a new GitHub release, tagged at the given ref,
+   * and the release is recorded in ``calkit.yaml``, as ``calkit new release
+   * --to github`` does. It's a draft until every file is uploaded, and
+   * deleted if one fails, so a release is never published with files missing.
+   */
+  public static postGithubRelease<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      githubReleasePost: GithubReleasePost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostGithubReleaseResponses,
+    PostGithubReleaseErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { key: "githubReleasePost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostGithubReleaseResponses,
+      PostGithubReleaseErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/releases/github",
       ...options,
       ...params,
       headers: {

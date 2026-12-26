@@ -2923,6 +2923,45 @@ export type GithubPullRequest = {
 }
 
 /**
+ * GithubReleasePost
+ *
+ * A release of files to the project's GitHub repo, with no archive.
+ *
+ * GitHub hosts the files, attached to a release named for its tag, and
+ * ``calkit.yaml`` records it, as ``calkit new release --to github`` does.
+ */
+export type GithubReleasePost = {
+  /**
+   * Name
+   */
+  name: string
+  /**
+   * Kind
+   */
+  kind?: string
+  /**
+   * Paths
+   */
+  paths: Array<string>
+  /**
+   * Description
+   */
+  description?: string | null
+  /**
+   * Git Ref
+   */
+  git_ref?: string | null
+  /**
+   * Make Latest
+   */
+  make_latest?: boolean
+  /**
+   * Acknowledge Non Reproducible
+   */
+  acknowledge_non_reproducible?: boolean
+}
+
+/**
  * GoogleComponent
  *
  * A project figure, value, or table a presentation shows, found by
@@ -21310,6 +21349,42 @@ export type PostExternalReleaseResponses = {
 
 export type PostExternalReleaseResponse =
   PostExternalReleaseResponses[keyof PostExternalReleaseResponses]
+
+export type PostGithubReleaseData = {
+  body: GithubReleasePost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/releases/github"
+}
+
+export type PostGithubReleaseErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostGithubReleaseError =
+  PostGithubReleaseErrors[keyof PostGithubReleaseErrors]
+
+export type PostGithubReleaseResponses = {
+  /**
+   * Successful Response
+   */
+  200: ReleaseGithubResult
+}
+
+export type PostGithubReleaseResponse =
+  PostGithubReleaseResponses[keyof PostGithubReleaseResponses]
 
 export type ParseReleaseUrlData = {
   body: ReleaseUrlImport

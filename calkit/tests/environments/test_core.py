@@ -1498,7 +1498,7 @@ def test_system_env_lock(tmp_dir):
     from typing import get_args
 
     import calkit.environments.core as envs
-    from calkit.models.core import SystemLockProperty
+    from calkit.models.environments import SystemLockProperty
 
     # The literals offered in the schema and the table that resolves them
     # must not drift apart, and every one must name a key the system info
@@ -2179,7 +2179,7 @@ def test_env_inputs_must_be_inside_the_project():
     from pydantic import ValidationError
 
     import calkit.environments.core as envs
-    from calkit.models.core import (
+    from calkit.models.environments import (
         DockerEnvironment,
         PBSEnvironment,
         SlurmEnvironment,

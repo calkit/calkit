@@ -1382,6 +1382,7 @@ def get_stage_list(wdir: str, status: dict | None) -> list[dict]:
     state.
     """
     from calkit.core import _load_yaml_readonly
+    from calkit.pipeline import get_calkit_stage_name as fold
 
     try:
         with _open_in_workspace(wdir, "dvc.yaml") as f:
@@ -1421,11 +1422,13 @@ def get_stage_list(wdir: str, status: dict | None) -> list[dict]:
             if not path:
                 continue
             if is_templated:
-                templated.append((path, name))
-            makers.setdefault(path, set()).add(name)
+                templated.append((path, fold(name)))
+            makers.setdefault(path, set()).add(fold(name))
             parts = path.split("/")
             for i in range(1, len(parts)):
-                makers_within.setdefault("/".join(parts[:i]), set()).add(name)
+                makers_within.setdefault("/".join(parts[:i]), set()).add(
+                    fold(name)
+                )
 
     def get_makers(dep: tuple[str, bool]) -> set[str]:
         path, is_templated = dep
@@ -1449,14 +1452,14 @@ def get_stage_list(wdir: str, status: dict | None) -> list[dict]:
         return found
 
     # What each stage needs run first
-    upstream = {
-        name: set().union(
-            *[get_makers(dep) for dep in paths(stage.get("deps"))]
-        )
-        - {name}
-        for name, stage in dvc_stages.items()
-        if isinstance(stage, dict)
-    }
+    upstream: dict[str, set[str]] = {}
+    for name, stage in dvc_stages.items():
+        if isinstance(stage, dict):
+            upstream.setdefault(fold(name), set()).update(
+                *[get_makers(dep) for dep in paths(stage.get("deps"))]
+            )
+    for name, found in upstream.items():
+        found.discard(name)
 
     def with_upstream(names: set[str]) -> set[str]:
         found, todo = set(), list(names)
@@ -1468,9 +1471,10 @@ def get_stage_list(wdir: str, status: dict | None) -> list[dict]:
         return found
 
     pipeline = (status or {}).get("pipeline") or {}
-    # DVC names matrix items stage@item, while both pipelines name the stage
-    stale = {n.split("@")[0] for n in pipeline.get("stale_stage_names") or []}
-    running = {n.split("@")[0] for n in pipeline.get("running_stages") or []}
+    # Items are listed as their stage, which detecting its inputs counts
+    # toward
+    stale = {fold(n) for n in pipeline.get("stale_stage_names") or []}
+    running = {fold(n) for n in pipeline.get("running_stages") or []}
     # Questions whose evidence a stage makes, and ones it only feeds
     questions: dict[str, list[int]] = {}
     feeds: dict[str, list[int]] = {}
@@ -1478,7 +1482,7 @@ def get_stage_list(wdir: str, status: dict | None) -> list[dict]:
         "questions"
     ) or []:
         evidence = {
-            ev["stage"].split("@")[0]
+            fold(ev["stage"])
             for ev in question.get("evidence") or []
             if ev.get("stage")
         }
@@ -1487,7 +1491,7 @@ def get_stage_list(wdir: str, status: dict | None) -> list[dict]:
         for name in with_upstream(evidence) - evidence:
             feeds.setdefault(name, []).append(question["index"])
     stages = []
-    for name in outs:
+    for name in dict.fromkeys(map(fold, outs)):
         ck_stage = ck_stages.get(name) if isinstance(ck_stages, dict) else None
         stages.append(
             dict(
@@ -1576,6 +1580,7 @@ def get_workspace_status(wdir: str, fetch: bool = True) -> dict:
     when someone is looking at the workspace, along with the Git part on its
     own, which a large pipeline can't hold up.
     """
+
     git_status = get_workspace_git_status(wdir, fetch=fetch)
     errors = git_status["errors"]
     result = subprocess.run(
@@ -1879,6 +1884,11 @@ def get_run_state(wdir: str) -> dict:
     `calkit run` records how each run ended.
     """
     from calkit.cli.main.core import _get_running_pipeline_status
+    from calkit.pipeline import get_shown_stage_name
+
+    def fold(names: list[str]) -> list[str]:
+        # Those of a run's record as they're shown, as running ones are
+        return list(dict.fromkeys(map(get_shown_stage_name, names)))
 
     state: dict[str, Any] = dict(
         running=False, running_stages=[], running_since=None, last_run=None
@@ -1922,8 +1932,13 @@ def get_run_state(wdir: str) -> dict:
                 ),
                 failed_stages=[
                     name[:256]
-                    for name, i in (run.get("stages") or {}).items()
-                    if i.get("status") == "failed"
+                    for name in fold(
+                        [
+                            name
+                            for name, i in (run.get("stages") or {}).items()
+                            if i.get("status") == "failed"
+                        ]
+                    )
                 ][:50],
             )
         except (OSError, ValueError, KeyError, TypeError, AttributeError):

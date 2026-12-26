@@ -69,19 +69,19 @@ const DiscardChanges = ({
             </AlertDialogBody>
             <AlertDialogFooter gap={3}>
               <Button
+                ref={cancelRef}
+                onClick={onClose}
+                disabled={mutation.isPending}
+              >
+                Cancel
+              </Button>
+              <Button
                 variant="danger"
                 type="submit"
                 onClick={() => mutation.mutate()}
                 isLoading={mutation.isPending}
               >
                 Discard
-              </Button>
-              <Button
-                ref={cancelRef}
-                onClick={onClose}
-                disabled={mutation.isPending}
-              >
-                Cancel
               </Button>
             </AlertDialogFooter>
           </AlertDialogContent>

@@ -1,5 +1,5 @@
 ---@diagnostic disable: undefined-global
--- Written by Calkit; changes are overwritten when the pipeline compiles.
+-- Written by Calkit 0.55.5; changes are overwritten when the pipeline compiles.
 -- Shows a file from the project with ::: {.ckfigure src="figures/fit.png"},
 -- .cktable for a CSV or TSV file, or .ckinclude for anything else, with
 -- where it came from collapsed under it. Calkit decides what that says
@@ -121,6 +121,19 @@ local function words(value)
   return out
 end
 
+-- The project file or stage a node names, for a viewer that knows the
+-- project, e.g., the hub's editor, to open
+local function named(node)
+  local attributes = {}
+  if node.path then
+    table.insert(attributes, {"data-ck-path", node.path})
+  end
+  if node.stage then
+    table.insert(attributes, {"data-ck-stage", node.stage})
+  end
+  return pandoc.Attr("", {}, attributes)
+end
+
 local function inline(node)
   local kind = node.type
   if kind == "text" then
@@ -130,10 +143,10 @@ local function inline(node)
   elseif kind == "emphasis" then
     return pandoc.Inlines({pandoc.Emph(inlines(node.children))})
   elseif kind == "inlineCode" then
-    return pandoc.Inlines({pandoc.Code(node.value or "")})
+    return pandoc.Inlines({pandoc.Code(node.value or "", named(node))})
   elseif kind == "link" then
     return pandoc.Inlines({
-      pandoc.Link(inlines(node.children), node.url or ""),
+      pandoc.Link(inlines(node.children), node.url or "", "", named(node)),
     })
   end
   quarto.log.warning("Calkit provenance: unknown inline " .. tostring(kind))
@@ -149,31 +162,40 @@ inlines = function(nodes)
 end
 
 local function data_table(node)
-  local head, body, columns = {}, {}, 0
+  local rows, columns = {}, 0
+  local header = false
   for index, row in ipairs(node.children or {}) do
-    local cells, header = {}, false
+    local cells = {}
     for _, item in ipairs(row.children or {}) do
-      if item.header then
+      if index == 1 and item.header then
         header = true
       end
-      table.insert(cells, {pandoc.Plain(inlines(item.children))})
+      table.insert(cells, pandoc.Plain(inlines(item.children)))
     end
-    if #cells > columns then
-      columns = #cells
-    end
-    if index == 1 and header then
-      head = cells
-    else
-      table.insert(body, cells)
-    end
+    columns = math.max(columns, #cells)
+    table.insert(rows, cells)
   end
-  local aligns, widths = {}, {}
-  for index = 1, columns do
-    aligns[index] = pandoc.AlignDefault
-    widths[index] = 0
+  -- Not pandoc.SimpleTable, which Quarto 2 doesn't implement
+  local function to_row(cells)
+    local out = {}
+    for j = 1, columns do
+      table.insert(out, pandoc.Cell({cells[j] or pandoc.Plain({})}))
+    end
+    return pandoc.Row(out)
   end
-  return pandoc.utils.from_simple_table(
-    pandoc.SimpleTable({}, aligns, widths, head, body)
+  local colspecs, head, body = {}, {}, {}
+  for _ = 1, columns do
+    table.insert(colspecs, {pandoc.AlignDefault, nil})
+  end
+  for index, cells in ipairs(rows) do
+    table.insert(index == 1 and header and head or body, to_row(cells))
+  end
+  return pandoc.Table(
+    pandoc.Caption(),
+    colspecs,
+    pandoc.TableHead(head),
+    {{attr = pandoc.Attr(), body = body, head = {}, row_head_columns = 0}},
+    pandoc.TableFoot()
   )
 end
 
@@ -352,6 +374,8 @@ local function get_image(el, url)
     end
   end
   table.sort(attributes, function(a, b) return a[1] < b[1] end)
+  local src = (el.attributes.src or ""):gsub("^/+", "")
+  table.insert(attributes, {"data-ck-path", normpath(src)})
   local alt = el.attributes.alt and words(el.attributes.alt)
     or pandoc.Inlines({})
   return pandoc.Image(alt, url, "", pandoc.Attr("", el.classes, attributes))
@@ -396,6 +420,75 @@ end
 -- A CSV or TSV file's rows, read when the document renders, so they're
 -- what the file has now, up to as many as it says
 local function get_table(path, rows)
+  -- Rows of fields, quoted as RFC 4180 says, for where Pandoc has no CSV
+  -- reader, e.g., Quarto 2
+  local function read_delimited(text, sep)
+    local out, row, field = {}, {}, {}
+    local i, quoted = 1, false
+    while i <= #text do
+      local c = text:sub(i, i)
+      if quoted then
+        if c == '"' and text:sub(i + 1, i + 1) == '"' then
+          table.insert(field, '"')
+          i = i + 1
+        elseif c == '"' then
+          quoted = false
+        else
+          table.insert(field, c)
+        end
+      elseif c == '"' and #field == 0 then
+        quoted = true
+      elseif c == sep then
+        table.insert(row, table.concat(field))
+        field = {}
+      elseif c == "\n" or c == "\r" then
+        if c == "\r" and text:sub(i + 1, i + 1) == "\n" then
+          i = i + 1
+        end
+        table.insert(row, table.concat(field))
+        table.insert(out, row)
+        row, field = {}, {}
+      else
+        table.insert(field, c)
+      end
+      i = i + 1
+    end
+    if #field > 0 or #row > 0 then
+      table.insert(row, table.concat(field))
+      table.insert(out, row)
+    end
+    return out
+  end
+  -- A table with the first row as its header, as Pandoc's reader makes
+  local function to_table(fields)
+    local width = 0
+    for _, r in ipairs(fields) do
+      width = math.max(width, #r)
+    end
+    local function to_row(r)
+      local cells = {}
+      for j = 1, width do
+        table.insert(cells, pandoc.Cell({
+          pandoc.Plain(pandoc.Inlines(r[j] or "")),
+        }))
+      end
+      return pandoc.Row(cells)
+    end
+    local colspecs, body = {}, {}
+    for _ = 1, width do
+      table.insert(colspecs, {pandoc.AlignDefault, nil})
+    end
+    for k = 2, #fields do
+      table.insert(body, to_row(fields[k]))
+    end
+    return pandoc.Table(
+      pandoc.Caption(),
+      colspecs,
+      pandoc.TableHead({to_row(fields[1] or {})}),
+      {{attr = pandoc.Attr(), body = body, head = {}, row_head_columns = 0}},
+      pandoc.TableFoot()
+    )
+  end
   local _, ext = pandoc.path.split_extension(path)
   local reader = TABLE_READERS[ext:lower()] or "csv"
   local text = read_file(pandoc.path.join({find_project_dir(), path}), "rb")
@@ -407,13 +500,19 @@ local function get_table(path, rows)
   -- Without a byte order mark, and with what isn't UTF-8 replaced
   text = to_utf8((text:gsub("^\239\187\191", "")))
   local ok, doc = pcall(pandoc.read, text, reader)
+  if not ok then
+    local fields = read_delimited(text, reader == "tsv" and "\t" or ",")
+    if #fields > 0 then
+      ok, doc = true, pandoc.Pandoc({to_table(fields)})
+    end
+  end
   if not ok or #doc.blocks == 0 or doc.blocks[1].t ~= "Table" then
     return pandoc.Blocks({pandoc.Para({
       pandoc.Emph(words("Can't read " .. path)),
     })})
   end
   local tbl = doc.blocks[1]
-  local limit = tonumber(rows) or 25
+  local limit = rows == "all" and math.huge or tonumber(rows) or 100
   local bodies = tbl.bodies
   local body = bodies[1] and bodies[1].body or {}
   local n_rows = #body
@@ -445,7 +544,8 @@ local function get_provenance(provenance, changed, path)
     local out = pandoc.Blocks({
       pandoc.RawBlock(
         "html",
-        '<details class="' .. classes .. '"><summary aria-label="'
+        '<details class="' .. classes .. '" data-ck-path="' .. escape(path)
+          .. '"><summary aria-label="'
           .. escape("Where " .. path .. " came from: "
             .. pandoc.utils.stringify(summary))
           .. '">' .. to_html({pandoc.Plain(summary)}) .. "</summary>"
@@ -470,7 +570,7 @@ local function get_provenance(provenance, changed, path)
   return pandoc.Blocks({})
 end
 
-local function unrecorded()
+local function unrecorded(path)
   if not quarto.doc.is_format("html:js") then
     return pandoc.Blocks({})
   end
@@ -478,7 +578,8 @@ local function unrecorded()
   return pandoc.Blocks({
     pandoc.RawBlock(
       "html",
-      '<details class="ck-provenance ck-missing"><summary>'
+      '<details class="ck-provenance ck-missing" data-ck-path="'
+        .. escape(path) .. '"><summary>'
         .. "⚠️ No provenance recorded</summary>"
     ),
     pandoc.Para({
@@ -537,12 +638,107 @@ local function component_div(el, kind)
           .. "place 'calkit quarto render' doesn't look, e.g., an include?"
       )
     end
-    out:extend(unrecorded())
+    out:extend(unrecorded(path))
   elseif record.provenance then
     local changed = get_changed(data, path, record.sha1)
     out:extend(get_provenance(record.provenance, changed, path))
   end
   return out
+end
+
+-- Comment marks, e.g., [>> Why?], removed, keeping text a [!! ...] mark
+-- highlights, since only Quarto 2 reads them. Pandoc reads one with
+-- attributes as a span starting with >>, and one without as text.
+local QUARTO_2 = quarto.version ~= nil and quarto.version[1] >= 2
+
+local function strip_marks(inlines)
+  local out = pandoc.Inlines({})
+  local mode, depth, skip_space = nil, 0, false
+  local mark_i, mark_len = 0, 0
+  local function add(el)
+    if el.t == "Space" and (#out == 0 or out[#out].t == "Space") then
+      return
+    end
+    out:insert(el)
+  end
+  for i, el in ipairs(inlines) do
+    local start_len = #out
+    local first = el.t == "Span" and el.content[1] or nil
+    local marker = first and first.t == "Str" and first.text or nil
+    if skip_space and el.t == "Space" then
+      skip_space = false
+    elseif mode == nil and el.t == "Span"
+      and el.classes:includes("quarto-edit-comment") then
+      skip_space = false
+    elseif mode == nil and el.t == "Span"
+      and el.classes:includes("quarto-highlight") then
+      out:extend(el.content)
+    elseif mode == nil and (marker == ">>" or marker == "!!")
+      and (el.content[2] == nil or el.content[2].t == "Space") then
+      if marker == "!!" then
+        out:extend({table.unpack(el.content, 3)})
+      end
+    elseif el.t == "Str" then
+      local s, p, kept = el.text, 1, {}
+      while p <= #s do
+        if mode == nil then
+          local a = s:find("[", p, true)
+          local next_el = inlines[i + 1]
+          local m = a and s:sub(a + 1, a + 2)
+          if a == nil then
+            table.insert(kept, s:sub(p))
+            break
+          elseif (m == ">>" or m == "!!") and a + 2 == #s
+            and next_el and next_el.t == "Space" then
+            table.insert(kept, s:sub(p, a - 1))
+            mode = m == ">>" and "comment" or "highlight"
+            depth, skip_space = 1, true
+            mark_i, mark_len = i, start_len
+            p = a + 3
+          else
+            table.insert(kept, s:sub(p, a))
+            p = a + 1
+          end
+        else
+          local a = s:find("[%[%]]", p)
+          if a == nil then
+            if mode == "highlight" then
+              table.insert(kept, s:sub(p))
+            end
+            break
+          end
+          depth = depth + (s:sub(a, a) == "[" and 1 or -1)
+          if mode == "highlight" then
+            table.insert(kept, s:sub(p, depth == 0 and a - 1 or a))
+          end
+          if depth == 0 then
+            mode = nil
+          end
+          p = a + 1
+        end
+      end
+      local text = table.concat(kept)
+      if text ~= "" then
+        add(pandoc.Str(text))
+      end
+    elseif mode ~= "comment" then
+      add(el)
+    end
+  end
+  -- A bracket that never closed wasn't a mark
+  if mode ~= nil then
+    local reverted = pandoc.Inlines({table.unpack(out, 1, mark_len)})
+    reverted:extend({table.unpack(inlines, mark_i)})
+    return reverted
+  end
+  return out
+end
+
+local function handle_inlines(inlines)
+  if QUARTO_2 then
+    return nil
+  end
+  return strip_marks(inlines)
 end
 
 local function handle(el)
@@ -568,4 +764,4 @@ local function handle(el)
   return nil
 end
 
-return {{Div = handle}}
+return {{Inlines = handle_inlines}, {Div = handle}}

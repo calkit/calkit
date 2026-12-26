@@ -93,6 +93,16 @@ describe("getLatexSourcePath", () => {
         calkit_stage: null,
       } as any),
     ).toBe("paper/paper.tex")
+    expect(
+      getLatexSourcePath({
+        path: "drafts/main.tex",
+        calkit_stage: null,
+      } as any),
+    ).toBe("drafts/main.tex")
+    // Other formats without a stage aren't LaTeX
+    for (const path of ["talk/talk.qmd", "notes/notes.md", "paper.docx"]) {
+      expect(getLatexSourcePath({ path, calkit_stage: null } as any)).toBeNull()
+    }
   })
 })
 

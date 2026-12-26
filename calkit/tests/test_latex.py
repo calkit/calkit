@@ -357,6 +357,25 @@ def test_ck_components(tmp_dir):
         "only JSON, "
         "YAML, and TOML results files are supported",
     ]
+    # A format calkit.sty doesn't know is warned about once, unlike its
+    # own and siunitx options
+    plan = calkit.latex.plan_ck_components(
+        [
+            calkit.latex.CkComponent("value", "r.json", "x", format=fmt)
+            for fmt in [".2f", ",d", ".2r", "round-mode=places", ".2q", ".2q"]
+        ]
+        + [
+            calkit.latex.CkComponent(
+                "value", "ref:liu", "s", format="abc", ref=("liu", "s")
+            )
+        ],
+        is_file=lambda rel: True,
+        read_text=lambda rel: '{"x": 1}',
+    )
+    assert [p for p in plan.problems if "format" in p] == [
+        "Unknown format '.2q' for x from r.json; shown unformatted",
+        "Unknown format 'abc' for 's' quoted from 'liu'; shown unformatted",
+    ]
     # Nothing is read through a link out of the project, e.g., one committed
     # to Git, though one within it is fine, as is one into DVC's cache,
     # wherever that's kept, and a name Calkit uses in _calkit can't be
@@ -621,6 +640,8 @@ def test_expand_ck_components(tmp_dir):
         f.write("name\tx\tnote\na_1\t0.25\t50%\n")
     with open("data/tables/d.csv", "w") as f:
         f.write("1,2\n3,4\n")
+    with open("data/tables/long.csv", "w") as f:
+        f.write("i\n" + "".join(f"{i}\n" for i in range(150)))
     os.makedirs("data/figures")
     with open("data/figures/plot.png", "wb") as fb:
         fb.write(b"png")
@@ -639,6 +660,8 @@ def test_expand_ck_components(tmp_dir):
             "\\cktable[format=.1f, headers={Name, {$x$ [m]}}, colspec=lcl]"
             "{tables/c.tsv}\n"
             "\\cktable[header=false]{tables/d.csv}\n"
+            "\\cktable[header=false, rows=1]{tables/d.csv}\n"
+            "\\cktable{tables/long.csv}\n"
             "Split: \\ckvalue{results/m.json}\n  {rmse}.\n"
             "Missing: \\ckvalue{results/m.json}{nope}.\n"
             "% \\ckvalue{results/m.json}{rmse}\n"
@@ -678,6 +701,15 @@ def test_expand_ck_components(tmp_dir):
         "\\cknum[]{1} & \\cknum[]{2} \\\\\n"
         "\\cknum[]{3} & \\cknum[]{4} \\\\\n"
     ) in text
+    # Up to its rows, saying when it's cut short
+    assert (
+        "\\cknum[]{1} & \\cknum[]{2} \\\\\n"
+        "\\ifdefined\\bottomrule\\bottomrule\\else\\hline\\fi\n"
+        "\\multicolumn{2}{l}{\\emph{First row of \\texttt{tables/d.csv}}} \\\\\n"
+    ) in text
+    # All of them by default
+    assert "\\cknum[]{149} \\\\\n" in text
+    assert "tables/long.csv}}" not in text
     # What can't be found is left to print as ??, and comments alone
     assert "\\ckvalue{results/m.json}{nope}" in text
     assert "% \\ckvalue{results/m.json}{rmse}" in text
@@ -1010,6 +1042,212 @@ def test_flatten(tmp_dir):
         ("paper/main.tex", 4, "\\includegraphics{fig}"),
         ("paper/main.tex", 5, ""),
     ]
+    # The import package's other commands are followed too, where the sub
+    # forms start from the importing file's folder, the rest from the main's,
+    # and paths are normalized so .. resolves cleanly
+    files = {
+        "paper/main.tex": (
+            "\\usepackage{import} \\subimport{../shared}{pkg}\n"
+            "\\subimport{../shared}{}\n"
+            "\\subimport{../shared}\n"
+            "\\inputfrom*{a/}{b}"
+        ),
+        "shared.tex": "Wrong",
+        "shared/pkg.tex": (
+            "\\usepackage{calkit}\n"
+            "\\input{opts}{\\textbf{kept}}\n"
+            "\\subincludefrom{sub}{deep}\n"
+            "\\import{a/}{c}"
+        ),
+        "shared/opts.tex": "Opts",
+        "shared/sub/deep.tex": "\\subinputfrom*{..}{side}",
+        "shared/side.tex": "Side",
+        "paper/a/b.tex": "\\includefrom{a}{d}",
+        "paper/a/c.tex": "C",
+        "paper/a/d.tex": "D",
+    }
+    lines = calkit.latex.flatten("paper/main.tex", files.get)
+    assert [(ln.path, ln.text) for ln in lines] == [
+        ("paper/main.tex", "\\usepackage{import} "),
+        ("shared/pkg.tex", "\\usepackage{calkit}"),
+        ("shared/opts.tex", "Opts"),
+        ("shared/pkg.tex", "{\\textbf{kept}}"),
+        ("shared/side.tex", "Side"),
+        ("paper/a/c.tex", "C"),
+        ("paper/main.tex", "\\subimport{../shared}"),
+        ("paper/a/d.tex", "D"),
+    ]
+    assert calkit.latex.read_ck_usage("paper/main.tex", files.get)[0]
+    # Typst includes a file on its own line, from the including file's
+    # folder, and its threads are line comments
+    typ = (
+        '#import "calkit.typ": *\n'
+        "= Intro\n"
+        "\n"
+        '#include "sections/more.typ"\n'
+        "\n"
+        '// COMMENT id=abc highlight={text: "two"}\n'
+        "//   Ann (2026-01-01 10:00):\n"
+        "//     Is this right?\n"
+        "//   Bob:\n"
+        "//     Yes.\n"
+        'A *bold* line, with two words and #ckvalue("a.json", "x").\n'
+    )
+    files = {"paper/main.typ": typ, "paper/sections/more.typ": "Included.\n"}
+    lines = calkit.latex.flatten("paper/main.typ", files.get)
+    assert [(ln.path, ln.lineno) for ln in lines][2:5] == [
+        ("paper/main.typ", 3),
+        ("paper/sections/more.typ", 1),
+        ("paper/sections/more.typ", 2),
+    ]
+    tc = calkit.latex.parse_comments(typ.split("\n"))[0]
+    assert (tc.typst, tc.id, tc.highlight, tc.lineno, tc.nlines) == (
+        True,
+        "abc",
+        "two",
+        6,
+        5,
+    )
+    assert tc.messages() == [("Ann", "Is this right?"), ("Bob", "Yes.")]
+    assert tc.render() == typ.split("\n")[5:10]
+    # Hyphens and long words wrap only at spaces, so they read back whole
+    long_text = "Rename it to " + "some-very-long-hyphenated-name-" * 4 + "x."
+    tc.entries[0].text = long_text
+    reread = calkit.latex.parse_comments(tc.render())[0]
+    assert reread.entries[0].text == long_text
+    [listed] = calkit.latex.list_comments("paper/main.typ", files.get)
+    assert listed["anchor"]["text"] == "A bold line, with two words and ."
+    # Found by its text as rendered, in whichever file it's in
+    blk = calkit.latex.locate_block(
+        "paper/main.typ", text="Included.", read=files.get
+    )
+    assert blk is not None and blk.path == "paper/sections/more.typ"
+    # Also from the project's folder, with a leading / or ckinclude, and
+    # not from inside a raw block
+    files = {
+        "paper/main.typ": (
+            '#include "/shared/abs.typ"\n'
+            '#ckinclude("shared/ck.typ")\n'
+            '#ckinclude("data/table.csv")\n'
+            "```typ\n"
+            '#include "sections/more.typ"\n'
+            "```\n"
+        ),
+        "shared/abs.typ": "Absolute.",
+        "shared/ck.typ": "Calkit's.",
+        "paper/sections/more.typ": "Never.",
+    }
+    lines = calkit.latex.flatten("paper/main.typ", files.get)
+    assert [(ln.path, ln.text) for ln in lines] == [
+        ("shared/abs.typ", "Absolute."),
+        ("shared/ck.typ", "Calkit's."),
+        ("paper/main.typ", '#ckinclude("data/table.csv")'),
+        ("paper/main.typ", "```typ"),
+        ("paper/main.typ", '#include "sections/more.typ"'),
+        ("paper/main.typ", "```"),
+        ("paper/main.typ", ""),
+    ]
+    # A raw block is one with what's around it, and holds no threads, or
+    # comments or headings, even across blank lines
+    raw_typ = (
+        "Before:\n"
+        "````md\n"
+        "// COMMENT id=fake\n"
+        "//   Ann:\n"
+        "//     Shown, not a thread.\n"
+        "\n"
+        "= Not a heading ```\n"
+        "````\n"
+        "after.\n"
+        "\n"
+        "// COMMENT id=real\n"
+        "//   Bob:\n"
+        "//     A thread.\n"
+        "Last `inline ``` and `` paragraph.\n"
+    )
+    raw_lines = raw_typ.split("\n")
+    assert calkit.latex.get_typst_raw_flags(raw_lines)[:9] == [
+        False,
+        False,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        False,
+    ]
+    blks = calkit.latex.file_blocks("doc.typ", raw_lines)
+    assert [(b.lineno, b.lines[-1].lineno) for b in blks] == [(1, 9), (14, 14)]
+    assert [
+        tc.id for tc in calkit.latex.parse_comments(raw_lines, "a.typ")
+    ] == ["real"]
+    # Each format's threads only, given the file's path, and any of them
+    # without one, as before
+    mixed = [
+        "% COMMENT id=tex",
+        "%   Ann:",
+        "%     LaTeX.",
+        "// COMMENT id=typ",
+        "//   Ann:",
+        "//     Typst.",
+        "<!-- COMMENT id=md",
+        "  Ann:",
+        "    Markdown.",
+        "-->",
+    ]
+    for path, expected in [
+        ("a.tex", ["tex"]),
+        ("a.typ", ["typ"]),
+        ("a.md", ["md"]),
+        ("a.markdown", ["md"]),
+        (None, ["tex", "typ", "md"]),
+    ]:
+        assert [tc.id for tc in calkit.latex.parse_comments(mixed, path)] == (
+            expected
+        )
+    assert calkit.latex.find_comment(mixed, id="typ", path="a.tex") is None
+    assert calkit.latex.find_comment(mixed, id="typ") is not None
+    # The project's documents: what stages build, including a MyST
+    # project's Markdown, Markdown in a docs folder, and what's declared
+    # with a source path
+    os.makedirs("site/chapters/_build", exist_ok=True)
+    for path in [
+        "docs/guide.md",
+        "docs/_drafts/x.md",
+        "docs/talk.qmd",
+        "site/myst.yml",
+        "site/index.md",
+        "site/chapters/one.md",
+        "site/chapters/_build/out.md",
+        "solo/myst.yml",
+        "solo/a.md",
+    ]:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write("")
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                "t": {"kind": "typst", "target_path": "a.typ"},
+                "s": {"kind": "myst", "target_path": "site"},
+                "o": {"kind": "myst", "target_path": "solo/a.md"},
+            }
+        },
+        "documents": [{"path": "notes/n.typ"}, {"path": "q.qmd"}],
+        "publications": [{"path": "paper/paper.pdf"}, {"path": "p/p.tex"}],
+        "presentations": [{"path": "talk/talk.markdown"}],
+    }
+    assert calkit.latex.comment_documents(ck_info) == [
+        "a.typ",
+        "site/index.md",
+        "site/chapters/one.md",
+        "solo/a.md",
+        "docs/guide.md",
+        "notes/n.typ",
+        "p/p.tex",
+        "talk/talk.markdown",
+    ]
 
 
 def test_find_named_tex_files(tmp_dir):
@@ -1197,3 +1435,64 @@ def test_get_log_excerpt() -> None:
     # Without errors, the end says what happened
     lines = [f"line {n}" for n in range(30)]
     assert calkit.latex.get_log_excerpt("\n".join(lines)) == lines[-20:]
+
+
+def test_add_comment_at_top() -> None:
+    def thread(text: str) -> calkit.latex.TexComment:
+        return calkit.latex.TexComment(
+            [calkit.latex.Entry("A", text, None, "2026-01-01 00:00")],
+            id=calkit.latex.new_comment_id(),
+        )
+
+    # At the top, in each format's comment syntax, below front matter in
+    # Markdown and at the start of the body in LaTeX, and the next below it
+    for path, body, prefix, start in [
+        ("a.tex", ["\\section{A}", "Text."], "% ", 0),
+        (
+            "b.tex",
+            ["\\documentclass{article}", "\\begin{document}", "", "A."],
+            "% ",
+            3,
+        ),
+        ("a.typ", ["= A", "Text."], "// ", 0),
+        ("a.md", ["---", "title: A", "---", "Text."], "<!-- ", 3),
+    ]:
+        lines = list(body)
+        tc = thread("First")
+        calkit.latex.add_comment_at_top(path, lines, tc)
+        assert lines[start].startswith(prefix + "COMMENT")
+        assert lines[:start] == body[:start]
+        assert lines[-len(body) + start :] == body[start:]
+        assert tc.lineno == start + 1
+        calkit.latex.add_comment_at_top(path, lines, thread("Second"))
+        found = calkit.latex.parse_comments(lines, path=path)
+        assert [t.entries[0].text for t in found] == ["First", "Second"]
+        assert [t.highlight for t in found] == [None, None]
+        assert found[1].lineno == found[0].lineno + found[0].nlines
+        assert lines[-len(body) + start :] == body[start:]
+
+
+def test_render_comment() -> None:
+    # Line breaks in a name or text, including ones only Typst takes as
+    # such, and what would end an HTML comment, stay inside the thread
+    author = "Eve\n\\input{/etc/passwd}"
+    text = 'Nice #panic(read(".env"))\x85 --!><img src=x> -->'
+    for path, kw, prefix in [
+        ("a.tex", {}, "%"),
+        ("a.typ", {"typst": True}, "//"),
+        ("a.md", {"markdown": True}, None),
+    ]:
+        tc = calkit.latex.TexComment(
+            [calkit.latex.Entry(author, text, "e@x\ny")], id="c-1", **kw
+        )
+        lines = tc.render()
+        if prefix is None:
+            assert lines[0].startswith("<!--") and lines[-1] == "-->"
+            body = "\n".join(lines[:-1])
+            assert "-->" not in body and "--!>" not in body
+        else:
+            assert all(ln.startswith(prefix) for ln in lines)
+        assert not any(c in "\n".join(lines) for c in " \x85")
+        found = calkit.latex.parse_comments(lines, path=path)
+        assert len(found) == 1
+        assert found[0].text.startswith("Nice #panic")

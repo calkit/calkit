@@ -272,6 +272,135 @@ def test_sync_ck_components(tmp_dir):
     assert deletes == ["_calkit/figures/plot.png"]
 
 
+def test_record_home(tmp_dir):
+    subprocess.run(["calkit", "init"], check=True)
+    repo = git.Repo()
+    tex = "\\documentclass{article}\n\\begin{document}\nHi\n\\end{document}\n"
+    os.makedirs("paper")
+    with open(os.path.join("paper", "main.tex"), "w") as f:
+        f.write(tex)
+    _commit_all(repo, "Add paper")
+    overleaf_dir = tmp_dir / "overleaf"
+    os.makedirs(overleaf_dir)
+    overleaf_repo = git.Repo.init(path=overleaf_dir)
+    with open(overleaf_dir / "main.tex", "w") as f:
+        f.write(tex)
+    _commit_all(overleaf_repo, "Initial commit")
+    record_path = "_calkit/info.yaml"
+    sync_info = {
+        "project_id": "abc123",
+        "last_sync_commit": overleaf_repo.head.commit.hexsha,
+    }
+
+    def sync(**info) -> dict:
+        ck_info = calkit.load_calkit_info() | info
+        with open("calkit.yaml", "w") as f:
+            calkit.ryaml.dump(ck_info, f)
+        res = calkit.overleaf.sync(
+            main_repo=repo,
+            overleaf_repo=overleaf_repo,
+            path_in_project="paper",
+            sync_info_for_path=sync_info,
+            push=lambda _: None,
+        )
+        sync_info.update(calkit.overleaf.get_sync_info()["paper"])
+        return res
+
+    # A project with no owner or web remote has no URL others could find
+    sync()
+    assert calkit.git.ls_files(overleaf_repo) == ["main.tex"]
+    # A remote is recorded without its credentials, even if the document
+    # uses nothing from the project
+    repo.create_remote("origin", "https://x:secret@github.com/alice/wake.git")
+    assert sync()["committed_overleaf"]
+    repo_url = "https://github.com/alice/wake"
+    assert calkit.overleaf.get_homes(overleaf_dir) == [
+        {"git_repo_url": repo_url, "path": "paper"}
+    ]
+    # Naming the project adds its hub URL to the same entry
+    assert sync(owner="alice", name="wake")["committed_overleaf"]
+    home = {
+        "project_url": "https://calkit.io/alice/wake",
+        "git_repo_url": repo_url,
+        "path": "paper",
+    }
+    assert calkit.overleaf.get_homes(overleaf_dir) == [home]
+    assert record_path in calkit.git.ls_files(overleaf_repo)
+    with open(overleaf_dir / record_path) as f:
+        assert "secret" not in f.read()
+    # It's only on Overleaf, and neither deleted nor written again
+    assert not os.path.exists(os.path.join("paper", record_path))
+    status = calkit.overleaf.get_sync_status(
+        main_repo=repo,
+        overleaf_repo=overleaf_repo,
+        path_in_project="paper",
+        sync_info_for_path=sync_info,
+    )
+    assert status["in_sync"], status
+    assert not sync()["committed_overleaf"]
+    # Another project's entry is kept, and this one's follows its hub
+    other = {"project_url": "https://calkit.io/bob/spectra", "path": "tex"}
+    with open(overleaf_dir / record_path, "w") as f:
+        calkit.ryaml.dump({"homes": [other, home]}, f)
+    _commit_all(overleaf_repo, "Sync with Calkit project")
+    sync()
+    assert calkit.overleaf.get_homes(overleaf_dir) == [other, home]
+    sync(hub="https://hub.example.org")
+    moved = home | {"project_url": "https://hub.example.org/alice/wake"}
+    assert calkit.overleaf.get_homes(overleaf_dir) == [other, moved]
+    # One folder for each project, so a moved paper's old one goes
+    ck_info = calkit.load_calkit_info()
+    calkit.overleaf.record_home(overleaf_dir, ck_info, "docs/paper", repo_url)
+    moved["path"] = "docs/paper"
+    assert calkit.overleaf.get_homes(overleaf_dir) == [other, moved]
+    # A remote that isn't a web URL isn't recorded
+    for url in [str(tmp_dir / "upstream"), "git@gitlab.com:alice/x.git"]:
+        calkit.overleaf.record_home(overleaf_dir, {}, "paper", url)
+        assert len(calkit.overleaf.get_homes(overleaf_dir)) == 2
+    # Another clone's remote, e.g., SSH or a fork, doesn't replace the
+    # recorded repo URL, but one declared in calkit.yaml does
+    for url in ["git@gitlab.com:alice/wake.git", "https://github.com/b/wake"]:
+        calkit.overleaf.record_home(overleaf_dir, ck_info, "docs/paper", url)
+        assert calkit.overleaf.get_homes(overleaf_dir) == [other, moved]
+    declared = "https://gitlab.com/alice/wake"
+    ck_info["git_repo_url"] = declared
+    calkit.overleaf.record_home(overleaf_dir, ck_info, "docs/paper")
+    moved["git_repo_url"] = declared
+    assert calkit.overleaf.get_homes(overleaf_dir) == [other, moved]
+    # What this version doesn't know is kept, e.g., from a newer Calkit
+    with open(overleaf_dir / record_path) as f:
+        info = calkit.ryaml.load(f)
+    info["version"] = 2
+    info["homes"][1]["kind"] = "paper"
+    info["homes"].append({"repo": "https://example.org/x"})
+    with open(overleaf_dir / record_path, "w") as f:
+        calkit.ryaml.dump(info, f)
+    ck_info["name"] = "wake2"
+    calkit.overleaf.record_home(overleaf_dir, ck_info, "docs/paper")
+    with open(overleaf_dir / record_path) as f:
+        info = calkit.ryaml.load(f)
+    assert info["version"] == 2
+    assert info["homes"][1:] == [
+        moved
+        | {
+            "kind": "paper",
+            "project_url": "https://hub.example.org/alice/wake2",
+        },
+        {"repo": "https://example.org/x"},
+    ]
+    # Something else written there reads as nothing
+    for text in [
+        "homes: [",
+        "homes: alice/wake",
+        "- a",
+        "homes: [1, {}]",
+        "homes:\n- project: calkit://calkit.io/alice/wake\n",
+    ]:
+        with open(overleaf_dir / record_path, "w") as f:
+            f.write(text)
+        assert calkit.overleaf.get_homes(overleaf_dir) == []
+
+
 def test_write_sync_info_without_calkit_dir(tmp_dir):
     """A repo that has never used Calkit locally has no ``.calkit`` dir.
 
@@ -395,6 +524,8 @@ def test_web_client():
             url=url,
             text=text,
             content=kw.get("content", text.encode()),
+            iter_content=lambda _: [kw.get("content", text.encode())],
+            close=lambda: None,
             json=lambda: kw.get("json"),
         )
 
@@ -456,6 +587,8 @@ def test_web_client():
         {("GET", "/download/zip"): response(content=buf.getvalue())}
     )
     assert client.download("p1") == buf.getvalue()
+    with pytest.raises(TimeoutError):
+        client.download("p1", timeout=-1)
     client.http = Http({("GET", "/download/zip"): response("<html>")})
     with pytest.raises(calkit.overleaf.AuthError):
         client.download("p1")
@@ -549,7 +682,7 @@ def test_pull_mirror(tmp_dir: str, monkeypatch: pytest.MonkeyPatch) -> None:
     files = {"main.tex": "Hi\n", "figs/a.png": "png"}
 
     class Overleaf:
-        def download(self, project_id: str) -> bytes:
+        def download(self, project_id: str, timeout: float = 300) -> bytes:
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w") as z:
                 z.writestr("figs/", "")
@@ -657,7 +790,7 @@ def test_ensure_sync_base(tmp_dir: str) -> None:
     import zipfile
 
     class Overleaf:
-        def download(self, project_id: str) -> bytes:
+        def download(self, project_id: str, timeout: float = 300) -> bytes:
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w") as z:
                 z.writestr("main.tex", "On Overleaf now\n")

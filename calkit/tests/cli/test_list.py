@@ -197,8 +197,9 @@ def test_list_templates():
         ["calkit", "list", "templates", "--json"], text=True
     )
     groups = json.loads(out)
-    assert set(groups) == {"latex", "project"}
+    assert set(groups) == {"latex", "typst", "project"}
     assert "latex/article" in [t["name"] for t in groups["latex"]]
+    assert "typst/ieee" in [t["name"] for t in groups["typst"]]
     assert all(t["title"] for t in groups["project"])
     # One kind at a time, for a picker that only wants one
     out = subprocess.check_output(
@@ -540,6 +541,24 @@ def test_list_comments(tmp_dir):
         ["calkit", "list", "comments", "missing.md"], capture_output=True
     )
     assert res.returncode != 0
+    # So is a document declared without a stage, whose threads are found
+    # by ID too, and a Typst file's are only its line comments
+    os.makedirs("drafts")
+    with open("drafts/d.typ", "w") as f:
+        f.write(
+            "% COMMENT id=dddd0004\n%   D:\n%     Prose in Typst.\n\n"
+            "// COMMENT id=eeee0005\n//   E:\n//     Typst's.\nText.\n"
+        )
+    ck_info = calkit.load_calkit_info()
+    ck_info["documents"] = [{"path": "drafts/d.typ", "title": "D"}]
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    listed = json.loads(ck("list", "comments", "--json"))
+    assert [c["id"] for c in listed][-1:] == ["eeee0005"]
+    assert "dddd0004" not in [c["id"] for c in listed]
+    ck("update", "comment", "--id", "eeee0005", "--resolve")
+    with open("drafts/d.typ") as f:
+        assert "// COMMENT id=eeee0005 resolved=true\n" in f.read()
 
 
 def test_list_remotes(tmp_dir):
@@ -683,3 +702,44 @@ def test_list_kits(kit_project, tmp_path):
     res = runner.invoke(app, ["list", "kits", "--json"])
     assert res.exit_code == 0, res.stdout
     assert json.loads(res.stdout)[0]["name"] == tag_name
+
+
+def test_list_documents(tmp_dir):
+    ck_info = {
+        "publications": [
+            {"path": "paper/main.pdf", "kind": "report", "stage": "paper"}
+        ],
+        "presentations": [{"path": "talk.pdf", "kind": "slides"}],
+        "documents": [{"path": "notes.md"}],
+        "syncs": [
+            {"kind": "google-docs", "path": p, "url": f"https://x.org/{p}"}
+            for p in ["docs/a.md", "notes.md", "paper/main.md"]
+        ]
+        + ["odd"],
+        "pipeline": {
+            "stages": {
+                "paper": {
+                    "kind": "markdown",
+                    "target_path": "paper/main.md",
+                    "pdf": {
+                        "output_path": "paper/main.pdf",
+                        "environment": "tex",
+                    },
+                },
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    result = CliRunner().invoke(calkit_app, ["ls", "docs", "--json"])
+    assert result.exit_code == 0, result.output
+    # With those synced with something, which aren't listed twice
+    assert [
+        (d["path"], d["type"], d.get("synced_with"))
+        for d in json.loads(result.output)
+    ] == [
+        ("paper/main.pdf", "publication", "https://x.org/paper/main.md"),
+        ("talk.pdf", "presentation", None),
+        ("notes.md", "document", "https://x.org/notes.md"),
+        ("docs/a.md", "document", "https://x.org/docs/a.md"),
+    ]

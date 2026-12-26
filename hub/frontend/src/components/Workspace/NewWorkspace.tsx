@@ -93,6 +93,7 @@ const NewWorkspace = ({
           </FormControl>
         </ModalBody>
         <ModalFooter gap={3}>
+          <Button onClick={onClose}>Cancel</Button>
           <Button
             variant="primary"
             type="submit"
@@ -100,7 +101,6 @@ const NewWorkspace = ({
           >
             Create
           </Button>
-          <Button onClick={onClose}>Cancel</Button>
         </ModalFooter>
       </ModalContent>
     </Modal>

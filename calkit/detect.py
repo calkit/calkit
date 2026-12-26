@@ -1930,6 +1930,73 @@ def _detect_followed_io(
     return followed | ({"missing_inputs": missing} if missing else {})
 
 
+def _resolve_sys_path_dir(
+    node: ast.expr, path: str | None, variables: dict[str, str]
+) -> str | None:
+    # A folder added to sys.path, which may be built from __file__
+    if isinstance(node, ast.Name) and node.id == "__file__":
+        return os.path.abspath(path) if path else None
+    if isinstance(node, ast.Attribute) and node.attr == "parent":
+        base = _resolve_sys_path_dir(node.value, path, variables)
+        return os.path.dirname(base) if base else None
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        left = _resolve_sys_path_dir(node.left, path, variables)
+        right = _resolve_sys_path_dir(node.right, path, variables)
+        return os.path.join(left, right) if left and right else None
+    if isinstance(node, ast.Call):
+        func = node.func
+        if isinstance(func, ast.Attribute) and func.attr in (
+            "resolve",
+            "absolute",
+        ):
+            return _resolve_sys_path_dir(func.value, path, variables)
+        args = []
+        for arg in node.args:
+            resolved = _resolve_sys_path_dir(arg, path, variables)
+            if resolved is None:
+                return None
+            args.append(resolved)
+        name = ast.unparse(func)
+        if args and name in ("os.path.dirname", "dirname"):
+            return os.path.dirname(args[0])
+        if args and name in (
+            "os.path.join",
+            "join",
+            "Path",
+            "pathlib.Path",
+        ):
+            return os.path.join(*args)
+        if args and name in ("os.path.abspath", "os.path.realpath", "str"):
+            return args[0]
+    return _resolve_path_expr(node, variables)
+
+
+def _get_sys_path_dirs(
+    tree: ast.Module, path: str | None, current_dir: str
+) -> list[str]:
+    # Folders added to sys.path, relative to here
+    variables = _extract_variable_assignments(tree)
+    dirs = []
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in ("insert", "append")
+            and ast.unparse(node.func.value) == "sys.path"
+            and node.args
+        ):
+            continue
+        found = _resolve_sys_path_dir(node.args[-1], path, variables)
+        if found is None:
+            continue
+        try:
+            found = os.path.relpath(os.path.join(current_dir, found))
+        except ValueError:
+            continue
+        dirs.append(Path(found).as_posix())
+    return dirs
+
+
 def _detect_python_imported_io(
     code: str,
     script_dir: str,
@@ -1957,69 +2024,6 @@ def _detect_python_imported_io(
             )
         except SyntaxError:
             return None
-
-    def resolve_dir(
-        node: ast.expr, path: str | None, variables: dict[str, str]
-    ) -> str | None:
-        # A folder added to sys.path, which may be built from __file__
-        if isinstance(node, ast.Name) and node.id == "__file__":
-            return os.path.abspath(path) if path else None
-        if isinstance(node, ast.Attribute) and node.attr == "parent":
-            base = resolve_dir(node.value, path, variables)
-            return os.path.dirname(base) if base else None
-        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-            left = resolve_dir(node.left, path, variables)
-            right = resolve_dir(node.right, path, variables)
-            return os.path.join(left, right) if left and right else None
-        if isinstance(node, ast.Call):
-            func = node.func
-            if isinstance(func, ast.Attribute) and func.attr in (
-                "resolve",
-                "absolute",
-            ):
-                return resolve_dir(func.value, path, variables)
-            args = []
-            for arg in node.args:
-                resolved = resolve_dir(arg, path, variables)
-                if resolved is None:
-                    return None
-                args.append(resolved)
-            name = ast.unparse(func)
-            if args and name in ("os.path.dirname", "dirname"):
-                return os.path.dirname(args[0])
-            if args and name in (
-                "os.path.join",
-                "join",
-                "Path",
-                "pathlib.Path",
-            ):
-                return os.path.join(*args)
-            if args and name in ("os.path.abspath", "os.path.realpath", "str"):
-                return args[0]
-        return _resolve_path_expr(node, variables)
-
-    def get_path_dirs(tree: ast.Module, path: str | None) -> list[str]:
-        # Folders added to sys.path, relative to here
-        variables = _extract_variable_assignments(tree)
-        dirs = []
-        for node in ast.walk(tree):
-            if not (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr in ("insert", "append")
-                and ast.unparse(node.func.value) == "sys.path"
-                and node.args
-            ):
-                continue
-            found = resolve_dir(node.args[-1], path, variables)
-            if found is None:
-                continue
-            try:
-                found = os.path.relpath(os.path.join(current_dir, found))
-            except ValueError:
-                continue
-            dirs.append(Path(found).as_posix())
-        return dirs
 
     def find_modules(
         tree: ast.Module, module_dir: str, search_dirs: list[str]
@@ -2061,7 +2065,9 @@ def _detect_python_imported_io(
     tree = parse(code)
     if tree is None:
         return {}
-    search_dirs = [script_dir] + get_path_dirs(tree, file_path)
+    search_dirs = [script_dir] + _get_sys_path_dirs(
+        tree, file_path, current_dir
+    )
     seen = {os.path.realpath(file_path)} if file_path else set()
     found: dict[str, list[str]] = {
         "inputs": [],
@@ -2088,7 +2094,9 @@ def _detect_python_imported_io(
         module_dir = os.path.dirname(path) or "."
         # sys.path is shared, so a folder one module adds serves the rest
         search_dirs += [
-            d for d in get_path_dirs(module_tree, path) if d not in search_dirs
+            d
+            for d in _get_sys_path_dirs(module_tree, path, current_dir)
+            if d not in search_dirs
         ]
         detected = _detect_python_code_io(
             module_code,
@@ -2199,12 +2207,16 @@ def detect_python_dependencies(
 ) -> list[str]:
     """Detect non-stdlib dependencies from a Python script or code string.
 
+    The project's own modules and packages are left out when ``script_path``
+    says where Python would look for them.
+
     Parameters
     ----------
     script_path : str | None
         Path to Python script. Either this or code must be provided.
     code : str | None
-        Python code string. Either this or script_path must be provided.
+        Python code string. Either this or script_path must be provided. With
+        both, ``code`` is read as if it were at ``script_path``.
 
     Returns
     -------
@@ -2251,11 +2263,28 @@ def detect_python_dependencies(
         tree = ast.parse(cleaned_code)
     except SyntaxError:
         return []
+    # Python searches the script's folder and those the code adds to sys.path
+    search_dirs = []
+    if script_path is not None:
+        search_dirs = [os.path.dirname(script_path)] + _get_sys_path_dirs(
+            tree, script_path, "."
+        )
+
+    def is_local(module_name: str) -> bool:
+        # The full name finds a module in a folder without an __init__.py
+        return any(
+            _resolve_python_import(name, search_dir)
+            for search_dir in search_dirs
+            for name in (module_name.split(".")[0], module_name)
+        )
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 module_name = alias.name
-                if not _is_stdlib_module(module_name):
+                if not _is_stdlib_module(module_name) and not is_local(
+                    module_name
+                ):
                     # Get the top-level package name
                     top_level = module_name.split(".")[0]
                     dependencies.add(
@@ -2266,7 +2295,15 @@ def detect_python_dependencies(
         elif isinstance(node, ast.ImportFrom):
             if node.module and node.level == 0:
                 module_name = node.module
-                if not _is_stdlib_module(module_name):
+                # The imported names may be modules in a local folder
+                if not (
+                    _is_stdlib_module(module_name)
+                    or is_local(module_name)
+                    or all(
+                        is_local(f"{module_name}.{alias.name}")
+                        for alias in node.names
+                    )
+                ):
                     top_level = module_name.split(".")[0]
                     dependencies.add(
                         _PYTHON_IMPORT_TO_DISTRIBUTION.get(
@@ -2521,7 +2558,9 @@ def detect_dependencies_from_notebook(
     combined_code = "\n".join(all_code)
     # Detect dependencies based on language
     if language == "python":
-        return detect_python_dependencies(code=combined_code)
+        return detect_python_dependencies(
+            script_path=notebook_path, code=combined_code
+        )
     elif language == "julia":
         return detect_julia_dependencies(
             code=combined_code,

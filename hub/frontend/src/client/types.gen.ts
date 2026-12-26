@@ -6103,6 +6103,10 @@ export type Provenance = {
    */
   stale_reason?: "pipeline" | "frozen" | null
   /**
+   * Stale Stages
+   */
+  stale_stages?: Array<string>
+  /**
    * Copied From
    */
   copied_from?: string | null

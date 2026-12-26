@@ -1598,6 +1598,8 @@ class Provenance(SQLModel):
     used_in: list[ProvenanceUse] = Field(default_factory=list)
     stage_status: StageStatus | None = None
     stale_reason: Literal["pipeline", "frozen"] | None = None
+    # Stages to run for it to be up to date, including ones it's made from
+    stale_stages: list[str] = Field(default_factory=list)
     # Where a copy, e.g., one a map-paths stage put beside a document, came
     # from, and the stage that copied it; the rest describes the original
     copied_from: str | None = None

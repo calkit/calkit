@@ -673,9 +673,9 @@ class Origin:
             "dirty": False,
         } | dict(self.repo_info)
 
-    def get_stale_stage(self, path: str, key: str | None = None) -> str | None:
-        """The pipeline stage making a file, if it's out of date, so the
-        file is too, in its own project.
+    def get_stale_stages(self, path: str, key: str | None = None) -> list[str]:
+        """The stages to run in a file's own project for it to be up to date,
+        including out-of-date ones it's made from further back.
         """
         from urllib.parse import quote
 
@@ -693,9 +693,13 @@ class Origin:
                 auth=self.auth,
                 max_retries=2,
             )
-        if info.get("stale_reason") != "pipeline":
-            return None
-        return str(info.get("stage"))
+        # A hub that doesn't say is older than this, and says only whether
+        # the stage making it is
+        if "stale_stages" not in info and info.get("stale_reason") == (
+            "pipeline"
+        ):
+            return [str(info.get("stage")).split("@")[0]]
+        return list(info.get("stale_stages") or [])
 
 
 def is_from_project(

@@ -288,11 +288,12 @@ def check_pptx(
             notes.append(f"can't check: {item['error']}")
         elif item["newer"]:
             notes.append("newer version available")
-        elif item["newer"] is False and not item["stale_stage"]:
+        elif item["newer"] is False and not item["stale_stages"]:
             notes.append("up to date")
-        if item["stale_stage"]:
+        if item["stale_stages"]:
             notes.append(
-                f"out of date in its project: run stage {item['stale_stage']}"
+                "out of date in its project: run "
+                + ", ".join(item["stale_stages"])
             )
         calkit.echo(
             f"Slide {item['slide']}, {item['shape']}: {shown} from {where}, "

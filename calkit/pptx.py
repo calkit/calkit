@@ -1544,30 +1544,30 @@ def check_components(
     Each has its ``slide``, ``shape``, ``link``, ``path``, ``key``,
     ``project``, ``rev`` if it's locked to one, and the ``source`` recorded
     for it. ``newer`` is whether its file has changed since, None if that
-    can't be told, ``stale_stage`` the stage to run in its project if the
-    file there is out of date itself, and ``error`` why it can't be checked,
+    can't be told, ``stale_stages`` those to run in its project if the file
+    there is out of date itself, and ``error`` why it can't be checked,
     if it can't.
     """
     pres = Presentation(source)
     found = []
-    stale_stages: dict[tuple, str | None] = {}
+    stale_by_path: dict[tuple, list[str]] = {}
     with tempfile.TemporaryDirectory() as tmp_dir:
         for linked in find_origins(pres, project_dir, False, tmp_dir):
             c = linked.component
             error = linked.error
             newer = None
-            stale_stage = None
+            stale_stages: list[str] = []
             if error is None and linked.origin is not None:
                 try:
                     current = linked.origin.get_source(c.path)
                     if linked.source is not None:
                         newer = current["sha256"] != linked.source["sha256"]
                     key = (linked.origin.project_dir, c.path, c.key)
-                    if key not in stale_stages:
-                        stale_stages[key] = linked.origin.get_stale_stage(
+                    if key not in stale_by_path:
+                        stale_by_path[key] = linked.origin.get_stale_stages(
                             c.path, c.key
                         )
-                    stale_stage = stale_stages[key]
+                    stale_stages = stale_by_path[key]
                 except FileNotFoundError:
                     error = f"{c.path} doesn't exist"
                 except Exception as e:
@@ -1587,7 +1587,7 @@ def check_components(
                     "rev": c.rev,
                     "source": linked.source,
                     "newer": newer,
-                    "stale_stage": stale_stage,
+                    "stale_stages": stale_stages,
                     "error": error,
                 }
             )

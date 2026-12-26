@@ -10630,6 +10630,13 @@ export const ProvenanceSchema = {
       ],
       title: "Stale Reason",
     },
+    stale_stages: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Stale Stages",
+    },
     copied_from: {
       anyOf: [
         {

@@ -471,14 +471,13 @@ def test_update_pptx_outside_project(
         calkit.browser_link,
         "get_provenance",
         lambda wdir, path, key=None: {
-            "stage": "fit",
-            "stale_reason": "pipeline" if path.endswith(".csv") else None,
+            "stale_stages": ["fit", "plot"] if path.endswith(".csv") else [],
         },
     )
     lines = check("both.pptx").splitlines()
     assert "up to date" in lines[0]
     assert "newer version available" in lines[1]
-    assert lines[3].endswith("out of date in its project: run stage fit")
+    assert lines[3].endswith("out of date in its project: run fit, plot")
     # One that can't be found doesn't stop the rest
     shutil.move(other, tmp_path / "moved")
     assert (

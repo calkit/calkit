@@ -634,6 +634,11 @@ def clone(
     # DVC pull, where outputs of stages that haven't run and data no remote
     # has don't fail the clone, but a remote that can't be reached does
     if not no_dvc_pull:
+        # Files a release has are fetched from it, so need no DVC remote
+        try:
+            calkit.releases.fetch_dvc_paths()
+        except Exception as e:
+            warn(f"Failed to fetch files from releases: {e}")
         try:
             result = calkit.dvc.run_dvc_command(["pull", "--allow-missing"])
             if result != 0:
@@ -2881,6 +2886,11 @@ def pull(
     failed = []
     if "dvc" in selected and has_dvc:
         typer.echo("DVC pulling")
+        # Files a release has are fetched from it, so need no DVC remote
+        try:
+            calkit.releases.fetch_dvc_paths()
+        except Exception as e:
+            warn(f"Failed to fetch files from releases: {e}")
         if not no_check_auth:
             # Check that our dvc remotes all have our DVC token set for them
             # Those a superproject has are set up there

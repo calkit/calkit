@@ -5,9 +5,11 @@ import shutil
 import subprocess
 import sys
 import zipfile
+from pathlib import Path
 
 import git
 import pytest
+from pytest_httpserver import HTTPServer
 
 import calkit
 from calkit.dvc.zip import write_zip_path_map
@@ -18,6 +20,8 @@ from calkit.releases import (
     create_bibtex,
     create_citation_cff,
     create_release_readme,
+    fetch_dvc_paths,
+    fetch_missing_paths,
     get_default_title,
     ls_files,
     parse_bibtex,
@@ -898,3 +902,245 @@ def test_prune_for_stage(tmp_dir):
         reads_fit = "fit" in stage_names
         for path in ["mod_a.py", "mod_b.py", "a.txt"]:
             assert (path in paths) == reads_fit, (target, path)
+
+
+def test_fetch_dvc_paths(
+    kit_project: None,
+    monkeypatch: pytest.MonkeyPatch,
+    httpserver: HTTPServer,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import stat
+
+    import calkit.hub
+
+    def get_release_url(name: str) -> str:
+        return httpserver.url_for(
+            f"/test-owner/test-project/releases/tag/{name}"
+        )
+
+    def get_download_path(name: str, asset_name: str) -> str:
+        return (
+            f"/test-owner/test-project/releases/download/{name}/{asset_name}"
+        )
+
+    def serve(
+        name: str, asset_name: str, data: bytes, status: int = 200
+    ) -> None:
+        httpserver.expect_request(
+            get_download_path(name, asset_name), method="GET"
+        ).respond_with_data(data, status=status)
+
+    def set_releases(releases: dict) -> None:
+        ck_info = calkit.load_calkit_info()
+        ck_info["releases"] = {
+            name: {
+                "publisher": "github",
+                "git_rev": "abc1234",
+                "url": get_release_url(name),
+            }
+            | release
+            for name, release in releases.items()
+        }
+        with open("calkit.yaml", "w") as f:
+            calkit.ryaml.dump(ck_info, f)
+
+    def remove(path: str, md5: str) -> None:
+        # From the workspace and the cache, which is read-only
+        cache_path = calkit.dvc.cache_path(md5)
+        for file_path in [path, cache_path]:
+            if file_path is not None and os.path.exists(file_path):
+                os.chmod(file_path, stat.S_IWRITE)
+                os.remove(file_path)
+
+    def get_dvc_status() -> dict:
+        repo = calkit.dvc.get_dvc_repo()
+        try:
+            return dict(repo.status())
+        finally:
+            repo.close()
+
+    def get_request_paths() -> list[str]:
+        return [req.path for req, _ in httpserver.log]
+
+    def get_from_hub(path: str, **kwargs: object) -> dict:
+        hub_requests.append(path)
+        raise ValueError("No token found")
+
+    # A local repo stands in for the one on GitHub, which is asked for its
+    # tags, and nothing has a GitHub token
+    remote_dir = str(tmp_path / "remote.git")
+    github_url = "https://github.com/test-owner/test-project"
+    for cmd in [
+        ["git", "init", "-q", "--bare", remote_dir],
+        ["git", "remote", "set-url", "origin", github_url],
+        ["git", "config", f"url.{remote_dir}.insteadOf", github_url],
+    ]:
+        subprocess.check_call(cmd)
+    monkeypatch.setenv(
+        "CALKIT_GITHUB_API_URL", httpserver.url_for("").rstrip("/")
+    )
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    hub_requests: list[str] = []
+    monkeypatch.setattr(calkit.hub, "get", get_from_hub)
+    with open("data/raw.csv", "rb") as f:
+        raw_data = f.read()
+    raw_md5 = calkit.dvc.hash_file("data/raw.csv")["md5"]
+    assert get_dvc_status() == {}
+    # With no release that could have a missing file, nothing is asked for:
+    # not one on an archival service, of its folder, of a copy carrying a
+    # kit, of a file that's here, or one that's drafted and not published
+    set_releases(
+        {
+            "archived": {"publisher": "zenodo", "path": "data/raw.csv"},
+            "folder": {"path": "data"},
+            "kit": {"path": "data/raw.csv", "includes_kit": True},
+            "here": {"path": ["scripts/make.py", "figures/fig.pdf"]},
+            "draft": {"path": "data/raw.csv", "git_rev": None},
+        }
+    )
+    remove("data/raw.csv", raw_md5)
+    assert fetch_dvc_paths() == []
+    assert not httpserver.log
+    assert not hub_requests
+    # A release whose file has since changed is skipped, without
+    # downloading it if its size shows that, newest release first
+    set_releases(
+        {"v1": {"path": "data/raw.csv"}, "v2": {"path": "data/raw.csv"}}
+    )
+    serve("v1", "raw.csv", raw_data[::-1])
+    serve("v2", "raw.csv", raw_data + b"1,1\n")
+    capsys.readouterr()
+    assert fetch_dvc_paths() == []
+    assert get_request_paths() == [
+        get_download_path("v2", "raw.csv"),
+        get_download_path("v1", "raw.csv"),
+    ]
+    out = capsys.readouterr().out
+    assert out.count("has another version of data/raw.csv") == 2
+    assert out.count("Fetching data/raw.csv") == 1
+    assert not os.path.exists("data/raw.csv")
+    assert calkit.dvc.cache_path(raw_md5) is None
+    # The newest release that still has it restores it, to the cache too,
+    # with no token, whether it was released alone or with other paths
+    httpserver.clear_log()
+    set_releases(
+        {
+            "v1": {"path": "data/raw.csv"},
+            "v3": {"path": ["scripts/make.py", "data/raw.csv"]},
+            "v2": {"path": "data/raw.csv"},
+        }
+    )
+    serve("v3", "raw.csv", raw_data)
+    assert fetch_dvc_paths() == ["data/raw.csv"]
+    assert get_request_paths() == [
+        get_download_path("v2", "raw.csv"),
+        get_download_path("v3", "raw.csv"),
+    ]
+    assert not any("Authorization" in req.headers for req, _ in httpserver.log)
+    assert not hub_requests
+    with open("data/raw.csv", "rb") as f:
+        assert f.read() == raw_data
+    assert calkit.dvc.cache_path(raw_md5) is not None
+    assert get_dvc_status() == {}
+    # Nothing is missing now, so nothing is asked for
+    httpserver.clear_log()
+    assert fetch_dvc_paths() == []
+    assert not httpserver.log
+    # A draft is used once its tag says it's published, only the paths
+    # given are fetched, and a file with a space in its name is found under
+    # the name GitHub gives it
+    more_data = b"more data\n" * 100
+    Path("data/more data.bin").write_bytes(more_data)
+    subprocess.check_call(["dvc", "add", "-q", "data/more data.bin"])
+    more_md5 = calkit.dvc.hash_file("data/more data.bin")["md5"]
+    set_releases(
+        {
+            "d1": {
+                "path": ["data/raw.csv", "data/more data.bin"],
+                "git_rev": None,
+            }
+        }
+    )
+    serve("d1", "raw.csv", raw_data)
+    serve("d1", "more.data.bin", more_data)
+    remove("data/raw.csv", raw_md5)
+    remove("data/more data.bin", more_md5)
+    assert fetch_dvc_paths() == []
+    assert not httpserver.log
+    subprocess.check_call(["git", "tag", "d1"])
+    assert fetch_dvc_paths(["data/more data.bin"]) == ["data/more data.bin"]
+    assert get_request_paths() == [get_download_path("d1", "more.data.bin")]
+    with open("data/more data.bin", "rb") as f:
+        assert f.read() == more_data
+    assert not os.path.exists("data/raw.csv")
+    # A private repo refuses a download without a token
+    httpserver.clear_log()
+    set_releases({"private": {"path": "data/raw.csv"}})
+    serve("private", "raw.csv", b"Not Found", status=404)
+    capsys.readouterr()
+    assert fetch_dvc_paths() == []
+    assert hub_requests == ["/user/github-token"]
+    assert (
+        "Couldn't fetch data/raw.csv from GitHub release private: 404"
+        in capsys.readouterr().out
+    )
+    # With one, the file comes from GitHub's API, which is all the token is
+    # sent to
+    httpserver.clear_log()
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+    api_path = "/repos/test-owner/test-project/releases"
+    httpserver.expect_request(
+        f"{api_path}/tags/private", method="GET"
+    ).respond_with_json(
+        {
+            "assets": [
+                {"id": 3, "name": "fig.pdf"},
+                {"id": 5, "name": "raw.csv"},
+            ]
+        }
+    )
+    httpserver.expect_request(
+        f"{api_path}/assets/5",
+        method="GET",
+        headers={"Accept": "application/octet-stream"},
+    ).respond_with_data(raw_data)
+    assert fetch_dvc_paths() == ["data/raw.csv"]
+    assert get_request_paths() == [
+        get_download_path("private", "raw.csv"),
+        f"{api_path}/tags/private",
+        f"{api_path}/assets/5",
+    ]
+    assert [req.headers.get("Authorization") for req, _ in httpserver.log] == [
+        None,
+        "Bearer test-token",
+        "Bearer test-token",
+    ]
+    with open("data/raw.csv", "rb") as f:
+        assert f.read() == raw_data
+    assert get_dvc_status() == {}
+    # It's never sent for a release whose record names another host
+    httpserver.clear_log()
+    other_host = "127.0.0.1" if httpserver.host == "localhost" else "localhost"
+    set_releases(
+        {
+            "private": {
+                "path": "data/raw.csv",
+                "url": get_release_url("private").replace(
+                    httpserver.host, other_host
+                ),
+            }
+        }
+    )
+    remove("data/raw.csv", raw_md5)
+    assert fetch_dvc_paths() == []
+    assert get_request_paths() == [get_download_path("private", "raw.csv")]
+    assert not any("Authorization" in req.headers for req, _ in httpserver.log)
+    # What a release needs is fetched from an earlier release too, so no
+    # DVC remote is needed for it
+    set_releases({"v3": {"path": "data/raw.csv"}})
+    assert fetch_missing_paths(["data/raw.csv"]) == ["data/raw.csv"]
+    with open("data/raw.csv", "rb") as f:
+        assert f.read() == raw_data
+    assert get_dvc_status() == {}

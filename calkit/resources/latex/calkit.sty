@@ -52,9 +52,6 @@
 \tl_new:N \l__calkit_prec_tl
 \tl_new:N \l__calkit_type_tl
 \tl_new:N \l__calkit_group_tl
-\tl_new:N \l__calkit_number_tl
-\tl_new:N \l__calkit_suffix_tl
-\tl_new:N \l__calkit_sign_tl
 % Names as Calkit writes them: spaces trimmed, and characters like ~ made
 % harmless
 \cs_new:Npn \__calkit_name:n #1 { \tl_trim_spaces:o { \tl_to_str:n {#1} } }
@@ -66,9 +63,6 @@
 \cs_new_protected:Npn \__calkit_num:nn #1#2
   {
     \tl_set:Nx \l__calkit_spec_tl { \tl_trim_spaces:n {#1} }
-    % A percentage is written \%, since % starts a comment
-    \exp_args:NNnV \tl_replace_all:Nnn \l__calkit_spec_tl { \% }
-      \c_percent_str
     % Without a format, siunitx's defaults apply, including \sisetup's
     \tl_if_empty:NTF \l__calkit_spec_tl { \num {#2} }
       {
@@ -76,39 +70,16 @@
           { \exp_args:NV \__calkit_num_with:nn \l__calkit_spec_tl {#2} }
           {
             \exp_args:NnV \regex_extract_once:nnNTF
-              { \A ([\+\-]?) (,?) (?: \. (\d+) )? ([defgmr\%]?) \Z }
+              { \A (,?) (?: \. (\d+) )? ([defgmr]?) \Z }
               \l__calkit_spec_tl \l__calkit_spec_seq
               {
                 \tl_clear:N \l__calkit_opts_tl
                 \tl_set:Nx \l__calkit_prec_tl
-                  { \seq_item:Nn \l__calkit_spec_seq { 4 } }
-                \tl_set:Nx \l__calkit_type_tl
-                  { \seq_item:Nn \l__calkit_spec_seq { 5 } }
-                \tl_set:Nx \l__calkit_group_tl
                   { \seq_item:Nn \l__calkit_spec_seq { 3 } }
-                \tl_set:Nx \l__calkit_number_tl {#2}
-                \tl_clear:N \l__calkit_suffix_tl
-                % A sign for positive numbers too, as in Python, but not
-                % on an exponent, and a minus kept on a negative number
-                % that rounds to zero, e.g., -0.001 as -0%
-                \tl_set:Nx \l__calkit_sign_tl
+                \tl_set:Nx \l__calkit_type_tl
+                  { \seq_item:Nn \l__calkit_spec_seq { 4 } }
+                \tl_set:Nx \l__calkit_group_tl
                   { \seq_item:Nn \l__calkit_spec_seq { 2 } }
-                \str_if_eq:VnT \l__calkit_sign_tl { + }
-                  {
-                    \tl_put_right:Nn \l__calkit_opts_tl
-                      {
-                        print-mantissa-implicit-plus = true ,
-                        round-zero-positive = false ,
-                      }
-                  }
-                % A percentage is the number times 100, to fixed places
-                \str_if_eq:VVT \l__calkit_type_tl \c_percent_str
-                  {
-                    \tl_set:Nx \l__calkit_number_tl
-                      { \fp_eval:n { 100 * ( \l__calkit_number_tl ) } }
-                    \tl_set:Nn \l__calkit_suffix_tl { \% }
-                    \tl_set:Nn \l__calkit_type_tl { f }
-                  }
                 % Grouped only with a comma, as in Python
                 \tl_if_empty:NTF \l__calkit_group_tl
                   {
@@ -193,9 +164,7 @@
                           }
                       }
                   }
-                \exp_args:NVV \__calkit_num_with:nn
-                  \l__calkit_opts_tl \l__calkit_number_tl
-                \l__calkit_suffix_tl
+                \exp_args:NV \__calkit_num_with:nn \l__calkit_opts_tl {#2}
               }
               {
                 \PackageWarning { calkit }

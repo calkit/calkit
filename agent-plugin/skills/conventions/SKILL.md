@@ -356,9 +356,9 @@ only in the conversation. So:
   e.g., a ratio, a share as a fraction, or a trend per decade, to JSON,
   not only to formatted Markdown.
 - **Cite numbers in documents rather than typing them.** Use
-  `\ckvalue` in LaTeX, e.g., `\ckvalue[.0\%]{results/shares.json}{pacific}`
-  for a share, so the document follows the pipeline, and every number in
-  it leads to the stage that computed it.
+  `\ckvalue` in LaTeX, e.g., `\ckvalue[.2f]{results/metrics.json}{rmse}`,
+  so the document follows the pipeline, and every number in it leads to the
+  stage that computed it.
 - **Keep `CLAUDE.md` or `AGENTS.md` for orientation.** Say how to
   understand the project and where its status lives, e.g., `calkit status`,
   `calkit list questions`, and `calkit show question`, rather than copying

@@ -12,6 +12,7 @@ import {
   needsLatexStage,
   pipelineLatexDiffs,
   reviewPath,
+  getUnlistedLatexDocuments,
 } from "../latex/core";
 import {
   findInSource,
@@ -123,6 +124,12 @@ test("latexStagePdf and latexStageSource map a latex stage's document and PDF", 
       pdf: { environment: "tex", output_path: "out/notes.pdf" },
     },
     nopdf: { kind: "markdown", target_path: "README.md" },
+    typ: { kind: "typst", target_path: "paper.typ", wdir: "pubs/typ" },
+    typMoved: {
+      kind: "typst",
+      target_path: "notes/notes.typ",
+      pdf_path: "build/notes.pdf",
+    },
   };
   assert.equal(
     documentStageSource(docs, "pubs/paper/main.pdf"),
@@ -136,6 +143,12 @@ test("latexStagePdf and latexStageSource map a latex stage's document and PDF", 
   assert.equal(documentStagePdf(docs, "notes.markdown"), "out/notes.pdf");
   assert.equal(documentStagePdf(docs, "README.md"), undefined);
   assert.equal(latexStageSource(docs, "docs/pager/main.pdf"), undefined);
+  assert.equal(
+    documentStageSource(docs, "pubs/typ/paper.pdf"),
+    "pubs/typ/paper.typ",
+  );
+  assert.equal(documentStagePdf(docs, "notes/notes.typ"), "build/notes.pdf");
+  assert.equal(latexStageSource(docs, "pubs/typ/paper.pdf"), undefined);
 });
 
 test("SyncTeX maps between source lines and places on the page", () => {
@@ -441,4 +454,20 @@ test("needsLatexStage offers a stage for documents nothing builds or reads", () 
     needsLatexStage("a.tex", "  \\documentclass[11pt]{article} % x\n", {}),
     true,
   );
+});
+
+test("getUnlistedLatexDocuments finds built documents not yet listed", () => {
+  const stages = {
+    paper: { kind: "latex", target_path: "paper/main.tex" },
+    notes: { kind: "latex", target_path: "notes.tex", wdir: "docs" },
+    talk: { kind: "latex", target_path: "talk/slides.tex" },
+    plot: { kind: "python-script", script_path: "plot.py" },
+  };
+  // Listed by its PDF as a publication or presentation, it's not repeated
+  assert.deepEqual(
+    getUnlistedLatexDocuments(stages, ["paper/main.pdf", "talk/slides.pdf"]),
+    [{ source: "docs/notes.tex", pdf: "docs/notes.pdf" }],
+  );
+  assert.equal(getUnlistedLatexDocuments(stages, []).length, 3);
+  assert.deepEqual(getUnlistedLatexDocuments({}, []), []);
 });

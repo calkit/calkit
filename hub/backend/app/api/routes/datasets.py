@@ -4,7 +4,7 @@ import logging
 
 import sqlalchemy
 from fastapi import APIRouter
-from sqlmodel import SQLModel, and_, func, or_, select
+from sqlmodel import SQLModel, and_, col, func, or_, select
 
 from app.api.deps import CurrentUserOptional, SessionDep
 from app.models import Dataset, Project, ProjectPublic
@@ -53,7 +53,7 @@ def get_datasets(
                 Dataset.path.ilike(search_for),
                 Dataset.title.ilike(search_for),
                 Dataset.description.ilike(search_for),
-                Project.name.ilike(search_for),
+                col(Project.name).ilike(search_for),
                 Project.title.ilike(search_for),
                 Project.description.ilike(search_for),
             ),

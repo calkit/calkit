@@ -9,12 +9,12 @@ so there's no need to copy/paste them in, like you might in
 like Microsoft Word.
 
 For one-off compilation,
-Calkit offers a `calkit doc build` command,
-which for a `.tex` file will invoke `latexmk`, optionally using one of the
+Calkit offers a `calkit latex build` command,
+which will invoke `latexmk`, optionally using one of the
 project's [environments](environments.md):
 
 ```sh
-calkit doc build paper/main.tex --env tex
+calkit latex build paper/main.tex --env tex
 ```
 
 Without `--env`, a document a pipeline stage builds is built as that
@@ -22,11 +22,6 @@ stage does, i.e., in its environment and with its options.
 Otherwise, `latexmk` is called directly
 if it's installed on the system, and in Calkit's TinyTeX/TeXlive
 container if it isn't.
-
-<!-- TODO: needs human review -->
-
-`calkit doc build` picks the tool from the document's path, as described
-in [documents and presentations](documents/index.md).
 
 ## Adding a document to the pipeline
 
@@ -99,7 +94,8 @@ calkit new publication paper \
 ```
 
 Available templates are `latex/article` (generic), `latex/ieee-conference`
-(IEEEtran), `latex/jfm` (Journal of Fluid Mechanics), and `latex/report`
+(IEEEtran), `latex/jfm` (Journal of Fluid Mechanics), `latex/pnas`
+(Proceedings of the National Academy of Sciences), and `latex/report`
 (chapters, for a thesis or technical report).
 
 <!-- TODO: needs human review -->
@@ -107,13 +103,19 @@ Available templates are `latex/article` (generic), `latex/ieee-conference`
 The environment created is a [TeX Live environment](environments.md#tex-live),
 which downloads the packages a document uses the first time it's built.
 
+<!-- TODO: needs human review -->
+
+For a template whose class loads packages a build may not detect,
+e.g., `latex/pnas`, which uses Helvetica and English hyphenation,
+the environment lists them under `packages` from the start.
+
 ## Packages
 
 Calkit's LaTeX image includes the packages used by common journal classes
 and most papers,
 which makes it a fraction of the size of a full TeX Live distribution.
 If a document uses a package the image doesn't include,
-`calkit doc build` will install it the first time it's needed.
+`calkit latex build` will install it the first time it's needed.
 Installed packages are kept in the project in `.calkit/local/texmf`,
 which is ignored by Git,
 so they don't need to be installed again on the next build.
@@ -125,7 +127,7 @@ Packages are only installed automatically in a
 whose lock gains them,
 or a Docker environment built from Calkit's image.
 With no environment specified and no stage building the document,
-`calkit doc build` uses the LaTeX installed on your machine if there is
+`calkit latex build` uses the LaTeX installed on your machine if there is
 one, and otherwise a TeX Live environment Calkit keeps for the machine
 in `~/.calkit/texlive`.
 For other images or a LaTeX distribution installed on your machine,
@@ -142,6 +144,11 @@ any class or style file that loads others.
 Pass `--no-detect-inputs` to turn this off, and `--input` to add more.
 `calkit xr` detects the same inputs when the command it wraps builds a
 document.
+
+<!-- TODO: needs human review -->
+
+`calkit.sty` and the `_calkit` folder beside the document aren't inputs,
+since Calkit writes them for the build.
 
 The stage also depends on whatever the document includes this way when the
 pipeline is compiled, declared or not,
@@ -163,17 +170,22 @@ The error falls to \ckvalue[.2f]{results/metrics.json}{rmse}.
 \cktable{tables/summary.tex}
 ```
 
+<!-- TODO: needs human review -->
+
 - `\ckvalue[format]{path}{key}` prints a value from a JSON, YAML, or TOML
   file.
   Keys are separated by dots to reach into nested values, e.g., `fit.slope`.
-  <!-- TODO: needs human review -->
   For a value saved from a notebook cell, use the notebook's path,
   e.g., `\ckvalue[.3f]{fit-rates.ipynb}{k_25}`.
   See [saving values from cells](notebooks.md#saving-values-figures-and-tables-from-cells)
   for more info.
 - `\ckfigure[options]{path}` includes a figure, with the same options as
-  `\includegraphics`.
-- `\cktable{path}` includes a table a stage writes.
+  `\includegraphics`, and optionally the Google file it's exported from,
+  e.g., `google-slides=<URL>`;
+  see [Google Workspace](google-workspace.md#showing-one-in-latex-quarto-or-myst).
+- `\cktable[options]{path}` includes a table a stage writes,
+  as LaTeX, or as a CSV or TSV file, which it lays out as a `tabular`
+  (see [below](#tables-from-csv-files)).
 - `\ckinclude{path}` includes any other LaTeX a stage writes,
   e.g., a sentence that reports several results.
 
@@ -184,7 +196,7 @@ A figure, table, or included file can be named without its extension,
 as with `\includegraphics` and `\input`.
 Paths outside the project, or with `..` in them, aren't read.
 Before running or checking the pipeline, and before each
-`calkit doc build`, Calkit copies what a document that loads the package
+`calkit latex build`, Calkit copies what a document that loads the package
 includes into a `_calkit` folder beside it, writes the values it uses to
 `_calkit/values.tex`, and puts `calkit.sty` next to the document.
 A document that doesn't load it gets none of these.
@@ -221,6 +233,48 @@ written `\ckrefval[format]{citation key}{name}`, from what `calkit.yaml`
 records for the reference.
 See [quoting values from references](references.md#quoting-values-from-references).
 
+### Tables from CSV files
+
+<!-- TODO: needs human review -->
+
+A CSV or TSV file a stage writes can go straight into the document,
+with its first row as the headings:
+
+```latex
+\begin{table}
+  \centering
+  \caption{Samples in each voltage range.}
+  \cktable[
+    headers={Voltage range, Samples, Percent (\%)},
+    formats={, d, .1f}
+  ]{tables/summary.csv}
+\end{table}
+```
+
+Text is printed as it is, with characters LaTeX treats specially escaped,
+and numbers are formatted like `\ckvalue`'s, in columns aligned right.
+The options are:
+
+- `format`: how to format every number, e.g., `.2f`.
+- `formats`: how to format each column's numbers, in order,
+  e.g., `{, d, .1f}`, an empty one using `format`.
+  One with a comma, e.g., `,.0f`, goes in braces, e.g., `{{,.0f}, .2f}`.
+- `header`: `false` for a file whose first row isn't headings,
+  e.g., one MATLAB's `writematrix` wrote,
+  which then has none unless `headers` gives them.
+- `headers`: headings to show instead of the file's, in order,
+  as LaTeX, e.g., `{Case, $\bar{x}$ (m)}`,
+  an empty one keeping the file's.
+  One with a comma goes in braces.
+- `colspec`: the `tabular` column spec, e.g., `lrr`.
+- `rows`: how many rows to show, 100 by default, or `all`,
+  with a note under the table when it's cut short.
+
+Rules are `booktabs`' if the document loads it, else `\hline`.
+Calkit writes the table's cells to `_calkit/values.tex`,
+so changing the options, e.g., on Overleaf,
+needs nothing brought in again.
+
 ### Formatting values
 
 The document formats numbers when it compiles, with the
@@ -229,18 +283,49 @@ so a changed format takes effect on the next build, including on Overleaf.
 A format is either a Python-style format spec, which Calkit translates,
 or siunitx options:
 
-| Format                                 | Meaning                     | Example                   |
-| -------------------------------------- | --------------------------- | ------------------------- |
-| `.2f`                                  | Decimal places              | 0.123456 → 0.12           |
-| `.3g` or `.3`                          | Significant figures         | 0.123456 → 0.123          |
-| `.2e`                                  | Scientific notation         | 0.000123456 → 1.23 × 10⁻⁴ |
-| `d`                                    | Whole number                | 42.7 → 43                 |
-| `,d`, `,.2f`, etc.                     | Thousands grouped by commas | 1234567 → 1,234,567       |
-| `round-mode=places, round-precision=1` | siunitx options             | 0.123456 → 0.1            |
+| Format                                 | Meaning                      | Example                   |
+| -------------------------------------- | ---------------------------- | ------------------------- |
+| `.2f`                                  | Decimal places               | 0.123456 → 0.12           |
+| `.3g` or `.3`                          | Significant figures          | 0.123456 → 0.123          |
+| `.2r`                                  | Significant figures, in full | 868.37 → 870              |
+| `.2e`                                  | Scientific notation          | 0.000123456 → 1.23 × 10⁻⁴ |
+| `.2m`                                  | Scientific notation, as math | 0.000123456 → 1.23 × 10⁻⁴ |
+| `d`                                    | Whole number                 | 42.7 → 43                 |
+| `,d`, `,.2f`, etc.                     | Thousands grouped by commas  | 1234567 → 1,234,567       |
+| `round-mode=places, round-precision=1` | siunitx options              | 0.123456 → 0.1            |
+
+<!-- TODO: needs human review -->
 
 As in Python, digits are only grouped with a comma,
 and `g` switches to scientific notation for very large or small numbers.
+A format not in the table, e.g., `.2q`, prints the number unformatted,
+with a warning when Calkit brings the document's components in.
 Unlike Python, it keeps zeros left by rounding, e.g., 2.501 → 2.50.
+
+<!-- TODO: needs human review -->
+
+`r` rounds to significant figures too, but always writes the number in
+full, e.g., 868.37 → 870 and 0.0123 → 0.012 with `.2r`,
+where `.2g` would write 8.7 × 10².
+It isn't one of Python's types, but comes from
+[d3-format](https://d3js.org/d3-format), which extends Python's.
+Markdown, Quarto, Google Docs and Slides, and question answers take it too.
+
+<!-- TODO: needs human review -->
+
+`m`, for math, is the same as `e` in LaTeX, where siunitx always writes
+scientific notation as math.
+It's for documents where `e` would write, e.g., 1.23e-04:
+Markdown, Quarto, MyST, and question answers write it as inline math,
+e.g., `$1.23 \times 10^{-4}$`,
+and Google Docs and Slides as text, e.g., 1.23 × 10⁻⁴.
+A table a notebook saves with it is math in LaTeX or Markdown,
+and text in a CSV file.
+Inline math shows wherever the Markdown is rendered with math, e.g.,
+on GitHub, but not by every Markdown renderer.
+Like `r`, it isn't one of Python's types.
+Unlike `e`, it can't be padded to a width, since math isn't laid out in
+characters.
 
 Without a format, siunitx's defaults apply, which print every digit,
 grouped in threes with thin spaces, e.g., 0.123 456.
@@ -497,11 +582,11 @@ the PDF beside it.
 ### Comparing on demand
 
 To compare against a revision that isn't in the pipeline's `diffs`,
-`calkit doc diff` runs a comparison on demand,
+`calkit latex diff` runs a comparison on demand,
 and with no `--to` option specified, the comparison is the working copy:
 
 ```sh
-calkit doc diff pubs/paper-1/main.tex --from main
+calkit latex diff pubs/paper-1/main.tex --from main
 # .calkit/local/latex-diffs/main..working/pubs/paper-1/main.pdf
 ```
 
@@ -528,11 +613,11 @@ does the same from the editor, and opens the result.
 For projects to be as inclusive as possible towards collaborators who
 prefer Microsoft Word, Calkit has the ability to export Word documents
 from LaTeX using Word's PDF converter to make them look as faithful as
-possible using the `calkit doc to-docx` command.
+possible using the `calkit latex to-docx` command.
 After they've been marked up and commented on,
 those contributions can be merged back into the .tex source,
 including comments,
-with `calkit doc merge-docx`.
+with `calkit latex merge-docx`.
 
 See [this tutorial](tutorials/latex-word.md) for more.
 
@@ -574,6 +659,10 @@ The metadata a thread can have:
   Without a highlight, a thread is about the whole paragraph.
 - `issue`: the URL of an issue that mirrors the thread, e.g., on GitHub.
 <!-- TODO: needs human review -->
+- `assignee`: the one person who should address it,
+by email or Calkit account name, e.g., from a comment assigned in Word or
+Google Docs.
+<!-- TODO: needs human review -->
 - `overleaf`: the ID of the Overleaf comment thread it's kept in step with,
   set by the [browser extension](browser-ext/index.md#comments-on-the-pdf).
 
@@ -582,18 +671,18 @@ thread, so newer attributes survive older tools.
 
 ### From the command line
 
-`calkit doc latex comments` reads and edits threads in place.
+`calkit latex comments` reads and edits threads in place.
 To list a document's threads, including those in files it inputs,
 in the order they appear:
 
 ```sh
-calkit doc latex comments list paper/main.tex --unresolved
+calkit latex comments list paper/main.tex --unresolved
 ```
 
 To start a thread above the paragraph at a line, about some of its text:
 
 ```sh
-calkit doc latex comments add paper/intro.tex --line 12 \
+calkit latex comments add paper/intro.tex --line 12 \
   --highlight "the wake recovers" -m "How quickly?"
 ```
 
@@ -602,8 +691,8 @@ and `delete` take with `--id`.
 They also take `--line` with the number of any line in the thread:
 
 ```sh
-calkit doc latex comments reply paper/intro.tex --id 3f9a2c1b -m "Within 3D."
-calkit doc latex comments resolve paper/intro.tex --id 3f9a2c1b
+calkit latex comments reply paper/intro.tex --id 3f9a2c1b -m "Within 3D."
+calkit latex comments resolve paper/intro.tex --id 3f9a2c1b
 ```
 
 Authors default to Git's `user.name` and `user.email`.

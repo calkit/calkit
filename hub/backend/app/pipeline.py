@@ -17,6 +17,7 @@ import hashlib
 import io
 import json
 import logging
+import posixpath
 import re
 import threading
 import time
@@ -27,6 +28,7 @@ from typing import Any, Literal, NamedTuple
 import ruamel.yaml
 from pydantic import BaseModel, Field, ValidationError
 
+import calkit.file_parts
 import calkit.notebooks
 import calkit.pipeline
 from app import cache
@@ -54,6 +56,9 @@ _STAGE_STATUS_CACHE_MAX = 64
 # missing outputs: objects deleted from storage after an entry was written
 # (the SHA pins everything in the tree itself).
 _STAGE_STATUS_CACHE_TTL_S = 600
+# In the shared cache's keys, so changing how statuses are worked out drops
+# those computed before
+_STAGE_STATUS_CACHE_VERSION = "stage-statuses-v2"
 # Statuses, plus the md5s of the outputs they found missing from storage
 _CachedStatuses = tuple[dict[str, "StageStatus"], list[str]]
 _stage_status_cache: "OrderedDict[str, tuple[float, _CachedStatuses]]" = (
@@ -119,6 +124,20 @@ def _declared_paths(dvc_stage: dict[str, Any] | None, key: str) -> set[str]:
             if isinstance(name, str) and "${" not in name:
                 paths.add(name.rstrip("/"))
     return paths
+
+
+def _has_templated_paths(dvc_stage: dict[str, Any] | None, key: str) -> bool:
+    """Whether a dvc.yaml stage declares any templated ``deps`` or ``outs``."""
+    if not isinstance(dvc_stage, dict):
+        return False
+    definition = dvc_stage.get("do", dvc_stage)
+    if not isinstance(definition, dict):
+        return False
+    return any(
+        isinstance(name, str) and "${" in name
+        for item in definition.get(key) or []
+        for name in (list(item) if isinstance(item, dict) else [item])
+    )
 
 
 def _safe_yaml_load(data: bytes) -> dict | None:
@@ -297,7 +316,7 @@ def _stage_status_cache_get(cache_key: str) -> _CachedStatuses | None:
     # Missing from this worker's memory doesn't mean nobody has computed it:
     # with several workers, the odds are it was another one. Fall through to
     # the shared cache before paying for the object-storage checks again.
-    shared_key = cache.make_key("stage-statuses", cache_key)
+    shared_key = cache.make_key(_STAGE_STATUS_CACHE_VERSION, cache_key)
     shared = cache.get_json(shared_key)
     if shared is None:
         return None
@@ -332,7 +351,7 @@ def _stage_status_cache_put(cache_key: str, value: _CachedStatuses) -> None:
             _stage_status_cache.popitem(last=False)
     statuses, missing_md5s = value
     cache.set_json(
-        cache.make_key("stage-statuses", cache_key),
+        cache.make_key(_STAGE_STATUS_CACHE_VERSION, cache_key),
         {
             "statuses": {k: v.model_dump() for k, v in statuses.items()},
             "missing_md5s": missing_md5s,
@@ -341,8 +360,11 @@ def _stage_status_cache_put(cache_key: str, value: _CachedStatuses) -> None:
     )
 
 
-def _build_outs_index(lock_stages: dict) -> dict[str, str | None]:
-    """Map out path -> md5 across the given lock stages.
+def _build_outs_index(
+    lock_stages: dict, wdirs: dict[str, str | None] | None = None
+) -> dict[str, str | None]:
+    """Map out path, from the project root, -> md5 across the given lock
+    stages, with each stage's out paths taken from its ``wdirs`` entry.
 
     Pass only the stages that belong to the current pipeline (see
     ``calkit.pipeline.get_live_lock_stages``). A dead entry left in the lock often claims the
@@ -351,11 +373,14 @@ def _build_outs_index(lock_stages: dict) -> dict[str, str | None]:
     a hash nothing has produced in a while and flags its consumers stale.
     """
     out_map: dict[str, str | None] = {}
-    for stage in lock_stages.values():
+    for name, stage in lock_stages.items():
+        wdir = (wdirs or {}).get(name) or ""
         for out in stage.get("outs") or []:
             p = out.get("path")
             if p:
-                out_map[p] = out.get("md5")
+                out_map[posixpath.normpath(posixpath.join(wdir, p))] = out.get(
+                    "md5"
+                )
     return out_map
 
 
@@ -386,6 +411,45 @@ def _resolve_current_dep_md5(
 
 
 CLEANED_NOTEBOOKS_DIR = ".calkit/notebooks/cleaned/"
+# Where Calkit writes files every compile makes on each machine, which are
+# never committed, e.g., parts of files and schedules' current periods
+LOCAL_DIR = ".calkit/local/"
+
+
+def _is_local_dep(path: str) -> bool:
+    return path.startswith(LOCAL_DIR) or f"/{LOCAL_DIR}" in path
+
+
+def _file_part_md5(
+    path: str, tree: RepoTree, sources: dict[str, dict | None]
+) -> str | None:
+    """The md5 a part of a file would have, worked out from that file at
+    the ref, since parts are written by every compile and never committed,
+    or None for anything else under ``.calkit/local``, e.g., a schedule's
+    current period, which the hub can't check. ``sources`` keeps each file
+    read, since a stage can read many parts of one.
+    """
+    parsed = calkit.file_parts.parse_path(path)
+    if parsed is None:
+        return None
+    source, section, item = parsed
+    if posixpath.basename(source) != calkit.file_parts.CALKIT_YAML:
+        return None
+    if source not in sources:
+        sources[source] = (
+            _safe_yaml_load(tree.read_bytes(source))
+            if tree.is_file(source)
+            else None
+        )
+    ck_info = sources[source]
+    if ck_info is None:
+        return None
+    data = calkit.file_parts.get_calkit_yaml_data(ck_info, section, item)
+    # A reference with no values has no part, so nothing to compare
+    if section == calkit.file_parts.REFERENCE_VALUES and data is None:
+        return None
+    text = calkit.file_parts.dump(data)
+    return hashlib.md5(text.encode("utf-8")).hexdigest()
 
 
 def _cleaned_notebook_md5(path: str, tree: RepoTree) -> str | None:
@@ -406,9 +470,9 @@ def _cleaned_notebook_md5(path: str, tree: RepoTree) -> str | None:
     except Exception as e:
         logger.warning(f"Could not parse notebook {source}: {e}")
         return None
-    # The same cleaning and the same ``json.dump(indent=2)`` as ``calkit
-    # run`` uses, which is what makes this hash match the lock's
-    text = json.dumps(calkit.notebooks.clean_notebook(nb), indent=2)
+    # Written as ``calkit run`` writes it, which is what makes this hash
+    # match the lock's
+    text = calkit.notebooks.get_cleaned_notebook_text(nb)
     return hashlib.md5(text.encode("utf-8")).hexdigest()
 
 
@@ -509,7 +573,13 @@ def compute_stage_statuses(
     live_lock_stages = calkit.pipeline.get_live_lock_stages(
         lock_stages, yaml_stages
     )
-    outs_index = _build_outs_index(live_lock_stages)
+    # Lock paths are from each stage's wdir
+    stage_wdirs: dict[str, str | None] = {}
+    for name in live_lock_stages:
+        yaml_stage = yaml_stages.get(_get_base_stage_name(name))
+        if isinstance(yaml_stage, dict):
+            stage_wdirs[name] = yaml_stage.get("wdir")
+    outs_index = _build_outs_index(live_lock_stages, stage_wdirs)
     storage_start = time.perf_counter()
     presence = _precompute_storage_presence(
         {"stages": live_lock_stages},
@@ -541,6 +611,8 @@ def compute_stage_statuses(
             result[stage_name] = StageStatus(status="not-run")
     # What a later call has to look for in storage to trust a cached result
     missing_md5s: set[str] = set()
+    # Files parts of which stages read, as read at the ref
+    ck_sources: dict[str, dict | None] = {}
     for stage_name, lock_stage in live_lock_stages.items():
         base = _get_base_stage_name(stage_name)
         yaml_stage = yaml_stages[base]
@@ -559,10 +631,34 @@ def compute_stage_statuses(
             and yaml_cmd != lock_cmd
         ):
             modified_command = True
+        stage_wdir = (
+            yaml_stage.get("wdir") if isinstance(yaml_stage, dict) else None
+        )
+        # DVC only reads locked hashes for deps dvc.yaml still declares, so
+        # one dropped since, e.g., calkit.yaml, can't make the stage stale.
+        # A templated declaration can't be matched, so keeps them all.
+        declared_deps = _declared_paths(yaml_stage, "deps")
+        if _has_templated_paths(yaml_stage, "deps"):
+            declared_deps = None
         for dep in lock_stage.get("deps") or []:
             dep_path = dep.get("path")
             lock_md5 = dep.get("md5") or dep.get("hash")
             if not dep_path:
+                continue
+            if (
+                declared_deps is not None
+                and dep_path.rstrip("/") not in declared_deps
+            ):
+                continue
+            project_path = posixpath.normpath(
+                posixpath.join(str(stage_wdir or ""), dep_path)
+            )
+            if _is_local_dep(project_path):
+                # Not in the checkout, so never missing: a part of a file is
+                # worked out from the file, and anything else can't be checked
+                current = _file_part_md5(project_path, tree, ck_sources)
+                if current is not None and lock_md5 not in (None, current):
+                    modified_inputs.append(dep_path)
                 continue
             if _is_dir_md5(lock_md5):
                 # Directory dep: trust object storage, otherwise assume current
@@ -570,7 +666,7 @@ def compute_stage_statuses(
                 # prove it changed -- don't flag stale (same rationale as the
                 # unobservable file-dep case below).
                 continue
-            current = _resolve_current_dep_md5(dep_path, tree, outs_index)
+            current = _resolve_current_dep_md5(project_path, tree, outs_index)
             if current is None:
                 # The hub can't observe this dep: it's not in the git tree,
                 # has no .dvc pointer, isn't another stage's out, and isn't in
@@ -607,20 +703,24 @@ def compute_stage_statuses(
             lock_md5 = out.get("md5") or out.get("hash")
             if not out_path:
                 continue
-            zip_stored = out_path.rstrip("/") in zip_workspace_paths
+            # Where it is from the project root, for a stage with a wdir
+            tree_path = posixpath.normpath(
+                posixpath.join(str(stage_wdir or ""), out_path)
+            )
+            zip_stored = tree_path.rstrip("/") in zip_workspace_paths
             cache_false = out_path in cache_false_outs
             if _is_dir_md5(lock_md5):
                 if presence.get(lock_md5, False) or zip_stored:
                     continue
-                if not tree.exists(out_path) and not cache_false:
+                if not tree.exists(tree_path) and not cache_false:
                     missing_outputs.append(out_path)
                     missing_md5s.add(lock_md5)
                 continue
             available_md5: str | None = None
-            if tree.is_file(out_path):
-                available_md5 = _hash_tree_file(tree, out_path)
+            if tree.is_file(tree_path):
+                available_md5 = _hash_tree_file(tree, tree_path)
             else:
-                ptr = _read_dvc_pointer_md5(tree, out_path)
+                ptr = _read_dvc_pointer_md5(tree, tree_path)
                 if ptr is not None:
                     available_md5 = ptr
             if available_md5 is None:
@@ -680,6 +780,7 @@ def compute_stage_statuses(
             modified_outputs=modified_outputs,
             missing_outputs=missing_outputs,
         )
+    result = fold_generated_stage_statuses(result)
     if cache_key is not None:
         _stage_status_cache_put(cache_key, (result, sorted(missing_md5s)))
     log_timing(
@@ -709,8 +810,8 @@ def find_frozen_tainted_stages(
     still match ``dvc.lock`` is left out, since it's as current as if it
     weren't frozen, matching the CLI's ``frozen_tainted_stage_names``.
 
-    Returns stage names as they appear in ``dvc.lock``, matching the keys of
-    ``compute_stage_statuses``.
+    Returns stage names as they're shown, e.g., an item's own stage as the
+    item, matching the keys of ``compute_stage_statuses``.
     """
     lock_stages = dvc_lock.get("stages") or {}
     yaml_stages = dvc_yaml.get("stages") or {}
@@ -751,7 +852,9 @@ def find_frozen_tainted_stages(
     def _changed(stage_name: str) -> bool:
         if stage_statuses is None:
             return True
-        status = stage_statuses.get(stage_name)
+        status = stage_statuses.get(
+            calkit.pipeline.get_shown_stage_name(stage_name)
+        )
         # Outputs missing from storage aren't counted: that says they weren't
         # pushed, not that the stage's inputs moved.
         return status is None or bool(
@@ -774,7 +877,68 @@ def find_frozen_tainted_stages(
             if consumer not in tainted:
                 tainted.add(consumer)
                 queue.append(consumer)
-    return tainted
+    return {calkit.pipeline.get_shown_stage_name(n) for n in tainted}
+
+
+# How far from up to date each status is
+_STATUS_RANK = {
+    "up-to-date": 0,
+    "frozen": 1,
+    "always-run": 1,
+    "unknown": 2,
+    "not-run": 3,
+    "stale": 4,
+}
+
+
+def fold_generated_stage_statuses(
+    statuses: dict[str, StageStatus],
+) -> dict[str, StageStatus]:
+    """Return stage statuses keyed as stages are shown, with an item's own
+    stage as the item, and the one detecting a stage's inputs folded into
+    it, so it's as out of date as the worst of them, for all their reasons.
+    """
+    folded: dict[str, StageStatus] = {}
+    detected: list[tuple[str, StageStatus]] = []
+    for name, status in statuses.items():
+        parsed = calkit.pipeline.parse_generated_stage_name(name)
+        if parsed is not None and parsed[1] is None:
+            detected.append((parsed[0], status))
+        else:
+            folded[calkit.pipeline.get_shown_stage_name(name)] = status
+    for stage_name, status in detected:
+        # One detecting an iterated stage's inputs is for all its items
+        targets = (
+            [stage_name]
+            if stage_name in folded
+            else [n for n in folded if n.split("@")[0] == stage_name]
+            or [stage_name]
+        )
+        for target in targets:
+            own = folded.get(target)
+            if own is None:
+                folded[target] = status.model_copy(deep=True)
+                continue
+            # A frozen stage won't run however out of date the others are
+            worse = own.status != "frozen" and _STATUS_RANK.get(
+                status.status, 0
+            ) > _STATUS_RANK.get(own.status, 0)
+            folded[target] = StageStatus(
+                status=status.status if worse else own.status,
+                modified_command=own.modified_command
+                or status.modified_command,
+                **{
+                    key: list(
+                        dict.fromkeys(getattr(own, key) + getattr(status, key))
+                    )
+                    for key in (
+                        "modified_inputs",
+                        "modified_outputs",
+                        "missing_outputs",
+                    )
+                },
+            )
+    return folded
 
 
 def calc_overall_pipeline_status(
@@ -813,20 +977,14 @@ def color_mermaid_by_status(
     """
     if not mermaid or not stage_statuses:
         return mermaid
-    rank = {
-        "up-to-date": 0,
-        "frozen": 1,
-        "always-run": 1,
-        "unknown": 2,
-        "not-run": 3,
-        "stale": 4,
-    }
     # Collapse @-expanded matrix stages to their base, worst-status wins
     base_status: dict[str, str] = {}
     for name, info in stage_statuses.items():
         base = name.split("@")[0]
         prev = base_status.get(base)
-        if prev is None or rank.get(info.status, 0) > rank.get(prev, 0):
+        if prev is None or _STATUS_RANK.get(info.status, 0) > (
+            _STATUS_RANK.get(prev, 0)
+        ):
             base_status[base] = info.status
     buckets: dict[str, list[str]] = {
         "stale": [],
@@ -856,9 +1014,28 @@ def color_mermaid_by_status(
     return mermaid.rstrip() + "\n" + "\n".join(extra) + "\n"
 
 
-# The stage in dvc.lock that produces a path, shared with Calkit on a
-# user's machine
-find_stage_for_path = calkit.pipeline.get_lock_stage_for_output
+def find_stage_for_path(
+    path: str, dvc_lock: dict[str, Any], valid_stages: set[str] | None = None
+) -> str | None:
+    """Return the stage in ``dvc.lock`` that produces a path, as Calkit
+    finds it on a user's machine, named as it's shown, e.g., an item's own
+    stage as the item, as ``valid_stages`` are.
+    """
+    stage = calkit.pipeline.get_lock_stage_for_output(
+        path,
+        dvc_lock,
+        valid_stages=None
+        if valid_stages is None
+        else {
+            name
+            for name in dvc_lock.get("stages") or {}
+            if calkit.pipeline.get_shown_stage_name(name) in valid_stages
+        },
+    )
+    if stage is None:
+        return None
+    shown_name: str = calkit.pipeline.get_shown_stage_name(str(stage))
+    return shown_name
 
 
 class PipelineAtRef(NamedTuple):
@@ -876,6 +1053,7 @@ def pipeline_at_ref(
     owner_name: str,
     project_name: str,
     storage_locations: list[ProjectStorage],
+    project_path: str | None = None,
 ) -> PipelineAtRef:
     """Read the pipeline at a ref and work out each stage's status.
 
@@ -887,7 +1065,7 @@ def pipeline_at_ref(
     statuses: dict[str, StageStatus] = {}
     frozen: set[str] = set()
     try:
-        tree = get_repo_tree_for_ref(repo, ref)
+        tree = get_repo_tree_for_ref(repo, ref, path=project_path)
         if tree.is_file("dvc.lock"):
             dvc_lock = load_yaml_fast(tree.read_bytes("dvc.lock")) or {}
         if tree.is_file("dvc.yaml"):

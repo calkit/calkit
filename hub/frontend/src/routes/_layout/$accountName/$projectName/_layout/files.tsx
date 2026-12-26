@@ -15,7 +15,7 @@ import {
 } from "@chakra-ui/react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { AiOutlinePython } from "react-icons/ai"
 import { BsFiletypeYml } from "react-icons/bs"
 import {
@@ -36,6 +36,12 @@ import Tooltip from "../../../../../components/Common/Tooltip"
 import { type ContentsItem, ProjectsService } from "../../../../../client"
 import { ArtifactCompareModal } from "../../../../../components/Common/ArtifactCompareModal"
 import PageMenu from "../../../../../components/Common/PageMenu"
+import {
+  DatasetTable,
+  Hdf5Browser,
+  getTableSearchParams,
+} from "../../../../../components/Datasets/DatasetViewer"
+import FigureView from "../../../../../components/Figures/FigureView"
 import FileContent from "../../../../../components/Files/FileContent"
 import FileEditorModal, {
   isEditableText,
@@ -47,10 +53,17 @@ import SelectedItemInfo, {
 import UploadFile from "../../../../../components/Files/UploadFile"
 import NotebookRunLauncher from "../../../../../components/Notebooks/NotebookRunLauncher"
 import NotebookView from "../../../../../components/Notebooks/NotebookView"
+import DocumentEditor, {
+  DocumentView,
+} from "../../../../../components/Publications/DocumentEditor"
 import LatexEditor from "../../../../../components/Publications/LatexEditor"
 import { isLoggedIn } from "../../../../../hooks/useAuth"
 import useProject from "../../../../../hooks/useProject"
 import useRefreshProject from "../../../../../hooks/useRefreshProject"
+import { mystEngine } from "../../../../../lib/mystProject"
+import { quartoEngine } from "../../../../../lib/quartoProject"
+import { decodeBase64Utf8 } from "../../../../../lib/strings"
+import { typstEngine } from "../../../../../lib/typstProject"
 
 const fileSearchSchema = z.object({
   path: z.string().catch(""),
@@ -60,9 +73,17 @@ const fileSearchSchema = z.object({
   compare_ref: z.string().optional(),
   editor_open: z.boolean().optional(),
   file_editor_open: z.boolean().optional(),
+  // Whether the document editor shows its comments
+  editor_comments: z.boolean().optional(),
   // For a notebook: whether the source or the executed copy is shown, and
   // whether the in-browser runner is open
   nb_view: z.enum(["source", "executed"]).optional(),
+  // A table or Markdown file as its raw text, rather than rendered
+  view: z.enum(["raw"]).optional(),
+  // A table's search, sort ("2:desc"), and page of rows
+  tq: z.string().optional(),
+  tsort: z.string().optional(),
+  tpage: z.number().int().min(1).optional(),
   nb_run: z.boolean().optional(),
 })
 
@@ -180,6 +201,11 @@ function Item({ item, level, selectedPath, setSelectedPath }: ItemProps) {
       search: (prev) => ({
         ...prev,
         path: item.path,
+        // How the last file was being viewed
+        view: undefined,
+        tq: undefined,
+        tsort: undefined,
+        tpage: undefined,
       }),
     })
   }
@@ -260,7 +286,12 @@ function Files() {
     compare_ref,
     editor_open,
     file_editor_open,
+    editor_comments,
     nb_view,
+    view,
+    tq,
+    tsort,
+    tpage,
     nb_run,
   } = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
@@ -384,6 +415,22 @@ function Files() {
           ? selectedItem.path.replace(/\.pdf$/, ".tex")
           : undefined
       : undefined
+  // A Quarto, Typst, or Markdown document gets its editor and preview,
+  // Markdown's by MyST, which renders plain Markdown too, as on the
+  // Documents page
+  const documentPath: string | undefined =
+    selectedItem?.type === "file" &&
+    selectedItem.in_repo &&
+    /\.(qmd|typ|md|markdown)$/i.test(selectedItem.path)
+      ? selectedItem.path
+      : undefined
+  const documentEngine = !documentPath
+    ? null
+    : /\.typ$/i.test(documentPath)
+      ? typstEngine
+      : /\.qmd$/i.test(documentPath)
+        ? quartoEngine
+        : mystEngine
   // No pipeline deps here (that lives on the Publication object, not a file
   // listing) — the editor falls back to loading the .tex's own directory.
   const openEditor = () =>
@@ -403,12 +450,20 @@ function Files() {
   // LaTeX publication, whose source we derive) gets the LaTeX editor with its
   // preview, everything else textual gets the plain one.
   const canEdit = Boolean(
-    (latexTexPath || editableFilePath) && userHasWriteAccess && !ref,
+    (latexTexPath || documentPath || editableFilePath) &&
+      userHasWriteAccess &&
+      !ref,
   )
   const openFileEditor = () =>
     navigate({ search: (prev) => ({ ...prev, file_editor_open: true }) })
   const closeFileEditor = () =>
-    navigate({ search: (prev) => ({ ...prev, file_editor_open: undefined }) })
+    navigate({
+      search: (prev) => ({
+        ...prev,
+        file_editor_open: undefined,
+        editor_comments: undefined,
+      }),
+    })
   // A notebook has two faces: its source, and the executed copy the
   // pipeline produced (HTML or a notebook with outputs). The notebooks
   // endpoint knows about the second and about the stage that runs it.
@@ -437,6 +492,38 @@ function Files() {
     (notebooksQuery.isPending || hasExecuted)
   const setNbView = (view: "source" | "executed") =>
     navigate({ search: (prev) => ({ ...prev, nb_view: view }) })
+  // Tabular data shows as a table, paged, searched, and sorted by the
+  // server, with its raw text a toggle away for the text formats
+  const suffix = selectedPath?.toLowerCase().split(".").pop() ?? ""
+  const isHdf5 = suffix === "h5" || suffix === "hdf5"
+  const isTabular =
+    selectedItemQuery?.data?.type === "file" &&
+    (["csv", "tsv", "jsonl", "ndjson", "parquet"].includes(suffix) || isHdf5)
+  const hasRaw = isTabular && suffix !== "parquet" && !isHdf5
+  const showTable = isTabular && (view !== "raw" || !hasRaw)
+  // Markdown renders, with its source a toggle away too
+  const isMarkdown = suffix === "md" || suffix === "qmd"
+  // A Quarto or Typst document renders as the editor's draft does
+  const renderedEngine = selectedItemQuery?.data?.in_repo
+    ? suffix === "qmd"
+      ? quartoEngine
+      : suffix === "typ"
+        ? typstEngine
+        : null
+    : null
+  // And so does a Plotly figure, which is JSON with data and a layout
+  const selectedContent = selectedItemQuery?.data?.content
+  const isPlotly = useMemo(() => {
+    if (suffix !== "json" || !selectedContent) return false
+    try {
+      const spec = JSON.parse(decodeBase64Utf8(selectedContent))
+      return Boolean(spec?.data && spec?.layout)
+    } catch {
+      return false
+    }
+  }, [suffix, selectedContent])
+  const setView = (next: "raw" | undefined) =>
+    navigate({ search: (prev) => ({ ...prev, view: next }) })
 
   return (
     <>
@@ -519,8 +606,77 @@ function Files() {
                   </Button>
                 </ButtonGroup>
               ) : null}
+              {hasRaw ||
+              isPlotly ||
+              renderedEngine ||
+              (isMarkdown && selectedContent) ? (
+                <ButtonGroup size="xs" isAttached variant="outline" mb={2}>
+                  <Button
+                    onClick={() => setView(undefined)}
+                    isActive={view !== "raw"}
+                  >
+                    {isTabular ? "Table" : isPlotly ? "Figure" : "Rendered"}
+                  </Button>
+                  <Button
+                    onClick={() => setView("raw")}
+                    isActive={view === "raw"}
+                  >
+                    Raw
+                  </Button>
+                </ButtonGroup>
+              ) : null}
               {selectedPath !== undefined && selectedItemQuery.isPending ? (
                 <LoadingSpinner />
+              ) : showTable && selectedPath ? (
+                <Box height="calc(100vh - 200px)">
+                  {isHdf5 ? (
+                    <Hdf5Browser
+                      key={selectedPath}
+                      ownerName={accountName}
+                      projectName={projectName}
+                      path={selectedPath}
+                      gitRef={ref}
+                    />
+                  ) : (
+                    <DatasetTable
+                      key={selectedPath}
+                      ownerName={accountName}
+                      projectName={projectName}
+                      dataset={{ path: selectedPath }}
+                      gitRef={ref}
+                      state={{ q: tq, sort: tsort, page: tpage }}
+                      onStateChange={(patch) =>
+                        navigate({
+                          search: (prev) => ({
+                            ...prev,
+                            ...getTableSearchParams(patch),
+                          }),
+                          replace: true,
+                        })
+                      }
+                    />
+                  )}
+                </Box>
+              ) : isPlotly && view !== "raw" && selectedPath ? (
+                <Box height="calc(100vh - 200px)">
+                  <FigureView
+                    figure={{
+                      path: selectedPath,
+                      title: selectedItemQuery.data?.name ?? selectedPath,
+                      content: selectedContent,
+                    }}
+                    fillHeight
+                  />
+                </Box>
+              ) : renderedEngine && view !== "raw" && selectedPath ? (
+                <DocumentView
+                  key={selectedPath}
+                  engine={renderedEngine}
+                  ownerName={accountName}
+                  projectName={projectName}
+                  docPath={selectedPath}
+                  gitRef={ref}
+                />
               ) : showExecuted ? (
                 notebooksQuery.isPending || !notebook ? (
                   <LoadingSpinner />
@@ -539,6 +695,7 @@ function Files() {
                   accountName={accountName}
                   projectName={projectName}
                   gitRef={ref}
+                  raw={view === "raw"}
                 />
               ) : null}
             </Box>
@@ -569,7 +726,7 @@ function Files() {
                       gitRef={ref}
                       onEditFile={
                         canEdit
-                          ? latexTexPath
+                          ? latexTexPath || documentPath
                             ? openEditor
                             : openFileEditor
                           : undefined
@@ -648,6 +805,25 @@ function Files() {
           ownerName={accountName}
           projectName={projectName}
           texPath={latexTexPath}
+        />
+      )}
+      {editor_open && documentPath && documentEngine && canEdit && (
+        <DocumentEditor
+          engine={documentEngine}
+          isOpen={Boolean(editor_open)}
+          onClose={closeEditor}
+          ownerName={accountName}
+          projectName={projectName}
+          docPath={documentPath}
+          commentsOpen={Boolean(editor_comments)}
+          onCommentsOpenChange={(open) =>
+            navigate({
+              search: (prev) => ({
+                ...prev,
+                editor_comments: open || undefined,
+              }),
+            })
+          }
         />
       )}
     </>

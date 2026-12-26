@@ -112,7 +112,7 @@ export function PlotlyThumbnail({
   if (!src) {
     return (
       <Flex height={`${height}px`} align="center" justify="center">
-        <LoadingSpinner />
+        <LoadingSpinner size="md" />
       </Flex>
     )
   }

@@ -20,9 +20,9 @@ import {
   tableFile,
   typedNumberCitation,
   typedNumberMatches,
-  getTypedNumberLink,
+  getTypedNumberProblem,
   typedTableMatches,
-  getTypedTableLink,
+  getTypedTableProblem,
   typedNumbersIn,
   typedNumbersInDocument,
   isIgnored,
@@ -391,6 +391,27 @@ describe("citationProblems", () => {
         value_error: "r.json has no key x",
       }).map((p) => p.message),
     ).toEqual(["r.json has no key x"]);
+    // A results file nothing makes yet is missing, like a figure, so its
+    // origin can be defined, but not a notebook's values
+    const unread = {
+      ...base,
+      path: "r.json",
+      exists: false,
+      value_error: "r.json isn't in the project at this version",
+    };
+    expect(
+      citationProblems(value, unread).map((p) => [p.kind, p.message]),
+    ).toEqual([["missing", "r.json isn't in the project"]]);
+    expect(
+      citationProblems(value, { ...unread, stage: "compute" }).map(
+        (p) => p.kind,
+      ),
+    ).toEqual(["value"]);
+    expect(
+      citationProblems({ ...value, path: "fit.ipynb" }, unread).map(
+        (p) => p.kind,
+      ),
+    ).toEqual(["value"]);
   });
 });
 
@@ -413,6 +434,32 @@ describe("getShownValue", () => {
     expect(getShownValue(12345.678, ".2e")).toBe("1.23e+04");
     expect(getShownValue(41.6, "d")).toBe("42");
     expect(getShownValue(1234567, ",")).toBe("1,234,567");
+    // Significant figures without exponents, padded where they're zeros
+    expect(getShownValue(868.37, ".2r")).toBe("870");
+    expect(getShownValue(0.0123, ".2r")).toBe("0.012");
+    expect(getShownValue(9.96, ".2r")).toBe("10");
+    expect(getShownValue(1, ".2r")).toBe("1.0");
+    expect(getShownValue(1234567, ",.2r")).toBe("1,200,000");
+    // Rounded half up from the digits Python's repr writes, as it does
+    expect(getShownValue(1.005, ".3r")).toBe("1.01");
+    expect(getShownValue(0.5, ".0r")).toBe("0.5");
+    // Written in full however far it is from 1, and as Python writes
+    // non-finite numbers and zeros
+    expect(getShownValue(1.23e-120, ".2r")).toBe(`0.${"0".repeat(119)}12`);
+    expect(getShownValue(Number.MAX_VALUE, ",.2r")).toBe(
+      `180${",000".repeat(102)}`,
+    );
+    expect(getShownValue(-0, ".2r")).toBe("-0.0");
+    expect(getShownValue(0, ".2r")).toBe("0");
+    expect(getShownValue(Infinity, ".2r")).toBe("inf");
+    expect(getShownValue(-Infinity, ".2r")).toBe("-inf");
+    expect(getShownValue(NaN, ".2r")).toBe("nan");
+    // Scientific notation as math, which LaTeX shows, in Unicode
+    expect(getShownValue(12345.678, ".2m")).toBe("1.23 × 10⁴");
+    expect(getShownValue(-0.000123456, ",.2m")).toBe("\u22121.23 × 10⁻⁴");
+    expect(getShownValue(1, "m")).toBe("1.000000 × 10⁰");
+    expect(getShownValue(1.5e17, ".1m")).toBe("1.5 × 10¹⁷");
+    expect(getShownValue(-Infinity, ".2m")).toBe("-inf");
   });
   test("falls back to six significant figures", () => {
     expect(getShownValue(0.4075738095238095, "")).toBe("0.407574");
@@ -607,6 +654,14 @@ describe("typedTableMatches", () => {
       "1.2",
       "0.44",
     ]);
+    // A CSV or TSV is read cell by cell
+    expect(
+      tableFile("t/rates.csv", 'T,"k"\n15,0.01512\n25,0.030712\n')?.numbers.map(
+        (n) => n.value,
+      ),
+    ).toEqual([0.01512, 0.030712]);
+    expect(tableFile("t/rates.tsv", "a\t0.5\n")?.numbers).toHaveLength(1);
+    expect(tableFile("t/names.csv", "a,b\nc,d\n")).toBeNull();
     // \cktable can't stand in for a tabular with these
     expect(tableFile("a.tex", "No table here, 0.5")).toBeNull();
     expect(
@@ -624,14 +679,19 @@ describe("typedTableMatches", () => {
     expect(typedTableMatches(typed, files)).toEqual([
       { path: "results/deficit_table.tex", matched: 5 },
     ]);
-    // A link to offer, not a problem, and nothing where nothing matches
-    expect(getTypedTableLink(typed, files)).toEqual({
+    // A link to offer, not a problem, and a gap where nothing matches
+    expect(getTypedTableProblem(typed, files)).toEqual({
       severity: "link",
       kind: "typed",
       message: `Matches results/deficit_table.tex, 5 of ${typed.numbers.length} numbers`,
       path: "results/deficit_table.tex",
     });
-    expect(getTypedTableLink(typed, [other!])).toBeNull();
+    expect(getTypedTableProblem(typed, [other!])).toEqual({
+      severity: "warning",
+      kind: "typed",
+      message: "Typed; not linked to what makes it",
+      path: "",
+    });
   });
 });
 
@@ -694,13 +754,15 @@ describe("typedNumberMatches", () => {
       ",.1f",
     );
     expect(typedNumberCitation(number("of 4.7e-1"), mean).options).toBe(".1e");
-    expect(getTypedNumberLink(number("was 0.47"), values)).toEqual({
+    expect(getTypedNumberProblem(number("was 0.47"), values)).toEqual({
       severity: "link",
       kind: "typed",
       message: "Matches mean_deficit in results/wake.json",
       path: "results/wake.json",
     });
-    expect(getTypedNumberLink(number("was 0.48"), values)).toBeNull();
+    expect(getTypedNumberProblem(number("was 0.48"), values).severity).toBe(
+      "warning",
+    );
     expect(roundedLike(number("was 0.48"), 0.5030064751108918)).toBe("0.50");
     expect(roundedLike(number("of 1,234.5"), 12345.67)).toBe("12,345.7");
     expect(roundedLike(number("of 4.7e-1"), 0.4687)).toBe("4.7e-1");

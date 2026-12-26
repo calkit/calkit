@@ -131,6 +131,7 @@ const CreateIssue = ({ isOpen, onClose, onCreated }: CreateIssueProps) => {
             </FormControl>
           </ModalBody>
           <ModalFooter gap={3}>
+            <Button onClick={onClose}>Cancel</Button>
             <Button
               variant="primary"
               type="submit"
@@ -138,7 +139,6 @@ const CreateIssue = ({ isOpen, onClose, onCreated }: CreateIssueProps) => {
             >
               Save
             </Button>
-            <Button onClick={onClose}>Cancel</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>

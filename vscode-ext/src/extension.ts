@@ -8,7 +8,7 @@ import * as net from "node:net";
 import * as os from "node:os";
 import * as vscode from "vscode";
 import YAML from "yaml";
-import { isAppControlBlock, missingInstallDirs } from "./cli";
+import { isAppControlBlock, isCliTimeout, missingInstallDirs } from "./cli";
 import {
   compactSlurmOptions,
   findCalkitEnvKernelSourceCandidate,
@@ -44,7 +44,13 @@ import type {
   PipelineStage,
   StaleStageDetail,
 } from "./types";
-import { dvcStageOutputPaths } from "./pipeline/core";
+import {
+  dvcStageOutputPaths,
+  collapseStaleStageDetails,
+  expandIteratedPath,
+  getCalkitStageName,
+  getStageIterationItems,
+} from "./pipeline/core";
 import {
   collectSubprojects,
   findProjectDir,
@@ -76,7 +82,11 @@ import {
   markdownStagePath,
   splitMarkdownStageName,
 } from "./markdown/core";
-import { MarkdownStageCodeLensProvider } from "./markdown/view";
+import {
+  ImageSourceRoundTrip,
+  MarkdownStageCodeLensProvider,
+  extendMarkdownIt,
+} from "./markdown/view";
 import { isSyncedWithOverleaf } from "./overleaf/core";
 import {
   checkOverleaf,
@@ -100,10 +110,23 @@ import {
   type PipelineLatexDiff,
 } from "./latex/core";
 import { PDF_REVIEW_VIEW_TYPE, PdfReviewProvider } from "./latex/review";
+import { SourceComments } from "./comments/editor";
 import {
   FigureSourceCodeLensProvider,
   openFiguresCarousel,
 } from "./figures/view";
+import {
+  getDataPaths,
+  getBlankLatexDocument,
+  getCkSnippet,
+  getFigureScript,
+  getResultScript,
+  insertIntoDocument,
+  getSlug,
+  getTypedNumbers,
+} from "./connections/core";
+import type { ConnectionGraph } from "./connections/core";
+import { openConnectionsView } from "./connections/view";
 
 const COMMAND_SELECT_ENV = "calkit-vscode.selectCalkitEnvironment";
 const COMMAND_CREATE_ENV = "calkit-vscode.createCalkitEnvironment";
@@ -118,8 +141,10 @@ const COMMAND_RUN_STAGE = "calkit-vscode.runStage";
 const COMMAND_RUN_STAGE_FOR_FILE = "calkit-vscode.runStageForFile";
 const COMMAND_ADD_LATEX_STAGE = "calkit-vscode.addLatexStage";
 const COMMAND_RUN_MARKDOWN_STAGE = "calkit-vscode.runMarkdownStage";
+const COMMAND_EDIT_IMAGE_SOURCE = "calkit-vscode.editImageSource";
 const COMMAND_RUN_PIPELINE = "calkit-vscode.runPipeline";
 const COMMAND_SHOW_DAG = "calkit-vscode.showPipelineDag";
+const COMMAND_SHOW_CONNECTIONS = "calkit-vscode.showConnections";
 const COMMAND_NEW_STAGE = "calkit-vscode.newStage";
 const COMMAND_EDIT_STAGE = "calkit-vscode.editStage";
 const COMMAND_DEFINE_PROVENANCE = "calkit-vscode.defineProvenance";
@@ -172,6 +197,7 @@ const SIDEBAR_SECTIONS: { id: string; label: string }[] = [
   { id: "notebooks", label: "Notebooks" },
   { id: "figures", label: "Figures" },
   { id: "datasets", label: "Datasets" },
+  { id: "documents", label: "Documents" },
   { id: "publications", label: "Publications" },
   { id: "overleaf", label: "Overleaf" },
   { id: "presentations", label: "Presentations" },
@@ -205,7 +231,8 @@ const DATASET_EXTENSIONS = new Set([
 const NOTEBOOK_EXTENSION = ".ipynb";
 const STATE_KEY_NOTEBOOK_PROFILES = "calkit.notebook.launchProfiles";
 const execFileAsync = promisify(execFile);
-const DEFAULT_MIN_CALKIT_VERSION = "0.49.0";
+const DEFAULT_MIN_CALKIT_VERSION = "0.55.3";
+const CLI_VERSION_CHECK_TIMEOUT_MS = 15_000;
 const DEFAULT_NOTEBOOK_SLURM_TIME = "120";
 const CALKIT_INSTALL_DOCS_URL = "https://docs.calkit.org/installation";
 const SMART_APP_CONTROL_DOCS_URL = `${CALKIT_INSTALL_DOCS_URL}/#windows-smart-app-control`;
@@ -294,7 +321,9 @@ interface ActiveJupyterServerSession {
   port?: number;
 }
 
-export function activate(context: vscode.ExtensionContext): void {
+export function activate(context: vscode.ExtensionContext): {
+  extendMarkdownIt: (md: Parameters<typeof extendMarkdownIt>[0]) => unknown;
+} {
   console.log("Calkit extension: activate() called");
   extensionContextRef = context;
   outputChannel = vscode.window.createOutputChannel("Calkit");
@@ -501,6 +530,17 @@ export function activate(context: vscode.ExtensionContext): void {
       }),
   });
   pdfReviewProvider = pdfReview;
+  context.subscriptions.push(
+    new SourceComments({
+      promptUpgrade: (message) =>
+        void promptCalkitInstallOrUpgrade({
+          mode: "upgrade",
+          title: "Calkit CLI upgrade required",
+          message,
+        }),
+      log,
+    }),
+  );
   context.subscriptions.push(
     vscode.window.registerCustomEditorProvider(
       PDF_REVIEW_VIEW_TYPE,
@@ -1348,6 +1388,20 @@ export function activate(context: vscode.ExtensionContext): void {
     ),
   );
 
+  // Open a file in the app this machine opens its kind with, e.g., slides
+  // in PowerPoint, as an export stage's source is edited there
+  context.subscriptions.push(
+    vscode.commands.registerCommand(
+      "calkit-vscode.openInApp",
+      async (uri: vscode.Uri) => {
+        if (!(await vscode.env.openExternal(uri))) {
+          void vscode.window.showErrorMessage(
+            `Couldn't open ${path.basename(uri.fsPath)}`,
+          );
+        }
+      },
+    ),
+  );
   // Reveal an environment in the sidebar's Environments section, expanded.
   context.subscriptions.push(
     vscode.commands.registerCommand(
@@ -1496,6 +1550,541 @@ export function activate(context: vscode.ExtensionContext): void {
         return;
       }
       showDagPanel(context, workspaceRoot);
+    }),
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand(COMMAND_SHOW_CONNECTIONS, () => {
+      const workspaceRoot = getWorkspaceRoot();
+      if (!workspaceRoot) {
+        return;
+      }
+      const openAt = async (relPath: string, line?: number): Promise<void> => {
+        const uri = vscode.Uri.file(path.join(workspaceRoot, relPath));
+        await vscode.commands.executeCommand(
+          "vscode.open",
+          uri,
+          line === undefined
+            ? undefined
+            : { selection: new vscode.Range(line - 1, 0, line - 1, 0) },
+        );
+      };
+      openConnectionsView(
+        context,
+        getNonce(),
+        async () => {
+          const { stdout } = await execFileAsync(
+            "calkit",
+            ["describe", "connections", "--json"],
+            {
+              cwd: workspaceRoot,
+              timeout: 60_000,
+              maxBuffer: 32 * 1024 * 1024,
+            },
+          );
+          return JSON.parse(stdout) as ConnectionGraph;
+        },
+        async (node, graph) => {
+          // Numbers to look over are listed, each opening where it's typed
+          if (node.kind === "typed-numbers") {
+            const picked = await vscode.window.showQuickPick(
+              getTypedNumbers(graph, node.id).map((n) => ({
+                label: n.label,
+                description: `${n.path}:${n.line}`,
+                detail: n.context,
+                node: n,
+              })),
+              { placeHolder: "Typed numbers", matchOnDetail: true },
+            );
+            if (picked?.node.path) {
+              await openAt(picked.node.path, picked.node.line);
+            }
+            return;
+          }
+          if (!node.path) {
+            return;
+          }
+          // A typed number opens where it's typed, and anything else with
+          // no origin gets one defined
+          if (node.missing && node.line === undefined) {
+            await vscode.commands.executeCommand(
+              COMMAND_DEFINE_PROVENANCE,
+              vscode.Uri.file(path.join(workspaceRoot, node.path)),
+            );
+            return;
+          }
+          await openAt(node.path, node.line);
+        },
+        async (graph) => {
+          const kind = await vscode.window.showQuickPick(
+            [
+              {
+                id: "figure",
+                label: "$(graph-line) Figure",
+                description: "New script that plots data",
+              },
+              {
+                id: "document",
+                label: "$(file-text) Document",
+                description: "New LaTeX document, optionally from template",
+              },
+              {
+                id: "result",
+                label: "$(symbol-number) Result",
+                description: "New script that calculates values",
+              },
+              {
+                id: "stage",
+                label: "$(code) Stage",
+                description: "Script, notebook, or command",
+              },
+              { id: "environment", label: "$(package) Environment" },
+              {
+                id: "question",
+                label: "$(question) Question",
+                description: "What project is meant to answer",
+              },
+              {
+                id: "overleaf",
+                label: "$(cloud) Overleaf project",
+                description: "New from document here, or existing",
+              },
+            ],
+            { placeHolder: "Add to project" },
+          );
+          if (kind?.id === "stage") {
+            await vscode.commands.executeCommand(COMMAND_NEW_STAGE);
+          } else if (kind?.id === "question") {
+            await vscode.commands.executeCommand("calkit-vscode.addQuestion");
+          } else if (kind?.id === "environment") {
+            await vscode.commands.executeCommand(COMMAND_CREATE_ENV);
+          } else if (kind?.id === "overleaf") {
+            await vscode.commands.executeCommand("calkit-vscode.addOverleaf");
+          }
+          if (kind?.id === "document") {
+            // A document is a LaTeX file in a folder of its own, built by
+            // a stage in an environment, and listed as a publication if
+            // it's said what kind it is
+            const flowTitle = "New document";
+            const run = (args: string[]) =>
+              execFileAsync("calkit", args, {
+                cwd: workspaceRoot,
+                timeout: 120_000,
+              });
+            const title = await vscode.window.showInputBox({
+              title: flowTitle,
+              prompt: "Title",
+              ignoreFocusOut: true,
+            });
+            if (!title?.trim()) {
+              return;
+            }
+            const folder = await vscode.window.showInputBox({
+              title: flowTitle,
+              prompt: "Folder in project to put it in",
+              value: fs.existsSync(path.join(workspaceRoot, "paper"))
+                ? getSlug(title)
+                : "paper",
+              ignoreFocusOut: true,
+              validateInput: (value) =>
+                /^[\w.-]+(\/[\w.-]+)*$/.test(value.trim()) &&
+                !value.split("/").includes("..")
+                  ? fs.existsSync(path.join(workspaceRoot, value.trim()))
+                    ? "Folder already exists"
+                    : undefined
+                  : "Name a folder in the project",
+            });
+            if (!folder) {
+              return;
+            }
+            const NOT_PUBLICATION = "Not a publication yet";
+            const pubKind = await vscode.window.showQuickPick(
+              [
+                NOT_PUBLICATION,
+                "journal-article",
+                "conference-paper",
+                "report",
+                "thesis",
+                "phd-thesis",
+                "proposal",
+                "book",
+                "blog",
+              ],
+              {
+                title: flowTitle,
+                placeHolder: "Select kind to list it as publication",
+                ignoreFocusOut: true,
+              },
+            );
+            if (!pubKind) {
+              return;
+            }
+            // Templates come with listing it, since that's what makes one
+            const BLANK = "Blank";
+            let template = BLANK;
+            if (pubKind !== NOT_PUBLICATION) {
+              let templates: { name: string; title: string }[] = [];
+              try {
+                const { stdout } = await run(["list", "templates", "--json"]);
+                templates = JSON.parse(stdout).latex ?? [];
+              } catch {
+                // Only a blank one, then
+              }
+              const picked = await vscode.window.showQuickPick(
+                [
+                  { label: BLANK, name: BLANK },
+                  ...templates.map((t) => ({
+                    label: t.title,
+                    description: t.name,
+                    name: t.name,
+                  })),
+                ],
+                {
+                  title: flowTitle,
+                  placeHolder: "Select template",
+                  ignoreFocusOut: true,
+                },
+              );
+              if (!picked) {
+                return;
+              }
+              template = picked.name;
+            }
+            const NEW_ENV = "New TeX Live environment";
+            const allEnvs = currentCalkitConfig?.environments ?? {};
+            const latexEnvs = Object.entries(allEnvs)
+              .filter(
+                ([, env]) =>
+                  env?.kind === "texlive" ||
+                  (env?.kind === "docker" &&
+                    /texlive|calkit\/latex/.test(
+                      String((env as { image?: string }).image ?? ""),
+                    )),
+              )
+              .map(([name]) => name);
+            const envPick =
+              latexEnvs.length === 0
+                ? NEW_ENV
+                : await vscode.window.showQuickPick([...latexEnvs, NEW_ENV], {
+                    title: flowTitle,
+                    placeHolder: "Select environment to build it in",
+                    ignoreFocusOut: true,
+                  });
+            if (!envPick) {
+              return;
+            }
+            const dir = folder.trim();
+            const stageName = `build-${getSlug(dir)}`;
+            let texPath = `${dir}/main.tex`;
+            try {
+              await vscode.window.withProgress(
+                {
+                  location: vscode.ProgressLocation.Notification,
+                  title: `Adding document in ${dir}`,
+                },
+                async () => {
+                  let envName = envPick;
+                  if (envPick === NEW_ENV) {
+                    envName = "tex" in allEnvs ? `tex-${getSlug(dir)}` : "tex";
+                    await run([
+                      "new",
+                      "texlive-env",
+                      "--name",
+                      envName,
+                      "--no-check",
+                      "--no-commit",
+                    ]);
+                  }
+                  if (template === BLANK) {
+                    fs.mkdirSync(path.join(workspaceRoot, dir), {
+                      recursive: true,
+                    });
+                    fs.writeFileSync(
+                      path.join(workspaceRoot, texPath),
+                      getBlankLatexDocument(title.trim()),
+                    );
+                  }
+                  if (pubKind !== NOT_PUBLICATION) {
+                    // Listed by its PDF, which a template names itself
+                    await run([
+                      "new",
+                      "publication",
+                      template === BLANK ? `${dir}/main.pdf` : dir,
+                      "--title",
+                      title.trim(),
+                      "--kind",
+                      pubKind,
+                      "--stage",
+                      stageName,
+                      ...(template === BLANK ? [] : ["--template", template]),
+                      "--no-commit",
+                    ]);
+                    const listed = YAML.parse(
+                      fs.readFileSync(
+                        path.join(workspaceRoot, "calkit.yaml"),
+                        "utf8",
+                      ),
+                    )?.publications as { path?: string }[] | undefined;
+                    const pdfPath = listed
+                      ?.map((p) => p.path ?? "")
+                      .find((p) => p.startsWith(`${dir}/`));
+                    texPath = pdfPath
+                      ? pdfPath.replace(/\.pdf$/, ".tex")
+                      : texPath;
+                  }
+                  await run([
+                    "new",
+                    "latex-stage",
+                    "--name",
+                    stageName,
+                    "--environment",
+                    envName,
+                    "--target",
+                    texPath,
+                    "--no-check",
+                    "--no-commit",
+                  ]);
+                },
+              );
+            } catch (error) {
+              void vscode.window.showErrorMessage(
+                `Couldn't add document: ${
+                  (error as { stderr?: string }).stderr?.trim() ||
+                  (error instanceof Error ? error.message : String(error))
+                }`,
+              );
+              return;
+            }
+            await openAt(texPath);
+            return;
+          }
+          if (kind?.id !== "figure" && kind?.id !== "result") {
+            return;
+          }
+          // A figure or result is a script in an environment, started
+          // from the data it uses, as the hub's figure editor makes one
+          const isFigure = kind.id === "figure";
+          const what = isFigure ? "figure" : "result";
+          const flowTitle = `New ${what}`;
+          const title = await vscode.window.showInputBox({
+            title: flowTitle,
+            prompt: isFigure ? "What figure shows" : "What it calculates",
+            ignoreFocusOut: true,
+          });
+          if (!title?.trim()) {
+            return;
+          }
+          const slug = getSlug(title);
+          const verb = isFigure ? "plot" : "calculate";
+          const stageName = `${verb}-${slug}`;
+          const outputPath = isFigure
+            ? `figures/${slug}.png`
+            : `results/${slug}.json`;
+          const scriptPath = `scripts/${verb}_${slug.replace(/-/g, "_")}.py`;
+          const scriptFsPath = path.join(workspaceRoot, scriptPath);
+          if (
+            fs.existsSync(scriptFsPath) ||
+            graph.nodes.some((n) => n.stage === stageName)
+          ) {
+            void vscode.window.showErrorMessage(
+              `${scriptPath} or stage ${stageName} already exists`,
+            );
+            return;
+          }
+          const dataPaths = getDataPaths(graph);
+          const inputs =
+            dataPaths.length === 0
+              ? []
+              : await vscode.window.showQuickPick(dataPaths, {
+                  title: flowTitle,
+                  placeHolder: `Select data to ${verb} from`,
+                  canPickMany: true,
+                  ignoreFocusOut: true,
+                });
+          if (inputs === undefined) {
+            return;
+          }
+          const NEW_ENV = isFigure
+            ? "New uv environment with matplotlib and pandas"
+            : "New uv environment with pandas";
+          // In the order the hub's figure editor prefers them
+          const pythonKinds = ["uv", "uv-venv", "pixi", "conda", "venv"];
+          const pythonEnvs = Object.entries(
+            currentCalkitConfig?.environments ?? {},
+          )
+            .filter(([, env]) => pythonKinds.includes(String(env?.kind)))
+            .sort(
+              ([, a], [, b]) =>
+                pythonKinds.indexOf(String(a?.kind)) -
+                pythonKinds.indexOf(String(b?.kind)),
+            )
+            .map(([name]) => name);
+          const envPick =
+            pythonEnvs.length === 0
+              ? NEW_ENV
+              : await vscode.window.showQuickPick([...pythonEnvs, NEW_ENV], {
+                  title: flowTitle,
+                  placeHolder: "Select environment to run script in",
+                  ignoreFocusOut: true,
+                });
+          if (envPick === undefined) {
+            return;
+          }
+          const run = (args: string[]) =>
+            execFileAsync("calkit", args, {
+              cwd: workspaceRoot,
+              timeout: 120_000,
+            });
+          try {
+            await vscode.window.withProgress(
+              {
+                location: vscode.ProgressLocation.Notification,
+                title: `Adding ${what} ${outputPath}`,
+              },
+              async () => {
+                let envName = envPick;
+                if (envPick === NEW_ENV) {
+                  const taken = Object.keys(
+                    currentCalkitConfig?.environments ?? {},
+                  );
+                  envName = taken.includes("py") ? `py-${slug}` : "py";
+                  await run([
+                    "new",
+                    "uv-venv",
+                    "--name",
+                    envName,
+                    "--path",
+                    `.calkit/envs/${envName}/requirements.txt`,
+                    "--no-check",
+                    "--no-commit",
+                    ...(isFigure ? ["matplotlib"] : []),
+                    "pandas",
+                  ]);
+                }
+                fs.mkdirSync(path.dirname(scriptFsPath), { recursive: true });
+                fs.writeFileSync(
+                  scriptFsPath,
+                  isFigure
+                    ? getFigureScript(inputs, outputPath)
+                    : getResultScript(inputs, outputPath),
+                );
+                await run([
+                  "new",
+                  "python-script-stage",
+                  "--name",
+                  stageName,
+                  "--script-path",
+                  scriptPath,
+                  "--environment",
+                  envName,
+                  ...inputs.flatMap((input) => ["--input", input]),
+                  // Values are small text, so they're kept with the code
+                  isFigure ? "--output" : "--out-git",
+                  outputPath,
+                  "--no-check",
+                  "--no-commit",
+                ]);
+              },
+            );
+          } catch (error) {
+            void vscode.window.showErrorMessage(
+              `Couldn't add ${what}: ${
+                (error as { stderr?: string }).stderr?.trim() ||
+                (error instanceof Error ? error.message : String(error))
+              }`,
+            );
+            return;
+          }
+          await openAt(scriptPath);
+        },
+        async (source, target) => {
+          // Show what was dragged in the document it was dropped on, and
+          // go there, with what was added selected
+          if (!target.path || !source.path) {
+            return;
+          }
+          let shown = { ...source };
+          // A file of values is cited one value at a time
+          if (!source.key && /\.(json|ya?ml)$/i.test(source.path)) {
+            let names: string[] = [];
+            try {
+              const data = YAML.parse(
+                fs.readFileSync(path.join(workspaceRoot, source.path), "utf8"),
+              );
+              names = Object.keys(data ?? {});
+            } catch {
+              // Not made yet, so its values can't be listed
+            }
+            const key =
+              names.length > 0
+                ? await vscode.window.showQuickPick(names, {
+                    title: `Show value from ${source.label}`,
+                    placeHolder: "Select value",
+                  })
+                : await vscode.window.showInputBox({
+                    title: `Show value from ${source.label}`,
+                    prompt: "Name of value in file",
+                  });
+            if (!key) {
+              return;
+            }
+            shown = { ...source, key };
+          }
+          const snippet = getCkSnippet(shown);
+          if (!snippet) {
+            void vscode.window.showInformationMessage(
+              `Can't show ${source.label} in LaTeX document`,
+            );
+            return;
+          }
+          const uri = vscode.Uri.file(path.join(workspaceRoot, target.path));
+          const doc = await vscode.workspace.openTextDocument(uri);
+          // Where the cursor is, if the document's open, or else its end
+          const open = vscode.window.visibleTextEditors.find(
+            (e) => e.document.uri.toString() === uri.toString(),
+          );
+          const result = insertIntoDocument(
+            doc.getText(),
+            snippet,
+            open?.selection.active.line,
+          );
+          const edit = new vscode.WorkspaceEdit();
+          edit.replace(
+            uri,
+            new vscode.Range(
+              doc.positionAt(0),
+              doc.positionAt(doc.getText().length),
+            ),
+            result.text,
+          );
+          // Saved so it shows here as connected, unless that would save
+          // other edits nobody asked to
+          const hadEdits = doc.isDirty;
+          await vscode.workspace.applyEdit(edit);
+          if (hadEdits) {
+            void vscode.window.showInformationMessage(
+              `Save ${path.basename(target.path)} to show connection`,
+            );
+          } else {
+            await doc.save();
+          }
+          const selection = new vscode.Range(
+            result.startLine,
+            0,
+            result.endLine,
+            doc.lineAt(result.endLine).text.length,
+          );
+          const editor = await vscode.window.showTextDocument(doc, {
+            viewColumn: open?.viewColumn ?? vscode.ViewColumn.Beside,
+            selection,
+          });
+          editor.revealRange(
+            selection,
+            vscode.TextEditorRevealType.InCenterIfOutsideViewport,
+          );
+        },
+        workspaceRoot,
+      );
     }),
   );
 
@@ -2185,12 +2774,52 @@ export function activate(context: vscode.ExtensionContext): void {
     ),
   );
 
-  // Puts a "Run stage" action above each stage a Markdown file declares
+  // Puts a "Run stage" action above each stage a Markdown file declares,
+  // and an edit action above each image from a Google file
   const markdownStageCodeLensProvider = new MarkdownStageCodeLensProvider({
     getWorkspaceRoot,
     readCalkitConfig,
     runMarkdownStageCommand: COMMAND_RUN_MARKDOWN_STAGE,
+    editImageSourceCommand: COMMAND_EDIT_IMAGE_SOURCE,
   });
+  // Opens the Google file an image comes from, from the editor or preview,
+  // and exports it when this window is focused again
+  const imageSourceRoundTrip = new ImageSourceRoundTrip({
+    getWorkspaceRoot,
+    readCalkitConfig,
+    runCalkit: async (args, cwd) => {
+      const { stdout, stderr } = await execFileAsync("calkit", args, {
+        cwd,
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      log([stdout, stderr].filter(Boolean).join("\n").trim());
+    },
+    log,
+  });
+  context.subscriptions.push(
+    vscode.commands.registerCommand(
+      COMMAND_EDIT_IMAGE_SOURCE,
+      (fsPath: string, line: number) => imageSourceRoundTrip.edit(fsPath, line),
+    ),
+    vscode.window.registerUriHandler({
+      handleUri: (uri) => {
+        if (uri.path !== "/edit-image-source") {
+          return;
+        }
+        const query = new URLSearchParams(uri.query);
+        const fsPath = query.get("path");
+        const line = Number(query.get("line"));
+        if (fsPath && Number.isInteger(line)) {
+          void imageSourceRoundTrip.edit(fsPath, line);
+        }
+      },
+    }),
+    vscode.window.onDidChangeWindowState((state) => {
+      if (state.focused) {
+        void imageSourceRoundTrip.onDidFocus();
+      }
+    }),
+  );
   context.subscriptions.push(
     vscode.languages.registerCodeLensProvider(
       { scheme: "file", pattern: "**/*.md" },
@@ -2269,6 +2898,11 @@ export function activate(context: vscode.ExtensionContext): void {
   registerKernelSourceIfAvailable(context);
 
   console.log("Calkit extension: activate() completed successfully");
+  // The Markdown preview's edit links under images from Google files
+  const editImageSourceUri = `${vscode.env.uriScheme}://${context.extension.id}/edit-image-source`;
+  return {
+    extendMarkdownIt: (md) => extendMarkdownIt(md, editImageSourceUri),
+  };
 }
 
 async function ensureCalkitCliReady(): Promise<void> {
@@ -2283,7 +2917,7 @@ async function ensureCalkitCliReady(): Promise<void> {
   try {
     const { stdout, stderr } = await execFileAsync("calkit", ["--version"], {
       cwd: workspaceRoot,
-      timeout: 5_000,
+      timeout: CLI_VERSION_CHECK_TIMEOUT_MS,
     });
     const output = `${stdout ?? ""}\n${stderr ?? ""}`;
     const installedVersion = extractFirstSemver(output);
@@ -2310,6 +2944,12 @@ async function ensureCalkitCliReady(): Promise<void> {
       `Calkit CLI check passed (installed=${installedVersion}, min=${minimumVersion})`,
     );
   } catch (error) {
+    if (isCliTimeout(error)) {
+      log(
+        `Calkit CLI check timed out after ${CLI_VERSION_CHECK_TIMEOUT_MS} ms; skipping install prompt.`,
+      );
+      return;
+    }
     const details = error instanceof Error ? error.message : String(error);
     log(`Calkit CLI check failed: ${details}`);
     // Installing again wouldn't help when Windows won't run what's there
@@ -2541,7 +3181,10 @@ function buildPipelineOutputMapFromYaml(
   }
   for (const [stageName, stage] of Object.entries(dvcYaml.stages)) {
     for (const outputPath of dvcStageOutputPaths(stage)) {
-      result.set(path.join(workspaceRoot, outputPath), stageName);
+      result.set(
+        path.join(workspaceRoot, outputPath),
+        getCalkitStageName(stageName),
+      );
     }
   }
   return result;
@@ -3043,55 +3686,6 @@ let runStatusPolling = false;
 let suppressRwlockUntil = 0;
 const RUN_STATUS_POLL_INTERVAL_MS = 2500;
 
-function unionPaths(
-  a: string[] | undefined,
-  b: string[] | undefined,
-): string[] {
-  return [...new Set([...(a ?? []), ...(b ?? [])])];
-}
-
-// Merge the per-stage staleness detail from `calkit status --json` down to base
-// stage names. iterate_over stages report one entry per expansion
-// ("benchmark@zdt1"); the sidebar keys stages by the base name, so union each
-// expansion's modified paths/flags under "benchmark".
-function collapseStaleStageDetails(
-  raw: Record<string, StaleStageDetail>,
-): Record<string, StaleStageDetail> {
-  const merged: Record<string, StaleStageDetail> = {};
-  for (const [key, detail] of Object.entries(raw)) {
-    const base = key.split("@")[0];
-    const existing = merged[base];
-    if (!existing) {
-      merged[base] = {
-        stale_outputs: [...(detail.stale_outputs ?? [])],
-        modified_inputs: [...(detail.modified_inputs ?? [])],
-        modified_outputs: [...(detail.modified_outputs ?? [])],
-        modified_command: !!detail.modified_command,
-        always_run: !!detail.always_run,
-        is_subproject: !!detail.is_subproject,
-      };
-      continue;
-    }
-    existing.stale_outputs = unionPaths(
-      existing.stale_outputs,
-      detail.stale_outputs,
-    );
-    existing.modified_inputs = unionPaths(
-      existing.modified_inputs,
-      detail.modified_inputs,
-    );
-    existing.modified_outputs = unionPaths(
-      existing.modified_outputs,
-      detail.modified_outputs,
-    );
-    existing.modified_command =
-      existing.modified_command || !!detail.modified_command;
-    existing.always_run = existing.always_run || !!detail.always_run;
-    existing.is_subproject = existing.is_subproject || !!detail.is_subproject;
-  }
-  return merged;
-}
-
 async function pollPipelineRunStatus(
   context: vscode.ExtensionContext,
 ): Promise<void> {
@@ -3115,6 +3709,7 @@ async function pollPipelineRunStatus(
         running_stages?: string[];
         stale_stage_names?: string[];
         stale_stages?: Record<string, StaleStageDetail>;
+        errors?: string[];
       };
     };
     const pipeline = status?.pipeline ?? {};
@@ -3124,15 +3719,21 @@ async function pollPipelineRunStatus(
       // update the spinners and keep the previous stale badges. An iterate_over
       // sweep reports its expanded DVC items (e.g. "benchmark@zdt1"); the
       // sidebar keys stages by the base name, so collapse "stage@item" back to
-      // "stage" to drive the parent stage's spinner. A subproject's stages
+      // "stage" to drive the parent stage's spinner, as with a stage compiling
+      // made for one, e.g., "benchmark/detect-inputs". A subproject's stages
       // come back as DVC addresses, named here as they are when stale.
       applyRunningStages(
         new Set(
-          (pipeline.running_stages ?? []).map(
-            (name) => stageNameFromDvcAddress(name).split("@")[0],
+          (pipeline.running_stages ?? []).map((name) =>
+            getCalkitStageName(stageNameFromDvcAddress(name)),
           ),
         ),
       );
+    } else if (pipeline.errors?.length) {
+      // Staleness couldn't be worked out, e.g., while another status check
+      // holds DVC's lock, so the previous stale badges are kept
+      applyRunningStages(new Set());
+      log(`Pipeline status unavailable: ${pipeline.errors.join("; ")}`);
     } else {
       applyRunningStages(new Set());
       // Stale iterate_over items are likewise reported per expansion
@@ -3141,7 +3742,9 @@ async function pollPipelineRunStatus(
       applyStaleStages(
         workspaceRoot,
         new Set(
-          (pipeline.stale_stage_names ?? []).map((name) => name.split("@")[0]),
+          (pipeline.stale_stage_names ?? []).map((name) =>
+            getCalkitStageName(name),
+          ),
         ),
         collapseStaleStageDetails(pipeline.stale_stages ?? {}),
       );
@@ -4804,16 +5407,37 @@ async function openStageSourceFile(
     }
   }
   const stage = currentCalkitConfig?.pipeline?.stages?.[stageName];
-  const filePath =
+  const rawPath =
     (typeof stage?.notebook_path === "string"
       ? stage.notebook_path
       : undefined) ??
     (typeof stage?.script_path === "string" ? stage.script_path : undefined) ??
     (typeof stage?.target_path === "string" ? stage.target_path : undefined);
+  // A stage with no source file of its own, e.g., a command, is defined in
+  // calkit.yaml, so open it there
+  if (!rawPath) {
+    if (!(await openStageDefinition(workspaceRoot, stageName))) {
+      void vscode.window.showErrorMessage(
+        `No source file found for stage '${stageName}'.`,
+      );
+    }
+    return;
+  }
+  // An iterated stage's source may be templated, e.g., "{name}.tex", so
+  // select which iteration's to open
+  const filePaths = stage?.iterate_over
+    ? expandIteratedPath(
+        rawPath,
+        getStageIterationItems(currentDvcYaml?.stages?.[stageName]),
+      )
+    : [rawPath];
+  const filePath =
+    filePaths.length > 1
+      ? await vscode.window.showQuickPick(filePaths, {
+          placeHolder: "Select file to open",
+        })
+      : filePaths[0];
   if (!filePath) {
-    void vscode.window.showErrorMessage(
-      `No source file found for stage '${stageName}'.`,
-    );
     return;
   }
   const fileUri = vscode.Uri.file(path.join(workspaceRoot, filePath));
@@ -4826,6 +5450,43 @@ async function openStageSourceFile(
   } else {
     await vscode.window.showTextDocument(fileUri);
   }
+}
+
+// Open the calkit.yaml a stage is defined in at its definition. Returns false
+// if it isn't defined in one, e.g., a stage only in dvc.yaml.
+async function openStageDefinition(
+  workspaceRoot: string,
+  stageName: string,
+): Promise<boolean> {
+  const project = projectForName(workspaceRoot, stageName);
+  const uri = vscode.Uri.file(path.join(project.projectDir, "calkit.yaml"));
+  let doc: vscode.TextDocument;
+  try {
+    doc = await vscode.workspace.openTextDocument(uri);
+  } catch {
+    return false;
+  }
+  const stages = YAML.parseDocument(doc.getText()).getIn([
+    "pipeline",
+    "stages",
+  ]);
+  const pair = YAML.isMap(stages)
+    ? stages.items.find(
+        (item) => YAML.isScalar(item.key) && item.key.value === project.name,
+      )
+    : undefined;
+  const offset = YAML.isScalar(pair?.key) ? pair.key.range?.[0] : undefined;
+  if (offset === undefined) {
+    return false;
+  }
+  const editor = await vscode.window.showTextDocument(doc);
+  const pos = doc.positionAt(offset);
+  editor.selection = new vscode.Selection(pos, pos);
+  editor.revealRange(
+    new vscode.Range(pos, pos),
+    vscode.TextEditorRevealType.InCenter,
+  );
+  return true;
 }
 
 // Map of repo-relative output path -> name of the stage that produces it,
@@ -4849,7 +5510,7 @@ async function buildOutputToStageMap(
   for (const [stageName, stage] of Object.entries(dvcYaml?.stages ?? {})) {
     for (const outPath of dvcStageOutputPaths(stage)) {
       if (!map.has(outPath)) {
-        map.set(outPath, stageName);
+        map.set(outPath, getCalkitStageName(stageName));
       }
     }
   }
@@ -4867,7 +5528,7 @@ async function findStageForFile(
     await readMergedProject(workspaceRoot);
   for (const [stageName, stage] of Object.entries(dvcYaml?.stages ?? {})) {
     if (dvcStageOutputPaths(stage).includes(relPath)) {
-      return stageName;
+      return getCalkitStageName(stageName);
     }
   }
   for (const [stageName, stage] of Object.entries(
@@ -4929,7 +5590,7 @@ async function findStageProducingOutput(
   }
   for (const [stageName, stage] of Object.entries(dvcYaml?.stages ?? {})) {
     if (dvcStageOutputPaths(stage).includes(relPath)) {
-      return stageName;
+      return getCalkitStageName(stageName);
     }
   }
   return undefined;

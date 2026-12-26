@@ -34,6 +34,10 @@ jobs:
         working-directory: hub
     env:
       ENVIRONMENT: production
+      # API processes per service, set here rather than in a repo
+      # variable so Git history records each change
+      BACKEND_WORKERS: 4
+      BACKEND_DVC_WORKERS: 2
       PROJECT_NAME: ${{ vars.PROJECT_NAME }}
       DOMAIN: ${{ vars.DOMAIN }}
       BACKEND_CORS_ORIGINS: "https://${{ vars.DOMAIN }}"
@@ -75,6 +79,7 @@ jobs:
       ZENODO_CLIENT_SECRET: ${{ secrets.ZENODO_CLIENT_SECRET }}
       GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
       GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+      GOOGLE_PICKER_API_KEY: ${{ secrets.GOOGLE_PICKER_API_KEY }}
       ZOTERO_CLIENT_KEY: ${{ secrets.ZOTERO_CLIENT_KEY }}
       ZOTERO_CLIENT_SECRET: ${{ secrets.ZOTERO_CLIENT_SECRET }}
       HF_CLIENT_ID: ${{ secrets.HF_CLIENT_ID }}

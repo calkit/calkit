@@ -55,6 +55,10 @@ ports-free:
 tex-engine: ## Download the TeX Live bundles for the LaTeX editor (idempotent).
 	@bash frontend/scripts/download-tex-engine.sh
 
+.PHONY: quarto-wasm
+quarto-wasm: ## Download Quarto 2's WebAssembly build for the Quarto editor (idempotent).
+	@bash frontend/scripts/download-quarto-wasm.sh
+
 # A `up` that fails partway (a port already bound, most often) can leave
 # containers running but attached to no network, which every log reports as
 # a healthy start and every client as a dead service.
@@ -75,7 +79,7 @@ fix-unattached: dotenv ## Recreate containers left with no network by a failed u
 	fi
 
 .PHONY: dev
-dev: tex-engine dotenv ports-free fix-unattached ## Start up all containers for development.
+dev: tex-engine quarto-wasm dotenv ports-free fix-unattached ## Start up all containers for development.
 	${DOCKER_COMPOSE_DEV} up
 
 .PHONY: api-dev
@@ -98,6 +102,14 @@ DEV_USER_EMAIL ?= $(shell grep -E '^DEV_USER_EMAIL=' .env 2>/dev/null | cut -d= 
 dev-reset-user: dotenv ## Delete the dev user and their projects (DEV_USER_EMAIL in .env, or EMAIL=...).
 	@test -n "$(or $(EMAIL),$(DEV_USER_EMAIL))" || (echo "Set DEV_USER_EMAIL in .env or pass EMAIL=you@example.com"; exit 1)
 	${DOCKER_COMPOSE_DEV} run --rm --no-deps -T backend python scripts/delete-user.py $(or $(EMAIL),$(DEV_USER_EMAIL))
+
+# For a migration amended in place, as a PR's one is. A database behind head
+# only catches up, so a migration from main is never rolled back.
+.PHONY: redo-db-migration
+redo-db-migration: dotenv ## Roll back latest DB migration and apply it again (loses what it added).
+	${DOCKER_COMPOSE_DEV} run --rm --no-deps -T prestart bash -c \
+		'if alembic current | grep -q "(head)"; then alembic downgrade -1; fi \
+		&& alembic upgrade head'
 
 .PHONY: format
 format: ## Format all code (runs every pre-commit hook over all files).

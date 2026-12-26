@@ -109,6 +109,12 @@ enforces.
 `calkit check reqs` is also available as `calkit check requirements`,
 and, under the key's old name, as `calkit check deps` and
 `calkit check dependencies`.
+To check some alone, e.g., while debugging them, name them:
+`calkit check reqs inkscape docker`.
+To look for apps in an environment instead, whether or not anything
+requires them, name it too:
+`calkit check reqs soffice python --env libreoffice` checks the
+environment, then asks for each one's version in it.
 A per-variable `default` may be declared so that pressing Enter accepts
 the default:
 
@@ -121,6 +127,74 @@ requirements:
 
 In non-interactive contexts (CI), the same missing variable still
 raises a clear error so failures aren't silent.
+
+### Env vars that change outputs
+
+<!-- TODO: needs human review -->
+
+An `env-var` requirement is for a value that lets a stage work,
+e.g., a token or a client ID, not one that changes what it makes.
+Calkit doesn't track its value,
+so changing it doesn't put the stage out of date,
+and the outputs no longer say how they were made.
+Every variable in `.env` reaches every stage,
+so it's easy to start reading one, e.g., `MODE=fast`,
+and get outputs nobody else can reproduce.
+
+Declare each env var by what it does:
+
+| The env var...                               | Declare it as                     | Changing it                     |
+| -------------------------------------------- | --------------------------------- | ------------------------------- |
+| changes outputs, e.g., a mode or a threshold | a stage input                     | puts the stage out of date      |
+| lets the stage work, e.g., a token           | a requirement                     | doesn't                         |
+| shouldn't change outputs, but might          | a requirement with `record: true` | doesn't, but the run records it |
+| is a secret, but which one matters           | a requirement with `record: hash` | doesn't, but the run records it |
+
+A stage input makes the stage depend on the env var's value,
+so changing it runs the stage again:
+
+```yaml
+pipeline:
+  stages:
+    fit:
+      kind: python-script
+      script_path: scripts/fit.py
+      environment: py
+      inputs:
+        - kind: env-var
+          name: FIT_MODE
+```
+
+Better still, if you can,
+use a project parameter, a stage argument, or an input file,
+which are kept with the project,
+so anyone running it gets the same value.
+
+`record` says what a run keeps of a requirement's value,
+in `.calkit/stage-runs.json`, as described in
+[versions a run had](#versions-a-run-had):
+
+- `false`, the default: only that it was set
+- `true`: the value itself, e.g., for `OMP_NUM_THREADS`, which may change
+  results slightly, or the path an `env-var-path` points to
+- `hash`: its SHA-256, e.g., to tell which account's token fetched some
+  data, without keeping the token
+
+```yaml
+requirements:
+  - kind: env-var
+    name: OMP_NUM_THREADS
+    record: true
+  - kind: env-var
+    name: HF_TOKEN
+    record: hash
+```
+
+A recorded value never puts a stage out of date;
+it's there to explain why outputs differ between machines.
+Only use `hash` for values that are long and random, e.g., an API token,
+since a short or guessable one, e.g., a password,
+can be found by hashing guesses.
 
 ## Apps collaborators install themselves
 
@@ -240,6 +314,48 @@ Checking these means reading the machine, which is what
 A property the machine doesn't report is an error rather than a silent
 pass---an unanswerable question isn't a satisfied one.
 
+## MATLAB
+
+<!-- TODO: needs human review -->
+
+Stages that run MATLAB code, i.e., `matlab-script` and `matlab-command`
+ones, are best run in a [`matlab` environment](environments.md#matlab),
+which locks the release, products, packages, and the project's folders
+on the path.
+A `matlab` requirement is for stages that run MATLAB themselves,
+e.g., with `matlab -batch` in a `shell-command` stage,
+which can't use an environment without changing their commands.
+It says which release and products, e.g., toolboxes, they need:
+
+```yaml
+requirements:
+  - kind: matlab
+    release: R2024b
+    products:
+      - Parallel Computing Toolbox
+```
+
+The release and products are written as MathWorks writes them,
+with spaces or underscores, e.g., `Parallel_Computing_Toolbox`,
+and a product the release doesn't have is an error.
+Since those stages run `matlab` by name,
+it's the MATLAB on the PATH that has to meet the requirement,
+and Calkit says where one installed elsewhere is, to add to the PATH.
+A missing product can be installed into it with MathWorks'
+[`mpm`](https://www.mathworks.com/help/install/ug/mpminstall.html),
+which Calkit offers to run.
+On GitHub Actions, Calkit's action sets them up.
+
+<!-- TODO: needs human review -->
+
+`release` can allow more than one release,
+with comparisons joined by commas, e.g., `">=R2024b,<R2026a"`,
+or a list of releases or ranges, any of which will do.
+A stage can have its own requirement, which the MATLAB on the PATH
+has to meet when it runs.
+A `matlab` environment takes the same `release` and `products`,
+and finds MATLAB wherever it's installed.
+
 ## Stage or environment specific requirements
 
 <!-- TODO: needs human review: the clause on implied apps -->
@@ -316,6 +432,18 @@ If that puts another stage using them out of date, it's offered next.
 Declining, or an install that fails, skips the stage as before,
 as does running without a terminal, e.g., in CI.
 
+Some skips still fail the run, after the stages that can run have run:
+
+- One of the stages named on the command line, e.g.,
+  `calkit run fetch`, is out of date and can't run.
+- A stage is out of date and can't run because something is wrong
+  rather than because the project says so, e.g., its machine can't be
+  reached, one of its environments failed its check, or the app one is
+  built with isn't installed.
+- Any stage is out of date and can't run, with `calkit run --strict`,
+  e.g., in CI for a project whose stages should all run there.
+  The `calkit/run` action takes it as `run_args: --strict`.
+
 <!-- TODO: needs human review -->
 
 `calkit check reqs` checks everything a machine needs to run the whole
@@ -328,17 +456,13 @@ the project's requirements, and those of the stages `calkit status`
 lists as out of date and of their environments.
 Both cover subprojects too.
 
-Some skips still fail the run, after the stages that can run have run:
+<!-- TODO: needs human review -->
 
-- One of the stages named on the command line, e.g.,
-  `calkit run fetch`, is out of date and can't run.
-- A stage is out of date and can't run because something is wrong
-  rather than because the project says so, e.g., its machine can't be
-  reached, one of its environments failed its check, or the app one is
-  built with isn't installed.
-- Any stage is out of date and can't run, with `calkit run --strict`,
-  e.g., in CI for a project whose stages should all run there.
-  The `calkit/run` action takes it as `run_args: --strict`.
+It lists each requirement it checks under where it's declared,
+and how it's met, e.g., where an app was found and its version,
+or that a setup step's last pass was reused from the cache,
+or what's wrong if it isn't.
+An env var is only said to be set, since its value may be a secret.
 
 <!-- TODO: needs human review -->
 
@@ -363,7 +487,9 @@ pipeline:
 ```
 
 Calkit finds Microsoft Word and LibreOffice where they install,
+even off the PATH,
 so `word` and `libreoffice` work as app requirements.
+`matlab` works as one too, for the MATLAB on the PATH.
 
 <!-- TODO: needs human review -->
 
@@ -381,6 +507,26 @@ where it runs, so that app is a requirement without being declared:
 | `julia`                                                          | `julia`   |
 | `renv`                                                           | `Rscript` |
 | `nix`                                                            | `nix`     |
+| `docker`, `matlab-docker`                                        | `docker`  |
+
+<!-- TODO: needs human review -->
+
+Stages of a kind that runs an app installed on the machine
+need that app too, whatever environment they're in:
+
+| Stage kind        | App        |
+| ----------------- | ---------- |
+| `word-to-pdf`     | `word`     |
+| `inkscape-export` | `inkscape` |
+| `gimp-export`     | `gimp`     |
+
+An `inkscape-export` or `gimp-export` stage in an environment,
+e.g., a Docker one, runs its app there instead,
+so it needs what the environment is built with rather than the app,
+unless the environment only names a machine.
+`calkit check reqs` checks that environment, then asks for the app's
+version in it,
+e.g., `inkscape: 1.4.2 in environment 'inkscape'`.
 
 If one of these is declared where the stage runs, i.e., in the
 project's requirements, or, unless the stage runs on another machine,
@@ -393,9 +539,6 @@ and declaring `juliaup` covers `julia`.
 check and build a Conda environment.
 `calkit run` and `calkit check reqs` count declarations the same way,
 so one on another stage doesn't count.
-Docker isn't on the list, since `calkit run` offers to install or start
-it when an environment needs it, so `calkit check reqs` doesn't check it
-for Docker or MATLAB environments.
 Lacking one of these isn't the project saying a stage can't run here, so
 on a terminal `calkit run` offers to
 [install](#auto-installing-apps) it.
@@ -411,6 +554,64 @@ stage runs;
 declared in a stage's, that stage is skipped as one that can't run here;
 and not declared, the stage is skipped too, but the run fails if the
 stage is out of date.
+
+## Versions a run had
+
+<!-- TODO: needs human review -->
+
+When a stage runs, Calkit records what it found for each of the stage's
+requirements and its environments', in `.calkit/stage-runs.json`,
+which is committed with its outputs.
+They're grouped by kind, so an app and an env var with the same name
+don't collide:
+
+```json
+"requirements": {
+  "apps": {"pandoc": "3.8.2", "inkscape": "1.4"},
+  "env_vars": {
+    "ZENODO_TOKEN": null,
+    "OMP_NUM_THREADS": "8",
+    "HF_TOKEN": {"sha256": "9f86d081884c7d65..."}
+  },
+  "setup": ["logged in to the cluster"],
+  "matlab": {"release": "R2024b", "products": ["Parallel_Computing_Toolbox"]}
+}
+```
+
+`apps` has the version of each app,
+including one the stage runs without declaring it,
+e.g., Inkscape for an `inkscape-export` stage.
+`env_vars` has each env var that was set,
+with what its requirement's `record` says to keep of its value:
+`null` for nothing, the default, since it may be a secret,
+the value, or its hash.
+`setup` lists the setup steps that passed.
+`matlab` has the MATLAB release found and the products required.
+Calkit's own version and the machine's, e.g., its memory,
+are recorded with every run, as `calkit_version` and `system`.
+These say why outputs differ between machines, or why a stage failed on
+one.
+
+An app's version is also checked against its `version_spec` later,
+e.g., in CI, from the committed record alone.
+If the version the stage last ran with is outside the spec,
+e.g., `pandoc>=3.8` was declared after a run with Pandoc 3.1,
+`calkit status` lists the stage as out of date, with
+`unmet requirements: pandoc 3.1 (needs >=3.8)`,
+and `calkit run` runs it again.
+A MATLAB release the requirement no longer allows does the same.
+Any version inside the spec will do, so outputs made on one machine
+count on another with a different version in the range.
+If results depend on a tool's exact version instead,
+lock it in a `system` environment's [`lock`](environments.md#system),
+e.g., `gcc-version`,
+so any change to it puts the stages using it out of date:
+requirements gate, locks pin.
+
+An env var requirement is meant to let a stage work, e.g., a token,
+not to change what it makes,
+so its recorded value is never judged;
+see [env vars that change outputs](#env-vars-that-change-outputs).
 
 ## Pinning the Calkit CLI version
 
@@ -477,28 +678,29 @@ or `--yes` on the command line.
 
 Apps currently in the registry:
 
-| Name                          | Installer                                                                                                                 |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `pixi`                        | `curl -fsSL https://pixi.sh/install.sh \| sh` on Unix, `winget` on Windows                                                |
-| `uv`                          | `curl -LsSf https://astral.sh/uv/install.sh \| sh`                                                                        |
-| `rustup`, `cargo`             | upstream `rustup` script on Unix, `winget` on Windows                                                                     |
-| `juliaup`, `julia`            | upstream `juliaup` script on Unix, `winget` on Windows                                                                    |
-| `nix`                         | [Determinate Systems installer](https://install.determinate.systems) on Unix; WSL2-only on Windows                        |
-| `conda`, `mamba`              | [Miniforge](https://conda-forge.org/miniforge/) in batch mode, into `~/miniforge3`                                        |
-| `git`                         | Homebrew on macOS, `winget` on Windows                                                                                    |
-| `gh`                          | Homebrew on macOS, `pixi global install gh` on Linux, `winget` on Windows                                                 |
-| `make`                        | `winget` on Windows; comes with the developer tools elsewhere                                                             |
-| `docker`                      | Homebrew cask on macOS, `get.docker.com` on Linux, `winget` on Windows, enabling Virtual Machine Platform first if needed |
-| `colima`                      | Homebrew on macOS, with the Docker CLI unless one is already installed                                                    |
-| `code`                        | VS Code's own download on macOS, `winget` on Windows; also `calkit install vscode`                                        |
-| `R`, `Rscript`                | Homebrew cask on macOS, `winget` on Windows                                                                               |
-| `word`, `excel`, `powerpoint` | Homebrew cask on macOS; Microsoft 365 Apps, with all three, from `winget` on Windows                                      |
-| `node`, `npm`, `npx`          | `pixi global install nodejs`, so `pixi` first; also `calkit install nodejs`                                               |
-| `claude`                      | upstream script; then adds Calkit's plugin                                                                                |
-| `codex`                       | upstream script; then adds Calkit's plugin                                                                                |
-| `opencode`                    | upstream script on Unix; then adds Calkit's plugin                                                                        |
-| `brew`                        | the upstream Homebrew script, macOS only                                                                                  |
-| `choco`                       | the upstream Chocolatey script in an elevated shell, Windows only                                                         |
+| Name                          | Installer                                                                                                                           |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `pixi`                        | `curl -fsSL https://pixi.sh/install.sh \| sh` on Unix, `winget` on Windows                                                          |
+| `uv`                          | `curl -LsSf https://astral.sh/uv/install.sh \| sh`                                                                                  |
+| `rustup`, `cargo`             | upstream `rustup` script on Unix, `winget` on Windows                                                                               |
+| `juliaup`, `julia`            | upstream `juliaup` script on Unix, `winget` on Windows                                                                              |
+| `nix`                         | [Determinate Systems installer](https://install.determinate.systems) on Unix; WSL2-only on Windows                                  |
+| `conda`, `mamba`              | [Miniforge](https://conda-forge.org/miniforge/) in batch mode, into `~/miniforge3`                                                  |
+| `git`                         | Homebrew on macOS, `winget` on Windows                                                                                              |
+| `gh`                          | Homebrew on macOS, `pixi global install gh` on Linux, `winget` on Windows                                                           |
+| `bk`                          | Buildkite's tap on macOS, the release binary into `~/.local/bin` on Linux, `winget` on Windows; also `calkit install buildkite-cli` |
+| `make`                        | `winget` on Windows; comes with the developer tools elsewhere                                                                       |
+| `docker`                      | Homebrew cask on macOS, `get.docker.com` on Linux, `winget` on Windows, enabling Virtual Machine Platform first if needed           |
+| `colima`                      | Homebrew on macOS, with the Docker CLI unless one is already installed                                                              |
+| `code`                        | VS Code's own download on macOS, `winget` on Windows; also `calkit install vscode`                                                  |
+| `R`, `Rscript`                | Homebrew cask on macOS, `winget` on Windows                                                                                         |
+| `word`, `excel`, `powerpoint` | Homebrew cask on macOS; Microsoft 365 Apps, with all three, from `winget` on Windows                                                |
+| `node`, `npm`, `npx`          | Homebrew on macOS, [nvm](https://github.com/nvm-sh/nvm) on Linux, `winget` on Windows; also `calkit install nodejs`                 |
+| `claude`                      | upstream script; then adds Calkit's plugin                                                                                          |
+| `codex`                       | upstream script; then adds Calkit's plugin                                                                                          |
+| `opencode`                    | upstream script on Unix; then adds Calkit's plugin                                                                                  |
+| `brew`                        | the upstream Homebrew script, macOS only                                                                                            |
+| `choco`                       | the upstream Chocolatey script in an elevated shell, Windows only                                                                   |
 
 Run `calkit list installers` for the live list.
 On Linux, Git, VS Code, and R come from the system package manager,
@@ -541,6 +743,17 @@ Every app Calkit installs is recorded in `~/.calkit/installed.json`,
 with the date and the command that was run,
 and `calkit list installers` marks those entries.
 That way there's always a record of what Calkit changed on the machine.
+
+<!-- TODO: needs human review -->
+
+`calkit list installers` says what Calkit can install;
+`calkit list installed` says what this machine has.
+It reports each app's resolved path, rather than a yes,
+since which copy is found is usually what's worth seeing,
+and it marks the ones Calkit installed.
+Pass `--all` to include the ones that aren't installed.
+An app installed some other way still counts,
+because it satisfies a requirement just the same.
 
 <!-- TODO: needs human review -->
 
@@ -635,10 +848,77 @@ invocation, pass `--no-cache`:
 calkit check reqs --no-cache
 ```
 
+## Fonts
+
+<!-- TODO: needs human review -->
+
+A `font` requirement says font files a project needs installed,
+e.g., so figures made by MATLAB or Mermaid match a paper's font:
+
+```yaml
+requirements:
+  - kind: font
+    name: Charis SIL
+    path: fonts/CharisSIL-*.ttf
+```
+
+`path` is where the files are in the project:
+a file, a folder, a glob pattern, or a list of them.
+The files may be stored with DVC;
+if they haven't been pulled, Calkit says so.
+`name` is optional when there's a `path`, and defaults to it.
+
+<!-- TODO: needs human review -->
+
+Without a `path`, a `font` requirement is a font's family name,
+e.g., `name: Charis SIL`,
+which is met if a font of that family is installed,
+but can't be installed by Calkit.
+A [`mermaid-export` stage](pipeline/index.md#mermaid-export) requires the
+font its diagram names this way,
+unless the project declares one by that name.
+
+A font is installed if a file of the same name is in one of the machine's
+font folders.
+What's missing is offered to be installed for the user,
+which needs no admin rights,
+in the folder that platform's apps read fonts from:
+
+| Platform | Folder                                   |
+| -------- | ---------------------------------------- |
+| macOS    | `~/Library/Fonts`                        |
+| Linux    | `~/.local/share/fonts`                   |
+| Windows  | `%LOCALAPPDATA%\Microsoft\Windows\Fonts` |
+
+On Linux, the fontconfig cache is refreshed after,
+and on Windows, the font is registered for the user.
+This is the user's own home folder even when the project's `env_vars` set
+`HOME` elsewhere.
+
+Fonts installed on the machine aren't seen inside a Docker environment's
+container, so copy them into its image instead.
+
+## Installing what's missing without asking
+
+<!-- TODO: needs human review -->
+
+`calkit check reqs --install` installs or sets up what's missing without
+asking:
+apps Calkit has an installer for,
+fonts,
+and the `setup_command` of a `setup` requirement.
+It's meant for CI, where there's no one to ask.
+`calkit run` does the same for the project and the stages it runs when
+the `CALKIT_INSTALL_REQS` env var is `1`,
+which the Calkit GitHub Action sets with `install_requirements: true`.
+An env var still needs a value from somewhere,
+e.g., a secret in the CI service,
+and is only asked for on a terminal.
+
 ## Ordering and the requirement flow
 
 Within a single `calkit run` or `calkit check reqs`, Calkit processes
-requirements in four phases regardless of the order they appear in
+requirements in five phases regardless of the order they appear in
 `calkit.yaml`:
 
 1. **machine properties**: First, because a machine too small to run
@@ -649,7 +929,8 @@ requirements in four phases regardless of the order they appear in
    any setup step that runs inside one of those environments. Missing
    apps with a `setup_command` or a registered installer trigger the
    auto-install prompt here.
-4. **`setup`**: Last, since `check_command` typically wraps
+4. **`font`**: Installed for the user from the project's files.
+5. **`setup`**: Last, since `check_command` typically wraps
    `calkit xenv` and depends on both apps and env vars.
 
 This ordering means a single fresh-clone `calkit run` can prompt for

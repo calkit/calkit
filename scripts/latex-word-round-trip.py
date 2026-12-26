@@ -135,7 +135,9 @@ with tempfile.TemporaryDirectory() as tmp:
             "docx": len(sent.equations),
         },
         "inline_equations": {
-            "source": sum(len(b.inline_math) for b in blks),
+            # A value the document shows is typeset as math, too
+            "source": sum(len(b.inline_math) for b in blks)
+            + sum(ln.text.count("\\ckvalue") for ln in lines),
             "docx": len(in_paragraphs),
         },
         "comment_threads": {

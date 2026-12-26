@@ -40,6 +40,7 @@ dependencies = [
   "filelock",
   "gitpython",
   "keyring",
+  "markdown-it-py>=3",
   "nbconvert",
   "pathspec<1.0.0",
   "pillow",
@@ -121,6 +122,7 @@ dev = [
   "pypandoc-binary>=1.13",
   "matplotlib>=3.10.8",
   "simpy>=4.1.1",
+  "typst>=0.14",
 ]
 
 [project.urls]

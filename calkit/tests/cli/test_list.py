@@ -3,8 +3,12 @@
 import json
 import os
 import subprocess
+from unittest import mock
+
+from typer.testing import CliRunner
 
 import calkit
+from calkit.cli.main.core import app as calkit_app
 
 
 def test_list_environments(tmp_dir):
@@ -123,6 +127,61 @@ def test_list_releases(tmp_dir):
     assert "bogus" not in out
 
 
+def test_list_installed() -> None:
+    runner = CliRunner()
+    registry = {"uv": {}, "pixi": {}}
+    log = [
+        {"app": "uv", "installed_at": "2026-01-01T00:00:00+00:00"},
+        # An app the registry no longer carries, which is still reported
+        {"app": "gone", "installed_at": "2026-01-02T00:00:00+00:00"},
+    ]
+    found = {"uv": "/bin/uv", "gone": "/bin/gone"}
+    # By default only what's installed is listed, by resolved path, and
+    # what Calkit installed is marked
+    with mock.patch.multiple(
+        "calkit.install",
+        INSTALLERS=registry,
+        read_install_log=mock.Mock(return_value=log),
+        find=mock.Mock(side_effect=found.get),
+    ):
+        result = runner.invoke(calkit_app, ["list", "installed"])
+        assert result.exit_code == 0
+        assert "/bin/uv" in result.output
+        assert "installed by Calkit 2026-01-01" in result.output
+        assert "gone" in result.output
+        assert "pixi" not in result.output
+        # --all says which ones are missing rather than omitting them
+        result = runner.invoke(calkit_app, ["list", "installed", "--all"])
+        assert result.exit_code == 0
+        assert "pixi" in result.output
+        assert "not installed" in result.output
+        result = runner.invoke(calkit_app, ["list", "installed", "--json"])
+        apps = json.loads(result.output)
+        assert {app["name"] for app in apps} == {"uv", "gone"}
+        assert all(app["installed"] for app in apps)
+        uv = [app for app in apps if app["name"] == "uv"][0]
+        assert uv["path"] == "/bin/uv"
+        assert uv["installed_by_calkit"] == "2026-01-01T00:00:00+00:00"
+        result = runner.invoke(
+            calkit_app, ["list", "installed", "--all", "--json"]
+        )
+        apps = json.loads(result.output)
+        assert {app["name"] for app in apps} == {"uv", "pixi", "gone"}
+        assert [app for app in apps if app["name"] == "pixi"][0][
+            "installed_by_calkit"
+        ] is None
+    # Nothing installed says so rather than printing an empty listing
+    with mock.patch.multiple(
+        "calkit.install",
+        INSTALLERS={},
+        read_install_log=mock.Mock(return_value=[]),
+        find=mock.Mock(return_value=None),
+    ):
+        result = runner.invoke(calkit_app, ["list", "installed"])
+        assert result.exit_code == 0
+        assert "No apps installed" in result.output
+
+
 def test_list_templates():
     # Templates are grouped by kind, since they aren't interchangeable.
     out = subprocess.check_output(["calkit", "list", "templates"], text=True)
@@ -138,8 +197,9 @@ def test_list_templates():
         ["calkit", "list", "templates", "--json"], text=True
     )
     groups = json.loads(out)
-    assert set(groups) == {"latex", "project"}
+    assert set(groups) == {"latex", "typst", "project"}
     assert "latex/article" in [t["name"] for t in groups["latex"]]
+    assert "typst/ieee" in [t["name"] for t in groups["typst"]]
     assert all(t["title"] for t in groups["project"])
     # One kind at a time, for a picker that only wants one
     out = subprocess.check_output(
@@ -481,6 +541,24 @@ def test_list_comments(tmp_dir):
         ["calkit", "list", "comments", "missing.md"], capture_output=True
     )
     assert res.returncode != 0
+    # So is a document declared without a stage, whose threads are found
+    # by ID too, and a Typst file's are only its line comments
+    os.makedirs("drafts")
+    with open("drafts/d.typ", "w") as f:
+        f.write(
+            "% COMMENT id=dddd0004\n%   D:\n%     Prose in Typst.\n\n"
+            "// COMMENT id=eeee0005\n//   E:\n//     Typst's.\nText.\n"
+        )
+    ck_info = calkit.load_calkit_info()
+    ck_info["documents"] = [{"path": "drafts/d.typ", "title": "D"}]
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    listed = json.loads(ck("list", "comments", "--json"))
+    assert [c["id"] for c in listed][-1:] == ["eeee0005"]
+    assert "dddd0004" not in [c["id"] for c in listed]
+    ck("update", "comment", "--id", "eeee0005", "--resolve")
+    with open("drafts/d.typ") as f:
+        assert "// COMMENT id=eeee0005 resolved=true\n" in f.read()
 
 
 def test_list_remotes(tmp_dir):
@@ -600,3 +678,68 @@ def test_list_tables(tmp_dir):
     out = subprocess.check_output(["calkit", "list", "tables"], text=True)
     assert "results/kernels.csv" in out
     assert "Kernel resources" in out
+
+
+def test_list_kits(kit_project, tmp_path):
+    from typer.testing import CliRunner
+
+    import calkit.kits
+    from calkit.cli.main import app
+
+    runner = CliRunner()
+    res = runner.invoke(app, ["list", "kits"])
+    assert res.exit_code == 0, res.stdout
+    assert "No kits recorded" in res.stdout
+    kit, manifest = calkit.kits.write_copy(
+        "figures/fig.png", str(tmp_path / "fig.calkit.png"), up_to_date=True
+    )
+    tag_name = calkit.kits.record(kit, manifest)
+    assert manifest.source.commit_sha is not None
+    res = runner.invoke(app, ["list", "kits"])
+    assert res.exit_code == 0, res.stdout
+    assert f"figures/fig.png at {manifest.source.commit_sha[:7]}" in res.stdout
+    assert tag_name in res.stdout
+    res = runner.invoke(app, ["list", "kits", "--json"])
+    assert res.exit_code == 0, res.stdout
+    assert json.loads(res.stdout)[0]["name"] == tag_name
+
+
+def test_list_documents(tmp_dir):
+    ck_info = {
+        "publications": [
+            {"path": "paper/main.pdf", "kind": "report", "stage": "paper"}
+        ],
+        "presentations": [{"path": "talk.pdf", "kind": "slides"}],
+        "documents": [{"path": "notes.md"}],
+        "syncs": [
+            {"kind": "google-docs", "path": p, "url": f"https://x.org/{p}"}
+            for p in ["docs/a.md", "notes.md", "paper/main.md"]
+        ]
+        + ["odd"],
+        "pipeline": {
+            "stages": {
+                "paper": {
+                    "kind": "markdown",
+                    "target_path": "paper/main.md",
+                    "pdf": {
+                        "output_path": "paper/main.pdf",
+                        "environment": "tex",
+                    },
+                },
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    result = CliRunner().invoke(calkit_app, ["ls", "docs", "--json"])
+    assert result.exit_code == 0, result.output
+    # With those synced with something, which aren't listed twice
+    assert [
+        (d["path"], d["type"], d.get("synced_with"))
+        for d in json.loads(result.output)
+    ] == [
+        ("paper/main.pdf", "publication", "https://x.org/paper/main.md"),
+        ("talk.pdf", "presentation", None),
+        ("notes.md", "document", "https://x.org/notes.md"),
+        ("docs/a.md", "document", "https://x.org/docs/a.md"),
+    ]

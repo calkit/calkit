@@ -360,6 +360,8 @@ class Settings(BaseSettings):
     # Google
     GOOGLE_CLIENT_ID: str
     GOOGLE_CLIENT_SECRET: str
+    # A browser key for Google's file picker, which it needs to show Drive
+    GOOGLE_PICKER_API_KEY: str | None = None
     # Zotero, which uses OAuth 1.0a, hence key/secret instead of ID/secret
     ZOTERO_CLIENT_KEY: str
     ZOTERO_CLIENT_SECRET: str

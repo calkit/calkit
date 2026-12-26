@@ -21,7 +21,9 @@ from dvc.repo.graph import get_pipelines
 from dvc.utils import relpath
 
 import calkit.dvc
-from app.core import ryaml
+import calkit.pipeline
+from app.core import get_cli_env, ryaml
+from app.models.core import SUBPROJECT_SEP
 from app.storage import ProjectStorage, get_internal_storage
 
 logging.basicConfig(level=logging.INFO)
@@ -48,8 +50,8 @@ def run_dvc_command(args: list[str], wdir: str, check: bool = False) -> int:
     cmd = [sys.executable, "-m", "calkit", "dvc"] + args
     logger.info(f"Running {' '.join(cmd)} in {wdir}")
     if check:
-        return subprocess.check_call(cmd, cwd=wdir)
-    return subprocess.call(cmd, cwd=wdir)
+        return subprocess.check_call(cmd, cwd=wdir, env=get_cli_env())
+    return subprocess.call(cmd, cwd=wdir, env=get_cli_env())
 
 
 # .dir contents by full object path, which differs per storage. Only the
@@ -131,6 +133,57 @@ def make_mermaid_diagram(pipeline: dict, params: dict | None = None) -> str:
                 )
             ]
         graph = nx.relabel_nodes(graph, lambda stage: stage.name)
+    # An item's own stage is drawn as the item, and the one detecting a
+    # stage's inputs as the stage, wired to and from it
+    detecting: dict[str, str] = {}
+    shown_items: dict[str, str] = {}
+    for name in map(str, graph.nodes):
+        parsed = calkit.pipeline.parse_generated_stage_name(name)
+        if parsed is not None and parsed[1] is None:
+            detecting[name] = parsed[0]
+        elif parsed is not None:
+            shown_items[name] = calkit.pipeline.get_shown_stage_name(name)
+    graph = nx.relabel_nodes(graph, shown_items)
+    carried = {
+        (shown_items.get(a, a), shown_items.get(b, b)): paths
+        for (a, b), paths in carried.items()
+    }
+    names = [str(n) for n in graph.nodes]
+    for name, stage_name in detecting.items():
+        # One detecting an iterated stage's inputs is for all its items
+        parents = (
+            [stage_name]
+            if stage_name in graph
+            else [
+                n
+                for n in names
+                if n.split("@")[0] == stage_name and n not in detecting
+            ]
+        )
+        if not parents:
+            continue
+        for downstream, _ in list(graph.in_edges(name)):
+            for p in parents:
+                if downstream != p and downstream not in parents:
+                    graph.add_edge(downstream, p)
+                    carried[(p, downstream)] = list(
+                        dict.fromkeys(
+                            carried.get((p, downstream), [])
+                            + carried.get((name, downstream), [])
+                        )
+                    )
+        for _, upstream in list(graph.out_edges(name)):
+            for p in parents:
+                if upstream != p and upstream not in parents:
+                    graph.add_edge(p, upstream)
+                    carried[(upstream, p)] = list(
+                        dict.fromkeys(
+                            carried.get((upstream, p), [])
+                            + carried.get((upstream, name), [])
+                        )
+                    )
+        graph.remove_node(name)
+        carried = {k: v for k, v in carried.items() if name not in k}
     # As DVC writes it, so node IDs and order match ``dvc dag --mermaid``,
     # but with names escaped, since they come from the repo and could
     # otherwise add Mermaid of their own, e.g., a click with a javascript: link,
@@ -213,8 +266,9 @@ def make_md5_fpaths(
         )
     ]
     if storage.resource is None:
+        top_name = project_name.split(SUBPROJECT_SEP, 1)[0]
         fpaths.append(
-            f"{storage.data_prefix}/{owner_name}/{project_name}/{idx}/{rest}"
+            f"{storage.data_prefix}/{owner_name}/{top_name}/{idx}/{rest}"
         )
     return fpaths
 

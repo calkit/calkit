@@ -12,12 +12,14 @@ import { createFileRoute } from '@tanstack/react-router'
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as VerifyEmailRouteImport } from './routes/verify-email'
+import { Route as TermsRouteImport } from './routes/terms'
 import { Route as SignupRouteImport } from './routes/signup'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as RecoverPasswordRouteImport } from './routes/recover-password'
 import { Route as CheckoutRouteImport } from './routes/checkout'
 import { Route as LayoutRouteImport } from './routes/_layout'
 import { Route as LoginIndexRouteImport } from './routes/login/index'
+import { Route as LinksIndexRouteImport } from './routes/links/index'
 import { Route as LayoutIndexRouteImport } from './routes/_layout/index'
 import { Route as LoginDeviceRouteImport } from './routes/login/device'
 import { Route as JoinTokenRouteImport } from './routes/join/$token'
@@ -27,6 +29,8 @@ import { Route as AuthHuggingfaceRouteImport } from './routes/auth/huggingface'
 import { Route as AuthGoogleRouteImport } from './routes/auth/google'
 import { Route as AuthBoxRouteImport } from './routes/auth/box'
 import { Route as LayoutWorkspacesRouteImport } from './routes/_layout/workspaces'
+import { Route as LayoutTodosRouteImport } from './routes/_layout/todos'
+import { Route as LayoutTodoRouteImport } from './routes/_layout/todo'
 import { Route as LayoutSettingsRouteImport } from './routes/_layout/settings'
 import { Route as LayoutProjectsRouteImport } from './routes/_layout/projects'
 import { Route as LayoutOrgsRouteImport } from './routes/_layout/orgs'
@@ -38,6 +42,8 @@ import { Route as LayoutAccountNameProjectNameLayoutRouteImport } from './routes
 import { Route as LayoutAccountNameProjectNameLayoutIndexRouteImport } from './routes/_layout/$accountName/$projectName/_layout/index'
 import { Route as LayoutAccountNameProjectNameReleasesReleaseNameRouteImport } from './routes/_layout/$accountName/$projectName/releases/$releaseName'
 import { Route as LayoutAccountNameProjectNameLayoutWorkspacesRouteImport } from './routes/_layout/$accountName/$projectName/_layout/workspaces'
+import { Route as LayoutAccountNameProjectNameLayoutTodosRouteImport } from './routes/_layout/$accountName/$projectName/_layout/todos'
+import { Route as LayoutAccountNameProjectNameLayoutTodoRouteImport } from './routes/_layout/$accountName/$projectName/_layout/todo'
 import { Route as LayoutAccountNameProjectNameLayoutTablesRouteImport } from './routes/_layout/$accountName/$projectName/_layout/tables'
 import { Route as LayoutAccountNameProjectNameLayoutSoftwareRouteImport } from './routes/_layout/$accountName/$projectName/_layout/software'
 import { Route as LayoutAccountNameProjectNameLayoutSettingsRouteImport } from './routes/_layout/$accountName/$projectName/_layout/settings'
@@ -52,6 +58,7 @@ import { Route as LayoutAccountNameProjectNameLayoutHistoryRouteImport } from '.
 import { Route as LayoutAccountNameProjectNameLayoutFilesRouteImport } from './routes/_layout/$accountName/$projectName/_layout/files'
 import { Route as LayoutAccountNameProjectNameLayoutFiguresRouteImport } from './routes/_layout/$accountName/$projectName/_layout/figures'
 import { Route as LayoutAccountNameProjectNameLayoutEnvironmentsRouteImport } from './routes/_layout/$accountName/$projectName/_layout/environments'
+import { Route as LayoutAccountNameProjectNameLayoutDocumentsRouteImport } from './routes/_layout/$accountName/$projectName/_layout/documents'
 import { Route as LayoutAccountNameProjectNameLayoutDatasetsRouteImport } from './routes/_layout/$accountName/$projectName/_layout/datasets'
 import { Route as LayoutAccountNameProjectNameLayoutCollaboratorsRouteImport } from './routes/_layout/$accountName/$projectName/_layout/collaborators'
 import { Route as LayoutAccountNameProjectNameLayoutAppsRouteImport } from './routes/_layout/$accountName/$projectName/_layout/apps'
@@ -68,6 +75,11 @@ const LayoutAccountNameProjectNameRouteImport = createFileRoute(
 const VerifyEmailRoute = VerifyEmailRouteImport.update({
   id: '/verify-email',
   path: '/verify-email',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TermsRoute = TermsRouteImport.update({
+  id: '/terms',
+  path: '/terms',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SignupRoute = SignupRouteImport.update({
@@ -97,6 +109,11 @@ const LayoutRoute = LayoutRouteImport.update({
 const LoginIndexRoute = LoginIndexRouteImport.update({
   id: '/login/',
   path: '/login/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LinksIndexRoute = LinksIndexRouteImport.update({
+  id: '/links/',
+  path: '/links/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LayoutIndexRoute = LayoutIndexRouteImport.update({
@@ -142,6 +159,16 @@ const AuthBoxRoute = AuthBoxRouteImport.update({
 const LayoutWorkspacesRoute = LayoutWorkspacesRouteImport.update({
   id: '/workspaces',
   path: '/workspaces',
+  getParentRoute: () => LayoutRoute,
+} as any)
+const LayoutTodosRoute = LayoutTodosRouteImport.update({
+  id: '/todos',
+  path: '/todos',
+  getParentRoute: () => LayoutRoute,
+} as any)
+const LayoutTodoRoute = LayoutTodoRouteImport.update({
+  id: '/todo',
+  path: '/todo',
   getParentRoute: () => LayoutRoute,
 } as any)
 const LayoutSettingsRoute = LayoutSettingsRouteImport.update({
@@ -206,6 +233,18 @@ const LayoutAccountNameProjectNameLayoutWorkspacesRoute =
   LayoutAccountNameProjectNameLayoutWorkspacesRouteImport.update({
     id: '/workspaces',
     path: '/workspaces',
+    getParentRoute: () => LayoutAccountNameProjectNameLayoutRoute,
+  } as any)
+const LayoutAccountNameProjectNameLayoutTodosRoute =
+  LayoutAccountNameProjectNameLayoutTodosRouteImport.update({
+    id: '/todos',
+    path: '/todos',
+    getParentRoute: () => LayoutAccountNameProjectNameLayoutRoute,
+  } as any)
+const LayoutAccountNameProjectNameLayoutTodoRoute =
+  LayoutAccountNameProjectNameLayoutTodoRouteImport.update({
+    id: '/todo',
+    path: '/todo',
     getParentRoute: () => LayoutAccountNameProjectNameLayoutRoute,
   } as any)
 const LayoutAccountNameProjectNameLayoutTablesRoute =
@@ -292,6 +331,12 @@ const LayoutAccountNameProjectNameLayoutEnvironmentsRoute =
     path: '/environments',
     getParentRoute: () => LayoutAccountNameProjectNameLayoutRoute,
   } as any)
+const LayoutAccountNameProjectNameLayoutDocumentsRoute =
+  LayoutAccountNameProjectNameLayoutDocumentsRouteImport.update({
+    id: '/documents',
+    path: '/documents',
+    getParentRoute: () => LayoutAccountNameProjectNameLayoutRoute,
+  } as any)
 const LayoutAccountNameProjectNameLayoutDatasetsRoute =
   LayoutAccountNameProjectNameLayoutDatasetsRouteImport.update({
     id: '/datasets',
@@ -346,6 +391,7 @@ export interface FileRoutesByFullPath {
   '/recover-password': typeof RecoverPasswordRoute
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
+  '/terms': typeof TermsRoute
   '/verify-email': typeof VerifyEmailRoute
   '/admin': typeof LayoutAdminRoute
   '/datasets': typeof LayoutDatasetsRoute
@@ -353,6 +399,8 @@ export interface FileRoutesByFullPath {
   '/orgs': typeof LayoutOrgsRoute
   '/projects': typeof LayoutProjectsRoute
   '/settings': typeof LayoutSettingsRoute
+  '/todo': typeof LayoutTodoRoute
+  '/todos': typeof LayoutTodosRoute
   '/workspaces': typeof LayoutWorkspacesRoute
   '/auth/box': typeof AuthBoxRoute
   '/auth/google': typeof AuthGoogleRoute
@@ -362,6 +410,7 @@ export interface FileRoutesByFullPath {
   '/join/$token': typeof JoinTokenRoute
   '/login/device': typeof LoginDeviceRoute
   '/': typeof LayoutIndexRoute
+  '/links': typeof LinksIndexRoute
   '/login': typeof LoginIndexRoute
   '/$accountName': typeof LayoutAccountNameIndexRoute
   '/$accountName/$projectName': typeof LayoutAccountNameProjectNameLayoutRouteWithChildren
@@ -369,6 +418,7 @@ export interface FileRoutesByFullPath {
   '/$accountName/$projectName/apps': typeof LayoutAccountNameProjectNameLayoutAppsRouteWithChildren
   '/$accountName/$projectName/collaborators': typeof LayoutAccountNameProjectNameLayoutCollaboratorsRoute
   '/$accountName/$projectName/datasets': typeof LayoutAccountNameProjectNameLayoutDatasetsRoute
+  '/$accountName/$projectName/documents': typeof LayoutAccountNameProjectNameLayoutDocumentsRoute
   '/$accountName/$projectName/environments': typeof LayoutAccountNameProjectNameLayoutEnvironmentsRoute
   '/$accountName/$projectName/figures': typeof LayoutAccountNameProjectNameLayoutFiguresRoute
   '/$accountName/$projectName/files': typeof LayoutAccountNameProjectNameLayoutFilesRoute
@@ -383,6 +433,8 @@ export interface FileRoutesByFullPath {
   '/$accountName/$projectName/settings': typeof LayoutAccountNameProjectNameLayoutSettingsRoute
   '/$accountName/$projectName/software': typeof LayoutAccountNameProjectNameLayoutSoftwareRoute
   '/$accountName/$projectName/tables': typeof LayoutAccountNameProjectNameLayoutTablesRoute
+  '/$accountName/$projectName/todo': typeof LayoutAccountNameProjectNameLayoutTodoRoute
+  '/$accountName/$projectName/todos': typeof LayoutAccountNameProjectNameLayoutTodosRoute
   '/$accountName/$projectName/workspaces': typeof LayoutAccountNameProjectNameLayoutWorkspacesRoute
   '/$accountName/$projectName/releases/$releaseName': typeof LayoutAccountNameProjectNameReleasesReleaseNameRoute
   '/$accountName/$projectName/': typeof LayoutAccountNameProjectNameLayoutIndexRoute
@@ -396,6 +448,7 @@ export interface FileRoutesByTo {
   '/recover-password': typeof RecoverPasswordRoute
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
+  '/terms': typeof TermsRoute
   '/verify-email': typeof VerifyEmailRoute
   '/admin': typeof LayoutAdminRoute
   '/datasets': typeof LayoutDatasetsRoute
@@ -403,6 +456,8 @@ export interface FileRoutesByTo {
   '/orgs': typeof LayoutOrgsRoute
   '/projects': typeof LayoutProjectsRoute
   '/settings': typeof LayoutSettingsRoute
+  '/todo': typeof LayoutTodoRoute
+  '/todos': typeof LayoutTodosRoute
   '/workspaces': typeof LayoutWorkspacesRoute
   '/auth/box': typeof AuthBoxRoute
   '/auth/google': typeof AuthGoogleRoute
@@ -412,12 +467,14 @@ export interface FileRoutesByTo {
   '/join/$token': typeof JoinTokenRoute
   '/login/device': typeof LoginDeviceRoute
   '/': typeof LayoutIndexRoute
+  '/links': typeof LinksIndexRoute
   '/login': typeof LoginIndexRoute
   '/$accountName': typeof LayoutAccountNameIndexRoute
   '/$accountName/$projectName': typeof LayoutAccountNameProjectNameLayoutIndexRoute
   '/$accountName/$projectName/app': typeof LayoutAccountNameProjectNameLayoutAppRoute
   '/$accountName/$projectName/collaborators': typeof LayoutAccountNameProjectNameLayoutCollaboratorsRoute
   '/$accountName/$projectName/datasets': typeof LayoutAccountNameProjectNameLayoutDatasetsRoute
+  '/$accountName/$projectName/documents': typeof LayoutAccountNameProjectNameLayoutDocumentsRoute
   '/$accountName/$projectName/environments': typeof LayoutAccountNameProjectNameLayoutEnvironmentsRoute
   '/$accountName/$projectName/figures': typeof LayoutAccountNameProjectNameLayoutFiguresRoute
   '/$accountName/$projectName/files': typeof LayoutAccountNameProjectNameLayoutFilesRoute
@@ -432,6 +489,8 @@ export interface FileRoutesByTo {
   '/$accountName/$projectName/settings': typeof LayoutAccountNameProjectNameLayoutSettingsRoute
   '/$accountName/$projectName/software': typeof LayoutAccountNameProjectNameLayoutSoftwareRoute
   '/$accountName/$projectName/tables': typeof LayoutAccountNameProjectNameLayoutTablesRoute
+  '/$accountName/$projectName/todo': typeof LayoutAccountNameProjectNameLayoutTodoRoute
+  '/$accountName/$projectName/todos': typeof LayoutAccountNameProjectNameLayoutTodosRoute
   '/$accountName/$projectName/workspaces': typeof LayoutAccountNameProjectNameLayoutWorkspacesRoute
   '/$accountName/$projectName/releases/$releaseName': typeof LayoutAccountNameProjectNameReleasesReleaseNameRoute
   '/$accountName/$projectName/apps/$appName': typeof LayoutAccountNameProjectNameLayoutAppsAppNameRoute
@@ -446,6 +505,7 @@ export interface FileRoutesById {
   '/recover-password': typeof RecoverPasswordRoute
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
+  '/terms': typeof TermsRoute
   '/verify-email': typeof VerifyEmailRoute
   '/_layout/admin': typeof LayoutAdminRoute
   '/_layout/datasets': typeof LayoutDatasetsRoute
@@ -453,6 +513,8 @@ export interface FileRoutesById {
   '/_layout/orgs': typeof LayoutOrgsRoute
   '/_layout/projects': typeof LayoutProjectsRoute
   '/_layout/settings': typeof LayoutSettingsRoute
+  '/_layout/todo': typeof LayoutTodoRoute
+  '/_layout/todos': typeof LayoutTodosRoute
   '/_layout/workspaces': typeof LayoutWorkspacesRoute
   '/auth/box': typeof AuthBoxRoute
   '/auth/google': typeof AuthGoogleRoute
@@ -462,6 +524,7 @@ export interface FileRoutesById {
   '/join/$token': typeof JoinTokenRoute
   '/login/device': typeof LoginDeviceRoute
   '/_layout/': typeof LayoutIndexRoute
+  '/links/': typeof LinksIndexRoute
   '/login/': typeof LoginIndexRoute
   '/_layout/$accountName/': typeof LayoutAccountNameIndexRoute
   '/_layout/$accountName/$projectName': typeof LayoutAccountNameProjectNameRouteWithChildren
@@ -470,6 +533,7 @@ export interface FileRoutesById {
   '/_layout/$accountName/$projectName/_layout/apps': typeof LayoutAccountNameProjectNameLayoutAppsRouteWithChildren
   '/_layout/$accountName/$projectName/_layout/collaborators': typeof LayoutAccountNameProjectNameLayoutCollaboratorsRoute
   '/_layout/$accountName/$projectName/_layout/datasets': typeof LayoutAccountNameProjectNameLayoutDatasetsRoute
+  '/_layout/$accountName/$projectName/_layout/documents': typeof LayoutAccountNameProjectNameLayoutDocumentsRoute
   '/_layout/$accountName/$projectName/_layout/environments': typeof LayoutAccountNameProjectNameLayoutEnvironmentsRoute
   '/_layout/$accountName/$projectName/_layout/figures': typeof LayoutAccountNameProjectNameLayoutFiguresRoute
   '/_layout/$accountName/$projectName/_layout/files': typeof LayoutAccountNameProjectNameLayoutFilesRoute
@@ -484,6 +548,8 @@ export interface FileRoutesById {
   '/_layout/$accountName/$projectName/_layout/settings': typeof LayoutAccountNameProjectNameLayoutSettingsRoute
   '/_layout/$accountName/$projectName/_layout/software': typeof LayoutAccountNameProjectNameLayoutSoftwareRoute
   '/_layout/$accountName/$projectName/_layout/tables': typeof LayoutAccountNameProjectNameLayoutTablesRoute
+  '/_layout/$accountName/$projectName/_layout/todo': typeof LayoutAccountNameProjectNameLayoutTodoRoute
+  '/_layout/$accountName/$projectName/_layout/todos': typeof LayoutAccountNameProjectNameLayoutTodosRoute
   '/_layout/$accountName/$projectName/_layout/workspaces': typeof LayoutAccountNameProjectNameLayoutWorkspacesRoute
   '/_layout/$accountName/$projectName/releases/$releaseName': typeof LayoutAccountNameProjectNameReleasesReleaseNameRoute
   '/_layout/$accountName/$projectName/_layout/': typeof LayoutAccountNameProjectNameLayoutIndexRoute
@@ -499,6 +565,7 @@ export interface FileRouteTypes {
     | '/recover-password'
     | '/reset-password'
     | '/signup'
+    | '/terms'
     | '/verify-email'
     | '/admin'
     | '/datasets'
@@ -506,6 +573,8 @@ export interface FileRouteTypes {
     | '/orgs'
     | '/projects'
     | '/settings'
+    | '/todo'
+    | '/todos'
     | '/workspaces'
     | '/auth/box'
     | '/auth/google'
@@ -515,6 +584,7 @@ export interface FileRouteTypes {
     | '/join/$token'
     | '/login/device'
     | '/'
+    | '/links'
     | '/login'
     | '/$accountName'
     | '/$accountName/$projectName'
@@ -522,6 +592,7 @@ export interface FileRouteTypes {
     | '/$accountName/$projectName/apps'
     | '/$accountName/$projectName/collaborators'
     | '/$accountName/$projectName/datasets'
+    | '/$accountName/$projectName/documents'
     | '/$accountName/$projectName/environments'
     | '/$accountName/$projectName/figures'
     | '/$accountName/$projectName/files'
@@ -536,6 +607,8 @@ export interface FileRouteTypes {
     | '/$accountName/$projectName/settings'
     | '/$accountName/$projectName/software'
     | '/$accountName/$projectName/tables'
+    | '/$accountName/$projectName/todo'
+    | '/$accountName/$projectName/todos'
     | '/$accountName/$projectName/workspaces'
     | '/$accountName/$projectName/releases/$releaseName'
     | '/$accountName/$projectName/'
@@ -549,6 +622,7 @@ export interface FileRouteTypes {
     | '/recover-password'
     | '/reset-password'
     | '/signup'
+    | '/terms'
     | '/verify-email'
     | '/admin'
     | '/datasets'
@@ -556,6 +630,8 @@ export interface FileRouteTypes {
     | '/orgs'
     | '/projects'
     | '/settings'
+    | '/todo'
+    | '/todos'
     | '/workspaces'
     | '/auth/box'
     | '/auth/google'
@@ -565,12 +641,14 @@ export interface FileRouteTypes {
     | '/join/$token'
     | '/login/device'
     | '/'
+    | '/links'
     | '/login'
     | '/$accountName'
     | '/$accountName/$projectName'
     | '/$accountName/$projectName/app'
     | '/$accountName/$projectName/collaborators'
     | '/$accountName/$projectName/datasets'
+    | '/$accountName/$projectName/documents'
     | '/$accountName/$projectName/environments'
     | '/$accountName/$projectName/figures'
     | '/$accountName/$projectName/files'
@@ -585,6 +663,8 @@ export interface FileRouteTypes {
     | '/$accountName/$projectName/settings'
     | '/$accountName/$projectName/software'
     | '/$accountName/$projectName/tables'
+    | '/$accountName/$projectName/todo'
+    | '/$accountName/$projectName/todos'
     | '/$accountName/$projectName/workspaces'
     | '/$accountName/$projectName/releases/$releaseName'
     | '/$accountName/$projectName/apps/$appName'
@@ -598,6 +678,7 @@ export interface FileRouteTypes {
     | '/recover-password'
     | '/reset-password'
     | '/signup'
+    | '/terms'
     | '/verify-email'
     | '/_layout/admin'
     | '/_layout/datasets'
@@ -605,6 +686,8 @@ export interface FileRouteTypes {
     | '/_layout/orgs'
     | '/_layout/projects'
     | '/_layout/settings'
+    | '/_layout/todo'
+    | '/_layout/todos'
     | '/_layout/workspaces'
     | '/auth/box'
     | '/auth/google'
@@ -614,6 +697,7 @@ export interface FileRouteTypes {
     | '/join/$token'
     | '/login/device'
     | '/_layout/'
+    | '/links/'
     | '/login/'
     | '/_layout/$accountName/'
     | '/_layout/$accountName/$projectName'
@@ -622,6 +706,7 @@ export interface FileRouteTypes {
     | '/_layout/$accountName/$projectName/_layout/apps'
     | '/_layout/$accountName/$projectName/_layout/collaborators'
     | '/_layout/$accountName/$projectName/_layout/datasets'
+    | '/_layout/$accountName/$projectName/_layout/documents'
     | '/_layout/$accountName/$projectName/_layout/environments'
     | '/_layout/$accountName/$projectName/_layout/figures'
     | '/_layout/$accountName/$projectName/_layout/files'
@@ -636,6 +721,8 @@ export interface FileRouteTypes {
     | '/_layout/$accountName/$projectName/_layout/settings'
     | '/_layout/$accountName/$projectName/_layout/software'
     | '/_layout/$accountName/$projectName/_layout/tables'
+    | '/_layout/$accountName/$projectName/_layout/todo'
+    | '/_layout/$accountName/$projectName/_layout/todos'
     | '/_layout/$accountName/$projectName/_layout/workspaces'
     | '/_layout/$accountName/$projectName/releases/$releaseName'
     | '/_layout/$accountName/$projectName/_layout/'
@@ -651,6 +738,7 @@ export interface RootRouteChildren {
   RecoverPasswordRoute: typeof RecoverPasswordRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SignupRoute: typeof SignupRoute
+  TermsRoute: typeof TermsRoute
   VerifyEmailRoute: typeof VerifyEmailRoute
   AuthBoxRoute: typeof AuthBoxRoute
   AuthGoogleRoute: typeof AuthGoogleRoute
@@ -659,6 +747,7 @@ export interface RootRouteChildren {
   AuthZoteroRoute: typeof AuthZoteroRoute
   JoinTokenRoute: typeof JoinTokenRoute
   LoginDeviceRoute: typeof LoginDeviceRoute
+  LinksIndexRoute: typeof LinksIndexRoute
   LoginIndexRoute: typeof LoginIndexRoute
 }
 
@@ -669,6 +758,13 @@ declare module '@tanstack/react-router' {
       path: '/verify-email'
       fullPath: '/verify-email'
       preLoaderRoute: typeof VerifyEmailRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/terms': {
+      id: '/terms'
+      path: '/terms'
+      fullPath: '/terms'
+      preLoaderRoute: typeof TermsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/signup': {
@@ -711,6 +807,13 @@ declare module '@tanstack/react-router' {
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof LoginIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/links/': {
+      id: '/links/'
+      path: '/links'
+      fullPath: '/links'
+      preLoaderRoute: typeof LinksIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_layout/': {
@@ -774,6 +877,20 @@ declare module '@tanstack/react-router' {
       path: '/workspaces'
       fullPath: '/workspaces'
       preLoaderRoute: typeof LayoutWorkspacesRouteImport
+      parentRoute: typeof LayoutRoute
+    }
+    '/_layout/todos': {
+      id: '/_layout/todos'
+      path: '/todos'
+      fullPath: '/todos'
+      preLoaderRoute: typeof LayoutTodosRouteImport
+      parentRoute: typeof LayoutRoute
+    }
+    '/_layout/todo': {
+      id: '/_layout/todo'
+      path: '/todo'
+      fullPath: '/todo'
+      preLoaderRoute: typeof LayoutTodoRouteImport
       parentRoute: typeof LayoutRoute
     }
     '/_layout/settings': {
@@ -858,6 +975,20 @@ declare module '@tanstack/react-router' {
       path: '/workspaces'
       fullPath: '/$accountName/$projectName/workspaces'
       preLoaderRoute: typeof LayoutAccountNameProjectNameLayoutWorkspacesRouteImport
+      parentRoute: typeof LayoutAccountNameProjectNameLayoutRoute
+    }
+    '/_layout/$accountName/$projectName/_layout/todos': {
+      id: '/_layout/$accountName/$projectName/_layout/todos'
+      path: '/todos'
+      fullPath: '/$accountName/$projectName/todos'
+      preLoaderRoute: typeof LayoutAccountNameProjectNameLayoutTodosRouteImport
+      parentRoute: typeof LayoutAccountNameProjectNameLayoutRoute
+    }
+    '/_layout/$accountName/$projectName/_layout/todo': {
+      id: '/_layout/$accountName/$projectName/_layout/todo'
+      path: '/todo'
+      fullPath: '/$accountName/$projectName/todo'
+      preLoaderRoute: typeof LayoutAccountNameProjectNameLayoutTodoRouteImport
       parentRoute: typeof LayoutAccountNameProjectNameLayoutRoute
     }
     '/_layout/$accountName/$projectName/_layout/tables': {
@@ -958,6 +1089,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LayoutAccountNameProjectNameLayoutEnvironmentsRouteImport
       parentRoute: typeof LayoutAccountNameProjectNameLayoutRoute
     }
+    '/_layout/$accountName/$projectName/_layout/documents': {
+      id: '/_layout/$accountName/$projectName/_layout/documents'
+      path: '/documents'
+      fullPath: '/$accountName/$projectName/documents'
+      preLoaderRoute: typeof LayoutAccountNameProjectNameLayoutDocumentsRouteImport
+      parentRoute: typeof LayoutAccountNameProjectNameLayoutRoute
+    }
     '/_layout/$accountName/$projectName/_layout/datasets': {
       id: '/_layout/$accountName/$projectName/_layout/datasets'
       path: '/datasets'
@@ -1040,6 +1178,7 @@ interface LayoutAccountNameProjectNameLayoutRouteChildren {
   LayoutAccountNameProjectNameLayoutAppsRoute: typeof LayoutAccountNameProjectNameLayoutAppsRouteWithChildren
   LayoutAccountNameProjectNameLayoutCollaboratorsRoute: typeof LayoutAccountNameProjectNameLayoutCollaboratorsRoute
   LayoutAccountNameProjectNameLayoutDatasetsRoute: typeof LayoutAccountNameProjectNameLayoutDatasetsRoute
+  LayoutAccountNameProjectNameLayoutDocumentsRoute: typeof LayoutAccountNameProjectNameLayoutDocumentsRoute
   LayoutAccountNameProjectNameLayoutEnvironmentsRoute: typeof LayoutAccountNameProjectNameLayoutEnvironmentsRoute
   LayoutAccountNameProjectNameLayoutFiguresRoute: typeof LayoutAccountNameProjectNameLayoutFiguresRoute
   LayoutAccountNameProjectNameLayoutFilesRoute: typeof LayoutAccountNameProjectNameLayoutFilesRoute
@@ -1054,6 +1193,8 @@ interface LayoutAccountNameProjectNameLayoutRouteChildren {
   LayoutAccountNameProjectNameLayoutSettingsRoute: typeof LayoutAccountNameProjectNameLayoutSettingsRoute
   LayoutAccountNameProjectNameLayoutSoftwareRoute: typeof LayoutAccountNameProjectNameLayoutSoftwareRoute
   LayoutAccountNameProjectNameLayoutTablesRoute: typeof LayoutAccountNameProjectNameLayoutTablesRoute
+  LayoutAccountNameProjectNameLayoutTodoRoute: typeof LayoutAccountNameProjectNameLayoutTodoRoute
+  LayoutAccountNameProjectNameLayoutTodosRoute: typeof LayoutAccountNameProjectNameLayoutTodosRoute
   LayoutAccountNameProjectNameLayoutWorkspacesRoute: typeof LayoutAccountNameProjectNameLayoutWorkspacesRoute
   LayoutAccountNameProjectNameLayoutIndexRoute: typeof LayoutAccountNameProjectNameLayoutIndexRoute
   LayoutAccountNameProjectNameLayoutQuestionsQuestionNumberRoute: typeof LayoutAccountNameProjectNameLayoutQuestionsQuestionNumberRoute
@@ -1070,6 +1211,8 @@ const LayoutAccountNameProjectNameLayoutRouteChildren: LayoutAccountNameProjectN
       LayoutAccountNameProjectNameLayoutCollaboratorsRoute,
     LayoutAccountNameProjectNameLayoutDatasetsRoute:
       LayoutAccountNameProjectNameLayoutDatasetsRoute,
+    LayoutAccountNameProjectNameLayoutDocumentsRoute:
+      LayoutAccountNameProjectNameLayoutDocumentsRoute,
     LayoutAccountNameProjectNameLayoutEnvironmentsRoute:
       LayoutAccountNameProjectNameLayoutEnvironmentsRoute,
     LayoutAccountNameProjectNameLayoutFiguresRoute:
@@ -1098,6 +1241,10 @@ const LayoutAccountNameProjectNameLayoutRouteChildren: LayoutAccountNameProjectN
       LayoutAccountNameProjectNameLayoutSoftwareRoute,
     LayoutAccountNameProjectNameLayoutTablesRoute:
       LayoutAccountNameProjectNameLayoutTablesRoute,
+    LayoutAccountNameProjectNameLayoutTodoRoute:
+      LayoutAccountNameProjectNameLayoutTodoRoute,
+    LayoutAccountNameProjectNameLayoutTodosRoute:
+      LayoutAccountNameProjectNameLayoutTodosRoute,
     LayoutAccountNameProjectNameLayoutWorkspacesRoute:
       LayoutAccountNameProjectNameLayoutWorkspacesRoute,
     LayoutAccountNameProjectNameLayoutIndexRoute:
@@ -1138,6 +1285,8 @@ interface LayoutRouteChildren {
   LayoutOrgsRoute: typeof LayoutOrgsRoute
   LayoutProjectsRoute: typeof LayoutProjectsRoute
   LayoutSettingsRoute: typeof LayoutSettingsRoute
+  LayoutTodoRoute: typeof LayoutTodoRoute
+  LayoutTodosRoute: typeof LayoutTodosRoute
   LayoutWorkspacesRoute: typeof LayoutWorkspacesRoute
   LayoutIndexRoute: typeof LayoutIndexRoute
   LayoutAccountNameIndexRoute: typeof LayoutAccountNameIndexRoute
@@ -1151,6 +1300,8 @@ const LayoutRouteChildren: LayoutRouteChildren = {
   LayoutOrgsRoute: LayoutOrgsRoute,
   LayoutProjectsRoute: LayoutProjectsRoute,
   LayoutSettingsRoute: LayoutSettingsRoute,
+  LayoutTodoRoute: LayoutTodoRoute,
+  LayoutTodosRoute: LayoutTodosRoute,
   LayoutWorkspacesRoute: LayoutWorkspacesRoute,
   LayoutIndexRoute: LayoutIndexRoute,
   LayoutAccountNameIndexRoute: LayoutAccountNameIndexRoute,
@@ -1167,6 +1318,7 @@ const rootRouteChildren: RootRouteChildren = {
   RecoverPasswordRoute: RecoverPasswordRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SignupRoute: SignupRoute,
+  TermsRoute: TermsRoute,
   VerifyEmailRoute: VerifyEmailRoute,
   AuthBoxRoute: AuthBoxRoute,
   AuthGoogleRoute: AuthGoogleRoute,
@@ -1175,6 +1327,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthZoteroRoute: AuthZoteroRoute,
   JoinTokenRoute: JoinTokenRoute,
   LoginDeviceRoute: LoginDeviceRoute,
+  LinksIndexRoute: LinksIndexRoute,
   LoginIndexRoute: LoginIndexRoute,
 }
 export const routeTree = rootRouteImport

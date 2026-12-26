@@ -197,6 +197,7 @@ const NewHfBucket = ({
           )}
         </ModalBody>
         <ModalFooter gap={3}>
+          <Button onClick={onClose}>Cancel</Button>
           {hfConnected === false ? (
             <Button
               variant="primary"
@@ -215,7 +216,6 @@ const NewHfBucket = ({
               Create
             </Button>
           )}
-          <Button onClick={onClose}>Cancel</Button>
         </ModalFooter>
       </ModalContent>
     </Modal>
@@ -397,6 +397,7 @@ const UseS3Bucket = ({
           )}
         </ModalBody>
         <ModalFooter gap={3}>
+          <Button onClick={onClose}>Cancel</Button>
           <Button
             variant="primary"
             type="submit"
@@ -405,7 +406,6 @@ const UseS3Bucket = ({
           >
             Use bucket
           </Button>
-          <Button onClick={onClose}>Cancel</Button>
         </ModalFooter>
       </ModalContent>
     </Modal>

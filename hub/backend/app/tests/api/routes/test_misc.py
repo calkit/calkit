@@ -573,7 +573,11 @@ def test_get_hub_stats(
         *[
             (
                 "Used CLI",
-                {"distinct_id": "cli:0", "cli": True, "time": at(2, minute)},
+                {
+                    "distinct_id": "cli:0",
+                    "client": "cli",
+                    "time": at(2, minute),
+                },
             )
             for minute in (0, 1)
         ],

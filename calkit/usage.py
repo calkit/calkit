@@ -19,6 +19,9 @@ SEND_INTERVAL_SECONDS = 24 * 60 * 60
 MAX_EVENTS_KEPT = 5000
 # The hub takes this many at once
 MAX_ROWS_PER_REQUEST = 100
+# How long one that couldn't be sent is kept, which is less than how long
+# the hub remembers those it took
+MAX_BATCH_AGE_SECONDS = 30 * 24 * 60 * 60
 # What started the command, set by whichever of Calkit's extensions did
 CLIENT_ENV_VAR = "CALKIT_CLIENT"
 # Turns sharing off, never on, since a project's .env could set it
@@ -49,6 +52,10 @@ def get_events_path() -> str:
 
 def get_state_path() -> str:
     return get_events_path().removesuffix(".jsonl") + ".json"
+
+
+def get_outbox_dir() -> str:
+    return get_events_path().removesuffix(".jsonl") + "-outbox"
 
 
 def read_state() -> dict[str, Any]:
@@ -194,9 +201,14 @@ def get_rows(events: list[dict]) -> list[dict]:
 
 def send() -> None:
     """Send what's been noted to calkit.io, whichever hub is in use, since
-    it's for the people who develop Calkit, keeping it for next time if that
-    fails.
+    it's for the people who develop Calkit.
+
+    What's noted is first set aside as a batch that never changes, which is
+    deleted once the hub has it. If sending fails, or this stops before the
+    batch is deleted, the next try sends the same rows under the same ID,
+    and the hub takes a batch once, so nothing is lost or counted twice.
     """
+    import glob
     import platform
     import uuid
 
@@ -207,57 +219,71 @@ def send() -> None:
     from calkit.hub import HUB_URLS, api_url_from_hub_url
 
     path = get_events_path()
+    outbox_dir = get_outbox_dir()
     with FileLock(path + ".lock", timeout=0):
         if not sharing_on():
             return
-        sending_path = path + ".sending"
-        # Moved aside, so commands run meanwhile start another, after any
-        # that an earlier try left
+        # Renamed in one step, so commands run meanwhile start another file
+        # and a stop here leaves each event in one place
+        os.makedirs(outbox_dir, exist_ok=True)
         if os.path.isfile(path):
-            moved_path = path + ".moved"
-            os.replace(path, moved_path)
-            with open(moved_path) as f, open(sending_path, "a") as f_sending:
-                f_sending.write(f.read())
-            os.remove(moved_path)
-        events = []
-        try:
-            with open(sending_path) as f:
-                lines = f.readlines()
-        except FileNotFoundError:
+            os.replace(
+                path, os.path.join(outbox_dir, uuid.uuid4().hex + ".jsonl")
+            )
+        batch_paths = sorted(
+            glob.glob(os.path.join(outbox_dir, "*.jsonl")),
+            key=os.path.getmtime,
+        )
+        if not batch_paths:
             return
-        for line in lines[-MAX_EVENTS_KEPT:]:
-            try:
-                events.append(json.loads(line))
-            except ValueError:
-                continue
         state = read_state()
         if "id" not in state:
             # Random, so it tells installs apart without saying whose
             state["id"] = uuid.uuid4().hex
             calkit.write_json(get_state_path(), state)
-        rows = get_rows(events)
-        url = api_url_from_hub_url(HUB_URLS["production"]) + "/cli-usage"
-        for i in range(0, len(rows), MAX_ROWS_PER_REQUEST):
-            resp = requests.post(
-                url,
-                json={
-                    "install_id": state["id"],
-                    "version": calkit.__version__,
-                    "platform": platform.system().lower(),
-                    "rows": rows[i : i + MAX_ROWS_PER_REQUEST],
-                },
-                timeout=30,
-            )
-            resp.raise_for_status()
-        os.remove(sending_path)
+        url = api_url_from_hub_url(HUB_URLS["production"]) + "/usage"
+        for batch_path in batch_paths:
+            # One the hub never took, e.g., after weeks offline, is dropped
+            age = time.time() - os.path.getmtime(batch_path)
+            if age > MAX_BATCH_AGE_SECONDS:
+                os.remove(batch_path)
+                continue
+            events = []
+            with open(batch_path) as f:
+                lines = f.readlines()
+            for line in lines[-MAX_EVENTS_KEPT:]:
+                try:
+                    events.append(json.loads(line))
+                except ValueError:
+                    continue
+            rows = get_rows(events)
+            batch_uuid = uuid.UUID(os.path.basename(batch_path)[:32])
+            for i in range(0, len(rows), MAX_ROWS_PER_REQUEST):
+                resp = requests.post(
+                    url,
+                    json={
+                        "install_id": state["id"],
+                        "client": "cli",
+                        "version": calkit.__version__,
+                        "platform": platform.system().lower(),
+                        # The same for the same rows, however often sent
+                        "batch_id": uuid.uuid5(batch_uuid, str(i)).hex,
+                        "rows": rows[i : i + MAX_ROWS_PER_REQUEST],
+                    },
+                    timeout=30,
+                )
+                resp.raise_for_status()
+            os.remove(batch_path)
 
 
 def forget() -> None:
     """Delete what's been noted and the ID it would be sent with."""
-    path = get_events_path()
-    for p in (path, path + ".sending", get_state_path()):
+    import shutil
+
+    for p in (get_events_path(), get_state_path()):
         if os.path.isfile(p):
             os.remove(p)
+    shutil.rmtree(get_outbox_dir(), ignore_errors=True)
 
 
 def ask() -> None:
@@ -270,9 +296,13 @@ def ask() -> None:
     if get_choice() is not None or not is_tty() or get_source() != "terminal":
         return
     typer.echo(
-        "Share which Calkit commands you use, to help decide what to improve? "
-        "Never their arguments, files, or project names; "
-        "see https://docs.calkit.org/privacy/"
+        "Share anonymous usage counts to help improve Calkit? "
+        "Optional, and off unless you say yes.\n"
+        "Only which commands you run and how often, under a random ID not "
+        "linked to your account. Never arguments, files, or project names.\n"
+        "Used only to decide which features to improve or remove. "
+        "Never sold.\n"
+        "Details: https://docs.calkit.org/privacy/"
     )
     choice = typer.confirm("Share usage?", default=False)
     cfg = config.read()

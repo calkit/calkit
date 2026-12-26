@@ -1,4 +1,4 @@
-"""Receive anonymous page views, and usage the CLI shares.
+"""Receive anonymous page views, and usage Calkit's clients share.
 
 Page views are counted here rather than in the browser so that nothing has to
 be stored on the visitor's device, which is what lets them be collected
@@ -198,54 +198,85 @@ async def post_pageviews(
     return Response(status_code=204)
 
 
+# How long a batch of usage is remembered, so one sent again isn't counted
+# twice; longer than a sender keeps one it couldn't send
+USAGE_BATCH_TTL_SECONDS = 45 * 24 * 60 * 60
+
 # A command or stage kind, which Calkit names, so it can't hold much else
-CliName = Annotated[
+UsageName = Annotated[
     str,
     StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._-]*$", max_length=60),
 ]
 
 
-class CliUsageRow(BaseModel):
-    """How often an install ran a command in a day, among the runs that
+class UsageRow(BaseModel):
+    """How often an install used a command in a day, among the uses that
     started and ended the same way.
     """
 
     day: date
-    command: CliName
+    # What was used, e.g., a CLI command or something done in an extension
+    command: UsageName
     outcome: Literal["ok", "error", "interrupted"]
-    # Not a literal, so a newer CLI can add one
-    source: CliName
+    # What ran it, for the CLI. Not a literal, so a newer one can add one.
+    source: UsageName | None = None
     count: int = Field(ge=1, le=100_000)
     # Altogether
     seconds: float = Field(ge=0)
     # In the pipeline, for 'calkit run'
-    stage_kinds: list[CliName] = Field(default=[], max_length=50)
+    stage_kinds: list[UsageName] = Field(default=[], max_length=50)
 
 
-class CliUsagePost(BaseModel):
-    # Made up by the CLI, so it says installs apart but not whose they are
+class UsagePost(BaseModel):
+    # Made up by the client, so it says installs apart but not whose they are
     install_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    # Which of Calkit's clients, e.g., cli. Not a literal, so the
+    # extensions can send theirs here too.
+    client: UsageName = "cli"
     version: str = Field(max_length=50)
     platform: str = Field(max_length=20)
-    rows: list[CliUsageRow] = Field(max_length=100)
+    # The same whenever the same rows are sent again, so they count once
+    batch_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    rows: list[UsageRow] = Field(max_length=100)
 
 
-@router.post("/cli-usage", status_code=204, include_in_schema=False)
-def post_cli_usage(
-    req: CliUsagePost, request: Request, background_tasks: BackgroundTasks
+@router.post("/usage", status_code=204, include_in_schema=False)
+def post_usage(
+    req: UsagePost, request: Request, background_tasks: BackgroundTasks
 ) -> Response:
-    """Record what an install of the CLI was used for.
+    """Record what an install of one of Calkit's clients was used for.
 
     Only sent by people who turned it on there. Unauthenticated, so it isn't
     linked to an account.
     """
+
+    def seen_before() -> bool:
+        # Whether this batch was already taken, e.g., one sent again by a
+        # sender that never heard back. If the cache is unavailable it
+        # goes through, as a request does in _rate_limited.
+        cache_client = cache.get_client()
+        if cache_client is None or req.batch_id is None:
+            return False
+        try:
+            return not cache_client.set(
+                f"usage-batch:{req.install_id}:{req.batch_id}",
+                1,
+                nx=True,
+                ex=USAGE_BATCH_TTL_SECONDS,
+            )
+        except Exception:
+            return False
+
     if not settings.MIXPANEL_TOKEN:
         return Response(status_code=204)
     if _rate_limited(_client_ip(request)):
         raise HTTPException(429, "Too many requests")
+    if seen_before():
+        return Response(status_code=204)
     background_tasks.add_task(
-        mixpanel.track_cli_usage,
+        mixpanel.track_usage,
         install_id=req.install_id,
+        client=req.client,
         version=req.version,
         platform=req.platform,
         rows=[row.model_dump(mode="json") for row in req.rows],

@@ -1,5 +1,6 @@
 """Tests for app.api.routes.analytics endpoints."""
 
+import uuid
 from datetime import UTC, datetime
 from unittest.mock import patch
 
@@ -146,7 +147,7 @@ def test_pageviews_do_nothing_without_a_token(client: TestClient) -> None:
     mp_track.assert_not_called()
 
 
-def test_cli_usage(client: TestClient) -> None:
+def test_usage(client: TestClient) -> None:
     body: dict = {
         "install_id": "0" * 32,
         "version": "0.50.0",
@@ -174,7 +175,7 @@ def test_cli_usage(client: TestClient) -> None:
 
     def post(ip: str = "1.2.3.5", **changes):
         return client.post(
-            "/cli-usage",
+            "/usage",
             json=body | changes,
             headers={"cf-connecting-ip": ip},
         )
@@ -188,10 +189,32 @@ def test_cli_usage(client: TestClient) -> None:
         assert call.kwargs["properties"] == body["rows"][0] | {
             "version": "0.50.0",
             "platform": "darwin",
-            "cli": True,
+            "client": "cli",
             "$ip": "0",
         }
         mp_track.reset_mock()
+        # Another of Calkit's clients can send its own, with no source
+        ext_row = {k: v for k, v in body["rows"][1].items() if k != "source"}
+        assert post(client="browser-ext", rows=[ext_row]).status_code == 204
+        call = mp_track.call_args
+        assert call.args == ("browser-ext:" + "0" * 32,)
+        assert call.kwargs["event_name"] == "Used browser-ext"
+        assert call.kwargs["properties"]["client"] == "browser-ext"
+        assert post(client="a/b").status_code == 422
+        mp_track.reset_mock()
+        # A batch sent again, e.g., by a sender that never heard back, is
+        # taken once, and another install's with the same ID is its own
+        if cache.get_client() is not None:
+            batch_id = uuid.uuid4().hex
+            for _ in range(2):
+                assert post(batch_id=batch_id).status_code == 204
+            assert mp_track.call_count == 2
+            assert (
+                post(batch_id=batch_id, install_id="1" * 32).status_code == 204
+            )
+            assert mp_track.call_count == 4
+            mp_track.reset_mock()
+        assert post(batch_id="not-an-id").status_code == 422
         # Anything that could hold more than Calkit's own names is refused
         row = body["rows"][0]
         for bad_row in [

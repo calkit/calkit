@@ -103,8 +103,12 @@ def get_usage(days: int = 30) -> Usage | None:
                     )
                     visits[visit] = max(t, visits.get(visit, 0.0))
                 continue
-            # CLI installs aren't people using the hub
-            if props.get("bot") or props.get("webdriver") or props.get("cli"):
+            # Installs of Calkit's clients aren't people using the hub
+            if (
+                props.get("bot")
+                or props.get("webdriver")
+                or props.get("client")
+            ):
                 continue
             user_id = props.get("$user_id")
             distinct_id = str(props.get("distinct_id") or "")
@@ -218,22 +222,22 @@ def track_anonymous_pageview(
     )
 
 
-def track_cli_usage(
-    install_id: str, version: str, platform: str, rows: list[dict]
+def track_usage(
+    install_id: str, client: str, version: str, platform: str, rows: list[dict]
 ) -> None:
-    """How often an install ran each command in a day, from someone who
-    turned on sharing usage in the CLI, whose ID is random and isn't linked to
-    an account.
+    """How often an install of one of Calkit's clients, e.g., the CLI, used
+    each command in a day, from someone who turned on sharing usage there,
+    whose ID is random and isn't linked to an account.
     """
     for row in rows:
         mp.track(
-            f"cli:{install_id}",
-            event_name="Used CLI",
+            f"{client}:{install_id}",
+            event_name="Used CLI" if client == "cli" else f"Used {client}",
             properties=row
             | {
                 "version": version,
                 "platform": platform,
-                "cli": True,
+                "client": client,
                 # Tells Mixpanel not to geolocate or store the request's IP
                 "$ip": "0",
             },

@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 2026-12-15
+Last updated: 2026-12-26
 
 This covers the Calkit hub at [calkit.io](https://calkit.io), the Calkit
 command line tool and Python package, and the Calkit browser extension.
@@ -194,10 +194,14 @@ described [above](#usage-information).
 
 <!-- TODO: needs human review -->
 
-You can choose to share which commands you use, to help decide which
-features to improve or remove as described
-[above](#how-usage-information-is-used).
-It's off unless you turn it on.
+Sharing which commands you use is optional, and off unless you turn it on.
+What's shared is anonymous:
+counts of the commands that were run, under a random ID that isn't linked
+to your account, with nothing about your projects or files.
+It's used only to decide which features to improve and which to remove,
+as described [above](#how-usage-information-is-used),
+and like the rest of your data it's never sold or used for advertising.
+
 Calkit asks once, when you run `calkit hub login` or
 `calkit browser-link install` in a terminal,
 and allowing usage information on the hub doesn't turn it on.
@@ -224,6 +228,7 @@ It never includes a command's arguments, or the names or contents of your
 files, projects, or stages, or error messages.
 
 Until it's sent, what's been counted is in `~/.calkit/usage.jsonl`,
+and then, while it waits to be sent, in the `~/.calkit/usage-outbox` folder,
 where you can read it.
 
 To turn it on or off:

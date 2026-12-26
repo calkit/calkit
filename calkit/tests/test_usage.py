@@ -1,7 +1,9 @@
 """Tests for ``calkit.usage``."""
 
 import json
+import os
 import sys
+import time
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -104,19 +106,44 @@ def test_record_and_send(
     for _ in range(2):
         usage.record("run", outcome="ok", seconds=1.26, source="terminal")
     usage._stage_kinds.clear()
-    # One that fails is kept for the next try, with what came since
+    # What's noted is set aside as a batch, and one that fails to send is
+    # kept as it is for the next try, apart from what came since
     post.side_effect = requests.ConnectionError
     with pytest.raises(requests.ConnectionError):
         usage.send()
     assert get_events() == []
-    post.side_effect = None
+    outbox_dir = Path(usage.get_outbox_dir())
+    assert len(list(outbox_dir.iterdir())) == 1
+    failed = post.call_args.kwargs["json"]
     usage.record("status", outcome="ok", seconds=0, source="terminal")
+    # So is one that was sent, if this stops before it's deleted, and it
+    # goes again under the same ID, which the hub takes once
+    post.reset_mock()
+    post.side_effect = [Mock(), KeyboardInterrupt]
+    with pytest.raises(KeyboardInterrupt):
+        usage.send()
+    assert len(list(outbox_dir.iterdir())) == 1
+    first, interrupted = [c.kwargs["json"] for c in post.call_args_list]
+    assert first == failed
+    post.reset_mock(side_effect=True)
     usage.send()
-    assert post.call_args.args == ("https://api.calkit.io/cli-usage",)
-    sent = post.call_args.kwargs["json"]
-    assert set(sent) == {"install_id", "version", "platform", "rows"}
-    assert sent["version"] == calkit.__version__
-    assert "secret" not in json.dumps(sent)
+    assert post.call_count == 1
+    assert post.call_args.kwargs["json"] == interrupted
+    assert list(outbox_dir.iterdir()) == []
+    assert post.call_args.args == ("https://api.calkit.io/usage",)
+    assert set(first) == {
+        "install_id",
+        "client",
+        "version",
+        "platform",
+        "batch_id",
+        "rows",
+    }
+    assert first["client"] == "cli"
+    assert first["version"] == calkit.__version__
+    assert first["batch_id"] != interrupted["batch_id"]
+    assert "secret" not in json.dumps(first)
+    sent = first | {"rows": first["rows"] + interrupted["rows"]}
     rows = {(r["command"], r["source"]): r for r in sent["rows"]}
     assert rows["run", "terminal"] == {
         "day": rows["run", "terminal"]["day"],
@@ -137,10 +164,28 @@ def test_record_and_send(
     again = post.call_args.kwargs["json"]
     assert again["install_id"] == sent["install_id"]
     assert len(again["rows"]) == 1
+    # One the hub never took is dropped once it's old
+    usage.record("status", outcome="ok", seconds=0, source="terminal")
+    post.side_effect = requests.ConnectionError
+    with pytest.raises(requests.ConnectionError):
+        usage.send()
+    post.reset_mock(side_effect=True)
+    old = time.time() - usage.MAX_BATCH_AGE_SECONDS - 60
+    for batch_path in outbox_dir.iterdir():
+        os.utime(batch_path, (old, old))
+    usage.send()
+    assert post.call_count == 0
+    assert list(outbox_dir.iterdir()) == []
     # Turning it off deletes what's waiting and the ID
+    usage.record("status", outcome="ok", seconds=0, source="terminal")
+    post.side_effect = requests.ConnectionError
+    with pytest.raises(requests.ConnectionError):
+        usage.send()
+    post.reset_mock(side_effect=True)
     usage.record("status", outcome="ok", seconds=0, source="terminal")
     run("config", "set", "share_usage", "false")
     assert get_events() == []
+    assert not outbox_dir.exists()
     assert usage.read_state() == {}
     n_posts = post.call_count
     usage.send()

@@ -1019,7 +1019,8 @@ def post_project(
     # Detect owner and repo name from Git repo URL
     # TODO: This should be generalized to not depend on GitHub?
     repo_match = re.fullmatch(
-        r"/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/?", parsed_git_url.path
+        r"/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?",
+        parsed_git_url.path,
     )
     if repo_match is None or parsed_git_url.query or parsed_git_url.fragment:
         raise HTTPException(
@@ -7180,7 +7181,10 @@ def get_project_publication_components(
     pub_stage = valid_ck_stages.get(pub_stage_name or "")
     for inp in pub_stage.inputs if pub_stage is not None else []:
         if isinstance(inp, InputsFromStageOutputs):
-            src_stage = valid_ck_stages.get(inp.from_stage_outputs)
+            # One item's outputs can be named, like 'stage@item'
+            src_stage = valid_ck_stages.get(
+                inp.from_stage_outputs.split("@")[0]
+            )
             raw_paths = src_stage.dvc_out_paths if src_stage else []
         else:
             raw_paths = [inp if isinstance(inp, str) else inp.path]
@@ -8329,7 +8333,7 @@ def post_project_import_update(
     req: ImportUpdatePost,
 ) -> ImportUpdate:
     """Bring in the latest of a file imported from a Git repo or another
-    project, like ``calkit update import``.
+    project, like ``calkit update import --pull``.
     """
     path = _normalize_artifact_file_path(req.path)
     project = app.projects.get_project(

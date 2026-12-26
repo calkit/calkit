@@ -329,6 +329,24 @@ def test_is_mintty() -> None:
             _winapi.CloseHandle(server)
 
 
+def test_save_calkit_info_keeps_line_endings(tmp_dir):
+    # On Windows, writing calkit.yaml in text mode turned an LF file's
+    # every line into CRLF, so the whole file showed as changed
+    info = {"name": "p", "owner": "o"}
+    for newline in (b"\n", b"\r\n"):
+        with open("calkit.yaml", "wb") as f:
+            f.write(b"name: p" + newline)
+        calkit.save_calkit_info(info)
+        with open("calkit.yaml", "rb") as f:
+            raw = f.read()
+        assert raw.replace(b"\r\n", b"\n").count(b"\n") == 2
+        if newline == b"\n":
+            assert b"\r" not in raw
+        else:
+            assert raw.count(b"\r\n") == 2
+        assert calkit.load_calkit_info() == info
+
+
 def test_save_calkit_info_preserves_unicode(tmp_dir):
     # Regression: on Windows, opening calkit.yaml without encoding="utf-8"
     # writes as cp1252, which either errors or corrupts non-ASCII content

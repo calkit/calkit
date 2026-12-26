@@ -22,6 +22,7 @@ import {
   countStageIterations,
   dvcStageOutputPaths,
   expandIteratedPath,
+  foldDvcStages,
   getStageIterationItems,
   type StaleClassification,
   outputEntryPath,
@@ -257,7 +258,12 @@ export class CalkitSidebarProvider
     this.lastFingerprint = nextFingerprint;
     this.workspaceRoot = workspaceRoot;
     this.calkitConfig = calkitConfig;
-    this.dvcYaml = dvcYaml;
+    // As the stages calkit.yaml compiles from, e.g., an iterated stage's
+    // items as one
+    this.dvcYaml = dvcYaml && {
+      ...dvcYaml,
+      stages: foldDvcStages(dvcYaml.stages ?? {}),
+    };
     this.staleStageNames = staleStageNames;
     this.staleStageDetails = staleStageDetails ?? {};
     this.runningStageNames = runningStageNames ?? new Set();

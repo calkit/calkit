@@ -840,7 +840,7 @@ class Notebook(Model):
             "Notebooks are usually written by a project's own authors, so "
             "there is no 'calkit import notebook'; this is here so an "
             "entry that does say where it came from is kept rather than "
-            "dropped, and so 'calkit update import' can refresh it."
+            "dropped, and so 'calkit update import --pull' can refresh it."
         ),
     )
 

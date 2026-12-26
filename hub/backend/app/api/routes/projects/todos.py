@@ -63,6 +63,8 @@ from app.models import (
     ProjectAccessLink,
     ProjectComment,
     ProjectPartAccess,
+    Release,
+    ReleaseComment,
     Todo,
     TodoReply,
     User,
@@ -651,10 +653,41 @@ ISSUE_LAG_SECONDS = 120
 _ISSUES_CHECKED: dict[uuid.UUID, float] = {}
 
 
+def get_repo_projects(session: Session, project: Project) -> list[Project]:
+    """Projects sharing ``project``'s repo: itself alone for a nested
+    submodule, and otherwise every project at its repo's root or subfolders.
+    """
+    if project.superproject_id is not None and project.path is None:
+        return [project]
+    found = app.projects.get_repo_projects(session, project.git_repo_url)
+    return (
+        found if any(p.id == project.id for p in found) else [*found, project]
+    )
+
+
+def get_unlinked_owner(projects: Sequence[Project]) -> Project:
+    """Which of a repo's projects its issues and pull requests go to when
+    they aren't tied to one: the project at its root, or else the oldest.
+    """
+    return min(
+        projects,
+        key=lambda p: (
+            p.path is not None,
+            p.superproject_id is not None,
+            p.created or datetime.min,
+            p.id,
+        ),
+    )
+
+
 def import_issues(session: Session, project: Project, user: User) -> None:
     """Record the project's open GitHub issues as todos for its writers, so
     everything to do is listed together, and catch up those closed or
     reopened there, unless checked lately.
+
+    In a monorepo, an issue made from a comment on a project, or from its
+    to-do, belongs to that project, and any other to the one from
+    ``get_unlinked_owner``.
     """
     upstream = project.github_repo
     if not upstream:
@@ -681,15 +714,21 @@ def import_issues(session: Session, project: Project, user: User) -> None:
     issues = {
         int(i["number"]): i for i in resp.json() if "pull_request" not in i
     }
-    known = {
-        t.issue_number: t
-        for t in session.exec(
-            select(Todo).where(
-                Todo.project_id == project.id,
-                col(Todo.issue_number).is_not(None),
-            )
-        ).all()
-    }
+    repo_projects = get_repo_projects(session, project)
+    repo_ids = [p.id for p in repo_projects]
+    repo_paths = {p.path for p in repo_projects}
+    owns_unlinked = get_unlinked_owner(repo_projects).id == project.id
+    # Read after GitHub's response, so any made meanwhile are known
+    known: dict[int | None, Todo] = {}
+    others: dict[int | None, Todo] = {}
+    for todo in session.exec(
+        select(Todo).where(
+            col(Todo.project_id).in_(repo_ids),
+            col(Todo.issue_number).is_not(None),
+        )
+    ).all():
+        rows = known if todo.project_id == project.id else others
+        rows[todo.issue_number] = todo
     # One missing from a full page may only be further down the list
     complete = len(resp.json()) < 100
     for number, todo in known.items():
@@ -707,19 +746,36 @@ def import_issues(session: Session, project: Project, user: User) -> None:
             continue
         session.add(todo)
     session.commit()
-    # Those made from comments on something, e.g., a figure, are about it
-    commented = {
-        c.external_url: c
-        for c in session.exec(
-            select(ProjectComment).where(
-                ProjectComment.project_id == project.id,
-                col(ProjectComment.external_url).is_not(None),
-            )
-        ).all()
-    }
+    # Those made from comments on something, e.g., a figure or a release,
+    # belong to that comment's project
+    commented: dict[str | None, ProjectComment] = {}
+    own_urls: set[str | None] = set()
+    other_urls: set[str | None] = set()
+    for c in session.exec(
+        select(ProjectComment).where(
+            col(ProjectComment.project_id).in_(repo_ids),
+            col(ProjectComment.external_url).is_not(None),
+        )
+    ).all():
+        if c.project_id == project.id:
+            commented[c.external_url] = c
+            own_urls.add(c.external_url)
+        else:
+            other_urls.add(c.external_url)
+    for url, release_project_id in session.exec(
+        select(ReleaseComment.external_url, Release.project_id)
+        .join(Release, col(Release.id) == col(ReleaseComment.release_id))
+        .where(
+            col(Release.project_id).in_(repo_ids),
+            col(ReleaseComment.external_url).is_not(None),
+            col(ReleaseComment.parent_id).is_(None),
+        )
+    ).all():
+        (own_urls if release_project_id == project.id else other_urls).add(url)
     # Oldest first, so they're numbered and dated in the order they were made
     for number, issue in sorted(issues.items()):
-        comment = commented.get(issue.get("html_url"))
+        html_url = issue.get("html_url")
+        comment = commented.get(html_url)
         body, details = split_issue_body(issue.get("body"))
         if number in known and known[number].kind:
             continue
@@ -742,6 +798,56 @@ def import_issues(session: Session, project: Project, user: User) -> None:
                 session.add(todo)
                 session.commit()
             continue
+        if number in others:
+            # Imported elsewhere before its comment was known to be here, so
+            # take it over, unless access or other to-dos hang off it there
+            todo = others[number]
+            if html_url not in own_urls or html_url in other_urls or todo.kind:
+                continue
+            held = [
+                session.exec(
+                    select(ProjectAccessLink.id).where(
+                        ProjectAccessLink.todo_id == todo.id
+                    )
+                ).first(),
+                session.exec(
+                    select(ProjectPartAccess.id).where(
+                        ProjectPartAccess.todo_id == todo.id
+                    )
+                ).first(),
+                session.exec(
+                    select(Todo.id).where(Todo.parent_id == todo.id)
+                ).first(),
+            ]
+            if any(held):
+                continue
+            last = session.exec(
+                select(func.max(Todo.number)).where(
+                    Todo.project_id == project.id
+                )
+            ).one()
+            todo.project_id, todo.number = project.id, (last or 0) + 1
+            if comment is not None and todo.target_path is None:
+                todo.target_kind = comment.artifact_type
+                todo.target_path = comment.artifact_path
+            session.add(todo)
+            try:
+                session.commit()
+            except IntegrityError:
+                # Numbered by another listing at once; it's moved next time
+                session.rollback()
+                return
+            continue
+        if html_url not in own_urls:
+            if html_url in other_urls:
+                continue
+            # One whose folder has no project now is like any other
+            issue_path = details.get("path")
+            if isinstance(issue_path, str) and issue_path in repo_paths:
+                if issue_path != project.path:
+                    continue
+            elif not owns_unlinked:
+                continue
         login = (issue.get("user") or {}).get("login") or ""
         times = {}
         for field, key in (
@@ -789,17 +895,19 @@ def import_issues(session: Session, project: Project, user: User) -> None:
 ISSUE_DETAILS = re.compile(r"\s*<!-- calkit-todo (\{.*?\}) -->\s*$", re.S)
 
 
-def get_issue_body(todo: Todo) -> str:
+def get_issue_body(todo: Todo, project: Project | None = None) -> str:
     """A to-do's body as its GitHub issue has it: ending with a comment,
     which GitHub doesn't show, holding what an issue has no place for,
-    e.g., its stage.
+    e.g., its stage, and its folder when it's in a monorepo subfolder.
     """
-    details = {
+    details: dict[str, Any] = {
         "number": todo.number,
         "stage": todo.stage,
         "waiting_on": todo.waiting_on,
         "due": todo.due.date().isoformat() if todo.due else None,
     }
+    if project is not None and project.path:
+        details["path"] = project.path
     return (
         f"{todo.body or ''}\n\n<!-- calkit-todo {json.dumps(details)} -->"
     ).lstrip()
@@ -837,7 +945,10 @@ def add_issue(
                 "POST",
                 f"/repos/{upstream}/issues",
                 token,
-                json={"title": todo.title, "body": get_issue_body(todo)},
+                json={
+                    "title": todo.title,
+                    "body": get_issue_body(todo, project),
+                },
             )
             if token
             else None
@@ -890,7 +1001,7 @@ def sync_issue(
             if todo.kind
             else {
                 "title": todo.title or f"To-do #{todo.number}",
-                "body": get_issue_body(todo),
+                "body": get_issue_body(todo, project),
             }
         ),
     }

@@ -282,7 +282,9 @@ class FakeDoc:
                         )
                 lines.append("")
                 continue
-            text = inline(b)
+            # Google exports line breaks (Shift+Enter) at the ends as
+            # nothing, and two or more as a paragraph break
+            text = re.sub(r"\x0b{2,}", "\n\n", inline(b).strip("\x0b"))
             if not text.strip():
                 continue
             if b.bullet:

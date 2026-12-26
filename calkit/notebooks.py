@@ -13,8 +13,8 @@ if TYPE_CHECKING:
     from calkit.models.io import (
         InputsFromStageOutputs,
         PathInput,
-        PathOutput,
     )
+    from calkit.models.pipeline import StageOutput
 
 
 def get_parameters_text(parameters: dict[str, Any]) -> str:
@@ -1205,19 +1205,31 @@ def clean_notebook_outputs(path: str):
 
 def clean_all_in_pipeline(ck_info: dict | None = None) -> list[str]:
     """Clean all notebooks in the pipeline."""
+    from calkit.pipeline.core import fill_item_values, get_iteration_items
+
     if ck_info is None:
         import calkit
 
         ck_info = calkit.load_calkit_info()
+
+    def get_item_paths(stage: dict, path: str) -> list[str]:
+        # Each of an iterated stage's items can have its own notebook
+        if not stage.get("iterate_over"):
+            return [path]
+        items = get_iteration_items(stage, params=ck_info.get("parameters"))
+        return list(
+            dict.fromkeys(fill_item_values(path, v) for v in items.values())
+        )
+
     pipeline = ck_info.get("pipeline", {})
     stages = pipeline.get("stages", {})
     cleaned = []
     for _, stage in stages.items():
         if stage.get("kind") == "jupyter-notebook":
             path = stage.get("notebook_path")
-            if path:
-                clean_notebook_outputs(path)
-                cleaned.append(path)
+            for item_path in get_item_paths(stage, path) if path else []:
+                clean_notebook_outputs(item_path)
+                cleaned.append(item_path)
         # Quarto writes a notebook's outputs back into it when rendering it
         # with --execute, so it's depended on stripped of them too
         elif stage.get("kind") == "quarto":
@@ -1227,9 +1239,12 @@ def clean_all_in_pipeline(ck_info: dict | None = None) -> list[str]:
             )
             args = stage.get("args") or []
             executes = "--execute" in args and "--no-execute" not in args
-            if target.endswith(".ipynb") and executes and os.path.isfile(path):
-                clean_notebook_outputs(path)
-                cleaned.append(path)
+            if not (target.endswith(".ipynb") and executes):
+                continue
+            for item_path in get_item_paths(stage, path):
+                if os.path.isfile(item_path):
+                    clean_notebook_outputs(item_path)
+                    cleaned.append(item_path)
     return cleaned
 
 
@@ -1266,7 +1281,7 @@ def declare_notebook(
     stage_name: str,
     environment_name: str,
     inputs: list[str | PathInput | InputsFromStageOutputs] = [],
-    outputs: list[str | PathOutput] = [],
+    outputs: list[StageOutput] = [],
     always_run: bool = False,
     title: str | None = None,
     description: str | None = None,

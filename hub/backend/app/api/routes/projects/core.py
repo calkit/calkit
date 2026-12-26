@@ -8333,7 +8333,7 @@ def post_project_import_update(
     req: ImportUpdatePost,
 ) -> ImportUpdate:
     """Bring in the latest of a file imported from a Git repo or another
-    project, like ``calkit sync import``.
+    project, like ``calkit update import --pull``.
     """
     path = _normalize_artifact_file_path(req.path)
     project = app.projects.get_project(

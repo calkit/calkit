@@ -645,9 +645,9 @@ def test_importable_artifact_types_come_from_the_models():
     importable = get_importable_artifact_types()
     assert set(importable) <= set(PROVENANCE_ARTIFACT_TYPES)
     # Every kind that is offered can actually record an import, and every
-    # kind that can is offered, so the two can't drift apart. Tables and
-    # presentations don't take 'imported_from' yet; adding it to one should
-    # be all it takes to make it importable.
+    # kind that can is offered, so the two can't drift apart. Tables
+    # don't take 'imported_from' yet; adding it should be all it takes to
+    # make them importable.
     for kind in PROVENANCE_ARTIFACT_TYPES:
         models = [
             arg
@@ -816,7 +816,7 @@ def test_import_paths_must_stay_in_the_project(tmp_dir):
     ]
     calkit.save_calkit_info(ck_info)
     res = subprocess.run(
-        ["calkit", "sync", "import", "../escape.txt"],
+        ["calkit", "update", "import", "--pull", "../escape.txt"],
         capture_output=True,
         text=True,
     )
@@ -842,7 +842,7 @@ def test_update_all_with_nothing_refreshable(tmp_dir):
     ]
     calkit.save_calkit_info(ck_info)
     res = subprocess.run(
-        ["calkit", "sync", "import", "--all"],
+        ["calkit", "update", "import", "--pull", "--all"],
         capture_output=True,
         text=True,
     )
@@ -857,7 +857,7 @@ def test_update_all_with_nothing_refreshable(tmp_dir):
     with open(os.path.join(".calkit", "imports.json"), "w") as f:
         f.write("{ not json")
     res = subprocess.run(
-        ["calkit", "sync", "import", "--all"],
+        ["calkit", "update", "import", "--pull", "--all"],
         capture_output=True,
         text=True,
     )

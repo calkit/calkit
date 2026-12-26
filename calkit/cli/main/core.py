@@ -1290,7 +1290,9 @@ def get_status(
             )
             for s in import_statuses
         ):
-            typer.echo("Run 'calkit sync import <path>' to bring one in.")
+            typer.echo(
+                "Run 'calkit update import --pull <path>' to bring one in."
+            )
         typer.echo()
     if sync_statuses or sync_problems or categories == ["syncs"]:
         from calkit.syncs import APPS, describe_status
@@ -2932,8 +2934,8 @@ def pull(
     if updated:
         typer.echo(
             f"{len(updated)} import(s) have a newer version at their "
-            f"source: {', '.join(updated)}; run 'calkit sync import "
-            "<path>' to bring one in"
+            f"source: {', '.join(updated)}; run 'calkit update import "
+            "--pull <path>' to bring one in"
         )
     # Google files edited since they were exported
     ck_info = calkit.load_calkit_info()

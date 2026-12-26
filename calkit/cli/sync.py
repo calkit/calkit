@@ -10,6 +10,7 @@ from typing_extensions import Annotated
 
 import calkit
 from calkit.cli import AliasGroup, raise_error, warn
+from calkit.cli.update import update_app
 
 if TYPE_CHECKING:
     from calkit.models.core import GoogleDocsSync
@@ -471,14 +472,24 @@ def _commit_refreshed(
     return True
 
 
-@sync_app.command(name="import")
+# The first is its old name, which still works, without needing --pull; it
+# only goes one way
+@sync_app.command(name="import", hidden=True)
+@update_app.command(name="import")
 def sync_import(
+    ctx: typer.Context,
     path: Annotated[
         str | None,
         typer.Argument(
             help="Path of the imported object to refresh. Omit with --all."
         ),
     ] = None,
+    pull: Annotated[
+        bool,
+        typer.Option(
+            "--pull", help="Bring in the latest from where it came from."
+        ),
+    ] = False,
     update_all: Annotated[
         bool,
         typer.Option(
@@ -562,6 +573,9 @@ def sync_import(
         get_artifact_types_with_imports,
     )
 
+    called_as_update = ctx.parent and ctx.parent.info_name == "update"
+    if called_as_update and not pull:
+        raise_error("Use --pull to bring in the latest version")
     if update_all and path is not None:
         raise_error("Give a path or --all, not both")
     if not update_all and path is None:

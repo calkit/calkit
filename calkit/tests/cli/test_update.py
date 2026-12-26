@@ -136,7 +136,7 @@ def test_update_dataset(tmp_dir):
     assert result.exit_code != 0
     assert "commit hash" in result.output
     # A repo alone is a complete declaration: what it resolves to is
-    # recorded in .calkit/imports.json by 'calkit sync import', not here
+    # recorded in .calkit/imports.json by 'calkit update import', not here
     result = runner.invoke(
         update_app,
         [

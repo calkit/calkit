@@ -18,6 +18,7 @@ from typing_extensions import Annotated
 
 import calkit
 from calkit.cli import AliasGroup, raise_error, warn
+from calkit.cli.new import new_app
 from calkit.cli.sync import sync_app
 
 if TYPE_CHECKING:
@@ -397,7 +398,9 @@ def login(
         )
 
 
-@overleaf_app.command(name="import")
+# The first is its old name, which still works; it makes a sync, not an import
+@overleaf_app.command(name="import", hidden=True)
+@new_app.command(name="overleaf-sync")
 def import_publication(
     src_url: Annotated[
         str,
@@ -482,7 +485,14 @@ def import_publication(
         ),
     ] = False,
 ):
-    """Import a publication from an Overleaf project."""
+    """Keep a folder the same as an Overleaf project, so its paper can be
+    edited in either place.
+
+    The folder is written from the project, with a stage that builds the
+    paper, and 'calkit sync' then brings edits in from Overleaf and sends the
+    project's. To put a paper that's already here on Overleaf, use
+    'calkit overleaf link'.
+    """
     from calkit.cli.new import new_latex_stage
 
     # First check that the user can access Overleaf

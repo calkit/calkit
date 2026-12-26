@@ -203,7 +203,7 @@ It doesn't update results,
 so a document that shows out-of-date ones isn't sent.
 A paper changed on Overleaf is rebuilt, though, so its PDF matches.
 [Imports](provenance.md) aren't updated either;
-they only change when asked to, with `calkit sync import`.
+they only change when asked to, with `calkit update import --pull`.
 
 To only sync one file or folder, give its path:
 

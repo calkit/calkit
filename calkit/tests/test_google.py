@@ -2411,6 +2411,149 @@ def test_import_docs(tmp_dir, monkeypatch):
     assert "comments" not in stages["export-n"]
 
 
+def test_import_without_stage(tmp_dir, monkeypatch):
+    from calkit.provenance import get_import_statuses, read_import_locks
+
+    subprocess.run(["calkit", "init"], check=True)
+    repo = calkit.git.get_repo()
+    files = {
+        kind: {
+            "id": f"5{part}DdDdDdDdDdDdDdDdDdD",
+            "title": part.title(),
+            "kind": kind,
+            "url": f"https://docs.google.com/{part}/d/"
+            f"5{part}DdDdDdDdDdDdDdDdDdD/edit",
+            "modified_time": "t1",
+        }
+        for kind, part in [
+            ("drawing", "drawings"),
+            ("presentation", "presentation"),
+            ("document", "document"),
+            ("spreadsheet", "spreadsheets"),
+        ]
+    }
+    docx = make_docx(
+        [get_run("Hello", 0)], [{"author": "Ann", "minute": 1, "text": "Hi"}]
+    )
+
+    def hub_get(path, **kwargs):
+        info = next(f for f in files.values() if f["id"] in path)
+        if path.endswith("/export"):
+            fmt = kwargs["params"]["format"]
+            content = {"docx": docx, "md": b"Hello\n"}.get(
+                fmt, f"{fmt} of {info['modified_time']}".encode()
+            )
+            return SimpleNamespace(content=content)
+        return dict(info)
+
+    linked = []
+    monkeypatch.setattr(calkit.hub, "get", hub_get)
+    monkeypatch.setattr(
+        calkit.hub, "post", lambda path, **kwargs: linked.append(path)
+    )
+    ran = []
+    monkeypatch.setattr(
+        "calkit.cli.main.core.run", lambda **kwargs: ran.append(kwargs)
+    )
+    # Each is exported and recorded as imported where its kind belongs
+    for kind, outputs, section in [
+        ("drawing", ["figures/setup.png"], "figures"),
+        ("presentation", ["talk/talk.pdf", "talk/talk.pptx"], "presentations"),
+        ("document", ["docs/notes.md"], "misc"),
+        ("spreadsheet", ["data/cases.csv"], "misc"),
+    ]:
+        name = calkit.google.FILE_KINDS[kind].stage_kind[: -len("-export")]
+        args = [name, files[kind]["url"], "--no-stage"]
+        for out in outputs:
+            args += ["-o", out]
+        res = runner.invoke(import_app, args)
+        assert res.exit_code == 0, res.output
+        ck_info = calkit.load_calkit_info()
+        entries = {e["path"]: e for e in ck_info[section]}
+        assert entries[outputs[0]] == {
+            "path": outputs[0],
+            "title": files[kind]["title"],
+            "imported_from": {"url": files[kind]["url"]},
+        }
+        assert set(outputs) < set(repo.head.commit.stats.files)
+        assert not repo.is_dirty(untracked_files=True)
+    assert [e["path"] for e in ck_info["misc"]] == [
+        "talk/talk.pptx",
+        "docs/notes.md",
+        "data/cases.csv",
+    ]
+    assert not ck_info.get("pipeline") and not ran
+    with open("docs/notes.md") as f:
+        assert "    Hi\n-->\nHello\n" in f.read()
+    assert read_import_locks()["figures/setup.png"]["modified_time"] == "t1"
+
+    # An edit in Google is reported, and only brought in when asked
+    def get_statuses():
+        return {s["path"]: s["status"] for s in get_import_statuses(ck_info)}
+
+    assert set(get_statuses().values()) == {"up-to-date"}
+    files["drawing"]["modified_time"] = "t2"
+    statuses = get_statuses()
+    assert statuses.pop("figures/setup.png") == "update-available"
+    assert set(statuses.values()) == {"up-to-date"}
+    with open("figures/setup.png") as f:
+        assert f.read() == "png of t1"
+    res = runner.invoke(
+        app, ["update", "import", "--pull", "figures/setup.png"]
+    )
+    assert res.exit_code == 0, res.output
+    with open("figures/setup.png") as f:
+        assert f.read() == "png of t2"
+    assert set(get_statuses().values()) == {"up-to-date"}
+    res = runner.invoke(app, ["update", "import", "--pull", "--all"])
+    assert res.exit_code == 0, res.output
+    assert "already up-to-date" in res.output
+    # What only a stage can do, or would replace something, is refused
+    slides, doc = files["presentation"]["url"], files["document"]["url"]
+    n_commits = len(list(repo.iter_commits()))
+    for args, match in [
+        (["google-docs", doc, "-o", "a.md", "--stage", "x"], "not both"),
+        (["google-docs", doc, "-o", "a.md", "--no-comments"], "--no-comments"),
+        (["google-docs", doc, "-o", "a.md", "--no-run"], "--no-run"),
+        (["google-slides", slides, "-o", "a.pdf", "--figure", "f.png"], "--f"),
+        (["google-docs", doc, "-o", "a.png"], "can't export a.png"),
+        (["google-docs", doc, "-o", "../a.md"], "outside the project"),
+        (["google-docs", doc, "-o", "docs/notes.md"], "already in 'misc'"),
+        (["google-docs", doc, "-o", "README.md"], "already exists"),
+    ]:
+        with open("README.md", "a"):
+            pass
+        res = runner.invoke(import_app, args + ["--no-stage"])
+        assert res.exit_code != 0, args
+        assert match in res.output, args
+    assert len(list(repo.iter_commits())) == n_commits
+    # A stage is the default, whose name is optional
+    for args, stage_name in [
+        (["--stage", doc, "-o", "b.pdf"], "export-b"),
+        ([doc, "--stage", "-o", "c.pdf"], "export-c"),
+        ([doc, "-o", "d.pdf", "--stage"], "export-d"),
+        ([doc, "-o", "e.pdf", "--stage", "named"], "named"),
+        ([doc, "-o", "f.pdf"], "export-f"),
+    ]:
+        res = runner.invoke(import_app, ["google-docs", *args, "--no-run"])
+        assert res.exit_code == 0, res.output
+        assert stage_name in calkit.load_calkit_info()["pipeline"]["stages"]
+
+
+def test_is_file_url():
+    base = "https://docs.google.com/spreadsheets/d/1aBcDeFgHiJkLmNoPqRsT"
+    for suffix in ["", "/", "/edit", "/edit?usp=sharing#gid=0", "/view"]:
+        assert calkit.google.is_file_url(base + suffix), suffix
+    # These download something, so they're fetched like any other URL
+    for url in [
+        base + "/export?format=csv&gid=0",
+        base + "/gviz/tq?tqx=out:csv",
+        "https://docs.google.com/spreadsheets/d/e/2PACX-1v/pub?output=csv",
+        "https://example.com/data.csv",
+    ]:
+        assert not calkit.google.is_file_url(url), url
+
+
 def test_edit_document(monkeypatch):
     """What's asked of the Docs API, and what's refused."""
     from types import SimpleNamespace

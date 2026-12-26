@@ -105,14 +105,14 @@ with a token, each Overleaf edit keeps its author and time,
 while with a session, all the edits since the last sync arrive together,
 credited to whoever ran the sync.
 
-## Importing an Overleaf project
+## Syncing an Overleaf project
 
-To import an Overleaf project,
-use the `calkit overleaf import` command.
+To add an Overleaf project,
+use the `calkit new overleaf-sync` command.
 For example:
 
 ```sh
-calkit overleaf import \
+calkit new overleaf-sync \
     https://www.overleaf.com/project/68000059d42b134573cb2e35 \
     paper \
     --push-path figures
@@ -283,7 +283,7 @@ so the synced folder needs to have no uncommitted changes.
 Calkit only syncs **stored** files, i.e., files that are tracked by Git or
 stored with DVC.
 These are synced bidirectionally, except for files under `push_paths`
-(see [importing](#importing-an-overleaf-project)), which are pushed to
+(see [above](#syncing-an-overleaf-project)), which are pushed to
 Overleaf one-way only.
 
 A push path says the project is the source of truth for those files,

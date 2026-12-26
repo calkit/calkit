@@ -938,6 +938,7 @@ Create a new Calkit object.
 | [`release`](#subcommand-new-create-release)                               | Create a new release.                                                                                                                                        |
 | [`workspace`](#subcommand-new-create-workspace)                           | Create another workspace for this project, e.g., to work on a change without disturbing this one.                                                            |
 | [`kit`](#subcommand-new-create-kit)                                       | Write a copy of a figure or document with a kit embedded.                                                                                                    |
+| [`overleaf-sync`](#subcommand-new-create-overleaf-sync)                   | Keep a folder the same as an Overleaf project, so its paper can be edited in either place.                                                                   |
 
 <a id="subcommand-new-create-project"></a>
 
@@ -2318,6 +2319,40 @@ Options:
 | `--no-record`          | boolean | no       | False   | Don't record it as a Git tag, or push that tag.                                                                                            |
 | `--to-clipboard`, `-c` | boolean | no       | False   | Copy it to the clipboard, to paste into a chat or email.                                                                                   |
 
+<a id="subcommand-new-create-overleaf-sync"></a>
+
+#### `calkit new|create overleaf-sync`
+
+Keep a folder the same as an Overleaf project, so its paper can be edited in either place.
+
+The folder is written from the project, with a stage that builds the paper, and 'calkit sync' then brings edits in from Overleaf and sends the project's. To put a paper that's already here on Overleaf, use 'calkit overleaf link'.
+
+Usage:
+
+```text
+calkit new|create overleaf-sync [OPTIONS] SRC-URL DEST-DIR
+```
+
+Arguments:
+
+| Argument   | Type | Required | Default | Description                                                                    |
+| ---------- | ---- | -------- | ------- | ------------------------------------------------------------------------------ |
+| `src_url`  | str  | yes      |         | Overleaf project URL, e.g., https://www.overleaf.com/project/6800005973cb2e35. |
+| `dest_dir` | str  | yes      |         | Directory at which to save in the project, e.g., 'paper'.                      |
+
+Options:
+
+| Option                | Type      | Required | Default | Description                                                                                                                |
+| --------------------- | --------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `--title`, `-t`       | str       | no       |         | Title of the publication.                                                                                                  |
+| `--target`, `-T`      | str       | no       |         | Target TeX file path inside Overleaf project.                                                                              |
+| `--description`, `-d` | str       | no       |         | Description of the publication.                                                                                            |
+| `--kind`              | str       | no       |         | What of the publication this is, e.g., 'journal-article'.                                                                  |
+| `--push-path`, `-p`   | list[str] | no       |         | Paths to push to the Overleaf project, e.g., 'figures'. Note that these are relative to the publication working directory. |
+| `--no-commit`         | boolean   | no       | False   | Do not commit changes to repo.                                                                                             |
+| `--overwrite`, `-f`   | boolean   | no       | False   | Force adding the publication even if it already exists.                                                                    |
+| `--push-only`, `-P`   | boolean   | no       | False   | Push local files to Overleaf without pulling. Useful when initializing a new Overleaf project from local files.            |
+
 <a id="command-group-delete-rm"></a>
 
 ### `calkit delete|rm`
@@ -3520,7 +3555,7 @@ Options:
 
 Import a file from elsewhere, recording where it came from.
 
-For a script or config maintained outside this project, e.g., a site setup script shared between projects. The copy is committed here, so the project stays self-contained and the pipeline can depend on it; the entry records the source so it can be refreshed with 'calkit sync import' and so the file isn't one whose origin nobody knows.
+For a script or config maintained outside this project, e.g., a site setup script shared between projects. The copy is committed here, so the project stays self-contained and the pipeline can depend on it; the entry records the source so it can be refreshed with 'calkit update import --pull' and so the file isn't one whose origin nobody knows.
 
 Usage:
 
@@ -3537,15 +3572,15 @@ Arguments:
 
 Options:
 
-| Option              | Type    | Required | Default | Description                                                                                                                                                                                                                                                                                        |
-| ------------------- | ------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--kind`            | str     | no       | misc    | What kind of artifact this is: 'dataset', 'figure', 'publication', or 'misc' (default), which is where a path that isn't one of the typed artifacts belongs.                                                                                                                                       |
-| `--git-repo`        | str     | no       |         | Clone URL of a Git repo to take the file from, for a repo that isn't a Calkit project.                                                                                                                                                                                                             |
-| `--git-ref`         | str     | no       |         | Branch, tag, or commit to follow, recorded so 'calkit sync import' knows where to look next time, and overriding one read out of the URL. Needed for a URL whose branch name contains a slash. Defaults to the default branch. Either way, the commit fetched is recorded in .calkit/imports.json. |
-| `--title`           | str     | no       |         | Title for the entry. Defaults to the source project's, for a Calkit project source.                                                                                                                                                                                                                |
-| `--description`     | str     | no       |         | Description for the entry. Defaults to the source project's, for a Calkit project source.                                                                                                                                                                                                          |
-| `--overwrite`, `-f` | boolean | no       | False   | Replace an existing file or entry at this path.                                                                                                                                                                                                                                                    |
-| `--no-commit`       | boolean | no       | False   | Do not commit changes to repo.                                                                                                                                                                                                                                                                     |
+| Option              | Type    | Required | Default | Description                                                                                                                                                                                                                                                                                          |
+| ------------------- | ------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--kind`            | str     | no       | misc    | What kind of artifact this is: 'dataset', 'figure', 'publication', 'presentation', or 'misc' (default), which is where a path that isn't one of the typed artifacts belongs.                                                                                                                         |
+| `--git-repo`        | str     | no       |         | Clone URL of a Git repo to take the file from, for a repo that isn't a Calkit project.                                                                                                                                                                                                               |
+| `--git-ref`         | str     | no       |         | Branch, tag, or commit to follow, recorded so 'calkit update import' knows where to look next time, and overriding one read out of the URL. Needed for a URL whose branch name contains a slash. Defaults to the default branch. Either way, the commit fetched is recorded in .calkit/imports.json. |
+| `--title`           | str     | no       |         | Title for the entry. Defaults to the source project's, for a Calkit project source.                                                                                                                                                                                                                  |
+| `--description`     | str     | no       |         | Description for the entry. Defaults to the source project's, for a Calkit project source.                                                                                                                                                                                                            |
+| `--overwrite`, `-f` | boolean | no       | False   | Replace an existing file or entry at this path.                                                                                                                                                                                                                                                      |
+| `--no-commit`       | boolean | no       | False   | Do not commit changes to repo.                                                                                                                                                                                                                                                                       |
 
 <a id="subcommand-import-figure"></a>
 
@@ -3570,14 +3605,14 @@ Arguments:
 
 Options:
 
-| Option              | Type    | Required | Default | Description                                                                                                                                                                                                                                                                                        |
-| ------------------- | ------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--git-repo`        | str     | no       |         | Clone URL of a Git repo to take the file from, for a repo that isn't a Calkit project.                                                                                                                                                                                                             |
-| `--git-ref`         | str     | no       |         | Branch, tag, or commit to follow, recorded so 'calkit sync import' knows where to look next time, and overriding one read out of the URL. Needed for a URL whose branch name contains a slash. Defaults to the default branch. Either way, the commit fetched is recorded in .calkit/imports.json. |
-| `--title`           | str     | no       |         | Title for the entry. Defaults to the source project's, for a Calkit project source.                                                                                                                                                                                                                |
-| `--description`     | str     | no       |         | Description for the entry. Defaults to the source project's, for a Calkit project source.                                                                                                                                                                                                          |
-| `--overwrite`, `-f` | boolean | no       | False   | Replace an existing file or entry at this path.                                                                                                                                                                                                                                                    |
-| `--no-commit`       | boolean | no       | False   | Do not commit changes to repo.                                                                                                                                                                                                                                                                     |
+| Option              | Type    | Required | Default | Description                                                                                                                                                                                                                                                                                          |
+| ------------------- | ------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--git-repo`        | str     | no       |         | Clone URL of a Git repo to take the file from, for a repo that isn't a Calkit project.                                                                                                                                                                                                               |
+| `--git-ref`         | str     | no       |         | Branch, tag, or commit to follow, recorded so 'calkit update import' knows where to look next time, and overriding one read out of the URL. Needed for a URL whose branch name contains a slash. Defaults to the default branch. Either way, the commit fetched is recorded in .calkit/imports.json. |
+| `--title`           | str     | no       |         | Title for the entry. Defaults to the source project's, for a Calkit project source.                                                                                                                                                                                                                  |
+| `--description`     | str     | no       |         | Description for the entry. Defaults to the source project's, for a Calkit project source.                                                                                                                                                                                                            |
+| `--overwrite`, `-f` | boolean | no       | False   | Replace an existing file or entry at this path.                                                                                                                                                                                                                                                      |
+| `--no-commit`       | boolean | no       | False   | Do not commit changes to repo.                                                                                                                                                                                                                                                                       |
 
 <a id="subcommand-import-environment"></a>
 
@@ -3655,14 +3690,15 @@ Arguments:
 
 Options:
 
-| Option           | Type      | Required | Default | Description                                                                           |
-| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
-| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
-| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
-| `--figure`       | list[str] | no       |         | Project figure to put in it, a PNG, JPEG, or GIF.                                     |
-| `--kind`         | str       | no       |         | Kind of presentation, either 'slides' or 'poster'.                                    |
-| `--no-commit`    | boolean   | no       | False   |                                                                                       |
-| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
+| Option           | Type      | Required | Default | Description                                                                                                                                                  |
+| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'.                                                                        |
+| `--stage`        | str       | no       |         | Export it with a stage, so 'calkit run' keeps it up to date, which is the default. Takes an optional name, by default 'export-' and the first output's name. |
+| `--no-stage`     | boolean   | no       | False   | Export it once instead, and again only with 'calkit update import --pull'.                                                                                   |
+| `--figure`       | list[str] | no       |         | Project figure to put in it, a PNG, JPEG, or GIF.                                                                                                            |
+| `--kind`         | str       | no       |         | Kind of presentation, either 'slides' or 'poster'.                                                                                                           |
+| `--no-commit`    | boolean   | no       | False   |                                                                                                                                                              |
+| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                                                                                         |
 
 <a id="subcommand-import-google-drawings"></a>
 
@@ -3684,18 +3720,21 @@ Arguments:
 
 Options:
 
-| Option           | Type      | Required | Default | Description                                                                           |
-| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
-| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
-| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
-| `--no-commit`    | boolean   | no       | False   |                                                                                       |
-| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
+| Option           | Type      | Required | Default | Description                                                                                                                                                  |
+| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'.                                                                        |
+| `--stage`        | str       | no       |         | Export it with a stage, so 'calkit run' keeps it up to date, which is the default. Takes an optional name, by default 'export-' and the first output's name. |
+| `--no-stage`     | boolean   | no       | False   | Export it once instead, and again only with 'calkit update import --pull'.                                                                                   |
+| `--no-commit`    | boolean   | no       | False   |                                                                                                                                                              |
+| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                                                                                         |
 
 <a id="subcommand-import-google-docs"></a>
 
 #### `calkit import google-docs`
 
 Add a Google Docs document to the project, with a stage that exports it.
+
+To edit it in either place, use 'calkit new google-docs-sync' instead.
 
 Usage:
 
@@ -3711,13 +3750,14 @@ Arguments:
 
 Options:
 
-| Option           | Type      | Required | Default | Description                                                                           |
-| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
-| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
-| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
-| `--no-commit`    | boolean   | no       | False   |                                                                                       |
-| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
-| `--no-comments`  | boolean   | no       | False   | Leave its comments out of Markdown.                                                   |
+| Option           | Type      | Required | Default | Description                                                                                                                                                  |
+| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'.                                                                        |
+| `--stage`        | str       | no       |         | Export it with a stage, so 'calkit run' keeps it up to date, which is the default. Takes an optional name, by default 'export-' and the first output's name. |
+| `--no-stage`     | boolean   | no       | False   | Export it once instead, and again only with 'calkit update import --pull'.                                                                                   |
+| `--no-commit`    | boolean   | no       | False   |                                                                                                                                                              |
+| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                                                                                         |
+| `--no-comments`  | boolean   | no       | False   | Leave its comments out of Markdown.                                                                                                                          |
 
 <a id="subcommand-import-google-sheets"></a>
 
@@ -3739,12 +3779,13 @@ Arguments:
 
 Options:
 
-| Option           | Type      | Required | Default | Description                                                                           |
-| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
-| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
-| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
-| `--no-commit`    | boolean   | no       | False   |                                                                                       |
-| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
+| Option           | Type      | Required | Default | Description                                                                                                                                                  |
+| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'.                                                                        |
+| `--stage`        | str       | no       |         | Export it with a stage, so 'calkit run' keeps it up to date, which is the default. Takes an optional name, by default 'export-' and the first output's name. |
+| `--no-stage`     | boolean   | no       | False   | Export it once instead, and again only with 'calkit update import --pull'.                                                                                   |
+| `--no-commit`    | boolean   | no       | False   |                                                                                                                                                              |
+| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                                                                                         |
 
 <a id="command-group-office"></a>
 
@@ -4224,6 +4265,7 @@ Update objects.
 | [`dataset`](#subcommand-update-dataset)               | Update a dataset entry in calkit.yaml.                                               |
 | [`hub`](#subcommand-update-hub)                       | Connect this project to a Calkit hub.                                                |
 | [`comment`](#subcommand-update-comment)               | Reply to, resolve, or reopen a review comment thread, printing its ID.               |
+| [`import`](#subcommand-update-import)                 | Pull an imported file from where it came from.                                       |
 
 <a id="subcommand-update-devcontainer"></a>
 
@@ -4363,7 +4405,7 @@ Update the values Markdown files show, and check their imported images.
 
 Each value marker's text, e.g., the 0.29 in '<!-- ckvalue results.json rms .2f -->0.29<!-- /ckvalue -->', is rewritten from the JSON, YAML, or TOML results file and key it names. A format written in brackets, 'ckvalue[.2f] ...', as LaTeX's \ckvalue takes one, is moved after the key. Nothing else in the file changes. This is the update 'calkit run' makes after running the pipeline, for a project without one, e.g., one whose results are imported.
 
-Each local image a file shows that calkit.yaml records as imported, including one written from the project root like /images/fig.png, is checked against what the import fetched: it should exist and not have been edited since. Images are only checked, never changed; 'calkit sync import' is what brings in a newer version.
+Each local image a file shows that calkit.yaml records as imported, including one written from the project root like /images/fig.png, is checked against what the import fetched: it should exist and not have been edited since. Images are only checked, never changed; 'calkit update import --pull' is what brings in a newer version.
 
 Usage:
 
@@ -4743,7 +4785,7 @@ Options:
 | `--imported-from-url`      | str       | no       |         | URL the dataset was imported from.                                                                                                                                                    |
 | `--imported-from-doi`      | str       | no       |         | DOI the dataset was imported from, e.g. 10.5281/zenodo.1.                                                                                                                             |
 | `--imported-from-git-url`  | str       | no       |         | Clone URL of the Git repo the dataset was imported from.                                                                                                                              |
-| `--imported-from-git-ref`  | str       | no       |         | Branch, tag, or commit to follow, e.g. 'main'. The commit it resolves to is recorded in .calkit/imports.json by 'calkit sync import', not here.                                       |
+| `--imported-from-git-ref`  | str       | no       |         | Branch, tag, or commit to follow, e.g. 'main'. The commit it resolves to is recorded in .calkit/imports.json by 'calkit update import', not here.                                     |
 | `--imported-from-git-path` | str       | no       |         | Path within that repo, if it isn't the whole thing.                                                                                                                                   |
 | `--imported-from-date`     | %Y-%m-%d  | no       |         | Date it was downloaded, as YYYY-MM-DD.                                                                                                                                                |
 | `--stage`                  | str       | no       |         | Name of the pipeline stage that produces this dataset.                                                                                                                                |
@@ -4811,6 +4853,44 @@ Options:
 | `--reopen`      | boolean | no       | False   | Mark the thread open again.                                         |
 | `--author`      | str     | no       |         | Defaults to Git's user.name.                                        |
 | `--email`       | str     | no       |         | Defaults to Git's user.email.                                       |
+
+<a id="subcommand-update-import"></a>
+
+#### `calkit update import`
+
+Pull an imported file from where it came from.
+
+For a Git source this takes the latest on whatever the entry follows, which is its 'ref' if it names one and the repo's default branch otherwise, and records the commit it lands on. '--git-ref' changes what it follows, from then on and not just this once, so switching to a tag pins the import to that tag rather than quietly reverting to the default branch next time.
+
+This is a one-way copy from the source, not a merge. An import records that a file came from somewhere else, so a local edit that survived a refresh would make the entry a lie about what is on disk -- but losing that edit silently would be worse, so a file that differs from what was last fetched is reported and left alone until '--force' says otherwise. The checksum recorded in '.calkit/imports.json' is what makes the edit visible.
+
+What the fetch resolves to -- the commit, the checksum, the time -- is written to '.calkit/imports.json' rather than to 'calkit.yaml', which keeps only what a person declared. To pin an import, write the commit hash as its 'ref'. An entry written before that split carries its 'git_rev' in 'calkit.yaml'; refreshing it moves that across, so nothing has to be migrated by hand.
+
+With '--all', every imported object is refreshed instead, whichever list it was recorded in, and they are committed together. One that can't be refreshed in place -- a dataset tracked by DVC, or a record named only by a DOI -- is reported and skipped rather than stopping the rest, and so is one whose source can't be reached, since a repo being down shouldn't leave every other import stale. Naming a single object that can't be refreshed is still an error, since that is what was asked for. With '--all' the command exits non-zero if anything was skipped.
+
+Only imported paths for now, since that is the only kind of object an import records. An imported environment has no path of its own, so when 'calkit import environment' is finished this is where refreshing it belongs.
+
+Usage:
+
+```text
+calkit update import [OPTIONS] [PATH]
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                                              |
+| -------- | ---- | -------- | ------- | -------------------------------------------------------- |
+| `path`   | str  | no       |         | Path of the imported object to refresh. Omit with --all. |
+
+Options:
+
+| Option          | Type    | Required | Default | Description                                                                                                                                      |
+| --------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--pull`        | boolean | no       | False   | Bring in the latest from where it came from.                                                                                                     |
+| `--all`         | boolean | no       | False   | Refresh every imported object in the project, across all artifact kinds. Ones that can't be refreshed in place are reported and skipped.         |
+| `--git-ref`     | str     | no       |         | Branch, tag, or commit to follow from now on, for a file imported from a Git repo or Calkit project. Recorded, so later refreshes keep using it. |
+| `--force`, `-f` | boolean | no       | False   | Overwrite even if the file has been edited since it was imported.                                                                                |
+| `--no-commit`   | boolean | no       | False   | Do not commit changes to repo.                                                                                                                   |
 
 <a id="command-group-check"></a>
 
@@ -5665,7 +5745,6 @@ Interact with Overleaf.
 | Command                                           | Description                                                                   |
 | ------------------------------------------------- | ----------------------------------------------------------------------------- |
 | [`login`](#subcommand-overleaf-ol-login)          | Sign in with a browser session to sync without Overleaf Premium.              |
-| [`import`](#subcommand-overleaf-ol-import)        | Import a publication from an Overleaf project.                                |
 | [`link`](#subcommand-overleaf-ol-link)            | Link a folder in the project to an Overleaf project, pushing its files there. |
 | [`sync`](#subcommand-overleaf-ol-sync)            | Sync folders with Overleaf.                                                   |
 | [`status\|st`](#subcommand-overleaf-ol-status-st) | Check the status of folders synced with Overleaf in a project.                |
@@ -5692,38 +5771,6 @@ Options:
 | ----------- | ------- | -------- | ------- | ---------------------------------------------------------- |
 | `--session` | str     | no       |         | Value of the 'overleaf_session2' cookie from your browser. |
 | `--hub`     | boolean | no       | False   | Also save session to Calkit hub, so it can sync there.     |
-
-<a id="subcommand-overleaf-ol-import"></a>
-
-#### `calkit overleaf|ol import`
-
-Import a publication from an Overleaf project.
-
-Usage:
-
-```text
-calkit overleaf|ol import [OPTIONS] SRC-URL DEST-DIR
-```
-
-Arguments:
-
-| Argument   | Type | Required | Default | Description                                                                    |
-| ---------- | ---- | -------- | ------- | ------------------------------------------------------------------------------ |
-| `src_url`  | str  | yes      |         | Overleaf project URL, e.g., https://www.overleaf.com/project/6800005973cb2e35. |
-| `dest_dir` | str  | yes      |         | Directory at which to save in the project, e.g., 'paper'.                      |
-
-Options:
-
-| Option                | Type      | Required | Default | Description                                                                                                                |
-| --------------------- | --------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `--title`, `-t`       | str       | no       |         | Title of the publication.                                                                                                  |
-| `--target`, `-T`      | str       | no       |         | Target TeX file path inside Overleaf project.                                                                              |
-| `--description`, `-d` | str       | no       |         | Description of the publication.                                                                                            |
-| `--kind`              | str       | no       |         | What of the publication this is, e.g., 'journal-article'.                                                                  |
-| `--push-path`, `-p`   | list[str] | no       |         | Paths to push to the Overleaf project, e.g., 'figures'. Note that these are relative to the publication working directory. |
-| `--no-commit`         | boolean   | no       | False   | Do not commit changes to repo.                                                                                             |
-| `--overwrite`, `-f`   | boolean   | no       | False   | Force adding the publication even if it already exists.                                                                    |
-| `--push-only`, `-P`   | boolean   | no       | False   | Push local files to Overleaf without pulling. Useful when initializing a new Overleaf project from local files.            |
 
 <a id="subcommand-overleaf-ol-link"></a>
 
@@ -6344,7 +6391,6 @@ Sync with external systems.
 | [`git`](#subcommand-sync-git)           | Sync the Git repository by pulling and then pushing.                                                                  |
 | [`dvc`](#subcommand-sync-dvc)           | Sync the DVC repository by pulling and then pushing.                                                                  |
 | [`all`](#subcommand-sync-all)           | Sync everything that can be edited in more than one place, as 'calkit sync' does on its own, or only the paths given. |
-| [`import`](#subcommand-sync-import)     | Pull an imported file from where it came from.                                                                        |
 | [`overleaf`](#subcommand-sync-overleaf) | Sync folders with Overleaf.                                                                                           |
 
 <a id="subcommand-sync-git"></a>
@@ -6410,43 +6456,6 @@ Options:
 | `--no-commit`   | boolean | no       | False   | Don't commit edits, or pull or push the project.                                      |
 | `--allow-stale` | boolean | no       | False   | Send documents even if they show out-of-date results.                                 |
 | `--any-branch`  | boolean | no       | False   | Sync documents even if the current branch is missing commits from the default branch. |
-
-<a id="subcommand-sync-import"></a>
-
-#### `calkit sync import`
-
-Pull an imported file from where it came from.
-
-For a Git source this takes the latest on whatever the entry follows, which is its 'ref' if it names one and the repo's default branch otherwise, and records the commit it lands on. '--git-ref' changes what it follows, from then on and not just this once, so switching to a tag pins the import to that tag rather than quietly reverting to the default branch next time.
-
-This is a one-way copy from the source, not a merge. An import records that a file came from somewhere else, so a local edit that survived a refresh would make the entry a lie about what is on disk -- but losing that edit silently would be worse, so a file that differs from what was last fetched is reported and left alone until '--force' says otherwise. The checksum recorded in '.calkit/imports.json' is what makes the edit visible.
-
-What the fetch resolves to -- the commit, the checksum, the time -- is written to '.calkit/imports.json' rather than to 'calkit.yaml', which keeps only what a person declared. To pin an import, write the commit hash as its 'ref'. An entry written before that split carries its 'git_rev' in 'calkit.yaml'; refreshing it moves that across, so nothing has to be migrated by hand.
-
-With '--all', every imported object is refreshed instead, whichever list it was recorded in, and they are committed together. One that can't be refreshed in place -- a dataset tracked by DVC, or a record named only by a DOI -- is reported and skipped rather than stopping the rest, and so is one whose source can't be reached, since a repo being down shouldn't leave every other import stale. Naming a single object that can't be refreshed is still an error, since that is what was asked for. With '--all' the command exits non-zero if anything was skipped.
-
-Only imported paths for now, since that is the only kind of object an import records. An imported environment has no path of its own, so when 'calkit import environment' is finished this is where refreshing it belongs.
-
-Usage:
-
-```text
-calkit sync import [OPTIONS] [PATH]
-```
-
-Arguments:
-
-| Argument | Type | Required | Default | Description                                              |
-| -------- | ---- | -------- | ------- | -------------------------------------------------------- |
-| `path`   | str  | no       |         | Path of the imported object to refresh. Omit with --all. |
-
-Options:
-
-| Option          | Type    | Required | Default | Description                                                                                                                                      |
-| --------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--all`         | boolean | no       | False   | Refresh every imported object in the project, across all artifact kinds. Ones that can't be refreshed in place are reported and skipped.         |
-| `--git-ref`     | str     | no       |         | Branch, tag, or commit to follow from now on, for a file imported from a Git repo or Calkit project. Recorded, so later refreshes keep using it. |
-| `--force`, `-f` | boolean | no       | False   | Overwrite even if the file has been edited since it was imported.                                                                                |
-| `--no-commit`   | boolean | no       | False   | Do not commit changes to repo.                                                                                                                   |
 
 <a id="subcommand-sync-overleaf"></a>
 

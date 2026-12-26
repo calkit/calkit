@@ -86,6 +86,22 @@ calkit import google-drawings https://docs.google.com/drawings/d/... \
 
 The file is exported right away, unless `--no-run` is used.
 
+These add a stage that exports the file,
+so `calkit run` exports it again when it's been edited.
+Use `--stage` to name it.
+To export the file once instead, use `--no-stage`:
+
+```sh
+calkit import google-docs https://docs.google.com/document/d/... \
+    -o docs/protocol.pdf --no-stage
+```
+
+It's then kept as it is, like other [imports](provenance.md).
+`calkit status` says when it's been edited in Google,
+and `calkit update import --pull docs/protocol.pdf` exports it again.
+To edit a document in either place,
+[sync it with a Markdown file](#editing-a-document-in-the-project-too) instead.
+
 If Calkit can't open the file yet, e.g., because you made it in Google
 Drive, Calkit opens Google's file picker with it selected,
 so you can let Calkit open it, and carries on once you have.

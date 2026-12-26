@@ -91,22 +91,22 @@
     }
   },
   "latex-word-round-trip": {
-    "start_time": "2026-12-24T16:56:00.986000",
-    "end_time": "2026-12-24T16:56:36.014000",
+    "start_time": "2026-12-24T16:56:46.246000",
+    "end_time": "2026-12-24T16:57:13.987000",
     "environment": "pipeline",
-    "git_rev": "ec7d1b54892e3456569ff959e7190f543c335bde",
+    "git_rev": "03b0c533463ffd60d40e94afbb652b61f09159ea",
     "git_dirty": false,
     "dvc_lock_hash": "sha256:72e58d3037b8d4822cad9193f10535eea8729b3769685079738dc25f5e468c67",
-    "calkit_version": "0.55.6.dev55+gec7d1b548",
-    "calkit_git_rev": "ec7d1b54892e3456569ff959e7190f543c335bde",
+    "calkit_version": "0.55.6.dev65+g03b0c5334",
+    "calkit_git_rev": "03b0c533463ffd60d40e94afbb652b61f09159ea",
     "system": {
-      "machine_id": "5ccdd1910c0641b2af53aac32049f007",
+      "machine_id": "ec28a92fa12827722ba43796aecf148f",
       "os": "Linux",
-      "os_version": "7.0.0-1024-azure",
+      "os_version": "7.0.0-1021-aws",
       "machine": "x86_64",
       "processor": "",
       "cpu_count": 4,
-      "memory_gb": 15.6
+      "memory_gb": 15.3
     },
     "requirements": {
       "apps": {

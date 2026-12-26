@@ -700,7 +700,7 @@ def fetch_missing_paths(
         }
         # Checking a stage reads what it and everything before it takes
         # in and makes
-        stage_paths = set()
+        stage_paths: set[str] = set()
         addresses = [s.addressing for s in repo.index.stages]
         for name in stage_names or []:
             dvc_names = calkit.pipeline.find_dvc_stage_names(name, addresses)

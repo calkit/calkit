@@ -536,6 +536,10 @@ function renderExported(
     placeholder: "App it's exported with, e.g., Photoshop (optional)",
   });
   const save = el("button", { class: "action", text: "Add export step" });
+  // As for a script's stage, so the figure on Overleaf updates without
+  // another click; a manual export has nothing to run
+  const runAfter = el("input", { type: "checkbox" }) as HTMLInputElement;
+  runAfter.checked = true;
   const message = el("div", { class: "small" });
   // On this machine, the file is already in the project's folder
   let isLocal = false;
@@ -578,7 +582,7 @@ function renderExported(
     try {
       // Whether an app exports it as the pipeline runs, so nobody has to
       // remember to, is the hub's to say
-      await send({
+      const added = await send({
         type: "project.addExportStage",
         owner,
         project,
@@ -594,6 +598,28 @@ function renderExported(
         ],
       });
       await showDefined(container, link, citation);
+      const running = runAfter.checked && Boolean(added.exported_by);
+      if (running) {
+        void startRun(link, link.local_path ? "local" : "github-actions");
+      }
+      const where = link.local_path ? "this machine" : "GitHub Actions";
+      container.append(
+        el("div", { class: "muted-box", style: { marginTop: "6px" } }, [
+          el("div", {
+            class: "small",
+            text: !added.exported_by
+              ? `Added stage ${added.name}, a manual step, since no app ` +
+                "here exports it automatically."
+              : running
+              ? `Added stage ${added.name}. Running it on ${where}; the ` +
+                "figure comes into this paper when it finishes:"
+              : `Added stage ${added.name}. It hasn't run yet. Run it on ` +
+                `${where}, and the figure comes into this paper when it ` +
+                "finishes:",
+          }),
+          added.exported_by ? renderRuns(link, true) : null,
+        ]),
+      );
     } catch (e) {
       fail(e);
       save.disabled = false;
@@ -608,7 +634,15 @@ function renderExported(
     file,
     picker,
     appName,
-    el("div", { class: "actions" }, [save]),
+    el("div", { class: "actions" }, [
+      save,
+      el("label", { class: "check" }, [
+        runAfter,
+        document.createTextNode(
+          link.local_path ? "Run locally and sync" : "Run with GitHub Actions",
+        ),
+      ]),
+    ]),
     message,
   ]);
 }

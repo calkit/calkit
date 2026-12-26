@@ -35,6 +35,29 @@
       "memory_gb": 64.0
     }
   },
+  "caltech-2026-starter": {
+    "start_time": "2026-12-21T03:43:13.970000",
+    "end_time": "2026-12-21T03:43:20.670000",
+    "git_rev": "335944d416b24b93e3ca213693f212a284af4e39",
+    "git_dirty": false,
+    "dvc_lock_hash": "sha256:b2fe23c03f680ddcd5879dfa17bba5c0d20beecaa1f938ad83ab41b340cb7401",
+    "calkit_version": "0.55.6.dev77+g335944d41",
+    "calkit_git_rev": "335944d416b24b93e3ca213693f212a284af4e39",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.2.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    },
+    "requirements": {
+      "apps": {
+        "libreoffice": "26.8.3.1"
+      }
+    }
+  },
   "find-calkit-papers": {
     "start_time": "2026-12-26T06:26:42.169000",
     "end_time": "2026-12-26T06:28:28.155000",
@@ -188,6 +211,24 @@
       "processor": "",
       "cpu_count": 4,
       "memory_gb": 15.6
+    }
+  },
+  "overleaf-paper-tutorial/overleaf-connection-diagram": {
+    "start_time": "2026-12-04T15:49:10.768000",
+    "end_time": "2026-12-04T15:49:45.747000",
+    "git_rev": "e1dbe79419823b62efd0276ca8e047531120b4f6",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:823b2905410808c6e2932958eeff7889b70ef43b17dc9680a05fbe1183e5b37c",
+    "calkit_version": "0.55.1.dev1+g21e3c29c7",
+    "calkit_git_rev": "21e3c29c7d2be7b9a0db5d3f1a8ee4fe56db9b05",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.2.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
     }
   },
   "research-flow": {

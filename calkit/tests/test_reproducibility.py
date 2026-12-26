@@ -682,6 +682,31 @@ def test_find_typed_numbers_ranges_math_and_names() -> None:
         assert texts(tex, ignore_math_integers=True) == ["7"], tex
 
 
+def test_find_typed_numbers_ignored_table() -> None:
+    table = (
+        "Before, 1.5.\n"
+        "\\begin{tabular}{ll}%s\n"
+        "a & 2.5 \\\\\n"
+        "b & 3.5 \\\\\n"
+        "\\end{tabular}\n"
+        "After, 4.5.\n"
+    )
+
+    def texts(tex: str) -> list[tuple[str, int]]:
+        found = find_typed_numbers(tex, "a.tex", main=False)
+        return [(n["text"], n["line"]) for n in found]
+
+    # As the browser extension does, ignoring where a table starts ignores
+    # all of it, and nothing after it
+    assert texts(table % " % calkit: ignore") == [("1.5", 1), ("4.5", 6)]
+    assert texts(table % " % widths") == [
+        ("1.5", 1),
+        ("2.5", 3),
+        ("3.5", 4),
+        ("4.5", 6),
+    ]
+
+
 def _write_document_values_project(body: str) -> dict:
     os.makedirs("results", exist_ok=True)
     with open("results/values.json", "w") as f:

@@ -361,6 +361,13 @@ A value has one if the document reads it:
 Any other number is typed, and the check fails if there are any,
 except on lines ending in a `% calkit: ignore` comment,
 which says a number doesn't need an origin, e.g., "we ran 3 cases".
+On the line where a table starts, i.e., `\begin{tabular}`,
+the comment ignores the whole table.
+
+This is stricter than the [browser extension](browser-ext/index.md),
+which on Overleaf only marks typed numbers that look like results,
+e.g., decimals and percentages, but not plain whole numbers.
+The same comments ignore numbers in both.
 
 The path can also be a PDF a LaTeX stage builds.
 Without one, every LaTeX document that's a publication

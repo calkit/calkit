@@ -1682,6 +1682,11 @@ MAX_MATCH_TOLERANCE = 0.05
 MAX_MISMATCH_ERROR = 0.01
 
 
+_TABLE_BEGIN_RE = re.compile(
+    r"\\begin\s*\{(tabular\*?|tabularx|tabulary|longtable)\}"
+)
+
+
 def _mask_typed_number_zones(tex_source: str, main: bool) -> str:
     """Blank where a number in LaTeX isn't one a reader sees in the text,
     or is a value read with ``\\ckvalue``.
@@ -1690,6 +1695,16 @@ def _mask_typed_number_zones(tex_source: str, main: bool) -> str:
     classes, e.g., PNAS's, put there.
     """
     masked = _mask_exclusion_zones(tex_source)
+    # A table whose first line is marked to ignore is ignored whole, as the
+    # browser extension does
+    for begin_table in _TABLE_BEGIN_RE.finditer(masked):
+        at = begin_table.start()
+        line_end = tex_source.find("\n", at)
+        first_line = tex_source[at : line_end if line_end >= 0 else None]
+        end = masked.find(f"\\end{{{begin_table.group(1)}}}", at)
+        if end >= 0 and _IGNORE_RE.search(first_line):
+            blanked = re.sub(r"[^\r\n]", " ", masked[at:end])
+            masked = masked[:at] + blanked + masked[end:]
     patterns = [
         # What's shown as code, drawn, or left out
         r"\\begin\{(verbatim\*?|Verbatim|lstlisting|minted|comment|"

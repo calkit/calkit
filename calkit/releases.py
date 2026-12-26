@@ -995,8 +995,9 @@ def fetch_dvc_paths(
         if repo.tmp_dir:
             os.makedirs(repo.tmp_dir, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=repo.tmp_dir) as tmp_dir:
-            tmp_path = os.path.join(tmp_dir, "asset")
-            for out_path, out in outs.items():
+            for n, (out_path, out) in enumerate(outs.items()):
+                # One each, in case the cache links to what it's given
+                tmp_path = os.path.join(tmp_dir, f"asset-{n}")
                 # GitHub puts a dot where a file's name has a space
                 asset_name = posixpath.basename(out_path).replace(" ", ".")
                 for name in release_names[out_path]:

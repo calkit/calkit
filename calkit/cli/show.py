@@ -39,6 +39,15 @@ def show_question(
             "instead of rendered from the evidence.",
         ),
     ] = False,
+    hide_answer: Annotated[
+        bool,
+        typer.Option(
+            "--hide-answer",
+            help="Leave out the answer and anything that gives it away, "
+            "i.e., the evidence's values and explanations, notes, and "
+            "sign-offs, to work out your own first.",
+        ),
+    ] = False,
 ) -> None:
     """Show a question in full as Markdown, with its evidence and sign-offs.
 
@@ -138,8 +147,23 @@ def show_question(
     except ValueError as e:
         raise_error(str(e))
     entry = questions[index]
+    # Filled in, a placeholder in, e.g., the hypothesis is one of the values
+    raw = raw or hide_answer
     shown = entry if raw else render_question(entry, ck_info, wdir=wdir)
     fields = dict(shown) if isinstance(shown, dict) else {"question": shown}
+    has_answer = bool(fields.get("answer"))
+    if hide_answer:
+        fields = {
+            k: v
+            for k, v in fields.items()
+            if k not in ("answer", "notes", "verifications", "validations")
+        }
+        if fields.get("evidence"):
+            fields["evidence"] = [
+                {k: v for k, v in ev.items() if k != "explanation"}
+                for ev in fields["evidence"]
+                if isinstance(ev, dict)
+            ]
     check = check_questions(
         ck_info, wdir=wdir, check_pipeline=False, only=index + 1
     ).questions[0]
@@ -167,7 +191,12 @@ def show_question(
     if check.stages:
         out.setdefault("stages", check.stages)
     if json_output:
-        echo_json({**out, "check": check.model_dump(mode="json")})
+        # The check has the evidence's values
+        echo_json(
+            {**out, "answer_hidden": has_answer}
+            if hide_answer
+            else {**out, "check": check.model_dump(mode="json")}
+        )
         return
     where = f"{wdir}: " if wdir != "." else ""
     lines = [
@@ -184,7 +213,9 @@ def show_question(
             lines.append(f"**{k.capitalize()}:**{sep}{text(v)}")
     evidence = [ev for ev in out.get("evidence") or [] if isinstance(ev, dict)]
     if evidence:
-        checks: list = check.evidence or [None] * len(evidence)
+        checks: list = (not hide_answer and check.evidence) or [None] * len(
+            evidence
+        )
         lines.append(
             "## Evidence\n\n"
             + "\n".join(
@@ -198,10 +229,16 @@ def show_question(
         ("Verifications", check.verifications),
         ("Validations", check.validations),
     ]:
-        if sign_offs:
+        if sign_offs and not hide_answer:
             lines.append(
                 f"## {title}\n\n" + "\n".join(map(sign_off_line, sign_offs))
             )
+    if hide_answer:
+        lines.append(
+            f"*Answer hidden; show it with `calkit show question {question}`.*"
+            if has_answer
+            else "*Not answered yet.*"
+        )
     typer.echo("\n\n".join(lines))
 
 

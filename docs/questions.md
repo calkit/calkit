@@ -153,6 +153,12 @@ from the results files, so the number always matches what the pipeline
 produced.
 Use `--raw` to see the text as written.
 
+<!-- TODO: needs human review -->
+
+Use `--hide-answer` to leave out the answer and the values behind it,
+e.g., to guess it first when
+[understanding a paper](tutorials/understanding-a-paper.md).
+
 Braces are Python's format syntax, so a brace meant to stay in the text
 has to be doubled, e.g., `\frac{{a}}{{b}}`.
 

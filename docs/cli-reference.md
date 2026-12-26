@@ -3189,10 +3189,11 @@ Arguments:
 
 Options:
 
-| Option   | Type    | Required | Default | Description                                                                                    |
-| -------- | ------- | -------- | ------- | ---------------------------------------------------------------------------------------------- |
-| `--json` | boolean | no       | False   | Output result as JSON.                                                                         |
-| `--raw`  | boolean | no       | False   | Show the text as written, with its {name} placeholders, instead of rendered from the evidence. |
+| Option          | Type    | Required | Default | Description                                                                                                                                           |
+| --------------- | ------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--json`        | boolean | no       | False   | Output result as JSON.                                                                                                                                |
+| `--raw`         | boolean | no       | False   | Show the text as written, with its {name} placeholders, instead of rendered from the evidence.                                                        |
+| `--hide-answer` | boolean | no       | False   | Leave out the answer and anything that gives it away, i.e., the evidence's values and explanations, notes, and sign-offs, to work out your own first. |
 
 <a id="subcommand-show-latex-diff"></a>
 

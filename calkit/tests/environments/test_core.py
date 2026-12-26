@@ -223,13 +223,22 @@ def test_check_all_in_pipeline(tmp_dir, capfd):
         iterate_over=[{"arg_name": "app", "values": ["a", "b"]}],
         requirements=["{app}"],
     )
-    info = {**ck_info, "pipeline": {"stages": {"skipped": iterated}}}
-    for skip, expected in [
-        (["skipped@a", "skipped@b"], []),
-        (["skipped@a"], ["py2"]),
+    for skip, requirements, expected in [
+        (["skipped@a", "skipped@b"], ["{app}"], []),
+        (["skipped@a"], ["{app}"], ["py2"]),
+        (["skipped@a", "skipped@b"], [], []),
+        (["skipped@a"], [], ["py2"]),
     ]:
+        iterated["requirements"] = requirements
+        info = {**ck_info, "pipeline": {"stages": {"skipped": iterated}}}
         names, _, _ = calkit.environments.get_pipeline_env_names(
             info, skip_stages=skip
+        )
+        assert names == expected
+    # Or whose items named are
+    for item, expected in [("a", []), ("b", ["py2"])]:
+        names, _, _ = calkit.environments.get_pipeline_env_names(
+            info, targets=[f"skipped@{item}"], skip_stages=["skipped@a"]
         )
         assert names == expected
 
